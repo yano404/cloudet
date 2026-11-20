@@ -2,8 +2,15 @@
 
 Inputs: ``scans.json`` (the point clouds) and ``registration/markers.json``
 (marker observations). Output (later): ``registration/transforms.json``.
+:func:`adjust` solves the per-scan corrections from markers and ICP edges.
 """
 
+from cloudet.registration.adjust import (
+    Adjustment,
+    PairEdge,
+    adjust,
+    point_to_plane_information,
+)
 from cloudet.registration.checks import (
     Issue,
     MarkerLink,
@@ -33,12 +40,15 @@ from cloudet.registration.scans import (
 )
 
 __all__ = [
+    "Adjustment",
     "Issue",
     "MarkerLink",
     "MarkerSet",
     "Observation",
+    "PairEdge",
     "Scan",
     "ScanSet",
+    "adjust",
     "check_markers",
     "check_scans",
     "has_errors",
@@ -48,6 +58,7 @@ __all__ = [
     "marker_links",
     "markers_path",
     "parse_markers_text",
+    "point_to_plane_information",
     "read_markers_csv",
     "resolve_cloud_path",
     "save_markers",
