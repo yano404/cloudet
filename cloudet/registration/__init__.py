@@ -2,7 +2,8 @@
 
 Inputs: ``scans.json`` (the point clouds) and ``registration/markers.json``
 (marker observations). Output (later): ``registration/transforms.json``.
-:func:`adjust` solves the per-scan corrections from markers and ICP edges.
+:func:`adjust` solves the per-scan corrections from markers and ICP edges;
+:func:`pair_icp` (needs Open3D) produces those edges.
 """
 
 from cloudet.registration.adjust import (
@@ -19,6 +20,7 @@ from cloudet.registration.checks import (
     has_errors,
     marker_links,
 )
+from cloudet.registration.icp import IcpResult, pair_icp
 from cloudet.registration.markers import (
     MarkerSet,
     Observation,
@@ -41,6 +43,7 @@ from cloudet.registration.scans import (
 
 __all__ = [
     "Adjustment",
+    "IcpResult",
     "Issue",
     "MarkerLink",
     "MarkerSet",
@@ -57,6 +60,7 @@ __all__ = [
     "load_scans",
     "marker_links",
     "markers_path",
+    "pair_icp",
     "parse_markers_text",
     "point_to_plane_information",
     "read_markers_csv",

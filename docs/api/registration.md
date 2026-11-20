@@ -6,4 +6,6 @@
 
 ::: cloudet.registration.adjust
 
+::: cloudet.registration.icp
+
 ::: cloudet.registration.se3
