@@ -156,6 +156,31 @@ class Adjustment:
     scans: dict[str, ScanDiagnostics]
     edges: list[EdgeResidual] = field(default_factory=list)
     observations: list[ObservationResidual] = field(default_factory=list)
+    covariance: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    scan_columns: dict[str, int] = field(default_factory=dict)
+    marker_columns: dict[str, int] = field(default_factory=dict)
+
+    def scan_covariance(self, scan: str) -> np.ndarray:
+        """6×6 covariance of the scan's correction twist about :attr:`origin`."""
+        if scan not in self.scan_columns:
+            return np.zeros((6, 6))
+        k = self.scan_columns[scan]
+        return self.covariance[k : k + 6, k : k + 6].copy()
+
+    def point_covariance(self, scan: str, xyz) -> np.ndarray:
+        """3×3 covariance of ``transforms[scan] @ xyz`` (``xyz`` in the scan's exported frame).
+
+        From the inverse normal matrix with the weights as used: the
+        posterior covariance after variance component estimation, otherwise
+        the a-priori one (multiply by :attr:`sigma0_sq` for the posterior).
+        Fixed scans give zeros.
+        """
+        if scan not in self.scan_columns:
+            return np.zeros((3, 3))
+        T = self.transforms[scan]
+        y = T[:3, :3] @ np.asarray(xyz, dtype=np.float64) + T[:3, 3]
+        J = np.hstack([-skew(y - self.origin), np.eye(3)])
+        return J @ self.scan_covariance(scan) @ J.T
 
 
 def point_to_plane_information(
@@ -410,6 +435,9 @@ def adjust(
         scans=scan_diag,
         edges=edge_res,
         observations=obs_res,
+        covariance=Ninv,
+        scan_columns=dict(scan_col),
+        marker_columns=dict(marker_col),
     )
 
 

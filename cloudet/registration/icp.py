@@ -31,7 +31,11 @@ class IcpResult:
     them without a robust kernel); ``rmse_mm`` is their point-to-plane RMS and
     ``sigma_mm = max(rmse_mm, sensor_sigma_mm)`` the noise used for
     ``information``. ``n_information`` counts the inliers left after thinning
-    (what ``information`` is built from).
+    (what ``information`` is built from); ``n_blocks`` is the number of blocks
+    behind a block (``block_mm``) information, 0 without it.
+    ``shape_information`` is the mean per-inlier information for unit noise
+    (``A / N``, about ``information_origin``): the geometry of the overlap,
+    used by :meth:`with_long_sigma`.
     """
 
     transform: np.ndarray
@@ -43,13 +47,27 @@ class IcpResult:
     rmse_mm: float
     sigma_mm: float
     fitness: float
+    n_blocks: int = 0
+    shape_information: np.ndarray | None = None
 
-    def to_edge(self, source: str, target: str) -> PairEdge:
+    def with_long_sigma(self, long_sigma_mm: float) -> np.ndarray:
+        """``information`` plus an overlap-wide error of rms ``long_sigma_mm``.
+
+        Same term as ``pair_icp(..., long_sigma_mm=...)``, without re-running
+        ICP (for calibrating it). Do not combine with a result that already
+        has it.
+        """
+        if self.shape_information is None:
+            raise ValueError("no shape_information on this result")
+        cov = _psd_pinv(self.information) + float(long_sigma_mm) ** 2 * _psd_pinv(self.shape_information)
+        return _psd_pinv(cov)
+
+    def to_edge(self, source: str, target: str, information=None) -> PairEdge:
         return PairEdge(
             source,
             target,
             self.transform,
-            self.information,
+            self.information if information is None else information,
             information_origin=self.information_origin,
         )
 
@@ -81,6 +99,8 @@ def pair_icp(
     init=None,
     max_iterations: int = 100,
     min_correspondences: int = 100,
+    block_mm: float | None = None,
+    long_sigma_mm: float | None = None,
 ) -> IcpResult:
     """Point-to-plane ICP of ``source_xyz`` onto ``target_xyz``.
 
@@ -91,6 +111,14 @@ def pair_icp(
     ``None`` uses plain least squares. ``info_voxel_mm`` thins inliers before
     counting them in the information matrix; ``sensor_sigma_mm`` is the lower
     bound on the per-point noise.
+
+    Without the next two options the per-point errors are assumed independent,
+    which over-states the rotation accuracy on real scans (smooth surface
+    errors of tens of µm do not average out with the number of points).
+    ``block_mm`` adds residuals correlated within ``block_mm`` cubes,
+    estimated from the residuals themselves (``n_blocks`` reports how many
+    blocks). ``long_sigma_mm`` adds an error shared by the whole overlap, which
+    the residuals cannot show; it has to be calibrated (loops, markers).
     """
     try:
         import open3d as o3d
@@ -107,6 +135,10 @@ def pair_icp(
         raise ValueError("sensor_sigma_mm must be positive")
     if robust_k_mm is not None and not (robust_k_mm > 0):
         raise ValueError("robust_k_mm must be positive (or None)")
+    if block_mm is not None and not (block_mm > 0):
+        raise ValueError("block_mm must be positive (or None)")
+    if long_sigma_mm is not None and not (long_sigma_mm > 0):
+        raise ValueError("long_sigma_mm must be positive (or None)")
 
     c = 0.5 * (src.mean(axis=0) + tgt.mean(axis=0))
     T0 = np.eye(4) if init is None else np.asarray(init, dtype=np.float64)
@@ -167,6 +199,9 @@ def pair_icp(
 
     keep = _thin_indices(p, float(info_voxel_mm))
     H = point_to_plane_information(p[keep], n[keep], sigma)
+    n_blocks = 0
+    if block_mm is not None or long_sigma_mm is not None:
+        H, n_blocks = _correlated_information(p, n, r, H, block_mm, long_sigma_mm)
 
     return IcpResult(
         transform=translate(c) @ Tc @ translate(-c),
@@ -178,4 +213,46 @@ def pair_icp(
         rmse_mm=rmse,
         sigma_mm=sigma,
         fitness=float(reg.fitness),
+        n_blocks=n_blocks,
+        shape_information=point_to_plane_information(p, n, 1.0) / len(p),
     )
+
+
+def _psd_pinv(M) -> np.ndarray:
+    M = 0.5 * (M + M.T)
+    return np.linalg.pinv(M, rcond=1e-12, hermitian=True)
+
+
+def _correlated_information(p, n, r, H_iid, block_mm, long_sigma_mm) -> tuple[np.ndarray, int]:
+    """Information with spatially correlated surface errors; see :func:`pair_icp`.
+
+    Covariance terms (``Jᵢ = [(pᵢ × nᵢ)ᵀ, nᵢᵀ]``, ``A = Σ JᵢᵀJᵢ``):
+
+    * ``inv(H_iid)``: independent per-point noise (thinned), the floor.
+    * block (``block_mm``): cluster-robust ``A⁻¹ B A⁻¹``,
+      ``B = Σ_b g_b g_bᵀ``, ``g_b = Σ_{i∈b} Jᵢ rᵢ`` over ``block_mm`` cubes.
+      Seen in the residuals: errors that vary within the overlap.
+    * long (``long_sigma_mm`` = δ): ``δ² (A / N)⁻¹``, one error of rms δ
+      shared by the whole overlap (a tilt / offset of the patch). ICP absorbs
+      such an error into the transform, so the residuals cannot show it;
+      it has to be given. Rotation std ≈ δ / (radius of gyration).
+
+    Directions the geometry does not constrain keep zero information.
+    """
+    J = np.hstack([np.cross(p, n), n])
+    A = J.T @ J
+    A_inv = _psd_pinv(A)
+    cov = _psd_pinv(H_iid)
+    G = 0
+    if block_mm is not None:
+        keys = np.floor(p / block_mm).astype(np.int64)
+        _, block = np.unique(keys, axis=0, return_inverse=True)
+        block = block.reshape(-1)
+        G = int(block.max()) + 1
+        g = np.zeros((G, 6))
+        np.add.at(g, block, J * r[:, None])
+        B = g.T @ g * (G / (G - 1) if G > 1 else 1.0)
+        cov = cov + A_inv @ B @ A_inv
+    if long_sigma_mm is not None:
+        cov = cov + float(long_sigma_mm) ** 2 * len(p) * A_inv
+    return _psd_pinv(cov), G

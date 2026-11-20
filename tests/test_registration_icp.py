@@ -10,7 +10,7 @@ pytest.importorskip("open3d")
 from cloudet.registration import Scan, ScanSet  # noqa: E402
 from cloudet.registration.adjust import _rank, adjust  # noqa: E402
 from cloudet.registration.icp import pair_icp  # noqa: E402
-from cloudet.registration.se3 import apply, make_transform, so3_exp  # noqa: E402
+from cloudet.registration.se3 import apply, make_transform, so3_exp, so3_log  # noqa: E402
 
 BASE = np.array([2500.0, -800.0, 3200.0])
 
@@ -94,6 +94,81 @@ def test_edge_feeds_the_joint_adjustment():
     scans = ScanSet([Scan("scan_1", "a.ply", fixed=True), Scan("scan_2", "b.ply")])
     res = adjust(scans, None, [edge])
     assert _max_error(res.transforms["scan_2"], source) < 2e-3
+
+
+def _rot_std(H):
+    return float(np.sqrt(np.max(np.linalg.eigvalsh(np.linalg.inv(H)[:3, :3]))))
+
+
+def _wavy(points, amplitude, wavelength, seed):
+    """Smooth error along each patch normal (the three planes of _scene)."""
+    rng = np.random.default_rng(seed)
+    out = points.copy()
+    rel = points - BASE
+    for axis in range(3):
+        on = np.abs(rel[:, axis]) < 0.1
+        u, v = [a for a in range(3) if a != axis]
+        ph = rng.uniform(0, 2 * np.pi, 2)
+        out[on, axis] += amplitude * np.sin(2 * np.pi * rel[on, u] / wavelength + ph[0]) * np.sin(
+            2 * np.pi * rel[on, v] / wavelength + ph[1]
+        )
+    return out
+
+
+def test_block_information_matches_iid_noise():
+    source, target = _pair(noise=0.03, seed=4, cylinder=False)
+    iid = pair_icp(source, target)
+    blk = pair_icp(source, target, block_mm=50.0)
+    assert blk.n_blocks > 20
+    assert np.allclose(blk.transform, iid.transform)
+    ratio = _rot_std(blk.information) / _rot_std(iid.information)
+    assert 1.0 <= ratio < 2.0
+
+
+def _rot_error(T):
+    return float(np.linalg.norm(so3_log(T[:3, :3] @ TRUE[:3, :3].T)))
+
+
+def test_blocks_see_errors_shorter_than_the_overlap():
+    source, target = _pair(noise=0.01, seed=5, cylinder=False)
+    target = _wavy(target, amplitude=0.05, wavelength=300.0, seed=100)
+    iid = pair_icp(source, target)
+    blk = pair_icp(source, target, block_mm=50.0)
+    assert _rot_std(blk.information) > 5 * _rot_std(iid.information)
+    assert _rot_error(blk.transform) < 2 * _rot_std(blk.information)
+
+
+def test_long_errors_need_the_given_sigma():
+    source, target = _pair(noise=0.01, seed=7, cylinder=False)
+    target = _wavy(target, amplitude=0.05, wavelength=600.0, seed=102)
+    blk = pair_icp(source, target, block_mm=50.0)
+    err = _rot_error(blk.transform)
+    assert err > 3 * _rot_std(blk.information)  # a tilt of the whole patch hides in the transform
+    both = pair_icp(source, target, block_mm=50.0, long_sigma_mm=0.03)
+    assert err < 2 * _rot_std(both.information)
+
+
+def test_with_long_sigma_matches_pair_icp_option():
+    source, target = _pair(noise=0.01, seed=7, cylinder=False)
+    blk = pair_icp(source, target, block_mm=50.0)
+    both = pair_icp(source, target, block_mm=50.0, long_sigma_mm=0.03)
+    tol = 1e-6 * np.abs(both.information).max()
+    assert np.allclose(blk.with_long_sigma(0.03), both.information, rtol=1e-6, atol=tol)
+    edge = blk.to_edge("a", "b", information=blk.with_long_sigma(0.03))
+    assert np.allclose(edge.information, both.information, rtol=1e-6, atol=tol)
+
+
+def test_long_sigma_keeps_unconstrained_directions_free():
+    source, target = _pair(planes=(2,), cylinder=False)
+    res = pair_icp(source, target, block_mm=50.0, long_sigma_mm=0.03)
+    assert _rank(res.information) == 3
+
+
+@pytest.mark.parametrize("kw", [{"block_mm": 0.0}, {"long_sigma_mm": -1.0}])
+def test_correlated_options_must_be_positive(kw):
+    source, target = _pair()
+    with pytest.raises(ValueError, match=next(iter(kw))):
+        pair_icp(source, target, **kw)
 
 
 def test_no_overlap_is_an_error():

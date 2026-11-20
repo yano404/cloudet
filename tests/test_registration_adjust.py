@@ -228,6 +228,32 @@ def test_weak_direction_points_along_poorly_constrained_axis():
     assert res.scans["scan_1"].translation_std_max_mm == 0.0
 
 
+def test_point_covariance_matches_monte_carlo():
+    ids, centers, truth, _ = _chain(n_scans=5, seed=21)
+    far = centers["scan_5"] + np.array([400.0, 300.0, -200.0])
+    errs, pred = [], None
+    for k in range(150):
+        res = adjust(_scanset(ids), None, _edges(ids, centers, truth, noise=True, seed=100 + k),
+                     centers=centers)
+        errs.append(apply(res.transforms["scan_5"], far) - apply(truth["scan_5"], far))
+        if pred is None:
+            pred = res.point_covariance("scan_5", far)
+            assert np.allclose(res.point_covariance("scan_1", far), 0.0)
+            assert res.scan_covariance("scan_5").shape == (6, 6)
+    emp = np.cov(np.array(errs).T)
+    assert np.trace(emp) == pytest.approx(np.trace(pred), rel=0.3)
+
+
+def test_point_covariance_does_not_depend_on_origin():
+    ids, centers, truth, world = _chain(seed=5)
+    markers = _markers(truth, world, noise=0.03)
+    edges = _edges(ids, centers, truth, noise=True)
+    x = centers["scan_4"] + 123.0
+    a = adjust(_scanset(ids), markers, edges, centers=centers)
+    b = adjust(_scanset(ids), markers, edges, centers=centers, origin=(0.0, 0.0, 0.0))
+    assert np.allclose(a.point_covariance("scan_4", x), b.point_covariance("scan_4", x), rtol=1e-6)
+
+
 def test_displacement_is_reported_at_scan_center():
     ids, centers, truth, world = _chain()
     res = adjust(_scanset(ids), _markers(truth, world), centers=centers)
