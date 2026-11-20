@@ -67,6 +67,8 @@ CuPy は必須ではありません。Mac などの CPU のみの環境でも、
 <project>/
   manifest.json
   settings.json
+  scans.json       # 複数スキャンのプロジェクト: 点群の一覧（docs/guide/registration.md を参照）
+  registration/    # markers.json（マーカーの観測）、transforms.json（予定）
   groups/
     group_000.ply / .json / _indices.npy
     group_000_p0_indices.npy   # p0 の fit に使った inlier（任意）

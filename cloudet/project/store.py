@@ -12,6 +12,10 @@ Layout::
       manifest.json        units, source cloud info, detection params,
                            software version (written on every save)
       settings.json        sectioned picker settings (versioned schema)
+      scans.json           multi-scan projects: the point clouds (input;
+                           see cloudet.registration)
+      registration/        markers.json (marker observations, input);
+                           later transforms.json (output)
       cache/               optional VoxelHashGrid / display-downsample
                            acceleration (not required to reload groups;
                            rebuilt if missing or stale)

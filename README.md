@@ -67,6 +67,8 @@ Project layout:
 <project>/
   manifest.json
   settings.json
+  scans.json       # multi-scan projects: the point clouds (see docs/guide/registration.md)
+  registration/    # markers.json (marker observations); transforms.json (planned)
   groups/
     group_000.ply / .json / _indices.npy
     group_000_p0_indices.npy   # inliers used to fit p0 (optional)

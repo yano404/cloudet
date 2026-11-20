@@ -61,9 +61,11 @@ nav:
   - Getting Started: getting-started.md
   - User Guide:
       - GUI Workflow: guide/gui.md
+      - Registration Inputs: guide/registration.md
       - Geometry Reduction: guide/reduction.md
       - CLI Reference: guide/cli.md
   - API Reference:
+      - registration: api/registration.md
       - core:
           - Overview: api/core.md
           - plane: api/core-plane.md

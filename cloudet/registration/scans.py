@@ -1,0 +1,274 @@
+"""``scans.json``: the list of point clouds (scans) that make up a project.
+
+Each scan is one point-cloud file (PLY) acquired from one arm position. The
+file is written by the app (or by :func:`scan_set_from_files`) and can also be
+edited by hand; nothing else in the project needs to be authored manually.
+
+Layout::
+
+    <project>/
+      scans.json
+
+Format (version 1)::
+
+    {
+      "version": 1,
+      "units": "mm",
+      "scans": [
+        {"id": "scan_1", "cloud": "ply/scan_1.ply", "label": "Position 1",
+         "fixed": true},
+        {"id": "scan_16", "cloud": "ply/scan_16.ply", "enabled": false}
+      ]
+    }
+
+* ``id``: short stable identifier, unique within the project. Letters, digits,
+  ``_``, ``.`` and ``-`` only (it is used to name files). Other files, e.g.
+  ``registration/markers.json``, refer to scans by this id.
+* ``cloud``: path of the point cloud, relative to the project directory
+  (POSIX separators). An absolute path is accepted.
+* ``label``: free text (e.g. the arm position name in the survey software).
+* ``fixed``: this scan defines the reference frame and is never moved.
+* ``enabled``: ``false`` leaves the scan out of registration and display.
+
+Coordinates of every scan are in the frame the file was exported in; the
+registration result (``registration/transforms.json``) maps them into one
+common frame. ``scans.json`` itself stores no transforms.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, Sequence
+
+from cloudet.registration._jsonio import read_json, write_json_atomic
+
+__all__ = [
+    "SCANS_FILE",
+    "SCANS_VERSION",
+    "Scan",
+    "ScanSet",
+    "is_valid_scan_id",
+    "load_scans",
+    "resolve_cloud_path",
+    "save_scans",
+    "scan_set_from_files",
+    "scans_path",
+]
+
+SCANS_FILE = "scans.json"
+SCANS_VERSION = 1
+
+_ID_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
+_LAST_NUMBER_RE = re.compile(r"(\d+)(?=\D*$)")
+
+
+def is_valid_scan_id(scan_id: str) -> bool:
+    """True for a non-empty id made of letters, digits, ``_``, ``.``, ``-``."""
+    return isinstance(scan_id, str) and bool(_ID_RE.match(scan_id))
+
+
+@dataclass(frozen=True)
+class Scan:
+    """One point-cloud file and how it takes part in registration."""
+
+    id: str
+    cloud: str
+    label: str = ""
+    fixed: bool = False
+    enabled: bool = True
+    n_points: int | None = None
+
+    def __post_init__(self) -> None:
+        if not is_valid_scan_id(self.id):
+            raise ValueError(
+                f"invalid scan id {self.id!r}: use letters, digits, '_', '.', '-'"
+            )
+        if not isinstance(self.cloud, str) or not self.cloud.strip():
+            raise ValueError(f"scan {self.id!r}: 'cloud' must be a non-empty path")
+        if self.n_points is not None and self.n_points < 0:
+            raise ValueError(f"scan {self.id!r}: n_points must be >= 0")
+
+
+@dataclass
+class ScanSet:
+    """Ordered collection of scans (the order is the display / index order)."""
+
+    scans: list[Scan] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        seen: set[str] = set()
+        for s in self.scans:
+            if s.id in seen:
+                raise ValueError(f"duplicate scan id {s.id!r}")
+            seen.add(s.id)
+
+    def __len__(self) -> int:
+        return len(self.scans)
+
+    def __iter__(self):
+        return iter(self.scans)
+
+    def ids(self) -> list[str]:
+        return [s.id for s in self.scans]
+
+    def get(self, scan_id: str) -> Scan:
+        for s in self.scans:
+            if s.id == scan_id:
+                return s
+        raise KeyError(scan_id)
+
+    def __contains__(self, scan_id: object) -> bool:
+        return any(s.id == scan_id for s in self.scans)
+
+    def enabled(self) -> list[Scan]:
+        return [s for s in self.scans if s.enabled]
+
+    def fixed(self) -> list[Scan]:
+        return [s for s in self.scans if s.fixed]
+
+
+def scans_path(project_dir: str | Path) -> Path:
+    """``<project>/scans.json``."""
+    return Path(project_dir) / SCANS_FILE
+
+
+def resolve_cloud_path(project_dir: str | Path, scan: Scan) -> Path:
+    """Absolute-or-project-relative cloud path of ``scan`` as a ``Path``."""
+    p = Path(scan.cloud)
+    return p if p.is_absolute() else Path(project_dir) / p
+
+
+def _scan_to_json(s: Scan) -> dict:
+    d: dict = {"id": s.id, "cloud": s.cloud}
+    if s.label:
+        d["label"] = s.label
+    if s.fixed:
+        d["fixed"] = True
+    if not s.enabled:
+        d["enabled"] = False
+    if s.n_points is not None:
+        d["n_points"] = int(s.n_points)
+    return d
+
+
+def _scan_from_json(d: dict, index: int) -> Scan:
+    if not isinstance(d, dict):
+        raise ValueError(f"scans[{index}] must be an object")
+    for key in ("id", "cloud"):
+        if key not in d:
+            raise ValueError(f"scans[{index}] is missing '{key}'")
+    n_points = d.get("n_points")
+    return Scan(
+        id=str(d["id"]),
+        cloud=str(d["cloud"]),
+        label=str(d.get("label", "")),
+        fixed=bool(d.get("fixed", False)),
+        enabled=bool(d.get("enabled", True)),
+        n_points=None if n_points is None else int(n_points),
+    )
+
+
+def save_scans(project_dir: str | Path, scans: ScanSet) -> Path:
+    """Write ``<project>/scans.json`` (atomic) and return its path."""
+    doc = {
+        "version": SCANS_VERSION,
+        "units": "mm",
+        "scans": [_scan_to_json(s) for s in scans.scans],
+    }
+    return write_json_atomic(scans_path(project_dir), doc)
+
+
+def load_scans(project_dir: str | Path) -> ScanSet | None:
+    """Read ``<project>/scans.json``; ``None`` when the file does not exist.
+
+    Raises ``ValueError`` for a malformed file or an unsupported version.
+    """
+    path = scans_path(project_dir)
+    if not path.is_file():
+        return None
+    doc = read_json(path)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path}: top level must be an object")
+    version = int(doc.get("version", 1))
+    if version > SCANS_VERSION:
+        raise ValueError(f"{path}: unsupported scans version {version}")
+    units = doc.get("units", "mm")
+    if units != "mm":
+        raise ValueError(f"{path}: unsupported units {units!r} (only 'mm')")
+    raw = doc.get("scans")
+    if not isinstance(raw, list):
+        raise ValueError(f"{path}: 'scans' must be a list")
+    return ScanSet([_scan_from_json(d, i) for i, d in enumerate(raw)])
+
+
+def _relative_cloud_path(project_dir: Path, cloud: Path) -> str:
+    try:
+        rel = os.path.relpath(cloud, project_dir)
+    except ValueError:  # different drive on Windows: keep the path as given
+        return cloud.as_posix()
+    return Path(rel).as_posix()
+
+
+def _auto_ids(stems: Sequence[str]) -> list[str]:
+    """Short ids from file stems: ``..._12`` -> ``scan_12`` when unambiguous."""
+    numbers = []
+    for stem in stems:
+        m = _LAST_NUMBER_RE.search(stem)
+        numbers.append(m.group(1).lstrip("0") or "0" if m else None)
+    use_numbers = all(n is not None for n in numbers) and len(set(numbers)) == len(
+        numbers
+    )
+    ids: list[str] = []
+    used: set[str] = set()
+    for stem, num in zip(stems, numbers):
+        base = f"scan_{num}" if use_numbers else re.sub(r"[^A-Za-z0-9_.\-]", "_", stem)
+        base = base.strip("_") or "scan"
+        cand, k = base, 2
+        while cand in used:
+            cand = f"{base}_{k}"
+            k += 1
+        used.add(cand)
+        ids.append(cand)
+    return ids
+
+
+def _natural_key(path: Path):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path.name)]
+
+
+def scan_set_from_files(
+    project_dir: str | Path,
+    cloud_files: Iterable[str | Path],
+    *,
+    fixed_first: bool = True,
+    sort: bool = True,
+) -> ScanSet:
+    """Build a :class:`ScanSet` from point-cloud files (e.g. a file dialog).
+
+    Ids come from the file names: when every name ends in a distinct number,
+    ``survey_upstream_surface_scan_12.ply`` becomes ``scan_12``; otherwise the
+    (sanitised) file stem is used. Files are ordered naturally (``scan_2``
+    before ``scan_10``) unless ``sort=False``. With ``fixed_first`` the first
+    scan is marked as the reference frame.
+    """
+    project_dir = Path(project_dir)
+    files = [Path(f) for f in cloud_files]
+    if not files:
+        raise ValueError("no point cloud files given")
+    if len({f.resolve() for f in files}) != len(files):
+        raise ValueError("the same point cloud file was given more than once")
+    if sort:
+        files = sorted(files, key=_natural_key)
+    ids = _auto_ids([f.stem for f in files])
+    scans = [
+        Scan(
+            id=sid,
+            cloud=_relative_cloud_path(project_dir, f),
+            fixed=bool(fixed_first and i == 0),
+        )
+        for i, (sid, f) in enumerate(zip(ids, files))
+    ]
+    return ScanSet(scans)
