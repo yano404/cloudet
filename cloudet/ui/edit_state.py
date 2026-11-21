@@ -1,0 +1,271 @@
+"""The window's view of :class:`~cloudet.project.model.ProjectModel`.
+
+``self.model`` is the only edit state. What older code reads as attributes
+(``groups``, ``active_group_id``, ``_tree_focus``, ``_active_plane_index`` …)
+are read-only properties over it: assigning them raises, and group views are
+frozen, so a change that bypasses a model command fails at once instead of
+silently diverging. The window redraws in :meth:`_on_model_changed`, once per
+command, after the change is committed.
+
+GUI-only data derived from a fitted entity (u–v maps, histograms, the u–v
+selection rectangle) lives in :class:`EntityAux`, keyed by the entity's
+content, never inside the model.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
+
+import numpy as np
+
+from cloudet.project.model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
+from cloudet.ui.widgets import group_color
+from cloudet.ui.window_state import WindowState
+
+# Keys of the GUI caches that used to be stored in fit entries.
+AUX_KEYS = frozenset(
+    {"uv", "uv_basis", "uv_local_idx", "uv_samples", "uv_rect", "residual_hist", "selection_refit"}
+)
+_NOT_GEOMETRY = AUX_KEYS | {"name", "name_auto"}
+
+
+def _sig_default(v):
+    if isinstance(v, np.ndarray):
+        flat = v.reshape(-1)
+        return ["nd", list(v.shape), flat[:1].tolist(), flat[-1:].tolist()]
+    if isinstance(v, np.generic):
+        return v.item()
+    return str(v)
+
+
+def entity_signature(entry: Mapping) -> str:
+    """Content of a fitted entity that its derived data depends on (not its name)."""
+    core = {k: v for k, v in entry.items() if k not in _NOT_GEOMETRY}
+    return json.dumps(core, sort_keys=True, default=_sig_default)
+
+
+class EntityAux:
+    """Bounded store of GUI data derived from fitted entities.
+
+    A slot is keyed by ``(scope, entity content)``: renaming keeps it, a refit
+    (new geometry) starts empty. Identical entities share a slot, which is
+    right because the data is a function of that content.
+    """
+
+    def __init__(self, max_entries: int = 64):
+        self.max_entries = int(max_entries)
+        self._slots: OrderedDict[tuple, dict] = OrderedDict()
+
+    def slot(self, scope, entry: Mapping) -> dict:
+        key = (scope, entity_signature(entry))
+        s = self._slots.get(key)
+        if s is None:
+            s = self._slots[key] = {}
+            while len(self._slots) > self.max_entries:
+                self._slots.popitem(last=False)
+        else:
+            self._slots.move_to_end(key)
+        return s
+
+    def clear(self) -> None:
+        self._slots.clear()
+
+
+class EditStateMixin(WindowState):
+
+    def _init_edit_state(self, repository, *, phase: str | None = None) -> None:
+        """Start a fresh model (new project). Old edits are gone."""
+        unsub = self._model_unsub
+        if unsub is not None:
+            unsub()
+        kw = {} if phase is None else {"phase": phase}
+        self.model = ProjectModel(repository, **kw)
+        self._model_unsub = self.model.subscribe(self._on_model_changed)
+        self._group_views = (None, ())
+        self._entity_aux = EntityAux()
+
+    # ------------------------------------------------------------------
+    # read-only views
+    # ------------------------------------------------------------------
+
+    @property
+    def groups(self) -> tuple[FrozenDict, ...]:
+        """Frozen dict views of the open scan's groups (with ``visible`` / ``color``)."""
+        model = self.model
+        doc = None if model is None else model.doc()
+        cached_doc, views = self._group_views
+        if doc is None:
+            return ()
+        if cached_doc is doc:
+            return views
+        hidden = doc.view.hidden
+        views = tuple(
+            FrozenDict(
+                {
+                    **g.extras,
+                    "id": g.id,
+                    "name": g.name,
+                    "indices": g.indices,
+                    "clicked": g.clicked,
+                    "coarse_plane": g.coarse_plane,
+                    "fit": g.fit,
+                    "visible": g.id not in hidden,
+                    "color": group_color(g.id),
+                }
+            )
+            for g in doc.groups
+        )
+        self._group_views = (doc, views)
+        return views
+
+    @property
+    def active_group_id(self) -> int | None:
+        return None if self.model is None else self.model.view().active_group_id
+
+    @property
+    def _tree_focus(self) -> str:
+        return "group" if self.model is None else self.model.view().focus
+
+    @property
+    def _active_plane_index(self) -> int:
+        return 0 if self.model is None else self.model.view().plane_index
+
+    @property
+    def _active_circle_index(self) -> int:
+        return 0 if self.model is None else self.model.view().circle_index
+
+    @property
+    def _active_cylinder_index(self) -> int:
+        return 0 if self.model is None else self.model.view().cylinder_index
+
+    def _unsaved_scans(self) -> list[str]:
+        """Scans (any phase) whose groups differ from disk."""
+        model = self.model
+        if model is None:
+            return []
+        dirty = sorted({sid for ph in PHASES for sid in model.dirty_sids(phase=ph)})
+        if dirty and self._ms_root is None:
+            return [self.project_dir.name]
+        return dirty
+
+    def _get_group(self, gid):
+        for g in self.groups:
+            if g["id"] == gid:
+                return g
+        return None
+
+    def _active_group(self):
+        gid = self.active_group_id
+        return None if gid is None else self._get_group(gid)
+
+    # ------------------------------------------------------------------
+    # fit edits (each is one model command)
+    # ------------------------------------------------------------------
+
+    def _group_fit(self, gid: int) -> dict:
+        """Shallow mutable copy of a group's fit (entity lists are new lists)."""
+        fit = dict(self.model.group(gid).fit or {})
+        for k, v in list(fit.items()):
+            if isinstance(v, list):
+                fit[k] = list(v)
+        return fit
+
+    def _set_entity(self, gid: int, kind: str, index: int, **changes) -> None:
+        """Replace fields of one entity; ``None`` removes a field."""
+        fit = self._group_fit(gid)
+        key = f"{kind}_index"
+        ents = fit.get(f"{kind}s") or []
+        for k, e in enumerate(ents):
+            if int(e.get(key, k)) == int(index):
+                new = dict(e)
+                for name, value in changes.items():
+                    if value is None:
+                        new.pop(name, None)
+                    else:
+                        new[name] = value
+                ents[k] = new
+                break
+        else:
+            raise KeyError(f"group {gid} has no {kind} {index}")
+        self.model.update_group(gid, fit=fit)
+
+    def _append_entity(self, gid: int, kind: str, entry: dict) -> int:
+        """Add an entity with the next free ``<kind>_index``; returns that index."""
+        fit = self._group_fit(gid)
+        fit.setdefault("planes", [])
+        ents = list(fit.get(f"{kind}s") or [])
+        used = entity_indices(fit, kind)
+        index = max(used) + 1 if used else 0
+        ents.append({**entry, f"{kind}_index": index})
+        fit[f"{kind}s"] = ents
+        self.model.update_group(gid, fit=fit)
+        return index
+
+    def _remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
+        """Drop entities of ``kind``; removing planes also drops circles on them.
+
+        Removing the last plane clears the fit. Returns the removed entities.
+        """
+        drop = {int(i) for i in indices}
+        fit = self._group_fit(gid)
+        key = f"{kind}_index"
+        ents = fit.get(f"{kind}s") or []
+        gone = [e for k, e in enumerate(ents) if int(e.get(key, k)) in drop]
+        if not gone:
+            return []
+        keep = [e for k, e in enumerate(ents) if int(e.get(key, k)) not in drop]
+        fit[f"{kind}s"] = keep
+        if kind == "plane":
+            if not keep:
+                fit = None
+            elif fit.get("circles"):
+                fit["circles"] = [
+                    c for c in fit["circles"] if int(c.get("support_plane_index", 0)) not in drop
+                ]
+        self.model.update_group(gid, fit=fit)
+        return gone
+
+    # ------------------------------------------------------------------
+    # GUI-only derived data
+    # ------------------------------------------------------------------
+
+    def _aux(self, entry: Mapping) -> dict:
+        """Mutable GUI slot (u–v cache, rectangle …) for a fitted entity."""
+        if self._entity_aux is None:
+            self._entity_aux = EntityAux()
+        model = self.model
+        scope = None if model is None else (model.phase, model.open_sid)
+        return self._entity_aux.slot(scope, entry)
+
+    # ------------------------------------------------------------------
+    # redraw
+    # ------------------------------------------------------------------
+
+    def _on_model_changed(self, change) -> None:
+        """Redraw everything that shows edit state. Never issues commands.
+
+        A drawing error propagates to the command's caller (the edit itself is
+        already committed and stays).
+        """
+        self._render_edit_state(change)
+
+    def _render_edit_state(self, change) -> None:
+        self._sync_group_actors()
+        self._refresh_tree()
+        self._show_uv_for_selection()
+        self._reduction_fill_bind_combo()
+        self._sync_action_states()
+        if self._ms_root is not None:
+            self._ms_on_edit_state_changed(change)
+
+
+def groups_from_dicts(dicts) -> list:
+    """Model groups from GUI-style dicts (tests, imports)."""
+    from cloudet.project.model import Group
+
+    return [Group.from_dict(d) for d in dicts]
+
+
+__all__ = ["AUX_KEYS", "EditStateMixin", "EntityAux", "entity_signature", "groups_from_dicts", "thaw"]

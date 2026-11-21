@@ -37,15 +37,15 @@ from pyvistaqt import QtInteractor
 
 from cloudet.core.array_backend import set_default_backend
 from cloudet.reduction.frame import RigidFrame
-from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.project import load_manifest, load_settings
 from cloudet.reduction import ReductionSession
 from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_mixin import CircularFeatureMixin
 from cloudet.ui.frame_mixin import FrameMixin
 from cloudet.ui.groups_mixin import GroupsMixin
 from cloudet.ui.icons import app_icon
-from cloudet.ui.qt_helpers import install_qt_message_filter, route_vtk_messages_to_file
+from cloudet.ui.qt_helpers import install_qt_message_filter
 from cloudet.ui.reduction_mixin import ReductionMixin
 from cloudet.ui.registration_mixin import RegistrationMixin
 from cloudet.ui.render_mixin import RenderMixin
@@ -65,28 +65,23 @@ class CloudetAppWindow(
     ReductionMixin,
     UvMixin,
     CircularFeatureMixin,
+    EditStateMixin,
     QMainWindow,
 ):
     """Main application window for cloudet."""
 
     def __init__(self, project_dir: str, cloud_path: str | None = None):
         super().__init__()
-        self.project_dir = Path(project_dir)
-        self.project_dir.mkdir(parents=True, exist_ok=True)
-        self._vtk_log_path = route_vtk_messages_to_file(self.project_dir / "vtk.log")
-        self._fit_log_path = self.project_dir / "fit.log"
+        Path(project_dir).mkdir(parents=True, exist_ok=True)
+        self._set_work_dir(Path(project_dir))
         self.settings = load_settings(self.project_dir, warn=self._status)
         set_default_backend(self.settings.detection.compute_backend)
 
-        self.full_points: np.ndarray = np.zeros((0, 3))
-        self.grid: VoxelHashGrid | None = None
-        self.cloud_path = ""
-        self._base_display_xyz: np.ndarray | None = None
+        # The open cloud is WindowState._cloud (_set_cloud / _attach_to_cloud).
         self._n_displayed = 0
 
-        self.groups: list[dict] = []
-        self.active_group_id: int | None = None
-        self.next_group_id = 0
+        # Edit state (groups, active group, tree focus) is ``self.model``
+        # (EditStateMixin); it is created per project in _ms_setup.
         # Depth-layer candidates for the last screen pick (front → back).
         self._pick_layers: list[dict] = []
         self._pick_layer_i: int = 0
@@ -96,10 +91,6 @@ class CloudetAppWindow(
         self._settings_dirty: bool = False
         self._settings_help_targets: dict = {}
         self._status_default: str = "Ready"
-        self._active_plane_index: int = 0
-        self._active_circle_index: int = 0
-        self._active_cylinder_index: int = 0
-        self._tree_focus: str = "group"  # "group" | "plane" | "circle" | "cylinder"
         self._uv_glw = None
         self._uv_plot = None
         self._hist_plot = None
@@ -120,7 +111,6 @@ class CloudetAppWindow(
         self._rd_loading_step = False
         self._rd_form_entity_id: str | None = None
         self._view_frame: RigidFrame | None = None
-        self._groups_synced_dir: Path | None = None
 
         self.setWindowTitle(f"cloudet - {self.project_dir.name}")
         self.resize(1760, 980)
@@ -156,23 +146,14 @@ class CloudetAppWindow(
         self._refresh_frame_overlay()
         self.statusBar().showMessage(self._status_default)
 
-        if cloud_path:
-            self.cloud_edit_path = cloud_path
-        else:
-            manifest = load_manifest(self.project_dir)
-            self.cloud_edit_path = (
-                manifest.get("source", {}).get("path", "") if manifest else ""
-            )
-        if self.cloud_edit_path:
-            self.cloud_label.setText(Path(self.cloud_edit_path).name)
-            self.cloud_label.setToolTip(self.cloud_edit_path)
+        manifest = load_manifest(self.project_dir) or {}
+        self._set_cloud_source(cloud_path or manifest.get("source", {}).get("path", ""))
         self._update_source_meta()
         self._ms_setup(self.project_dir)
         if cloud_path and self._ms_root is not None:
             self._guard(lambda: self._ms_open_cloud(cloud_path))
         self._update_project_labels()
-        if hasattr(self, "_ws_on_project_changed"):
-            self._ws_on_project_changed()
+        self._ws_on_project_changed()
 
 
 def run_cloudet_qt(project_dir: str, cloud_path: str | None = None) -> None:

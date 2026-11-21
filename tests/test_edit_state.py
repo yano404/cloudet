@@ -1,0 +1,122 @@
+"""The window's edit state is the model: read-only views, fit edit helpers, GUI caches."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+
+from cloudet.project.model import Group, InMemoryRepository  # noqa: E402
+from cloudet.ui.edit_state import EditStateMixin, EntityAux, entity_signature  # noqa: E402
+
+# Attributes owned by ProjectModel; UI code reads them, never assigns them.
+MODEL_OWNED = {
+    "groups",
+    "active_group_id",
+    "next_group_id",
+    "_tree_focus",
+    "_active_plane_index",
+    "_active_circle_index",
+    "_active_cylinder_index",
+    "_ms_current",
+    "_ms_phase",
+}
+
+
+def test_ui_code_never_assigns_model_owned_state():
+    ui = Path(__file__).resolve().parents[1] / "cloudet" / "ui"
+    bad = []
+    for path in sorted(ui.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            targets = []
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                targets = [node.target]
+            for t in targets:
+                if (
+                    isinstance(t, ast.Attribute)
+                    and isinstance(t.value, ast.Name)
+                    and t.value.id == "self"
+                    and t.attr in MODEL_OWNED
+                ):
+                    bad.append(f"{path.name}:{node.lineno} self.{t.attr}")
+    assert not bad, "edit state must change through ProjectModel commands:\n" + "\n".join(bad)
+
+
+class _W(EditStateMixin):
+    def __init__(self, groups):
+        self.redraws = []
+        self._init_edit_state(InMemoryRepository({("register", "s"): tuple(groups)}))
+        self.model.open_scan("s")
+        self.redraws.clear()
+
+    def _render_edit_state(self, change):
+        self.redraws.append(change)
+
+
+def _fit():
+    return {
+        "planes": [
+            {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0},
+            {"plane_index": 3, "normal": [0.0, 1.0, 0.0], "d": 1.0},
+        ],
+        "circles": [
+            {"circle_index": 0, "center": [0, 0, 0], "normal": [0, 0, 1], "diameter_mm": 20.32,
+             "support_plane_index": 0},
+            {"circle_index": 1, "center": [9, 0, 0], "normal": [0, 0, 1], "diameter_mm": 20.32,
+             "support_plane_index": 3},
+        ],
+    }
+
+
+def test_views_are_frozen_and_follow_the_model():
+    w = _W([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
+    (g,) = w.groups
+    assert g["visible"] and len(g["color"]) == 3
+    with pytest.raises(TypeError):
+        g["name"] = "x"
+    with pytest.raises(TypeError):
+        g["fit"]["planes"].append({})
+    with pytest.raises(AttributeError):
+        w.active_group_id = 1
+    assert w.groups is w.groups  # cached per model state
+    w.model.set_hidden([0])
+    assert not w.groups[0]["visible"] and len(w.redraws) == 1
+
+
+def test_entity_helpers_are_single_commands():
+    w = _W([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
+    w._set_entity(0, "plane", 3, name="wall")
+    assert w.groups[0]["fit"]["planes"][1]["name"] == "wall"
+    w._set_entity(0, "plane", 3, name=None)
+    assert "name" not in w.groups[0]["fit"]["planes"][1]
+    assert w._append_entity(0, "circle", {"center": [1, 1, 0], "diameter_mm": 5.0}) == 2
+    gone = w._remove_entities(0, "plane", [3])
+    assert [p["plane_index"] for p in gone] == [3]
+    fit = w.groups[0]["fit"]
+    assert [p["plane_index"] for p in fit["planes"]] == [0]
+    assert [c["circle_index"] for c in fit["circles"]] == [0, 2]  # circle on p3 dropped
+    w._remove_entities(0, "plane", [0])
+    assert w.groups[0]["fit"] is None
+    assert len(w.redraws) == 5
+    with pytest.raises(KeyError):
+        w._set_entity(0, "plane", 9, name="x")
+
+
+def test_entity_aux_keys_on_content_not_name():
+    aux = EntityAux(max_entries=2)
+    p = {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.5, "inlier_local": np.arange(5)}
+    aux.slot("s", p)["uv"] = 1
+    renamed = {**p, "name": "floor", "uv": "ignored"}
+    assert aux.slot("s", renamed)["uv"] == 1
+    refit = {**p, "d": 0.6}
+    assert aux.slot("s", refit) == {}
+    assert aux.slot("other", p) == {}  # scoped per scan
+    assert entity_signature(p) == entity_signature(dict(Group(id=0, name="", indices=[], fit={"planes": [p]}).fit["planes"][0]))
+    aux.slot("x", {"plane_index": 9})
+    assert len(aux._slots) == 2  # bounded

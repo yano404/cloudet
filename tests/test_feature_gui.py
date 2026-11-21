@@ -19,9 +19,11 @@ if "pyvista" not in sys.modules:
 from PySide6.QtWidgets import QApplication, QMainWindow, QTableWidget
 
 from cloudet.core.plane import Plane
+from cloudet.project.model import Group, InMemoryRepository
 from cloudet.project.schema import plane_to_json
 from cloudet.project.store import CloudetSettings, load_settings, save_settings
 from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_mixin import CircularFeatureMixin
 from cloudet.ui.uv_mixin import UvMixin
 
@@ -49,30 +51,20 @@ def _face(features, *, normal_sign=1.0, seed=0):
     return np.c_[xy[keep], z[keep]]
 
 
-class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin):
+class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin, EditStateMixin):
     def __init__(self, pts, plane):
         super().__init__()
         self.project_dir = Path("/tmp/cloudet-feature-gui-test")
         self.settings = CloudetSettings()
-        self.full_points = pts
-        self.groups = [{
-            "id": 0,
-            "name": "G0",
-            "indices": np.arange(len(pts)),
-            "fit": {"planes": [{
-                "plane_index": 0,
-                **plane_to_json(plane),
-                "n_points": len(pts),
-                "status": "ok",
-                "mad_sigma_mm": 0.015,
-                "threshold_mm": 0.5,
-            }]},
-        }]
-        self.active_group_id = 0
-        self._active_plane_index = 0
-        self._active_circle_index = 0
-        self._active_cylinder_index = 0
-        self._tree_focus = "plane"
+        self._set_cloud(pts)
+        g = Group(id=0, name="G0", indices=np.arange(len(pts)), fit={"planes": [{
+            "plane_index": 0,
+            **plane_to_json(plane),
+            "n_points": len(pts),
+            "status": "ok",
+            "mad_sigma_mm": 0.015,
+            "threshold_mm": 0.5,
+        }]})
         self._uv_glw = self._uv_plot = self._hist_plot = self._uv_img = None
         self._uv_cbar = self._uv_roi = self._uv_cmap = self._hist_bar = None
         self._hist_lines = []
@@ -82,6 +74,9 @@ class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin):
         self._uv_map_mode = "base"
         self.status_messages: list[str] = []
         self._build_uv_dock()
+        self._init_edit_state(InMemoryRepository({("register", "s"): (g,)}))
+        self.model.open_scan("s")
+        self.model.select(0, "plane", 0)
 
     def _status(self, message):
         self.status_messages.append(str(message))
@@ -101,11 +96,15 @@ class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin):
     def _reduction_fill_bind_combo(self):
         pass
 
+    # Stand-ins for the parts of the window this harness leaves out.
+    def _sync_group_actors(self):
+        pass
+
     def circles(self):
         return self.groups[0]["fit"].get("circles") or []
 
     def to_uv(self, xyz):
-        b = self.groups[0]["fit"]["planes"][0]["uv_basis"]
+        b = self._aux(self.groups[0]["fit"]["planes"][0])["uv_basis"]
         w = np.asarray(xyz, float) - b["center"]
         return float(w @ b["u"]), float(w @ b["v"])
 
@@ -149,12 +148,11 @@ def test_second_detection_keeps_its_candidates(qapp):
 
 def test_click_fit_sets_face_side_when_sticker_is_below_the_normal(qapp):
     w = _window(qapp, [(10.0, -5.0, -0.31)], [0, 0, 1])  # face seen from -z
-    p = w.groups[0]["fit"]["planes"][0]
-    assert "feature_side" not in p
+    assert "feature_side" not in w.groups[0]["fit"]["planes"][0]
     w.feat_click_btn.setChecked(True)
     u, v = w.to_uv([13.0, -2.0, 0.0])
     assert w._on_uv_click(u, v)
-    assert p["feature_side"] == -1
+    assert w.groups[0]["fit"]["planes"][0]["feature_side"] == -1
     (c,) = w.circles()
     assert np.hypot(c["center"][0] - 10.0, c["center"][1] + 5.0) < 0.03
     assert c["normal_offset_mm"] > 0.2
@@ -184,8 +182,7 @@ def test_residual_map_includes_sticker_tops(qapp):
     """Plane inliers (~tens of µm) must not hide sticker faces on the u–v map."""
     cx, cy, h = -25.0, -20.0, 0.31
     w = _window(qapp, [(cx, cy, h)], [0, 0, 1])
-    p = w.groups[0]["fit"]["planes"][0]
-    uv = p["uv"]
+    uv = w._aux(w.groups[0]["fit"]["planes"][0])["uv"]
     assert uv["map_band_mm"] >= h
     # Sticker tops must appear somewhere on the map (not only fit inliers).
     assert float(np.nanmax(np.abs(uv["mean"]))) == pytest.approx(h, abs=0.08)

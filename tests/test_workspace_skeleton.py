@@ -18,6 +18,7 @@ from cloudet.registration import Scan, ScanSet
 from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
 from cloudet.registration.scans import save_scans
 from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.scans_mixin import MultiScanMixin
 from cloudet.ui.workspace import (
     WORKSPACE_INFO,
@@ -29,12 +30,10 @@ from cloudet.ui.workspace import (
 from cloudet.ui.workspace_mixin import WorkspaceMixin
 
 
-class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, QMainWindow):
+class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, EditStateMixin, QMainWindow):
     def __init__(self, root: Path):
         super().__init__()
         self.project_dir = root
-        self.groups = []
-        self.full_points = np.zeros((0, 3))
         self._n_displayed = 0
         self._status_default = "Ready"
         self._settings_help_targets = {}
@@ -69,20 +68,54 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, QMainWindow):
     def _guard(self, fn, *, busy=True):
         return fn()
 
-    def _clear_all(self):
-        self.groups = []
-
-    def _load_cloud(self):
+    def _reset_scan_view(self):
         pass
 
-    def _load_all(self):
-        self._ms_mark_saved()
+    def _check_groups_fit_cloud(self):
+        pass
+
+    def _reduction_enter_scan(self, key):
+        return ""
+
+    def _reduction_forget_sessions(self):
+        pass
+
+    def _reduction_unsaved(self):
+        return []
+
+    def _load_cloud(self, *, ensure_grid=None):
+        pass
 
     def _save_all(self):
         pass
 
-    def _save_groups_to_disk(self):
-        self._ms_mark_saved()
+    # Stand-ins for the parts of the window this harness leaves out.
+    def _rg_reload(self):
+        pass
+
+    def _sync_group_actors(self):
+        pass
+
+    def _show_uv_for_selection(self):
+        pass
+
+    def _reduction_fill_bind_combo(self):
+        pass
+
+    def _refresh_base_actor(self):
+        pass
+
+    def _update_source_meta(self):
+        pass
+
+    def _cancel_grid_worker(self):
+        pass
+
+    def _schedule_grid_build(self):
+        pass
+
+    def _source_cloud_path(self):
+        return ""
 
     def _update_project_labels(self):
         pass
@@ -187,8 +220,7 @@ def test_workspace_toolbar_actions_swap(ws_win, qapp):
 
 
 def test_browser_lists_scans(ws_win, qapp):
-    ws_win.groups = [{"id": 0, "name": "G0", "indices": np.arange(3), "visible": True,
-                      "color": (0.9, 0.2, 0.2), "fit": None}]
+    ws_win.model.add_group(np.arange(3), name="G0")
     ws_win._ws_set(WS_MARK, confirm=False)
     qapp.processEvents()
     assert ws_win.tree.topLevelItemCount() == 2

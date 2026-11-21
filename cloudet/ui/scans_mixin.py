@@ -5,11 +5,11 @@ project: clouds are added with Add scans (files or a folder; they are
 referenced, not copied). Phase **Register** keeps groups in
 ``scans/<scan_id>/`` (markers / stickers); phase **Measure** in
 ``measure/<scan_id>/`` (detector faces). Display and pick caches always live
-in ``scans/<id>/cache/``. Only one scan's cloud is in memory; group edits for
-visited scans stay in a per-phase :class:`~cloudet.project.session.ScanSessionStore`
-when switching. **Save All** writes every dirty scan in the current phase to
-disk (loading each cloud as needed). Closing the project or changing phase
-asks when any scan is dirty.
+in ``scans/<id>/cache/``. Only one scan's cloud is in memory. Group edits of
+every scan and phase live in :class:`~cloudet.project.model.ProjectModel`
+(``self.model``); switching scans only changes which one is open. **Save All**
+writes every dirty scan in the current phase (reading each cloud as needed).
+Closing the project or changing phase asks when any scan is dirty.
 The Markers and Registration docks are Register-only. Checked scans are drawn
 with the open one, as exported or (Registered / Measure) placed by the last
 registration.
@@ -49,21 +49,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.core.plyio import read_ply_count
-from cloudet.project.session import CloudRamCache, ScanSessionStore, cloud_cache_key
-from cloudet.project.store import prune_groups
+from cloudet.core.plyio import read_ply_count, read_ply_xyz
+from cloudet.project.model import PHASES, DiskGroupRepository
+from cloudet.project.session import CloudRamCache, cloud_cache_key
+from cloudet.project.store import SourceInfo
 from cloudet.registration.markers import load_markers
 from cloudet.registration.multiscan import (
     PHASE_MEASURE,
     PHASE_REGISTER,
     add_scans,
-    groups_fingerprint,
     import_single_project,
     is_multiscan,
     is_new_project,
-    live_group_docs,
-    load_phase_docs,
-    load_scan_docs,
     phase_dir,
     ply_files_in,
     propose_scans,
@@ -75,12 +72,13 @@ from cloudet.registration.multiscan import (
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
 from cloudet.ui.feature_mixin import sigma_text
-from cloudet.ui.qt_helpers import route_vtk_messages_to_file
 from cloudet.ui.widgets import UI_STYLE
+from cloudet.ui.window_state import WindowState
 
 MARKER_COLUMNS = ("Scan", "Name", "Export as", "Scans", "x", "y", "z", "h µm", "σ µm", "mis %", "Status")
 OVERLAY_COLORS = ("#e07b39", "#3a8fd6", "#4f9e4f", "#a85aa8", "#c9a227", "#d65a7a", "#3fa8a0", "#8a6d3b")
 OPEN_SCAN_COLOR = "#d1d1d1"  # the base cloud's grey
+SINGLE_SCAN_ID = "."  # model key of the one scan of a single-scan project
 
 
 def _rings(circles: list[dict], n: int = 64):
@@ -136,16 +134,20 @@ def _cone_axes(centers: np.ndarray, half_mm: float = 6.0):
     return np.asarray(pts, dtype=np.float64), np.asarray(lines, dtype=np.int64)
 
 
-class MultiScanMixin:
-    _ms_root: Path | None = None
-    _ms_scans = None
-    _ms_current: str | None = None
-    _ms_saved_fp: str | None = None
-    _ms_phase: str = PHASE_REGISTER
-    _ms_store: ScanSessionStore
+class MultiScanMixin(WindowState):
     # At most one decoded cloud besides the open scan (point-budget capped).
-    _ms_cloud_ram: CloudRamCache
     _MS_CLOUD_CACHE_MAX = 1
+
+    @property
+    def _ms_current(self) -> str | None:
+        """The open scan of a multi-scan project (None in a single-scan project)."""
+        if self._ms_root is None or self.model is None:
+            return None
+        return self.model.open_sid
+
+    @property
+    def _ms_phase(self) -> str:
+        return PHASE_REGISTER if self.model is None else self.model.phase
 
     # ------------------------------------------------------------------
     # PROJECT card: scan row
@@ -241,11 +243,11 @@ class MultiScanMixin:
         self._build_project_menu()
 
     def _ms_selected_sid(self) -> str | None:
-        items = self.sc_tree.selectedItems() if hasattr(self, "sc_tree") else []
+        items = self.sc_tree.selectedItems() if self.sc_tree is not None else []
         return items[0].data(0, Qt.UserRole) if items else None
 
     def _ms_sync_open_btn(self) -> None:
-        if hasattr(self, "ms_open_btn"):
+        if self.ms_open_btn is not None:
             sid = self._ms_selected_sid()
             self.ms_open_btn.setEnabled(sid is not None and sid != self._ms_current)
 
@@ -274,40 +276,51 @@ class MultiScanMixin:
         for name in ("ms_add_files_act", "ms_add_folder_act"):
             if hasattr(self, name):
                 getattr(self, name).setEnabled(multi)
-        if hasattr(self, "ms_import_act"):
+        if self.ms_import_act is not None:
             self.ms_import_act.setEnabled(
                 multi and not self._ms_is_measure() and bool(self._ms_scan_ids())
             )
 
     def _ms_setup(self, path: Path) -> None:
-        """Multi-scan mode for a folder with scans.json or a new folder, else single-scan."""
-        self._ms_current = None
-        self._ms_saved_fp = None
-        self._ms_phase = PHASE_REGISTER
-        self._ms_store = ScanSessionStore(phase=PHASE_REGISTER)
+        """Multi-scan mode for a folder with scans.json or a new folder, else single-scan.
+
+        Starts a fresh edit model for the project and opens a scan (index only).
+        """
+        self._reduction_forget_sessions()
         self._ms_overlay_ids = set()
         self._ms_overlay_cache = {}
         self._ms_point_counts = {}
         self._ms_marker_set = None
-        max_pts = 20_000_000
-        if hasattr(self, "settings") and getattr(self.settings, "view", None) is not None:
-            max_pts = int(getattr(self.settings.view, "cloud_cache_max_points", max_pts))
         self._ms_cloud_ram = CloudRamCache(
-            max_entries=int(getattr(self, "_MS_CLOUD_CACHE_MAX", 1)),
-            max_points=max_pts,
+            max_entries=int(self._MS_CLOUD_CACHE_MAX),
+            max_points=self._ms_cloud_cache_budget(),
         )
+        detection = lambda: self.settings.detection  # noqa: E731
         if is_multiscan(path) or is_new_project(path):
             self._ms_root = Path(path)
             self._ms_scans = load_scans(path) or ScanSet()
+            repo = DiskGroupRepository(
+                root=self._ms_root,
+                points_for=self._ms_points_for,
+                source_for=self._ms_source_for,
+                detection_for=detection,
+            )
         else:
             self._ms_root = None
             self._ms_scans = None
+            repo = DiskGroupRepository(
+                dir_for=lambda _phase, _sid: self.project_dir,
+                points_for=self._single_points_for,
+                source_for=self._single_source_for,
+                detection_for=detection,
+            )
+        self._init_edit_state(repo)
         multi = self._ms_root is not None
-        if hasattr(self, "ms_row"):
+        if self.ms_row is not None:
             # Workspace Browser replaces this list; keep it only for harnesses
             # without a Browser dock (and even then only when multi-scan).
-            self.ms_row.setVisible(multi and not hasattr(self, "browser_dock"))
-        if hasattr(self, "ms_register_btn"):
+            self.ms_row.setVisible(multi and self.browser_dock is None)
+        if self.ms_register_btn is not None:
             self.ms_register_btn.setChecked(True)
         self._ms_fill_scan_list()
         self._ms_sync_actions()
@@ -315,7 +328,7 @@ class MultiScanMixin:
         for name in ("open_cloud_btn", "load_cloud_btn"):
             if hasattr(self, name):
                 getattr(self, name).setEnabled(not multi)
-        if hasattr(self, "source_card"):
+        if self.source_card is not None:
             self.source_card.setVisible(not multi)
         self._ms_draw_overlays()
         if multi:
@@ -331,16 +344,66 @@ class MultiScanMixin:
             else:
                 self._status("new project: add point clouds under PROJECT → Add scans")
             self._markers_refresh(reload_disk=True)
-        if hasattr(self, "_rg_reload"):
-            self._rg_reload()
-        if hasattr(self, "_ws_on_project_changed"):
-            self._ws_on_project_changed()
+        else:
+            self._open_single_scan()
+        self._rg_reload()
+        self._ws_on_project_changed()
+
+    def _open_single_scan(self) -> None:
+        """Open the groups of a single-scan project (``project_dir/groups``)."""
+        self._reset_scan_view()
+        self.model.open_scan(SINGLE_SCAN_ID)
+        if len(self.full_points):
+            try:
+                self._check_groups_fit_cloud()
+            except ValueError as e:
+                self._set_cloud(None)
+                if self.plotter is not None:
+                    self.plotter.remove_actor("base", render=False)
+                self._status(f"cloud unloaded: {e}")
+            self._refresh_group_actors()
+        note = self._reduction_enter_scan((PHASE_REGISTER, SINGLE_SCAN_ID))
+        if self.groups or note:
+            self._status(f"loaded {len(self.groups)} groups{note}")
+
+    def _single_points_for(self, _sid: str) -> np.ndarray:
+        if len(self.full_points) == 0:
+            raise ValueError("load the point cloud before saving")
+        return self.full_points
+
+    def _single_source_for(self, _sid: str) -> SourceInfo:
+        path = self._source_cloud_path()
+        return SourceInfo(
+            path=path,
+            n_points=len(self.full_points),
+            size_bytes=Path(path).stat().st_size if path and Path(path).is_file() else None,
+        )
+
+    def _ms_points_for(self, sid: str) -> np.ndarray:
+        """Source cloud of ``sid`` for saving its groups (open scan, RAM cache, else the PLY)."""
+        if sid == self._ms_current and len(self.full_points):
+            return self.full_points
+        cloud = resolve_cloud_path(self._ms_root, self._ms_scans.get(sid))
+        slot = self._ms_cloud_ram.peek(sid, key=cloud_cache_key(cloud))
+        if slot is not None:
+            return slot["points"]
+        self._status(f"{sid}: reading {cloud.name} to save its groups ...")
+        QApplication.processEvents()
+        return read_ply_xyz(cloud)
+
+    def _ms_source_for(self, sid: str) -> SourceInfo:
+        cloud = resolve_cloud_path(self._ms_root, self._ms_scans.get(sid))
+        return SourceInfo(
+            path=str(cloud),
+            n_points=int(read_ply_count(cloud)),
+            size_bytes=cloud.stat().st_size if cloud.is_file() else None,
+        )
 
     def _ms_scan_ids(self) -> list[str]:
         return [s.id for s in self._ms_scans.enabled()] if self._ms_scans is not None else []
 
     def _ms_is_measure(self) -> bool:
-        return getattr(self, "_ms_phase", PHASE_REGISTER) == PHASE_MEASURE
+        return self._ms_phase == PHASE_MEASURE
 
     def _ms_phase_dir(self, sid: str) -> Path:
         return phase_dir(self._ms_root, sid, self._ms_phase)
@@ -351,30 +414,11 @@ class MultiScanMixin:
             return scan_dir(self._ms_root, self._ms_current)
         return self.project_dir
 
-    def _ms_load_docs(self, sid: str) -> list[dict]:
-        return load_phase_docs(self._ms_root, sid, self._ms_phase)
-
-    def _ms_sticker_circles(self, sid: str) -> list[dict]:
+    def _ms_sticker_circles(self, sid: str) -> list:
         """Sticker / circular-feature rings for 3D markers (Register only)."""
         if self._ms_is_measure():
             return []
-        session = self._ms_groups_for(sid)
-        if session is not None:
-            return [
-                c
-                for g in session
-                for c in ((g.get("fit") or {}).get("circles") or [])
-            ]
-        docs = getattr(self, "_mk_disk_docs", {}).get(sid)
-        if docs is None:
-            docs = load_scan_docs(self._ms_root, sid)
-        return [
-            c for d in docs for c in (d.get("fit") or {}).get("circles") or []
-        ]
-
-    def _ms_saved_circles(self, sid: str) -> list[dict]:
-        """Alias kept for older call sites."""
-        return self._ms_sticker_circles(sid)
+        return [c for g in self.model.summaries(sid, phase=PHASE_REGISTER) for c in g.entities("circle")]
 
     def _ms_reload_marker_set(self) -> None:
         self._ms_marker_set = (
@@ -385,65 +429,31 @@ class MultiScanMixin:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
         if self._ms_is_measure() or self._ms_root is None:
             return []
-        if getattr(self, "_ms_marker_set", None) is None:
+        if self._ms_marker_set is None:
             self._ms_reload_marker_set()
         ms = self._ms_marker_set
         if ms is None:
             return []
         return [o for o in ms.observations if o.scan == sid and o.kind == "cone"]
 
-    def _ms_disk_docs(self, sid: str, *, refresh: bool = False) -> list[dict]:
-        """Register-phase group docs for a non-open scan (cached)."""
-        cache = self.__dict__.setdefault("_mk_disk_docs", {})
-        if refresh or sid not in cache:
-            if self._ms_root is None:
-                cache[sid] = []
-            else:
-                cache[sid] = load_scan_docs(self._ms_root, sid)
-        return cache[sid]
-
-    def _ms_marker_count(self, sid: str, *, docs: list[dict] | None = None) -> int:
-        """Stickers in groups + cone observations in markers.json."""
-        session = self._ms_groups_for(sid)
+    def _ms_marker_count(self, sid: str) -> int:
+        """Register: stickers in groups + cones in markers.json. Measure: groups."""
+        summaries = self.model.summaries(sid)
         if self._ms_is_measure():
-            if docs is None:
-                if session is not None:
-                    docs = live_group_docs(session)
-                else:
-                    docs = self._ms_load_docs(sid)
-            return len(docs)
-        if session is not None:
-            n_stickers = sum(
-                len((g.get("fit") or {}).get("circles") or []) for g in session
-            )
-        else:
-            if docs is None:
-                # Important: empty list [] is a valid cache miss trap if we used
-                # ``.get(sid) is None`` — only reload when the key is absent.
-                docs = self._ms_disk_docs(sid)
-            n_stickers = sum(
-                len((d.get("fit") or {}).get("circles") or []) for d in docs
-            )
+            return len(summaries)
+        n_stickers = sum(len(g.entities("circle")) for g in summaries)
         return n_stickers + len(self._ms_cone_observations(sid))
 
     def _ms_sync_phase_ui(self) -> None:
         multi = self._ms_root is not None
         measure = multi and self._ms_is_measure()
         register = multi and not measure
-        # Dock visibility: WorkspaceMixin owns it when present. Harnesses
-        # without a workspace keep the old Register-shows-Markers rule.
-        if hasattr(self, "_ws_apply_docks"):
-            self._ws_apply_docks()
-        else:
-            if hasattr(self, "markers_dock"):
-                self.markers_dock.setVisible(register)
-            if hasattr(self, "registration_dock"):
-                self.registration_dock.setVisible(register)
-        if hasattr(self, "project_card") and hasattr(self.project_card, "_section_toggle"):
+        self._ws_apply_docks()  # dock visibility is the workspace's
+        if self.project_card is not None and hasattr(self.project_card, "_section_toggle"):
             self.project_card._section_toggle.setText("PROJECT")
-        if hasattr(self, "groups_title"):
+        if self.groups_title is not None:
             self.groups_title.setText("GROUPS")
-        if hasattr(self, "sc_tree"):
+        if self.sc_tree is not None:
             self.sc_tree.setHeaderLabels(
                 ["Scan", "Points", "Groups" if measure else "Markers"]
             )
@@ -451,11 +461,11 @@ class MultiScanMixin:
                 "Check a scan to overlay it with the open one. "
                 "Double-click or Open loads that scan's cloud."
             )
-        if hasattr(self, "sc_names_cb"):
+        if self.sc_names_cb is not None:
             # Marker name labels only apply while editing scans/<id>/.
             self.sc_names_cb.setVisible(register or not multi)
-        if hasattr(self, "sc_reg_cb"):
-            has_tf = bool(getattr(self, "_ms_transforms", {}))
+        if self.sc_reg_cb is not None:
+            has_tf = bool(self._ms_transforms)
             if measure and has_tf:
                 self.sc_reg_cb.setChecked(True)
                 self.sc_reg_cb.setEnabled(False)
@@ -473,42 +483,34 @@ class MultiScanMixin:
                 self.sc_reg_cb.setEnabled(multi and has_tf)
                 if not has_tf:
                     self.sc_reg_cb.setChecked(False)
-        if hasattr(self, "ms_import_act"):
+        if self.ms_import_act is not None:
             self.ms_import_act.setEnabled(register and bool(self._ms_scan_ids()))
-        if hasattr(self, "_ws_fill_browser"):
-            self._ws_fill_browser()
-        if hasattr(self, "_update_project_labels"):
-            self._update_project_labels()
+        self._ws_fill_browser()
+        self._update_project_labels()
 
     def _ms_set_phase(self, phase: str) -> None:
         if self._ms_root is None or phase == self._ms_phase:
-            if hasattr(self, "ms_register_btn"):
+            if self.ms_register_btn is not None:
                 (self.ms_measure_btn if self._ms_is_measure() else self.ms_register_btn).setChecked(True)
             return
         if not self._ms_confirm_leave(f"Save all dirty scans before switching to {phase}?"):
-            if hasattr(self, "ms_register_btn"):
+            if self.ms_register_btn is not None:
                 (self.ms_measure_btn if self._ms_is_measure() else self.ms_register_btn).setChecked(True)
             return
-        self._ms_commit_current()
-        self._ms_phase = phase
-        self._ms_store.set_phase(phase)
-        if hasattr(self, "ms_register_btn"):
-            (self.ms_measure_btn if phase == PHASE_MEASURE else self.ms_register_btn).setChecked(True)
-        self._ms_sync_phase_ui()
         cur = self._ms_current
         had_cloud = len(self.full_points) > 0
-        # Live groups belong to the previous phase; do not commit them into the
-        # new phase when _ms_switch runs.
-        self._ms_current = None
-        self._ms_saved_fp = None
-        self.groups = []
+        # Each phase has its own groups for the same scan; the model keeps both.
+        self.model.set_phase(phase)
+        if self.ms_register_btn is not None:
+            (self.ms_measure_btn if phase == PHASE_MEASURE else self.ms_register_btn).setChecked(True)
+        self._ms_sync_phase_ui()
         if cur is not None:
             self._ms_switch(cur, load_cloud=had_cloud)
         else:
             self._ms_fill_scan_list()
             self._ms_draw_overlays()
         if phase == PHASE_MEASURE:
-            if not getattr(self, "_ms_transforms", {}):
+            if not self._ms_transforms:
                 self._status(
                     "Measure — no registration yet; overlays stay as exported. "
                     "Align in Register first."
@@ -521,82 +523,18 @@ class MultiScanMixin:
         else:
             self._status("Register — stickers & cones, then Align. Switch to Measure after Export.")
 
-    def _ms_commit_current(self) -> None:
-        """Write the open scan's live groups into the session store (explicit only)."""
-        if self._ms_root is None or self._ms_current is None:
-            return
-        disk_fp = self._ms_saved_fp
-        if disk_fp is None:
-            disk_fp = groups_fingerprint([])
-        self._ms_store.put(self._ms_current, self.groups, disk_fp=disk_fp)
-
-    def _ms_apply_edit_state(self, sid: str) -> bool:
-        """Restore groups from the session store. Returns True if an entry existed."""
-        entry = self._ms_store.get(sid)
-        if entry is None:
-            return False
-        self.groups = entry.groups
-        self._ms_saved_fp = entry.disk_fp
-        if self.groups:
-            ids = sorted(int(g["id"]) for g in self.groups)
-            self.active_group_id = ids[0]
-            self.next_group_id = ids[-1] + 1
-        else:
-            self.active_group_id = None
-            self.next_group_id = 0
-        if hasattr(self, "_refresh_tree"):
-            self._refresh_tree()
-        if hasattr(self, "_refresh_group_actors"):
-            self._refresh_group_actors()
-        if hasattr(self, "_sync_action_states"):
-            self._sync_action_states()
-        if hasattr(self, "_show_uv_for_selection"):
-            try:
-                self._show_uv_for_selection()
-            except Exception:
-                pass
-        return True
-
-    def _ms_groups_for(self, sid: str) -> list[dict] | None:
-        """Live / session groups for ``sid``, or None if that scan was never opened."""
-        if sid == self._ms_current:
-            return self.groups
-        store = getattr(self, "_ms_store", None)
-        if store is None:
-            return None
-        entry = store.get(sid)
-        return None if entry is None else entry.groups
-
-    def _ms_sid_dirty(self, sid: str) -> bool:
-        if sid == self._ms_current:
-            return self._ms_store.is_dirty(
-                sid,
-                live_groups=self.groups,
-                live_disk_fp=self._ms_saved_fp,
-            )
-        return self._ms_store.is_dirty(sid)
-
     def _ms_dirty_sids(self) -> list[str]:
-        """Scan ids in the current phase with groups that differ from disk.
-
-        Read-only: never writes the session store.
-        """
-        if self._ms_root is None:
+        """Scan ids in the current phase with groups that differ from disk."""
+        if self._ms_root is None or self.model is None:
             return []
-        return self._ms_store.dirty_sids(
-            live_sid=self._ms_current,
-            live_groups=self.groups if self._ms_current is not None else None,
-            live_disk_fp=self._ms_saved_fp,
-        )
+        return self.model.dirty_sids()
 
     def _ms_dirty(self) -> bool:
-        if self._ms_root is None:
-            return False
         return bool(self._ms_dirty_sids())
 
-    def _ms_ask_unsaved(self, action: str) -> str:
-        """'save' | 'discard' | 'cancel' when any scan in the phase is dirty."""
-        dirty = self._ms_dirty_sids()
+    def _ms_ask_unsaved(self, action: str, dirty: list[str] | None = None) -> str:
+        """'save' | 'discard' | 'cancel' when scans are dirty."""
+        dirty = self._ms_dirty_sids() if dirty is None else dirty
         box = QMessageBox(self)
         box.setWindowTitle("Unsaved groups")
         listed = ", ".join(dirty[:8]) + ("…" if len(dirty) > 8 else "")
@@ -609,67 +547,22 @@ class MultiScanMixin:
         return {QMessageBox.Save: "save", QMessageBox.Discard: "discard"}.get(ans, "cancel")
 
     def _ms_discard_dirty(self) -> None:
-        """Drop session edits for dirty scans (reload open scan from disk)."""
-        self._ms_store.discard_dirty()
-        if self._ms_current is not None:
-            # Open scan may still hold live dirty groups; force unread then reload.
-            self._ms_store.discard(self._ms_current)
-            had_cloud = len(self.full_points) > 0
-            self._ms_switch(self._ms_current, load_cloud=had_cloud)
-
-    def _ms_save_current(self) -> None:
-        """Write every dirty scan in the current phase (same as Save All)."""
-        self._ms_save_all_scans()
+        """Drop the edits of every dirty scan in the phase (the open scan reloads)."""
+        self.model.discard_all()
 
     def _ms_save_all_scans(self) -> None:
-        """Write dirty session scans in this phase to disk (loads each cloud)."""
+        """Write every dirty scan in this phase (closed scans read their cloud to save)."""
         if self._ms_root is None:
             raise ValueError("not a multi-scan project")
-        if self._ms_current is None:
-            raise ValueError("multi-scan project: open a scan first (PROJECT scan list)")
-        dirty = self._ms_dirty_sids()
-        if not dirty:
-            if self.groups:
-                dirty = [self._ms_current]
-            elif getattr(self, "_groups_synced_dir", None) == self.project_dir:
-                prune_groups(self.project_dir, [])
-                self._ms_mark_saved()
-                self._status(f"saved 0 groups to {self.project_dir / 'groups'}")
-                return
-            else:
-                raise ValueError("no groups to save")
-        cur = self._ms_current
-        had_cloud = len(self.full_points) > 0
-        notes: list[str] = []
-        try:
-            for sid in dirty:
-                if sid != self._ms_current or len(self.full_points) == 0:
-                    self._ms_switch(sid, load_cloud=True)
-                if len(self.full_points) == 0:
-                    raise ValueError(f"{sid}: cloud not loaded")
-                if not self.groups:
-                    if getattr(self, "_groups_synced_dir", None) == self.project_dir:
-                        prune_groups(self.project_dir, [])
-                    self._ms_mark_saved()
-                    notes.append(f"{sid} (0)")
-                    continue
-                self._save_groups_to_disk()
-                notes.append(f"{sid} ({len(self.groups)})")
-        finally:
-            if self._ms_current != cur or (had_cloud and len(self.full_points) == 0):
-                self._ms_switch(cur, load_cloud=had_cloud)
+        saved = self.model.save_all()
+        if not saved:
+            self._status("nothing to save")
+            return
+        notes = [f"{sid} ({len(self.model.groups(sid))})" for sid in saved]
         self._status(f"saved scans: {', '.join(notes)}")
 
-    def _ms_mark_saved(self) -> None:
-        """Called after the open scan's groups were saved or loaded."""
-        if self._ms_root is not None and self._ms_current is not None:
-            self._ms_store.mark_saved(self._ms_current, self.groups)
-            self._ms_saved_fp = groups_fingerprint(self.groups)
-            self._markers_refresh(reload_disk=True)
-            self._ms_fill_scan_list()
-
     def _ms_confirm_leave(self, action: str) -> bool:
-        """Ask when any scan in the phase is dirty (phase change / close)."""
+        """Ask when any scan in the phase is dirty (phase change)."""
         if not self._ms_dirty():
             return True
         ans = self._ms_ask_unsaved(action)
@@ -681,38 +574,43 @@ class MultiScanMixin:
             self._ms_discard_dirty()
         return True
 
+    def _ms_on_edit_state_changed(self, change) -> None:
+        """Previews that show groups of all scans (marker counts, rings, table)."""
+        if change.kinds - {"view"}:
+            self._markers_refresh(clouds=False)
+
     def _ms_cloud_cache_budget(self) -> int:
-        if hasattr(self, "settings") and getattr(self.settings, "view", None) is not None:
+        if self.settings is not None and getattr(self.settings, "view", None) is not None:
             return int(getattr(self.settings.view, "cloud_cache_max_points", 20_000_000))
         return 20_000_000
 
     def _ms_cloud_cache_put(self, sid: str | None) -> None:
         """Remember the open cloud so switching back skips the PLY read."""
-        if sid is None or len(getattr(self, "full_points", ())) == 0:
+        if sid is None or len(self.full_points) == 0:
             return
         path = str(
-            getattr(self, "cloud_path", "")
-            or getattr(self, "cloud_edit_path", "")
+            self.cloud_path
+            or self.cloud_edit_path
             or ""
         )
         key = cloud_cache_key(path)
         if key is None:
             return
-        ram = getattr(self, "_ms_cloud_ram", None)
+        ram = self._ms_cloud_ram
         if ram is None:
             self._ms_cloud_ram = CloudRamCache(
-                max_entries=int(getattr(self, "_MS_CLOUD_CACHE_MAX", 1)),
+                max_entries=int(self._MS_CLOUD_CACHE_MAX),
                 max_points=self._ms_cloud_cache_budget(),
             )
             ram = self._ms_cloud_ram
-        ram.max_entries = int(getattr(self, "_MS_CLOUD_CACHE_MAX", 1))
+        ram.max_entries = int(self._MS_CLOUD_CACHE_MAX)
         ram.max_points = self._ms_cloud_cache_budget()
         ram.put(
             sid,
             {
                 "points": self.full_points,
-                "display": getattr(self, "_base_display_xyz", None),
-                "grid": getattr(self, "grid", None),
+                "display": self._base_display_xyz,
+                "grid": self.grid,
                 "path": path,
                 "n_points": len(self.full_points),
             },
@@ -720,7 +618,7 @@ class MultiScanMixin:
         )
 
     def _ms_cloud_cache_take(self, sid: str, cloud: Path | None = None) -> dict | None:
-        ram = getattr(self, "_ms_cloud_ram", None)
+        ram = self._ms_cloud_ram
         if ram is None:
             return None
         key = cloud_cache_key(cloud) if cloud is not None else None
@@ -728,26 +626,29 @@ class MultiScanMixin:
 
     def _ms_apply_cloud_slot(self, slot: dict, cloud: Path) -> None:
         """Restore a cached cloud into the viewer (no PLY read)."""
-        self.full_points = slot["points"]
-        self._base_display_xyz = slot.get("display")
-        self.grid = slot.get("grid")
-        self.cloud_path = slot.get("path") or str(cloud)
-        self.cloud_edit_path = str(cloud)
-        if hasattr(self, "cloud_label"):
-            self.cloud_label.setText(cloud.name)
-            self.cloud_label.setToolTip(str(cloud))
-        if hasattr(self, "_refresh_base_actor"):
-            self._refresh_base_actor()
-        if hasattr(self, "_update_source_meta"):
-            self._update_source_meta()
-        if hasattr(self, "_sync_action_states"):
-            self._sync_action_states()
+        self._set_cloud(
+            slot["points"],
+            path=slot.get("path") or str(cloud),
+            display=slot.get("display"),
+            grid=slot.get("grid"),
+        )
+        self._set_cloud_source(str(cloud))
+        try:
+            self._check_groups_fit_cloud()
+        except Exception:
+            self._set_cloud(None)
+            raise
+        self._refresh_base_actor()
+        self._refresh_group_actors()
+        self._show_uv_for_selection()
+        self._update_source_meta()
+        self._sync_action_states()
         n = len(self.full_points)
         cached = " + index" if self.grid is not None else ""
         self._status(f"restored {n:,} points from memory{cached}")
 
     def _ms_choose(self, sid: str | None) -> None:
-        """Open scan ``sid`` and load its point cloud (keeps other scans in session)."""
+        """Open scan ``sid`` and load its point cloud (other scans keep their edits)."""
         if sid is None:
             return
         # Same scan with no cloud yet: Open loads the PLY without re-asking.
@@ -756,47 +657,39 @@ class MultiScanMixin:
         self._ms_switch(sid, load_cloud=True)
 
     def _ms_switch(self, sid: str, *, load_cloud: bool = True) -> None:
-        """Make ``sid`` the active scan; optionally read its PLY.
+        """Make ``sid`` the open scan; optionally read its PLY.
 
-        Group edits of the previous scan are committed to
-        :class:`~cloudet.project.session.ScanSessionStore`. The new scan
-        restores from the store when present (including an intentional empty
-        edit), otherwise from disk. Without ``load_cloud``, the Groups tree is
-        available for browsing; pick / Fit / Save need the cloud
-        (Open / double-click). Recently opened clouds stay in a small RAM
-        cache so switching back does not re-read the PLY.
+        Edit state is the model's: opening a scan only changes which scan is
+        shown. What happens here is resource handling (clouds, caches, the pick
+        index) and per-scan view state.
         """
         scan = next(s for s in self._ms_scans.scans if s.id == sid)
         cloud = resolve_cloud_path(self._ms_root, scan)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
+        prev = self._ms_current
+        keep_cloud = load_cloud and sid == prev and len(self.full_points) > 0
         cam = self._ms_camera() if load_cloud else None
-        # Take the target before caching the current scan so a 1-slot cache
-        # does not evict the cloud we are about to restore.
-        cached = self._ms_cloud_cache_take(sid, cloud) if load_cloud else None
-        if self._ms_current is not None:
-            # Always commit live edits before clearing (including same-scan
-            # Open that reloads the PLY).
-            self._ms_commit_current()
-            if self._ms_current != sid and load_cloud and len(self.full_points):
-                self._ms_cloud_cache_put(self._ms_current)
-        if hasattr(self, "_cancel_grid_worker"):
+        cached = None
+        if load_cloud and not keep_cloud:
+            # Take the target before caching the current scan so a 1-slot cache
+            # does not evict the cloud we are about to restore.
+            cached = self._ms_cloud_cache_take(sid, cloud)
+            if prev is not None and prev != sid and len(self.full_points):
+                self._ms_cloud_cache_put(prev)
+        if not keep_cloud:
             self._cancel_grid_worker()
-        self._clear_all()
-        self.full_points = np.zeros((0, 3))
-        self.grid = None
-        self._base_display_xyz = None
+            self._set_cloud(None)
+        self._reset_scan_view()
         d = self._ms_phase_dir(sid)
         d.mkdir(parents=True, exist_ok=True)
         scan_dir(self._ms_root, sid).mkdir(parents=True, exist_ok=True)  # shared cache parent
-        self.project_dir = d
-        self._vtk_log_path = route_vtk_messages_to_file(d / "vtk.log")
-        self._fit_log_path = d / "fit.log"
-        self._ms_current = sid
-        self._ms_saved_fp = None
-        self._groups_synced_dir = None
-        self.cloud_edit_path = str(cloud)
-        if load_cloud:
+        self._set_work_dir(d)
+        self._set_cloud_source(str(cloud))
+        self.model.open_scan(sid)
+        if keep_cloud:
+            self._refresh_group_actors()
+        elif load_cloud:
             if cached is not None:
                 self._ms_apply_cloud_slot(cached, cloud)
             else:
@@ -804,35 +697,17 @@ class MultiScanMixin:
                 # groups/markers most of the time.
                 self._load_cloud(ensure_grid=False)
         else:
-            if hasattr(self, "cloud_label"):
-                self.cloud_label.setText(cloud.name + " (not loaded)")
-                self.cloud_label.setToolTip(str(cloud))
-            if hasattr(self, "_update_source_meta"):
-                self._update_source_meta()
-            if hasattr(self, "plotter"):
+            self._set_cloud_source(str(cloud), note=" (not loaded)")
+            self._update_source_meta()
+            if self.plotter is not None:
                 try:
                     self.plotter.remove_actor("base", render=False)
                 except Exception:
                     pass
         self._update_project_labels()
-        if self._ms_apply_edit_state(sid):
-            # Store entry wins, including intentional empty (unsaved clear-all).
-            pass
-        elif self._ms_load_docs(sid):
-            self._load_all()
-        else:
-            if hasattr(self, "_refresh_tree"):
-                self._refresh_tree()
-            if hasattr(self, "_sync_action_states"):
-                self._sync_action_states()
-            self._ms_saved_fp = groups_fingerprint(self.groups)
-            self._ms_store.put(sid, self.groups, disk_fp=self._ms_saved_fp)
-        self._groups_synced_dir = d
+        self._reduction_enter_scan((self._ms_phase, sid))
         self._ms_set_camera(cam)
-        # One marker/doc refresh after the tree is settled (avoid double disk walk).
-        if hasattr(self, "_markers_refresh"):
-            self._markers_refresh(reload_disk=False)
-        self._ms_fill_scan_list()
+        self._markers_refresh(reload_disk=False)
         phase = "measure" if self._ms_is_measure() else "register"
         if load_cloud:
             self._status(
@@ -843,7 +718,6 @@ class MultiScanMixin:
             if (
                 self.grid is None
                 and len(self.full_points)
-                and hasattr(self, "_schedule_grid_build")
             ):
                 QTimer.singleShot(0, self._schedule_grid_build)
         else:
@@ -853,7 +727,7 @@ class MultiScanMixin:
             )
 
     def _ms_camera(self):
-        if getattr(self, "_view_frame", None) is not None or not len(self.full_points):
+        if self._view_frame is not None or not len(self.full_points):
             return None
         try:
             return self.plotter.camera_position
@@ -889,12 +763,11 @@ class MultiScanMixin:
             n = len(self.full_points)
         else:
             n = read_ply_count(resolve_cloud_path(self._ms_root, self._ms_scans.get(sid)))
-        if sid == self._ms_current and self.groups:
+        if self.model.groups(sid) or self.model.is_dirty(sid):
             raise FileExistsError(f"{sid} already has groups open; import into a scan without groups")
         dest = import_single_project(self._ms_root, sid, src, expected_n_points=n)
-        if sid == self._ms_current:
-            self._load_all()
-        self._ms_mark_saved()
+        if self.model.is_loaded(sid):
+            self.model.discard(sid)  # read the imported groups
         self._ms_fill_scan_list()
         self._markers_refresh(reload_disk=True)
         self._status(f"imported {src} into {dest}")
@@ -932,8 +805,7 @@ class MultiScanMixin:
         self._ms_scans = add_scans(self._ms_root, proposed)
         self._ms_fill_scan_list()
         self._ms_sync_actions()
-        if hasattr(self, "_rg_reload"):
-            self._rg_reload()
+        self._rg_reload()
         self._markers_refresh(reload_disk=True)
         ids = [s.id for s in proposed]
         self._status(f"added {len(ids)} scans: {', '.join(ids)}")
@@ -993,22 +865,51 @@ class MultiScanMixin:
     def _ms_project_label(self) -> str | None:
         if self._ms_root is None:
             return None
-        suffix = ""
-        if hasattr(self, "_ws_title_suffix"):
-            suffix = self._ws_title_suffix()
-        else:
-            suffix = " [Measure]" if self._ms_is_measure() else " [Register]"
-        return f"{self._ms_root.name} / {self._ms_current or '(no scan)'}{suffix}"
+        return f"{self._ms_root.name} / {self._ms_current or '(no scan)'}{self._ws_title_suffix()}"
 
     def closeEvent(self, event):  # noqa: N802
-        if self._ms_dirty() and not self._ms_confirm_leave("Save before closing?"):
+        if not self._confirm_drop_reduction("Save the reduction steps before closing?"):
             event.ignore()
             return
+        unsaved = self._unsaved_scans()
+        if unsaved:
+            ans = self._ms_ask_unsaved("Save before closing?", unsaved)
+            if ans == "cancel":
+                event.ignore()
+                return
+            if ans == "save":
+                try:
+                    for ph in PHASES:
+                        self.model.save_all(phase=ph)
+                except Exception as e:
+                    QMessageBox.warning(self, "Save failed", f"Nothing was closed: {e}")
+                    event.ignore()
+                    return
         super().closeEvent(event)
 
     # ------------------------------------------------------------------
     # Scan list (PROJECT card): open a scan, other scans as view-only overlays
     # ------------------------------------------------------------------
+
+    def _confirm_drop_reduction(self, action: str) -> bool:
+        """Ask before unsaved reduction steps (of any scan) are lost; False = cancel."""
+        unsaved = self._reduction_unsaved()
+        if not unsaved:
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("Unsaved reduction steps")
+        listed = ", ".join(str(key[1]) for key, _s, _f in unsaved[:8])
+        box.setText(f"Reduction steps not in recipe.json: {listed}\n\n{action}")
+        box.setStandardButtons(QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Save)
+        ans = box.exec()
+        if ans == QMessageBox.Save:
+            try:
+                self._reduction_save_unsaved()
+            except Exception as e:
+                QMessageBox.warning(self, "Save failed", f"Nothing was closed: {e}")
+                return False
+        return ans in (QMessageBox.Save, QMessageBox.Discard)
 
     def _ms_scan_color(self, sid: str) -> str:
         if sid == self._ms_current:
@@ -1029,13 +930,13 @@ class MultiScanMixin:
         return counts[scan.id]
 
     def _ms_fill_scan_list(self) -> None:
-        if not hasattr(self, "sc_tree"):
+        if self.sc_tree is None:
             return
         t = self.sc_tree
         selected = self._ms_selected_sid()
         t.blockSignals(True)
         t.clear()
-        shown = getattr(self, "_ms_overlay_ids", set())
+        shown = self._ms_overlay_ids
         sids = self._ms_scan_ids() if self._ms_root is not None else []
         if self._ms_root is not None and not sids:
             item = QTreeWidgetItem(["No scans yet: Add scans →", "", ""])
@@ -1044,16 +945,7 @@ class MultiScanMixin:
         for sid in sids:
             scan = self._ms_scans.get(sid)
             is_open = sid == self._ms_current
-            if self._ms_is_measure():
-                docs = live_group_docs(self.groups) if is_open else self._ms_load_docs(sid)
-                n_feat = self._ms_marker_count(sid, docs=docs)
-            else:
-                docs = (
-                    live_group_docs(self.groups)
-                    if is_open
-                    else self._ms_disk_docs(sid)
-                )
-                n_feat = self._ms_marker_count(sid, docs=docs)
+            n_feat = self._ms_marker_count(sid)
             n_pts = self._ms_scan_points(scan)
             item = QTreeWidgetItem([
                 f"{sid}  (open)" if is_open else sid,
@@ -1094,7 +986,7 @@ class MultiScanMixin:
 
     def _ms_on_transforms_changed(self) -> None:
         """Take the transforms of the last saved registration (Registration dock)."""
-        doc = getattr(self, "_rg_doc", None)
+        doc = self._rg_doc
         self._ms_transforms = (
             {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()} if doc else {}
         )
@@ -1103,9 +995,9 @@ class MultiScanMixin:
 
     def _ms_overlay_matrix(self, sid: str) -> np.ndarray | None:
         """Exported coordinates of ``sid`` → the open scan's, from the registration (None: as exported)."""
-        if not (hasattr(self, "sc_reg_cb") and self.sc_reg_cb.isChecked()):
+        if not (self.sc_reg_cb is not None and self.sc_reg_cb.isChecked()):
             return None
-        tf = getattr(self, "_ms_transforms", {})
+        tf = self._ms_transforms
         if sid not in tf:
             return None
         if self._ms_current is None:
@@ -1129,19 +1021,25 @@ class MultiScanMixin:
             )
         return self._ms_overlay_cache[key]
 
-    def _ms_draw_overlays(self, *, render: bool = True) -> None:
-        """Draw checked overlay clouds and always-on markers (stickers + cones)."""
-        if not hasattr(self, "plotter"):
+    def _ms_draw_overlays(self, *, render: bool = True, clouds: bool = True) -> None:
+        """Draw checked overlay clouds and always-on markers (stickers + cones).
+
+        ``clouds=False`` redraws the markers only and keeps the overlay clouds.
+        """
+        if self.plotter is None:
             return
-        old = getattr(self, "_ms_overlay_actors", [])
+        old = self._ms_overlay_actors
+        cloud_names = {f"ms_overlay_{sid}" for sid in self._ms_scan_ids()}
+        kept = [] if clouds else [n for n in old if n in cloud_names]
         for name in old:
-            self.plotter.remove_actor(name, render=False)
-        self._ms_overlay_actors = []
+            if name not in kept:
+                self.plotter.remove_actor(name, render=False)
+        self._ms_overlay_actors = list(kept)
         if self._ms_root is None:
             if render:
                 self.plotter.render()
             return
-        checked = getattr(self, "_ms_overlay_ids", set())
+        checked = self._ms_overlay_ids
         cloud_sids = [
             s for s in self._ms_scan_ids()
             if s in checked and s != self._ms_current
@@ -1152,7 +1050,7 @@ class MultiScanMixin:
             if s == self._ms_current or s in checked
         ]
         v = self.settings.view
-        names_on = not hasattr(self, "sc_names_cb") or self.sc_names_cb.isChecked()
+        names_on = self.sc_names_cb is None or self.sc_names_cb.isChecked()
         register = not self._ms_is_measure()
         unplaced = []
 
@@ -1161,6 +1059,8 @@ class MultiScanMixin:
             M = self._ms_overlay_matrix(sid)
             if M is None and self.sc_reg_cb.isChecked():
                 unplaced.append(sid)
+            if not clouds:
+                continue
 
             def place(xyz, M=M):
                 return self._to_view_points(
@@ -1324,16 +1224,15 @@ class MultiScanMixin:
         dock.setMinimumWidth(340)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.markers_dock = dock
-        if hasattr(self, "uv_dock"):
+        if self.uv_dock is not None:
             self.tabifyDockWidget(self.uv_dock, dock)
         dock.setVisible(False)
-        self._mk_disk_docs: dict[str, list[dict]] = {}
 
     def _markers_table(self):
         sids = self._ms_scan_ids()
-        docs = dict(self._mk_disk_docs)
-        if self._ms_current is not None:
-            docs[self._ms_current] = live_group_docs(self.groups)
+        docs = {
+            sid: [g.doc() for g in self.model.summaries(sid, phase=PHASE_REGISTER)] for sid in sids
+        }
         d = float(self.mk_diam_spin.value())
         return sticker_table(
             self._ms_root, sids, docs,
@@ -1342,22 +1241,18 @@ class MultiScanMixin:
             sigma_mm=float(self.mk_sigma_spin.value()),
         )
 
-    def _markers_refresh(self, *, reload_disk: bool = False) -> None:
+    def _markers_refresh(self, *, reload_disk: bool = False, clouds: bool = True) -> None:
+        """Marker table, scan list and marker overlays (``reload_disk``: re-read markers.json).
+
+        ``clouds=False`` keeps the overlay clouds and redraws only the markers.
+        """
         if self._ms_root is None:
             return
-        if reload_disk or not getattr(self, "_mk_disk_docs", None):
-            self._mk_disk_docs = {}
-        for sid in self._ms_scan_ids():
-            if sid == self._ms_current:
-                self._mk_disk_docs.pop(sid, None)
-            elif reload_disk or sid not in self._mk_disk_docs:
-                self._ms_disk_docs(sid, refresh=reload_disk)
-        if reload_disk or getattr(self, "_ms_marker_set", None) is None:
+        if reload_disk or self._ms_marker_set is None:
             self._ms_reload_marker_set()
-        if not hasattr(self, "mk_table"):
+        if self.mk_table is None:
             self._ms_fill_scan_list()
-            if hasattr(self, "_ms_draw_overlays"):
-                self._ms_draw_overlays(render=True)
+            self._ms_draw_overlays(render=True, clouds=clouds)
             return
         rows, merged = self._markers_table()
         t = self.mk_table
@@ -1399,8 +1294,7 @@ class MultiScanMixin:
                 text += " …"
         self.mk_summary.setText(text)
         self._ms_fill_scan_list()
-        if hasattr(self, "_ms_draw_overlays"):
-            self._ms_draw_overlays(render=True)
+        self._ms_draw_overlays(render=True, clouds=clouds)
 
     def _markers_export(self) -> None:
         if self._ms_root is None:
@@ -1424,8 +1318,7 @@ class MultiScanMixin:
             return
         path = write_stickers(self._ms_root, merged)
         self._ms_reload_marker_set()
-        if hasattr(self, "_ms_draw_overlays"):
-            self._ms_draw_overlays(render=True)
+        self._ms_draw_overlays(render=True)
         self._status(f"wrote {sum(1 for r in rows if r.used)} sticker observations to {path}")
 
     def _markers_confirm(self, merged) -> bool:

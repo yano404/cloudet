@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -47,7 +47,6 @@ from cloudet.core.array_backend import (
     resolve_compute_backend,
     set_default_backend,
 )
-from cloudet.project.groups import load_groups
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import MultiPlaneParams, bimodality_flag, extract_planes
 from cloudet.core.neighbors import (
@@ -72,18 +71,12 @@ from cloudet.project.schema import (
 from cloudet.core.cylinder import cylinder_from_three_points, robust_fit_cylinder
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.project import (
-    SourceInfo,
     ViewSettings,
-    load_group_fit,
-    load_group_indices,
     load_settings,
     load_manifest,
-    save_group,
     save_settings,
-    save_manifest,
 )
 from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
-from cloudet.project.store import prune_groups
 from cloudet.project.settings_apply import classify_settings_apply
 from cloudet.ui.constants import (
     CYLINDER_RANSAC_THRESHOLD_MM,
@@ -93,8 +86,8 @@ from cloudet.ui.constants import (
 )
 from cloudet.ui.feature_mixin import feature_quality_text
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
-from cloudet.ui.qt_helpers import route_vtk_messages_to_file
-from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget, group_color
+from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
+from cloudet.ui.window_state import WindowState
 
 
 class _GridWorker(QThread):
@@ -122,7 +115,7 @@ class _GridWorker(QThread):
         self.finished_ok.emit(grid)
 
 
-class GroupsMixin:
+class GroupsMixin(WindowState):
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
     def _build_dock(self):
@@ -163,8 +156,7 @@ class GroupsMixin:
         )
         project_row.addWidget(self.browse_project_btn)
         pr_lay.addLayout(project_row)
-        if hasattr(self, "_build_scan_row"):
-            self._build_scan_row(pr_lay)
+        self._build_scan_row(pr_lay)
         gl.addWidget(project_card)
 
         source_card, s_lay = _make_collapsible_card("SOURCE")
@@ -1020,7 +1012,7 @@ class GroupsMixin:
         set_default_backend(new_det.compute_backend)
 
         if effects.invalidate_grid:
-            self.grid = None
+            self._attach_to_cloud(self.full_points, grid=None)
 
         # Fast path: Detection (and/or axis-only view) — never touch the plotter.
         if not effects.refresh_display and not effects.update_point_sizes:
@@ -1040,7 +1032,7 @@ class GroupsMixin:
         if effects.refresh_display:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                self._base_display_xyz = None
+                self._attach_to_cloud(self.full_points, display=None)
                 backend = resolve_display_backend(
                     self.settings.view.display_downsample_backend
                 )
@@ -1067,7 +1059,7 @@ class GroupsMixin:
 
     def _save_settings(self):
         summary = self._apply_settings()
-        path = save_settings(getattr(self, "_ms_root", None) or self.project_dir, self.settings)
+        path = save_settings(self._ms_root or self.project_dir, self.settings)
         self._status(f"saved settings to {path}  [{summary}]")
         self._set_settings_dirty(False)
 
@@ -1076,16 +1068,16 @@ class GroupsMixin:
     # ------------------------------------------------------------------
 
     def _update_project_labels(self):
-        if not hasattr(self, "project_label"):
+        if self.project_label is None:
             return
         resolved = str(self.project_dir.resolve())
-        label = getattr(self, "_ms_project_label", lambda: None)() or self.project_dir.name
-        if getattr(self, "_ms_root", None) is None and hasattr(self, "_ws_title_suffix"):
+        label = self._ms_project_label() or self.project_dir.name
+        if self._ms_root is None:
             label = f"{label}{self._ws_title_suffix()}"
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
         meta = resolved
-        if getattr(self, "_ms_root", None) is not None:
+        if self._ms_root is not None:
             # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
             meta = str(self._ms_root.resolve())
             cloud = Path(self._source_cloud_path()).name if self._source_cloud_path() else ""
@@ -1103,7 +1095,7 @@ class GroupsMixin:
     def _write_form_from_settings(self):
         """Push loaded settings into the Settings form without marking dirty."""
         d, v = self.settings.detection, self.settings.view
-        controls = getattr(self, "_settings_controls", [])
+        controls = self._settings_controls
         for w in controls:
             w.blockSignals(True)
         try:
@@ -1144,8 +1136,7 @@ class GroupsMixin:
         finally:
             for w in controls:
                 w.blockSignals(False)
-        if hasattr(self, "_sync_feature_controls"):
-            self._sync_feature_controls()
+        self._sync_feature_controls()
         self._set_settings_dirty(False)
 
     def _browse_project(self):
@@ -1163,11 +1154,12 @@ class GroupsMixin:
         if path.resolve() == self.project_dir.resolve():
             self._status(f"project already set to {path}")
             return
-        if self.groups:
+        unsaved = self._unsaved_scans()
+        if unsaved:
             answer = QMessageBox.question(
                 self,
                 "Switch project?",
-                "Unsaved groups in the current session will be cleared.\n"
+                f"Unsaved groups ({', '.join(unsaved[:6])}) will be lost.\n"
                 "Save All first if you need them.\n\n"
                 f"Switch to:\n{path}",
                 QMessageBox.Yes | QMessageBox.No,
@@ -1175,34 +1167,27 @@ class GroupsMixin:
             )
             if answer != QMessageBox.Yes:
                 return
-            self._clear_all()
+        if not self._confirm_drop_reduction(f"Save them before switching to {path}?"):
+            return
 
         path.mkdir(parents=True, exist_ok=True)
-        self.project_dir = path
-        self._vtk_log_path = route_vtk_messages_to_file(self.project_dir / "vtk.log")
-        self._fit_log_path = self.project_dir / "fit.log"
+        self._reset_scan_view()
+        self._set_work_dir(path)
         self.settings = load_settings(self.project_dir, warn=self._status)
         set_default_backend(self.settings.detection.compute_backend)
         self._write_form_from_settings()
-        self.grid = None
+        self._attach_to_cloud(self.full_points, grid=None)  # cell size may differ
 
         # Prefer the cloud recorded in the new project's manifest when present.
         manifest = load_manifest(self.project_dir)
         src = (manifest or {}).get("source", {}).get("path", "")
         if src:
-            self.cloud_edit_path = src
-            self.cloud_label.setText(Path(src).name)
-            self.cloud_label.setToolTip(src)
+            self._set_cloud_source(src)
 
-        self._groups_synced_dir = None
-        if hasattr(self, "_ms_setup"):
-            self._ms_setup(self.project_dir)
+        self._ms_setup(self.project_dir)  # new model; a single-scan project opens its groups
         self._update_project_labels()
         self._rebuild_status_default()
-        if getattr(self, "_ms_root", None) is None:
-            # Single-scan: load the group index when the project opens (no Load All).
-            if any((self.project_dir / "groups").glob("group_*.json")):
-                self._load_all()
+        if self._ms_root is None:
             self._status(f"project set to {self.project_dir.resolve()}")
 
     def _browse_cloud(self):
@@ -1211,31 +1196,32 @@ class GroupsMixin:
             "Point clouds (*.ply);;All files (*)",
         )
         if path:
-            self.cloud_edit_path = path
-            self.cloud_label.setText(Path(path).name)
-            self.cloud_label.setToolTip(path)
+            self._set_cloud_source(path)
 
     def _load_cloud(self, *, ensure_grid: bool | None = None):
-        path = getattr(self, "cloud_edit_path", "").strip()
+        path = self.cloud_edit_path.strip()
         if not path:
             raise ValueError("no cloud file selected (Browse...)")
         if not os.path.exists(path):
             raise FileNotFoundError(path)
         self._status(f"loading {path} ...")
         QApplication.processEvents()
-        self.full_points = read_ply_xyz(path)
-        self.cloud_path = path
+        self._set_cloud(read_ply_xyz(path), path=path)
+        try:
+            self._check_groups_fit_cloud()
+        except Exception:
+            self._set_cloud(None)
+            raise
         self.cloud_label.setText(Path(path).name)
         self.cloud_label.setToolTip(path)
-        self.grid = None
-        self._base_display_xyz = None
-        self._clear_all()
         backend = resolve_display_backend(
             self.settings.view.display_downsample_backend
         )
         QApplication.processEvents()
         self._refresh_base_actor()
         self.plotter.reset_camera()
+        self._refresh_group_actors()
+        self._show_uv_for_selection()
         self._status(
             f"loaded {len(self.full_points):,} points "
             f"(displaying {self._n_displayed:,} via {backend})"
@@ -1245,23 +1231,18 @@ class GroupsMixin:
         # Multi-scan: build the pick index on first P (switching is mostly for
         # viewing). Single-scan still builds here so the first pick is snappy.
         if ensure_grid is None:
-            ensure_grid = getattr(self, "_ms_root", None) is None
+            ensure_grid = self._ms_root is None
         if ensure_grid:
             self._ensure_grid()
-        # Single-scan: restore groups from disk after the cloud is in (no Load All).
-        if getattr(self, "_ms_root", None) is None and any(
-            (self.project_dir / "groups").glob("group_*.json")
-        ):
-            self._load_all()
 
     def _source_cloud_path(self) -> str:
         return str(
-            getattr(self, "cloud_path", "") or getattr(self, "cloud_edit_path", "") or ""
+            self.cloud_path or self.cloud_edit_path or ""
         ).strip()
 
     def _cancel_grid_worker(self) -> None:
         """Ignore / stop any in-flight background spatial-index build."""
-        worker = getattr(self, "_grid_worker", None)
+        worker = self._grid_worker
         if worker is None:
             return
         worker.cancel = True
@@ -1274,33 +1255,33 @@ class GroupsMixin:
         except (RuntimeError, TypeError):
             pass
         self._grid_worker = None
-        self._grid_worker_token = int(getattr(self, "_grid_worker_token", 0)) + 1
+        self._grid_worker_token = int(self._grid_worker_token) + 1
 
     def _schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
-        if len(getattr(self, "full_points", ())) == 0:
+        if len(self.full_points) == 0:
             return
-        if getattr(self, "grid", None) is not None:
+        if self.grid is not None:
             return
         # Disk cache hit is cheap — do it on the UI thread and skip the worker.
         cell = VoxelHashGrid.cell_size_for_radius(
             self.settings.detection.local_radius_mm
         )
         source = self._source_cloud_path()
-        cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
+        cache_dir = self._ms_cache_dir()
         if source:
             cached = load_voxel_grid(
                 cache_dir, self.full_points, source, cell
             )
             if cached is not None:
-                self.grid = cached
+                self._attach_to_cloud(self.full_points, grid=cached)
                 self._status("spatial index ready (cached)")
                 return
-        worker = getattr(self, "_grid_worker", None)
+        worker = self._grid_worker
         if worker is not None and worker.isRunning():
             return
         self._cancel_grid_worker()
-        token = int(getattr(self, "_grid_worker_token", 0)) + 1
+        token = int(self._grid_worker_token) + 1
         self._grid_worker_token = token
         self._status(
             f"building spatial index in background "
@@ -1313,25 +1294,24 @@ class GroupsMixin:
         worker.start()
 
     def _on_grid_worker_ok(self, grid: VoxelHashGrid) -> None:
-        worker = getattr(self, "_grid_worker", None)
-        if worker is None or worker.token != getattr(self, "_grid_worker_token", -1):
+        worker = self._grid_worker
+        if worker is None or worker.token != self._grid_worker_token:
             return
-        if len(getattr(self, "full_points", ())) == 0:
-            return
-        self.grid = grid
+        self._grid_worker = None
+        if not self._attach_to_cloud(worker.points, grid=grid):
+            return  # built for a cloud that is no longer open
         source = self._source_cloud_path()
         if source:
-            cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
+            cache_dir = self._ms_cache_dir()
             try:
                 save_voxel_grid(cache_dir, self.grid, source)
             except Exception:
                 traceback.print_exc()
-        self._grid_worker = None
         self._status("spatial index ready")
 
     def _on_grid_worker_failed(self, msg: str) -> None:
-        worker = getattr(self, "_grid_worker", None)
-        if worker is None or worker.token != getattr(self, "_grid_worker_token", -1):
+        worker = self._grid_worker
+        if worker is None or worker.token != self._grid_worker_token:
             return
         self._grid_worker = None
         self._status(f"spatial index failed: {msg}")
@@ -1345,7 +1325,7 @@ class GroupsMixin:
         if self.grid is not None and self.grid.cell_size == cell:
             return self.grid
         # Wait for an in-flight background build (first Pick while building).
-        worker = getattr(self, "_grid_worker", None)
+        worker = self._grid_worker
         if worker is not None and worker.isRunning():
             self._status(
                 f"building spatial index ({len(self.full_points):,} pts, "
@@ -1361,13 +1341,13 @@ class GroupsMixin:
             if self.grid is not None and self.grid.cell_size == cell:
                 return self.grid
         source = self._source_cloud_path()
-        cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
+        cache_dir = self._ms_cache_dir()
         if source:
             cached = load_voxel_grid(
                 cache_dir, self.full_points, source, cell
             )
             if cached is not None:
-                self.grid = cached
+                self._attach_to_cloud(self.full_points, grid=cached)
                 self._status("spatial index ready (cached)")
                 return self.grid
         self._status(
@@ -1377,7 +1357,7 @@ class GroupsMixin:
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         QApplication.processEvents()
         try:
-            self.grid = VoxelHashGrid(self.full_points, cell_size=cell)
+            self._attach_to_cloud(self.full_points, grid=VoxelHashGrid(self.full_points, cell_size=cell))
         finally:
             QApplication.restoreOverrideCursor()
         if source:
@@ -1397,7 +1377,7 @@ class GroupsMixin:
         max_points = int(v.display_max_points)
         backend = v.display_downsample_backend
         source = self._source_cloud_path()
-        cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
+        cache_dir = self._ms_cache_dir()
         if source:
             cached = load_display_xyz(
                 cache_dir,
@@ -1408,7 +1388,7 @@ class GroupsMixin:
                 backend=backend,
             )
             if cached is not None:
-                self._base_display_xyz = cached
+                self._attach_to_cloud(self.full_points, display=cached)
                 self._status("display ready (cached)")
                 return self._base_display_xyz
         resolved = resolve_display_backend(backend)
@@ -1423,7 +1403,7 @@ class GroupsMixin:
             max_points,
             backend=backend,
         )
-        self._base_display_xyz = xyz
+        self._attach_to_cloud(self.full_points, display=xyz)
         if source:
             save_display_xyz(
                 cache_dir,
@@ -1578,7 +1558,7 @@ class GroupsMixin:
     def _update_pick_hint(self, n_layers: int):
         """Keep the 3D overlay minimal until depth navigation is available."""
         if self._cylinder_3pt_active():
-            n = len(getattr(self, "_cyl_seed_points", None) or [])
+            n = len(self._cyl_seed_points or [])
             text = f"P : Cylinder seed {n}/3\nEsc : Clear"
             if n_layers > 1:
                 text += "\n< : Nearer\n> : Farther"
@@ -1600,7 +1580,7 @@ class GroupsMixin:
         world_view = np.asarray(layer["seed"], dtype=np.float64)
         n_layers = len(self._pick_layers)
         depth_tag = f"surface {self._pick_layer_i + 1}/{n_layers}"
-        raw = getattr(self, "_pick_raw_hit", None)
+        raw = self._pick_raw_hit
         if raw is not None:
             moved = float(np.linalg.norm(world_view - raw))
             if moved > 1.0:
@@ -1609,28 +1589,22 @@ class GroupsMixin:
             depth_tag += " (> farther / < nearer)"
         world = self._to_survey_point(world_view)
 
+        # Depth cycling replaces the group it just made (same id, no id burnt).
+        reuse_gid = None
         if replace and self._pick_replace_gid is not None:
-            # Reuse the same group id so cycling does not burn ids.
-            old = self._get_group(self._pick_replace_gid)
-            if old is not None:
-                self.plotter.remove_actor(
-                    f"group_{old['id']:03d}", render=False
-                )
-                self.groups = [x for x in self.groups if x["id"] != old["id"]]
-            reuse_gid = self._pick_replace_gid
-        else:
-            reuse_gid = None
+            if self._get_group(self._pick_replace_gid) is not None:
+                reuse_gid = self._pick_replace_gid
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
         fit_kind = "plane"
-        if hasattr(self, "fit_kind_cb"):
+        if self.fit_kind_cb is not None:
             fit_kind = str(self.fit_kind_cb.currentData() or "plane")
         # Cylinder: wide ball, then radial shell (not a plane slab).
         local_r = float(self.settings.detection.local_radius_mm)
         cyl_diam = None
-        if fit_kind == "cylinder" and hasattr(self, "diameter_fixed_cb"):
-            if self.diameter_fixed_cb.isChecked() and hasattr(self, "diameter_mm_spin"):
+        if fit_kind == "cylinder" and self.diameter_fixed_cb is not None:
+            if self.diameter_fixed_cb.isChecked() and self.diameter_mm_spin is not None:
                 cyl_diam = float(self.diameter_mm_spin.value())
         if fit_kind == "cylinder":
             seed_radius_mm = max(8.0 * local_r, 80.0)
@@ -1692,50 +1666,41 @@ class GroupsMixin:
             )
         pick_s = time.perf_counter() - t_pick0
 
+        indices = np.asarray(indices, dtype=np.int64)
         if (
             not replace
             and self.append_cb.isChecked()
             and self.active_group_id is not None
         ):
-            g = self._active_group()
-            before = len(g["indices"])
-            g["indices"] = np.union1d(g["indices"], indices)
-            g["clicked"] = world
-            g["coarse_plane"] = plane.as_array()
-            g["fit"] = None
-            added = len(g["indices"]) - before
+            old = self._active_group()
+            gid = old["id"]
+            merged = np.union1d(old["indices"], indices)
+            self.model.update_group(
+                gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
+            )
             action = (
-                f"appended {added:,} pts to {g['name']} "
-                f"(total {len(g['indices']):,})"
+                f"appended {len(merged) - len(old['indices']):,} pts to {old['name']} "
+                f"(total {len(merged):,})"
             )
             self._pick_replace_gid = None  # append is not depth-replaceable
+        elif reuse_gid is not None:
+            gid = reuse_gid
+            self.model.update_group(
+                gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
+            )
+            self.model.select(gid)
+            action = f"replaced {self._get_group(gid)['name']} with {len(indices):,} points"
         else:
-            gid = reuse_gid if reuse_gid is not None else self.next_group_id
-            if reuse_gid is None:
-                self.next_group_id += 1
-            g = {
-                "id": gid,
-                "name": f"G{gid}",
-                "visible": True,
-                "color": group_color(gid),
-                "clicked": world,
-                "coarse_plane": plane.as_array(),
-                "indices": np.asarray(indices, dtype=np.int64),
-                "fit": None,
-            }
-            self.groups.append(g)
-            self.active_group_id = gid
+            gid = self.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
             self._pick_replace_gid = gid
-            action = f"added {g['name']} with {len(indices):,} points"
+            action = f"added {self._get_group(gid)['name']} with {len(indices):,} points"
+        g = self._get_group(gid)
 
         pts = self.full_points[g["indices"]]
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
         self._status(coarse_msg)
         QApplication.processEvents()
-
-        self._refresh_group_actors()
-        self._refresh_tree()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
@@ -1746,9 +1711,7 @@ class GroupsMixin:
             QApplication.processEvents()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
-            self._active_plane_index = 0
-            self._refresh_tree()
-            self._show_uv_for_selection()
+            g = self._get_group(gid)
             timing["pick_s"] = pick_s
             if depth_s is not None:
                 timing["depth_s"] = depth_s
@@ -1813,24 +1776,24 @@ class GroupsMixin:
 
     def _sync_fit_kind_widgets(self):
         kind = "plane"
-        if hasattr(self, "fit_kind_cb"):
+        if self.fit_kind_cb is not None:
             kind = str(self.fit_kind_cb.currentData() or "plane")
         is_cyl = kind == "cylinder"
-        if hasattr(self, "diam_box"):
+        if self.diam_box is not None:
             self.diam_box.setVisible(is_cyl)
-        if hasattr(self, "multiplane_cb"):
+        if self.multiplane_cb is not None:
             self.multiplane_cb.setEnabled(kind == "plane")
         if not is_cyl:
             self._clear_cylinder_seeds(silent=True)
 
     def _cylinder_3pt_active(self) -> bool:
         """Cylinder pick is always 3-point seed on the circumference."""
-        if not hasattr(self, "fit_kind_cb"):
+        if self.fit_kind_cb is None:
             return False
         return str(self.fit_kind_cb.currentData() or "plane") == "cylinder"
 
     def _clear_cylinder_seeds(self, *, silent: bool = False):
-        had = bool(getattr(self, "_cyl_seed_points", None))
+        had = bool(self._cyl_seed_points)
         self._cyl_seed_points = []
         self._refresh_cylinder_seed_markers()
         if had and not silent:
@@ -1845,7 +1808,7 @@ class GroupsMixin:
                 self.plotter.remove_actor(name, render=False)
             except Exception:
                 pass
-        seeds = getattr(self, "_cyl_seed_points", None) or []
+        seeds = self._cyl_seed_points or []
         if not seeds:
             self.plotter.render()
             return
@@ -1875,8 +1838,7 @@ class GroupsMixin:
         if n_layers > 1:
             depth_tag += " (> farther / < nearer)"
 
-        if not hasattr(self, "_cyl_seed_points"):
-            self._cyl_seed_points = []
+        self._cyl_seed_points = list(self._cyl_seed_points)
         if replace_last and self._cyl_seed_points:
             self._cyl_seed_points[-1] = np.asarray(world, dtype=np.float64).reshape(3)
         else:
@@ -1980,21 +1942,13 @@ class GroupsMixin:
         )
         pick_s = time.perf_counter() - t_pick0
 
-        gid = self.next_group_id
-        self.next_group_id += 1
-        g = {
-            "id": gid,
-            "name": f"G{gid}",
-            "visible": True,
-            "color": group_color(gid),
-            "clicked": anchor,
-            "coarse_plane": plane.as_array(),
-            "indices": np.asarray(indices, dtype=np.int64),
-            "fit": None,
-            "_fit_cylinder_init": cyl0,
-        }
-        self.groups.append(g)
-        self.active_group_id = gid
+        gid = self.model.add_group(
+            indices,
+            clicked=anchor,
+            coarse_plane=plane.as_array(),
+            extras={"_fit_cylinder_init": cyl0},
+        )
+        g = self._get_group(gid)
         self._pick_replace_gid = None
         action = f"added {g['name']} with {len(indices):,} points (3-pt seed)"
 
@@ -2008,9 +1962,6 @@ class GroupsMixin:
         self._status(coarse_msg)
         QApplication.processEvents()
 
-        self._refresh_group_actors()
-        self._refresh_tree()
-
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
             compute = resolve_compute_backend(
@@ -2020,9 +1971,7 @@ class GroupsMixin:
             QApplication.processEvents()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
-            self._active_plane_index = 0
-            self._refresh_tree()
-            self._show_uv_for_selection()
+            g = self._get_group(gid)
             timing["pick_s"] = pick_s
             if depth_s is not None:
                 timing["depth_s"] = depth_s
@@ -2078,13 +2027,13 @@ class GroupsMixin:
             self.settings.detection.compute_backend, n_points=n_pts
         )
         kind = "plane"
-        if hasattr(self, "fit_kind_cb"):
+        if self.fit_kind_cb is not None:
             kind = str(self.fit_kind_cb.currentData() or "plane")
 
         if kind == "cylinder":
             fixed = bool(self.diameter_fixed_cb.isChecked())
             diam = float(self.diameter_mm_spin.value()) if fixed else None
-            init = g.pop("_fit_cylinder_init", None)
+            init = g.get("_fit_cylinder_init")
             # Adaptive radial threshold (plane's 0.5 mm ceiling is far too tight
             # for ducts). RANSAC boots at CYLINDER_DEFAULT_RANSAC_MM unless init.
             res = robust_fit_cylinder(
@@ -2111,13 +2060,20 @@ class GroupsMixin:
             fit.setdefault("planes", [])
             fit["cylinders"] = [entry]
             fit.pop("circles", None)
-            g["fit"] = fit
             t_uv0 = time.perf_counter()
             try:
                 mask = res.inlier_mask
                 self._cache_uv_for_cylinder(pts, entry, mask)
             except Exception:
                 pass
+            with self.model.transaction():
+                extras = self.model.group(g["id"]).extras
+                self.model.update_group(
+                    g["id"], fit=fit,
+                    extras={k: v for k, v in extras.items() if k != "_fit_cylinder_init"},
+                )
+                if g["id"] == self.active_group_id:
+                    self.model.select(g["id"], "cylinder", int(entry.get("cylinder_index", 0)))
             t_end = time.perf_counter()
             timing = {
                 "group": g["name"],
@@ -2134,8 +2090,6 @@ class GroupsMixin:
             }
             if log:
                 self._log_fit_timing(timing)
-            self._tree_focus = "cylinder"
-            self._active_cylinder_index = int(entry.get("cylinder_index", 0))
             return timing
 
         multi = self.multiplane_cb.isChecked()
@@ -2194,12 +2148,19 @@ class GroupsMixin:
         # Keep UV-fitted circles; drop cylinder if switching back to plane.
         fit.setdefault("circles", list(fit.get("circles") or []))
         fit.pop("cylinders", None)
-        g["fit"] = fit
-        for entry, p in zip(g["fit"]["planes"], extracted):
+        for entry in fit["planes"]:
             # Residual map uses a wider height band than fit inliers so
             # sticker tops (~0.15–0.3 mm) still appear on the u–v map.
             map_mask = self._plane_residual_map_mask(pts, entry)
             self._cache_uv_for_plane(pts, entry, map_mask)
+        with self.model.transaction():
+            self.model.update_group(g["id"], fit=fit)
+            if g["id"] == self.active_group_id:
+                # The current plane goes back to the first one (p0).
+                if self._tree_focus == "plane" and fit["planes"]:
+                    self.model.select(g["id"], "plane", int(fit["planes"][0]["plane_index"]))
+                else:
+                    self.model.select(g["id"])
         t_end = time.perf_counter()
         timing = {
             "group": g["name"],
@@ -2211,7 +2172,7 @@ class GroupsMixin:
             "fit_s": t_fit - t0,
             "uv_s": t_end - t_fit,
             "total_s": t_end - t0,
-            "planes": g["fit"]["planes"],
+            "planes": fit["planes"],
         }
         if log:
             self._log_fit_timing(timing)
@@ -2230,9 +2191,7 @@ class GroupsMixin:
         QApplication.processEvents()
         timing = self._fit_group(g, log=False)
         t_post0 = time.perf_counter()
-        self._active_plane_index = 0
-        self._refresh_tree()
-        self._show_uv_for_selection()
+        g = self._get_group(g["id"])
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
         self._log_fit_timing(timing)
@@ -2278,8 +2237,6 @@ class GroupsMixin:
             timing["wall_s"] = time.perf_counter() - wall_t0
             self._log_fit_timing(timing)
             totals.append(timing)
-        self._refresh_tree()
-        self._show_uv_for_selection()
         total_s = sum(t["wall_s"] for t in totals)
         self._append_fit_log(
             f"fit_all  groups={len(totals)}  wall={total_s:.3f}s  "
@@ -2291,123 +2248,44 @@ class GroupsMixin:
         self._sync_action_states()
 
     def _save_all(self):
-        if getattr(self, "_ms_root", None) is not None:
-            if getattr(self, "_ms_current", None) is None:
-                raise ValueError("multi-scan project: open a scan first (PROJECT scan list)")
+        """Write every scan with unsaved groups (multi-scan: all scans of the phase).
+
+        Groups of the open scan that have no fit yet are fitted first.
+        """
+        if self.model is None or self.model.open_sid is None:
+            raise ValueError("open a scan first")
+        self._fit_unfitted_groups()
+        if self._ms_root is not None:
             self._ms_save_all_scans()
             return
-        self._save_groups_to_disk()
+        if not self.model.is_dirty():
+            self._status("nothing to save")
+            return
+        n = len(self.groups)
+        self.model.save()
+        self._status(f"saved {n} groups to {self.project_dir / 'groups'}")
 
-    def _save_groups_to_disk(self):
-        """Write the open scan's groups to ``project_dir`` (one scan only)."""
-        if not self.groups:
-            raise ValueError("no groups to save")
-        if len(self.full_points) == 0:
-            raise ValueError("load the point cloud before saving")
+    def _fit_unfitted_groups(self) -> None:
+        if not len(self.full_points):
+            return
         for g in self.groups:
             if g["fit"] is None:
                 self._status(f"fitting {g['name']} ...")
                 QApplication.processEvents()
                 self._fit_group(g)
-            else:
-                g.pop("_fit_cylinder_init", None)
-            save_group(
-                self.project_dir, g["id"], g["name"],
-                points=self.full_points[g["indices"]],
-                indices=g["indices"],
-                coarse_plane=g["coarse_plane"],
-                clicked=g["clicked"],
-                color=g["color"],
-                detection=self.settings.detection,
-                fit_summary=g["fit"],
-            )
-        save_manifest(
-            self.project_dir,
-            SourceInfo(
-                path=self.cloud_path,
-                n_points=len(self.full_points),
-                size_bytes=os.path.getsize(self.cloud_path) if self.cloud_path else None,
-            ),
-            self.settings.detection,
-            n_groups=len(self.groups),
-        )
-        pruned = []
-        if getattr(self, "_groups_synced_dir", None) == self.project_dir:
-            pruned = prune_groups(self.project_dir, [g["id"] for g in self.groups])
-        if hasattr(self, "_ms_mark_saved"):
-            self._ms_mark_saved()
-        self._refresh_tree()
-        note = f" (removed files of deleted groups: {len(pruned)})" if pruned else ""
-        self._status(f"saved {len(self.groups)} groups to {self.project_dir / 'groups'}{note}")
-        self._sync_action_states()
 
-    def _load_group_fit(
-        self, group_id: int, group_indices: np.ndarray | None
-    ) -> dict | None:
-        """Restore fit.planes / cylinders / circles from group JSON."""
-        return load_group_fit(self.project_dir, group_id, group_indices)
-
-    def _load_all(self):
-        """Load group index (planes / markers / indices) from disk.
-
-        The point cloud is optional: fits and the Groups tree come from the
-        group JSON (and ``*_indices.npy``). Without a cloud, actors are not
-        drawn and pick / Fit / Save stay off until the PLY is opened.
-        """
-        n_cloud = int(len(self.full_points))
-        has_cloud = n_cloud > 0
+    def _check_groups_fit_cloud(self) -> None:
+        """Raise when the open scan's groups do not belong to the loaded cloud."""
+        n = int(len(self.full_points))
+        if n == 0 or not self.groups:
+            return
         manifest = load_manifest(self.project_dir)
-        if has_cloud and manifest is not None:
-            src_n = manifest.get("source", {}).get("n_points")
-            if src_n is not None and int(src_n) != n_cloud:
-                raise ValueError(
-                    f"source cloud mismatch: saved={int(src_n):,}, "
-                    f"current={n_cloud:,}"
-                )
-        infos = load_groups(self.project_dir)
-        self._clear_all()
-        for info in infos:
-            indices = load_group_indices(self.project_dir, info.group_id)
-            if indices is None:
-                self._status(f"{info.name}: no indices file, skipped")
-                continue
-            if has_cloud and len(indices) and int(indices.max()) >= n_cloud:
-                raise ValueError(f"{info.name}: indices exceed current cloud")
-            self.groups.append({
-                "id": info.group_id,
-                "name": info.name,
-                "visible": True,
-                "color": group_color(info.group_id),
-                "clicked": info.clicked,
-                "coarse_plane": info.coarse_plane,
-                "indices": indices,
-                "fit": self._load_group_fit(info.group_id, indices),
-            })
-        if self.groups:
-            ids = sorted(g["id"] for g in self.groups)
-            self.active_group_id = ids[0]
-            self.next_group_id = ids[-1] + 1
-        if has_cloud:
-            self._refresh_group_actors()
-        self._refresh_tree()
-        recipe_note = ""
-        default_recipe = self.project_dir / "recipe.json"
-        if default_recipe.is_file():
-            try:
-                n_ent = self._reduction_load_recipe_path(default_recipe, confirm=False)
-                recipe_note = f", recipe.json ({n_ent} entities)"
-            except Exception as e:
-                traceback.print_exc()
-                recipe_note = f", recipe.json skipped ({e})"
-                self._reduction_refresh_operand_combos()
-        else:
-            self._reduction_refresh_operand_combos()
-        self._groups_synced_dir = self.project_dir
-        if hasattr(self, "_ms_mark_saved"):
-            self._ms_mark_saved()
-        cloud_note = "" if has_cloud else " (index only; Open the scan to load its PLY)"
-        self._status(f"loaded {len(self.groups)} groups{recipe_note}{cloud_note}")
-        self._sync_action_states()
+        src_n = (manifest or {}).get("source", {}).get("n_points")
+        if src_n is not None and int(src_n) != n:
+            raise ValueError(f"source cloud mismatch: saved={int(src_n):,}, current={n:,}")
+        for g in self.groups:
+            if len(g["indices"]) and int(g["indices"].max()) >= n:
+                raise ValueError(f"{g['name']}: indices exceed current cloud")
 
     def _selected_group_ids(self) -> list[int]:
         ids: list[int] = []
@@ -2425,33 +2303,27 @@ class GroupsMixin:
                 "select two or more groups in the tree (Ctrl/Shift+click) to merge"
             )
         target = self._get_group(ids[0])
-        for gid in ids[1:]:
-            other = self._get_group(gid)
-            if other is None:
-                continue
-            target["indices"] = np.union1d(target["indices"], other["indices"])
-            self.plotter.remove_actor(f"group_{gid:03d}", render=False)
-            self.groups = [x for x in self.groups if x["id"] != gid]
-        target["fit"] = None
-        self.active_group_id = target["id"]
-        self._active_plane_index = 0
-        self._refresh_group_actors()
-        self._refresh_tree()
-        self._show_uv_for_selection()
+        others = [g for g in (self._get_group(gid) for gid in ids[1:]) if g is not None]
+        merged = target["indices"]
+        for other in others:
+            merged = np.union1d(merged, other["indices"])
+        with self.model.transaction():
+            self.model.update_group(target["id"], indices=merged, fit=None)
+            self.model.delete_groups([g["id"] for g in others])
+            self.model.select(target["id"])
         self._status(
             f"merged {len(ids)} groups into {target['name']} "
-            f"({len(target['indices']):,} pts) — press Fit to refit"
+            f"({len(merged):,} pts) — press Fit to refit"
         )
-        self._sync_action_states()
 
     def _delete_active(self):
-        if hasattr(self, "rd_tree") and self.rd_tree.hasFocus():
+        if self.rd_tree is not None and self.rd_tree.hasFocus():
             self._reduction_delete_selected()
             return
         plane_sel: list[tuple[int, int]] = []
         circle_sel: list[tuple[int, int]] = []
         group_sel: list[int] = []
-        if hasattr(self, "tree"):
+        if self.tree is not None:
             for item in self.tree.selectedItems():
                 data = item.data(0, Qt.UserRole)
                 if not data:
@@ -2480,34 +2352,17 @@ class GroupsMixin:
         for gid, ci in targets:
             by_group.setdefault(gid, set()).add(int(ci))
         labels = []
-        last_gid = None
-        for gid, cis in by_group.items():
-            g = self._get_group(gid)
-            if g is None or not g.get("fit"):
-                continue
-            circles = list(g["fit"].get("circles") or [])
-            gone = [c for c in circles if int(c.get("circle_index", 0)) in cis]
-            keep = [c for c in circles if int(c.get("circle_index", 0)) not in cis]
-            if not gone:
-                continue
-            labels.extend(
-                f"{g['name']}/cir{int(c.get('circle_index', 0))}" for c in gone
-            )
-            last_gid = gid
-            g["fit"]["circles"] = keep
-            if gid == self.active_group_id:
-                if keep:
-                    self._active_circle_index = int(keep[0].get("circle_index", 0))
-                    self._tree_focus = "circle"
-                else:
-                    self._active_circle_index = 0
-                    self._tree_focus = "plane"
-        if last_gid is not None:
-            self.active_group_id = last_gid
-        self._refresh_tree()
-        self._show_uv_for_selection()
-        self._refresh_active_plane_bbox()
-        self._sync_action_states()
+        with self.model.transaction():
+            for gid, cis in by_group.items():
+                g = self._get_group(gid)
+                if g is None or not g.get("fit"):
+                    continue
+                gone = self._remove_entities(gid, "circle", sorted(cis))
+                labels.extend(
+                    f"{g['name']}/cir{int(c.get('circle_index', 0))}" for c in gone
+                )
+                if gone:
+                    self.model.set_active(gid)
         if labels:
             self._status("deleted " + ", ".join(labels))
 
@@ -2516,96 +2371,39 @@ class GroupsMixin:
         for gid, pi in targets:
             by_group.setdefault(gid, set()).add(int(pi))
         labels = []
-        last_gid = None
-        for gid, pis in by_group.items():
-            g = self._get_group(gid)
-            if g is None or not g.get("fit"):
-                continue
-            planes = g["fit"].get("planes") or []
-            gone = [p for p in planes if int(p.get("plane_index", 0)) in pis]
-            keep = [p for p in planes if int(p.get("plane_index", 0)) not in pis]
-            if not gone:
-                continue
-            labels.extend(f"{g['name']}/{plane_label(p)}" for p in gone)
-            last_gid = gid
-            if keep:
-                g["fit"]["planes"] = keep
-                # Drop circles that depended on deleted planes.
-                circles = list(g["fit"].get("circles") or [])
-                if circles:
-                    g["fit"]["circles"] = [
-                        c
-                        for c in circles
-                        if int(c.get("support_plane_index", 0)) not in pis
-                    ]
-                if gid == self.active_group_id:
-                    cur = int(self._active_plane_index)
-                    if cur in pis:
-                        self._active_plane_index = int(keep[0].get("plane_index", 0))
-                    self._tree_focus = "plane"
-            else:
-                g["fit"] = None
-                if gid == self.active_group_id:
-                    self._active_plane_index = 0
-                    self._active_circle_index = 0
-                    self._tree_focus = "group"
-        if last_gid is not None:
-            self.active_group_id = last_gid
-        self._uv_map_mode = "base"
-        self._refresh_group_actors()
-        self._refresh_tree()
-        self._show_uv_for_selection()
-        self._sync_action_states()
+        with self.model.transaction():
+            for gid, pis in by_group.items():
+                g = self._get_group(gid)
+                if g is None or not g.get("fit"):
+                    continue
+                gone = self._remove_entities(gid, "plane", sorted(pis))
+                labels.extend(f"{g['name']}/{plane_label(p)}" for p in gone)
+                if gone:
+                    self.model.set_active(gid)
         if labels:
             self._status("deleted " + ", ".join(labels))
 
     def _delete_groups(self, gids: list[int]):
-        gids = sorted(set(gids))
-        names = []
-        for gid in gids:
-            g = self._get_group(gid)
-            if g is None:
-                continue
-            names.append(g["name"])
-            self.plotter.remove_actor(f"group_{gid:03d}", render=False)
-            self.groups = [x for x in self.groups if x["id"] != gid]
-        if not names:
+        gids = sorted({gid for gid in gids if self._get_group(gid) is not None})
+        if not gids:
             raise ValueError("no active group")
-        if self.active_group_id in gids or self._get_group(self.active_group_id) is None:
-            self.active_group_id = (
-                sorted(x["id"] for x in self.groups)[0] if self.groups else None
-            )
-            self._active_plane_index = 0
-            self._tree_focus = "group"
-        self._refresh_group_actors()
-        self._refresh_tree()
-        self._show_uv_for_selection()
-        self._sync_action_states()
+        names = [self._get_group(gid)["name"] for gid in gids]
+        self.model.delete_groups(gids)
         self._status("deleted " + ", ".join(names))
 
-    def _clear_all(self):
+    def _reset_scan_view(self):
+        """Forget per-scan drawing state before another scan (or project) is shown.
+
+        Groups (the model) and reduction steps (kept per scan by
+        ``_reduction_enter_scan``) are not touched.
+        """
         was_aligned = self._view_frame is not None
-        self._view_frame = None
-        self._update_frame_controls()
-        self._rebuild_status_default()
-        for g in self.groups:
-            self.plotter.remove_actor(f"group_{g['id']:03d}", render=False)
-        self.groups = []
-        self.active_group_id = None
-        self.next_group_id = 0
-        if hasattr(self, "_reduction"):
-            self._reduction.clear()
+        self._replace_view_frame(None)
+        self._remove_group_actors()
+        if self._reduction is not None:
             self._clear_reduction_preview()
             self._clear_reduction_actors()
             self._clear_measure_overlays()
-            if hasattr(self, "rd_tree"):
-                self._refresh_reduction_tree()
-                self._refresh_measure_tree()
-                self._reduction_refresh_operand_combos()
-        self._refresh_group_actors()
-        self._refresh_tree()
-        self._show_uv_for_selection()
-        self._sync_action_states()
         if was_aligned:
             self._refresh_base_actor()
 
@@ -2619,24 +2417,21 @@ class GroupsMixin:
         # Multi-scan Browser: one tree scan → group → plane/circle.
         open_parent = None
         multi = (
-            getattr(self, "_ms_root", None) is not None
-            and hasattr(self, "browser_dock")
-            and hasattr(self, "_ms_scan_ids")
+            self._ms_root is not None
+            and self.browser_dock is not None
         )
         if multi:
             accent = None
             try:
                 from cloudet.ui.workspace import WORKSPACE_INFO
 
-                accent = WORKSPACE_INFO.get(getattr(self, "_ws_current", ""), None)
+                accent = WORKSPACE_INFO.get(self._ws_current, None)
             except Exception:
                 accent = None
             # Use cached disk docs (invalidated on save / explicit Refresh).
             for sid in self._ms_scan_ids():
-                open_ = sid == getattr(self, "_ms_current", None)
-                detail = (
-                    self._ws_scan_info(sid) if hasattr(self, "_ws_scan_info") else ""
-                )
+                open_ = sid == self._ms_current
+                detail = self._ws_scan_info(sid)
                 scan_item = QTreeWidgetItem(
                     [f"{sid}  (open)" if open_ else sid, detail, "", ""]
                 )
@@ -2807,7 +2602,7 @@ class GroupsMixin:
                     if (
                         g["id"] == self.active_group_id
                         and int(c.get("circle_index", c_i))
-                        == int(getattr(self, "_active_circle_index", 0))
+                        == int(self._active_circle_index)
                     ):
                         f = child.font(0)
                         f.setBold(True)
@@ -2831,29 +2626,14 @@ class GroupsMixin:
         # tree rebuild (that was re-reading every scan's JSON twice).
 
     def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
-        """Attach group names of a non-open scan (session edits, else disk)."""
-        session = (
-            self._ms_groups_for(sid) if hasattr(self, "_ms_groups_for") else None
-        )
-        if session is not None:
-            from cloudet.registration.multiscan import live_group_docs
-
-            docs = live_group_docs(session)
-        elif hasattr(self, "_ms_disk_docs"):
-            docs = self._ms_disk_docs(sid)
-        else:
-            return
-        for d in docs:
-            fit = d.get("fit") if isinstance(d.get("fit"), dict) else {}
-            n_planes = len(fit.get("planes") or [])
-            n_circles = len(fit.get("circles") or [])
-            name = str(d.get("name") or f"G{d.get('group_id', '?')}")
+        """Attach group names of a non-open scan (its edits if visited, else disk)."""
+        for summary in self.model.summaries(sid):
+            n_planes = len(summary.entities("plane"))
+            n_circles = len(summary.entities("circle"))
             child = QTreeWidgetItem(
-                [name, f"{n_planes} faces · {n_circles} circles", "", ""]
+                [summary.name, f"{n_planes} faces · {n_circles} circles", "", ""]
             )
-            child.setData(
-                0, Qt.UserRole, ("disk_group", sid, int(d.get("group_id", -1)))
-            )
+            child.setData(0, Qt.UserRole, ("disk_group", sid, summary.id))
             child.setFlags(
                 child.flags() & ~Qt.ItemIsUserCheckable & ~Qt.ItemIsEditable
             )
@@ -2876,31 +2656,29 @@ class GroupsMixin:
                 yield item
 
     def _restore_tree_selection(self):
+        """Select the model's current row (signals blocked: this is a redraw)."""
         gid = self.active_group_id
         if gid is None:
             return
-        pi = self._active_plane_index
-        ci = int(getattr(self, "_active_circle_index", 0))
+        focus = self._tree_focus
+        want = None if focus == "group" else int(getattr(self, f"_active_{focus}_index"))
         for item in self._iter_group_tree_items():
             data = item.data(0, Qt.UserRole)
             if not data or data[0] != "group" or data[1] != gid:
                 continue
             chosen = item
-            if self._tree_focus == "plane":
+            if want is not None:
                 for j in range(item.childCount()):
                     ch = item.child(j)
                     cd = ch.data(0, Qt.UserRole)
-                    if cd and cd[0] == "plane" and int(cd[2]) == int(pi):
+                    if cd and cd[0] == focus and int(cd[2]) == want:
                         chosen = ch
                         break
-            elif self._tree_focus == "circle":
-                for j in range(item.childCount()):
-                    ch = item.child(j)
-                    cd = ch.data(0, Qt.UserRole)
-                    if cd and cd[0] == "circle" and int(cd[2]) == int(ci):
-                        chosen = ch
-                        break
-            self.tree.setCurrentItem(chosen)
+            self.tree.blockSignals(True)
+            try:
+                self.tree.setCurrentItem(chosen)
+            finally:
+                self.tree.blockSignals(False)
             return
 
     def _on_item_selected(self, current, _prev):
@@ -2910,44 +2688,29 @@ class GroupsMixin:
             self._reduction_fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
-        if data and data[0] in ("scan", "disk_group", "disk_plane", "disk_circle"):
-            # Opening a scan is double-click; disk rows are browse-only.
-            self._sync_action_states()
-            self._reduction_fill_bind_combo()
-            return
         if data and data[0] in ("group", "plane", "circle", "cylinder"):
             gid = data[1]
-            if data[0] == "plane":
-                self._active_plane_index = int(data[2])
-                self._tree_focus = "plane"
-            elif data[0] == "circle":
-                self._active_circle_index = int(data[2])
-                self._tree_focus = "circle"
-            elif data[0] == "cylinder":
-                self._active_cylinder_index = int(data[2])
-                self._tree_focus = "cylinder"
-            else:
-                if data[0] == "group":
-                    self._active_plane_index = 0
-                self._tree_focus = "group" if data[0] == "group" else data[0]
-            if gid != self.active_group_id:
-                self.active_group_id = gid
-                self._refresh_group_actors()
-                self._refresh_tree()
-            self._show_uv_for_selection()
-            self._refresh_active_plane_bbox()
+            kind = data[0]
+            index = None if kind == "group" else int(data[2])
+            same = (
+                gid == self.active_group_id
+                and kind == self._tree_focus
+                and (index is None or index == int(getattr(self, f"_active_{kind}_index")))
+            )
+            if not same:
+                self.model.select(gid, kind, index)  # redraws
+                return
         self._sync_action_states()
         self._reduction_fill_bind_combo()
 
-    def _rename_circle(self, item, group_id, circle_index: int):
+    def _rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""
         g = self._get_group(group_id)
-        circles = ((g or {}).get("fit") or {}).get("circles") or []
-        c = next((x for x in circles if int(x.get("circle_index", 0)) == circle_index), None)
+        c = None if g is None else self.model.group(group_id).entity("circle", circle_index)
         if c is None:
             return
         default = f"cir{circle_index}"
-        new_name = item.text(0).strip().replace("/", "-") or default
+        new_name = text.strip().replace("/", "-") or default
         clash = [
             (other_g["name"], circle_label(o))
             for other_g in self.groups
@@ -2955,92 +2718,66 @@ class GroupsMixin:
             if o is not c and new_name != default and circle_label(o) == new_name
         ]
         if clash:
-            self.tree.blockSignals(True)
-            item.setText(0, circle_label(c))
-            self.tree.blockSignals(False)
             self._status(f"name {new_name!r} already used on {clash[0][0]}")
+            self._refresh_tree()
             return
         if new_name == circle_label(c):
             return
-        c.pop("name_auto", None)
-        if new_name == default:
-            c.pop("name", None)
-        else:
-            c["name"] = new_name
-        if item.text(0) != new_name:
-            self.tree.blockSignals(True)
-            item.setText(0, new_name)
-            self.tree.blockSignals(False)
+        self._set_entity(
+            group_id, "circle", circle_index,
+            name=None if new_name == default else new_name, name_auto=None,
+        )
         self._status(f"circle {default} → {new_name}")
-        if getattr(self, "_ms_root", None) is not None:
-            self._markers_refresh()
+
+    def _rename_plane(self, text: str, group_id, plane_index: int):
+        g = self._get_group(group_id)
+        p = self._find_plane(g, plane_index)
+        if g is None or p is None:
+            return
+        default = f"p{int(p.get('plane_index', 0))}"
+        new_name = text.strip().replace("/", "-") or default
+        for other in (g.get("fit") or {}).get("planes") or []:
+            if other is not p and plane_label(other) == new_name:
+                self._status(f"name {new_name!r} already used on {g['name']}")
+                self._refresh_tree()
+                return
+        if new_name == plane_label(p):
+            return
+        self._set_entity(group_id, "plane", plane_index, name=None if new_name == default else new_name)
 
     def _on_item_changed(self, item, column):
+        """Edits in the tree become model commands after the signal returns.
+
+        The command redraws the tree, which must not happen while Qt is still
+        delivering the edit of one of its rows.
+        """
         data = item.data(0, Qt.UserRole)
         if not data:
             return
-        if data[0] == "plane":
-            if column != 0:
-                if column == 1:
-                    g = self._get_group(data[1])
-                    p = self._find_plane(g, data[2])
-                    if p is not None:
-                        abcd = plane_from_json(p).as_array()
-                        if self._view_frame is not None:
-                            plane = Plane.from_array(abcd)
-                            plane = self._view_frame.apply_plane(plane)
-                            abcd = plane.as_array()
-                        self.tree.blockSignals(True)
-                        item.setText(
-                            1,
-                            f"n=({abcd[0]:+.4f}, {abcd[1]:+.4f}, {abcd[2]:+.4f})  "
-                            f"d={abcd[3]:+.3f}",
-                        )
-                        self.tree.blockSignals(False)
-                return
-            g = self._get_group(data[1])
-            p = self._find_plane(g, data[2])
-            if g is None or p is None:
-                return
-            raw = item.text(0).strip().replace("/", "-")
-            default = f"p{int(p.get('plane_index', 0))}"
-            new_name = raw or default
-            for other in (g.get("fit") or {}).get("planes") or []:
-                if other is p:
-                    continue
-                if plane_label(other) == new_name:
-                    self.tree.blockSignals(True)
-                    item.setText(0, plane_label(p))
-                    self.tree.blockSignals(False)
-                    self._status(f"name {new_name!r} already used on {g['name']}")
-                    return
-            if new_name == default:
-                p.pop("name", None)
-            else:
-                p["name"] = new_name
-            if item.text(0) != new_name:
-                self.tree.blockSignals(True)
-                item.setText(0, new_name)
-                self.tree.blockSignals(False)
-            self._reduction_fill_bind_combo()
-            if (
-                g["id"] == self.active_group_id
-                and int(p.get("plane_index", 0)) == int(self._active_plane_index)
-            ):
-                self._show_uv_for_selection()
-            return
-        if data[0] == "circle":
-            if column == 0:
-                self._rename_circle(item, data[1], int(data[2]))
-            return
-        if data[0] != "group":
-            return
-        g = self._get_group(data[1])
+        kind = data[0]
+        text = item.text(0)  # the row may be gone when the deferred command runs
+        if kind == "plane" and column == 0:
+            gid, idx = data[1], int(data[2])
+            QTimer.singleShot(0, lambda: self._guard(lambda: self._rename_plane(text, gid, idx), busy=False))
+        elif kind == "plane" and column == 1:
+            QTimer.singleShot(0, lambda: self._guard(self._refresh_tree, busy=False))  # not editable
+        elif kind == "circle" and column == 0:
+            gid, idx = data[1], int(data[2])
+            QTimer.singleShot(0, lambda: self._guard(lambda: self._rename_circle(text, gid, idx), busy=False))
+        elif kind == "group":
+            gid = data[1]
+            visible = item.checkState(0) == Qt.Checked
+            new_name = text.strip()
+            QTimer.singleShot(
+                0, lambda: self._guard(lambda: self._edit_group_row(gid, visible, new_name), busy=False)
+            )
+
+    def _edit_group_row(self, gid: int, visible: bool, new_name: str) -> None:
+        g = self._get_group(gid)
         if g is None:
             return
-        g["visible"] = item.checkState(0) == Qt.Checked
-        new_name = item.text(0).strip()
-        if new_name and new_name != g["name"]:
-            g["name"] = new_name
-        self._refresh_group_actor(g)
-        self.plotter.render()
+        with self.model.transaction():
+            if visible != g["visible"]:
+                self.model.set_hidden([gid], not visible)
+            if new_name and new_name != g["name"]:
+                self.model.update_group(gid, name=new_name)

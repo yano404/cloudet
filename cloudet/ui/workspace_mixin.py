@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.multiscan import PHASE_REGISTER
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workspace import (
     SINGLE_SCAN_WORKSPACES,
@@ -38,6 +37,7 @@ from cloudet.ui.workspace import (
     WS_REDUCE,
     WS_REGISTER,
 )
+from cloudet.ui.window_state import WindowState
 
 
 # Dock attributes controlled by the workspace (right-side tables / maps).
@@ -50,7 +50,7 @@ _WS_RIGHT_DOCKS = (
 )
 
 
-class WorkspaceMixin:
+class WorkspaceMixin(WindowState):
     """Chrome: workspace combo, toolbar, browser dock, layout memory."""
 
     _ws_current: str = WS_MARK
@@ -85,7 +85,7 @@ class WorkspaceMixin:
             if dock is not None:
                 dock.setObjectName(name)
         # Face title (display only; internal uv_dock kept).
-        if hasattr(self, "uv_dock"):
+        if self.uv_dock is not None:
             self.uv_dock.setWindowTitle("Face")
 
     # ------------------------------------------------------------------
@@ -165,7 +165,7 @@ class WorkspaceMixin:
 
     def _ws_refresh_combo_items(self) -> None:
         """Multi-scan: all four. Single-scan: Mark + Measure only."""
-        multi = getattr(self, "_ms_root", None) is not None
+        multi = self._ms_root is not None
         allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
         self._ws_switching = True
         try:
@@ -194,11 +194,10 @@ class WorkspaceMixin:
         Do not invent a second tree for planes — reuse ``self.tree`` (geometry /
         quality columns, selection, Fit/Save). Only the scan switcher is new.
         """
-        dock = getattr(self, "groups_dock", None)
-        if dock is None:
+        dock = self.groups_dock
+        if dock is None:  # a window without the Groups dock
             dock = QDockWidget("Browser", self)
             self.addDockWidget(Qt.LeftDockWidgetArea, dock)
-            self.groups_dock = dock
         dock.setWindowTitle("Browser")
         dock.setObjectName("dockBrowser")
         self.browser_dock = dock
@@ -217,13 +216,11 @@ class WorkspaceMixin:
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
         menu = QMenu(self.ws_add_btn)
-        if hasattr(self, "_ms_add_files"):
-            menu.addAction("PLY files…", lambda: self._guard(self._ms_add_files))
-        if hasattr(self, "_ms_add_folder"):
-            menu.addAction(
-                "All PLY files in a folder…",
-                lambda: self._guard(self._ms_add_folder),
-            )
+        menu.addAction("PLY files…", lambda: self._guard(self._ms_add_files))
+        menu.addAction(
+            "All PLY files in a folder…",
+            lambda: self._guard(self._ms_add_folder),
+        )
         self.ws_add_btn.setMenu(menu)
         bar_lay.addWidget(self.ws_add_btn)
 
@@ -240,68 +237,65 @@ class WorkspaceMixin:
             host_lay = QVBoxLayout(host)
             host_lay.setContentsMargins(8, 6, 8, 6)
             host_lay.addWidget(bar)
-            if getattr(self, "tree", None) is not None:
+            if self.tree is not None:
                 host_lay.addWidget(self.tree, stretch=1)
             dock.setWidget(host)
 
         # Unified tree = self.tree (scan → group → plane). Alias for callers.
-        self.ws_browser = getattr(self, "tree", None)
-        if getattr(self, "tree", None) is not None:
+        self.ws_browser = self.tree
+        if self.tree is not None:
             self.tree.setRootIsDecorated(True)
             self.tree.setExpandsOnDoubleClick(False)
-            if not getattr(self, "_ws_tree_dbl_wired", False):
+            if not self._ws_tree_dbl_wired:
                 self.tree.itemDoubleClicked.connect(self._ws_tree_double_clicked)
                 self._ws_tree_dbl_wired = True
 
-        if hasattr(self, "project_card"):
+        if self.project_card is not None:
             self.project_card.hide()
-        if hasattr(self, "source_card"):
+        if self.source_card is not None:
             self.source_card.hide()
-        if hasattr(self, "ms_row"):
+        if self.ms_row is not None:
             self.ms_row.hide()
-        if hasattr(self, "groups_title"):
+        if self.groups_title is not None:
             self.groups_title.hide()
-        if hasattr(self, "group_count_label"):
+        if self.group_count_label is not None:
             self.group_count_label.hide()
         dock.setVisible(True)
-        if hasattr(self, "_refresh_tree"):
-            self._refresh_tree()
+        self._refresh_tree()
 
     def _ws_tree_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
         data = item.data(0, Qt.UserRole)
         if not data or data[0] != "scan":
             return
         sid = data[1]
-        if sid == getattr(self, "_ms_current", None):
+        if sid == self._ms_current:
             return
-        if hasattr(self, "_ms_choose"):
-            self._guard(lambda: self._ms_choose(sid))
+        self._guard(lambda: self._ms_choose(sid))
 
     def _ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
-        if hasattr(self, "ws_add_btn"):
-            multi = getattr(self, "_ms_root", None) is not None
+        if self.ws_add_btn is not None:
+            multi = self._ms_root is not None
             self.ws_add_btn.setVisible(multi)
-        if hasattr(self, "_refresh_tree") and getattr(self, "tree", None) is not None:
+        if self.tree is not None:
             self._refresh_tree()
 
     def _ws_scan_info(self, sid: str) -> str:
         ws = self._ws_current
         if ws in (WS_MARK, WS_REGISTER):
-            n = int(self._ms_marker_count(sid)) if hasattr(self, "_ms_marker_count") else 0
+            n = int(self._ms_marker_count(sid))
             dirty = ""
             if (
                 ws == WS_MARK
-                and sid == getattr(self, "_ms_current", None)
-                and hasattr(self, "_ms_dirty")
+                and sid == self._ms_current
                 and self._ms_dirty()
             ):
                 dirty = " · dirty"
             return f"{n} markers{dirty}"
         if ws == WS_MEASURE:
             # Groups count from measure folder is not cheap here; show open-scan live.
-            if sid == getattr(self, "_ms_current", None):
-                return f"{len(getattr(self, 'groups', []) or [])} groups"
+            if sid == self._ms_current:
+                return f"{len(self.groups)} groups"
             return ""
         return ""
 
@@ -312,7 +306,7 @@ class WorkspaceMixin:
     def _ws_set(self, workspace: str, *, confirm: bool = True) -> None:
         if workspace not in WORKSPACE_INFO:
             return
-        multi = getattr(self, "_ms_root", None) is not None
+        multi = self._ms_root is not None
         allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
         if workspace not in allowed:
             workspace = WS_MARK
@@ -324,11 +318,9 @@ class WorkspaceMixin:
         info = WORKSPACE_INFO[workspace]
         # Data-phase change (Mark/Register share register; Measure switches folder).
         target_phase = info.data_phase
-        if target_phase is not None and hasattr(self, "_ms_set_phase"):
-            cur = getattr(self, "_ms_phase", PHASE_REGISTER)
-            if target_phase != cur:
+        if target_phase is not None:
+            if target_phase != self._ms_phase:
                 # _ms_set_phase asks Save/Discard/Cancel when dirty.
-                before = self._ms_phase
                 self._ms_set_phase(target_phase)
                 if self._ms_phase != target_phase:
                     # User cancelled — snap combo back.
@@ -354,11 +346,10 @@ class WorkspaceMixin:
         self._ws_apply_chrome()
         self._ws_fill_browser()
         self._ws_update_stale()
-        if hasattr(self, "_update_project_labels"):
-            self._update_project_labels()
+        self._update_project_labels()
 
     def _ws_sync_combo(self) -> None:
-        if not hasattr(self, "ws_combo"):
+        if self.ws_combo is None:
             return
         self._ws_switching = True
         try:
@@ -369,7 +360,7 @@ class WorkspaceMixin:
             self._ws_switching = False
 
     def _ws_apply_toolbar(self) -> None:
-        tb = getattr(self, "ws_toolbar", None)
+        tb = self.ws_toolbar
         if tb is None:
             return
         # Remove previous workspace actions (keep combo widget + separator).
@@ -396,28 +387,24 @@ class WorkspaceMixin:
             if primary is not None:
                 primary.raise_()
         # Left: Browser (= groups dock with scan switcher + real group tree).
-        left = getattr(self, "browser_dock", None) or getattr(self, "groups_dock", None)
+        left = self.browser_dock or self.groups_dock
         if left is not None:
             left.setVisible(True)
-        if hasattr(self, "ms_row"):
+        if self.ms_row is not None:
             self.ms_row.setVisible(False)
 
     def _ws_apply_chrome(self) -> None:
         info = WORKSPACE_INFO[self._ws_current]
-        if hasattr(self, "ws_badge"):
+        if self.ws_badge is not None:
             self.ws_badge.setText(f"{info.title}  ·  {info.folder_hint}")
             self.ws_badge.setStyleSheet(
                 f"QLabel#workspaceBadge {{ color: {info.color}; font-weight: 700; }}"
             )
-        if hasattr(self, "ws_toolbar"):
+        if self.ws_toolbar is not None:
             self.ws_toolbar.setStyleSheet(
                 f"QToolBar#workspaceToolbar {{ border-bottom: 3px solid {info.color}; }}"
             )
-        # Window title includes workspace colour cue via text.
-        if hasattr(self, "_update_project_labels"):
-            pass  # title rebuilt there via _ms_project_label / _ws_title_suffix
-        else:
-            self.setWindowTitle(f"cloudet — {info.title}")
+        # The window title (with the workspace) is rebuilt by _update_project_labels.
 
     def _ws_title_suffix(self) -> str:
         info = WORKSPACE_INFO.get(self._ws_current)
@@ -443,10 +430,10 @@ class WorkspaceMixin:
 
     def _ws_update_stale(self) -> None:
         """Warn when markers.json is newer than transforms.json (non-blocking)."""
-        label = getattr(self, "ws_stale_label", None)
+        label = self.ws_stale_label
         if label is None:
             return
-        root = getattr(self, "_ms_root", None)
+        root = self._ms_root
         if root is None:
             label.setVisible(False)
             return
@@ -488,10 +475,10 @@ class WorkspaceMixin:
 
     def _ws_on_project_changed(self) -> None:
         """Call after multi-scan setup / browse so combo and browser refresh."""
-        if not hasattr(self, "ws_combo"):
+        if self.ws_combo is None:
             return
         self._ws_refresh_combo_items()
-        multi = getattr(self, "_ms_root", None) is not None
+        multi = self._ms_root is not None
         if not multi and self._ws_current not in SINGLE_SCAN_WORKSPACES:
             self._ws_current = WS_MARK
         self._ws_apply(self._ws_current, restore_layout=False, confirm=False)

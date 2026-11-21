@@ -42,6 +42,7 @@ from cloudet.core.circular_feature import (
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
 from cloudet.ui.plane_labels import circle_label, plane_label
+from cloudet.ui.window_state import WindowState
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
 
 
@@ -82,7 +83,7 @@ def _result_rank(res) -> tuple:
     return (len(res.warnings), res.mismatch)
 
 
-class CircularFeatureMixin:
+class CircularFeatureMixin(WindowState):
     """Circular-feature controls inside the Residuals SELECTION card (shared Φ)."""
 
     def _build_feature_controls(self, lay) -> None:
@@ -142,7 +143,7 @@ class CircularFeatureMixin:
     # ------------------------------------------------------------------
 
     def _sync_feature_controls(self) -> None:
-        if not hasattr(self, "feat_height_spin"):
+        if self.feat_height_spin is None:
             return
         self.feat_height_spin.blockSignals(True)
         self.feat_height_spin.setValue(float(self.settings.features.height_mm))
@@ -151,11 +152,10 @@ class CircularFeatureMixin:
 
     def _on_feature_height_changed(self, value: float) -> None:
         self.settings.features = replace(self.settings.features, height_mm=float(value))
-        if hasattr(self, "_set_settings_dirty"):
-            self._set_settings_dirty(True)
+        self._set_settings_dirty(True)
 
     def _sync_feature_buttons(self) -> None:
-        if not hasattr(self, "feat_detect_btn"):
+        if self.feat_detect_btn is None:
             return
         g = self._active_group()
         ok = (
@@ -176,9 +176,9 @@ class CircularFeatureMixin:
 
     def _feature_face(self, g: dict, p: dict, side: int):
         """``(frame, cloud)`` for the active face in its u–v map frame."""
-        if p.get("uv") is None and self._ensure_plane_uv(g, p) is None:
+        if self._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
             raise ValueError("u–v map missing; Fit the plane again first")
-        basis = p["uv_basis"]
+        basis = self._aux(p)["uv_basis"]
         plane = plane_from_json(p)
         center = np.asarray(basis["center"], dtype=np.float64)
         origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
@@ -218,16 +218,17 @@ class CircularFeatureMixin:
         if not tried:
             return None, 1, None, ""
         _, s, frame, res = min(tried, key=lambda t: t[0])
-        p["feature_side"] = s
+        self._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=s)
         return res, s, frame, f" (face side set to {'+' if s > 0 else '-'}normal)"
 
     def _flip_feature_side(self) -> None:
         g, p = self._feature_target()
-        p["feature_side"] = -int(p.get("feature_side") or 1)
+        side = -int(p.get("feature_side") or 1)
+        self._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=side)
         self._clear_feature_candidates()
         self._status(
             f"{g['name']}/{plane_label(p)}: face side now "
-            f"{'+' if p['feature_side'] > 0 else '-'}normal"
+            f"{'+' if side > 0 else '-'}normal"
         )
 
     def _feature_target(self) -> tuple[dict, dict]:
@@ -248,7 +249,7 @@ class CircularFeatureMixin:
     # ------------------------------------------------------------------
 
     def _on_uv_click(self, u: float, v: float) -> bool:
-        btn = getattr(self, "feat_click_btn", None)
+        btn = self.feat_click_btn
         if btn is None or not btn.isChecked() or not btn.isEnabled():
             return False
         self._guard(lambda: self._fit_feature_at(u, v))
@@ -408,13 +409,13 @@ class CircularFeatureMixin:
             self._status("no candidates accepted")
             return
         g, p = self._feature_target()
-        side = int(getattr(self, "_feat_side", p.get("feature_side") or 1))
-        names = [
-            circle_label(self._append_feature_circle(g, p, f, side, source="detect", redraw=False))
-            for f in fits
-        ]
+        side = int(self._feat_side if self._feat_side is not None else (p.get("feature_side") or 1))
+        with self.model.transaction():
+            names = [
+                circle_label(self._append_feature_circle(g, p, f, side, source="detect"))
+                for f in fits
+            ]
         self._clear_feature_candidates()
-        self._refresh_after_feature_change()
         self._status(f"{g['name']}: stored {len(names)} circle(s): {', '.join(names)}")
 
     def _clear_feature_candidates(self) -> None:
@@ -436,15 +437,11 @@ class CircularFeatureMixin:
         return f"S{used + 1:03d}"
 
     def _append_feature_circle(
-        self, g: dict, p: dict, fit: CircularFeatureFit, side: int, *, source: str, redraw: bool = True
+        self, g: dict, p: dict, fit: CircularFeatureFit, side: int, *, source: str
     ) -> dict:
+        """Store a fitted feature as the next circle of ``g`` and focus it."""
         params = self._feature_params()
-        fitd = dict(g.get("fit") or {})
-        fitd.setdefault("planes", [])
-        existing = list(fitd.get("circles") or [])
-        next_index = 0 if not existing else max(int(c.get("circle_index", 0)) for c in existing) + 1
         entry = {
-            "circle_index": next_index,
             **circle_to_json(fit.circle),
             "name": self._next_feature_name(),
             "name_auto": True,
@@ -462,30 +459,17 @@ class CircularFeatureMixin:
                 "feature_side": int(side),
             },
         }
-        existing.append(entry)
-        fitd["circles"] = existing
-        g["fit"] = fitd
-        self._active_circle_index = next_index
-        if redraw:
-            self._refresh_after_feature_change()
-        return entry
-
-    def _refresh_after_feature_change(self) -> None:
-        """Update tree and overlay without resetting the u–v map zoom."""
-        vb = self._uv_plot.getViewBox() if self._uv_plot is not None else None
-        rng = vb.viewRange() if vb is not None else None
-        self._refresh_tree()
-        if vb is not None and rng is not None:
-            vb.setRange(xRange=rng[0], yRange=rng[1], padding=0.0)
-        self._draw_feature_overlay()
-        self._sync_action_states()
+        with self.model.transaction():
+            index = self._append_entity(g["id"], "circle", entry)
+            self.model.select(g["id"], "circle", index)
+        return {**entry, "circle_index": index}
 
     # ------------------------------------------------------------------
     # overlay
     # ------------------------------------------------------------------
 
     def _remove_feature_overlay(self) -> None:
-        for it in getattr(self, "_feat_overlay_items", []):
+        for it in self._feat_overlay_items:
             try:
                 self._uv_plot.removeItem(it)
             except Exception:
@@ -493,19 +477,19 @@ class CircularFeatureMixin:
         self._feat_overlay_items = []
 
     def _draw_feature_overlay(self) -> None:
-        if getattr(self, "_uv_plot", None) is None:
+        if self._uv_plot is None:
             return
         import pyqtgraph as pg
 
         self._remove_feature_overlay()
-        view = getattr(self, "_uv_view", None)
+        view = self._uv_view
         if view is None or view.get("kind") != "plane":
             return
         g = self._active_group()
         p = self._active_plane_entry()
-        if g is None or p is None or p.get("uv_basis") is None:
+        if g is None or p is None or self._aux(p).get("uv_basis") is None:
             return
-        basis = p["uv_basis"]
+        basis = self._aux(p)["uv_basis"]
         c0 = np.asarray(basis["center"], dtype=np.float64)
         bu = np.asarray(basis["u"], dtype=np.float64)
         bv = np.asarray(basis["v"], dtype=np.float64)
@@ -535,7 +519,7 @@ class CircularFeatureMixin:
                 circle_label(c),
                 color,
             )
-        for i, f in enumerate(getattr(self, "_feat_candidates", [])):
+        for i, f in enumerate(self._feat_candidates):
             hi = i == self._feat_highlight
             color = "#c0187a" if f.ok else "#7a7a7a"
             pen = pg.mkPen(color, width=3.0 if hi else 1.5, style=Qt.SolidLine if hi else Qt.DashLine)

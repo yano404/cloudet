@@ -9,14 +9,15 @@ from cloudet.core.neighbors import display_xyz
 from cloudet.core.plane import Plane
 from cloudet.project.schema import plane_from_json
 from cloudet.ui.widgets import _line_tube_mesh
+from cloudet.ui.window_state import WindowState
 
 
-class RenderMixin:
+class RenderMixin(WindowState):
     """PyVista actor refresh for base cloud, groups, and active plane bbox."""
 
     def _place_orientation_axes(self) -> None:
         """Lift the corner triad so the frame label fits underneath."""
-        widget = getattr(self, "_axes_widget", None)
+        widget = self._axes_widget
         if widget is None:
             return
         try:
@@ -26,7 +27,7 @@ class RenderMixin:
 
     def _refresh_frame_overlay(self) -> None:
         """Draw the current frame name under the orientation axes."""
-        if not hasattr(self, "plotter"):
+        if self.plotter is None:
             return
         text = self._frame_status_text()
         try:
@@ -51,10 +52,8 @@ class RenderMixin:
     def _refresh_base_actor(self):
         self.plotter.remove_actor("base", render=False)
         self._n_displayed = 0
-        if hasattr(self, "_ms_draw_overlays"):
-            self._ms_draw_overlays(render=False)
+        self._ms_draw_overlays(render=False)
         if len(self.full_points) == 0:
-            self._base_display_xyz = None
             return
         v = self.settings.view
         xyz = self._to_view_points(self._ensure_base_display_xyz())
@@ -88,8 +87,8 @@ class RenderMixin:
             return
 
         fit = g.get("fit") or {}
-        cylinders = fit.get("cylinders") if isinstance(fit.get("cylinders"), list) else []
-        circles = fit.get("circles") if isinstance(fit.get("circles"), list) else []
+        cylinders = list(fit.get("cylinders") or [])
+        circles = list(fit.get("circles") or [])
 
         if cylinders:
             from cloudet.project.schema import cylinder_from_json
@@ -129,7 +128,7 @@ class RenderMixin:
         if circles:
             from cloudet.project.schema import circle_from_json
 
-            active_ci = int(getattr(self, "_active_circle_index", 0))
+            active_ci = int(self._active_circle_index)
             for entry in circles:
                 try:
                     cir = circle_from_json(entry)
@@ -232,17 +231,50 @@ class RenderMixin:
             self.plotter.render()
 
     def _refresh_group_actors(self):
+        """Redraw every group actor (display settings or the view frame changed)."""
+        self._group_actor_state = {}
+        self._sync_group_actors()
+
+    def _remove_group_actors(self):
+        for gid in list(self._group_actor_state):
+            self.plotter.remove_actor(f"group_{gid:03d}", render=False)
+        self._group_actor_state = {}
+
+    def _sync_group_actors(self):
+        """Add, remove or redraw group actors so they match the open scan's groups.
+
+        Only groups whose points, visibility or active state changed are redrawn.
+        """
+        state = self._group_actor_state
+        new_state = {}
         for g in self.groups:
+            key = (
+                g["indices"],
+                self._group_actor_visible(g),
+                g["id"] == self.active_group_id,
+                self._view_frame,
+                self.full_points,
+            )
+            new_state[g["id"]] = key
+            old = state.get(g["id"])
+            if old is not None and old[1:3] == key[1:3] and all(
+                old[i] is key[i] for i in (0, 3, 4)
+            ):
+                continue
             self._refresh_group_actor(g)
+        for gid in set(state) - set(new_state):
+            self.plotter.remove_actor(f"group_{gid:03d}", render=False)
+        self._group_actor_state = new_state
         self.plotter.render()
+
+    def _group_actor_visible(self, g) -> bool:
+        solo = self.solo_cb is not None and self.solo_cb.isChecked()
+        return bool(g["visible"]) and not (solo and g["id"] != self.active_group_id)
 
     def _refresh_group_actor(self, g):
         name = f"group_{g['id']:03d}"
         self.plotter.remove_actor(name, render=False)
-        visible = g["visible"] and not (
-            self.solo_cb.isChecked() and g["id"] != self.active_group_id
-        )
-        if not visible or len(self.full_points) == 0:
+        if not self._group_actor_visible(g) or len(self.full_points) == 0:
             return
         v = self.settings.view
         pts = self.full_points[g["indices"]]

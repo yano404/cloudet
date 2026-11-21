@@ -35,12 +35,14 @@ from cloudet.project.schema import (
     plane_to_json,
 )
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
+from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
 from cloudet.ui.uv_plot import _UVSelectViewBox, _rdbu_r_colormap
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card
+from cloudet.ui.window_state import WindowState
 
 
-class UvMixin:
+class UvMixin(WindowState):
     """Residual map, histogram, and selection refit UI."""
 
     def _build_uv_dock(self):
@@ -282,7 +284,7 @@ class UvMixin:
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.uv_dock = dock
     def _uv_bin_mm_value(self) -> float:
-        if hasattr(self, "uv_bin_mm_spin"):
+        if self.uv_bin_mm_spin is not None:
             return max(float(self.uv_bin_mm_spin.value()), 0.1)
         return 0.50
 
@@ -294,7 +296,7 @@ class UvMixin:
         return f"{bin_mm:g} mm"
 
     def _uv_vlim_mm(self) -> float:
-        if hasattr(self, "uv_range_spin"):
+        if self.uv_range_spin is not None:
             return max(float(self.uv_range_spin.value()) * 1e-3, 1e-4)
         return float(FIT_MAX_THRESHOLD_MM)
 
@@ -348,7 +350,7 @@ class UvMixin:
         c = self._active_cylinder_entry()
         if c is not None and self._residual_map_prefers_cylinder(g):
             for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
-                c.pop(key, None)
+                self._aux(c).pop(key, None)
             thr = self._cylinder_vlim_mm(c)
             label = self._uv_grid_label()
             self._status(
@@ -357,7 +359,7 @@ class UvMixin:
             )
             QApplication.processEvents()
             self._show_uv_for_selection()
-            uv = (c or {}).get("uv")
+            uv = self._aux(c).get("uv") if c else None
             self._status(
                 f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
             )
@@ -366,8 +368,8 @@ class UvMixin:
         if p is None:
             raise ValueError("no active plane or cylinder")
         for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
-            p.pop(key, None)
-        rf = p.get("selection_refit")
+            self._aux(p).pop(key, None)
+        rf = self._aux(p).get("selection_refit")
         if rf is not None:
             rf.pop("uv", None)
             rf.pop("residual_hist", None)
@@ -380,9 +382,9 @@ class UvMixin:
         # Rebuild base u–v cache first so selection-refit can reuse the grid.
         self._show_uv_for_selection()
         p = self._active_plane_entry()
-        if p is not None and p.get("selection_refit") is not None and self._uv_rect:
+        if p is not None and self._aux(p).get("selection_refit") is not None and self._uv_rect:
             samples = self._ensure_uv_samples(g, p)
-            rf = p["selection_refit"]
+            rf = self._aux(p)["selection_refit"]
             if samples is not None and self.full_points.size and len(g.get("indices", [])):
                 u0, u1, v0, v1 = self._uv_rect
                 sel = (
@@ -400,7 +402,7 @@ class UvMixin:
                 )
                 self._rebuild_selection_refit_uv(p)
                 self._show_uv_for_selection()
-        uv = None if p is None else p.get("uv")
+        uv = None if p is None else self._aux(p).get("uv")
         self._status(
             f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
         )
@@ -415,7 +417,7 @@ class UvMixin:
     ):
         plane = plane_from_json(plane_entry)
         bin_mm = self._uv_bin_mm_value()
-        basis = lock_basis if lock_basis is not None else plane_entry.get("uv_basis")
+        basis = lock_basis if lock_basis is not None else self._aux(plane_entry).get("uv_basis")
         kw = {}
         if (
             basis is not None
@@ -438,16 +440,13 @@ class UvMixin:
         )
         mad = float(plane_entry["mad_sigma_mm"])
         threshold = float(self._uv_vlim_mm())
-        plane_entry["threshold_mm"] = float(
-            plane_entry.get("threshold_mm", FIT_MAX_THRESHOLD_MM)
-        )
         if mask is None:
             local_idx = np.arange(len(pts), dtype=np.int32)
         else:
             local_idx = np.flatnonzero(mask).astype(np.int32)
         lo, hi = uv["extents_uvn"]
         nu, nv = uv.get("bins_uv") or (uv["mean"].shape[0], uv["mean"].shape[1])
-        plane_entry["uv"] = {
+        self._aux(plane_entry)["uv"] = {
             "mean": uv["mean"],
             "counts": uv["counts"],
             "u_edges": uv["u_edges"],
@@ -458,7 +457,7 @@ class UvMixin:
             "bin_mm": float(bin_mm),
             "bins_uv": (int(nu), int(nv)),
         }
-        plane_entry["uv_basis"] = {
+        self._aux(plane_entry)["uv_basis"] = {
             "u": np.asarray(uv["u_axis"], dtype=np.float64),
             "v": np.asarray(uv["v_axis"], dtype=np.float64),
             "center": np.asarray(uv["center"], dtype=np.float64),
@@ -466,9 +465,9 @@ class UvMixin:
             "hi": np.asarray(hi, dtype=np.float64),
             "basis": "minrect",
         }
-        plane_entry["uv_local_idx"] = local_idx
-        plane_entry.pop("uv_samples", None)
-        plane_entry["residual_hist"] = self._residual_hist_from_r(
+        self._aux(plane_entry)["uv_local_idx"] = local_idx
+        self._aux(plane_entry).pop("uv_samples", None)
+        self._aux(plane_entry)["residual_hist"] = self._residual_hist_from_r(
             uv["r"], threshold_mm=threshold, mad_mm=mad
         )
 
@@ -496,7 +495,7 @@ class UvMixin:
             local_idx = np.flatnonzero(mask).astype(np.int32)
         lo, hi = sz["extents_uvn"]
         ns, nz = sz.get("bins_uv") or (sz["mean"].shape[0], sz["mean"].shape[1])
-        cyl_entry["uv"] = {
+        self._aux(cyl_entry)["uv"] = {
             "mean": sz["mean"],
             "counts": sz["counts"],
             "u_edges": sz["u_edges"],
@@ -507,7 +506,7 @@ class UvMixin:
             "bins_uv": (int(ns), int(nz)),
             "kind": "cylinder",
         }
-        cyl_entry["uv_basis"] = {
+        self._aux(cyl_entry)["uv_basis"] = {
             "basis": "cylinder_sz",
             "point": np.asarray(sz["center"], dtype=np.float64),
             "direction": np.asarray(sz["direction"], dtype=np.float64),
@@ -517,24 +516,24 @@ class UvMixin:
             "lo": np.asarray(lo, dtype=np.float64),
             "hi": np.asarray(hi, dtype=np.float64),
         }
-        cyl_entry["uv_local_idx"] = local_idx
-        cyl_entry.pop("uv_samples", None)
-        cyl_entry["residual_hist"] = self._residual_hist_from_r(
+        self._aux(cyl_entry)["uv_local_idx"] = local_idx
+        self._aux(cyl_entry).pop("uv_samples", None)
+        self._aux(cyl_entry)["residual_hist"] = self._residual_hist_from_r(
             sz["r"], threshold_mm=threshold, mad_mm=mad
         )
 
     def _ensure_cylinder_uv(self, g: dict, cyl_entry: dict) -> dict | None:
-        uv = cyl_entry.get("uv")
+        uv = self._aux(cyl_entry).get("uv")
         n_idx = len(g.get("indices", []))
         want_bin = self._uv_bin_mm_value()
         want_vlim = float(self._cylinder_vlim_mm(cyl_entry))
-        basis = cyl_entry.get("uv_basis") or {}
+        basis = self._aux(cyl_entry).get("uv_basis") or {}
         cached_bin = float(uv.get("bin_mm", -1.0)) if uv else -1.0
         if (
             uv is not None
-            and cyl_entry.get("uv_local_idx") is not None
+            and self._aux(cyl_entry).get("uv_local_idx") is not None
             and basis.get("basis") == "cylinder_sz"
-            and cyl_entry.get("residual_hist") is not None
+            and self._aux(cyl_entry).get("residual_hist") is not None
             and abs(cached_bin - want_bin) <= 1e-9
         ):
             uv["vlim_mm"] = want_vlim
@@ -556,24 +555,24 @@ class UvMixin:
             self._cache_uv_for_cylinder(pts, cyl_entry, mask)
         except ValueError:
             return None
-        return cyl_entry.get("uv")
+        return self._aux(cyl_entry).get("uv")
 
     def _ensure_uv_samples(self, g: dict, plane_entry: dict) -> dict | None:
         """Build per-point u/v/r samples on demand (selection / refit)."""
-        samples = plane_entry.get("uv_samples")
+        samples = self._aux(plane_entry).get("uv_samples")
         if (
             samples is not None
             and "local_idx" in samples
             and samples.get("basis") == "minrect"
         ):
             return samples
-        local = plane_entry.get("uv_local_idx")
-        basis = plane_entry.get("uv_basis")
+        local = self._aux(plane_entry).get("uv_local_idx")
+        basis = self._aux(plane_entry).get("uv_basis")
         if local is None or len(local) == 0:
             if self._ensure_plane_uv(g, plane_entry) is None:
                 return None
-            local = plane_entry.get("uv_local_idx")
-            basis = plane_entry.get("uv_basis")
+            local = self._aux(plane_entry).get("uv_local_idx")
+            basis = self._aux(plane_entry).get("uv_basis")
         if local is None or len(local) == 0 or self.full_points.size == 0:
             return None
         pts = np.asarray(self.full_points[g["indices"]][local], dtype=np.float64)
@@ -595,14 +594,14 @@ class UvMixin:
                 compute_backend=self.settings.detection.compute_backend,
             )
             uu, vv, r = uv["u"], uv["v"], uv["r"]
-        plane_entry["uv_samples"] = {
+        self._aux(plane_entry)["uv_samples"] = {
             "u": np.asarray(uu, dtype=np.float32),
             "v": np.asarray(vv, dtype=np.float32),
             "r": np.asarray(r, dtype=np.float32),
             "local_idx": np.asarray(local, dtype=np.int32),
             "basis": "minrect",
         }
-        return plane_entry["uv_samples"]
+        return self._aux(plane_entry)["uv_samples"]
 
     @staticmethod
     def _residual_hist_from_r(
@@ -625,21 +624,21 @@ class UvMixin:
 
     def _hist_for_current_uv_rect(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
-        refit = plane_entry.get("selection_refit")
+        refit = self._aux(plane_entry).get("selection_refit")
         if refit is not None and self._uv_rect is not None:
             hist = refit.get("residual_hist")
             if hist is not None:
                 return hist
         if self._uv_rect is None:
-            hist = plane_entry.get("residual_hist")
+            hist = self._aux(plane_entry).get("residual_hist")
             if hist is not None:
                 return hist
         g = self._active_group()
         if g is None:
-            return plane_entry.get("residual_hist")
+            return self._aux(plane_entry).get("residual_hist")
         samples = self._ensure_uv_samples(g, plane_entry)
         if samples is None:
-            return plane_entry.get("residual_hist")
+            return self._aux(plane_entry).get("residual_hist")
         u = samples["u"]
         v = samples["v"]
         r = samples["r"]
@@ -650,7 +649,7 @@ class UvMixin:
         return self._residual_hist_from_r(r[sel], threshold_mm=thr)
 
     def _uv_hist_scope(self, plane_entry: dict | None) -> str:
-        if plane_entry is not None and plane_entry.get("selection_refit") is not None:
+        if plane_entry is not None and self._aux(plane_entry).get("selection_refit") is not None:
             return "selection refit"
         if self._uv_rect is not None:
             return "selection"
@@ -695,7 +694,7 @@ class UvMixin:
         cylinders = g["fit"].get("cylinders") or []
         if not cylinders:
             return None
-        ci = int(getattr(self, "_active_cylinder_index", 0))
+        ci = int(self._active_cylinder_index)
         c = self._find_cylinder(g, ci)
         return c if c is not None else cylinders[0]
 
@@ -707,7 +706,7 @@ class UvMixin:
         if not cylinders:
             return False
         planes = g["fit"].get("planes") or []
-        focus = getattr(self, "_tree_focus", "group")
+        focus = self._tree_focus
         if focus == "cylinder":
             return True
         if focus in ("plane", "circle"):
@@ -747,23 +746,23 @@ class UvMixin:
                 for x in (g["fit"].get("planes") or [])
             )
         )
-        has_refit = bool(p is not None and p.get("selection_refit") is not None)
-        if hasattr(self, "uv_refit_btn"):
+        has_refit = bool(p is not None and self._aux(p).get("selection_refit") is not None)
+        if self.uv_refit_btn is not None:
             self.uv_refit_btn.setEnabled(has_rect and not cyl_mode)
-        if hasattr(self, "uv_fit_circle_btn"):
+        if self.uv_fit_circle_btn is not None:
             self.uv_fit_circle_btn.setEnabled(
                 has_rect and p is not None and not cyl_mode
             )
-        if hasattr(self, "uv_clear_rect_btn"):
+        if self.uv_clear_rect_btn is not None:
             self.uv_clear_rect_btn.setEnabled(has_rect)
-        if hasattr(self, "uv_clear_refit_btn"):
+        if self.uv_clear_refit_btn is not None:
             self.uv_clear_refit_btn.setEnabled(
                 (has_promoted or has_refit) and not cyl_mode
             )
-        if hasattr(self, "uv_map_base_btn"):
+        if self.uv_map_base_btn is not None:
             self.uv_map_base_btn.setEnabled(True)
             self.uv_map_base_btn.setChecked(self._uv_map_mode == "base" or not has_refit)
-        if hasattr(self, "uv_map_refit_btn"):
+        if self.uv_map_refit_btn is not None:
             self.uv_map_refit_btn.setEnabled(has_refit and not cyl_mode)
             self.uv_map_refit_btn.setChecked(
                 has_refit and self._uv_map_mode == "refit" and not cyl_mode
@@ -800,7 +799,7 @@ class UvMixin:
 
     def _active_uv_map(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
-        rf = plane_entry.get("selection_refit")
+        rf = self._aux(plane_entry).get("selection_refit")
         if self._uv_map_mode == "refit" and rf is not None:
             if rf.get("uv") is None:
                 self._rebuild_selection_refit_uv(plane_entry)
@@ -808,16 +807,16 @@ class UvMixin:
             if uv is not None:
                 uv["vlim_mm"] = thr
                 return uv
-        uv = plane_entry.get("uv")
+        uv = self._aux(plane_entry).get("uv")
         if uv is not None:
             uv["vlim_mm"] = thr
         return uv
 
     def _rebuild_selection_refit_uv(self, plane_entry: dict) -> None:
         """Rebuild selection-refit u–v map on the current base grid."""
-        rf = plane_entry.get("selection_refit")
-        base_uv = plane_entry.get("uv")
-        rect = plane_entry.get("uv_rect") or self._uv_rect
+        rf = self._aux(plane_entry).get("selection_refit")
+        base_uv = self._aux(plane_entry).get("uv")
+        rect = self._aux(plane_entry).get("uv_rect") or self._uv_rect
         g = self._active_group()
         if rf is None or base_uv is None or rect is None or g is None:
             return
@@ -852,7 +851,7 @@ class UvMixin:
         if mode not in ("base", "refit"):
             return
         p = self._active_plane_entry()
-        if mode == "refit" and (p is None or p.get("selection_refit") is None):
+        if mode == "refit" and (p is None or self._aux(p).get("selection_refit") is None):
             mode = "base"
         self._uv_map_mode = mode
         self._sync_uv_action_buttons()
@@ -863,7 +862,7 @@ class UvMixin:
             return
         self._uv_view["uv"] = uv
         if mode == "refit":
-            rf = p["selection_refit"]
+            rf = self._aux(p)["selection_refit"]
             self._uv_view["mad_um"] = float(rf["mad_sigma_mm"]) * 1e3
             self._uv_view["status"] = str(rf.get("status", ""))
         else:
@@ -876,11 +875,11 @@ class UvMixin:
     def _set_uv_rect_buttons(self, enabled: bool):
         # Backward-compatible helper used by clear-plot paths.
         if not enabled:
-            if hasattr(self, "uv_refit_btn"):
+            if self.uv_refit_btn is not None:
                 self.uv_refit_btn.setEnabled(False)
-            if hasattr(self, "uv_clear_rect_btn"):
+            if self.uv_clear_rect_btn is not None:
                 self.uv_clear_rect_btn.setEnabled(False)
-            if hasattr(self, "uv_clear_refit_btn"):
+            if self.uv_clear_refit_btn is not None:
                 self.uv_clear_refit_btn.setEnabled(False)
             return
         self._sync_uv_action_buttons()
@@ -889,10 +888,10 @@ class UvMixin:
         p = self._active_plane_entry()
         if p is None:
             return
-        p["uv_rect"] = None if self._uv_rect is None else tuple(self._uv_rect)
+        self._aux(p)["uv_rect"] = None if self._uv_rect is None else tuple(self._uv_rect)
 
     def _restore_uv_rect_from_plane(self, plane_entry: dict):
-        stored = plane_entry.get("uv_rect")
+        stored = self._aux(plane_entry).get("uv_rect")
         self._uv_rect = None if stored is None else tuple(stored)
 
     def _uv_meta_text(
@@ -921,8 +920,8 @@ class UvMixin:
                     f"  |  {n_hist:,} sel pts"
                 )
         refit_note = ""
-        if plane_entry is not None and plane_entry.get("selection_refit") is not None:
-            rf = plane_entry["selection_refit"]
+        if plane_entry is not None and self._aux(plane_entry).get("selection_refit") is not None:
+            rf = self._aux(plane_entry)["selection_refit"]
             refit_note = (
                 f"  |  refit mad {float(rf['mad_sigma_mm'])*1e3:.0f} µm"
                 f"  {rf.get('status', '')}"
@@ -992,7 +991,7 @@ class UvMixin:
         self._uv_rect = (float(u0), float(u1), float(v0), float(v1))
         p = self._active_plane_entry()
         if p is not None:
-            p["uv_rect"] = self._uv_rect
+            self._aux(p)["uv_rect"] = self._uv_rect
         if not from_roi:
             self._sync_uv_roi_item()
         self._sync_uv_action_buttons()
@@ -1014,13 +1013,12 @@ class UvMixin:
     def _clear_uv_rect(self):
         p = self._active_plane_entry()
         if p is not None:
-            p["uv_rect"] = None
+            self._aux(p)["uv_rect"] = None
         self._uv_rect = None
         self._remove_uv_roi()
         self._sync_uv_action_buttons()
         self._update_uv_view_hist()
         self._refresh_uv_hist_panel()
-        self._refresh_tree()
 
     def _clear_uv_refit(self):
         """Remove the last plane added by Refit selection on this group."""
@@ -1028,34 +1026,27 @@ class UvMixin:
         if g is None or g.get("fit") is None:
             return
         planes = g["fit"].get("planes") or []
-        for i in range(len(planes) - 1, -1, -1):
-            reasons = planes[i].get("reasons") or []
-            if "selection_refit" in reasons:
-                removed = planes.pop(i)
-                if planes:
-                    stay = planes[min(i, len(planes) - 1)]
-                    self._active_plane_index = int(stay.get("plane_index", 0))
-                    self._tree_focus = "plane"
-                else:
-                    g["fit"] = None
-                    self._active_plane_index = 0
-                    self._tree_focus = "group"
-                self._uv_map_mode = "base"
-                self._sync_uv_action_buttons()
-                self._refresh_tree()
-                self._reduction_fill_bind_combo()
-                self._show_uv_for_selection()
-                self._status(
-                    f"removed {g['name']}/{plane_label(removed)} "
-                    "(selection refit); earlier planes kept"
-                )
-                return
+        refits = [p for p in planes if "selection_refit" in (p.get("reasons") or [])]
+        if refits:
+            removed = refits[-1]
+            i = planes.index(removed)
+            rest = [p for p in planes if p is not removed]
+            self._uv_map_mode = "base"
+            with self.model.transaction():
+                self._remove_entities(g["id"], "plane", [int(removed.get("plane_index", 0))])
+                if rest:
+                    stay = rest[min(i, len(rest) - 1)]
+                    self.model.select(g["id"], "plane", int(stay.get("plane_index", 0)))
+            self._status(
+                f"removed {g['name']}/{plane_label(removed)} "
+                "(selection refit); earlier planes kept"
+            )
+            return
         p = self._active_plane_entry()
-        if p is not None and p.get("selection_refit") is not None:
-            p.pop("selection_refit", None)
+        if p is not None and self._aux(p).get("selection_refit") is not None:
+            self._aux(p).pop("selection_refit", None)
             self._uv_map_mode = "base"
             self._sync_uv_action_buttons()
-            self._refresh_tree()
             self._show_uv_for_selection()
             self._status("cleared leftover selection-refit sidecar")
             return
@@ -1075,7 +1066,7 @@ class UvMixin:
         p = self._active_plane_entry()
         if p is None:
             raise ValueError("no supporting plane; Fit a plane first")
-        if p.get("uv") is None and self._ensure_plane_uv(g, p) is None:
+        if self._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
             raise ValueError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
@@ -1115,19 +1106,10 @@ class UvMixin:
         cir_local = np.asarray(local, dtype=np.int64)[
             np.flatnonzero(cir_res.inlier_mask)
         ]
-        fit = dict(g.get("fit") or {})
-        fit.setdefault("planes", [])
-        existing = list(fit.get("circles") or [])
-        next_index = (
-            0
-            if not existing
-            else max(int(c.get("circle_index", 0)) for c in existing) + 1
-        )
         name = self._next_feature_name()
         h = marker["normal_offset_mm"]
         csig = marker["center_sigma_mm"]
         circle_entry = {
-            "circle_index": next_index,
             **circle_to_json(cir_res.circle),
             "name": name,
             "name_auto": True,
@@ -1151,12 +1133,12 @@ class UvMixin:
                 "warnings": [],
             },
         }
-        existing.append(circle_entry)
-        fit["circles"] = existing
-        g["fit"] = fit
-        p["uv_rect"] = tuple(self._uv_rect)
-        self._active_circle_index = next_index
-        self._tree_focus = "circle"
+        self._aux(p)["uv_rect"] = tuple(self._uv_rect)
+        with self.model.transaction():
+            next_index = self._append_entity(g["id"], "circle", circle_entry)
+            self.model.select(g["id"], "circle", next_index)
+        circle_entry["circle_index"] = next_index
+        n_circles = len(self.model.group(g["id"]).entities("circle"))
         timing = {
             "group": f"{g['name']}/{name}",
             "n_pts": n_sel,
@@ -1171,12 +1153,6 @@ class UvMixin:
             "circles": [circle_entry],
         }
         self._log_fit_timing(timing, kind="uv_circle")
-        self._refresh_tree()
-        self._show_uv_for_selection()
-        if hasattr(self, "_draw_feature_overlay"):
-            self._draw_feature_overlay()
-        self._refresh_active_plane_bbox()
-        self._sync_action_states()
         mad = float(cir_res.stats_inliers.get("mad_sigma") or 0.0)
         extra = "" if csig is None else f" center σ≈{csig*1e3:.0f}um"
         extra += "" if h is None else f" height {h*1e3:+.0f}um"
@@ -1184,7 +1160,7 @@ class UvMixin:
             f"{g['name']}: {name} Φ={cir_res.circle.diameter_mm:.3f}mm "
             f"radial mad≈{mad*1e3:.0f}um{extra} {cir_res.status} "
             f"(marker on selection / {plane_label(p)}; "
-            f"{len(existing)} circle(s) on this group)"
+            f"{n_circles} circle(s) on this group)"
         )
 
     def _refit_uv_selection(self):
@@ -1200,7 +1176,7 @@ class UvMixin:
         p = self._active_plane_entry()
         if p is None:
             raise ValueError("no planes to refit")
-        if p.get("uv") is None and self._ensure_plane_uv(g, p) is None:
+        if self._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
             raise ValueError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
@@ -1261,14 +1237,13 @@ class UvMixin:
             "n_selected": n_sel,
             "inlier_local": inlier_local,
         }
-        p["uv_rect"] = tuple(self._uv_rect)
+        self._aux(p)["uv_rect"] = tuple(self._uv_rect)
         self._cache_uv_for_plane(
             pts,
             entry,
             self._plane_residual_map_mask(pts, entry),
-            lock_basis=p.get("uv_basis"),
+            lock_basis=self._aux(p).get("uv_basis"),
         )
-        planes.append(entry)
         t_end = time.perf_counter()
         timing = {
             "group": f"{g['name']}/p{next_index}",
@@ -1289,13 +1264,12 @@ class UvMixin:
             }],
         }
         self._log_fit_timing(timing, kind="selection_refit")
-        self._active_plane_index = next_index
-        self._tree_focus = "plane"
         self._uv_map_mode = "base"
-        self._refresh_tree()
-        self._reduction_fill_bind_combo()
-        self._sync_uv_action_buttons()
-        self._show_uv_for_selection()
+        fit = self._group_fit(g["id"])
+        fit["planes"] = [*fit.get("planes", []), entry]
+        with self.model.transaction():
+            self.model.update_group(g["id"], fit=fit)
+            self.model.select(g["id"], "plane", next_index)
         self._status(
             f"{g['name']}/p{next_index} from selection on {g['name']}/p{p['plane_index']} "
             f"({n_sel:,} pts) → mad {mad*1e3:.0f} µm  |  {res.status}"
@@ -1303,7 +1277,6 @@ class UvMixin:
             + f"  |  {self._fit_timing_status(timing)}"
             + f"  |  import as {g['name']}_{plane_id_token(entry)}  |  fit.log"
         )
-        self._sync_action_states()
 
     def _update_uv_view_hist(self):
         if self._uv_view is None:
@@ -1327,7 +1300,7 @@ class UvMixin:
         self._draw_hist(
             hist, vlim_um=vlim_um, mad_um=view["mad_um"], scope=scope
         )
-        if hasattr(self, "uv_meta_label"):
+        if self.uv_meta_label is not None:
             self.uv_meta_label.setText(
                 self._uv_meta_text(
                     title=view["title"],
@@ -1340,7 +1313,8 @@ class UvMixin:
             )
 
     def _clear_uv_plot(self, msg: str = "Fit a plane or cylinder to see residuals."):
-        if hasattr(self, "uv_meta_label"):
+        self._uv_shown_key = None
+        if self.uv_meta_label is not None:
             self.uv_meta_label.setText(msg)
         self._uv_view = None
         self._uv_rect = None
@@ -1462,7 +1436,7 @@ class UvMixin:
             self._uv_cbar.setLevels((-vlim_um, vlim_um))
 
         map_note = "base fit"
-        if p is not None and p.get("selection_refit") is not None:
+        if p is not None and self._aux(p).get("selection_refit") is not None:
             if self._uv_map_mode == "refit":
                 map_note = "selection refit"
             else:
@@ -1491,7 +1465,7 @@ class UvMixin:
         self._sync_uv_action_buttons()
         self._draw_feature_overlay()
 
-        if hasattr(self, "uv_meta_label"):
+        if self.uv_meta_label is not None:
             self.uv_meta_label.setText(
                 self._uv_meta_text(
                     title=title,
@@ -1514,6 +1488,14 @@ class UvMixin:
         plane_entry: dict | None = None,
         kind: str = "plane",
     ):
+        # Keep the zoom while the same face is redrawn (e.g. after a circle is added).
+        key = (
+            self.active_group_id,
+            kind,
+            None if plane_entry is None else entity_signature(plane_entry),
+        )
+        same_face = key == self._uv_shown_key
+        self._uv_shown_key = key
         self._uv_view = {
             "uv": uv,
             "hist": hist,
@@ -1523,22 +1505,22 @@ class UvMixin:
             "plane_entry": plane_entry,
             "kind": kind,
         }
-        self._redraw_uv_view()
+        self._redraw_uv_view(keep_selector=same_face)
 
     def _ensure_plane_uv(self, g: dict, plane_entry: dict) -> dict | None:
-        uv = plane_entry.get("uv")
+        uv = self._aux(plane_entry).get("uv")
         n_idx = len(g.get("indices", []))
         want_bin = self._uv_bin_mm_value()
         want_vlim = float(self._uv_vlim_mm())
         want_band = float(self._plane_map_band_mm(plane_entry))
-        basis = plane_entry.get("uv_basis") or {}
+        basis = self._aux(plane_entry).get("uv_basis") or {}
         cached_band = float(uv.get("map_band_mm", -1.0)) if uv else -1.0
         cached_bin = float(uv.get("bin_mm", -1.0)) if uv else -1.0
         if (
             uv is not None
-            and plane_entry.get("uv_local_idx") is not None
+            and self._aux(plane_entry).get("uv_local_idx") is not None
             and basis.get("basis") == "minrect"
-            and plane_entry.get("residual_hist") is not None
+            and self._aux(plane_entry).get("residual_hist") is not None
             and abs(cached_bin - want_bin) <= 1e-9
             and abs(cached_band - want_band) <= 1e-9
         ):
@@ -1551,10 +1533,10 @@ class UvMixin:
         if not np.any(mask):
             return None
         # Drop stale selection-refit UV that was binned on the old grid.
-        if plane_entry.get("selection_refit") is not None:
-            plane_entry["selection_refit"].pop("uv", None)
+        if self._aux(plane_entry).get("selection_refit") is not None:
+            self._aux(plane_entry)["selection_refit"].pop("uv", None)
         self._cache_uv_for_plane(pts, plane_entry, mask)
-        return plane_entry.get("uv")
+        return self._aux(plane_entry).get("uv")
 
     def _show_uv_for_selection(self):
         g = self._active_group()
@@ -1574,7 +1556,7 @@ class UvMixin:
             if uv is None:
                 self._clear_uv_plot("Not enough inliers for cylinder residual map.")
                 return
-            hist = c.get("residual_hist")
+            hist = self._aux(c).get("residual_hist")
             mad_um = float(c.get("mad_sigma_mm") or 0.0) * 1e3
             status = str(c.get("status", ""))
             self._draw_uv(
@@ -1595,7 +1577,7 @@ class UvMixin:
         title = f"{g['name']} / {plane_label(p)}"
         # Restore this plane's rectangle (and keep any selection refit).
         self._restore_uv_rect_from_plane(p)
-        if p.get("selection_refit") is None and self._uv_map_mode == "refit":
+        if self._aux(p).get("selection_refit") is None and self._uv_map_mode == "refit":
             self._uv_map_mode = "base"
         base_uv = self._ensure_plane_uv(g, p)
         if base_uv is None:
@@ -1603,8 +1585,8 @@ class UvMixin:
             return
         uv = self._active_uv_map(p) or base_uv
         hist = self._hist_for_current_uv_rect(p)
-        if self._uv_map_mode == "refit" and p.get("selection_refit") is not None:
-            rf = p["selection_refit"]
+        if self._uv_map_mode == "refit" and self._aux(p).get("selection_refit") is not None:
+            rf = self._aux(p)["selection_refit"]
             mad_um = float(rf["mad_sigma_mm"]) * 1e3
             status = str(rf.get("status", ""))
         else:

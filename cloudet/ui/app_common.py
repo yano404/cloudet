@@ -15,9 +15,10 @@ from cloudet.core.array_backend import (
     resolve_compute_backend,
 )
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
+from cloudet.ui.window_state import WindowState
 
 
-class AppCommonMixin:
+class AppCommonMixin(WindowState):
     """Status bar, error guard, settings help event filter."""
 
     def _build_shortcuts(self):
@@ -29,7 +30,7 @@ class AppCommonMixin:
         rd_del.activated.connect(
             lambda: self._guard(self._reduction_delete_selected, busy=False)
         )
-        if hasattr(self, "rd_measure_tree"):
+        if self.rd_measure_tree is not None:
             meas_del = QShortcut(QKeySequence("Delete"), self.rd_measure_tree)
             meas_del.setContext(Qt.WidgetWithChildrenShortcut)
             meas_del.activated.connect(
@@ -64,7 +65,7 @@ class AppCommonMixin:
         widget.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        tree = getattr(self, "tree", None)
+        tree = self.tree
         if tree is not None and watched is tree.viewport():
             if event.type() == QEvent.ToolTip and isinstance(event, QHelpEvent):
                 item = tree.itemAt(event.pos())
@@ -80,7 +81,7 @@ class AppCommonMixin:
             if event.type() == QEvent.Leave:
                 QToolTip.hideText()
         help_text = self._settings_help_targets.get(watched)
-        if help_text is not None and hasattr(self, "settings_help_label"):
+        if help_text is not None and self.settings_help_label is not None:
             if event.type() in (QEvent.Enter, QEvent.FocusIn):
                 self.settings_help_label.setText(help_text)
             elif event.type() in (QEvent.Leave, QEvent.FocusOut):
@@ -119,13 +120,13 @@ class AppCommonMixin:
         ready = "Ready"
         ready += f"  |  {self._compute_status_suffix()}"
         ready += f"  |  {self._frame_status_text()}"
-        if getattr(self, "_vtk_log_path", None) is not None:
+        if self._vtk_log_path is not None:
             ready += f"  |  VTK messages -> {self._vtk_log_path}"
         ready += f"  |  fit timing -> {self._fit_log_path}"
         self._status_default = ready
 
     def _status(self, msg):
-        self.statusBar().showMessage(str(msg)) if hasattr(self, "statusBar") else print(msg)
+        self.statusBar().showMessage(str(msg))
 
     def _append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
@@ -210,7 +211,7 @@ class AppCommonMixin:
 
     def _set_settings_dirty(self, dirty: bool):
         self._settings_dirty = bool(dirty)
-        if not hasattr(self, "settings_dirty_label"):
+        if self.settings_dirty_label is None:
             return
         if dirty:
             self.settings_dirty_label.setText("Unsaved changes")
@@ -223,7 +224,7 @@ class AppCommonMixin:
         self.settings_dirty_label.style().polish(self.settings_dirty_label)
 
     def _update_source_meta(self):
-        if not hasattr(self, "source_meta_label"):
+        if self.source_meta_label is None:
             return
         if len(self.full_points) == 0:
             self.source_meta_label.setText("0 pts loaded")
@@ -231,16 +232,16 @@ class AppCommonMixin:
             self.source_meta_label.setText(
                 f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
             )
-        if getattr(self, "_ms_root", None) is not None and hasattr(self, "_update_project_labels"):
+        if self._ms_root is not None:
             self._update_project_labels()
 
     def _sync_action_states(self):
-        if not hasattr(self, "fit_btn"):
+        if self.fit_btn is None:
             return
         has_groups = bool(self.groups)
-        has_cloud = len(getattr(self, "full_points", ())) > 0
+        has_cloud = len(self.full_points) > 0
         active = self._active_group() is not None
-        selected = len(self._selected_group_ids()) if hasattr(self, "tree") else 0
+        selected = len(self._selected_group_ids()) if self.tree is not None else 0
         self.fit_btn.setEnabled(active and has_cloud)
         self.fit_all_btn.setEnabled(has_groups and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)
@@ -260,12 +261,3 @@ class AppCommonMixin:
         except Exception as e:
             traceback.print_exc()
             self._status(f"error: {e}")
-
-    def _get_group(self, gid):
-        for g in self.groups:
-            if g["id"] == gid:
-                return g
-        return None
-
-    def _active_group(self):
-        return self._get_group(self.active_group_id) if self.active_group_id is not None else None

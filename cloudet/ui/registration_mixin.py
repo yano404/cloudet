@@ -42,6 +42,7 @@ from cloudet.registration.run import (
     load_registration,
 )
 from cloudet.ui.widgets import UI_STYLE
+from cloudet.ui.window_state import WindowState
 
 EDGE_COLUMNS = ("Source", "Target", "Used", "Overlap", "Inliers", "Blocks", "RMS µm", "χ²/dof", "Note")
 SCAN_COLUMNS = ("Scan", "Hops", "|d| mm", "σt µm", "σr µrad")
@@ -100,7 +101,7 @@ def _item(text: str, *, grey: bool = False, align_right: bool = False) -> QTable
     return it
 
 
-class RegistrationMixin:
+class RegistrationMixin(WindowState):
     _rg_worker: _EdgeWorker | None = None
     _rg_edges: EdgeSet | None = None
     _rg_doc: dict | None = None
@@ -202,7 +203,7 @@ class RegistrationMixin:
         dock.setMinimumWidth(340)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.registration_dock = dock
-        if hasattr(self, "markers_dock"):
+        if self.markers_dock is not None:
             self.tabifyDockWidget(self.markers_dock, dock)
         dock.setVisible(False)
 
@@ -251,11 +252,11 @@ class RegistrationMixin:
 
     def _rg_reload(self) -> None:
         """Re-read the cached edges and the last adjustment of the project."""
-        if not hasattr(self, "rg_inputs"):
+        if self.rg_inputs is None:
             return
-        multi = getattr(self, "_ms_root", None) is not None
-        register = multi and not getattr(self, "_ms_is_measure", lambda: False)()
-        if hasattr(self, "registration_dock"):
+        multi = self._ms_root is not None
+        register = multi and not self._ms_is_measure()
+        if self.registration_dock is not None:
             self.registration_dock.setVisible(register)
         self._rg_edges, self._rg_doc = None, None
         if multi:
@@ -268,12 +269,11 @@ class RegistrationMixin:
         self._rg_fill_edges()
         self._rg_fill_scans()
         self._rg_sync_buttons()
-        if hasattr(self, "_ms_on_transforms_changed"):
-            self._ms_on_transforms_changed()
+        self._ms_on_transforms_changed()
 
     def _rg_sync_buttons(self) -> None:
         running = self._rg_worker is not None
-        n = len(self._ms_scan_ids()) if getattr(self, "_ms_root", None) is not None else 0
+        n = len(self._ms_scan_ids()) if self._ms_root is not None else 0
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
         self.rg_cancel_btn.setVisible(running)
@@ -308,7 +308,7 @@ class RegistrationMixin:
         t = self.rg_scan_table
         doc = self._rg_doc or {}
         diag = doc.get("scans", {})
-        sids = self._ms_scan_ids() if getattr(self, "_ms_root", None) is not None else []
+        sids = self._ms_scan_ids() if self._ms_root is not None else []
         t.setRowCount(len(sids))
         for i, sid in enumerate(sids):
             d = diag.get(sid)

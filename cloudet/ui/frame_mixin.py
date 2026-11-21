@@ -9,9 +9,10 @@ from PySide6.QtWidgets import QComboBox
 from cloudet.reduction.frame import RigidFrame, transform_record, with_aligned_copy
 from cloudet.reduction import build_frame_spec
 from cloudet.ui.widgets import _reset_combo
+from cloudet.ui.window_state import WindowState
 
 
-class FrameMixin:
+class FrameMixin(WindowState):
     """Survey ↔ view coordinate transforms and Align Z controls."""
 
     def _to_view_points(self, xyz: np.ndarray) -> np.ndarray:
@@ -35,13 +36,13 @@ class FrameMixin:
         return self._view_frame.inverse_points(p)
 
     def _frame_yaw_kind(self) -> str:
-        if not hasattr(self, "rd_frame_yaw_kind"):
+        if self.rd_frame_yaw_kind is None:
             return "line"
         kind = self.rd_frame_yaw_kind.currentData()
         return str(kind or "line")
 
     def _reduction_fill_frame_yaw_ref(self, *, keep: str | None = None) -> None:
-        if not hasattr(self, "rd_frame_yaw_ref"):
+        if self.rd_frame_yaw_ref is None:
             return
         kind = self._frame_yaw_kind()
         self._reduction_fill_combo(
@@ -52,32 +53,30 @@ class FrameMixin:
         )
 
     def _on_frame_yaw_kind_changed(self, *_args) -> None:
-        keep = self._reduction_combo_id(getattr(self, "rd_frame_yaw_ref", None))
+        keep = self._reduction_combo_id(self.rd_frame_yaw_ref)
         self._reduction_fill_frame_yaw_ref(keep=keep)
         self._on_frame_combo_changed()
 
     def _on_frame_combo_changed(self, *_args) -> None:
         self._sync_frame_align_enabled()
         self._reduction_capture_frame_spec()
-        if hasattr(self, "rd_rot_line"):
-            self._reduction_refresh_operand_combos(include_frame=False)
-        if hasattr(self, "rd_tree"):
+        if self.rd_tree is not None:
             self._refresh_reduction_tree()
             self._refresh_reduction_actors()
 
     def _reduction_capture_frame_spec(self) -> None:
-        axis = self._reduction_combo_id(getattr(self, "rd_frame_axis", None))
-        origin = self._reduction_combo_id(getattr(self, "rd_frame_origin", None))
+        axis = self._reduction_combo_id(self.rd_frame_axis)
+        origin = self._reduction_combo_id(self.rd_frame_origin)
         if not axis or not origin:
             self._reduction.frame_spec = None
             return
         flip = False
-        if hasattr(self, "rd_frame_flip"):
+        if self.rd_frame_flip is not None:
             flip = bool(self.rd_frame_flip.currentData())
         yaw_to = None
-        if hasattr(self, "rd_frame_yaw_to"):
+        if self.rd_frame_yaw_to is not None:
             yaw_to = self.rd_frame_yaw_to.currentData()
-        yaw_ref = self._reduction_combo_id(getattr(self, "rd_frame_yaw_ref", None))
+        yaw_ref = self._reduction_combo_id(self.rd_frame_yaw_ref)
         if yaw_to and yaw_ref:
             self._reduction.frame_spec = build_frame_spec(
                 axis=axis,
@@ -95,7 +94,7 @@ class FrameMixin:
             )
 
     def _reduction_restore_frame_combos(self) -> None:
-        if not hasattr(self, "rd_frame_axis"):
+        if self.rd_frame_axis is None:
             return
         spec = self._reduction.frame_spec
         for combo, key in (
@@ -109,7 +108,7 @@ class FrameMixin:
             elif combo.count():
                 combo.setCurrentIndex(0)
             combo.blockSignals(False)
-        if hasattr(self, "rd_frame_flip"):
+        if self.rd_frame_flip is not None:
             self.rd_frame_flip.blockSignals(True)
             if spec:
                 idx = self.rd_frame_flip.findData(bool(spec.get("flip_z", False)))
@@ -117,7 +116,7 @@ class FrameMixin:
             else:
                 self.rd_frame_flip.setCurrentIndex(0)
             self.rd_frame_flip.blockSignals(False)
-        if hasattr(self, "rd_frame_yaw_to"):
+        if self.rd_frame_yaw_to is not None:
             self.rd_frame_yaw_to.blockSignals(True)
             if spec and spec.get("yaw_to"):
                 idx = self.rd_frame_yaw_to.findData(spec.get("yaw_to"))
@@ -134,37 +133,37 @@ class FrameMixin:
             elif spec.get("yaw_line"):
                 yaw_kind = "line"
                 yaw_keep = spec.get("yaw_line")
-        if hasattr(self, "rd_frame_yaw_kind"):
+        if self.rd_frame_yaw_kind is not None:
             self.rd_frame_yaw_kind.blockSignals(True)
             idx = self.rd_frame_yaw_kind.findData(yaw_kind)
             self.rd_frame_yaw_kind.setCurrentIndex(idx if idx >= 0 else 0)
             self.rd_frame_yaw_kind.blockSignals(False)
-        if hasattr(self, "rd_frame_yaw_ref"):
+        if self.rd_frame_yaw_ref is not None:
             self._reduction_fill_frame_yaw_ref(keep=yaw_keep)
         self._sync_frame_align_enabled()
 
     def _sync_frame_align_enabled(self) -> None:
-        if not hasattr(self, "rd_frame_align_btn"):
+        if self.rd_frame_align_btn is None:
             return
-        axis = self._reduction_combo_id(getattr(self, "rd_frame_axis", None))
-        origin = self._reduction_combo_id(getattr(self, "rd_frame_origin", None))
+        axis = self._reduction_combo_id(self.rd_frame_axis)
+        origin = self._reduction_combo_id(self.rd_frame_origin)
         ok = bool(axis and origin)
         yaw_to = None
-        if hasattr(self, "rd_frame_yaw_to"):
+        if self.rd_frame_yaw_to is not None:
             yaw_to = self.rd_frame_yaw_to.currentData()
-        if hasattr(self, "rd_frame_yaw_kind"):
+        if self.rd_frame_yaw_kind is not None:
             enabled = bool(yaw_to)
             self.rd_frame_yaw_kind.setEnabled(enabled)
-        if hasattr(self, "rd_frame_yaw_ref"):
+        if self.rd_frame_yaw_ref is not None:
             self.rd_frame_yaw_ref.setEnabled(bool(yaw_to))
         if yaw_to:
-            yaw_ref = self._reduction_combo_id(getattr(self, "rd_frame_yaw_ref", None))
+            yaw_ref = self._reduction_combo_id(self.rd_frame_yaw_ref)
             ok = ok and bool(yaw_ref)
         self.rd_frame_align_btn.setEnabled(ok)
 
     def _place_orientation_axes(self) -> None:
         """Lift the corner triad so the frame label fits underneath."""
-        widget = getattr(self, "_axes_widget", None)
+        widget = self._axes_widget
         if widget is None:
             return
         try:
@@ -174,7 +173,7 @@ class FrameMixin:
 
     def _refresh_frame_overlay(self) -> None:
         """Draw the current frame name under the orientation axes."""
-        if not hasattr(self, "plotter"):
+        if self.plotter is None:
             return
         text = self._frame_status_text()
         try:
@@ -197,9 +196,9 @@ class FrameMixin:
             )
 
     def _update_frame_controls(self) -> None:
-        if hasattr(self, "rd_frame_status"):
+        if self.rd_frame_status is not None:
             self.rd_frame_status.setText(self._frame_status_text())
-        if hasattr(self, "rd_frame_survey_btn"):
+        if self.rd_frame_survey_btn is not None:
             self.rd_frame_survey_btn.setEnabled(self._view_frame is not None)
         self._sync_frame_align_enabled()
         self._refresh_frame_overlay()
@@ -209,10 +208,10 @@ class FrameMixin:
         self._refresh_group_actors()
         # Keep group plane n,d readable in the current view coordinate system.
         # DISPLAY-only transforms change how the plane equation should be shown.
-        if hasattr(self, "tree"):
+        if self.tree is not None:
             self._refresh_tree()
         self._refresh_active_plane_bbox(render=False)
-        if hasattr(self, "rd_tree"):
+        if self.rd_tree is not None:
             self._refresh_reduction_tree()
             self._refresh_reduction_actors(render=False)
             self._reduction_update_live_preview()
@@ -220,22 +219,26 @@ class FrameMixin:
             self.plotter.reset_camera()
         self.plotter.render()
 
-    def _set_view_frame(self, frame: RigidFrame | None, *, reset_camera: bool = True) -> None:
+    def _replace_view_frame(self, frame: RigidFrame | None) -> None:
+        """The only writer of ``_view_frame`` (controls and status follow)."""
         self._view_frame = frame
         self._update_frame_controls()
         self._rebuild_status_default()
+
+    def _set_view_frame(self, frame: RigidFrame | None, *, reset_camera: bool = True) -> None:
+        self._replace_view_frame(frame)
         self._refresh_aligned_view(reset_camera=reset_camera)
 
     def _frame_align(self) -> None:
         self._reduction_capture_frame_spec()
-        axis_id = self._reduction_combo_id(getattr(self, "rd_frame_axis", None))
-        origin_id = self._reduction_combo_id(getattr(self, "rd_frame_origin", None))
+        axis_id = self._reduction_combo_id(self.rd_frame_axis)
+        origin_id = self._reduction_combo_id(self.rd_frame_origin)
         if not axis_id or not origin_id:
             raise ValueError("choose an axis and an origin")
         yaw_to = None
-        if hasattr(self, "rd_frame_yaw_to"):
+        if self.rd_frame_yaw_to is not None:
             yaw_to = self.rd_frame_yaw_to.currentData()
-        if yaw_to and not self._reduction_combo_id(getattr(self, "rd_frame_yaw_ref", None)):
+        if yaw_to and not self._reduction_combo_id(self.rd_frame_yaw_ref):
             raise ValueError("choose a line or plane for XY")
         frame = self._reduction.rigid_frame()
         if frame is None:

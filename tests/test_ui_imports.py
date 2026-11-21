@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 from pathlib import Path
 
@@ -72,6 +73,8 @@ def _imported_names(path: Path) -> set[str]:
             defined.add(node.name)
         elif isinstance(node, ast.ClassDef):
             defined.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            defined.add(node.id)  # local variables holding callables
     imported |= defined
     return imported
 
@@ -109,7 +112,7 @@ def _missing_call_names(path: Path) -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             name = node.func.id
-            if name not in imported and name not in _LOCAL_OK:
+            if name not in imported and name not in _LOCAL_OK and not hasattr(builtins, name):
                 missing.add(name)
     return sorted(missing)
 

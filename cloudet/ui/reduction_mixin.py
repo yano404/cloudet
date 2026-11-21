@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -62,6 +63,7 @@ from cloudet.project.schema import (
     plane_from_json,
 )
 from cloudet.reduction import (
+    ReductionSession,
     export_reduction_result,
     geometry_summary_path,
     load_recipe,
@@ -107,9 +109,16 @@ from cloudet.ui.plane_labels import (
     plane_label,
 )
 from cloudet.ui.widgets import UI_STYLE, _line_tube_mesh, _make_collapsible_card, _reset_combo, _reset_tree_widget
+from cloudet.ui.window_state import WindowState
 
 
-class ReductionMixin:
+class ReductionMixin(WindowState):
+    # Reduction steps of the open scan are self._reduction; those of scans
+    # visited earlier wait in _reduction_sessions, keyed (phase, scan id).
+    _reduction_sessions: dict = {}  # replaced by a fresh dict per project
+    _reduction_key = None
+    _reduction_saved_fp = ""
+    _reduction_folder = None
     """Reduction / measure docks and recipe-driven geometry construction."""
 
     def _build_reduction_dock(self):
@@ -541,7 +550,7 @@ class ReductionMixin:
         dock.setMinimumWidth(340)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.reduction_dock = dock
-        if hasattr(self, "uv_dock"):
+        if self.uv_dock is not None:
             self.tabifyDockWidget(self.uv_dock, dock)
             self.uv_dock.raise_()
 
@@ -638,14 +647,14 @@ class ReductionMixin:
         dock.setMinimumWidth(340)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.measure_dock = dock
-        if hasattr(self, "uv_dock"):
+        if self.uv_dock is not None:
             self.tabifyDockWidget(self.uv_dock, dock)
-        elif hasattr(self, "reduction_dock"):
+        elif self.reduction_dock is not None:
             self.tabifyDockWidget(self.reduction_dock, dock)
 
         self._reduction_on_measure_op()
     def _reduction_new_id(self, prefix: str) -> str:
-        typed = self.rd_id_edit.text().strip() if hasattr(self, "rd_id_edit") else ""
+        typed = self.rd_id_edit.text().strip() if self.rd_id_edit is not None else ""
         if typed:
             if typed in self._reduction.ids():
                 raise ValueError(f"id {typed!r} already exists")
@@ -694,7 +703,7 @@ class ReductionMixin:
         combo.blockSignals(False)
 
     def _reduction_fill_bind_combo(self) -> None:
-        if not hasattr(self, "rd_bind_combo"):
+        if self.rd_bind_combo is None:
             return
         keep = self._reduction_combo_id(self.rd_bind_combo)
         combo = self.rd_bind_combo
@@ -749,19 +758,19 @@ class ReductionMixin:
         keep.update(
             {
                 "frame_axis": self._reduction_combo_id(
-                    getattr(self, "rd_frame_axis", None)
+                    self.rd_frame_axis
                 ),
                 "frame_origin": self._reduction_combo_id(
-                    getattr(self, "rd_frame_origin", None)
+                    self.rd_frame_origin
                 ),
                 "frame_yaw": self._reduction_combo_id(
-                    getattr(self, "rd_frame_yaw_ref", None)
+                    self.rd_frame_yaw_ref
                 ),
                 "measure_a": self._reduction_combo_id(
-                    getattr(self, "rd_measure_a", None)
+                    self.rd_measure_a
                 ),
                 "measure_b": self._reduction_combo_id(
-                    getattr(self, "rd_measure_b", None)
+                    self.rd_measure_b
                 ),
             }
         )
@@ -778,7 +787,7 @@ class ReductionMixin:
                 self._reduction_fill_combo(
                     combo, kind=field.kind, keep=keep.get(field.widget), **fill_kw
                 )
-        if include_frame and hasattr(self, "rd_frame_axis"):
+        if include_frame and self.rd_frame_axis is not None:
             self._reduction_fill_combo(
                 self.rd_frame_axis,
                 kind="line",
@@ -791,7 +800,7 @@ class ReductionMixin:
                 keep=keep.get("frame_origin"),
                 include_aligned=False,
             )
-            if hasattr(self, "rd_frame_yaw_ref"):
+            if self.rd_frame_yaw_ref is not None:
                 spec = self._reduction.frame_spec or {}
                 yaw_kind = "plane" if spec.get("yaw_plane") else "line"
                 idx = self.rd_frame_yaw_kind.findData(yaw_kind)
@@ -802,11 +811,9 @@ class ReductionMixin:
                 self._reduction_fill_frame_yaw_ref(keep=keep.get("frame_yaw"))
             if rename and self._view_frame is not None:
                 old, new = rename
-                self._view_frame = self._view_frame.relabel(old, new)
-                self._update_frame_controls()
-                self._rebuild_status_default()
+                self._replace_view_frame(self._view_frame.relabel(old, new))
             self._sync_frame_align_enabled()
-        if hasattr(self, "rd_measure_a"):
+        if self.rd_measure_a is not None:
             kinds, _labels = self._measure_operand_meta()
             self._reduction_fill_combo(
                 self.rd_measure_a, kind=kinds[0], keep=keep.get("measure_a")
@@ -830,7 +837,7 @@ class ReductionMixin:
         return ids
 
     def _reduction_current_op(self) -> str:
-        if not hasattr(self, "rd_op_combo"):
+        if self.rd_op_combo is None:
             return "bind"
         return str(self.rd_op_combo.currentData())
 
@@ -870,21 +877,21 @@ class ReductionMixin:
         editing = update_mode and self._reduction_editing_id() is not None
         op = self._reduction_current_op()
         show_id = True
-        if hasattr(self, "rd_id_edit"):
+        if self.rd_id_edit is not None:
             self.rd_id_edit.setVisible(show_id)
             self.rd_id_edit.setEnabled((not editing) or op == "bind")
             label = None
-            if hasattr(self, "rd_id_form"):
+            if self.rd_id_form is not None:
                 label = self.rd_id_form.labelForField(self.rd_id_edit)
             if label is not None:
                 label.setVisible(show_id)
-        if hasattr(self, "rd_mode_update"):
+        if self.rd_mode_update is not None:
             self.rd_mode_update.setEnabled(
                 self._reduction_editing_id() is not None and op != "bind"
             )
-        if hasattr(self, "rd_op_combo"):
+        if self.rd_op_combo is not None:
             self.rd_op_combo.setEnabled(not editing)
-        if not hasattr(self, "rd_apply_btn"):
+        if self.rd_apply_btn is None:
             return
         if editing and op != "bind":
             self.rd_apply_btn.setText("Update")
@@ -893,12 +900,12 @@ class ReductionMixin:
 
     def _reduction_sync_operation_from_selection(self) -> None:
         eid = self._reduction_editing_id()
-        if hasattr(self, "rd_mode_update"):
+        if self.rd_mode_update is not None:
             if eid is not None:
                 self.rd_mode_update.setChecked(True)
             else:
                 self.rd_mode_new.setChecked(True)
-        if eid == getattr(self, "_rd_form_entity_id", None):
+        if eid == self._rd_form_entity_id:
             self._reduction_sync_apply_button()
             return
         self._rd_form_entity_id = eid
@@ -946,7 +953,7 @@ class ReductionMixin:
 
     def _reduction_load_step_into_form(self, step: dict) -> None:
         gui_key, operands, scalars = form_values_from_step(step)
-        if gui_key is None or not hasattr(self, "rd_op_combo"):
+        if gui_key is None or self.rd_op_combo is None:
             return
         self._rd_loading_step = True
         try:
@@ -976,7 +983,7 @@ class ReductionMixin:
     def _reduction_on_op_changed(self, *_args):
         op = self._reduction_current_op()
         page = GUI_PAGE_INDEX.get(op, 0)
-        if hasattr(self, "rd_stack"):
+        if self.rd_stack is not None:
             self.rd_stack.setCurrentIndex(page)
         self._reduction_sync_apply_button()
         self._reduction_refresh_operand_combos()
@@ -988,7 +995,7 @@ class ReductionMixin:
 
     def _reduction_lock_operation_stack_height(self) -> None:
         """Keep OPERATION card height stable across operation switches."""
-        if not hasattr(self, "rd_stack"):
+        if self.rd_stack is None:
             return
         stack = self.rd_stack
         count = stack.count()
@@ -1009,7 +1016,7 @@ class ReductionMixin:
             stack.setFixedHeight(max_h)
 
     def _reduction_is_update_mode(self) -> bool:
-        return hasattr(self, "rd_mode_update") and self.rd_mode_update.isChecked()
+        return self.rd_mode_update is not None and self.rd_mode_update.isChecked()
 
     def _reduction_on_mode_toggled(self, _id, _checked):
         self._reduction_sync_apply_button()
@@ -1030,7 +1037,7 @@ class ReductionMixin:
         self._reduction_on_operand_combo()
 
     def _reduction_update_selection_label(self):
-        if not hasattr(self, "rd_selection_label"):
+        if self.rd_selection_label is None:
             return
         ids = self._reduction_selected_ids()
         if not ids:
@@ -1084,7 +1091,7 @@ class ReductionMixin:
         try:
             # Keep slider in ±500 mm window when possible.
             ticks = int(round(float(value) * 10.0))
-            if hasattr(self, "rd_offset_slider"):
+            if self.rd_offset_slider is not None:
                 lo = self.rd_offset_slider.minimum()
                 hi = self.rd_offset_slider.maximum()
                 self.rd_offset_slider.setValue(max(lo, min(hi, ticks)))
@@ -1098,9 +1105,7 @@ class ReductionMixin:
             return
         self._rd_offset_sync = True
         try:
-            mm = float(ticks) / 10.0
-            if hasattr(self, "rd_offset_spin"):
-                self.rd_offset_spin.setValue(mm)
+            float(ticks) / 10.0  # the spin box this used to update no longer exists
         finally:
             self._rd_offset_sync = False
         self._reduction_update_live_preview()
@@ -1283,7 +1288,7 @@ class ReductionMixin:
         return np.zeros(3, dtype=np.float64)
 
     def _reduction_bind_active(self):
-        key = self._reduction_combo_id(getattr(self, "rd_bind_combo", None))
+        key = self._reduction_combo_id(self.rd_bind_combo)
         if not key:
             raise ValueError("choose a Groups fit entity")
         # Keys: "plane:{gid}:{index}" | "cylinder:…" | "circle:…"
@@ -1405,7 +1410,7 @@ class ReductionMixin:
         self._refresh_reduction_actors()
 
     def _measure_operand_meta(self) -> tuple[tuple[str, str], tuple[str, str]]:
-        op = self.rd_measure_op.currentData() if hasattr(self, "rd_measure_op") else None
+        op = self.rd_measure_op.currentData() if self.rd_measure_op is not None else None
         measure = MEASURE_OP_BY_KEY.get(op)
         if measure is None:
             return (("point", "point"), ("Point A", "Point B"))
@@ -1415,7 +1420,7 @@ class ReductionMixin:
         )
 
     def _measure_operand_keys(self) -> tuple[str, str]:
-        op = self.rd_measure_op.currentData() if hasattr(self, "rd_measure_op") else None
+        op = self.rd_measure_op.currentData() if self.rd_measure_op is not None else None
         measure = MEASURE_OP_BY_KEY.get(op)
         if measure is None:
             return ("a", "b")
@@ -1423,16 +1428,16 @@ class ReductionMixin:
 
     def _reduction_on_measure_op(self, *_args) -> None:
         kinds, labels = self._measure_operand_meta()
-        if hasattr(self, "rd_measure_a_lbl"):
+        if self.rd_measure_a_lbl is not None:
             self.rd_measure_a_lbl.setText(labels[0])
             self.rd_measure_b_lbl.setText(labels[1])
-        if hasattr(self, "rd_measure_a"):
+        if self.rd_measure_a is not None:
             self._reduction_fill_combo(self.rd_measure_a, kind=kinds[0])
             self._reduction_fill_combo(self.rd_measure_b, kind=kinds[1])
         self._reduction_update_live_measure()
 
     def _measure_live_spec(self) -> dict | None:
-        if not hasattr(self, "rd_measure_op"):
+        if self.rd_measure_op is None:
             return None
         op = self.rd_measure_op.currentData()
         a = self._reduction_combo_id(self.rd_measure_a)
@@ -1450,7 +1455,7 @@ class ReductionMixin:
         return f"{v:.3f} mm"
 
     def _reduction_update_live_measure(self, *_args) -> None:
-        if not hasattr(self, "rd_measure_live"):
+        if self.rd_measure_live is None:
             return
         spec = self._measure_live_spec()
         ok = False
@@ -1463,7 +1468,7 @@ class ReductionMixin:
             except (KeyError, ValueError, TypeError) as e:
                 text = str(e)
         self.rd_measure_live.setText(text)
-        if hasattr(self, "rd_measure_add_btn"):
+        if self.rd_measure_add_btn is not None:
             self.rd_measure_add_btn.setEnabled(ok)
         self._refresh_measure_overlays(render=True)
 
@@ -1482,10 +1487,10 @@ class ReductionMixin:
         self._status(f"measure {mid}: {self._format_measure_value(rec)}")
 
     def _sync_measure_delete_enabled(self) -> None:
-        if not hasattr(self, "rd_measure_del_btn"):
+        if self.rd_measure_del_btn is None:
             return
         n = 0
-        if hasattr(self, "rd_measure_tree"):
+        if self.rd_measure_tree is not None:
             n = len(self.rd_measure_tree.selectedItems())
         self.rd_measure_del_btn.setEnabled(n > 0)
 
@@ -1504,7 +1509,7 @@ class ReductionMixin:
         self._status("deleted " + ", ".join(ids))
 
     def _refresh_measure_tree(self) -> None:
-        if not hasattr(self, "rd_measure_tree"):
+        if self.rd_measure_tree is None:
             return
         prev = {
             str(item.data(0, Qt.UserRole))
@@ -1577,7 +1582,7 @@ class ReductionMixin:
         self._reduction_measure_actor_names.append(name)
 
     def _refresh_measure_overlays(self, *, render: bool = True) -> None:
-        if not hasattr(self, "plotter"):
+        if self.plotter is None:
             return
         self._clear_measure_overlays()
         diam = float(self._reduction.display_default_mm.get("line_diameter", 1.0))
@@ -1737,6 +1742,78 @@ class ReductionMixin:
             f"faces.{alias}: unsupported kind={kind!r} (use plane, cylinder, or circle)"
         )
 
+    # ------------------------------------------------------------------
+    # one reduction session per scan
+    # ------------------------------------------------------------------
+
+    def _reduction_fingerprint(self, session=None) -> str:
+        session = session or self._reduction
+        if not session.ids():
+            return ""
+        try:
+            recipe = session.to_recipe()
+        except ValueError:  # nothing bound to scanned faces: no recipe can be written
+            return json.dumps(sorted(session.ids()))
+        return json.dumps(recipe, sort_keys=True, default=str)
+
+    def _reduction_enter_scan(self, key) -> str:
+        """Show the reduction steps of ``key`` (phase, scan) in the open folder.
+
+        The session left there on the last visit comes back as it was (saved
+        or not); a first visit reads ``recipe.json``. Returns a status note.
+        """
+        if self._reduction_key is not None and self._reduction_key != key:
+            self._reduction_sessions[self._reduction_key] = (
+                self._reduction, self._reduction_saved_fp, self._reduction_folder,
+            )
+        kept = self._reduction_sessions.pop(key, None)
+        self._reduction_key = key
+        if kept is not None:
+            self._reduction, self._reduction_saved_fp, self._reduction_folder = kept
+            self._reduction_refresh_view()
+            self._reduction_restore_frame_combos()
+            return ""
+        self._reduction = ReductionSession()
+        self._reduction_folder = self.project_dir
+        note = ""
+        recipe = self.project_dir / "recipe.json"
+        if recipe.is_file():
+            try:
+                n_ent = self._reduction_load_recipe_path(recipe, confirm=False)
+                note = f", recipe.json ({n_ent} entities)"
+            except Exception as e:
+                traceback.print_exc()
+                note = f", recipe.json skipped ({e})"
+        self._reduction_refresh_view()
+        self._reduction_saved_fp = self._reduction_fingerprint()
+        return note
+
+    def _reduction_forget_sessions(self) -> None:
+        """A new project: no session of the old one is kept."""
+        self._reduction_sessions = {}
+        self._reduction_key = None
+
+    def _reduction_unsaved(self) -> list:
+        """(key, session, folder) of every scan whose steps differ from its recipe.json."""
+        out = []
+        if self._reduction_key is not None and self._reduction_fingerprint() != self._reduction_saved_fp:
+            out.append((self._reduction_key, self._reduction, self._reduction_folder))
+        for key, (session, saved_fp, folder) in self._reduction_sessions.items():
+            if self._reduction_fingerprint(session) != saved_fp:
+                out.append((key, session, folder))
+        return out
+
+    def _reduction_save_unsaved(self) -> None:
+        """Write the unsaved sessions to their scans' ``recipe.json``."""
+        self._reduction_capture_frame_spec()
+        for key, session, folder in self._reduction_unsaved():
+            write_recipe_json(Path(folder) / "recipe.json", session.to_recipe())
+            fp = self._reduction_fingerprint(session)
+            if key == self._reduction_key:
+                self._reduction_saved_fp = fp
+            else:
+                self._reduction_sessions[key] = (session, fp, folder)
+
     def _reduction_load_recipe_path(self, path: str | Path, *, confirm: bool = True) -> int:
         path = Path(path)
         if confirm and self._reduction.ids():
@@ -1773,7 +1850,7 @@ class ReductionMixin:
             return
         n = self._reduction_load_recipe_path(path, confirm=True)
         if n:
-            if hasattr(self, "reduction_dock"):
+            if self.reduction_dock is not None:
                 self.reduction_dock.raise_()
             self._status(f"loaded recipe → {path}  ({n} entities)")
 
@@ -1789,12 +1866,14 @@ class ReductionMixin:
         if not path:
             return
         write_recipe_json(path, recipe)
+        if self._reduction_folder is not None and Path(path).resolve() == (Path(self._reduction_folder) / "recipe.json").resolve():
+            self._reduction_saved_fp = self._reduction_fingerprint()
         self._status(f"saved recipe → {path}")
 
     def _reduction_export_geometry(self):
         self._reduction_capture_frame_spec()
         want_aligned = bool(
-            getattr(self, "rd_export_frame_cb", None) and self.rd_export_frame_cb.isChecked()
+            self.rd_export_frame_cb and self.rd_export_frame_cb.isChecked()
         )
         aligned_frame = self._reduction.rigid_frame() if want_aligned else None
         result = export_reduction_result(
@@ -1834,7 +1913,7 @@ class ReductionMixin:
         )
 
     def _refresh_reduction_tree(self):
-        if not hasattr(self, "rd_tree"):
+        if self.rd_tree is None:
             return
         prev_tree = set(self._reduction_tree_selected_ids())
         prev_sel = set(self._reduction_selected_ids())
@@ -1987,7 +2066,7 @@ class ReductionMixin:
             self._apply_reduction_entity_visibility(eid, vis)
 
     def _sync_reduction_entity_actions(self):
-        if not hasattr(self, "rd_delete_btn"):
+        if self.rd_delete_btn is None:
             return
         real = [
             eid
@@ -1995,7 +2074,7 @@ class ReductionMixin:
             if eid in self._reduction.ids()
         ]
         self.rd_delete_btn.setEnabled(bool(real))
-        if hasattr(self, "rd_reset_size_btn"):
+        if self.rd_reset_size_btn is not None:
             has_size = bool(
                 self._reduction_size_targets("plane")
                 or self._reduction_size_targets("line")
@@ -2008,10 +2087,10 @@ class ReductionMixin:
 
     def _reduction_size_spin(self, kind: str) -> QDoubleSpinBox | None:
         return {
-            "plane": getattr(self, "rd_patch_spin", None),
-            "line": getattr(self, "rd_axis_spin", None),
-            "line_diameter": getattr(self, "rd_axis_diam_spin", None),
-            "point": getattr(self, "rd_point_spin", None),
+            "plane": self.rd_patch_spin,
+            "line": self.rd_axis_spin,
+            "line_diameter": self.rd_axis_diam_spin,
+            "point": self.rd_point_spin,
         }.get(kind)
 
     def _reduction_size_targets(self, kind: str) -> list[str]:
@@ -2074,7 +2153,7 @@ class ReductionMixin:
             self._status("reset overlay size for " + ", ".join(ids))
 
     def _reduction_update_tree_size_cells(self, eids: list[str] | None = None):
-        if not hasattr(self, "rd_tree"):
+        if self.rd_tree is None:
             return
         want = None if eids is None else set(eids)
         self.rd_tree.blockSignals(True)
@@ -2088,7 +2167,7 @@ class ReductionMixin:
         self.rd_tree.blockSignals(False)
 
     def _reduction_sync_size_controls_from_selection(self):
-        if not hasattr(self, "rd_patch_spin"):
+        if self.rd_patch_spin is None:
             return
         by_kind = {
             "plane": self._reduction_size_targets("plane"),
@@ -2129,7 +2208,7 @@ class ReductionMixin:
                         lbl.setText(f"{labels[kind]}  ·  {len(eids)} selected")
         finally:
             self._rd_size_loading = False
-        if hasattr(self, "rd_size_hint"):
+        if self.rd_size_hint is not None:
             if any(by_kind[k] for k in ("plane", "line", "point")):
                 self.rd_size_hint.setText(
                     "Sliders change the selected entity. Reset selected restores the default."
@@ -2141,7 +2220,7 @@ class ReductionMixin:
 
     def _reduction_tree_selected_ids(self) -> list[str]:
         ids: list[str] = []
-        if not hasattr(self, "rd_tree"):
+        if self.rd_tree is None:
             return ids
         for item in self.rd_tree.selectedItems():
             eid = item.data(0, Qt.UserRole)

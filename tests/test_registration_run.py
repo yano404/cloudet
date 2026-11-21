@@ -208,6 +208,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  #
 
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
+from cloudet.ui.edit_state import EditStateMixin  # noqa: E402
 from cloudet.ui.registration_mixin import RegistrationMixin  # noqa: E402
 from cloudet.ui.scans_mixin import MultiScanMixin  # noqa: E402
 
@@ -218,15 +219,12 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, QMainWindow):
+class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, EditStateMixin, QMainWindow):
     def __init__(self, root):
         super().__init__()
         self.project_dir = root
         self.settings = load_settings(root)
-        self.full_points = np.zeros((0, 3))
-        self.groups: list[dict] = []
         self._view_frame = None
-        self._groups_synced_dir = None
         self.messages: list[str] = []
         w = QWidget()
         self._build_scan_row(QVBoxLayout(w))
@@ -244,23 +242,76 @@ class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, QMainWindow):
     def _update_project_labels(self):
         pass
 
-    def _clear_all(self):
-        self.groups = []
+    def _reset_scan_view(self):
+        pass
 
-    def _load_cloud(self):
+    def _check_groups_fit_cloud(self):
+        pass
+
+    def _reduction_enter_scan(self, key):
+        return ""
+
+    def _reduction_forget_sessions(self):
+        pass
+
+    def _reduction_unsaved(self):
+        return []
+
+    # Stand-ins for the parts of the window this harness leaves out.
+    def _ws_apply_docks(self):
+        register = self._ms_root is not None and not self._ms_is_measure()
+        for dock in (self.markers_dock, self.registration_dock):  # None before they are built
+            if dock is not None:
+                dock.setVisible(register)
+
+    def _ws_title_suffix(self):
+        return ""
+
+    def _ws_fill_browser(self):
+        pass
+
+    def _ws_on_project_changed(self):
+        pass
+
+    def _refresh_base_actor(self):
+        pass
+
+    def _refresh_group_actors(self):
+        pass
+
+    def _sync_group_actors(self):
+        pass
+
+    def _refresh_tree(self):
+        pass
+
+    def _show_uv_for_selection(self):
+        pass
+
+    def _reduction_fill_bind_combo(self):
+        pass
+
+    def _sync_action_states(self):
+        pass
+
+    def _update_source_meta(self):
+        pass
+
+    def _cancel_grid_worker(self):
+        pass
+
+    def _schedule_grid_build(self):
+        pass
+
+    def _source_cloud_path(self):
+        return ""
+
+    def _load_cloud(self, *, ensure_grid=None):
         from cloudet.core.plyio import read_ply_xyz
         from cloudet.registration.scans import resolve_cloud_path
 
         scan = self._ms_scans.get(self._ms_current)
-        self.full_points = read_ply_xyz(resolve_cloud_path(self._ms_root, scan))
-
-    def _load_all(self):
-        self.groups = []
-        self._groups_synced_dir = self.project_dir
-        self._ms_mark_saved()
-
-    def _save_all(self):
-        self._ms_mark_saved()
+        self._set_cloud(read_ply_xyz(resolve_cloud_path(self._ms_root, scan)))
 
 
 def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
@@ -290,7 +341,7 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert "Last adjustment" in win.rg_summary.text()
     assert win.sc_reg_cb.isEnabled()
 
-    win._ms_current = "b"
+    win.model.open_scan("b")
     assert win._ms_overlay_matrix("c") is None  # not checked: as exported
     win.sc_reg_cb.setChecked(True)
     T = load_transforms(root)
