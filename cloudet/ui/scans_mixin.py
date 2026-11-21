@@ -294,7 +294,9 @@ class MultiScanMixin:
             self._ms_scans = None
         multi = self._ms_root is not None
         if hasattr(self, "ms_row"):
-            self.ms_row.setVisible(multi)
+            # Workspace Browser replaces this list; keep it only for harnesses
+            # without a Browser dock (and even then only when multi-scan).
+            self.ms_row.setVisible(multi and not hasattr(self, "browser_dock"))
         if hasattr(self, "ms_register_btn"):
             self.ms_register_btn.setChecked(True)
         self._ms_fill_scan_list()

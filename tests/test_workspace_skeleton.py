@@ -169,6 +169,9 @@ def test_browser_lists_scans(ws_win, qapp):
     assert ws_win.ws_browser.topLevelItemCount() == 2
     names = {ws_win.ws_browser.topLevelItem(i).text(0) for i in range(2)}
     assert any("scan_5" in n for n in names)
+    # Browser replaces the PROJECT scan list; Groups is not a second navigator.
+    assert not ws_win.ms_row.isVisibleTo(ws_win)
+    assert not ws_win.groups_dock.isVisibleTo(ws_win)
 
 def test_mark_and_register_share_folder_hint():
     assert WORKSPACE_INFO[WS_MARK].data_phase == PHASE_REGISTER

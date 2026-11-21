@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
     QLabel,
+    QMenu,
+    QPushButton,
     QSizePolicy,
     QToolBar,
     QTreeWidget,
@@ -203,7 +205,10 @@ class WorkspaceMixin:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 6, 8, 6)
         lay.setSpacing(4)
-        hint = QLabel("Double-click a scan to open. Groups of the open scan appear below it.")
+        hint = QLabel(
+            "One tree: scan → group → face / circle. "
+            "Double-click a scan to open its cloud."
+        )
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -214,14 +219,33 @@ class WorkspaceMixin:
         self.ws_browser.setExpandsOnDoubleClick(False)
         self.ws_browser.itemDoubleClicked.connect(self._ws_browser_activated)
         lay.addWidget(self.ws_browser, stretch=1)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
+        self.ws_add_btn = QPushButton("Add scans")
+        self.ws_add_btn.setObjectName("secondaryBtn")
+        self.ws_add_btn.setToolTip(
+            "Add point clouds (PLY) as scans. Files are referenced, not copied."
+        )
+        menu = QMenu(self.ws_add_btn)
+        if hasattr(self, "_ms_add_files"):
+            menu.addAction("PLY files…", lambda: self._guard(self._ms_add_files))
+        if hasattr(self, "_ms_add_folder"):
+            menu.addAction(
+                "All PLY files in a folder…",
+                lambda: self._guard(self._ms_add_folder),
+            )
+        self.ws_add_btn.setMenu(menu)
+        foot.addWidget(self.ws_add_btn)
+        foot.addStretch(1)
+        lay.addLayout(foot)
         dock.setWidget(w)
         dock.setMinimumWidth(220)
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.browser_dock = dock
-        # Keep legacy groups dock but behind the browser for the skeleton.
+        # Do not tabify with Groups: that duplicated the scan list.
+        # Groups (Pick / Fit / Save) stays available from View until step 2.
         if hasattr(self, "groups_dock"):
-            self.tabifyDockWidget(self.groups_dock, dock)
-            dock.raise_()
+            self.groups_dock.setVisible(False)
 
     def _ws_browser_activated(self, item: QTreeWidgetItem, _column: int) -> None:
         data = item.data(0, Qt.UserRole)
@@ -252,16 +276,7 @@ class WorkspaceMixin:
                 # Workspace-specific info column (counts are best-effort).
                 row.setText(1, self._ws_scan_info(sid))
                 if open_:
-                    for g in getattr(self, "groups", []) or []:
-                        name = g.get("name") or f"G{g.get('id', '?')}"
-                        fit = g.get("fit") or {}
-                        n_planes = len(fit.get("planes") or [])
-                        n_circ = len(fit.get("circles") or [])
-                        child = QTreeWidgetItem(
-                            [name, f"{n_planes} faces · {n_circ} circles"]
-                        )
-                        child.setData(0, Qt.UserRole, ("group", g.get("id")))
-                        row.addChild(child)
+                    self._ws_fill_group_children(row)
                     row.setExpanded(True)
                 tree.addTopLevelItem(row)
         else:
@@ -270,21 +285,38 @@ class WorkspaceMixin:
             name = Path(proj).name if proj is not None else "project"
             root = QTreeWidgetItem([name or "project", "single-scan"])
             root.setData(0, Qt.UserRole, ("project", None))
-            for g in getattr(self, "groups", []) or []:
-                gname = g.get("name") or f"G{g.get('id', '?')}"
-                fit = g.get("fit") or {}
-                child = QTreeWidgetItem(
-                    [
-                        gname,
-                        f"{len(fit.get('planes') or [])} faces · "
-                        f"{len(fit.get('circles') or [])} circles",
-                    ]
-                )
-                child.setData(0, Qt.UserRole, ("group", g.get("id")))
-                root.addChild(child)
+            self._ws_fill_group_children(root)
             root.setExpanded(True)
             tree.addTopLevelItem(root)
+        if hasattr(self, "ws_add_btn"):
+            self.ws_add_btn.setVisible(multi)
         tree.resizeColumnToContents(0)
+
+    def _ws_fill_group_children(self, parent: QTreeWidgetItem) -> None:
+        """Attach group → face / circle nodes under a scan (or project) row."""
+        for g in getattr(self, "groups", []) or []:
+            name = g.get("name") or f"G{g.get('id', '?')}"
+            fit = g.get("fit") or {}
+            planes = fit.get("planes") or []
+            circles = fit.get("circles") or []
+            child = QTreeWidgetItem(
+                [name, f"{len(planes)} faces · {len(circles)} circles"]
+            )
+            child.setData(0, Qt.UserRole, ("group", g.get("id")))
+            for i, p in enumerate(planes):
+                label = p.get("name") or f"p{p.get('plane_index', i)}"
+                leaf = QTreeWidgetItem([label, "face"])
+                leaf.setData(0, Qt.UserRole, ("plane", g.get("id"), p.get("plane_index", i)))
+                child.addChild(leaf)
+            for i, c in enumerate(circles):
+                label = c.get("name") or f"c{c.get('circle_index', i)}"
+                leaf = QTreeWidgetItem([label, "circle"])
+                leaf.setData(
+                    0, Qt.UserRole, ("circle", g.get("id"), c.get("circle_index", i))
+                )
+                child.addChild(leaf)
+            child.setExpanded(True)
+            parent.addChild(child)
 
     def _ws_scan_info(self, sid: str) -> str:
         ws = self._ws_current
@@ -407,10 +439,17 @@ class WorkspaceMixin:
             primary = getattr(self, info.docks[0], None)
             if primary is not None:
                 primary.raise_()
-        # Browser always available in skeleton; legacy groups dock stays but
-        # is not forced visible (user can open from View).
+        # Browser is the only left navigator. Groups (legacy Pick/Fit/Save)
+        # stays hidden unless the user opens it from View.
         if hasattr(self, "browser_dock"):
             self.browser_dock.setVisible(True)
+        if hasattr(self, "groups_dock"):
+            # Never force-show; only hide on workspace switch if it was closed.
+            # (User may have opened it from View — leave that alone when already visible.)
+            pass
+        # Hide the duplicate PROJECT scan list; Browser owns that role.
+        if hasattr(self, "ms_row") and hasattr(self, "browser_dock"):
+            self.ms_row.setVisible(False)
 
     def _ws_apply_chrome(self) -> None:
         info = WORKSPACE_INFO[self._ws_current]
