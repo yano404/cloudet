@@ -1,0 +1,495 @@
+"""ProjectModel: single source of truth for scan edit state (no Qt)."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+from cloudet.project.model import (
+    DiskGroupRepository,
+    Group,
+    InMemoryRepository,
+    ProjectModel,
+    ScanDoc,
+    fingerprint,
+)
+from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
+
+
+def _g(gid: int, name: str | None = None, n: int = 3, fit=None) -> Group:
+    return Group(id=gid, name=name or f"G{gid}", indices=np.arange(gid, gid + n), fit=fit)
+
+
+def _fit(n_planes: int = 1, n_circles: int = 0) -> dict:
+    return {
+        "planes": [{"plane_index": k, "normal": [0.0, 0.0, 1.0], "d": float(k)} for k in range(n_planes)],
+        "circles": [
+            {"circle_index": k, "center": [k, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "diameter_mm": 20.32}
+            for k in range(n_circles)
+        ],
+    }
+
+
+def _model(**scans) -> tuple[ProjectModel, InMemoryRepository]:
+    repo = InMemoryRepository({(PHASE_REGISTER, sid): tuple(gs) for sid, gs in scans.items()})
+    return ProjectModel(repo), repo
+
+
+# -- values ------------------------------------------------------------------
+
+
+def test_group_is_deeply_immutable():
+    g = _g(0, fit=_fit())
+    with pytest.raises(Exception):
+        g.name = "x"
+    with pytest.raises(ValueError):
+        g.indices[0] = 5
+    with pytest.raises(TypeError):
+        g.fit["planes"] = []
+    with pytest.raises(TypeError):
+        g.fit["planes"][0]["d"] = 1.0
+    with pytest.raises(TypeError):
+        g.fit["planes"].append({})
+    with pytest.raises(TypeError):
+        g.fit["planes"][0].pop("d")
+    # reads and copies behave like plain dicts / lists
+    assert isinstance(g.fit, dict) and isinstance(g.fit["planes"], list)
+    copy = dict(g.fit)
+    copy["planes"] = list(copy["planes"]) + [{}]
+    assert len(g.fit["planes"]) == 1
+
+
+def test_freeze_keeps_identity_of_frozen_parts():
+    g = _g(0, fit=_fit(2))
+    p0 = g.fit["planes"][0]
+    fit = dict(g.fit)
+    fit["planes"] = [*g.fit["planes"][:1], {"plane_index": 7, "normal": [0, 0, 1], "d": 0.0}]
+    g2 = Group(id=0, name="G0", indices=g.indices, fit=fit)
+    assert g2.fit["planes"][0] is p0
+    assert g2.indices is g.indices
+
+
+def test_to_dict_is_a_mutable_copy():
+    g = _g(0, fit=_fit())
+    d = g.to_dict()
+    d["fit"]["planes"][0]["name"] = "renamed"
+    d["name"] = "x"
+    assert "name" not in g.fit["planes"][0]
+    assert g.name == "G0"
+
+
+def test_from_dict_roundtrip_drops_view_keys_and_keeps_extras():
+    d = {
+        "id": 3, "name": "A", "indices": np.arange(4), "visible": False,
+        "color": (1, 0, 0), "clicked": [1, 2, 3], "coarse_plane": None,
+        "fit": _fit(), "wall_s": 0.5,
+    }
+    g = Group.from_dict(d)
+    assert g.extras["wall_s"] == 0.5
+    back = g.to_dict()
+    assert "visible" not in back and "color" not in back
+    assert back["wall_s"] == 0.5
+    assert Group.from_dict(back).digest == g.digest
+
+
+def test_digest_ignores_extras_and_gui_caches():
+    a = _g(0, fit=_fit())
+    b = Group(id=0, name="G0", indices=np.arange(3), fit=_fit(), extras={"wall_s": 1.0})
+    assert a.digest == b.digest
+    fit = _fit()
+    fit["planes"][0]["residual_hist"] = np.arange(10)  # GUI cache, not saved
+    assert Group(id=0, name="G0", indices=np.arange(3), fit=fit).digest == a.digest
+
+
+def test_digest_sees_saved_content():
+    base = _g(0, fit=_fit())
+    assert Group(id=0, name="other", indices=np.arange(3), fit=_fit()).digest != base.digest
+    assert Group(id=0, name="G0", indices=np.arange(4), fit=_fit()).digest != base.digest
+    assert Group(id=0, name="G0", indices=np.arange(3), fit=_fit(2)).digest != base.digest
+
+
+def test_scandoc_normalizes_view():
+    from cloudet.project.model import ScanView
+
+    d = ScanDoc.make(
+        [_g(2), _g(5, fit=_fit(1))],
+        disk_fp="",
+        view=ScanView(active_group_id=9, hidden=frozenset({2, 7}), focus="plane", plane_index=3),
+    )
+    assert d.view.active_group_id == 2
+    assert d.view.hidden == {2}
+    assert d.view.focus == "group"  # group 2 has no planes
+    assert d.next_group_id == 6
+    d = ScanDoc.make([_g(5, fit=_fit(2, 1))], disk_fp="", view=ScanView(focus="circle", plane_index=9))
+    assert (d.view.focus, d.view.plane_index, d.view.circle_index) == ("circle", 0, 0)
+    with pytest.raises(ValueError):
+        ScanDoc.make([_g(1), _g(1)], disk_fp="")
+
+
+# -- commands ----------------------------------------------------------------
+
+
+def test_edit_survives_switch_away_and_back():
+    m, _ = _model(a=[_g(0)], b=[_g(0)])
+    m.open_scan("a")
+    m.update_group(0, name="edited")
+    m.open_scan("b")
+    m.open_scan("a")
+    assert m.group(0).name == "edited"
+    assert m.is_dirty("a") and not m.is_dirty("b")
+
+
+def test_delete_all_stays_empty_and_dirty():
+    m, repo = _model(a=[_g(0), _g(1)], b=[])
+    m.open_scan("a")
+    m.delete_groups([0, 1])
+    m.open_scan("b")
+    m.open_scan("a")
+    assert m.groups() == ()
+    assert m.dirty_sids() == ["a"]
+    assert m.active_group_id is None
+    loads = repo.n_loads
+    m.open_scan("b")
+    m.open_scan("a")
+    assert repo.n_loads == loads  # never re-read from disk while edits exist
+
+
+def test_active_and_view_survive_switch():
+    m, _ = _model(a=[_g(0), _g(1, fit=_fit(2))], b=[_g(0)])
+    m.open_scan("a")
+    m.select(1, "plane", 1)
+    m.set_hidden([0])
+    m.open_scan("b")
+    m.open_scan("a")
+    v = m.view()
+    assert (v.active_group_id, v.focus, v.plane_index, v.hidden) == (1, "plane", 1, {0})
+    assert not m.is_dirty("a")  # view state is not content
+
+
+def test_add_group_ids_never_reused():
+    m, _ = _model(a=[_g(0), _g(4)])
+    m.open_scan("a")
+    m.delete_groups([4])
+    gid = m.add_group(np.arange(2))
+    assert gid == 5
+    assert m.active_group_id == 5
+
+
+def test_deleting_active_moves_to_lowest_remaining_and_drops_focus():
+    m, _ = _model(a=[_g(0), _g(1), _g(2, fit=_fit())])
+    m.open_scan("a")
+    m.select(2, "plane", 0)
+    m.delete_groups([2])
+    assert m.active_group_id == 0
+    assert m.view().focus == "group"
+
+
+def test_focus_follows_entity_removal():
+    m, _ = _model(a=[_g(0, fit=_fit(n_planes=2, n_circles=2))])
+    m.open_scan("a")
+    m.select(0, "circle", 1)
+    m.update_group(0, fit=_fit(n_planes=2, n_circles=1))
+    assert (m.view().focus, m.view().circle_index) == ("circle", 0)
+    m.update_group(0, fit=_fit(n_planes=2, n_circles=0))
+    assert m.view().focus == "plane"
+    m.select(0, "plane", 1)
+    m.update_group(0, fit=_fit(n_planes=1))
+    assert (m.view().focus, m.view().plane_index) == ("plane", 0)
+    m.update_group(0, fit=None)
+    assert m.view().focus == "group"
+
+
+def test_selecting_group_row_resets_plane():
+    m, _ = _model(a=[_g(0, fit=_fit(n_planes=3))])
+    m.open_scan("a")
+    m.select(0, "plane", 2)
+    m.select(0)
+    assert (m.view().focus, m.view().plane_index) == ("group", 0)
+
+
+def test_invalid_commands_raise_and_change_nothing():
+    m, _ = _model(a=[_g(0)])
+    m.open_scan("a")
+    before = m.doc()
+    with pytest.raises(KeyError):
+        m.delete_groups([0, 9])
+    with pytest.raises(KeyError):
+        m.set_active(9)
+    with pytest.raises(IndexError):
+        m.select(0, "plane", 0)
+    with pytest.raises(ValueError):
+        m.select(0, "face")
+    with pytest.raises(TypeError):
+        m.update_group(0, id=7)
+    assert m.doc() is before
+
+
+def test_save_marks_clean_and_writes_repository():
+    m, repo = _model(a=[_g(0)])
+    m.open_scan("a")
+    m.update_group(0, name="x")
+    assert m.save() is True
+    assert not m.is_dirty()
+    assert [g.name for g in repo.data[(PHASE_REGISTER, "a")]] == ["x"]
+    assert m.save() is False
+
+
+def test_save_failure_leaves_state_dirty():
+    class Failing(InMemoryRepository):
+        def save(self, phase, sid, groups):
+            raise OSError("disk full")
+
+    m = ProjectModel(Failing({(PHASE_REGISTER, "a"): (_g(0),)}))
+    m.open_scan("a")
+    m.update_group(0, name="x")
+    with pytest.raises(OSError):
+        m.save()
+    assert m.is_dirty() and m.group(0).name == "x"
+
+
+def test_discard_closed_scan_becomes_unread_and_open_scan_reloads():
+    m, _ = _model(a=[_g(0)], b=[_g(0)])
+    m.open_scan("b")
+    m.update_group(0, name="b-edit", sid="b")
+    m.open_scan("a")
+    m.update_group(0, name="a-edit")
+    m.discard("b")
+    assert not m.is_loaded("b")
+    m.discard()
+    assert m.is_loaded("a") and m.group(0).name == "G0"
+    assert m.dirty_sids() == []
+
+
+def test_revert_to_disk_content_is_clean():
+    m, _ = _model(a=[_g(0)])
+    m.open_scan("a")
+    m.update_group(0, name="x")
+    m.update_group(0, name="G0")
+    assert not m.is_dirty()
+
+
+def test_phases_do_not_mix():
+    repo = InMemoryRepository({
+        (PHASE_REGISTER, "a"): (_g(0, "reg"),),
+        (PHASE_MEASURE, "a"): (_g(0, "meas"),),
+    })
+    m = ProjectModel(repo)
+    m.open_scan("a")
+    m.update_group(0, name="reg-edit")
+    m.set_phase(PHASE_MEASURE)
+    assert m.group(0).name == "meas"
+    assert m.dirty_sids() == []
+    m.delete_groups([0])
+    m.set_phase(PHASE_REGISTER)
+    assert m.group(0).name == "reg-edit"
+    assert m.dirty_sids() == ["a"]
+    assert m.dirty_sids(phase=PHASE_MEASURE) == ["a"]
+
+
+def test_queries_on_unread_scan_do_not_adopt():
+    m, repo = _model(a=[_g(0)], b=[_g(1)])
+    m.open_scan("a")
+    assert [s.id for s in m.summaries("b")] == [1]
+    assert m.groups("b") == ()
+    assert not m.is_loaded("b")
+    assert m.dirty_sids() == []
+
+
+def test_summaries_follow_edits_of_loaded_scans():
+    m, _ = _model(a=[_g(0, fit=_fit(1, 2))])
+    m.open_scan("a")
+    m.update_group(0, name="renamed")
+    (s,) = m.summaries("a")
+    assert (s.name, s.n_points, len(s.entities("circle"))) == ("renamed", 3, 2)
+    assert s.doc()["group_id"] == 0
+
+
+# -- notifications -----------------------------------------------------------
+
+
+def test_one_notification_per_command_after_commit():
+    m, _ = _model(a=[_g(0)])
+    seen = []
+    m.subscribe(lambda c: seen.append((c, m.groups())))
+    m.open_scan("a")
+    m.add_group(np.arange(2))
+    assert len(seen) == 2
+    change, groups_at_notify = seen[-1]
+    assert change.kinds == {"groups"} and change.sids == {"a"}
+    assert len(groups_at_notify) == 2  # state already committed
+
+
+def test_command_from_notification_raises():
+    m, _ = _model(a=[_g(0)])
+    errors = []
+
+    def listener(_c):
+        try:
+            m.set_active(0)
+        except RuntimeError as e:
+            errors.append(e)
+
+    m.subscribe(listener)
+    m.open_scan("a")
+    assert errors
+
+
+def test_failed_command_does_not_notify():
+    m, _ = _model(a=[_g(0)])
+    m.open_scan("a")
+    seen = []
+    m.subscribe(seen.append)
+    with pytest.raises(KeyError):
+        m.delete_groups([7])
+    assert seen == []
+
+
+def test_transaction_batches_and_rolls_back():
+    m, _ = _model(a=[_g(0), _g(1)])
+    m.open_scan("a")
+    seen = []
+    m.subscribe(seen.append)
+    with m.transaction():  # merge = add + delete
+        gid = m.add_group(np.arange(6))
+        m.delete_groups([0, 1])
+    assert len(seen) == 1 and m.doc().ids == (gid,)
+    before = m.doc()
+    with pytest.raises(KeyError):
+        with m.transaction():
+            m.add_group(np.arange(2))
+            m.delete_groups([99])
+    assert m.doc() is before and len(seen) == 1
+    with pytest.raises(RuntimeError):
+        with m.transaction():
+            m.save()
+
+
+# -- randomized sequences ----------------------------------------------------
+
+
+def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
+    if m.open_sid is not None:
+        assert m.is_loaded(m.open_sid)
+    for (ph, sid), d in m._docs.items():
+        ids = d.ids
+        assert len(set(ids)) == len(ids)
+        assert all(i < d.next_group_id for i in ids)
+        assert (d.view.active_group_id is None) == (not ids)
+        assert d.view.active_group_id is None or d.view.active_group_id in ids
+        assert d.view.hidden <= set(ids)
+        if d.view.active_group_id is not None:
+            g = d.group(d.view.active_group_id)
+            for kind in ("plane", "cylinder", "circle"):
+                if g.entities(kind):
+                    assert g.entity(kind, d.view.index(kind)) is not None
+            if d.view.focus != "group":
+                assert g.entities(d.view.focus)
+        assert d.dirty == (fingerprint(d.groups) != d.disk_fp)
+        if not d.dirty:
+            assert fingerprint(repo.data.get((ph, sid), ())) == d.disk_fp
+
+
+def _queries(m: ProjectModel) -> tuple:
+    return (
+        m.phase, m.open_sid, tuple(m.dirty_sids()), m.active_group_id,
+        tuple((sid, tuple((x.id, x.name, x.n_points) for x in m.summaries(sid))) for sid in "abc"),
+        tuple(m.is_dirty(sid) for sid in "abc"),
+    )
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_random_sequences_keep_invariants(seed):
+    rng = random.Random(seed)
+    repo = InMemoryRepository({
+        (ph, sid): tuple(_g(i, fit=_fit(rng.randint(0, 2), rng.randint(0, 2))) for i in range(rng.randint(0, 3)))
+        for ph in (PHASE_REGISTER, PHASE_MEASURE) for sid in "abc"
+    })
+    m = ProjectModel(repo)
+    m.open_scan("a")
+
+    def any_gid():
+        ids = m.doc().ids
+        return rng.choice(ids) if ids else None
+
+    for _ in range(80):
+        snapshot = dict(m._docs)
+        other_phase = {k: v for k, v in m._docs.items() if k[0] != m.phase}
+        q1 = _queries(m)
+        assert _queries(m) == q1  # queries are pure
+        assert m._docs == snapshot
+
+        op = rng.choice(["open", "add", "rename", "fit", "delete", "active", "focus",
+                         "hide", "save", "save_all", "discard", "phase", "merge"])
+        gid = any_gid()
+        if op == "open":
+            m.open_scan(rng.choice("abc"))
+        elif op == "add":
+            m.add_group(np.arange(rng.randint(1, 5)), fit=_fit(rng.randint(0, 2)))
+        elif op == "rename" and gid is not None:
+            m.update_group(gid, name=rng.choice(["x", "y", f"G{gid}"]))
+        elif op == "fit" and gid is not None:
+            m.update_group(gid, fit=_fit(rng.randint(0, 3), rng.randint(0, 2)))
+        elif op == "delete" and gid is not None:
+            m.delete_groups([gid])
+        elif op == "active" and gid is not None:
+            m.set_active(gid)
+        elif op == "focus" and gid is not None:
+            kind = rng.choice(["group", "plane", "circle"])
+            idx = [int(e[f"{kind}_index"]) for e in m.group(gid).entities(kind)] if kind != "group" else []
+            if kind == "group":
+                m.select(gid)
+            elif idx:
+                m.select(gid, kind, rng.choice(idx))
+        elif op == "hide" and gid is not None:
+            m.set_hidden([gid], rng.random() < 0.5)
+        elif op == "save":
+            m.save()
+        elif op == "save_all":
+            m.save_all()
+        elif op == "discard":
+            m.discard(rng.choice("abc"))
+        elif op == "phase":
+            m.set_phase(rng.choice([PHASE_REGISTER, PHASE_MEASURE]))
+        elif op == "merge" and len(m.doc().ids) >= 2:
+            a, b = m.doc().ids[:2]
+            with m.transaction():
+                idx = np.union1d(m.group(a).indices, m.group(b).indices)
+                m.delete_groups([a, b])
+                m.add_group(idx)
+
+        if op not in ("phase",):
+            # a command in one phase never touches the other phase
+            for k, v in other_phase.items():
+                if k[0] != m.phase:
+                    assert m._docs.get(k) is v
+        _check_invariants(m, repo)
+
+
+# -- disk repository ---------------------------------------------------------
+
+
+def test_disk_repository_roundtrip(tmp_path):
+    points = np.random.default_rng(0).normal(size=(50, 3))
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
+    assert repo.load(PHASE_REGISTER, "s1") == []
+    m = ProjectModel(repo)
+    m.open_scan("s1")
+    g0 = m.add_group(np.arange(10), coarse_plane=[0, 0, 1, 0], clicked=[0, 0, 0])
+    m.add_group(np.arange(10, 30), name="wall")
+    m.save()
+    loaded = repo.load(PHASE_REGISTER, "s1")
+    assert [g.name for g in loaded] == ["G0", "wall"]
+    assert fingerprint(loaded) == m.doc().disk_fp
+    m.delete_groups([g0])
+    m.save()
+    assert [g.name for g in repo.load(PHASE_REGISTER, "s1")] == ["wall"]
+    assert not list((tmp_path / "scans" / "s1" / "groups").glob("group_000*"))
+
+
+def test_disk_repository_rejects_out_of_range_indices(tmp_path):
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: np.zeros((5, 3)))
+    with pytest.raises(ValueError):
+        repo.save(PHASE_REGISTER, "s1", [_g(0, n=10)])
+    assert not (tmp_path / "scans" / "s1" / "groups").exists()
