@@ -265,7 +265,13 @@ class WorkspaceMixin:
                 host_lay.addWidget(self.tree, stretch=1)
             dock.setWidget(host)
 
-        # PROJECT's old scan list is redundant with ws_browser.
+        # PROJECT / SOURCE cards are redundant: project open is Project menu,
+        # scan switch + Add scans are above, cloud status is the window title /
+        # status bar. Keep the widgets for harnesses; do not show them.
+        if hasattr(self, "project_card"):
+            self.project_card.hide()
+        if hasattr(self, "source_card"):
+            self.source_card.hide()
         if hasattr(self, "ms_row"):
             self.ms_row.hide()
         if hasattr(self, "groups_title"):

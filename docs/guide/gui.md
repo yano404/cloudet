@@ -63,11 +63,11 @@ Mark and Register both edit `scans/<id>/` (UI split only).
 | **Reduce** | `reduction/` | Reduction |
 
 The left **Browser** is the former Groups dock: a scan switcher on top, then
-the same group / plane / circle tree (geometry, quality), Pick, Fit, and
-Save as before. The old PROJECT scan list is hidden so scans are not listed
-twice. Per-workspace dock layouts are remembered (`QMainWindow` saveState).
-Toolbar buttons are placeholders until the next migration step. Single-scan
-projects offer Mark and Measure only.
+Pick and the same group / plane / circle tree (geometry, quality), Fit, and
+Save. The old **PROJECT** / **SOURCE** cards are hidden (open a project from
+the **Project** menu; scans from the switcher). Per-workspace dock layouts
+are remembered (`QMainWindow` saveState). Toolbar buttons are placeholders
+until the next migration step. Single-scan projects offer Mark and Measure only.
 
 ## Multi-scan projects
 
