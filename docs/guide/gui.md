@@ -60,25 +60,33 @@ or is new (no `manifest.json` or saved groups):
   registration/markers.json  marker observations (stickers are exported here)
   registration/edges/, transforms.json, covariance.npz   from `cloudet register`
   settings.json              settings shared by all scans
-  scans/<scan_id>/           one ordinary project per scan (manifest.json, groups/, cache/)
+  scans/<scan_id>/           Register phase (manifest.json, groups/, cache/)
+  measure/<scan_id>/         Measure phase (manifest.json, groups/; cache = scans/<id>/cache/)
 ```
 
+- **Phase** (Register / Measure) under PROJECT chooses which per-scan folder is open.
+  Register holds markers and stickers; Measure holds detector faces. Switching asks
+  about unsaved groups of the open scan, then reloads that scan's groups from the
+  other folder. Markers and Registration docks are Register-only. In Measure,
+  **Registered** is on (and locked) when a registration exists, so overlays sit
+  where the last adjustment put them; picking and fitting stay on the open scan's
+  exported coordinates. Display and pick caches always live in `scans/<id>/cache/`.
 - **PROJECT → Add scans** (also in the **Project** menu) adds PLY files, or
   all PLY files of a folder. The clouds are referenced where they are
   (`scans.json` holds paths relative to the project folder), not copied.
   Ids come from the file names (`…_scan_12.ply` → `scan_12`) and can be
   edited in the dialog; the first scan of a project is the fixed one. When
   no scan is open, the first added scan is opened.
-- The **PROJECT** scan list shows the scans (colour, points, circles); the
-  open scan is bold. Double-click a scan (or select it and **Open**) to
-  switch. If the open scan's groups differ from the saved ones you are asked
-  to save, discard, or cancel. The chosen scan's cloud (path from
-  `scans.json`) and saved groups are loaded; only one cloud is in memory. The
-  first visit of a scan builds its display / pick caches (a few seconds for
-  16 M points); later visits reuse them.
-- Check a scan in the list to show its cloud and saved circles (with names;
-  **Names** toggles them) together with the open scan, in that scan's
-  colour. They are view only: picking stays on the open scan. A scan's
+- The **PROJECT** scan list shows the scans (colour, points, and Circles in
+  Register or Groups in Measure); the open scan is bold. Double-click a scan
+  (or select it and **Open**) to switch. If the open scan's groups differ from
+  the saved ones you are asked to save, discard, or cancel. The chosen scan's
+  cloud (path from `scans.json`) and the phase's saved groups are loaded; only
+  one cloud is in memory. The first visit of a scan builds its display / pick
+  caches (a few seconds for 16 M points); later visits reuse them.
+- Check a scan in the list to show its cloud (and, in Register, its saved
+  circles; **Names** toggles the labels) together with the open scan, in that
+  scan's colour. They are view only: picking stays on the open scan. A scan's
   display points come from its own display cache (`scans/<id>/cache/`); the
   first time a scan is shown without having been opened, its cloud is read
   once and decimated.

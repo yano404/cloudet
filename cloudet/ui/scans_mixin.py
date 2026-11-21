@@ -2,14 +2,15 @@
 
 A project folder with ``scans.json``, or a new folder, is a multi-scan
 project: clouds are added with Add scans (files or a folder; they are
-referenced, not copied), each scan's groups live in ``scans/<scan_id>/`` (an
-ordinary single-scan project) and only one scan's cloud is in memory.
-Switching saves or discards the open
-scan's groups (asked when they differ from disk), then loads the chosen
-scan's cloud (from ``scans.json``) and saved groups. The Markers dock lists
-the circles of every scan from the group JSON and exports the stickers to
-``registration/markers.json``. Checked scans are drawn with the open one, as
-exported or (Registered) placed by the last registration.
+referenced, not copied). Phase **Register** keeps groups in
+``scans/<scan_id>/`` (markers / stickers); phase **Measure** in
+``measure/<scan_id>/`` (detector faces). Display and pick caches always live
+in ``scans/<id>/cache/``. Only one scan's cloud is in memory. Switching
+saves or discards the open scan's groups (asked when they differ from disk),
+then loads the chosen scan's cloud and the phase's saved groups. The Markers
+and Registration docks are Register-only. Checked scans are drawn with the
+open one, as exported or (Registered / Measure) placed by the last
+registration.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -48,13 +50,17 @@ from PySide6.QtWidgets import (
 from cloudet.core.plyio import read_ply_count
 from cloudet.project.store import prune_groups
 from cloudet.registration.multiscan import (
+    PHASE_MEASURE,
+    PHASE_REGISTER,
     add_scans,
     groups_fingerprint,
     import_single_project,
     is_multiscan,
     is_new_project,
     live_group_docs,
+    load_phase_docs,
     load_scan_docs,
+    phase_dir,
     ply_files_in,
     propose_scans,
     scan_dir,
@@ -106,6 +112,7 @@ class MultiScanMixin:
     _ms_scans = None
     _ms_current: str | None = None
     _ms_saved_fp: str | None = None
+    _ms_phase: str = PHASE_REGISTER
 
     # ------------------------------------------------------------------
     # PROJECT card: scan row
@@ -116,6 +123,34 @@ class MultiScanMixin:
         col = QVBoxLayout(self.ms_row)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(4)
+        phase_row = QHBoxLayout()
+        phase_row.setContentsMargins(0, 0, 0, 0)
+        phase_row.addWidget(QLabel("Phase"))
+        self.ms_phase_group = QButtonGroup(self.ms_row)
+        self.ms_register_btn = QPushButton("Register")
+        self.ms_measure_btn = QPushButton("Measure")
+        for btn, tip in (
+            (self.ms_register_btn, "Markers / stickers per scan (scans/<id>/). Markers and Registration docks."),
+            (
+                self.ms_measure_btn,
+                "Detector faces per scan (measure/<id>/). Overlays use the last registration; "
+                "display / pick cache stays in scans/<id>/cache/.",
+            ),
+        ):
+            btn.setCheckable(True)
+            btn.setObjectName("secondaryBtn")
+            btn.setToolTip(tip)
+            phase_row.addWidget(btn)
+        self.ms_phase_group.addButton(self.ms_register_btn)
+        self.ms_phase_group.addButton(self.ms_measure_btn)
+        self.ms_register_btn.setChecked(True)
+        self.ms_phase_group.buttonClicked.connect(
+            lambda btn: self._guard(lambda: self._ms_set_phase(
+                PHASE_MEASURE if btn is self.ms_measure_btn else PHASE_REGISTER
+            ))
+        )
+        phase_row.addStretch(1)
+        col.addLayout(phase_row)
         self.sc_tree = QTreeWidget()
         self.sc_tree.setHeaderLabels(["Scan", "Points", "Circles"])
         self.sc_tree.setRootIsDecorated(False)
@@ -205,12 +240,15 @@ class MultiScanMixin:
             if hasattr(self, name):
                 getattr(self, name).setEnabled(multi)
         if hasattr(self, "ms_import_act"):
-            self.ms_import_act.setEnabled(multi and bool(self._ms_scan_ids()))
+            self.ms_import_act.setEnabled(
+                multi and not self._ms_is_measure() and bool(self._ms_scan_ids())
+            )
 
     def _ms_setup(self, path: Path) -> None:
         """Multi-scan mode for a folder with scans.json or a new folder, else single-scan."""
         self._ms_current = None
         self._ms_saved_fp = None
+        self._ms_phase = PHASE_REGISTER
         self._ms_overlay_ids = set()
         self._ms_overlay_cache = {}
         self._ms_point_counts = {}
@@ -223,15 +261,16 @@ class MultiScanMixin:
         multi = self._ms_root is not None
         if hasattr(self, "ms_row"):
             self.ms_row.setVisible(multi)
+        if hasattr(self, "ms_register_btn"):
+            self.ms_register_btn.setChecked(True)
         self._ms_fill_scan_list()
         self._ms_sync_actions()
+        self._ms_sync_phase_ui()
         for name in ("open_cloud_btn", "load_cloud_btn"):
             if hasattr(self, name):
                 getattr(self, name).setEnabled(not multi)
         if hasattr(self, "source_card"):
             self.source_card.setVisible(not multi)
-        if hasattr(self, "markers_dock"):
-            self.markers_dock.setVisible(multi)
         self._ms_draw_overlays()
         if multi:
             n = len(self._ms_scan_ids())
@@ -246,10 +285,75 @@ class MultiScanMixin:
     def _ms_scan_ids(self) -> list[str]:
         return [s.id for s in self._ms_scans.enabled()] if self._ms_scans is not None else []
 
+    def _ms_is_measure(self) -> bool:
+        return getattr(self, "_ms_phase", PHASE_REGISTER) == PHASE_MEASURE
+
+    def _ms_phase_dir(self, sid: str) -> Path:
+        return phase_dir(self._ms_root, sid, self._ms_phase)
+
+    def _ms_cache_dir(self) -> Path:
+        """Folder whose ``cache/`` display and pick indexes use (always Register's)."""
+        if self._ms_root is not None and self._ms_current is not None:
+            return scan_dir(self._ms_root, self._ms_current)
+        return self.project_dir
+
+    def _ms_load_docs(self, sid: str) -> list[dict]:
+        return load_phase_docs(self._ms_root, sid, self._ms_phase)
+
     def _ms_saved_circles(self, sid: str) -> list[dict]:
+        """Sticker rings for overlays (Register only)."""
+        if self._ms_is_measure():
+            return []
         return [
             c for d in load_scan_docs(self._ms_root, sid) for c in (d.get("fit") or {}).get("circles") or []
         ]
+
+    def _ms_sync_phase_ui(self) -> None:
+        multi = self._ms_root is not None
+        register = multi and not self._ms_is_measure()
+        if hasattr(self, "markers_dock"):
+            self.markers_dock.setVisible(register)
+        if hasattr(self, "registration_dock"):
+            self.registration_dock.setVisible(register)
+        if hasattr(self, "sc_tree"):
+            self.sc_tree.setHeaderLabels(
+                ["Scan", "Points", "Groups" if self._ms_is_measure() else "Circles"]
+            )
+        if hasattr(self, "sc_reg_cb"):
+            has_tf = bool(getattr(self, "_ms_transforms", {}))
+            if self._ms_is_measure() and has_tf:
+                self.sc_reg_cb.setChecked(True)
+                self.sc_reg_cb.setEnabled(False)
+            else:
+                self.sc_reg_cb.setEnabled(multi and has_tf)
+                if not has_tf:
+                    self.sc_reg_cb.setChecked(False)
+        if hasattr(self, "ms_import_act"):
+            self.ms_import_act.setEnabled(register and bool(self._ms_scan_ids()))
+
+    def _ms_set_phase(self, phase: str) -> None:
+        if self._ms_root is None or phase == self._ms_phase:
+            if hasattr(self, "ms_register_btn"):
+                (self.ms_measure_btn if self._ms_is_measure() else self.ms_register_btn).setChecked(True)
+            return
+        if not self._ms_confirm_leave(f"Save before switching to {phase}?"):
+            if hasattr(self, "ms_register_btn"):
+                (self.ms_measure_btn if self._ms_is_measure() else self.ms_register_btn).setChecked(True)
+            return
+        self._ms_phase = phase
+        if hasattr(self, "ms_register_btn"):
+            (self.ms_measure_btn if phase == PHASE_MEASURE else self.ms_register_btn).setChecked(True)
+        self._ms_sync_phase_ui()
+        if self._ms_current is not None:
+            self._ms_switch(self._ms_current)
+        else:
+            self._ms_fill_scan_list()
+            self._ms_draw_overlays()
+        label = "Measure" if phase == PHASE_MEASURE else "Register"
+        note = ""
+        if phase == PHASE_MEASURE and not getattr(self, "_ms_transforms", {}):
+            note = " (no registration yet: overlays stay as exported; Adjust in Register first)"
+        self._status(f"{label} phase{note}")
 
     def _ms_dirty(self) -> bool:
         if self._ms_root is None or self._ms_current is None or self._ms_saved_fp is None:
@@ -308,8 +412,9 @@ class MultiScanMixin:
         self.full_points = np.zeros((0, 3))
         self.grid = None
         self._base_display_xyz = None
-        d = scan_dir(self._ms_root, sid)
+        d = self._ms_phase_dir(sid)
         d.mkdir(parents=True, exist_ok=True)
+        scan_dir(self._ms_root, sid).mkdir(parents=True, exist_ok=True)  # shared cache parent
         self.project_dir = d
         self._vtk_log_path = route_vtk_messages_to_file(d / "vtk.log")
         self._fit_log_path = d / "fit.log"
@@ -319,12 +424,15 @@ class MultiScanMixin:
         self.cloud_edit_path = str(cloud)
         self._load_cloud()
         self._update_project_labels()
-        if load_scan_docs(self._ms_root, sid):
+        if self._ms_load_docs(sid):
             self._load_all()
         self._groups_synced_dir = d
         self._ms_set_camera(cam)
         self._ms_mark_saved()
-        self._status(f"{sid}: {len(self.full_points):,} points, {len(self.groups)} groups")
+        phase = "measure" if self._ms_is_measure() else "register"
+        self._status(
+            f"{sid} ({phase}): {len(self.full_points):,} points, {len(self.groups)} groups"
+        )
 
     def _ms_camera(self):
         if getattr(self, "_view_frame", None) is not None or not len(self.full_points):
@@ -346,6 +454,8 @@ class MultiScanMixin:
     def _ms_import(self) -> None:
         if self._ms_root is None:
             raise ValueError("not a multi-scan project")
+        if self._ms_is_measure():
+            raise ValueError("import into Register phase only (switch Phase → Register)")
         ids = self._ms_scan_ids()
         start = ids.index(self._ms_current) if self._ms_current in ids else 0
         sid, ok = QInputDialog.getItem(self, "Import project", "into scan:", ids, start, False)
@@ -465,7 +575,8 @@ class MultiScanMixin:
     def _ms_project_label(self) -> str | None:
         if self._ms_root is None:
             return None
-        return f"{self._ms_root.name} / {self._ms_current or '(no scan)'}"
+        phase = "Measure" if self._ms_is_measure() else "Register"
+        return f"{self._ms_root.name} / {self._ms_current or '(no scan)'} [{phase}]"
 
     def closeEvent(self, event):  # noqa: N802
         if self._ms_dirty() and not self._ms_confirm_leave("Save before closing?"):
@@ -511,15 +622,19 @@ class MultiScanMixin:
         for sid in sids:
             scan = self._ms_scans.get(sid)
             is_open = sid == self._ms_current
-            docs = live_group_docs(self.groups) if is_open else getattr(self, "_mk_disk_docs", {}).get(sid)
-            if docs is None:
-                docs = load_scan_docs(self._ms_root, sid)
-            n_cir = sum(len((d.get("fit") or {}).get("circles") or []) for d in docs)
+            if self._ms_is_measure():
+                docs = live_group_docs(self.groups) if is_open else self._ms_load_docs(sid)
+                n_feat = len(docs)
+            else:
+                docs = live_group_docs(self.groups) if is_open else getattr(self, "_mk_disk_docs", {}).get(sid)
+                if docs is None:
+                    docs = load_scan_docs(self._ms_root, sid)
+                n_feat = sum(len((d.get("fit") or {}).get("circles") or []) for d in docs)
             n_pts = self._ms_scan_points(scan)
             item = QTreeWidgetItem([
                 f"{sid}  (open)" if is_open else sid,
                 f"{n_pts:,}" if n_pts is not None else "?",
-                str(n_cir),
+                str(n_feat),
             ])
             item.setData(0, Qt.UserRole, sid)
             pix = QPixmap(12, 12)
@@ -559,10 +674,7 @@ class MultiScanMixin:
         self._ms_transforms = (
             {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()} if doc else {}
         )
-        if hasattr(self, "sc_reg_cb"):
-            self.sc_reg_cb.setEnabled(bool(self._ms_transforms))
-            if not self._ms_transforms:
-                self.sc_reg_cb.setChecked(False)
+        self._ms_sync_phase_ui()
         self._ms_draw_overlays()
 
     def _ms_overlay_matrix(self, sid: str) -> np.ndarray | None:

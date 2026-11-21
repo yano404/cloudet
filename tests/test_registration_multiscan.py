@@ -15,12 +15,17 @@ from cloudet.project.store import SourceInfo, prune_groups, save_group, save_man
 from cloudet.fit.picking import PickParams
 from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
 from cloudet.registration.multiscan import (
+    PHASE_MEASURE,
+    PHASE_REGISTER,
     add_scans,
     groups_fingerprint,
     import_single_project,
     is_multiscan,
     is_new_project,
+    load_phase_docs,
     load_scan_docs,
+    measure_dir,
+    phase_dir,
     ply_files_in,
     propose_scans,
     scan_dir,
@@ -72,6 +77,21 @@ def _root(tmp_path, ids=("scan_5", "scan_6"), n_points=100):
         scans.append(Scan(sid, f"ply/{sid}.ply", fixed=k == 0))
     save_scans(root, ScanSet(scans))
     return root
+
+
+def test_phase_dirs_keep_register_and_measure_groups_apart(tmp_path):
+    root = _root(tmp_path, ids=("scan_5",))
+    assert phase_dir(root, "scan_5", PHASE_REGISTER) == scan_dir(root, "scan_5")
+    assert phase_dir(root, "scan_5", PHASE_MEASURE) == measure_dir(root, "scan_5")
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    _save_project(measure_dir(root, "scan_5"), [], gid=0)
+    save_group(
+        measure_dir(root, "scan_5"), 1, "Det", points=np.zeros((10, 3)), indices=np.arange(10),
+        coarse_plane=None, clicked=None, fit_summary={"planes": [_plane()], "circles": []},
+    )
+    assert len(load_scan_docs(root, "scan_5")) == 1
+    assert len(load_phase_docs(root, "scan_5", PHASE_MEASURE)) == 2
+    assert load_phase_docs(root, "scan_5", PHASE_REGISTER)[0]["name"] == "G0"
 
 
 def test_new_project_gets_scans_from_files_without_copying(tmp_path):
@@ -375,3 +395,36 @@ def test_single_project_folder_hides_scan_row(qapp, tmp_path):
     win = _Harness(d)
     assert not win.ms_row.isVisibleTo(win)
     assert not win._ms_dirty()
+
+
+def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    win = _Harness(root)
+    _choose(win, "scan_5")
+    assert win.project_dir == scan_dir(root, "scan_5")
+    assert win._ms_cache_dir() == scan_dir(root, "scan_5")
+    assert win.markers_dock.isVisibleTo(win)
+    assert _rows(win)["scan_5"].text(2) == "1"  # one circle
+
+    win.groups = [{"id": 0, "name": "G0", "indices": np.arange(10),
+                   "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 0, 0))]}}]
+    win.answers = ["save"]
+    win._ms_set_phase(PHASE_MEASURE)
+    assert win._ms_phase == PHASE_MEASURE
+    assert win.project_dir == measure_dir(root, "scan_5")
+    assert win._ms_cache_dir() == scan_dir(root, "scan_5")
+    assert win.groups == []  # measure folder empty
+    assert not win.markers_dock.isVisibleTo(win)
+    assert not win.ms_import_act.isEnabled()
+    assert win.sc_tree.headerItem().text(2) == "Groups"
+    assert len(load_scan_docs(root, "scan_5")) == 1  # Register groups untouched
+
+    win.groups = [{"id": 0, "name": "Det", "indices": np.arange(10),
+                   "fit": {"planes": [_plane()], "circles": []}}]
+    win.answers = ["save"]
+    win._ms_set_phase(PHASE_REGISTER)
+    assert win.project_dir == scan_dir(root, "scan_5")
+    assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
+    assert len(load_phase_docs(root, "scan_5", PHASE_MEASURE)) == 1
+    assert win.markers_dock.isVisibleTo(win)

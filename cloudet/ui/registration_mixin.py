@@ -253,8 +253,9 @@ class RegistrationMixin:
         if not hasattr(self, "rg_inputs"):
             return
         multi = getattr(self, "_ms_root", None) is not None
+        register = multi and not getattr(self, "_ms_is_measure", lambda: False)()
         if hasattr(self, "registration_dock"):
-            self.registration_dock.setVisible(multi)
+            self.registration_dock.setVisible(register)
         self._rg_edges, self._rg_doc = None, None
         if multi:
             self._rg_write_form(self.settings.registration)

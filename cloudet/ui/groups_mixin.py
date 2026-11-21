@@ -1220,9 +1220,10 @@ class GroupsMixin:
         if self.grid is not None and self.grid.cell_size == cell:
             return self.grid
         source = self._source_cloud_path()
+        cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
         if source:
             cached = load_voxel_grid(
-                self.project_dir, self.full_points, source, cell
+                cache_dir, self.full_points, source, cell
             )
             if cached is not None:
                 self.grid = cached
@@ -1235,7 +1236,7 @@ class GroupsMixin:
         QApplication.processEvents()
         self.grid = VoxelHashGrid(self.full_points, cell_size=cell)
         if source:
-            save_voxel_grid(self.project_dir, self.grid, source)
+            save_voxel_grid(cache_dir, self.grid, source)
         self._status("spatial index ready")
         return self.grid
 
@@ -1251,9 +1252,10 @@ class GroupsMixin:
         max_points = int(v.display_max_points)
         backend = v.display_downsample_backend
         source = self._source_cloud_path()
+        cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
         if source:
             cached = load_display_xyz(
-                self.project_dir,
+                cache_dir,
                 len(self.full_points),
                 source,
                 voxel_size=voxel,
@@ -1279,7 +1281,7 @@ class GroupsMixin:
         self._base_display_xyz = xyz
         if source:
             save_display_xyz(
-                self.project_dir,
+                cache_dir,
                 xyz,
                 source,
                 len(self.full_points),

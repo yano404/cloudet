@@ -6,15 +6,18 @@ Layout::
       scans.json                 the scans (cloudet.registration.scans)
       registration/markers.json  marker observations (stickers exported here)
       settings.json              picker settings shared by all scans
-      scans/<scan_id>/           an ordinary single-scan project
+      scans/<scan_id>/           Register phase (markers / stickers)
         manifest.json  groups/  cache/
+      measure/<scan_id>/         Measure phase (detector faces)
+        manifest.json  groups/   (display / pick cache: scans/<id>/cache/)
 
 A folder with ``scans.json`` opens as a multi-scan project in the GUI, and so
 does a new folder (no ``manifest.json`` or saved groups); ``scans.json`` is
 written when the first scans are added. Clouds stay where they are
 (``scans.json`` holds paths relative to the root). Only a folder of the older
 single-scan layout opens as a single-scan project. The per-scan folders are
-read and written by the unchanged single-project code.
+read and written by the unchanged single-project code. Register and Measure
+keep separate groups; both reuse the Register scan's ``cache/``.
 
 This module holds the GUI-independent parts: adding scans, importing an
 existing single-scan project, the "unsaved groups" fingerprint, and the
@@ -57,6 +60,9 @@ from cloudet.registration.stickers import (
 )
 
 __all__ = [
+    "MEASURE_SUBDIR",
+    "PHASE_MEASURE",
+    "PHASE_REGISTER",
     "SCANS_SUBDIR",
     "StickerRow",
     "add_scans",
@@ -65,7 +71,10 @@ __all__ = [
     "is_multiscan",
     "is_new_project",
     "live_group_docs",
+    "load_phase_docs",
     "load_scan_docs",
+    "measure_dir",
+    "phase_dir",
     "ply_files_in",
     "propose_scans",
     "scan_display_xyz",
@@ -75,6 +84,9 @@ __all__ = [
 ]
 
 SCANS_SUBDIR = "scans"
+MEASURE_SUBDIR = "measure"
+PHASE_REGISTER = "register"
+PHASE_MEASURE = "measure"
 
 
 def is_multiscan(root: str | Path) -> bool:
@@ -173,12 +185,32 @@ def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
 
 
 def scan_dir(root: str | Path, scan_id: str) -> Path:
+    """``<root>/scans/<scan_id>/`` (Register phase)."""
     return Path(root) / SCANS_SUBDIR / scan_id
 
 
+def measure_dir(root: str | Path, scan_id: str) -> Path:
+    """``<root>/measure/<scan_id>/`` (Measure phase; no local cache/)."""
+    return Path(root) / MEASURE_SUBDIR / scan_id
+
+
+def phase_dir(root: str | Path, scan_id: str, phase: str) -> Path:
+    """Per-scan project folder for ``phase`` (``register`` or ``measure``)."""
+    if phase == PHASE_MEASURE:
+        return measure_dir(root, scan_id)
+    if phase == PHASE_REGISTER:
+        return scan_dir(root, scan_id)
+    raise ValueError(f"unknown phase {phase!r}")
+
+
 def load_scan_docs(root: str | Path, scan_id: str) -> list[dict]:
-    """Saved group documents of one scan ([] if it has none yet)."""
-    d = scan_dir(root, scan_id)
+    """Saved Register-phase group documents of one scan ([] if it has none yet)."""
+    return load_phase_docs(root, scan_id, PHASE_REGISTER)
+
+
+def load_phase_docs(root: str | Path, scan_id: str, phase: str) -> list[dict]:
+    """Saved group documents of one scan in ``phase`` ([] if it has none yet)."""
+    d = phase_dir(root, scan_id, phase)
     if not (d / "groups").is_dir():
         return []
     return load_group_docs(d)

@@ -226,6 +226,7 @@ class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, QMainWindow):
         self.full_points = np.zeros((0, 3))
         self.groups: list[dict] = []
         self._view_frame = None
+        self._groups_synced_dir = None
         self.messages: list[str] = []
         w = QWidget()
         self._build_scan_row(QVBoxLayout(w))
@@ -242,6 +243,24 @@ class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, QMainWindow):
 
     def _update_project_labels(self):
         pass
+
+    def _clear_all(self):
+        self.groups = []
+
+    def _load_cloud(self):
+        from cloudet.core.plyio import read_ply_xyz
+        from cloudet.registration.scans import resolve_cloud_path
+
+        scan = self._ms_scans.get(self._ms_current)
+        self.full_points = read_ply_xyz(resolve_cloud_path(self._ms_root, scan))
+
+    def _load_all(self):
+        self.groups = []
+        self._groups_synced_dir = self.project_dir
+        self._ms_mark_saved()
+
+    def _save_all(self):
+        self._ms_mark_saved()
 
 
 def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
@@ -282,3 +301,10 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert win._rg_worker is None and win.rg_edges_btn.isEnabled()
     assert any("edges done" in m for m in win.messages)
     assert win.rg_edge_table.rowCount() == 3
+
+    from cloudet.registration.multiscan import PHASE_MEASURE
+
+    win._ms_set_phase(PHASE_MEASURE)
+    assert win.sc_reg_cb.isChecked() and not win.sc_reg_cb.isEnabled()
+    assert win.registration_dock.isHidden() and win.markers_dock.isHidden()
+    np.testing.assert_allclose(win._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
