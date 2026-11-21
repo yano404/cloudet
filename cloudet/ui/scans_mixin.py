@@ -358,10 +358,11 @@ class MultiScanMixin:
         """Sticker / circular-feature rings for 3D markers (Register only)."""
         if self._ms_is_measure():
             return []
-        if sid == self._ms_current:
+        session = self._ms_groups_for(sid)
+        if session is not None:
             return [
                 c
-                for g in self.groups
+                for g in session
                 for c in ((g.get("fit") or {}).get("circles") or [])
             ]
         docs = getattr(self, "_mk_disk_docs", {}).get(sid)
@@ -403,17 +404,17 @@ class MultiScanMixin:
 
     def _ms_marker_count(self, sid: str, *, docs: list[dict] | None = None) -> int:
         """Stickers in groups + cone observations in markers.json."""
+        session = self._ms_groups_for(sid)
         if self._ms_is_measure():
             if docs is None:
-                docs = (
-                    live_group_docs(self.groups)
-                    if sid == self._ms_current
-                    else self._ms_load_docs(sid)
-                )
+                if session is not None:
+                    docs = live_group_docs(session)
+                else:
+                    docs = self._ms_load_docs(sid)
             return len(docs)
-        if sid == self._ms_current:
+        if session is not None:
             n_stickers = sum(
-                len((g.get("fit") or {}).get("circles") or []) for g in self.groups
+                len((g.get("fit") or {}).get("circles") or []) for g in session
             )
         else:
             if docs is None:
@@ -536,6 +537,13 @@ class MultiScanMixin:
             return False
         self.groups = entry.groups
         self._ms_saved_fp = entry.disk_fp
+        if self.groups:
+            ids = sorted(int(g["id"]) for g in self.groups)
+            self.active_group_id = ids[0]
+            self.next_group_id = ids[-1] + 1
+        else:
+            self.active_group_id = None
+            self.next_group_id = 0
         if hasattr(self, "_refresh_tree"):
             self._refresh_tree()
         if hasattr(self, "_refresh_group_actors"):
@@ -548,6 +556,16 @@ class MultiScanMixin:
             except Exception:
                 pass
         return True
+
+    def _ms_groups_for(self, sid: str) -> list[dict] | None:
+        """Live / session groups for ``sid``, or None if that scan was never opened."""
+        if sid == self._ms_current:
+            return self.groups
+        store = getattr(self, "_ms_store", None)
+        if store is None:
+            return None
+        entry = store.get(sid)
+        return None if entry is None else entry.groups
 
     def _ms_sid_dirty(self, sid: str) -> bool:
         if sid == self._ms_current:

@@ -271,6 +271,8 @@ class _Harness(MultiScanMixin, AppCommonMixin, QMainWindow):
 
     def _clear_all(self):
         self.groups = []
+        self.active_group_id = None
+        self.next_group_id = 0
 
     def _load_cloud(self, *, ensure_grid=None):
         self.full_points = read_ply_xyz(self.cloud_edit_path)
@@ -438,6 +440,41 @@ def test_clear_all_stays_empty_across_switch(qapp, tmp_path):
     win._ms_switch("scan_5", load_cloud=True)
     assert win.groups == []
     assert win._ms_sid_dirty("scan_5")
+
+
+def test_switch_restores_active_group_id(qapp, tmp_path):
+    """Returning to a scan must reselect a group (Fit / UV need active_group_id)."""
+    root = _root(tmp_path, ids=("scan_5", "scan_6"))
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    win = _Harness(root)
+    win.active_group_id = None
+    win.next_group_id = 0
+    win._ms_switch("scan_5", load_cloud=True)
+    win.active_group_id = 0
+    win.next_group_id = 1
+    win._ms_switch("scan_6", load_cloud=True)
+    assert win.active_group_id is None
+    win._ms_switch("scan_5", load_cloud=True)
+    assert len(win.groups) == 1
+    assert win.active_group_id == 0
+    assert win.next_group_id == 1
+
+
+def test_closed_scan_marker_count_uses_session(qapp, tmp_path):
+    """Browser counts for a closed scan must reflect unsaved session edits."""
+    root = _root(tmp_path, ids=("scan_5", "scan_6"))
+    win = _Harness(root)
+    win._ms_switch("scan_5", load_cloud=True)
+    win.groups = [
+        {
+            "id": 0,
+            "name": "G0",
+            "indices": np.arange(10),
+            "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 0, 0))]},
+        }
+    ]
+    win._ms_switch("scan_6", load_cloud=True)
+    assert win._ms_marker_count("scan_5") == 1
 
 
 def test_dirty_query_does_not_mutate_session(qapp, tmp_path):

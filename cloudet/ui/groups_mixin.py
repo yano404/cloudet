@@ -2831,10 +2831,19 @@ class GroupsMixin:
         # tree rebuild (that was re-reading every scan's JSON twice).
 
     def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
-        """Attach saved group names of a non-open scan (browse-only, cheap)."""
-        if not hasattr(self, "_ms_disk_docs"):
+        """Attach group names of a non-open scan (session edits, else disk)."""
+        session = (
+            self._ms_groups_for(sid) if hasattr(self, "_ms_groups_for") else None
+        )
+        if session is not None:
+            from cloudet.registration.multiscan import live_group_docs
+
+            docs = live_group_docs(session)
+        elif hasattr(self, "_ms_disk_docs"):
+            docs = self._ms_disk_docs(sid)
+        else:
             return
-        for d in self._ms_disk_docs(sid):
+        for d in docs:
             fit = d.get("fit") if isinstance(d.get("fit"), dict) else {}
             n_planes = len(fit.get("planes") or [])
             n_circles = len(fit.get("circles") or [])
