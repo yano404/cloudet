@@ -242,7 +242,7 @@ class RenderMixin:
         visible = g["visible"] and not (
             self.solo_cb.isChecked() and g["id"] != self.active_group_id
         )
-        if not visible:
+        if not visible or len(self.full_points) == 0:
             return
         v = self.settings.view
         pts = self.full_points[g["indices"]]

@@ -238,14 +238,14 @@ class AppCommonMixin:
         if not hasattr(self, "fit_btn"):
             return
         has_groups = bool(self.groups)
+        has_cloud = len(getattr(self, "full_points", ())) > 0
         active = self._active_group() is not None
         selected = len(self._selected_group_ids()) if hasattr(self, "tree") else 0
-        self.fit_btn.setEnabled(active)
-        self.fit_all_btn.setEnabled(has_groups)
-        self.merge_btn.setEnabled(selected >= 2)
+        self.fit_btn.setEnabled(active and has_cloud)
+        self.fit_all_btn.setEnabled(has_groups and has_cloud)
+        self.merge_btn.setEnabled(selected >= 2 and has_cloud)
         self.delete_btn.setEnabled(active)
-        self.clear_btn.setEnabled(has_groups)
-        self.save_all_btn.setEnabled(has_groups)
+        self.save_all_btn.setEnabled(has_groups and has_cloud)
         self.group_count_label.setText(f"{len(self.groups)} groups")
 
     def _guard(self, fn, *, busy: bool = True):
