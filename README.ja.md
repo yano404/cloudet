@@ -227,7 +227,7 @@ Axis、Origin、yaw には使用できません。例:
 決定します。`frame` は construct のステップではなく、測量座標を変更しません。
 `cloudet reduce` もトップレベルには測量座標を書き出し、`frame` がある場合は
 `aligned` 座標のコピーと姿勢を追加します。
-GUI は Load recipe / Load All で選択内容を復元しますが、**Align Z は自動では実行しません**。
+GUI はプロジェクト（と groups）を開いたとき／Load recipe で選択内容を復元しますが、**Align Z は自動では実行しません**。
 
 ### GUI での対話的リダクション
 

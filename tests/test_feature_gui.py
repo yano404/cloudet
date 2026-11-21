@@ -1,4 +1,4 @@
-"""CIRCULAR FEATURES card: detect → accept, click-fit, face side, settings."""
+"""Circular features (SELECTION card): detect → accept, click-fit, face side, settings."""
 
 from __future__ import annotations
 
@@ -178,3 +178,14 @@ def test_feature_height_spin_goes_to_settings(qapp, tmp_path):
     save_settings(tmp_path, w.settings)
     assert load_settings(tmp_path).features.height_mm == pytest.approx(-0.2)
     assert load_settings(tmp_path).features.ring_outer_ratio == pytest.approx(2.1)
+
+
+def test_residual_map_includes_sticker_tops(qapp):
+    """Plane inliers (~tens of µm) must not hide sticker faces on the u–v map."""
+    cx, cy, h = -25.0, -20.0, 0.31
+    w = _window(qapp, [(cx, cy, h)], [0, 0, 1])
+    p = w.groups[0]["fit"]["planes"][0]
+    uv = p["uv"]
+    assert uv["map_band_mm"] >= h
+    # Sticker tops must appear somewhere on the map (not only fit inliers).
+    assert float(np.nanmax(np.abs(uv["mean"]))) == pytest.approx(h, abs=0.08)

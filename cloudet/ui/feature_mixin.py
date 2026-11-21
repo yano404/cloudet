@@ -42,8 +42,6 @@ from cloudet.core.circular_feature import (
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
 from cloudet.ui.plane_labels import circle_label, plane_label
-from cloudet.ui.widgets import _make_collapsible_card
-
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
 
 
@@ -85,20 +83,10 @@ def _result_rank(res) -> tuple:
 
 
 class CircularFeatureMixin:
-    """CIRCULAR FEATURES card under the u–v map selection controls."""
+    """Circular-feature controls inside the Residuals SELECTION card (shared Φ)."""
 
-    def _build_feature_card(self, lay) -> None:
-        card, cl = _make_collapsible_card("CIRCULAR FEATURES")
-        hint = QLabel(
-            "Discs of diameter Φ that step up or down from the face. "
-            "Step h > 0 finds protrusions (stickers), h < 0 recesses.\n"
-            "Always uses the Φ value above as a fixed diameter; the Fix Φ "
-            "checkbox only applies to Fit circle on selection."
-        )
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        cl.addWidget(hint)
-
+    def _build_feature_controls(self, lay) -> None:
+        """Append step-h / Click to fit / Detect to the SELECTION card layout."""
         row = QHBoxLayout()
         row.addWidget(QLabel("step h (mm)"))
         self.feat_height_spin = QDoubleSpinBox()
@@ -119,27 +107,28 @@ class CircularFeatureMixin:
         )
         self.feat_flip_btn.clicked.connect(lambda: self._guard(self._flip_feature_side))
         row.addWidget(self.feat_flip_btn)
-        cl.addLayout(row)
+        lay.addLayout(row)
 
         row2 = QHBoxLayout()
         self.feat_click_btn = QPushButton("Click to fit")
         self.feat_click_btn.setObjectName("secondaryBtn")
         self.feat_click_btn.setCheckable(True)
         self.feat_click_btn.setToolTip(
-            "While on, a plain click near a feature on the u–v map fits its centre "
-            "by step classification and stores it as a circle (S001, …)."
+            "Quick fit: click near a sticker on the map (step classification on "
+            "the whole face). For a more reliable rim fit, select a band and use "
+            "Fit marker on selection."
         )
         row2.addWidget(self.feat_click_btn)
         self.feat_detect_btn = QPushButton("Detect on face")
-        self.feat_detect_btn.setObjectName("primaryBtn")
+        self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(
-            "Search the active face for circular features of diameter Φ and "
-            "list them for review (accept / reject)."
+            "Quick search of the active face for stickers of diameter Φ "
+            "(review accept / reject). Prefer Fit marker on selection when the "
+            "rim is clear enough to select."
         )
         self.feat_detect_btn.clicked.connect(lambda: self._guard(self._detect_features))
         row2.addWidget(self.feat_detect_btn)
-        cl.addLayout(row2)
-        lay.addWidget(card)
+        lay.addLayout(row2)
 
         self._feat_candidates: list[CircularFeatureFit] = []
         self._feat_highlight: int | None = None

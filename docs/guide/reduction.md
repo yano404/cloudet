@@ -9,17 +9,18 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
 `fit.circles[]`) with drawing diameter `diameter_mm` and optional
 `diameter_fixed`.
 
-**Circles on a face (photogrammetry markers):**
+**Markers / stickers on a face (circle fit = marker fit):**
 
 1. Fit kind = **plane** (pick / Fit) — supporting plane + UV residual map  
-2. Residuals → select rim → optional **Fix Φ** / **Φ (mm)** beside the button →
-   **Fit circle on selection** — appends `cir0`, `cir1`, …  
-   The supporting Groups plane is **locked**; only the in-plane center
-   (and free Φ) are estimated, so the center lies on that face.
+2. Residuals → select a rim band → set **Φ (mm)** → **Fit marker on selection**  
+   — appends `S001`, … (exportable to Markers). The supporting plane is
+   **locked**; only the in-plane center is estimated at fixed Φ.  
+   Detect / Click to fit are a quick whole-face search; prefer Fit marker
+   when the rim is clear.
 
-There is no separate Fit kind=`circle`; marker holes have no circumference
-points, so circles are always added from the UV selection. Recipe still binds
-with `"kind": "circle"` and optional `"circle_index"`.
+There is no separate Fit kind=`circle`. Recipe still binds with
+`"kind": "circle"` and optional `"circle_index"`.
+
 **Cylinder (ducts / pipes):** Fit kind = `cylinder`. Pick is always
 **3-point seed**: click three non-collinear points on the circumference (same
 cross-section works best). That builds the axis from the circumcircle, then

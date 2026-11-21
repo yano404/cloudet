@@ -2,9 +2,9 @@
 
 Each scan has its own Cloudet project (one point cloud, ``groups/*.json``);
 sticker circles are fitted there as circular features (plane group → u–v
-map → Detect on face / Click to fit, Φ = sticker diameter) or by rim
-selection. A circle's name is the marker label: the same sticker should get
-the same name in every scan.
+map → Fit marker on selection for a rim band, or Detect / Click to fit;
+Φ = sticker diameter). A circle's name is the marker label: the same sticker
+should get the same name in every scan.
 
 :func:`sticker_observations` reads the circles of one project into plain
 :class:`StickerCircle` records (no project paths);

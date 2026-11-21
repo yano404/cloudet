@@ -234,7 +234,7 @@ point id, `flip_z`, and optionally `yaw_line` or `yaw_plane` with `yaw_to`
 into the XY plane after the axis maps to +Z. It is not a construct step and
 does not change survey coordinates. `cloudet reduce` still writes survey numbers at the top level;
 when `frame` is present it also writes an `aligned` copy plus the pose.
-The GUI restores those picks on Load recipe / Load All; it does **not**
+The GUI restores those picks when the project (and groups) open / on Load recipe; it does **not**
 apply Align Z until you press the button.
 
 ### Interactive reduction (GUI)
