@@ -287,28 +287,17 @@ class WorkspaceMixin:
 
     def _ws_scan_info(self, sid: str) -> str:
         ws = self._ws_current
-        if ws == WS_MARK:
-            n = 0
-            if hasattr(self, "_ms_marker_count"):
-                try:
-                    n = int(self._ms_marker_count(sid))
-                except Exception:
-                    n = 0
+        if ws in (WS_MARK, WS_REGISTER):
+            n = int(self._ms_marker_count(sid)) if hasattr(self, "_ms_marker_count") else 0
             dirty = ""
-            if sid == getattr(self, "_ms_current", None) and hasattr(self, "_ms_dirty"):
-                try:
-                    dirty = " · dirty" if self._ms_dirty() else ""
-                except Exception:
-                    pass
+            if (
+                ws == WS_MARK
+                and sid == getattr(self, "_ms_current", None)
+                and hasattr(self, "_ms_dirty")
+                and self._ms_dirty()
+            ):
+                dirty = " · dirty"
             return f"{n} markers{dirty}"
-        if ws == WS_REGISTER:
-            n = 0
-            if hasattr(self, "_ms_marker_count"):
-                try:
-                    n = int(self._ms_marker_count(sid))
-                except Exception:
-                    n = 0
-            return f"{n} markers"
         if ws == WS_MEASURE:
             # Groups count from measure folder is not cheap here; show open-scan live.
             if sid == getattr(self, "_ms_current", None):

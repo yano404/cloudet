@@ -381,6 +381,16 @@ class MultiScanMixin:
             return []
         return [o for o in ms.observations if o.scan == sid and o.kind == "cone"]
 
+    def _ms_disk_docs(self, sid: str, *, refresh: bool = False) -> list[dict]:
+        """Register-phase group docs for a non-open scan (cached)."""
+        cache = self.__dict__.setdefault("_mk_disk_docs", {})
+        if refresh or sid not in cache:
+            if self._ms_root is None:
+                cache[sid] = []
+            else:
+                cache[sid] = load_scan_docs(self._ms_root, sid)
+        return cache[sid]
+
     def _ms_marker_count(self, sid: str, *, docs: list[dict] | None = None) -> int:
         """Stickers in groups + cone observations in markers.json."""
         if self._ms_is_measure():
@@ -397,9 +407,9 @@ class MultiScanMixin:
             )
         else:
             if docs is None:
-                docs = getattr(self, "_mk_disk_docs", {}).get(sid)
-                if docs is None:
-                    docs = load_scan_docs(self._ms_root, sid)
+                # Important: empty list [] is a valid cache miss trap if we used
+                # ``.get(sid) is None`` — only reload when the key is absent.
+                docs = self._ms_disk_docs(sid)
             n_stickers = sum(
                 len((d.get("fit") or {}).get("circles") or []) for d in docs
             )
@@ -928,10 +938,8 @@ class MultiScanMixin:
                 docs = (
                     live_group_docs(self.groups)
                     if is_open
-                    else getattr(self, "_mk_disk_docs", {}).get(sid)
+                    else self._ms_disk_docs(sid)
                 )
-                if docs is None and not is_open:
-                    docs = load_scan_docs(self._ms_root, sid)
                 n_feat = self._ms_marker_count(sid, docs=docs)
             n_pts = self._ms_scan_points(scan)
             item = QTreeWidgetItem([
@@ -1224,10 +1232,12 @@ class MultiScanMixin:
         if self._ms_root is None:
             return
         if reload_disk or not getattr(self, "_mk_disk_docs", None):
-            self._mk_disk_docs = {
-                sid: load_scan_docs(self._ms_root, sid)
-                for sid in self._ms_scan_ids() if sid != self._ms_current
-            }
+            self._mk_disk_docs = {}
+        for sid in self._ms_scan_ids():
+            if sid == self._ms_current:
+                self._mk_disk_docs.pop(sid, None)
+            elif reload_disk or sid not in self._mk_disk_docs:
+                self._ms_disk_docs(sid, refresh=reload_disk)
         if reload_disk or getattr(self, "_ms_marker_set", None) is None:
             self._ms_reload_marker_set()
         if not hasattr(self, "mk_table"):

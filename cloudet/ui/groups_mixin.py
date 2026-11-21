@@ -2506,6 +2506,11 @@ class GroupsMixin:
                 accent = WORKSPACE_INFO.get(getattr(self, "_ws_current", ""), None)
             except Exception:
                 accent = None
+            # Refresh saved-group cache so Browser counts/children match disk.
+            if hasattr(self, "_ms_disk_docs"):
+                for sid in self._ms_scan_ids():
+                    if sid != getattr(self, "_ms_current", None):
+                        self._ms_disk_docs(sid, refresh=True)
             for sid in self._ms_scan_ids():
                 open_ = sid == getattr(self, "_ms_current", None)
                 detail = (
@@ -2527,6 +2532,9 @@ class GroupsMixin:
                     if accent is not None:
                         scan_item.setForeground(0, QColor(accent.color))
                     open_parent = scan_item
+                else:
+                    # Read-only preview from disk so counts are not the only cue.
+                    self._ms_append_disk_groups(scan_item, sid)
                 self.tree.addTopLevelItem(scan_item)
                 if open_:
                     scan_item.setExpanded(True)
@@ -2701,15 +2709,59 @@ class GroupsMixin:
         if getattr(self, "_ms_root", None) is not None:
             self._markers_refresh()
 
+    def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
+        """Attach saved groups of a non-open scan (browse-only)."""
+        if not hasattr(self, "_ms_disk_docs"):
+            return
+        for d in self._ms_disk_docs(sid):
+            fit = d.get("fit") if isinstance(d.get("fit"), dict) else {}
+            planes = fit.get("planes") or []
+            circles = fit.get("circles") or []
+            name = str(d.get("name") or f"G{d.get('group_id', '?')}")
+            child = QTreeWidgetItem(
+                [name, f"{len(planes)} faces · {len(circles)} circles", "", ""]
+            )
+            child.setData(
+                0, Qt.UserRole, ("disk_group", sid, int(d.get("group_id", -1)))
+            )
+            child.setFlags(
+                child.flags() & ~Qt.ItemIsUserCheckable & ~Qt.ItemIsEditable
+            )
+            child.setForeground(0, QColor(120, 120, 120))
+            for i, p in enumerate(planes):
+                label = p.get("name") or f"p{p.get('plane_index', i)}"
+                leaf = QTreeWidgetItem([str(label), "face (saved)", "", ""])
+                leaf.setData(
+                    0,
+                    Qt.UserRole,
+                    ("disk_plane", sid, int(d.get("group_id", -1)), int(p.get("plane_index", i))),
+                )
+                leaf.setFlags(leaf.flags() & ~Qt.ItemIsEditable)
+                child.addChild(leaf)
+            for i, c in enumerate(circles):
+                label = c.get("name") or f"c{c.get('circle_index', i)}"
+                leaf = QTreeWidgetItem([str(label), "circle (saved)", "", ""])
+                leaf.setData(
+                    0,
+                    Qt.UserRole,
+                    ("disk_circle", sid, int(d.get("group_id", -1)), int(c.get("circle_index", i))),
+                )
+                leaf.setFlags(leaf.flags() & ~Qt.ItemIsEditable)
+                child.addChild(leaf)
+            scan_item.addChild(child)
+
     def _iter_group_tree_items(self):
-        """Yield group rows whether flat (single-scan) or under a scan parent."""
+        """Yield live group rows whether flat (single-scan) or under a scan parent."""
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
             data = item.data(0, Qt.UserRole)
             if data and data[0] == "scan":
                 for j in range(item.childCount()):
-                    yield item.child(j)
-            else:
+                    ch = item.child(j)
+                    cd = ch.data(0, Qt.UserRole)
+                    if cd and cd[0] == "group":
+                        yield ch
+            elif data and data[0] == "group":
                 yield item
 
     def _restore_tree_selection(self):
@@ -2747,8 +2799,8 @@ class GroupsMixin:
             self._reduction_fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
-        if data and data[0] == "scan":
-            # Opening a scan is double-click; selection alone does not switch.
+        if data and data[0] in ("scan", "disk_group", "disk_plane", "disk_circle"):
+            # Opening a scan is double-click; disk rows are browse-only.
             self._sync_action_states()
             self._reduction_fill_bind_combo()
             return
