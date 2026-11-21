@@ -48,10 +48,12 @@ from cloudet.ui.icons import app_icon
 from cloudet.ui.qt_helpers import install_qt_message_filter, route_vtk_messages_to_file
 from cloudet.ui.reduction_mixin import ReductionMixin
 from cloudet.ui.render_mixin import RenderMixin
+from cloudet.ui.scans_mixin import MultiScanMixin
 from cloudet.ui.uv_mixin import UvMixin
 
 
 class CloudetAppWindow(
+    MultiScanMixin,
     AppCommonMixin,
     GroupsMixin,
     RenderMixin,
@@ -114,6 +116,7 @@ class CloudetAppWindow(
         self._rd_loading_step = False
         self._rd_form_entity_id: str | None = None
         self._view_frame: RigidFrame | None = None
+        self._groups_synced_dir: Path | None = None
 
         self.setWindowTitle(f"cloudet - {self.project_dir.name}")
         self.resize(1760, 980)
@@ -141,6 +144,7 @@ class CloudetAppWindow(
         self._build_uv_dock()
         self._build_reduction_dock()
         self._build_measure_dock()
+        self._build_markers_dock()
         self._build_shortcuts()
         self._rebuild_status_default()
         self._refresh_frame_overlay()
@@ -157,6 +161,7 @@ class CloudetAppWindow(
             self.cloud_label.setText(Path(self.cloud_edit_path).name)
             self.cloud_label.setToolTip(self.cloud_edit_path)
         self._update_source_meta()
+        self._ms_setup(self.project_dir)
         self._update_project_labels()
 
 

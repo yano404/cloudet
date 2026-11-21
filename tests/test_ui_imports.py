@@ -45,6 +45,7 @@ _LOCAL_OK = frozenset(
         "next",
         "type",
         "FileNotFoundError",
+        "FileExistsError",
         "_QT_MSG_PREV",
         "_QT_MSG_FILTER_INSTALLED",
         "_VTK_LOG_KEEPALIVE",

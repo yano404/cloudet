@@ -83,6 +83,7 @@ from cloudet.project import (
     save_manifest,
 )
 from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
+from cloudet.project.store import prune_groups
 from cloudet.project.settings_apply import classify_settings_apply
 from cloudet.ui.constants import (
     CYLINDER_RANSAC_THRESHOLD_MM,
@@ -132,6 +133,8 @@ class GroupsMixin:
         )
         project_row.addWidget(self.browse_project_btn)
         pr_lay.addLayout(project_row)
+        if hasattr(self, "_build_scan_row"):
+            self._build_scan_row(pr_lay)
         gl.addWidget(project_card)
 
         source_card, s_lay = _make_collapsible_card("SOURCE")
@@ -1030,7 +1033,7 @@ class GroupsMixin:
 
     def _save_settings(self):
         summary = self._apply_settings()
-        path = save_settings(self.project_dir, self.settings)
+        path = save_settings(getattr(self, "_ms_root", None) or self.project_dir, self.settings)
         self._status(f"saved settings to {path}  [{summary}]")
         self._set_settings_dirty(False)
 
@@ -1042,10 +1045,11 @@ class GroupsMixin:
         if not hasattr(self, "project_label"):
             return
         resolved = str(self.project_dir.resolve())
-        self.project_label.setText(self.project_dir.name)
+        label = getattr(self, "_ms_project_label", lambda: None)() or self.project_dir.name
+        self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
         self.project_meta_label.setText(resolved)
-        self.setWindowTitle(f"cloudet - {self.project_dir.name}")
+        self.setWindowTitle(f"cloudet - {label}")
 
     def _write_form_from_settings(self):
         """Push loaded settings into the Settings form without marking dirty."""
@@ -1141,9 +1145,13 @@ class GroupsMixin:
             self.cloud_label.setText(Path(src).name)
             self.cloud_label.setToolTip(src)
 
+        self._groups_synced_dir = None
+        if hasattr(self, "_ms_setup"):
+            self._ms_setup(self.project_dir)
         self._update_project_labels()
         self._rebuild_status_default()
-        self._status(f"project set to {self.project_dir.resolve()}")
+        if getattr(self, "_ms_root", None) is None:
+            self._status(f"project set to {self.project_dir.resolve()}")
 
     def _browse_cloud(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -2121,6 +2129,8 @@ class GroupsMixin:
         self._sync_action_states()
 
     def _save_all(self):
+        if getattr(self, "_ms_root", None) is not None and getattr(self, "_ms_current", None) is None:
+            raise ValueError("multi-scan project: choose a scan first (PROJECT → Scan)")
         if not self.groups:
             raise ValueError("no groups to save")
         for g in self.groups:
@@ -2150,8 +2160,14 @@ class GroupsMixin:
             self.settings.detection,
             n_groups=len(self.groups),
         )
+        pruned = []
+        if getattr(self, "_groups_synced_dir", None) == self.project_dir:
+            pruned = prune_groups(self.project_dir, [g["id"] for g in self.groups])
+        if hasattr(self, "_ms_mark_saved"):
+            self._ms_mark_saved()
         self._refresh_tree()
-        self._status(f"saved {len(self.groups)} groups to {self.project_dir / 'groups'}")
+        note = f" (removed files of deleted groups: {len(pruned)})" if pruned else ""
+        self._status(f"saved {len(self.groups)} groups to {self.project_dir / 'groups'}{note}")
         self._sync_action_states()
 
     def _load_group_fit(
@@ -2208,6 +2224,9 @@ class GroupsMixin:
                 self._reduction_refresh_operand_combos()
         else:
             self._reduction_refresh_operand_combos()
+        self._groups_synced_dir = self.project_dir
+        if hasattr(self, "_ms_mark_saved"):
+            self._ms_mark_saved()
         self._status(f"loaded {len(self.groups)} groups{recipe_note}")
         self._sync_action_states()
 
@@ -2582,6 +2601,8 @@ class GroupsMixin:
         self._restore_tree_selection()
         self._sync_action_states()
         self._reduction_fill_bind_combo()
+        if getattr(self, "_ms_root", None) is not None:
+            self._markers_refresh()
 
     def _restore_tree_selection(self):
         gid = self.active_group_id
@@ -2676,6 +2697,8 @@ class GroupsMixin:
             item.setText(0, new_name)
             self.tree.blockSignals(False)
         self._status(f"circle {default} → {new_name}")
+        if getattr(self, "_ms_root", None) is not None:
+            self._markers_refresh()
 
     def _on_item_changed(self, item, column):
         data = item.data(0, Qt.UserRole)

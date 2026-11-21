@@ -69,6 +69,7 @@ __all__ = [
     "save_manifest",
     "load_manifest",
     "load_group_indices",
+    "prune_groups",
     "load_plane_inlier_indices",
     "load_cylinder_inlier_indices",
     "load_circle_inlier_indices",
@@ -369,6 +370,31 @@ def save_group(
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
     return json_path
+
+
+def prune_groups(project_dir: str | Path, keep_ids) -> list[Path]:
+    """Delete the files of saved groups whose id is not in ``keep_ids``.
+
+    For a session that holds every saved group (loaded or switched in), so
+    groups deleted in the session do not come back on the next load.
+    """
+    groups_dir = Path(project_dir) / "groups"
+    if not groups_dir.is_dir():
+        return []
+    keep = {int(k) for k in keep_ids}
+    removed = []
+    for js in groups_dir.glob("group_*.json"):
+        try:
+            gid = int(js.stem.split("_")[1])
+        except (IndexError, ValueError):
+            continue
+        if gid in keep:
+            continue
+        stem = f"group_{gid:03d}"
+        for p in list(groups_dir.glob(f"{stem}.*")) + list(groups_dir.glob(f"{stem}_*")):
+            p.unlink()
+            removed.append(p)
+    return removed
 
 
 def load_group_indices(project_dir: str | Path, group_id: int) -> np.ndarray | None:

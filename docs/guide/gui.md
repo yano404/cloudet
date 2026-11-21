@@ -44,6 +44,41 @@ cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
 6. **Save** groups to the project folder
 7. Proceed to **Reduction** to derive geometry (see [Geometry Reduction](reduction.md))
 
+## Multi-scan projects
+
+A project folder that contains `scans.json` (see [Registration inputs](registration.md))
+opens as a multi-scan project:
+
+```text
+<project>/
+  scans.json                 the scans and their point clouds
+  registration/markers.json  marker observations (stickers are exported here)
+  settings.json              settings shared by all scans
+  scans/<scan_id>/           one ordinary project per scan (manifest.json, groups/, cache/)
+```
+
+- **PROJECT → Scan** switches scans. If the open scan's groups differ from
+  the saved ones you are asked to save, discard, or cancel. The chosen scan's
+  cloud (path from `scans.json`) and saved groups are loaded; only one cloud is
+  in memory. The first visit of a scan builds its display / pick caches
+  (a few seconds for 16 M points); later visits reuse them.
+- **SOURCE** Open / Load are disabled: the cloud comes from `scans.json`.
+- **Import…** copies an existing single-scan project (groups, manifest, cache)
+  into `scans/<scan_id>/`. The project must have been made on the same cloud
+  (same point count) and the scan must not have groups yet.
+- The **Markers** dock lists the circles of all scans (from the saved group
+  files; the open scan from memory): name, position, height, centre σ,
+  warnings, and the sticker name it would be exported as with the number of
+  scans that see it. **Export to markers.json…** writes the circular features
+  of diameter Φ (without warnings unless *include warned*) as class `sticker`
+  observations with the given σ, after showing the stickers and warnings
+  (same name used twice in a scan, same name more than 3 mm apart, …). Cones
+  are kept; stickers of every scan are replaced; the previous file is kept as
+  `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
+  across scans by position (3 mm); names you type are matched by name.
+
+A folder without `scans.json` opens as a single-scan project, as before.
+
 ## Residual QC
 
 After Fit, the right dock shows:

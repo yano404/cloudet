@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
@@ -31,6 +31,7 @@ from cloudet.registration.markers import MarkerSet, Observation
 __all__ = [
     "StickerCircle",
     "StickerMerge",
+    "circles_from_docs",
     "merge_stickers",
     "select_features",
     "sticker_observations",
@@ -72,8 +73,22 @@ def sticker_observations(
     Cloudet (``name_auto``, e.g. S001 from feature detection) are per project,
     so they are dropped here and matched by position instead.
     """
+    return circles_from_docs(load_group_docs(cloudet_project), scan, select=select)
+
+
+def circles_from_docs(
+    docs: list[dict],
+    scan: str,
+    *,
+    select: Callable[[dict], bool] | None = None,
+) -> list[StickerCircle]:
+    """:func:`sticker_observations` on group documents already in memory.
+
+    ``docs`` need ``name`` (or ``group_id``) and ``fit.circles`` as saved in
+    ``groups/group_*.json``.
+    """
     out = []
-    for doc in load_group_docs(cloudet_project):
+    for doc in docs:
         gname = str(doc.get("name", f"G{doc['group_id']}"))
         for c in (doc.get("fit") or {}).get("circles") or []:
             if select is not None and not select(c):
@@ -136,11 +151,14 @@ def merge_stickers(
     match_mm: float = 3.0,
     warn_mm: float = 15.0,
     prefix: str = "S",
+    scans: Iterable[str] | None = None,
 ) -> StickerMerge:
     """Sticker observations of ``circles`` added to ``existing``.
 
     Sticker observations already in ``existing`` for the scans in ``circles``
-    are replaced; everything else (cones, other scans) is kept. Unnamed
+    (and for ``scans``, so a scan whose circles were all removed loses its
+    old stickers too) are replaced; everything else (cones, other scans) is
+    kept. Unnamed
     circles get the name of a circle of another scan within ``match_mm``
     (a named one if there is one), else a new ``<prefix>NNN``. ``sigma_mm``
     is the a-priori noise per coordinate; the adjustment re-estimates it
@@ -158,9 +176,9 @@ def merge_stickers(
     a name whose centers are more than ``match_mm`` apart, an unnamed circle
     near two different names, and the ``warn_mm`` case above.
     """
-    scans = {c.scan for c in circles}
+    replaced = {c.scan for c in circles} | set(scans or ())
     kept = [] if existing is None else [
-        o for o in existing.observations if not (o.kind == STICKER_CLASS and o.scan in scans)
+        o for o in existing.observations if not (o.kind == STICKER_CLASS and o.scan in replaced)
     ]
     used_names = {o.marker for o in kept} | {c.name for c in circles if c.name}
     warnings: list[str] = []
