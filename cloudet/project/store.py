@@ -114,6 +114,8 @@ class ViewSettings:
     display_downsample_backend: str = "auto"  # auto | numpy | open3d | cupy
     axis_size_mm: float = 100.0
     axis_margin_mm: float = 20.0
+    # Multi-scan RAM cloud cache (besides the open scan): max points kept.
+    cloud_cache_max_points: int = 20_000_000
 
 
 @dataclass(frozen=True)

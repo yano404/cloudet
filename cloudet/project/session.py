@@ -2,20 +2,110 @@
 
 Distinguishes **unread** (no entry) from **empty** (entry with ``groups=[]``).
 Only explicit mutators change state; dirty / count queries never write.
+
+Also provides :class:`CloudRamCache` for recently opened PLY clouds (path /
+size / mtime keyed, point-budget capped).
 """
 
 from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
-from typing import Sequence
+from pathlib import Path
+from typing import Any, Sequence
 
 from cloudet.registration.multiscan import (
     PHASE_REGISTER,
     groups_fingerprint,
 )
 
-__all__ = ["ScanEditState", "ScanSessionStore"]
+__all__ = [
+    "CloudCacheKey",
+    "CloudRamCache",
+    "ScanEditState",
+    "ScanSessionStore",
+    "cloud_cache_key",
+]
+
+
+def cloud_cache_key(path: str | Path) -> "CloudCacheKey | None":
+    """Identity of a PLY file for RAM cache lookup (path, size, mtime)."""
+    p = Path(path)
+    try:
+        st = p.stat()
+        resolved = str(p.resolve())
+    except OSError:
+        return None
+    return CloudCacheKey(
+        path=resolved,
+        size=int(st.st_size),
+        mtime_ns=int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))),
+    )
+
+
+@dataclass(frozen=True)
+class CloudCacheKey:
+    path: str
+    size: int
+    mtime_ns: int
+
+
+@dataclass
+class CloudRamCache:
+    """Small LRU of decoded clouds (not including the currently open scan).
+
+    ``max_entries`` defaults to 1 (open + one cached ⇒ at most two in RAM).
+    ``max_points`` caps the sum of point counts across cached slots.
+    """
+
+    max_entries: int = 1
+    max_points: int = 20_000_000
+    _order: list[str] = field(default_factory=list)
+    _slots: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def clear(self) -> None:
+        self._order.clear()
+        self._slots.clear()
+
+    def total_points(self) -> int:
+        return sum(int(s.get("n_points", 0)) for s in self._slots.values())
+
+    def put(self, sid: str, slot: dict[str, Any], *, key: CloudCacheKey) -> bool:
+        """Store ``slot`` under ``sid``. Returns False if rejected by budget."""
+        n = int(slot.get("n_points") or len(slot.get("points", ())))
+        if n <= 0:
+            return False
+        # Alone must fit; otherwise never cache this cloud.
+        if n > int(self.max_points):
+            return False
+        payload = dict(slot)
+        payload["n_points"] = n
+        payload["key"] = key
+        self._slots[sid] = payload
+        if sid in self._order:
+            self._order.remove(sid)
+        self._order.append(sid)
+        self._evict()
+        return sid in self._slots
+
+    def take(self, sid: str, *, key: CloudCacheKey | None) -> dict[str, Any] | None:
+        """Pop ``sid`` if present and ``key`` matches (or key is None)."""
+        slot = self._slots.pop(sid, None)
+        if sid in self._order:
+            self._order.remove(sid)
+        if slot is None:
+            return None
+        if key is not None and slot.get("key") != key:
+            return None
+        return slot
+
+    def _evict(self) -> None:
+        while len(self._order) > int(self.max_entries):
+            old = self._order.pop(0)
+            self._slots.pop(old, None)
+        while self._order and self.total_points() > int(self.max_points):
+            old = self._order.pop(0)
+            self._slots.pop(old, None)
 
 
 @dataclass
