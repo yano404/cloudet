@@ -58,6 +58,7 @@ or is new (no `manifest.json` or saved groups):
 <project>/
   scans.json                 the scans and their point clouds
   registration/markers.json  marker observations (stickers are exported here)
+  registration/edges/, transforms.json, covariance.npz   from `cloudet register`
   settings.json              settings shared by all scans
   scans/<scan_id>/           one ordinary project per scan (manifest.json, groups/, cache/)
 ```

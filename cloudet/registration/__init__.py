@@ -1,9 +1,10 @@
 """Registration of several scans into one frame.
 
 Inputs: ``scans.json`` (the point clouds) and ``registration/markers.json``
-(marker observations). Output (later): ``registration/transforms.json``.
+(marker observations). Output: ``registration/transforms.json``.
 :func:`adjust` solves the per-scan corrections from markers and ICP edges;
-:func:`pair_icp` (needs Open3D) produces those edges.
+:func:`pair_icp` (needs Open3D) produces those edges;
+:mod:`cloudet.registration.run` runs both over a project.
 """
 
 from cloudet.registration.adjust import (

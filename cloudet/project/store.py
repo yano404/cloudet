@@ -62,6 +62,7 @@ from cloudet.project.schema import (
 __all__ = [
     "SourceInfo",
     "CloudetSettings",
+    "RegistrationParams",
     "FittedPlane",
     "FittedCylinder",
     "FittedCircle",
@@ -115,11 +116,38 @@ class ViewSettings:
     axis_margin_mm: float = 20.0
 
 
+@dataclass(frozen=True)
+class RegistrationParams:
+    """Settings of :mod:`cloudet.registration.run` (mm).
+
+    ICP edges (cached; changing these recomputes them): ``voxel_mm`` thinning
+    of each scan, ``overlap_mm`` ICP correspondence radius (also the overlap
+    test), ``min_overlap_points`` estimated overlap below which a pair is not
+    tried, ``block_mm`` block size of the correlated-residual information,
+    ``max_iterations``. Applied at adjustment time: ``long_sigma_mm`` (δ,
+    error shared by a whole overlap; 0 = none), edge acceptance
+    (``min_blocks``, ``min_inliers``), variance component estimation and
+    whether stickers keep their exported σ (``hold_sticker_sigma``).
+    """
+
+    voxel_mm: float = 2.0
+    overlap_mm: float = 3.0
+    min_overlap_points: int = 3000
+    block_mm: float = 100.0
+    max_iterations: int = 60
+    long_sigma_mm: float = 0.05
+    min_blocks: int = 10
+    min_inliers: int = 3000
+    variance_components: bool = True
+    hold_sticker_sigma: bool = True
+
+
 @dataclass
 class CloudetSettings:
     detection: PickParams = PickParams()
     view: ViewSettings = None  # type: ignore[assignment]
     features: CircularFeatureParams = CircularFeatureParams()
+    registration: RegistrationParams = RegistrationParams()
 
     def __post_init__(self):
         if self.view is None:
@@ -134,6 +162,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "detection": asdict(settings.detection),
         "view": asdict(settings.view),
         "features": asdict(settings.features),
+        "registration": asdict(settings.registration),
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
@@ -174,6 +203,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         detection=detection,
         view=build(ViewSettings, "view", view_raw),
         features=build(CircularFeatureParams, "features"),
+        registration=build(RegistrationParams, "registration"),
     )
 
 

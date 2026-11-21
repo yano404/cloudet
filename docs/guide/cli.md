@@ -13,6 +13,40 @@ cloudet [project_dir] --cloud /path/to/scan.ply
 | `project_dir` | Optional project directory (default: current directory) |
 | `--cloud PATH` | Path to PLY point cloud file |
 
+### Register the scans of a multi-scan project
+
+```bash
+cloudet register <project_dir> [--force] [--adjust-only]
+```
+
+Runs ICP between every overlapping pair of enabled scans, then the joint
+adjustment with the markers in `registration/markers.json`. ICP results are
+cached in `registration/edges/` and reused while the clouds and the ICP
+settings are unchanged; the thinned clouds are cached in `scans/<id>/cache/`.
+Writes `registration/transforms.json` (per-scan 4×4 transforms, edges used,
+residuals, per-scan uncertainty) and `registration/covariance.npz`.
+
+Settings come from `registration` in `settings.json` (defaults below). The
+first five change the ICP result; the rest only the adjustment.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `voxel_mm` | 2.0 | Thinning of each scan before ICP |
+| `overlap_mm` | 3.0 | ICP correspondence radius (also the overlap test) |
+| `min_overlap_points` | 3000 | Pairs with fewer overlapping points are not tried |
+| `block_mm` | 100 | Block size of the correlated-residual edge information |
+| `max_iterations` | 60 | ICP iterations |
+| `long_sigma_mm` | 0.05 | δ: error shared by a whole overlap (0 = none) |
+| `min_blocks`, `min_inliers` | 10, 3000 | Edges with fewer are not used |
+| `variance_components` | true | Re-weight markers / edges by variance component estimation |
+| `hold_sticker_sigma` | true | Stickers keep their exported σ under VCE |
+
+| Argument | Description |
+|----------|-------------|
+| `project_dir` | Multi-scan project directory (`scans.json`) |
+| `--force` | Recompute every ICP edge |
+| `--adjust-only` | Adjust with the cached edges only |
+
 ### Batch reduction
 
 ```bash

@@ -22,6 +22,7 @@ from cloudet.project.spatial_cache import (
 )
 from cloudet.project.store import (
     CloudetSettings,
+    RegistrationParams,
     FittedCircle,
     FittedCylinder,
     FittedPlane,
@@ -49,6 +50,7 @@ from cloudet.project.store import (
 
 __all__ = [
     "CloudetSettings",
+    "RegistrationParams",
     "FittedCircle",
     "FittedCylinder",
     "FittedPlane",

@@ -3,12 +3,15 @@
 Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
+    cloudet register <project> [--force] [--adjust-only]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
     cloudet migrate <project> [--recipe FILE] [--geometry FILE] [--dry-run]
     cloudet convert <input> [<input> ...] [-o OUT] [--force]
     cloudet version
 
 Interactive pick / Fit / residual QC / save all live in the app.
+``register`` computes the ICP edges and the joint adjustment of a multi-scan
+project (settings: ``registration`` in settings.json).
 ``reduce`` derives analysis geometry from saved fits + a recipe.
 ``migrate`` rewrites legacy recipe / geometry / group JSON keys in place.
 ``convert`` turns text point clouds (x,y,z per line) into double-precision PLY.
@@ -36,6 +39,7 @@ def build_app_parser() -> argparse.ArgumentParser:
             "examples:\n"
             "  cloudet --cloud scan.ply\n"
             "  cloudet ~/surveys/run1 --cloud scan.ply\n"
+            "  cloudet register ~/surveys/run1\n"
             "  cloudet reduce ~/surveys/run1 --recipe recipe.json -o geometry.json\n"
             "  cloudet migrate ~/surveys/run1 --dry-run\n"
             "  cloudet convert scan_1.txt scan_2.txt -o ply/\n"
@@ -57,6 +61,26 @@ def build_app_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="point cloud to load at startup; in a new or multi-scan project it is "
              "opened as a scan (added if new) (--pcd is an alias)",
+    )
+    return p
+
+
+def build_register_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudet register",
+        description=(
+            "Register the scans of a multi-scan project: ICP between every "
+            "overlapping pair (cached in registration/edges/), then the joint "
+            "adjustment with the markers. Writes registration/transforms.json "
+            "and covariance.npz. Settings: 'registration' in settings.json."
+        ),
+    )
+    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    p.add_argument("--force", action="store_true", help="recompute every ICP edge")
+    p.add_argument(
+        "--adjust-only",
+        action="store_true",
+        help="adjust with the cached edges (no ICP)",
     )
     return p
 
@@ -214,6 +238,44 @@ def _run_reduce(argv: list[str]) -> int:
     return 0
 
 
+def _run_register(argv: list[str]) -> int:
+    import numpy as np
+
+    from cloudet.project.store import load_settings
+    from cloudet.registration.run import adjust_project, compute_edges, transforms_path
+
+    args = build_register_parser().parse_args(argv)
+    project = Path(args.project_dir)
+    params = load_settings(project).registration
+    try:
+        if args.adjust_only:
+            edges = None
+        else:
+            edges = compute_edges(
+                project,
+                params,
+                force=args.force,
+                progress=lambda msg, frac: print(f"[{frac:4.0%}] {msg}", flush=True),
+            )
+        res = adjust_project(project, params, edges)
+    except (OSError, ValueError, ImportError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    for (a, b), (ok, why) in res.edge_status.items():
+        print(f"  edge {a} -> {b}: {'used' if ok else 'not used (' + why + ')'}")
+    adj = res.adjustment
+    for name, c in adj.classes.items():
+        print(f"  {name:16s} n={c.count:4d} variance factor {c.variance_factor:8.3f}")
+    for sid, d in adj.scans.items():
+        tag = "fixed" if d.fixed else (
+            f"|d|={float(np.linalg.norm(d.displacement)):.3f} mm  "
+            f"std<={d.translation_std_max_mm * 1e3:.1f} um, {d.rotation_std_max_rad * 1e6:.1f} urad"
+        )
+        print(f"  {sid:10s} {tag}")
+    print(f"wrote {transforms_path(project)}")
+    return 0
+
+
 def _run_migrate(argv: list[str]) -> int:
     from cloudet.project.schema import migrate_project
 
@@ -296,6 +358,9 @@ def main(argv=None) -> int:
     if argv and argv[0] == "version":
         print(cloudet.__version__)
         return 0
+
+    if argv and argv[0] == "register":
+        return _run_register(argv[1:])
 
     if argv and argv[0] == "reduce":
         return _run_reduce(argv[1:])
