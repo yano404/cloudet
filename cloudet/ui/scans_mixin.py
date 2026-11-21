@@ -712,9 +712,15 @@ class MultiScanMixin:
                 except Exception:
                     pass
         self._update_project_labels()
-        if self._ms_restore_session(sid):
+        restored = self._ms_restore_session(sid)
+        if restored and self.groups:
+            pass
+        elif restored and not self.groups and self._ms_sid_dirty(sid):
+            # User cleared groups in-session (unsaved); keep empty.
             pass
         elif self._ms_load_docs(sid):
+            # Disk has groups. Covers first open and sticky empty stash
+            # (empty session with fp of [] that blocked reload forever).
             self._load_all()
         else:
             if hasattr(self, "_refresh_tree"):
@@ -725,8 +731,9 @@ class MultiScanMixin:
         self._groups_synced_dir = d
         self._ms_set_camera(cam)
         self._ms_stash_current()
+        # One marker/doc refresh after the tree is settled (avoid double disk walk).
         if hasattr(self, "_markers_refresh"):
-            self._markers_refresh(reload_disk=True)
+            self._markers_refresh(reload_disk=False)
         self._ms_fill_scan_list()
         phase = "measure" if self._ms_is_measure() else "register"
         if load_cloud:

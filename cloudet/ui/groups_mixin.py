@@ -2506,11 +2506,7 @@ class GroupsMixin:
                 accent = WORKSPACE_INFO.get(getattr(self, "_ws_current", ""), None)
             except Exception:
                 accent = None
-            # Refresh saved-group cache so Browser counts/children match disk.
-            if hasattr(self, "_ms_disk_docs"):
-                for sid in self._ms_scan_ids():
-                    if sid != getattr(self, "_ms_current", None):
-                        self._ms_disk_docs(sid, refresh=True)
+            # Use cached disk docs (invalidated on save / explicit Refresh).
             for sid in self._ms_scan_ids():
                 open_ = sid == getattr(self, "_ms_current", None)
                 detail = (
@@ -2706,8 +2702,8 @@ class GroupsMixin:
         self._restore_tree_selection()
         self._sync_action_states()
         self._reduction_fill_bind_combo()
-        if getattr(self, "_ms_root", None) is not None:
-            self._markers_refresh()
+        # Marker table refresh is owned by switch / save paths — not every
+        # tree rebuild (that was re-reading every scan's JSON twice).
 
     def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
         """Attach saved groups of a non-open scan (browse-only)."""

@@ -284,6 +284,9 @@ class _Harness(MultiScanMixin, AppCommonMixin, QMainWindow):
         self._ms_mark_saved()
 
     def _save_all(self):
+        self._ms_save_all_scans()
+
+    def _save_groups_to_disk(self):
         self.saved += 1
         for g in self.groups:
             save_group(self.project_dir, g["id"], g["name"], points=np.zeros((10, 3)),
@@ -293,6 +296,15 @@ class _Harness(MultiScanMixin, AppCommonMixin, QMainWindow):
         self._ms_mark_saved()
 
     def _update_project_labels(self):
+        pass
+
+    def _refresh_tree(self):
+        pass
+
+    def _refresh_group_actors(self):
+        pass
+
+    def _sync_action_states(self):
         pass
 
 
@@ -305,11 +317,23 @@ def _rows(win):
     return {t.topLevelItem(i).data(0, Qt.UserRole): t.topLevelItem(i) for i in range(t.topLevelItemCount())}
 
 
-def test_switching_asks_for_unsaved_groups_and_reloads(qapp, tmp_path):
+def test_project_open_loads_group_index_without_ply(qapp, tmp_path):
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    win = _Harness(root)
+    assert win._ms_current == "scan_5"
+    assert len(win.full_points) == 0
+    assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
+    _choose(win, "scan_5")  # Open loads the PLY for the already-active scan
+    assert len(win.full_points) == 100 and len(win.groups) == 1
+
+
+def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
     win = _Harness(root)
     assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == ["scan_5", "scan_6"]
+    assert win._ms_current == "scan_5" and len(win.full_points) == 0
 
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
@@ -321,27 +345,30 @@ def test_switching_asks_for_unsaved_groups_and_reloads(qapp, tmp_path):
     assert win.mk_table.rowCount() == 2  # one live in scan_5, one saved in scan_6
     assert win._ms_dirty()
 
-    win.answers = ["cancel"]
+    # Switching keeps scan_5 edits in the session (no prompt).
     _choose(win, "scan_6")
-    assert win._ms_current == "scan_5" and _rows(win)["scan_5"].text(0) == "scan_5  (open)"
+    assert win._ms_current == "scan_6" and len(win.groups) == 1
+    assert load_scan_docs(root, "scan_5") == []  # not on disk yet
+    assert win._ms_dirty()  # scan_5 still dirty in session
 
-    win.answers = ["save"]
-    _choose(win, "scan_6")
-    assert win.saved == 1 and win._ms_current == "scan_6"
+    # Back to scan_5 restores the session edit.
+    _choose(win, "scan_5")
+    assert win._ms_current == "scan_5" and len(win.groups) == 1
+    assert win.groups[0]["name"] == "G0"
+
+    # Save All writes every dirty scan (here scan_5).
+    win._save_all()
+    assert win.saved == 1 and not win._ms_dirty()
     assert len(load_scan_docs(root, "scan_5")) == 1
-    assert len(win.groups) == 1 and not win._ms_dirty()
     assert _rows(win)["scan_5"].text(2) == "1"
 
-    win.groups = []
-    win.answers = ["discard"]
-    _choose(win, "scan_5")
-    assert win.saved == 1 and len(load_scan_docs(root, "scan_6")) == 1
-    assert len(win.groups) == 1
-
-    win.groups = []
-    win.answers = ["save"]
+    # Empty scan_6 in session, then Save All clears it on disk.
     _choose(win, "scan_6")
-    assert load_scan_docs(root, "scan_5") == []  # deleted groups do not come back
+    win.groups = []
+    assert win._ms_dirty()
+    win._save_all()
+    assert not win._ms_dirty()
+    assert load_scan_docs(root, "scan_6") == []
 
 
 def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
@@ -395,6 +422,23 @@ def test_single_project_folder_hides_scan_row(qapp, tmp_path):
     win = _Harness(d)
     assert not win.ms_row.isVisibleTo(win)
     assert not win._ms_dirty()
+
+
+def test_sticky_empty_session_reloads_groups_from_disk(qapp, tmp_path):
+    """Empty session stash must not permanently hide on-disk groups."""
+    root = _root(tmp_path, ids=("scan_5", "scan_6"))
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    win = _Harness(root)
+    # Simulate a bad prior visit that stashed empty groups with fp([]).
+    from cloudet.registration.multiscan import groups_fingerprint
+
+    win._ms_session[f"{win._ms_phase}:scan_5"] = {
+        "groups": [],
+        "fp_saved": groups_fingerprint([]),
+    }
+    win._ms_switch("scan_5", load_cloud=True)
+    assert len(win.groups) == 1
+    assert win.groups[0]["fit"]["circles"]
 
 
 def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
