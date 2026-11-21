@@ -35,6 +35,7 @@ with **PROJECT → Add scans** (see [Multi-scan projects](#multi-scan-projects))
 | `F` | Fit active group |
 | `V` | Show only active group |
 | `Ctrl+S` | Save groups |
+| `Ctrl+1`…`4` | Workspace Mark / Register / Measure / Reduce |
 | `Cmd/Ctrl+drag` | Rectangle selection |
 
 ## Workflow
@@ -44,9 +45,28 @@ with **PROJECT → Add scans** (see [Multi-scan projects](#multi-scan-projects))
    (double-click; older single-scan projects: load the cloud under **SOURCE**)
 3. **Pick** faces on the 3D view — each click seeds a connected planar region
 4. **Fit** to compute the plane equation
-5. Inspect the residual u–v map and histogram in the **Residuals** tab
+5. Inspect the residual u–v map and histogram in the **Face** dock
 6. **Save** groups to the project folder
-7. Proceed to **Reduction** to derive geometry (see [Geometry Reduction](reduction.md))
+7. Proceed to **Reduce** to derive geometry (see [Geometry Reduction](reduction.md))
+
+## Workspaces (Mark / Register / Measure / Reduce)
+
+The top **Workspace** bar (dropdown + coloured label + toolbar, shortcuts
+`Ctrl+1`…`Ctrl+4`) chooses the current job. Folder layout is unchanged;
+Mark and Register both edit `scans/<id>/` (UI split only).
+
+| Workspace | Data | Right docks (skeleton) |
+|-----------|------|------------------------|
+| **Mark** | `scans/<id>/`, export to `registration/markers.json` | Face, Markers |
+| **Register** | `registration/` (edges, adjust) | Registration |
+| **Measure** | `measure/<id>/` | Face, Measure |
+| **Reduce** | `reduction/` | Reduction |
+
+The left **Browser** lists scans (double-click to open). Per-workspace dock
+layouts are remembered (`QMainWindow` saveState). Toolbar buttons are
+placeholders until the next migration step; Pick / Fit / … still work from
+the legacy **Groups** dock (**View → Groups (legacy)**). Single-scan projects
+offer Mark and Measure only.
 
 ## Multi-scan projects
 
@@ -60,35 +80,38 @@ or is new (no `manifest.json` or saved groups):
   registration/markers.json  marker observations (stickers are exported here)
   registration/edges/, transforms.json, covariance.npz   from `cloudet register`
   settings.json              settings shared by all scans
-  scans/<scan_id>/           Register phase (manifest.json, groups/, cache/)
-  measure/<scan_id>/         Measure phase (manifest.json, groups/; cache = scans/<id>/cache/)
+  scans/<scan_id>/           Mark / Register groups (manifest.json, groups/, cache/)
+  measure/<scan_id>/         Measure groups (manifest.json, groups/; cache = scans/<id>/cache/)
 ```
 
-- **Phase** (Register / Measure) under PROJECT chooses which per-scan folder is open.
-  Register holds markers and stickers; Measure holds detector faces. Switching asks
-  about unsaved groups of the open scan, then reloads that scan's groups from the
-  other folder. Markers and Registration docks are Register-only. In Measure,
-  **Registered** is on (and locked) when a registration exists, so overlays sit
-  where the last adjustment put them; picking and fitting stay on the open scan's
-  exported coordinates. Display and pick caches always live in `scans/<id>/cache/`.
+- Switching Mark↔Measure (or Register↔Measure) asks about unsaved groups, then
+  reloads that scan's groups from the other folder. Display and pick caches
+  always live in `scans/<id>/cache/`. In Measure, overlays sit where the last
+  adjustment put them; picking and fitting stay on the open scan's exported
+  coordinates.
 - **PROJECT → Add scans** (also in the **Project** menu) adds PLY files, or
   all PLY files of a folder. The clouds are referenced where they are
   (`scans.json` holds paths relative to the project folder), not copied.
   Ids come from the file names (`…_scan_12.ply` → `scan_12`) and can be
   edited in the dialog; the first scan of a project is the fixed one. When
   no scan is open, the first added scan is opened.
-- The **PROJECT** scan list shows the scans (colour, points, and Circles in
-  Register or Groups in Measure); the open scan is bold. Double-click a scan
-  (or select it and **Open**) to switch. If the open scan's groups differ from
-  the saved ones you are asked to save, discard, or cancel. The chosen scan's
-  cloud (path from `scans.json`) and the phase's saved groups are loaded; only
-  one cloud is in memory. The first visit of a scan builds its display / pick
-  caches (a few seconds for 16 M points); later visits reuse them.
-- Check a scan in the list to show its cloud (and, in Register, its saved
-  circles; **Names** toggles the labels) together with the open scan, in that
-  scan's colour. They are view only: picking stays on the open scan. A scan's
-  display points come from its own display cache (`scans/<id>/cache/`); the
-  first time a scan is shown without having been opened, its cloud is read
+- Opening a multi-scan project loads the **group index** (planes, markers,
+  indices from each scan's JSON) for the fixed scan without reading PLYs.
+  Markers of every scan appear in the Markers dock. Double-click a scan in
+  the Browser (or **Open** in the legacy list) to load that scan's point cloud.
+  There is no Load All: groups are restored whenever a project or scan is opened.
+- The legacy **PROJECT** scan list (Groups dock) still lists scans; the open
+  scan is bold. Switching keeps unsaved groups in a session stash (only one
+  cloud is in memory). **Save All** writes every dirty scan in the data phase;
+  closing or changing workspace asks if any are still dirty. The first visit
+  of a scan that loads the PLY builds its display / pick caches; later visits
+  reuse them.
+- Check a scan in the list to show its cloud with the open scan (view only;
+  picking stays on the open scan). In Mark/Register, **markers are always drawn**
+  for the open scan and for checked scans: sticker rings from groups, and cone
+  centres from `registration/markers.json`. **Names** toggles the labels. A
+  scan's display points come from its own display cache (`scans/<id>/cache/`);
+  the first time a scan is shown without having been opened, its cloud is read
   once and decimated.
 - The **SOURCE** card is hidden: the cloud comes from `scans.json`, and the
   open scan's file and point counts are shown under the project name.

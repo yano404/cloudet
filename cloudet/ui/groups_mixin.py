@@ -101,9 +101,12 @@ class GroupsMixin:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
     def _build_dock(self):
-        dock = QDockWidget("cloudet", self)
+        dock = QDockWidget("Groups", self)
+        dock.setObjectName("dockGroups")
         dock.setFeatures(
-            QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+            QDockWidget.DockWidgetMovable
+            | QDockWidget.DockWidgetFloatable
+            | QDockWidget.DockWidgetClosable
         )
         dock.setStyleSheet(UI_STYLE)
         tabs = QTabWidget()
@@ -114,6 +117,7 @@ class GroupsMixin:
         gl.setSpacing(8)
 
         project_card, pr_lay = _make_collapsible_card("PROJECT")
+        self.project_card = project_card
         self.project_label = QLabel(self.project_dir.name)
         self.project_label.setWordWrap(True)
         self.project_label.setToolTip(str(self.project_dir.resolve()))
@@ -214,8 +218,8 @@ class GroupsMixin:
         self.fit_kind_cb.addItem("cylinder", "cylinder")
         self.fit_kind_cb.setToolTip(
             "Primitive for pick / Fit on the active group.\n\n"
-            "• plane — planar face pick + UV QC; add marker circles from "
-            "Residuals → Fit circle on selection.\n\n"
+            "• plane — planar face pick + UV QC; add markers from "
+            "Residuals → Fit marker on selection.\n\n"
             "• cylinder — click three non-collinear points on the circumference "
             "(same cross-section works best), then shell expand + refine. "
             "Optional Fix Φ recommended. Esc clears an in-progress seed."
@@ -235,7 +239,7 @@ class GroupsMixin:
         self.diameter_fixed_cb.setChecked(False)
         self.diameter_fixed_cb.setToolTip(
             "Lock cylinder Φ to the value below (axis only). "
-            "For marker circles, use Fix Φ next to Fit circle on selection "
+            "For markers / stickers, set Φ next to Fit marker on selection "
             "in the Residuals dock."
         )
         self.diameter_fixed_cb.toggled.connect(self._sync_fit_kind_widgets)
@@ -311,9 +315,9 @@ class GroupsMixin:
         self._update_depth_controls()
 
         groups_hdr = QHBoxLayout()
-        groups_title = QLabel("GROUPS")
-        groups_title.setObjectName("sectionTitle")
-        groups_hdr.addWidget(groups_title)
+        self.groups_title = QLabel("GROUPS")
+        self.groups_title.setObjectName("sectionTitle")
+        groups_hdr.addWidget(self.groups_title)
         groups_hdr.addStretch()
         self.group_count_label = QLabel("0")
         self.group_count_label.setObjectName("muted")
@@ -340,10 +344,15 @@ class GroupsMixin:
         toolbar.setHorizontalSpacing(6)
         self.fit_btn = QPushButton("Fit")
         self.fit_btn.setObjectName("primaryBtn")
+        self.fit_btn.setToolTip(
+            "Fit the active group (key F). Needed when Auto-fit after pick is off, "
+            "or to re-fit after changing settings."
+        )
         self.fit_btn.clicked.connect(lambda: self._guard(self._fit_active))
         toolbar.addWidget(self.fit_btn, 0, 0)
         self.fit_all_btn = QPushButton("Fit All")
         self.fit_all_btn.setObjectName("secondaryBtn")
+        self.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
         self.fit_all_btn.clicked.connect(lambda: self._guard(self._fit_all))
         toolbar.addWidget(self.fit_all_btn, 0, 1)
         self.merge_btn = QPushButton("Merge")
@@ -359,17 +368,14 @@ class GroupsMixin:
         )
         self.delete_btn.clicked.connect(lambda: self._guard(self._delete_active))
         toolbar.addWidget(self.delete_btn, 0, 3)
-        self.load_all_btn = QPushButton("Load All")
-        self.load_all_btn.setObjectName("secondaryBtn")
-        self.load_all_btn.clicked.connect(lambda: self._guard(self._load_all))
-        toolbar.addWidget(self.load_all_btn, 1, 0)
-        self.clear_btn = QPushButton("Clear")
-        self.clear_btn.setObjectName("dangerBtn")
-        self.clear_btn.clicked.connect(lambda: self._guard(self._clear_all))
-        toolbar.addWidget(self.clear_btn, 1, 1)
         gl.addLayout(toolbar)
         self.save_all_btn = QPushButton("Save All")
         self.save_all_btn.setObjectName("primaryBtn")
+        self.save_all_btn.setToolTip(
+            "Save groups for every dirty scan in this phase (Ctrl+S). "
+            "In a multi-scan project, visited scans kept in the session are "
+            "written too — not only the open one."
+        )
         self.save_all_btn.clicked.connect(lambda: self._guard(self._save_all))
         gl.addWidget(self.save_all_btn)
 
@@ -932,6 +938,7 @@ class GroupsMixin:
         dock.setWidget(tabs)
         dock.setMinimumWidth(380)
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.groups_dock = dock
         self._sync_action_states()
 
     def _read_form_detection(self) -> PickParams:
@@ -1048,17 +1055,22 @@ class GroupsMixin:
             return
         resolved = str(self.project_dir.resolve())
         label = getattr(self, "_ms_project_label", lambda: None)() or self.project_dir.name
+        if getattr(self, "_ms_root", None) is None and hasattr(self, "_ws_title_suffix"):
+            label = f"{label}{self._ws_title_suffix()}"
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
         meta = resolved
         if getattr(self, "_ms_root", None) is not None:
             # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
             meta = str(self._ms_root.resolve())
+            cloud = Path(self._source_cloud_path()).name if self._source_cloud_path() else ""
             if len(self.full_points):
                 meta = (
-                    f"{Path(self._source_cloud_path()).name}\n"
+                    f"{cloud}\n"
                     f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
                 )
+            elif cloud:
+                meta = f"{cloud}\nindex only — Open to load the PLY"
         self.project_meta_label.setText(meta)
         self.project_meta_label.setToolTip(resolved)
         self.setWindowTitle(f"cloudet - {label}")
@@ -1163,6 +1175,9 @@ class GroupsMixin:
         self._update_project_labels()
         self._rebuild_status_default()
         if getattr(self, "_ms_root", None) is None:
+            # Single-scan: load the group index when the project opens (no Load All).
+            if any((self.project_dir / "groups").glob("group_*.json")):
+                self._load_all()
             self._status(f"project set to {self.project_dir.resolve()}")
 
     def _browse_cloud(self):
@@ -1205,6 +1220,11 @@ class GroupsMixin:
         # Build (or mmap-cache) the pick index here with the chunked path.
         # Deferring to first pick only postponed the same RAM peak.
         self._ensure_grid()
+        # Single-scan: restore groups from disk after the cloud is in (no Load All).
+        if getattr(self, "_ms_root", None) is None and any(
+            (self.project_dir / "groups").glob("group_*.json")
+        ):
+            self._load_all()
 
     def _source_cloud_path(self) -> str:
         return str(
@@ -2051,7 +2071,10 @@ class GroupsMixin:
         fit.pop("cylinders", None)
         g["fit"] = fit
         for entry, p in zip(g["fit"]["planes"], extracted):
-            self._cache_uv_for_plane(pts, entry, p["mask"])
+            # Residual map uses a wider height band than fit inliers so
+            # sticker tops (~0.15–0.3 mm) still appear on the u–v map.
+            map_mask = self._plane_residual_map_mask(pts, entry)
+            self._cache_uv_for_plane(pts, entry, map_mask)
         t_end = time.perf_counter()
         timing = {
             "group": g["name"],
@@ -2143,10 +2166,19 @@ class GroupsMixin:
         self._sync_action_states()
 
     def _save_all(self):
-        if getattr(self, "_ms_root", None) is not None and getattr(self, "_ms_current", None) is None:
-            raise ValueError("multi-scan project: open a scan first (PROJECT scan list)")
+        if getattr(self, "_ms_root", None) is not None:
+            if getattr(self, "_ms_current", None) is None:
+                raise ValueError("multi-scan project: open a scan first (PROJECT scan list)")
+            self._ms_save_all_scans()
+            return
+        self._save_groups_to_disk()
+
+    def _save_groups_to_disk(self):
+        """Write the open scan's groups to ``project_dir`` (one scan only)."""
         if not self.groups:
             raise ValueError("no groups to save")
+        if len(self.full_points) == 0:
+            raise ValueError("load the point cloud before saving")
         for g in self.groups:
             if g["fit"] is None:
                 self._status(f"fitting {g['name']} ...")
@@ -2191,15 +2223,21 @@ class GroupsMixin:
         return load_group_fit(self.project_dir, group_id, group_indices)
 
     def _load_all(self):
-        if len(self.full_points) == 0:
-            raise ValueError("load the source cloud first")
+        """Load group index (planes / markers / indices) from disk.
+
+        The point cloud is optional: fits and the Groups tree come from the
+        group JSON (and ``*_indices.npy``). Without a cloud, actors are not
+        drawn and pick / Fit / Save stay off until the PLY is opened.
+        """
+        n_cloud = int(len(self.full_points))
+        has_cloud = n_cloud > 0
         manifest = load_manifest(self.project_dir)
-        if manifest is not None:
+        if has_cloud and manifest is not None:
             src_n = manifest.get("source", {}).get("n_points")
-            if src_n is not None and src_n != len(self.full_points):
+            if src_n is not None and int(src_n) != n_cloud:
                 raise ValueError(
-                    f"source cloud mismatch: saved={src_n:,}, "
-                    f"current={len(self.full_points):,}"
+                    f"source cloud mismatch: saved={int(src_n):,}, "
+                    f"current={n_cloud:,}"
                 )
         infos = load_groups(self.project_dir)
         self._clear_all()
@@ -2208,7 +2246,7 @@ class GroupsMixin:
             if indices is None:
                 self._status(f"{info.name}: no indices file, skipped")
                 continue
-            if len(indices) and indices.max() >= len(self.full_points):
+            if has_cloud and len(indices) and int(indices.max()) >= n_cloud:
                 raise ValueError(f"{info.name}: indices exceed current cloud")
             self.groups.append({
                 "id": info.group_id,
@@ -2224,7 +2262,8 @@ class GroupsMixin:
             ids = sorted(g["id"] for g in self.groups)
             self.active_group_id = ids[0]
             self.next_group_id = ids[-1] + 1
-        self._refresh_group_actors()
+        if has_cloud:
+            self._refresh_group_actors()
         self._refresh_tree()
         recipe_note = ""
         default_recipe = self.project_dir / "recipe.json"
@@ -2241,7 +2280,8 @@ class GroupsMixin:
         self._groups_synced_dir = self.project_dir
         if hasattr(self, "_ms_mark_saved"):
             self._ms_mark_saved()
-        self._status(f"loaded {len(self.groups)} groups{recipe_note}")
+        cloud_note = "" if has_cloud else " (index only; Open the scan to load its PLY)"
+        self._status(f"loaded {len(self.groups)} groups{recipe_note}{cloud_note}")
         self._sync_action_states()
 
     def _selected_group_ids(self) -> list[int]:

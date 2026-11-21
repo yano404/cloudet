@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -45,7 +44,8 @@ class UvMixin:
     """Residual map, histogram, and selection refit UI."""
 
     def _build_uv_dock(self):
-        dock = QDockWidget("Residuals", self)
+        dock = QDockWidget("Face", self)
+        dock.setObjectName("dockFace")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
         )
@@ -56,7 +56,7 @@ class UvMixin:
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
 
-        title = QLabel("RESIDUALS")
+        title = QLabel("FACE")
         title.setObjectName("sectionTitle")
         lay.addWidget(title)
 
@@ -76,14 +76,18 @@ class UvMixin:
         disp_form.setContentsMargins(0, 0, 0, 0)
         disp_form.setSpacing(4)
         disp_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.uv_bins_spin = QSpinBox()
-        self.uv_bins_spin.setRange(40, 512)
-        self.uv_bins_spin.setSingleStep(20)
-        self.uv_bins_spin.setValue(200)
-        self.uv_bins_spin.setToolTip(
-            "Bins along each map axis (N → N×N). Plane: u–v. Cylinder: s–z."
+        self.uv_bin_mm_spin = QDoubleSpinBox()
+        self.uv_bin_mm_spin.setRange(0.1, 20.0)
+        self.uv_bin_mm_spin.setDecimals(2)
+        self.uv_bin_mm_spin.setSingleStep(0.1)
+        self.uv_bin_mm_spin.setValue(0.50)
+        self.uv_bin_mm_spin.setSuffix(" mm")
+        self.uv_bin_mm_spin.setToolTip(
+            "Target residual-map bin pitch (mm per pixel) in the face plane "
+            "(u–v) or unrolled cylinder (s–z). Smaller = finer; the grid is "
+            "clamped to 8…1024 bins per axis on huge / tiny faces."
         )
-        disp_form.addRow("map bins", self.uv_bins_spin)
+        disp_form.addRow("bin size", self.uv_bin_mm_spin)
         self.uv_range_spin = QDoubleSpinBox()
         self.uv_range_spin.setRange(50.0, 5000.0)
         self.uv_range_spin.setDecimals(0)
@@ -91,8 +95,9 @@ class UvMixin:
         self.uv_range_spin.setValue(FIT_MAX_THRESHOLD_MM * 1e3)
         self.uv_range_spin.setSuffix(" µm")
         self.uv_range_spin.setToolTip(
-            "Colorbar and histogram half-range (±). Does not change the fit. "
-            "Raise for cylinders (radial residuals are often > 0.5 mm)."
+            "Colorbar / histogram half-range (±), and the height band of points "
+            "shown on the plane residual map (stickers sit above the fit inliers). "
+            "Does not change the plane fit. Raise for taller features or cylinders."
         )
         disp_form.addRow("range ±", self.uv_range_spin)
         disp_lay.addLayout(disp_form)
@@ -100,7 +105,7 @@ class UvMixin:
         self.uv_apply_display_btn = QPushButton("Apply display")
         self.uv_apply_display_btn.setObjectName("secondaryBtn")
         self.uv_apply_display_btn.setToolTip(
-            "Rebuild the residual map and histogram with the bins / range above."
+            "Rebuild the residual map and histogram with the bin size / range above."
         )
         self.uv_apply_display_btn.clicked.connect(
             lambda: self._guard(self._apply_uv_display_settings)
@@ -145,10 +150,14 @@ class UvMixin:
         top_row.addWidget(map_card, 1)
         lay.addLayout(top_row)
 
-        # ---- Selection controls -----------------------------------------
+        # ---- Selection + circular features (one card: shared Φ) ----------
         sel_card, sel_lay = _mini_card("SELECTION")
         sel_hint = QLabel(
-            "Cmd/Ctrl+drag on the map to select; handles resize the rectangle."
+            "Cmd/Ctrl+drag on the map to select; handles resize the rectangle. "
+            "Markers: select a rim band, set Φ, then Fit marker (same as a "
+            "circle fit — stored as S001, … and exportable). Detect / Click to "
+            "fit are a quick search on the whole face (step h); prefer Fit "
+            "marker when the rim is clear."
         )
         sel_hint.setObjectName("muted")
         sel_hint.setWordWrap(True)
@@ -185,41 +194,37 @@ class UvMixin:
         sel_btn_row.addWidget(self.uv_clear_rect_btn)
         sel_lay.addLayout(sel_btn_row)
 
-        # Circle Φ next to the circle action (not buried in the Groups dock).
         cir_row = QHBoxLayout()
-        self.uv_diameter_fixed_cb = QCheckBox("Fix Φ")
-        self.uv_diameter_fixed_cb.setChecked(False)
-        self.uv_diameter_fixed_cb.setToolTip(
-            "Fit circle on selection: lock the diameter to Φ (mm); only the "
-            "center is estimated. Circular features always use Φ fixed, "
-            "whatever this box says."
-        )
-        cir_row.addWidget(self.uv_diameter_fixed_cb)
         cir_row.addWidget(QLabel("Φ (mm)"))
         self.uv_diameter_mm_spin = QDoubleSpinBox()
         self.uv_diameter_mm_spin.setRange(0.01, 1.0e6)
         self.uv_diameter_mm_spin.setDecimals(3)
         self.uv_diameter_mm_spin.setValue(20.32)
         self.uv_diameter_mm_spin.setToolTip(
-            "Drawing diameter (mm): used by Fit circle on selection when Fix Φ "
-            "is checked, and always by circular features (Detect / Click to fit)"
+            "Marker / sticker drawing diameter (mm). Fit marker and Detect / "
+            "Click to fit always lock Φ to this value."
         )
         cir_row.addWidget(self.uv_diameter_mm_spin, stretch=1)
-        self.uv_fit_circle_btn = QPushButton("Fit circle on selection")
-        self.uv_fit_circle_btn.setObjectName("secondaryBtn")
+        # Kept for older callers/tests; marker fit always locks Φ.
+        self.uv_diameter_fixed_cb = QCheckBox("Fix Φ")
+        self.uv_diameter_fixed_cb.setChecked(True)
+        self.uv_diameter_fixed_cb.setVisible(False)
+        self.uv_fit_circle_btn = QPushButton("Fit marker on selection")
+        self.uv_fit_circle_btn.setObjectName("primaryBtn")
         self.uv_fit_circle_btn.setEnabled(False)
         self.uv_fit_circle_btn.setToolTip(
-            "Append a circle on the active plane from the u–v rectangle "
-            "(cir0, cir1, …). For marker rims, select a thin band on the "
-            "inner or outer edge. Optional Fix Φ above."
+            "Fit a marker circle on the u–v selection only (known Φ). Select a "
+            "thin band on the inner or outer rim. Stored as S001, … with height "
+            "and centre σ; Markers export includes it. Same circle model as "
+            "Detect / Click to fit, but restricted to the selection."
         )
         self.uv_fit_circle_btn.clicked.connect(
             lambda: self._guard(self._fit_circle_uv_selection)
         )
         cir_row.addWidget(self.uv_fit_circle_btn)
         sel_lay.addLayout(cir_row)
+        self._build_feature_controls(sel_lay)
         lay.addWidget(sel_card)
-        self._build_feature_card(lay)
 
         try:
             import pyqtgraph as pg
@@ -276,15 +281,52 @@ class UvMixin:
         dock.setMinimumWidth(360)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.uv_dock = dock
-    def _uv_bins_value(self) -> int:
-        if hasattr(self, "uv_bins_spin"):
-            return int(self.uv_bins_spin.value())
-        return 200
+    def _uv_bin_mm_value(self) -> float:
+        if hasattr(self, "uv_bin_mm_spin"):
+            return max(float(self.uv_bin_mm_spin.value()), 0.1)
+        return 0.50
+
+    def _uv_grid_label(self, uv: dict | None = None) -> str:
+        bin_mm = self._uv_bin_mm_value()
+        if uv is not None and uv.get("bins_uv") is not None:
+            nu, nv = uv["bins_uv"]
+            return f"{bin_mm:g} mm (~{int(nu)}×{int(nv)})"
+        return f"{bin_mm:g} mm"
 
     def _uv_vlim_mm(self) -> float:
         if hasattr(self, "uv_range_spin"):
             return max(float(self.uv_range_spin.value()) * 1e-3, 1e-4)
         return float(FIT_MAX_THRESHOLD_MM)
+
+    def _plane_map_band_mm(self, plane_entry: dict | None = None) -> float:
+        """Half-thickness of points included in the plane residual u–v map.
+
+        Fit inliers alone (often ≪ 0.1 mm) drop sticker tops (~0.15–0.3 mm),
+        so the map would hide markers that are still in the 3D selection.
+        Use the display range, the fit ceiling, and the configured step height.
+        """
+        band = max(float(self._uv_vlim_mm()), float(FIT_MAX_THRESHOLD_MM))
+        try:
+            h = abs(float(self.settings.features.height_mm))
+        except Exception:
+            h = 0.15
+        band = max(band, 2.0 * h + 0.1)
+        if plane_entry is not None:
+            try:
+                thr = float(plane_entry.get("threshold_mm") or 0.0)
+            except (TypeError, ValueError):
+                thr = 0.0
+            if thr > 0.0:
+                band = max(band, thr)
+        return float(band)
+
+    def _plane_residual_map_mask(
+        self, pts: np.ndarray, plane_entry: dict
+    ) -> np.ndarray:
+        """Boolean mask on group-local points for the residual map (not fit)."""
+        plane = plane_from_json(plane_entry)
+        band = self._plane_map_band_mm(plane_entry)
+        return np.abs(plane.signed_distances(pts)) <= band
 
     def _cylinder_vlim_mm(self, cyl_entry: dict | None = None) -> float:
         """Colorbar half-range for cylinder radial residuals (mm)."""
@@ -299,7 +341,7 @@ class UvMixin:
         return float(max(spin, fit_thr, 1.0))
 
     def _apply_uv_display_settings(self):
-        """Rebuild residual plots using the current bins / range controls."""
+        """Rebuild residual plots using the current bin size / range controls."""
         g = self._active_group()
         if g is None or g.get("fit") is None:
             raise ValueError("no fitted active group")
@@ -307,15 +349,18 @@ class UvMixin:
         if c is not None and self._residual_map_prefers_cylinder(g):
             for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
                 c.pop(key, None)
-            bins = self._uv_bins_value()
             thr = self._cylinder_vlim_mm(c)
+            label = self._uv_grid_label()
             self._status(
                 f"rebuilding cylinder residual display "
-                f"({bins}² bins, ±{thr*1e3:.0f} µm) ..."
+                f"({label}, ±{thr*1e3:.0f} µm) ..."
             )
             QApplication.processEvents()
             self._show_uv_for_selection()
-            self._status(f"display updated: {bins}² bins, ±{thr*1e3:.0f} µm")
+            uv = (c or {}).get("uv")
+            self._status(
+                f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
+            )
             return
         p = self._active_plane_entry()
         if p is None:
@@ -326,10 +371,10 @@ class UvMixin:
         if rf is not None:
             rf.pop("uv", None)
             rf.pop("residual_hist", None)
-        bins = self._uv_bins_value()
         thr = self._uv_vlim_mm()
         self._status(
-            f"rebuilding residual display ({bins}² bins, ±{thr*1e3:.0f} µm) ..."
+            f"rebuilding residual display "
+            f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
         QApplication.processEvents()
         # Rebuild base u–v cache first so selection-refit can reuse the grid.
@@ -355,7 +400,10 @@ class UvMixin:
                 )
                 self._rebuild_selection_refit_uv(p)
                 self._show_uv_for_selection()
-        self._status(f"display updated: {bins}² bins, ±{thr*1e3:.0f} µm")
+        uv = None if p is None else p.get("uv")
+        self._status(
+            f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
+        )
 
     def _cache_uv_for_plane(
         self,
@@ -366,7 +414,7 @@ class UvMixin:
         lock_basis: dict | None = None,
     ):
         plane = plane_from_json(plane_entry)
-        bins = self._uv_bins_value()
+        bin_mm = self._uv_bin_mm_value()
         basis = lock_basis if lock_basis is not None else plane_entry.get("uv_basis")
         kw = {}
         if (
@@ -383,7 +431,7 @@ class UvMixin:
             pts,
             plane,
             mask=mask,
-            bins=bins,
+            bin_size_mm=bin_mm,
             return_points=False,
             compute_backend=self.settings.detection.compute_backend,
             **kw,
@@ -398,14 +446,17 @@ class UvMixin:
         else:
             local_idx = np.flatnonzero(mask).astype(np.int32)
         lo, hi = uv["extents_uvn"]
+        nu, nv = uv.get("bins_uv") or (uv["mean"].shape[0], uv["mean"].shape[1])
         plane_entry["uv"] = {
             "mean": uv["mean"],
             "counts": uv["counts"],
             "u_edges": uv["u_edges"],
             "v_edges": uv["v_edges"],
             "vlim_mm": threshold,
+            "map_band_mm": float(self._plane_map_band_mm(plane_entry)),
             "n_used": int(uv["n_used"]),
-            "bins": bins,
+            "bin_mm": float(bin_mm),
+            "bins_uv": (int(nu), int(nv)),
         }
         plane_entry["uv_basis"] = {
             "u": np.asarray(uv["u_axis"], dtype=np.float64),
@@ -429,13 +480,13 @@ class UvMixin:
     ):
         """Build unrolled s–z radial residual map on a cylinder entry."""
         cyl = cylinder_from_json(cyl_entry)
-        bins = self._uv_bins_value()
+        bin_mm = self._uv_bin_mm_value()
         threshold = float(self._cylinder_vlim_mm(cyl_entry))
         sz = residual_cylinder_map(
             pts,
             cyl,
             mask=mask,
-            bins=bins,
+            bin_size_mm=bin_mm,
             return_points=False,
         )
         mad = float(cyl_entry.get("mad_sigma_mm") or mad_sigma(sz["r"]))
@@ -444,6 +495,7 @@ class UvMixin:
         else:
             local_idx = np.flatnonzero(mask).astype(np.int32)
         lo, hi = sz["extents_uvn"]
+        ns, nz = sz.get("bins_uv") or (sz["mean"].shape[0], sz["mean"].shape[1])
         cyl_entry["uv"] = {
             "mean": sz["mean"],
             "counts": sz["counts"],
@@ -451,7 +503,8 @@ class UvMixin:
             "v_edges": sz["v_edges"],
             "vlim_mm": threshold,
             "n_used": int(sz["n_used"]),
-            "bins": bins,
+            "bin_mm": float(bin_mm),
+            "bins_uv": (int(ns), int(nz)),
             "kind": "cylinder",
         }
         cyl_entry["uv_basis"] = {
@@ -473,15 +526,16 @@ class UvMixin:
     def _ensure_cylinder_uv(self, g: dict, cyl_entry: dict) -> dict | None:
         uv = cyl_entry.get("uv")
         n_idx = len(g.get("indices", []))
-        want_bins = self._uv_bins_value()
+        want_bin = self._uv_bin_mm_value()
         want_vlim = float(self._cylinder_vlim_mm(cyl_entry))
         basis = cyl_entry.get("uv_basis") or {}
+        cached_bin = float(uv.get("bin_mm", -1.0)) if uv else -1.0
         if (
             uv is not None
             and cyl_entry.get("uv_local_idx") is not None
             and basis.get("basis") == "cylinder_sz"
             and cyl_entry.get("residual_hist") is not None
-            and int(uv.get("bins", 0)) == want_bins
+            and abs(cached_bin - want_bin) <= 1e-9
         ):
             uv["vlim_mm"] = want_vlim
             uv["kind"] = "cylinder"
@@ -533,7 +587,11 @@ class UvMixin:
             r = plane.signed_distances(pts)
         else:
             uv = residual_uv_map(
-                pts, plane, mask=None, bins=self._uv_bins_value(), return_points=True,
+                pts,
+                plane,
+                mask=None,
+                bin_size_mm=self._uv_bin_mm_value(),
+                return_points=True,
                 compute_backend=self.settings.detection.compute_backend,
             )
             uu, vv, r = uv["u"], uv["v"], uv["r"]
@@ -736,7 +794,8 @@ class UvMixin:
             "v_edges": np.asarray(v_edges, dtype=np.float64),
             "vlim_mm": float(vlim_mm),
             "n_used": int(len(r)),
-            "bins": int(len(u_edges) - 1),
+            "bin_mm": float(self._uv_bin_mm_value()),
+            "bins_uv": (int(len(u_edges) - 1), int(len(v_edges) - 1)),
         }
 
     def _active_uv_map(self, plane_entry: dict) -> dict | None:
@@ -1003,7 +1062,11 @@ class UvMixin:
         self._status("no selection-refit plane to remove")
 
     def _fit_circle_uv_selection(self):
-        """Fit a circle on the u–v selection (marker rim / planar hole edge)."""
+        """Fit a marker circle on the u–v selection only (known Φ).
+
+        Same stored form as Detect / Click to fit (``S001``, …, exportable as
+        stickers); the geometry comes from a rim fit on the selected points.
+        """
         if self._uv_rect is None:
             raise ValueError("select a u–v rectangle first")
         g = self._active_group()
@@ -1025,21 +1088,13 @@ class UvMixin:
         pts = self.full_points[g["indices"]]
         subset = pts[local]
         plane = plane_from_json(p)
-        fixed = bool(
-            getattr(self, "uv_diameter_fixed_cb", None) is not None
-            and self.uv_diameter_fixed_cb.isChecked()
-        )
-        diam = (
-            float(self.uv_diameter_mm_spin.value())
-            if fixed and hasattr(self, "uv_diameter_mm_spin")
-            else None
-        )
+        diam = float(self.uv_diameter_mm_spin.value())
         compute = resolve_compute_backend(
             self.settings.detection.compute_backend, n_points=n_sel
         )
         self._status(
-            f"fitting circle on {g['name']}/{plane_label(p)} "
-            f"({n_sel:,} selected pts, {compute}) ..."
+            f"fitting marker on {g['name']}/{plane_label(p)} "
+            f"(Φ={diam:.3f} mm, {n_sel:,} selected pts, {compute}) ..."
         )
         QApplication.processEvents()
 
@@ -1050,7 +1105,7 @@ class UvMixin:
             seed=0,
             plane=plane,
             diameter_mm=diam,
-            diameter_fixed=fixed,
+            diameter_fixed=True,
             ransac_iterations=800,
         )
         t_end = time.perf_counter()
@@ -1068,19 +1123,33 @@ class UvMixin:
             if not existing
             else max(int(c.get("circle_index", 0)) for c in existing) + 1
         )
+        name = self._next_feature_name()
+        h = marker["normal_offset_mm"]
+        csig = marker["center_sigma_mm"]
         circle_entry = {
             "circle_index": next_index,
             **circle_to_json(cir_res.circle),
+            "name": name,
+            "name_auto": True,
             "n_points": int(cir_res.n_inliers),
             "status": cir_res.status,
-            "reasons": list(cir_res.reasons or []) + ["uv_selection"],
+            # circular_feature: Markers export; uv_selection: rim fit on the rect
+            "reasons": list(cir_res.reasons or []) + ["circular_feature", "uv_selection"],
             "mad_sigma_mm": cir_res.stats_inliers.get("mad_sigma"),
             "threshold_mm": cir_res.threshold,
             "inlier_local": cir_local.astype(np.int64),
             "support_plane_index": int(p.get("plane_index", 0)),
             "n_selected": n_sel,
-            "center_sigma_mm": marker["center_sigma_mm"],
-            "normal_offset_mm": marker["normal_offset_mm"],
+            "center_sigma_mm": csig,
+            "normal_offset_mm": h,
+            "feature_quality": {
+                "feature_height_mm": h,
+                "center_sigma_mm": csig,
+                "mismatch": 0.0,
+                "feature_coverage": 1.0,
+                "ring_coverage": 1.0,
+                "warnings": [],
+            },
         }
         existing.append(circle_entry)
         fit["circles"] = existing
@@ -1089,7 +1158,7 @@ class UvMixin:
         self._active_circle_index = next_index
         self._tree_focus = "circle"
         timing = {
-            "group": f"{g['name']}/cir{next_index}",
+            "group": f"{g['name']}/{name}",
             "n_pts": n_sel,
             "compute": compute,
             "ransac_backend": self.settings.detection.ransac_backend,
@@ -1104,17 +1173,17 @@ class UvMixin:
         self._log_fit_timing(timing, kind="uv_circle")
         self._refresh_tree()
         self._show_uv_for_selection()
+        if hasattr(self, "_draw_feature_overlay"):
+            self._draw_feature_overlay()
         self._refresh_active_plane_bbox()
         self._sync_action_states()
         mad = float(cir_res.stats_inliers.get("mad_sigma") or 0.0)
-        csig = marker["center_sigma_mm"]
-        off = marker["normal_offset_mm"]
         extra = "" if csig is None else f" center σ≈{csig*1e3:.0f}um"
-        extra += "" if off is None else f" height {off*1e3:+.0f}um"
+        extra += "" if h is None else f" height {h*1e3:+.0f}um"
         self._status(
-            f"{g['name']}: cir{next_index} Φ={cir_res.circle.diameter_mm:.3f}mm "
+            f"{g['name']}: {name} Φ={cir_res.circle.diameter_mm:.3f}mm "
             f"radial mad≈{mad*1e3:.0f}um{extra} {cir_res.status} "
-            f"(UV selection on {plane_label(p)}; "
+            f"(marker on selection / {plane_label(p)}; "
             f"{len(existing)} circle(s) on this group)"
         )
 
@@ -1193,9 +1262,12 @@ class UvMixin:
             "inlier_local": inlier_local,
         }
         p["uv_rect"] = tuple(self._uv_rect)
-        mask = np.zeros(len(pts), dtype=bool)
-        mask[inlier_local] = True
-        self._cache_uv_for_plane(pts, entry, mask, lock_basis=p.get("uv_basis"))
+        self._cache_uv_for_plane(
+            pts,
+            entry,
+            self._plane_residual_map_mask(pts, entry),
+            lock_basis=p.get("uv_basis"),
+        )
         planes.append(entry)
         t_end = time.perf_counter()
         timing = {
@@ -1456,32 +1528,26 @@ class UvMixin:
     def _ensure_plane_uv(self, g: dict, plane_entry: dict) -> dict | None:
         uv = plane_entry.get("uv")
         n_idx = len(g.get("indices", []))
-        want_bins = self._uv_bins_value()
+        want_bin = self._uv_bin_mm_value()
         want_vlim = float(self._uv_vlim_mm())
+        want_band = float(self._plane_map_band_mm(plane_entry))
         basis = plane_entry.get("uv_basis") or {}
+        cached_band = float(uv.get("map_band_mm", -1.0)) if uv else -1.0
+        cached_bin = float(uv.get("bin_mm", -1.0)) if uv else -1.0
         if (
             uv is not None
             and plane_entry.get("uv_local_idx") is not None
             and basis.get("basis") == "minrect"
             and plane_entry.get("residual_hist") is not None
-            and int(uv.get("bins", 0)) == want_bins
+            and abs(cached_bin - want_bin) <= 1e-9
+            and abs(cached_band - want_band) <= 1e-9
         ):
             uv["vlim_mm"] = want_vlim
             return uv
         if self.full_points.size == 0 or n_idx == 0:
             return None
         pts = self.full_points[g["indices"]]
-        plane = plane_from_json(plane_entry)
-        mad = float(plane_entry["mad_sigma_mm"])
-        thr = max(3.0 * mad, 0.05)
-        inlier = plane_entry.get("inlier_local")
-        if inlier is not None and len(inlier):
-            mask = np.zeros(len(pts), dtype=bool)
-            loc = np.asarray(inlier, dtype=np.int64)
-            loc = loc[(loc >= 0) & (loc < len(pts))]
-            mask[loc] = True
-        else:
-            mask = np.abs(plane.signed_distances(pts)) <= thr
+        mask = self._plane_residual_map_mask(pts, plane_entry)
         if not np.any(mask):
             return None
         # Drop stale selection-refit UV that was binned on the old grid.

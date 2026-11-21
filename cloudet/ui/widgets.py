@@ -93,10 +93,56 @@ QPushButton#dangerBtn:pressed {
 }
 QPushButton#primaryBtn:disabled,
 QPushButton#secondaryBtn:disabled,
-QPushButton#dangerBtn:disabled {
+QPushButton#dangerBtn:disabled,
+QPushButton#phaseRegister:disabled,
+QPushButton#phaseMeasure:disabled {
     background: palette(window);
     border-color: palette(midlight);
     color: palette(mid);
+}
+/* Phase toggle: inactive looks like secondary; active uses a fixed hue so
+   Register (blue) and Measure (teal) stay distinct regardless of theme. */
+QPushButton#phaseRegister,
+QPushButton#phaseMeasure {
+    border-radius: 6px;
+    padding: 5px 10px;
+    border: 1px solid palette(mid);
+    background: palette(button);
+    color: palette(button-text);
+    font-weight: 600;
+}
+QPushButton#phaseRegister:hover:!disabled,
+QPushButton#phaseMeasure:hover:!disabled {
+    border-color: palette(highlight);
+}
+QPushButton#phaseRegister:checked {
+    background: #2c5aa0;
+    border-color: #2c5aa0;
+    color: #ffffff;
+    font-weight: 700;
+}
+QPushButton#phaseMeasure:checked {
+    background: #0d7a6f;
+    border-color: #0d7a6f;
+    color: #ffffff;
+    font-weight: 700;
+}
+QLabel#phaseBannerRegister,
+QLabel#phaseBannerMeasure {
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    background: palette(midlight);
+    color: palette(text);
+}
+QLabel#phaseBannerRegister {
+    border: 1px solid #2c5aa0;
+    border-left: 6px solid #2c5aa0;
+}
+QLabel#phaseBannerMeasure {
+    border: 1px solid #0d7a6f;
+    border-left: 6px solid #0d7a6f;
 }
 QLabel#badgeOk {
     color: #1f7a1f;
@@ -148,6 +194,7 @@ def _make_collapsible_card(
     toggle.setAutoRaise(True)
     toggle.setCursor(Qt.PointingHandCursor)
     toggle.setToolTip("Click to expand or collapse this section.")
+    card._section_toggle = toggle  # noqa: SLF001 — callers update the heading
 
     body = QWidget()
     body_lay = QVBoxLayout(body)

@@ -1,0 +1,177 @@
+"""Workspace chrome skeleton: dock visibility and Mark/Register share data phase."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QVBoxLayout, QWidget
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.registration import Scan, ScanSet
+from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
+from cloudet.registration.scans import save_scans
+from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.scans_mixin import MultiScanMixin
+from cloudet.ui.workspace import (
+    WORKSPACE_INFO,
+    WS_MARK,
+    WS_MEASURE,
+    WS_REDUCE,
+    WS_REGISTER,
+)
+from cloudet.ui.workspace_mixin import WorkspaceMixin
+
+
+class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, QMainWindow):
+    def __init__(self, root: Path):
+        super().__init__()
+        self.project_dir = root
+        self.groups = []
+        self.full_points = np.zeros((0, 3))
+        self._n_displayed = 0
+        self._status_default = "Ready"
+        self._settings_help_targets = {}
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        lay = QVBoxLayout(central)
+        self._build_scan_row(lay)
+
+        for attr, title, area in (
+            ("groups_dock", "Groups", Qt.LeftDockWidgetArea),
+            ("uv_dock", "Face", Qt.RightDockWidgetArea),
+            ("markers_dock", "Markers", Qt.RightDockWidgetArea),
+            ("registration_dock", "Registration", Qt.RightDockWidgetArea),
+            ("measure_dock", "Measure", Qt.RightDockWidgetArea),
+            ("reduction_dock", "Reduction", Qt.RightDockWidgetArea),
+        ):
+            dock = QDockWidget(title, self)
+            setattr(self, attr, dock)
+            self.addDockWidget(area, dock)
+
+        self._ms_setup(root)
+        self._build_workspace_chrome()
+
+    def _status(self, msg):
+        pass
+
+    def _guard(self, fn, *, busy=True):
+        return fn()
+
+    def _clear_all(self):
+        self.groups = []
+
+    def _load_cloud(self):
+        pass
+
+    def _load_all(self):
+        self._ms_mark_saved()
+
+    def _save_all(self):
+        pass
+
+    def _save_groups_to_disk(self):
+        self._ms_mark_saved()
+
+    def _update_project_labels(self):
+        pass
+
+    def _refresh_tree(self):
+        pass
+
+    def _refresh_group_actors(self):
+        pass
+
+    def _sync_action_states(self):
+        pass
+
+    def _ms_draw_overlays(self, **_kw):
+        pass
+
+    def _markers_refresh(self, **_kw):
+        pass
+
+
+def _root(tmp_path: Path) -> Path:
+    root = tmp_path / "proj"
+    (root / "ply").mkdir(parents=True)
+    scans = []
+    for k, sid in enumerate(("scan_5", "scan_6")):
+        write_ply_xyz(
+            root / "ply" / f"{sid}.ply",
+            np.random.default_rng(k).normal(size=(20, 3)),
+        )
+        scans.append(Scan(sid, f"ply/{sid}.ply", fixed=k == 0))
+    save_scans(root, ScanSet(scans))
+    return root
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture
+def ws_win(qapp, tmp_path):
+    w = _Harness(_root(tmp_path))
+    w.show()
+    qapp.processEvents()
+    return w
+
+
+def test_workspace_dock_matrix(ws_win, qapp):
+    ws_win._ws_set(WS_MARK, confirm=False)
+    qapp.processEvents()
+    assert ws_win.uv_dock.isVisibleTo(ws_win) and ws_win.markers_dock.isVisibleTo(ws_win)
+    assert not ws_win.registration_dock.isVisibleTo(ws_win)
+    assert not ws_win.reduction_dock.isVisibleTo(ws_win)
+
+    ws_win._ws_set(WS_REGISTER, confirm=False)
+    qapp.processEvents()
+    assert ws_win._ms_phase == PHASE_REGISTER  # same data folder as Mark
+    assert ws_win.registration_dock.isVisibleTo(ws_win)
+    assert not ws_win.markers_dock.isVisibleTo(ws_win)
+    assert not ws_win.uv_dock.isVisibleTo(ws_win)
+
+    ws_win._ws_set(WS_MEASURE, confirm=False)
+    qapp.processEvents()
+    assert ws_win._ms_phase == PHASE_MEASURE
+    assert ws_win.uv_dock.isVisibleTo(ws_win) and ws_win.measure_dock.isVisibleTo(ws_win)
+    assert not ws_win.markers_dock.isVisibleTo(ws_win)
+
+    ws_win._ws_set(WS_REDUCE, confirm=False)
+    qapp.processEvents()
+    assert ws_win.reduction_dock.isVisibleTo(ws_win)
+    assert not ws_win.uv_dock.isVisibleTo(ws_win)
+
+
+def test_workspace_toolbar_actions_swap(ws_win, qapp):
+    ws_win._ws_set(WS_MARK, confirm=False)
+    qapp.processEvents()
+    labels = {a.text() for a in ws_win.ws_toolbar.actions() if a.text()}
+    assert "Detect on face" in labels and "Export markers" in labels
+    ws_win._ws_set(WS_REGISTER, confirm=False)
+    qapp.processEvents()
+    labels = {a.text() for a in ws_win.ws_toolbar.actions() if a.text()}
+    assert "Compute edges" in labels and "Adjust" in labels
+    assert "Detect on face" not in labels
+
+
+def test_browser_lists_scans(ws_win, qapp):
+    ws_win._ws_set(WS_MARK, confirm=False)
+    qapp.processEvents()
+    assert ws_win.ws_browser.topLevelItemCount() == 2
+    names = {ws_win.ws_browser.topLevelItem(i).text(0) for i in range(2)}
+    assert any("scan_5" in n for n in names)
+
+def test_mark_and_register_share_folder_hint():
+    assert WORKSPACE_INFO[WS_MARK].data_phase == PHASE_REGISTER
+    assert WORKSPACE_INFO[WS_REGISTER].data_phase == PHASE_REGISTER
+    assert WORKSPACE_INFO[WS_MEASURE].data_phase == PHASE_MEASURE
+    assert WORKSPACE_INFO[WS_REDUCE].data_phase is None

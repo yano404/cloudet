@@ -107,6 +107,7 @@ class RegistrationMixin:
 
     def _build_registration_dock(self) -> None:
         dock = QDockWidget("Registration", self)
+        dock.setObjectName("dockRegistration")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
         w = QWidget()

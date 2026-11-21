@@ -51,9 +51,11 @@ from cloudet.ui.registration_mixin import RegistrationMixin
 from cloudet.ui.render_mixin import RenderMixin
 from cloudet.ui.scans_mixin import MultiScanMixin
 from cloudet.ui.uv_mixin import UvMixin
+from cloudet.ui.workspace_mixin import WorkspaceMixin
 
 
 class CloudetAppWindow(
+    WorkspaceMixin,
     MultiScanMixin,
     RegistrationMixin,
     AppCommonMixin,
@@ -148,6 +150,7 @@ class CloudetAppWindow(
         self._build_measure_dock()
         self._build_markers_dock()
         self._build_registration_dock()
+        self._build_workspace_chrome()
         self._build_shortcuts()
         self._rebuild_status_default()
         self._refresh_frame_overlay()
@@ -168,6 +171,8 @@ class CloudetAppWindow(
         if cloud_path and self._ms_root is not None:
             self._guard(lambda: self._ms_open_cloud(cloud_path))
         self._update_project_labels()
+        if hasattr(self, "_ws_on_project_changed"):
+            self._ws_on_project_changed()
 
 
 def run_cloudet_qt(project_dir: str, cloud_path: str | None = None) -> None:

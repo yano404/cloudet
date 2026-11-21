@@ -114,6 +114,7 @@ class ReductionMixin:
 
     def _build_reduction_dock(self):
         dock = QDockWidget("Reduction", self)
+        dock.setObjectName("dockReduction")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
         )
@@ -511,7 +512,7 @@ class ReductionMixin:
         load_recipe_btn.setToolTip(
             "Replace this session with a saved recipe.json. "
             "FRAME axis/origin are restored if saved; Align Z is not applied. "
-            "Load All also restores project_dir/recipe.json when present."
+            "Opening a project also restores project_dir/recipe.json when groups load."
         )
         load_recipe_btn.clicked.connect(
             lambda: self._guard(self._reduction_load_recipe, busy=False)
@@ -551,6 +552,7 @@ class ReductionMixin:
 
     def _build_measure_dock(self):
         dock = QDockWidget("Measure", self)
+        dock.setObjectName("dockMeasure")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
         )
