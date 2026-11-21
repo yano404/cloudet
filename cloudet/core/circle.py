@@ -181,11 +181,16 @@ def marker_circle_stats(
     inside_frac: float = 0.7,
     ring: tuple[float, float] = (1.1, 1.5),
     min_points: int = 5,
+    height_points: np.ndarray | None = None,
+    slab_mm: float = 2.0,
 ) -> dict:
     """Center scatter and sticker height of a fitted marker circle.
 
     ``points`` are the points the circle was fitted on (the selection),
-    ``inlier_mask`` its rim inliers.
+    ``inlier_mask`` its rim inliers. The height uses ``height_points``
+    (e.g. the whole plane group: a rim selection usually holds neither the
+    inside nor the outer ring) or ``points`` when omitted; only points within
+    ``slab_mm`` of the circle's plane count, so other structure nearby does not.
 
     * ``center_sigma_mm``: bootstrap of the rim inliers (refit on the same
       plane, same diameter mode); largest in-plane std of the center. Only
@@ -222,8 +227,11 @@ def marker_circle_stats(
         cov = np.cov(np.asarray(centers).T)
         sigma = float(np.sqrt(max(float(np.linalg.eigvalsh(cov)[-1]), 0.0)))
 
-    r = np.linalg.norm(xy, axis=1)
-    h = (pts - circle.center) @ circle.normal
+    hp = pts if height_points is None else np.asarray(height_points, dtype=np.float64).reshape(-1, 3)
+    h = (hp - circle.center) @ circle.normal
+    near = np.abs(h) <= slab_mm
+    hp, h = hp[near], h[near]
+    r = np.linalg.norm(_to_uv(hp, circle.center, u, v), axis=1)
     inside = h[r < inside_frac * R]
     outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
     offset = None

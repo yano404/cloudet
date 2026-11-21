@@ -1049,7 +1049,9 @@ class UvMixin:
             ransac_iterations=800,
         )
         t_end = time.perf_counter()
-        marker = marker_circle_stats(subset, cir_res.circle, cir_res.inlier_mask)
+        marker = marker_circle_stats(
+            subset, cir_res.circle, cir_res.inlier_mask, height_points=pts
+        )
         cir_local = np.asarray(local, dtype=np.int64)[
             np.flatnonzero(cir_res.inlier_mask)
         ]

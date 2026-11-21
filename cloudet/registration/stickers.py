@@ -85,6 +85,7 @@ def merge_stickers(
     *,
     sigma_mm: float = 0.05,
     match_mm: float = 3.0,
+    warn_mm: float = 15.0,
     prefix: str = "S",
 ) -> StickerMerge:
     """Sticker observations of ``circles`` added to ``existing``.
@@ -96,10 +97,17 @@ def merge_stickers(
     is the a-priori noise per coordinate; the adjustment re-estimates it
     for the class (variance components).
 
+    Names always win over positions: circles with the same name are one
+    sticker however far apart (with a warning beyond ``match_mm``), and
+    position matching only names circles that have no name. Frames of scans
+    far apart in the survey chain can disagree by more than ``match_mm``, so
+    an unnamed circle that gets a new name although another scan has a
+    circle within ``warn_mm`` is reported: name both to match them.
+
     ``rows`` lists every sticker (scans that see it, largest distance
     between its centers); ``warnings`` flags a name used twice in one scan,
-    a name whose centers are more than ``match_mm`` apart, and an unnamed
-    circle near two different names.
+    a name whose centers are more than ``match_mm`` apart, an unnamed circle
+    near two different names, and the ``warn_mm`` case above.
     """
     scans = {c.scan for c in circles}
     kept = [] if existing is None else [
@@ -110,6 +118,7 @@ def merge_stickers(
 
     names: list[str | None] = [c.name for c in circles]
     auto = [n is None for n in names]
+    warned: set[frozenset[int]] = set()
     P = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
     for i in range(len(circles)):
         if names[i] is not None:
@@ -136,6 +145,21 @@ def merge_stickers(
             k += 1
         names[i] = f"{prefix}{k:03d}"
         used_names.add(names[i])
+        maybe = [
+            j for j in range(len(circles))
+            if circles[j].scan != circles[i].scan
+            and match_mm < np.linalg.norm(P[j] - P[i]) <= warn_mm
+        ]
+        if maybe:
+            j = min(maybe, key=lambda j: np.linalg.norm(P[j] - P[i]))
+            if frozenset((i, j)) in warned:
+                continue
+            warned.add(frozenset((i, j)))
+            warnings.append(
+                f"{circles[i].scan} {circles[i].source} (new name {names[i]}): "
+                f"{circles[j].scan} {circles[j].source} is {np.linalg.norm(P[j] - P[i]):.1f} mm away; "
+                "if it is the same sticker, give both the same name"
+            )
 
     new = []
     by_name: dict[str, list[int]] = {}

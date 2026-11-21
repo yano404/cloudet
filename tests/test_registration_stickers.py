@@ -53,6 +53,21 @@ def test_marker_circle_stats_center_scatter_and_height():
     assert st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
 
 
+def test_rim_band_selection_takes_height_from_the_group():
+    rng = np.random.default_rng(1)
+    group = _sticker_cloud(rng)
+    group = np.vstack([group, [[5.0, -3.0, 40.0]] * 20])  # other structure above: outside the slab
+    c = Circle(center=np.array([5.0, -3.0, 0.0]), normal=np.array([0, 0, 1.0]),
+               diameter_mm=2 * R, diameter_fixed=True)
+    d = np.linalg.norm(group[:, :2] - [5.0, -3.0], axis=1)
+    band = group[np.abs(d - R) < 0.4]  # what a rim selection holds
+    rim = np.abs(np.linalg.norm(band[:, :2] - [5.0, -3.0], axis=1) - R) < 0.05
+    assert marker_circle_stats(band, c, rim)["normal_offset_mm"] is None
+    st = marker_circle_stats(band, c, rim, height_points=group)
+    assert st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+    assert st["center_sigma_mm"] is not None
+
+
 def test_marker_circle_stats_without_ring_points_has_no_offset():
     c = Circle(center=np.zeros(3), normal=np.array([0, 0, 1.0]), diameter_mm=2 * R)
     th = np.linspace(0, 2 * np.pi, 50, endpoint=False)
@@ -129,6 +144,19 @@ def test_merge_names_by_label_and_position(tmp_path):
     assert not out.warnings
     again = merge_stickers(circles, out.markers)  # re-export replaces, does not duplicate
     assert len(again.markers) == len(out.markers)
+
+
+def test_names_win_over_positions_and_near_misses_are_reported(tmp_path):
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), "M1"), _cir(1, (300, 0, 0))])
+    b = _cloudet_project(tmp_path / "b", [_cir(0, (6, 0, 0), "M1"), _cir(1, (308, 0, 0))])
+    out = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
+    by = {(o.scan, o.note): o.marker for o in out.markers}
+    assert by[("scan_a", "face/cir0")] == by[("scan_b", "face/cir0")] == "M1"  # 6 mm apart, same name
+    assert by[("scan_a", "face/cir1")] != by[("scan_b", "face/cir1")]  # unnamed, 8 mm: not merged
+    text = "\n".join(out.warnings)
+    assert "M1: centers 6.00 mm apart" in text
+    near = [w for w in out.warnings if "give both the same name" in w]
+    assert len(near) == 1 and "8.0 mm away" in near[0]
 
 
 def test_merge_warns_on_wrong_names(tmp_path):
