@@ -3,9 +3,12 @@
 ## Launching
 
 ```bash
-cloudet --cloud /path/to/scan.ply
-cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
+cloudet ~/surveys/proj1                          # new or existing project
+cloudet ~/surveys/proj1 --cloud /path/to/scan.ply  # open (or add) this scan
 ```
+
+A new (empty) project folder is a multi-scan project; add the point clouds
+with **PROJECT → Add scans** (see [Multi-scan projects](#multi-scan-projects)).
 
 ## Project layout
 
@@ -36,8 +39,9 @@ cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
 
 ## Workflow
 
-1. Set the output folder under **PROJECT**
-2. Load the point cloud under **SOURCE**
+1. Open or create the project folder under **PROJECT** (**Browse…**)
+2. **Add scans**, then open a scan in the **PROJECT** scan list
+   (double-click; older single-scan projects: load the cloud under **SOURCE**)
 3. **Pick** faces on the 3D view — each click seeds a connected planar region
 4. **Fit** to compute the plane equation
 5. Inspect the residual u–v map and histogram in the **Residuals** tab
@@ -46,8 +50,9 @@ cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
 
 ## Multi-scan projects
 
-A project folder that contains `scans.json` (see [Registration inputs](registration.md))
-opens as a multi-scan project:
+A new project is a multi-scan project, also with a single scan. A folder
+opens as one when it contains `scans.json` (see [Registration inputs](registration.md))
+or is new (no `manifest.json` or saved groups):
 
 ```text
 <project>/
@@ -57,15 +62,31 @@ opens as a multi-scan project:
   scans/<scan_id>/           one ordinary project per scan (manifest.json, groups/, cache/)
 ```
 
-- **PROJECT → Scan** switches scans. If the open scan's groups differ from
-  the saved ones you are asked to save, discard, or cancel. The chosen scan's
-  cloud (path from `scans.json`) and saved groups are loaded; only one cloud is
-  in memory. The first visit of a scan builds its display / pick caches
-  (a few seconds for 16 M points); later visits reuse them.
-- **SOURCE** Open / Load are disabled: the cloud comes from `scans.json`.
-- **Import…** copies an existing single-scan project (groups, manifest, cache)
-  into `scans/<scan_id>/`. The project must have been made on the same cloud
-  (same point count) and the scan must not have groups yet.
+- **PROJECT → Add scans** (also in the **Project** menu) adds PLY files, or
+  all PLY files of a folder. The clouds are referenced where they are
+  (`scans.json` holds paths relative to the project folder), not copied.
+  Ids come from the file names (`…_scan_12.ply` → `scan_12`) and can be
+  edited in the dialog; the first scan of a project is the fixed one. When
+  no scan is open, the first added scan is opened.
+- The **PROJECT** scan list shows the scans (colour, points, circles); the
+  open scan is bold. Double-click a scan (or select it and **Open**) to
+  switch. If the open scan's groups differ from the saved ones you are asked
+  to save, discard, or cancel. The chosen scan's cloud (path from
+  `scans.json`) and saved groups are loaded; only one cloud is in memory. The
+  first visit of a scan builds its display / pick caches (a few seconds for
+  16 M points); later visits reuse them.
+- Check a scan in the list to show its cloud and saved circles (with names;
+  **Names** toggles them) together with the open scan, in that scan's
+  colour. They are view only: picking stays on the open scan. A scan's
+  display points come from its own display cache (`scans/<id>/cache/`); the
+  first time a scan is shown without having been opened, its cloud is read
+  once and decimated.
+- The **SOURCE** card is hidden: the cloud comes from `scans.json`, and the
+  open scan's file and point counts are shown under the project name.
+- **Project → Import single-scan project into a scan…** copies an older
+  single-scan project (groups, manifest, cache) into `scans/<scan_id>/`. The
+  project must have been made on the same cloud (same point count) and the
+  scan must not have groups yet.
 - The **Markers** dock lists the circles of all scans (from the saved group
   files; the open scan from memory): name, position, height, centre σ,
   warnings, and the sticker name it would be exported as with the number of
@@ -77,7 +98,8 @@ opens as a multi-scan project:
   `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
 
-A folder without `scans.json` opens as a single-scan project, as before.
+A folder of the older single-scan layout (`manifest.json` or saved groups,
+no `scans.json`) still opens as a single-scan project.
 
 ## Residual QC
 

@@ -231,6 +231,8 @@ class AppCommonMixin:
             self.source_meta_label.setText(
                 f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
             )
+        if getattr(self, "_ms_root", None) is not None and hasattr(self, "_update_project_labels"):
+            self._update_project_labels()
 
     def _sync_action_states(self):
         if not hasattr(self, "fit_btn"):

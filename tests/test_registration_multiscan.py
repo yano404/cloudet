@@ -15,15 +15,20 @@ from cloudet.project.store import SourceInfo, prune_groups, save_group, save_man
 from cloudet.fit.picking import PickParams
 from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
 from cloudet.registration.multiscan import (
+    add_scans,
     groups_fingerprint,
     import_single_project,
     is_multiscan,
+    is_new_project,
     load_scan_docs,
+    ply_files_in,
+    propose_scans,
     scan_dir,
+    scan_display_xyz,
     sticker_table,
     write_stickers,
 )
-from cloudet.registration.scans import save_scans
+from cloudet.registration.scans import load_scans, save_scans
 from cloudet.registration.stickers import merge_stickers, StickerCircle
 
 
@@ -67,6 +72,50 @@ def _root(tmp_path, ids=("scan_5", "scan_6"), n_points=100):
         scans.append(Scan(sid, f"ply/{sid}.ply", fixed=k == 0))
     save_scans(root, ScanSet(scans))
     return root
+
+
+def test_new_project_gets_scans_from_files_without_copying(tmp_path):
+    root = tmp_path / "new"
+    root.mkdir()
+    (root / "settings.json").write_text("{}")
+    assert is_new_project(root) and not is_multiscan(root)
+    data = tmp_path / "data"
+    data.mkdir()
+    for k in (6, 5):
+        write_ply_xyz(data / f"surface_scan_{k}.ply", np.zeros((10 + k, 3)))
+    (data / "notes.txt").write_text("")
+    files = ply_files_in(data)
+    assert [f.name for f in files] == ["surface_scan_5.ply", "surface_scan_6.ply"]
+
+    new = propose_scans(root, files)
+    assert [(s.id, s.n_points, s.fixed) for s in new] == [("scan_5", 15, True), ("scan_6", 16, False)]
+    assert new[0].cloud == "../data/surface_scan_5.ply"
+    scans = add_scans(root, new)
+    assert is_multiscan(root) and not is_new_project(root)
+    assert scan_dir(root, "scan_6").is_dir() and not list(root.rglob("*.ply"))
+
+    assert propose_scans(root, files, scans) == []
+    other = tmp_path / "other"
+    other.mkdir()
+    write_ply_xyz(other / "scan_5.ply", np.zeros((3, 3)))
+    (again,) = propose_scans(root, [other / "scan_5.ply"], scans)
+    assert again.id == "scan_5_2" and not again.fixed
+
+    old = tmp_path / "old"
+    _save_project(old, [])
+    assert not is_new_project(old)
+
+
+def test_scan_display_points_are_decimated_once_and_cached_in_the_scan(tmp_path):
+    root = _root(tmp_path, n_points=500)
+    scan = load_scans(root).get("scan_6")
+    calls = []
+    kw = dict(voxel_size=0.0, max_points=100, backend="numpy")
+    xyz = scan_display_xyz(root, scan, on_decimate=calls.append, **kw)
+    assert calls == [500] and 0 < len(xyz) <= 100
+    again = scan_display_xyz(root, scan, on_decimate=calls.append, **kw)
+    assert calls == [500] and np.array_equal(again, xyz)
+    assert (scan_dir(root, "scan_6") / "cache").is_dir()
 
 
 def test_import_single_project_checks_size_and_refuses_overwrite(tmp_path):
@@ -154,6 +203,7 @@ pytest.importorskip("PySide6")
 if "pyvista" not in sys.modules:
     sys.modules["pyvista"] = MagicMock()
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
 
 from cloudet.core.plyio import read_ply_xyz  # noqa: E402
@@ -227,14 +277,19 @@ class _Harness(MultiScanMixin, AppCommonMixin, QMainWindow):
 
 
 def _choose(win, sid):
-    win._on_scan_chosen(win.scan_combo.findData(sid))
+    win._ms_choose(sid)
+
+
+def _rows(win):
+    t = win.sc_tree
+    return {t.topLevelItem(i).data(0, Qt.UserRole): t.topLevelItem(i) for i in range(t.topLevelItemCount())}
 
 
 def test_switching_asks_for_unsaved_groups_and_reloads(qapp, tmp_path):
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
     win = _Harness(root)
-    assert win.ms_row.isVisibleTo(win) and win.scan_combo.count() == 3
+    assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == ["scan_5", "scan_6"]
 
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
@@ -248,14 +303,14 @@ def test_switching_asks_for_unsaved_groups_and_reloads(qapp, tmp_path):
 
     win.answers = ["cancel"]
     _choose(win, "scan_6")
-    assert win._ms_current == "scan_5" and win.scan_combo.currentData() == "scan_5"
+    assert win._ms_current == "scan_5" and _rows(win)["scan_5"].text(0) == "scan_5  (open)"
 
     win.answers = ["save"]
     _choose(win, "scan_6")
     assert win.saved == 1 and win._ms_current == "scan_6"
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert len(win.groups) == 1 and not win._ms_dirty()
-    assert "1 circles" in win.scan_combo.itemText(win.scan_combo.findData("scan_5"))
+    assert _rows(win)["scan_5"].text(2) == "1"
 
     win.groups = []
     win.answers = ["discard"]
@@ -269,9 +324,54 @@ def test_switching_asks_for_unsaved_groups_and_reloads(qapp, tmp_path):
     assert load_scan_docs(root, "scan_5") == []  # deleted groups do not come back
 
 
+def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
+    root = tmp_path / "new"
+    root.mkdir()
+    win = _Harness(root)
+    assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == [None]
+    assert not win.ms_import_act.isEnabled() and win.ms_add_files_act.isEnabled()
+
+    data = tmp_path / "data"
+    data.mkdir()
+    for k in (5, 6):
+        write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
+    assert win._ms_add(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
+    assert win._ms_current == "scan_5" and len(win.full_points) == 25
+    assert win.project_dir == scan_dir(root, "scan_5") and win.ms_import_act.isEnabled()
+    assert list(_rows(win)) == ["scan_5", "scan_6"]
+
+    win._ms_open_cloud(data / "s_6.ply")
+    assert win._ms_current == "scan_6" and len(win.full_points) == 26
+    write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
+    win._ms_open_cloud(data / "s_7.ply")
+    assert win._ms_current == "scan_7" and len(_rows(win)) == 3
+
+
+def test_scans_list_toggles_overlays_and_opens_scans(qapp, tmp_path):
+    root = _root(tmp_path, ids=("scan_5", "scan_6", "scan_7"))
+    _save_project(scan_dir(root, "scan_6"), [_feature(0, (1, 2, 3)), _feature(1, (5, 2, 3))])
+    win = _Harness(root)
+    _choose(win, "scan_5")
+    items = _rows(win)
+    assert items["scan_5"].text(0) == "scan_5  (open)" and items["scan_6"].text(2) == "2"
+    assert not items["scan_5"].flags() & Qt.ItemIsUserCheckable
+
+    items["scan_6"].setCheckState(0, Qt.Checked)
+    assert win._ms_overlay_ids == {"scan_6"}
+    items["scan_7"].setSelected(True)
+    assert win.ms_open_btn.isEnabled()
+    win._ms_open_selected()
+    assert win._ms_current == "scan_7"
+    rows = _rows(win)
+    assert not win.ms_open_btn.isEnabled()  # the selected scan is now the open one
+    assert rows["scan_6"].checkState(0) == Qt.Checked and rows["scan_5"].checkState(0) == Qt.Unchecked
+    rows["scan_6"].setCheckState(0, Qt.Unchecked)
+    assert win._ms_overlay_ids == set()
+
+
 def test_single_project_folder_hides_scan_row(qapp, tmp_path):
     d = tmp_path / "single"
-    d.mkdir()
+    _save_project(d, [])
     win = _Harness(d)
     assert not win.ms_row.isVisibleTo(win)
     assert not win._ms_dirty()

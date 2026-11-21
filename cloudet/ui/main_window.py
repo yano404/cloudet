@@ -162,6 +162,8 @@ class CloudetAppWindow(
             self.cloud_label.setToolTip(self.cloud_edit_path)
         self._update_source_meta()
         self._ms_setup(self.project_dir)
+        if cloud_path and self._ms_root is not None:
+            self._guard(lambda: self._ms_open_cloud(cloud_path))
         self._update_project_labels()
 
 

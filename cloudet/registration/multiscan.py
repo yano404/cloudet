@@ -9,11 +9,17 @@ Layout::
       scans/<scan_id>/           an ordinary single-scan project
         manifest.json  groups/  cache/
 
-A folder with ``scans.json`` opens as a multi-scan project in the GUI; the
-per-scan folders are read and written by the unchanged single-project code.
-This module holds the GUI-independent parts: importing an existing
-single-scan project, the "unsaved groups" fingerprint, and the sticker table
-and export over all scans (from the saved group JSON, no point clouds).
+A folder with ``scans.json`` opens as a multi-scan project in the GUI, and so
+does a new folder (no ``manifest.json`` or saved groups); ``scans.json`` is
+written when the first scans are added. Clouds stay where they are
+(``scans.json`` holds paths relative to the root). Only a folder of the older
+single-scan layout opens as a single-scan project. The per-scan folders are
+read and written by the unchanged single-project code.
+
+This module holds the GUI-independent parts: adding scans, importing an
+existing single-scan project, the "unsaved groups" fingerprint, and the
+sticker table and export over all scans (from the saved group JSON, no point
+clouds).
 """
 
 from __future__ import annotations
@@ -21,15 +27,27 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
+from cloudet.core.neighbors import display_xyz
+from cloudet.core.plyio import read_ply_count, read_ply_xyz
+from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
 from cloudet.project.store import _jsonable_fit_summary, load_group_docs, load_manifest
 from cloudet.registration.markers import load_markers, markers_path, save_markers
-from cloudet.registration.scans import scans_path
+from cloudet.registration.scans import (
+    Scan,
+    ScanSet,
+    _natural_key,
+    load_scans,
+    resolve_cloud_path,
+    save_scans,
+    scan_set_from_files,
+    scans_path,
+)
 from cloudet.registration.stickers import (
     STICKER_CLASS,
     StickerMerge,
@@ -41,11 +59,16 @@ from cloudet.registration.stickers import (
 __all__ = [
     "SCANS_SUBDIR",
     "StickerRow",
+    "add_scans",
     "groups_fingerprint",
     "import_single_project",
     "is_multiscan",
+    "is_new_project",
     "live_group_docs",
     "load_scan_docs",
+    "ply_files_in",
+    "propose_scans",
+    "scan_display_xyz",
     "scan_dir",
     "sticker_table",
     "write_stickers",
@@ -56,6 +79,97 @@ SCANS_SUBDIR = "scans"
 
 def is_multiscan(root: str | Path) -> bool:
     return scans_path(root).is_file()
+
+
+def is_new_project(root: str | Path) -> bool:
+    """No ``scans.json``, ``manifest.json`` or saved groups (settings may exist)."""
+    root = Path(root)
+    return not (
+        scans_path(root).is_file()
+        or (root / "manifest.json").is_file()
+        or any((root / "groups").glob("group_*.json"))
+    )
+
+
+def ply_files_in(folder: str | Path) -> list[Path]:
+    """The ``*.ply`` files directly in ``folder``, in natural order."""
+    files = [p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() == ".ply"]
+    return sorted(files, key=_natural_key)
+
+
+def propose_scans(
+    root: str | Path, files: Iterable[str | Path], existing: ScanSet | None = None
+) -> list[Scan]:
+    """Scans for ``files`` to add to ``existing`` (not written).
+
+    Ids come from the file names (see ``scan_set_from_files``), made unique
+    against ``existing``; files already in ``existing`` are skipped. The
+    first scan of an empty project is the fixed one. ``n_points`` is read
+    from the PLY headers.
+    """
+    root = Path(root)
+    existing = existing or ScanSet()
+    seen = {resolve_cloud_path(root, s).resolve() for s in existing}
+    new: list[Path] = []
+    for f in map(Path, files):
+        if f.resolve() not in seen:
+            seen.add(f.resolve())
+            new.append(f)
+    if not new:
+        return []
+    used = set(existing.ids())
+    out = []
+    for s in scan_set_from_files(root, new, fixed_first=len(existing) == 0):
+        sid, k = s.id, 2
+        while sid in used:
+            sid, k = f"{s.id}_{k}", k + 1
+        used.add(sid)
+        path = resolve_cloud_path(root, s)
+        try:
+            n = read_ply_count(path)
+        except (OSError, ValueError, KeyError) as e:
+            raise ValueError(f"{path.name}: not a readable PLY ({e})") from e
+        out.append(replace(s, id=sid, n_points=n))
+    return out
+
+
+def scan_display_xyz(
+    root: str | Path,
+    scan: Scan,
+    *,
+    voxel_size: float,
+    max_points: int,
+    backend: str,
+    on_decimate=None,
+) -> np.ndarray:
+    """Display points of ``scan`` (the cache its own folder uses when it is open).
+
+    On a cache miss the full cloud is read once, decimated and cached;
+    ``on_decimate(n_points)`` is called before that.
+    """
+    cloud = resolve_cloud_path(root, scan)
+    d = scan_dir(root, scan.id)
+    n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
+    kw = dict(voxel_size=voxel_size, max_points=max_points, backend=backend)
+    xyz = load_display_xyz(d, n, cloud, **kw)
+    if xyz is not None:
+        return xyz
+    if on_decimate is not None:
+        on_decimate(n)
+    full = read_ply_xyz(cloud)
+    xyz = display_xyz(full, voxel_size, max_points, backend=backend)
+    save_display_xyz(d, xyz, cloud, len(full), **kw)
+    return xyz
+
+
+def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
+    """Append ``new`` to ``<root>/scans.json`` (created if missing) and make their folders."""
+    existing = load_scans(root) or ScanSet()
+    scans = ScanSet(list(existing.scans) + list(new))
+    save_scans(root, scans)
+    for s in new:
+        scan_dir(root, s.id).mkdir(parents=True, exist_ok=True)
+    return scans
 
 
 def scan_dir(root: str | Path, scan_id: str) -> Path:

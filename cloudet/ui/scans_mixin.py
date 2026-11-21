@@ -1,8 +1,10 @@
 """Multi-scan projects: scan switcher (PROJECT card) and the Markers dock.
 
-A project folder with ``scans.json`` is a multi-scan project: each scan's
-groups live in ``scans/<scan_id>/`` (an ordinary single-scan project) and
-only one scan's cloud is in memory. Switching saves or discards the open
+A project folder with ``scans.json``, or a new folder, is a multi-scan
+project: clouds are added with Add scans (files or a folder; they are
+referenced, not copied), each scan's groups live in ``scans/<scan_id>/`` (an
+ordinary single-scan project) and only one scan's cloud is in memory.
+Switching saves or discards the open
 scan's groups (asked when they differ from disk), then loads the chosen
 scan's cloud (from ``scans.json``) and saved groups. The Markers dock lists
 the circles of every scan from the group JSON and exports the stickers to
@@ -11,15 +13,19 @@ the circles of every scan from the group JSON and exports the stickers to
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pyvista as pv
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
-    QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
@@ -27,32 +33,71 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from cloudet.core.plyio import read_ply_xyz
+from cloudet.core.plyio import read_ply_count
 from cloudet.project.store import prune_groups
 from cloudet.registration.multiscan import (
+    add_scans,
     groups_fingerprint,
     import_single_project,
     is_multiscan,
+    is_new_project,
     live_group_docs,
     load_scan_docs,
+    ply_files_in,
+    propose_scans,
     scan_dir,
+    scan_display_xyz,
     sticker_table,
     write_stickers,
 )
-from cloudet.registration.scans import load_scans, resolve_cloud_path
+from cloudet.project.schema import circle_from_json
+from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
 from cloudet.ui.feature_mixin import sigma_text
 from cloudet.ui.qt_helpers import route_vtk_messages_to_file
 from cloudet.ui.widgets import UI_STYLE
 
 MARKER_COLUMNS = ("Scan", "Name", "Export as", "Scans", "x", "y", "z", "h µm", "σ µm", "mis %", "Status")
+OVERLAY_COLORS = ("#e07b39", "#3a8fd6", "#4f9e4f", "#a85aa8", "#c9a227", "#d65a7a", "#3fa8a0", "#8a6d3b")
+OPEN_SCAN_COLOR = "#d1d1d1"  # the base cloud's grey
+
+
+def _rings(circles: list[dict], n: int = 64):
+    """Polylines of circle rims and their centers / names, from saved circle JSON."""
+    pts, lines, centers, names = [], [], [], []
+    for c in circles:
+        try:
+            cir = circle_from_json(c)
+        except (KeyError, TypeError, ValueError):
+            continue
+        nrm = np.asarray(cir.normal, dtype=np.float64)
+        nrm = nrm / max(float(np.linalg.norm(nrm)), 1e-12)
+        tmp = np.array([1.0, 0.0, 0.0]) if abs(nrm[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        u = np.cross(nrm, tmp)
+        u /= np.linalg.norm(u)
+        v = np.cross(nrm, u)
+        t = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+        ring = np.asarray(cir.center) + 0.5 * float(cir.diameter_mm) * (
+            np.cos(t)[:, None] * u + np.sin(t)[:, None] * v
+        )
+        k = sum(len(p) for p in pts)
+        pts.append(ring)
+        lines.extend([n + 1, *range(k, k + n), k])
+        centers.append(np.asarray(cir.center, dtype=np.float64))
+        names.append(str(c.get("name") or f"cir{int(c.get('circle_index', 0))}"))
+    if not pts:
+        return None, None, None, []
+    return np.vstack(pts), np.asarray(lines, dtype=np.int64), np.vstack(centers), names
 
 
 class MultiScanMixin:
@@ -67,68 +112,133 @@ class MultiScanMixin:
 
     def _build_scan_row(self, lay) -> None:
         self.ms_row = QWidget()
-        row = QHBoxLayout(self.ms_row)
+        col = QVBoxLayout(self.ms_row)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        self.sc_tree = QTreeWidget()
+        self.sc_tree.setHeaderLabels(["Scan", "Points", "Circles"])
+        self.sc_tree.setRootIsDecorated(False)
+        self.sc_tree.header().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.sc_tree.setMinimumHeight(110)
+        self.sc_tree.setMaximumHeight(170)
+        self.sc_tree.setToolTip(
+            "Scans of this project. Check a scan to show its cloud and saved circles with the "
+            "open one (view only; picking stays on the open scan). Double-click (or Open) to "
+            "open a scan: the open scan's groups are saved or discarded first."
+        )
+        self.sc_tree.itemChanged.connect(lambda item, c: self._guard(lambda: self._on_scan_item_changed(item)))
+        self.sc_tree.itemDoubleClicked.connect(
+            lambda item, c: self._guard(lambda: self._ms_choose(item.data(0, Qt.UserRole)))
+        )
+        self.sc_tree.itemSelectionChanged.connect(self._ms_sync_open_btn)
+        col.addWidget(self.sc_tree)
+        row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(QLabel("Scan"))
-        self.scan_combo = QComboBox()
-        self.scan_combo.setToolTip(
-            "Scans of this project (scans.json). Choosing one saves or discards the "
-            "open scan's groups, then loads the chosen scan's cloud and groups."
+        self.ms_open_btn = QPushButton("Open")
+        self.ms_open_btn.setObjectName("secondaryBtn")
+        self.ms_open_btn.setToolTip("Open the selected scan (same as double-click).")
+        self.ms_open_btn.clicked.connect(lambda: self._guard(self._ms_open_selected))
+        row.addWidget(self.ms_open_btn)
+        self.sc_names_cb = QCheckBox("Names")
+        self.sc_names_cb.setChecked(True)
+        self.sc_names_cb.setToolTip("Show the names of the circles of checked scans.")
+        self.sc_names_cb.toggled.connect(lambda _=None: self._guard(self._ms_draw_overlays, busy=False))
+        row.addWidget(self.sc_names_cb)
+        row.addStretch(1)
+        self.ms_add_btn = QPushButton("Add scans")
+        self.ms_add_btn.setObjectName("secondaryBtn")
+        self.ms_add_btn.setToolTip(
+            "Add point clouds (PLY) as scans of this project. The files are referenced "
+            "where they are, not copied."
         )
-        self.scan_combo.activated.connect(lambda i: self._guard(lambda: self._on_scan_chosen(i)))
-        row.addWidget(self.scan_combo, stretch=1)
-        self.ms_import_btn = QPushButton("Import…")
-        self.ms_import_btn.setObjectName("secondaryBtn")
-        self.ms_import_btn.setToolTip(
-            "Copy an existing single-scan Cloudet project (groups, manifest) into a scan of this project."
-        )
-        self.ms_import_btn.clicked.connect(lambda: self._guard(self._ms_import))
-        row.addWidget(self.ms_import_btn)
+        menu = QMenu(self.ms_add_btn)
+        menu.addAction("PLY files…", lambda: self._guard(self._ms_add_files))
+        menu.addAction("All PLY files in a folder…", lambda: self._guard(self._ms_add_folder))
+        self.ms_add_btn.setMenu(menu)
+        row.addWidget(self.ms_add_btn)
+        col.addLayout(row)
         lay.addWidget(self.ms_row)
         self.ms_row.hide()
+        self._build_project_menu()
+
+    def _ms_selected_sid(self) -> str | None:
+        items = self.sc_tree.selectedItems() if hasattr(self, "sc_tree") else []
+        return items[0].data(0, Qt.UserRole) if items else None
+
+    def _ms_sync_open_btn(self) -> None:
+        if hasattr(self, "ms_open_btn"):
+            sid = self._ms_selected_sid()
+            self.ms_open_btn.setEnabled(sid is not None and sid != self._ms_current)
+
+    def _ms_open_selected(self) -> None:
+        self._ms_choose(self._ms_selected_sid())
+
+    def _build_project_menu(self) -> None:
+        menu = self.menuBar().addMenu("Project")
+        menu.addAction("Open or create project folder…", lambda: self._guard(self._browse_project, busy=False))
+        menu.addSeparator()
+        self.ms_add_files_act = menu.addAction("Add scans (PLY files)…", lambda: self._guard(self._ms_add_files))
+        self.ms_add_folder_act = menu.addAction(
+            "Add scans (all PLY files in a folder)…", lambda: self._guard(self._ms_add_folder)
+        )
+        menu.addSeparator()
+        self.ms_import_act = menu.addAction(
+            "Import single-scan project into a scan…", lambda: self._guard(self._ms_import)
+        )
+        self.ms_import_act.setToolTip(
+            "Copy the groups of an older single-scan Cloudet project into a scan of this project."
+        )
+        self._ms_sync_actions()
+
+    def _ms_sync_actions(self) -> None:
+        multi = self._ms_root is not None
+        for name in ("ms_add_files_act", "ms_add_folder_act"):
+            if hasattr(self, name):
+                getattr(self, name).setEnabled(multi)
+        if hasattr(self, "ms_import_act"):
+            self.ms_import_act.setEnabled(multi and bool(self._ms_scan_ids()))
 
     def _ms_setup(self, path: Path) -> None:
-        """Enter multi-scan mode if ``path`` has scans.json, else leave it."""
+        """Multi-scan mode for a folder with scans.json or a new folder, else single-scan."""
         self._ms_current = None
         self._ms_saved_fp = None
-        if is_multiscan(path):
+        self._ms_overlay_ids = set()
+        self._ms_overlay_cache = {}
+        self._ms_point_counts = {}
+        if is_multiscan(path) or is_new_project(path):
             self._ms_root = Path(path)
-            self._ms_scans = load_scans(path)
+            self._ms_scans = load_scans(path) or ScanSet()
         else:
             self._ms_root = None
             self._ms_scans = None
         multi = self._ms_root is not None
         if hasattr(self, "ms_row"):
             self.ms_row.setVisible(multi)
-            self._ms_fill_combo()
+        self._ms_fill_scan_list()
+        self._ms_sync_actions()
         for name in ("open_cloud_btn", "load_cloud_btn"):
             if hasattr(self, name):
                 getattr(self, name).setEnabled(not multi)
+        if hasattr(self, "source_card"):
+            self.source_card.setVisible(not multi)
         if hasattr(self, "markers_dock"):
             self.markers_dock.setVisible(multi)
+        self._ms_draw_overlays()
         if multi:
-            self._status(f"multi-scan project: {len(self._ms_scan_ids())} scans; choose one under PROJECT → Scan")
+            n = len(self._ms_scan_ids())
+            if n:
+                self._status(f"multi-scan project: {n} scans; open one in the PROJECT list (double-click)")
+            else:
+                self._status("new project: add point clouds under PROJECT → Add scans")
             self._markers_refresh(reload_disk=True)
 
     def _ms_scan_ids(self) -> list[str]:
         return [s.id for s in self._ms_scans.enabled()] if self._ms_scans is not None else []
 
-    def _ms_fill_combo(self) -> None:
-        if not hasattr(self, "scan_combo"):
-            return
-        self.scan_combo.blockSignals(True)
-        self.scan_combo.clear()
-        if self._ms_root is not None:
-            self.scan_combo.addItem("— choose a scan —", None)
-            for sid in self._ms_scan_ids():
-                n = sum(
-                    len((d.get("fit") or {}).get("circles") or [])
-                    for d in load_scan_docs(self._ms_root, sid)
-                )
-                self.scan_combo.addItem(f"{sid}   ({n} circles)" if n else sid, sid)
-            k = self.scan_combo.findData(self._ms_current)
-            self.scan_combo.setCurrentIndex(max(k, 0))
-        self.scan_combo.blockSignals(False)
+    def _ms_saved_circles(self, sid: str) -> list[dict]:
+        return [
+            c for d in load_scan_docs(self._ms_root, sid) for c in (d.get("fit") or {}).get("circles") or []
+        ]
 
     def _ms_dirty(self) -> bool:
         if self._ms_root is None or self._ms_current is None or self._ms_saved_fp is None:
@@ -157,7 +267,7 @@ class MultiScanMixin:
         if self._ms_root is not None and self._ms_current is not None:
             self._ms_saved_fp = groups_fingerprint(self.groups)
             self._markers_refresh(reload_disk=True)
-            self._ms_fill_combo()
+            self._ms_fill_scan_list()
 
     def _ms_confirm_leave(self, action: str) -> bool:
         if not self._ms_dirty():
@@ -169,13 +279,11 @@ class MultiScanMixin:
             self._ms_save_current()
         return True
 
-    def _on_scan_chosen(self, index: int) -> None:
-        sid = self.scan_combo.itemData(index)
+    def _ms_choose(self, sid: str | None) -> None:
+        """Open scan ``sid`` (asking about unsaved groups of the open one)."""
         if sid is None or sid == self._ms_current:
-            self._ms_fill_combo()
             return
         if not self._ms_confirm_leave(f"Save before switching to {sid}?"):
-            self._ms_fill_combo()
             return
         self._ms_switch(sid)
 
@@ -241,17 +349,105 @@ class MultiScanMixin:
         if sid == self._ms_current and len(self.full_points):
             n = len(self.full_points)
         else:
-            scan = next(s for s in self._ms_scans.scans if s.id == sid)
-            n = len(read_ply_xyz(resolve_cloud_path(self._ms_root, scan)))
+            n = read_ply_count(resolve_cloud_path(self._ms_root, self._ms_scans.get(sid)))
         if sid == self._ms_current and self.groups:
             raise FileExistsError(f"{sid} already has groups open; import into a scan without groups")
         dest = import_single_project(self._ms_root, sid, src, expected_n_points=n)
         if sid == self._ms_current:
             self._load_all()
         self._ms_mark_saved()
-        self._ms_fill_combo()
+        self._ms_fill_scan_list()
         self._markers_refresh(reload_disk=True)
         self._status(f"imported {src} into {dest}")
+
+    def _ms_add_files(self) -> None:
+        if self._ms_root is None:
+            raise ValueError("not a multi-scan project")
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Add scans: point clouds", str(self._ms_root), "Point clouds (*.ply);;All files (*)"
+        )
+        if files:
+            self._ms_add([Path(f) for f in files])
+
+    def _ms_add_folder(self) -> None:
+        if self._ms_root is None:
+            raise ValueError("not a multi-scan project")
+        folder = QFileDialog.getExistingDirectory(self, "Add scans: folder of PLY files", str(self._ms_root))
+        if not folder:
+            return
+        files = ply_files_in(folder)
+        if not files:
+            raise ValueError(f"no .ply files in {folder}")
+        self._ms_add(files)
+
+    def _ms_add(self, files: list[Path], *, confirm: bool = True) -> list[str]:
+        """Add ``files`` as scans; open the first one when no scan is open. Returns the new ids."""
+        proposed = propose_scans(self._ms_root, files, self._ms_scans)
+        if not proposed:
+            self._status("those clouds are already scans of this project")
+            return []
+        if confirm:
+            proposed = self._ms_edit_scans(proposed)
+            if not proposed:
+                return []
+        self._ms_scans = add_scans(self._ms_root, proposed)
+        self._ms_fill_scan_list()
+        self._ms_sync_actions()
+        self._markers_refresh(reload_disk=True)
+        ids = [s.id for s in proposed]
+        self._status(f"added {len(ids)} scans: {', '.join(ids)}")
+        if self._ms_current is None:
+            self._ms_switch(ids[0])
+        return ids
+
+    def _ms_edit_scans(self, proposed):
+        """Dialog to check the new scans and edit their ids; None if cancelled."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Add scans")
+        lay = QVBoxLayout(dlg)
+        note = QLabel(
+            "The clouds are referenced where they are (paths relative to the project folder "
+            "are written to scans.json). Edit an id by double-clicking it."
+        )
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        table = QTableWidget(len(proposed), 3)
+        table.setHorizontalHeaderLabels(["Scan id", "Cloud", "Points"])
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        for i, s in enumerate(proposed):
+            table.setItem(i, 0, QTableWidgetItem(s.id))
+            for j, text in ((1, s.cloud), (2, f"{s.n_points:,}" if s.n_points is not None else "")):
+                item = QTableWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                table.setItem(i, j, item)
+        lay.addWidget(table)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(dlg.accept)
+        box.rejected.connect(dlg.reject)
+        lay.addWidget(box)
+        dlg.resize(720, min(160 + 30 * len(proposed), 640))
+        while dlg.exec() == QDialog.Accepted:
+            try:
+                edited = [replace(s, id=table.item(i, 0).text().strip()) for i, s in enumerate(proposed)]
+                ScanSet(list(self._ms_scans.scans) + edited)
+                return edited
+            except ValueError as e:
+                QMessageBox.warning(self, "Add scans", str(e))
+        return None
+
+    def _ms_open_cloud(self, cloud: str | Path) -> None:
+        """Startup ``--cloud`` in a multi-scan project: open its scan, adding it if new."""
+        if self._ms_root is None:
+            return
+        target = Path(cloud).expanduser().resolve()
+        sid = next(
+            (s.id for s in self._ms_scans if resolve_cloud_path(self._ms_root, s).resolve() == target), None
+        )
+        if sid is None:
+            (sid,) = self._ms_add([target], confirm=False)
+        if sid != self._ms_current:
+            self._ms_switch(sid)
 
     def _ms_project_label(self) -> str | None:
         if self._ms_root is None:
@@ -263,6 +459,145 @@ class MultiScanMixin:
             event.ignore()
             return
         super().closeEvent(event)
+
+    # ------------------------------------------------------------------
+    # Scan list (PROJECT card): open a scan, other scans as view-only overlays
+    # ------------------------------------------------------------------
+
+    def _ms_scan_color(self, sid: str) -> str:
+        if sid == self._ms_current:
+            return OPEN_SCAN_COLOR
+        ids = self._ms_scan_ids()
+        return OVERLAY_COLORS[ids.index(sid) % len(OVERLAY_COLORS)] if sid in ids else "#888888"
+
+    def _ms_scan_points(self, scan) -> int | None:
+        """``n_points`` from scans.json, else from the PLY header (remembered)."""
+        if scan.n_points is not None:
+            return scan.n_points
+        counts = self.__dict__.setdefault("_ms_point_counts", {})
+        if scan.id not in counts:
+            try:
+                counts[scan.id] = read_ply_count(resolve_cloud_path(self._ms_root, scan))
+            except (OSError, ValueError, KeyError):
+                counts[scan.id] = None
+        return counts[scan.id]
+
+    def _ms_fill_scan_list(self) -> None:
+        if not hasattr(self, "sc_tree"):
+            return
+        t = self.sc_tree
+        selected = self._ms_selected_sid()
+        t.blockSignals(True)
+        t.clear()
+        shown = getattr(self, "_ms_overlay_ids", set())
+        sids = self._ms_scan_ids() if self._ms_root is not None else []
+        if self._ms_root is not None and not sids:
+            item = QTreeWidgetItem(["No scans yet: Add scans →", "", ""])
+            item.setFlags(Qt.NoItemFlags)
+            t.addTopLevelItem(item)
+        for sid in sids:
+            scan = self._ms_scans.get(sid)
+            is_open = sid == self._ms_current
+            docs = live_group_docs(self.groups) if is_open else getattr(self, "_mk_disk_docs", {}).get(sid)
+            if docs is None:
+                docs = load_scan_docs(self._ms_root, sid)
+            n_cir = sum(len((d.get("fit") or {}).get("circles") or []) for d in docs)
+            n_pts = self._ms_scan_points(scan)
+            item = QTreeWidgetItem([
+                f"{sid}  (open)" if is_open else sid,
+                f"{n_pts:,}" if n_pts is not None else "?",
+                str(n_cir),
+            ])
+            item.setData(0, Qt.UserRole, sid)
+            pix = QPixmap(12, 12)
+            pix.fill(QColor(self._ms_scan_color(sid)))
+            item.setIcon(0, QIcon(pix))
+            if is_open:
+                font = QFont(item.font(0))
+                font.setBold(True)
+                item.setFont(0, font)
+                item.setCheckState(0, Qt.Checked)
+                item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+                item.setToolTip(0, "The open scan (always shown; picking works on it).")
+            else:
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(0, Qt.Checked if sid in shown else Qt.Unchecked)
+            t.addTopLevelItem(item)
+            if sid == selected:
+                item.setSelected(True)
+        t.blockSignals(False)
+        self._ms_sync_open_btn()
+
+    def _on_scan_item_changed(self, item) -> None:
+        sid = item.data(0, Qt.UserRole)
+        if sid is None or sid == self._ms_current:
+            return
+        if item.checkState(0) == Qt.Checked:
+            self._ms_overlay_ids.add(sid)
+        else:
+            self._ms_overlay_ids.discard(sid)
+            for key in [k for k in self._ms_overlay_cache if k[0] == sid]:
+                del self._ms_overlay_cache[key]
+        self._ms_draw_overlays()
+
+    def _ms_overlay_points(self, sid: str) -> np.ndarray:
+        v = self.settings.view
+        key = (sid, float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
+        if key not in self._ms_overlay_cache:
+
+            def note(n):
+                self._status(f"{sid}: decimating {n:,} points for display (once; cached in the scan's folder) ...")
+                QApplication.processEvents()
+
+            self._ms_overlay_cache[key] = scan_display_xyz(
+                self._ms_root, self._ms_scans.get(sid),
+                voxel_size=key[1], max_points=key[2], backend=key[3], on_decimate=note,
+            )
+        return self._ms_overlay_cache[key]
+
+    def _ms_draw_overlays(self, *, render: bool = True) -> None:
+        """(Re)draw the checked scans other than the open one, in the current view frame."""
+        if not hasattr(self, "plotter"):
+            return
+        old = getattr(self, "_ms_overlay_actors", [])
+        for name in old:
+            self.plotter.remove_actor(name, render=False)
+        self._ms_overlay_actors = []
+        sids = [
+            s for s in self._ms_scan_ids()
+            if s in getattr(self, "_ms_overlay_ids", set()) and s != self._ms_current
+        ] if self._ms_root is not None else []
+        v = self.settings.view
+        names_on = not hasattr(self, "sc_names_cb") or self.sc_names_cb.isChecked()
+        for sid in sids:
+            color = self._ms_scan_color(sid)
+            name = f"ms_overlay_{sid}"
+            self.plotter.add_points(
+                self._to_view_points(self._ms_overlay_points(sid)),
+                name=name, color=color, point_size=v.base_point_size,
+                render_points_as_spheres=False, reset_camera=False, pickable=False,
+            )
+            self._ms_overlay_actors.append(name)
+            pts, lines, centers, labels = _rings(self._ms_saved_circles(sid))
+            if pts is None:
+                continue
+            ring = pv.PolyData(self._to_view_points(pts))
+            ring.lines = lines
+            name = f"ms_overlay_cir_{sid}"
+            self.plotter.add_mesh(ring, name=name, color=color, line_width=2.0, reset_camera=False, pickable=False)
+            self._ms_overlay_actors.append(name)
+            if names_on:
+                name = f"ms_overlay_lbl_{sid}"
+                self.plotter.add_point_labels(
+                    self._to_view_points(centers), [f"{sid}:{s}" for s in labels], name=name,
+                    font_size=11, text_color=color, show_points=False, shape=None,
+                    always_visible=True, reset_camera=False,
+                )
+                self._ms_overlay_actors.append(name)
+        if sids and not old and not len(self.full_points):
+            self.plotter.reset_camera()
+        if render:
+            self.plotter.render()
 
     # ------------------------------------------------------------------
     # Markers dock
@@ -402,6 +737,7 @@ class MultiScanMixin:
             if len(merged.warnings) > 3:
                 text += " …"
         self.mk_summary.setText(text)
+        self._ms_fill_scan_list()
 
     def _markers_export(self) -> None:
         if self._ms_root is None:

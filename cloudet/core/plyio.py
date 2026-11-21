@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["read_ply_xyz", "write_ply_xyz"]
+__all__ = ["read_ply_count", "read_ply_xyz", "write_ply_xyz"]
 
 _PLY_TYPES = {
     "char": "i1", "int8": "i1",
@@ -202,6 +202,12 @@ def read_ply_xyz(path: str | Path) -> np.ndarray:
             return np.ascontiguousarray(data)
 
         return _read_binary_xyz(path, offset, n_vertex, props)
+
+
+def read_ply_count(path: str | Path) -> int:
+    """Number of vertices of a PLY file, from its header only."""
+    with open(path, "rb") as f:
+        return _parse_header(f)[1]
 
 
 def write_ply_xyz(path: str | Path, points: np.ndarray, binary: bool = True) -> None:

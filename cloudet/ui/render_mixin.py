@@ -51,6 +51,8 @@ class RenderMixin:
     def _refresh_base_actor(self):
         self.plotter.remove_actor("base", render=False)
         self._n_displayed = 0
+        if hasattr(self, "_ms_draw_overlays"):
+            self._ms_draw_overlays(render=False)
         if len(self.full_points) == 0:
             self._base_display_xyz = None
             return

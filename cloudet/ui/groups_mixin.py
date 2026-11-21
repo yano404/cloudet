@@ -126,7 +126,8 @@ class GroupsMixin:
         self.browse_project_btn = QPushButton("Browse...")
         self.browse_project_btn.setObjectName("secondaryBtn")
         self.browse_project_btn.setToolTip(
-            "Choose the output folder for groups/, settings.json, and manifest.json."
+            "Open a project folder, or choose an empty folder to start a new project "
+            "(then add point clouds with Add scans)."
         )
         self.browse_project_btn.clicked.connect(
             lambda: self._guard(self._browse_project, busy=False)
@@ -155,6 +156,7 @@ class GroupsMixin:
         source_row.addWidget(self.load_cloud_btn)
         s_lay.addLayout(source_row)
         gl.addWidget(source_card)
+        self.source_card = source_card
 
         pick_card, p_lay = _make_collapsible_card("PICK")
         mode_row = QHBoxLayout()
@@ -1048,7 +1050,17 @@ class GroupsMixin:
         label = getattr(self, "_ms_project_label", lambda: None)() or self.project_dir.name
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
-        self.project_meta_label.setText(resolved)
+        meta = resolved
+        if getattr(self, "_ms_root", None) is not None:
+            # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
+            meta = str(self._ms_root.resolve())
+            if len(self.full_points):
+                meta = (
+                    f"{Path(self._source_cloud_path()).name}\n"
+                    f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
+                )
+        self.project_meta_label.setText(meta)
+        self.project_meta_label.setToolTip(resolved)
         self.setWindowTitle(f"cloudet - {label}")
 
     def _write_form_from_settings(self):
@@ -1102,7 +1114,7 @@ class GroupsMixin:
     def _browse_project(self):
         path = QFileDialog.getExistingDirectory(
             self,
-            "Select project folder",
+            "Open or create project folder",
             str(self.project_dir),
         )
         if not path:
@@ -2130,7 +2142,7 @@ class GroupsMixin:
 
     def _save_all(self):
         if getattr(self, "_ms_root", None) is not None and getattr(self, "_ms_current", None) is None:
-            raise ValueError("multi-scan project: choose a scan first (PROJECT → Scan)")
+            raise ValueError("multi-scan project: open a scan first (PROJECT scan list)")
         if not self.groups:
             raise ValueError("no groups to save")
         for g in self.groups:
