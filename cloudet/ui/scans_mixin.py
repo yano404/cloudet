@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pyvista as pv
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -762,6 +762,8 @@ class MultiScanMixin:
             self._ms_commit_current()
             if self._ms_current != sid and load_cloud and len(self.full_points):
                 self._ms_cloud_cache_put(self._ms_current)
+        if hasattr(self, "_cancel_grid_worker"):
+            self._cancel_grid_worker()
         self._clear_all()
         self.full_points = np.zeros((0, 3))
         self.grid = None
@@ -818,6 +820,14 @@ class MultiScanMixin:
             self._status(
                 f"{sid} ({phase}): {len(self.full_points):,} points, {len(self.groups)} groups"
             )
+            # Build the pick index in the background when missing (RAM restore
+            # may already include a grid).
+            if (
+                self.grid is None
+                and len(self.full_points)
+                and hasattr(self, "_schedule_grid_build")
+            ):
+                QTimer.singleShot(0, self._schedule_grid_build)
         else:
             self._status(
                 f"{sid} ({phase}): {len(self.groups)} groups (index only; "

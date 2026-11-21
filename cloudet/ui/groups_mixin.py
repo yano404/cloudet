@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -95,6 +95,31 @@ from cloudet.ui.feature_mixin import feature_quality_text
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.qt_helpers import route_vtk_messages_to_file
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget, group_color
+
+
+class _GridWorker(QThread):
+    """Build a :class:`VoxelHashGrid` off the UI thread."""
+
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, points: np.ndarray, cell_size: float, token: int, parent=None):
+        super().__init__(parent)
+        self.points = points
+        self.cell_size = float(cell_size)
+        self.token = int(token)
+        self.cancel = False
+
+    def run(self) -> None:
+        try:
+            grid = VoxelHashGrid(self.points, cell_size=self.cell_size)
+        except Exception as e:  # reported on the UI thread
+            if not self.cancel:
+                self.failed.emit(f"{type(e).__name__}: {e}")
+            return
+        if self.cancel:
+            return
+        self.finished_ok.emit(grid)
 
 
 class GroupsMixin:
@@ -1234,6 +1259,83 @@ class GroupsMixin:
             getattr(self, "cloud_path", "") or getattr(self, "cloud_edit_path", "") or ""
         ).strip()
 
+    def _cancel_grid_worker(self) -> None:
+        """Ignore / stop any in-flight background spatial-index build."""
+        worker = getattr(self, "_grid_worker", None)
+        if worker is None:
+            return
+        worker.cancel = True
+        try:
+            worker.finished_ok.disconnect(self._on_grid_worker_ok)
+        except (RuntimeError, TypeError):
+            pass
+        try:
+            worker.failed.disconnect(self._on_grid_worker_failed)
+        except (RuntimeError, TypeError):
+            pass
+        self._grid_worker = None
+        self._grid_worker_token = int(getattr(self, "_grid_worker_token", 0)) + 1
+
+    def _schedule_grid_build(self) -> None:
+        """Start a background spatial index after a cloud is opened (multi-scan)."""
+        if len(getattr(self, "full_points", ())) == 0:
+            return
+        if getattr(self, "grid", None) is not None:
+            return
+        # Disk cache hit is cheap — do it on the UI thread and skip the worker.
+        cell = VoxelHashGrid.cell_size_for_radius(
+            self.settings.detection.local_radius_mm
+        )
+        source = self._source_cloud_path()
+        cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
+        if source:
+            cached = load_voxel_grid(
+                cache_dir, self.full_points, source, cell
+            )
+            if cached is not None:
+                self.grid = cached
+                self._status("spatial index ready (cached)")
+                return
+        worker = getattr(self, "_grid_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        self._cancel_grid_worker()
+        token = int(getattr(self, "_grid_worker_token", 0)) + 1
+        self._grid_worker_token = token
+        self._status(
+            f"building spatial index in background "
+            f"({len(self.full_points):,} pts, cell={cell:.1f} mm) ..."
+        )
+        worker = _GridWorker(self.full_points, cell, token, parent=self)
+        worker.finished_ok.connect(self._on_grid_worker_ok)
+        worker.failed.connect(self._on_grid_worker_failed)
+        self._grid_worker = worker
+        worker.start()
+
+    def _on_grid_worker_ok(self, grid: VoxelHashGrid) -> None:
+        worker = getattr(self, "_grid_worker", None)
+        if worker is None or worker.token != getattr(self, "_grid_worker_token", -1):
+            return
+        if len(getattr(self, "full_points", ())) == 0:
+            return
+        self.grid = grid
+        source = self._source_cloud_path()
+        if source:
+            cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
+            try:
+                save_voxel_grid(cache_dir, self.grid, source)
+            except Exception:
+                traceback.print_exc()
+        self._grid_worker = None
+        self._status("spatial index ready")
+
+    def _on_grid_worker_failed(self, msg: str) -> None:
+        worker = getattr(self, "_grid_worker", None)
+        if worker is None or worker.token != getattr(self, "_grid_worker_token", -1):
+            return
+        self._grid_worker = None
+        self._status(f"spatial index failed: {msg}")
+
     def _ensure_grid(self) -> VoxelHashGrid:
         if len(self.full_points) == 0:
             raise ValueError("no cloud loaded")
@@ -1242,6 +1344,22 @@ class GroupsMixin:
         )
         if self.grid is not None and self.grid.cell_size == cell:
             return self.grid
+        # Wait for an in-flight background build (first Pick while building).
+        worker = getattr(self, "_grid_worker", None)
+        if worker is not None and worker.isRunning():
+            self._status(
+                f"building spatial index ({len(self.full_points):,} pts, "
+                f"cell={cell:.1f} mm) — please wait ..."
+            )
+            QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
+            try:
+                while worker.isRunning():
+                    QApplication.processEvents()
+                    worker.wait(50)
+            finally:
+                QApplication.restoreOverrideCursor()
+            if self.grid is not None and self.grid.cell_size == cell:
+                return self.grid
         source = self._source_cloud_path()
         cache_dir = getattr(self, "_ms_cache_dir", lambda: self.project_dir)()
         if source:
@@ -1256,8 +1374,12 @@ class GroupsMixin:
             f"building spatial index ({len(self.full_points):,} pts, "
             f"cell={cell:.1f} mm) ..."
         )
+        QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         QApplication.processEvents()
-        self.grid = VoxelHashGrid(self.full_points, cell_size=cell)
+        try:
+            self.grid = VoxelHashGrid(self.full_points, cell_size=cell)
+        finally:
+            QApplication.restoreOverrideCursor()
         if source:
             save_voxel_grid(cache_dir, self.grid, source)
         self._status("spatial index ready")
