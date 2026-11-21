@@ -1,0 +1,162 @@
+"""Sticker circles: fit statistics, markers.json schema, export, per-class weights."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.core.circle import Circle, marker_circle_stats
+from cloudet.registration import (
+    MarkerSet,
+    Observation,
+    Scan,
+    ScanSet,
+    adjust,
+    load_markers,
+    merge_stickers,
+    save_markers,
+    sticker_observations,
+)
+from cloudet.registration.markers import parse_markers_text
+from cloudet.registration.se3 import apply, make_transform, so3_exp
+
+R = 10.16
+
+
+def _sticker_cloud(rng, center=(5.0, -3.0, 0.0), height=0.3, noise=0.01):
+    """Face z=0 with a raised disc (sticker) whose rim is dense; normal +z."""
+    face = rng.uniform(-30, 30, size=(6000, 2))
+    r = np.linalg.norm(face - np.asarray(center[:2]), axis=1)
+    face = face[r > R + 0.3]
+    disc = rng.uniform(-R, R, size=(3000, 2))
+    disc = disc[np.linalg.norm(disc, axis=1) < R - 0.3] + np.asarray(center[:2])
+    th = rng.uniform(0, 2 * np.pi, 800)
+    rim = np.c_[np.cos(th), np.sin(th)] * R + np.asarray(center[:2])
+    pts = np.vstack([
+        np.c_[face, np.zeros(len(face))],
+        np.c_[disc, np.full(len(disc), height)],
+        np.c_[rim, np.zeros(len(rim))],
+    ])
+    return pts + rng.normal(scale=noise, size=pts.shape)
+
+
+def test_marker_circle_stats_center_scatter_and_height():
+    rng = np.random.default_rng(0)
+    pts = _sticker_cloud(rng)
+    c = Circle(center=np.array([5.0, -3.0, 0.0]), normal=np.array([0, 0, 1.0]),
+               diameter_mm=2 * R, diameter_fixed=True)
+    rim = np.abs(np.linalg.norm(pts[:, :2] - [5.0, -3.0], axis=1) - R) < 0.05
+    st = marker_circle_stats(pts, c, rim)
+    assert 0 < st["center_sigma_mm"] < 0.005
+    assert st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+
+
+def test_marker_circle_stats_without_ring_points_has_no_offset():
+    c = Circle(center=np.zeros(3), normal=np.array([0, 0, 1.0]), diameter_mm=2 * R)
+    th = np.linspace(0, 2 * np.pi, 50, endpoint=False)
+    rim = np.c_[np.cos(th) * R, np.sin(th) * R, np.zeros(50)]
+    st = marker_circle_stats(rim, c, np.ones(50, dtype=bool))
+    assert st["normal_offset_mm"] is None
+
+
+def test_observation_schema_roundtrip(tmp_path):
+    obs = [
+        Observation("scan_1", "T1", (1.0, 2.0, 3.0)),
+        Observation("scan_1", "S001", (4.0, 5.0, 6.0), sigma_mm=0.05, kind="sticker",
+                    normal=(0.0, 0.0, 2.0), offset_mm=0.31, fit_sigma_mm=0.012),
+    ]
+    save_markers(tmp_path, MarkerSet(obs, sigma_mm=0.02))
+    doc = json.loads((tmp_path / "registration" / "markers.json").read_text())
+    assert "class" not in doc["observations"][0]
+    assert doc["observations"][1]["class"] == "sticker"
+    back = load_markers(tmp_path)
+    assert back.observations[0].kind == "cone"
+    s = back.observations[1]
+    assert (s.kind, s.normal, s.offset_mm, s.fit_sigma_mm) == ("sticker", (0.0, 0.0, 1.0), 0.31, 0.012)
+    assert back.classes() == ["cone", "sticker"]
+
+
+def test_class_column_in_text_and_validation():
+    rows = parse_markers_text("scan,marker,x,y,z,class\nscan_1,S1,0,0,0,Sticker\nscan_1,T1,1,1,1,\n")
+    assert [o.kind for o in rows] == ["sticker", "cone"]
+    with pytest.raises(ValueError, match="class"):
+        Observation("scan_1", "X", (0, 0, 0), kind="Bad Name")
+    with pytest.raises(ValueError, match="normal"):
+        Observation("scan_1", "X", (0, 0, 0), normal=(0, 0, 0))
+
+
+def _cloudet_project(path, circles):
+    (path / "groups").mkdir(parents=True)
+    doc = {"group_id": 0, "name": "face", "fit": {"planes": [], "circles": circles}}
+    (path / "groups" / "group_000.json").write_text(json.dumps(doc))
+    return path
+
+
+def _cir(i, center, name=None, **extra):
+    d = {"circle_index": i, "center": list(center), "normal": [0, 0, 1], "diameter_mm": 20.32,
+         "diameter_fixed": True, **extra}
+    if name:
+        d["name"] = name
+    return d
+
+
+def test_merge_names_by_label_and_position(tmp_path):
+    a = _cloudet_project(tmp_path / "a", [
+        _cir(0, (0, 0, 0), "M1", center_sigma_mm=0.01, normal_offset_mm=0.3),
+        _cir(1, (500, 0, 0)),
+        _cir(2, (0, 800, 0)),
+    ])
+    b = _cloudet_project(tmp_path / "b", [
+        _cir(0, (1.0, 0.5, 0)),          # unnamed, next to M1
+        _cir(1, (500.8, 0.2, 0)),        # unnamed, next to scan_a's unnamed one
+        _cir(2, (300, 300, 0), "M9"),
+    ])
+    circles = sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b")
+    cones = MarkerSet([Observation("scan_a", "T1", (9, 9, 9)), Observation("scan_b", "S001", (8, 8, 8))],
+                      sigma_mm=0.02)
+    out = merge_stickers(circles, cones)
+    names = {(o.scan, o.note): o.marker for o in out.markers if o.kind == "sticker"}
+    assert names[("scan_b", "face/cir0")] == "M1"
+    assert names[("scan_a", "face/cir1")] == names[("scan_b", "face/cir1")] == "S002"  # S001 is taken
+    assert names[("scan_a", "face/cir2")] == "S003"
+    assert [o.marker for o in out.markers if o.kind == "cone"] == ["T1", "S001"]
+    m1 = next(o for o in out.markers if o.marker == "M1" and o.scan == "scan_a")
+    assert (m1.fit_sigma_mm, m1.offset_mm, m1.sigma_mm) == (0.01, 0.3, 0.05)
+    row = next(r for r in out.rows if r["name"] == "M1")
+    assert row["scans"] == ["scan_a", "scan_b"] and row["spread_mm"] == pytest.approx(np.hypot(1, 0.5))
+    assert not out.warnings
+    again = merge_stickers(circles, out.markers)  # re-export replaces, does not duplicate
+    assert len(again.markers) == len(out.markers)
+
+
+def test_merge_warns_on_wrong_names(tmp_path):
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), "M1"), _cir(1, (100, 0, 0), "M1")])
+    b = _cloudet_project(tmp_path / "b", [_cir(0, (50, 0, 0), "M1")])
+    out = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
+    text = " ".join(out.warnings)
+    assert "used more than once in scan_a" in text
+    assert "apart across scans" in text
+
+
+def test_sticker_class_gets_its_own_variance_factor():
+    rng = np.random.default_rng(3)
+    truth = {"s1": np.eye(4), "s2": make_transform(so3_exp([2e-4, -1e-4, 3e-4]), [0.3, -0.2, 0.1])}
+    world = {f"T{k}": rng.uniform(-400, 400, 3) for k in range(6)}
+    world |= {f"S{k}": rng.uniform(-600, 600, 3) for k in range(10)}
+    obs = []
+    for m, X in world.items():
+        sticker = m.startswith("S")
+        for s in ("s1", "s2"):
+            noise = rng.normal(scale=0.1 if sticker else 0.02, size=3)
+            x = apply(np.linalg.inv(truth[s]), X) + noise
+            obs.append(Observation(s, m, tuple(x), kind="sticker" if sticker else "cone",
+                                   sigma_mm=0.05 if sticker else None))
+    scans = ScanSet([Scan("s1", "a.ply", fixed=True), Scan("s2", "b.ply")])
+    res = adjust(scans, MarkerSet(obs, sigma_mm=0.02), variance_components=True)
+    assert set(res.classes) == {"markers", "markers:sticker", "edges"}
+    assert res.classes["markers:sticker"].count == 20
+    assert res.classes["markers:sticker"].weight_scale == pytest.approx(0.25, rel=0.6)  # (0.05/0.1)^2
+    assert res.classes["markers"].weight_scale == pytest.approx(1.0, rel=0.6)
+    assert {o.kind for o in res.observations} == {"cone", "sticker"}

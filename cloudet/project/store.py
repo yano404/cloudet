@@ -286,6 +286,8 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
         "n_selected",
         "inlier_indices_file",
         "inlier_n",
+        "center_sigma_mm",
+        "normal_offset_mm",
     )
     circles = fit_summary.get("circles")
     if isinstance(circles, list):
@@ -883,6 +885,8 @@ def load_fitted_circle(
         "reasons": entry.get("reasons", []),
         "n_points": entry.get("n_points"),
         "diameter_fixed": bool(entry.get("diameter_fixed", False)),
+        "center_sigma_mm": entry.get("center_sigma_mm"),
+        "normal_offset_mm": entry.get("normal_offset_mm"),
     }
     return FittedCircle(
         group_id=int(doc["group_id"]),

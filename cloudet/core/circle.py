@@ -26,6 +26,7 @@ __all__ = [
     "Circle",
     "CircleFitResult",
     "fit_circle_2d_lsq",
+    "marker_circle_stats",
     "ransac_circle",
     "robust_fit_circle",
 ]
@@ -168,6 +169,73 @@ class CircleFitResult:
     @property
     def n_inliers(self) -> int:
         return int(np.count_nonzero(self.inlier_mask))
+
+
+def marker_circle_stats(
+    points: np.ndarray,
+    circle: Circle,
+    inlier_mask: np.ndarray,
+    *,
+    n_bootstrap: int = 50,
+    seed: int = 0,
+    inside_frac: float = 0.7,
+    ring: tuple[float, float] = (1.1, 1.5),
+    min_points: int = 5,
+) -> dict:
+    """Center scatter and sticker height of a fitted marker circle.
+
+    ``points`` are the points the circle was fitted on (the selection),
+    ``inlier_mask`` its rim inliers.
+
+    * ``center_sigma_mm``: bootstrap of the rim inliers (refit on the same
+      plane, same diameter mode); largest in-plane std of the center. Only
+      the statistical scatter of this fit — use it to spot bad fits, not as
+      a measurement weight (surface errors shared by nearby points are not
+      in it).
+    * ``normal_offset_mm``: median height of the points inside
+      ``inside_frac × R`` minus that of the ring ``ring × R`` outside the
+      rim, along ``circle.normal`` (a sticker on a face is positive when the
+      normal points out of the face). ``None`` with fewer than ``min_points``
+      on either side.
+    """
+    pts = np.asarray(points, dtype=np.float64)
+    mask = np.asarray(inlier_mask, dtype=bool)
+    u, v = _uv_basis(circle.normal)
+    xy = _to_uv(pts, circle.center, u, v)
+    R = circle.radius_mm
+
+    rim = xy[mask]
+    centers = []
+    if len(rim) >= 3:
+        rng = np.random.default_rng(int(seed))
+        for _ in range(int(n_bootstrap)):
+            s = rim[rng.integers(0, len(rim), len(rim))]
+            try:
+                c, _ = fit_circle_2d_lsq(
+                    s, diameter_mm=circle.diameter_mm, diameter_fixed=circle.diameter_fixed
+                )
+            except ValueError:
+                continue
+            centers.append(c)
+    sigma = None
+    if len(centers) >= 3:
+        cov = np.cov(np.asarray(centers).T)
+        sigma = float(np.sqrt(max(float(np.linalg.eigvalsh(cov)[-1]), 0.0)))
+
+    r = np.linalg.norm(xy, axis=1)
+    h = (pts - circle.center) @ circle.normal
+    inside = h[r < inside_frac * R]
+    outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
+    offset = None
+    if len(inside) >= min_points and len(outside) >= min_points:
+        offset = float(np.median(inside) - np.median(outside))
+    return {
+        "center_sigma_mm": sigma,
+        "n_bootstrap": len(centers),
+        "normal_offset_mm": offset,
+        "n_inside": int(len(inside)),
+        "n_ring": int(len(outside)),
+    }
 
 
 def ransac_circle(

@@ -29,6 +29,14 @@ Format (version 1)::
 * ``sigma_mm``: optional default measurement noise per coordinate; an
   observation may override it. Omitted = estimated from the data later.
 * ``use``: ``false`` keeps the row but leaves it out of registration.
+* ``class``: kind of marker, ``"cone"`` (default; contact probe in a cone) or
+  e.g. ``"sticker"`` (photogrammetry target fitted in the laser points).
+  Each class gets its own variance factor in the adjustment.
+* ``normal`` (unit vector) and ``offset_mm`` (sticker height along it):
+  optional, for stickers; not used by the adjustment yet.
+* ``fit_sigma_mm``: optional statistical scatter of the fit that produced
+  ``xyz`` (e.g. a circle center bootstrap). For spotting bad fits only; it
+  is **not** a weight (shared surface errors are not in it).
 
 Observations can also be imported from CSV / pasted spreadsheet text with
 :func:`parse_markers_text` / :func:`read_markers_csv`.
@@ -39,6 +47,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -46,6 +55,7 @@ from typing import Iterable
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
 __all__ = [
+    "DEFAULT_CLASS",
     "MARKERS_DIR",
     "MARKERS_FILE",
     "MARKERS_VERSION",
@@ -61,6 +71,8 @@ __all__ = [
 MARKERS_DIR = "registration"
 MARKERS_FILE = "markers.json"
 MARKERS_VERSION = 1
+DEFAULT_CLASS = "cone"
+_CLASS_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 _TRUE = {"1", "true", "yes", "y", "t", "on", "はい"}
 _FALSE = {"0", "false", "no", "n", "f", "off", "いいえ", ""}
@@ -76,6 +88,10 @@ class Observation:
     use: bool = True
     sigma_mm: float | None = None
     note: str = ""
+    kind: str = DEFAULT_CLASS
+    normal: tuple[float, float, float] | None = None
+    offset_mm: float | None = None
+    fit_sigma_mm: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.scan, str) or not self.scan.strip():
@@ -93,6 +109,21 @@ class Observation:
                 raise ValueError(
                     f"{self.scan}/{self.marker}: sigma_mm must be a positive number"
                 )
+        where = f"{self.scan}/{self.marker}"
+        if not isinstance(self.kind, str) or not _CLASS_RE.match(self.kind):
+            raise ValueError(f"{where}: class must be a short lowercase name (got {self.kind!r})")
+        if self.normal is not None:
+            n = tuple(float(v) for v in self.normal)
+            norm = math.sqrt(sum(v * v for v in n)) if len(n) == 3 else 0.0
+            if not (math.isfinite(norm) and norm > 0):
+                raise ValueError(f"{where}: normal must be a non-zero 3-vector")
+            object.__setattr__(self, "normal", tuple(v / norm for v in n))
+        if self.offset_mm is not None and not math.isfinite(self.offset_mm):
+            raise ValueError(f"{where}: offset_mm must be finite")
+        if self.fit_sigma_mm is not None and not (
+            math.isfinite(self.fit_sigma_mm) and self.fit_sigma_mm >= 0
+        ):
+            raise ValueError(f"{where}: fit_sigma_mm must be >= 0")
 
 
 @dataclass
@@ -125,6 +156,10 @@ class MarkerSet:
         """Marker names that appear, in first-seen order."""
         return list(dict.fromkeys(o.marker for o in self.observations))
 
+    def classes(self) -> list[str]:
+        """Marker classes that appear (``cone``, ``sticker``, …), first-seen order."""
+        return list(dict.fromkeys(o.kind for o in self.observations))
+
     def sigma_of(self, obs: Observation) -> float | None:
         """Noise per coordinate for ``obs`` (its own, else the default, else None)."""
         return obs.sigma_mm if obs.sigma_mm is not None else self.sigma_mm
@@ -143,6 +178,14 @@ def _obs_to_json(o: Observation) -> dict:
         d["sigma_mm"] = float(o.sigma_mm)
     if o.note:
         d["note"] = o.note
+    if o.kind != DEFAULT_CLASS:
+        d["class"] = o.kind
+    if o.normal is not None:
+        d["normal"] = [float(v) for v in o.normal]
+    if o.offset_mm is not None:
+        d["offset_mm"] = float(o.offset_mm)
+    if o.fit_sigma_mm is not None:
+        d["fit_sigma_mm"] = float(o.fit_sigma_mm)
     return d
 
 
@@ -153,6 +196,9 @@ def _obs_from_json(d: dict, index: int) -> Observation:
         if key not in d:
             raise ValueError(f"observations[{index}] is missing '{key}'")
     sigma = d.get("sigma_mm")
+    normal = d.get("normal")
+    offset = d.get("offset_mm")
+    fit_sigma = d.get("fit_sigma_mm")
     try:
         return Observation(
             scan=str(d["scan"]),
@@ -161,6 +207,10 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             use=bool(d.get("use", True)),
             sigma_mm=None if sigma is None else float(sigma),
             note=str(d.get("note", "")),
+            kind=str(d.get("class", DEFAULT_CLASS)),
+            normal=None if normal is None else tuple(normal),
+            offset_mm=None if offset is None else float(offset),
+            fit_sigma_mm=None if fit_sigma is None else float(fit_sigma),
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"observations[{index}]: {e}") from e
@@ -213,6 +263,7 @@ _ALIASES = {
     "use": ("use", "enabled"),
     "sigma_mm": ("sigma_mm", "sigma"),
     "note": ("note", "comment"),
+    "class": ("class", "kind", "type"),
 }
 _DEFAULT_ORDER = ("scan", "marker", "x", "y", "z")
 
@@ -306,6 +357,7 @@ def parse_markers_text(text: str) -> list[Observation]:
                     use=True if use_s is None else _parse_bool(use_s, where),
                     sigma_mm=float(sigma_s) if sigma_s else None,
                     note=cell("note") or "",
+                    kind=(cell("class") or DEFAULT_CLASS).lower(),
                 )
             )
         except ValueError as e:

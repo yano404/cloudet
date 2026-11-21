@@ -30,6 +30,12 @@ from cloudet.registration.markers import (
     read_markers_csv,
     save_markers,
 )
+from cloudet.registration.stickers import (
+    StickerCircle,
+    StickerMerge,
+    merge_stickers,
+    sticker_observations,
+)
 from cloudet.registration.scans import (
     Scan,
     ScanSet,
@@ -51,6 +57,8 @@ __all__ = [
     "PairEdge",
     "Scan",
     "ScanSet",
+    "StickerCircle",
+    "StickerMerge",
     "adjust",
     "check_markers",
     "check_scans",
@@ -60,6 +68,7 @@ __all__ = [
     "load_scans",
     "marker_links",
     "markers_path",
+    "merge_stickers",
     "pair_icp",
     "parse_markers_text",
     "point_to_plane_information",
@@ -69,4 +78,5 @@ __all__ = [
     "save_scans",
     "scan_set_from_files",
     "scans_path",
+    "sticker_observations",
 ]

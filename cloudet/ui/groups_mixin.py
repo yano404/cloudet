@@ -90,7 +90,7 @@ from cloudet.ui.constants import (
     FIT_MAX_THRESHOLD_MM,
     SETTINGS_HELP_DEFAULT,
 )
-from cloudet.ui.plane_labels import plane_id_token, plane_label
+from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.qt_helpers import route_vtk_messages_to_file
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget, group_color
 
@@ -2521,6 +2521,10 @@ class GroupsMixin:
                     quality = f"{qflag}  radial {mad*1e3:.0f}um"
                     if c.get("diameter_fixed"):
                         quality += "  Φ fixed"
+                    if c.get("center_sigma_mm") is not None:
+                        quality += f"  center σ {float(c['center_sigma_mm'])*1e3:.0f}um"
+                    if c.get("normal_offset_mm") is not None:
+                        quality += f"  h {float(c['normal_offset_mm'])*1e3:+.0f}um"
                     center = np.asarray(
                         c.get("center", [0, 0, 0]), dtype=np.float64
                     ).reshape(3)
@@ -2532,7 +2536,7 @@ class GroupsMixin:
                     )
                     child = QTreeWidgetItem(
                         [
-                            f"cir{c.get('circle_index', c_i)}",
+                            circle_label(c),
                             geom,
                             f"{int(c.get('n_points', 0)):,}",
                             quality,
@@ -2543,7 +2547,9 @@ class GroupsMixin:
                         Qt.UserRole,
                         ("circle", g["id"], int(c.get("circle_index", c_i))),
                     )
-                    child.setFlags(child.flags() & ~Qt.ItemIsUserCheckable)
+                    child.setFlags(
+                        (child.flags() | Qt.ItemIsEditable) & ~Qt.ItemIsUserCheckable
+                    )
                     for col in range(4):
                         child.setToolTip(col, geom)
                     if (
@@ -2627,6 +2633,37 @@ class GroupsMixin:
         self._sync_action_states()
         self._reduction_fill_bind_combo()
 
+    def _rename_circle(self, item, group_id, circle_index: int):
+        """Circle names are marker labels: the same sticker gets the same name in every scan."""
+        g = self._get_group(group_id)
+        circles = ((g or {}).get("fit") or {}).get("circles") or []
+        c = next((x for x in circles if int(x.get("circle_index", 0)) == circle_index), None)
+        if c is None:
+            return
+        default = f"cir{circle_index}"
+        new_name = item.text(0).strip().replace("/", "-") or default
+        clash = [
+            (other_g["name"], circle_label(o))
+            for other_g in self.groups
+            for o in ((other_g.get("fit") or {}).get("circles") or [])
+            if o is not c and new_name != default and circle_label(o) == new_name
+        ]
+        if clash:
+            self.tree.blockSignals(True)
+            item.setText(0, circle_label(c))
+            self.tree.blockSignals(False)
+            self._status(f"name {new_name!r} already used on {clash[0][0]}")
+            return
+        if new_name == default:
+            c.pop("name", None)
+        else:
+            c["name"] = new_name
+        if item.text(0) != new_name:
+            self.tree.blockSignals(True)
+            item.setText(0, new_name)
+            self.tree.blockSignals(False)
+        self._status(f"circle {default} → {new_name}")
+
     def _on_item_changed(self, item, column):
         data = item.data(0, Qt.UserRole)
         if not data:
@@ -2680,6 +2717,10 @@ class GroupsMixin:
                 and int(p.get("plane_index", 0)) == int(self._active_plane_index)
             ):
                 self._show_uv_for_selection()
+            return
+        if data[0] == "circle":
+            if column == 0:
+                self._rename_circle(item, data[1], int(data[2]))
             return
         if data[0] != "group":
             return

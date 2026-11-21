@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.array_backend import resolve_compute_backend
-from cloudet.core.circle import robust_fit_circle
+from cloudet.core.circle import marker_circle_stats, robust_fit_circle
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
 from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
@@ -1049,6 +1049,7 @@ class UvMixin:
             ransac_iterations=800,
         )
         t_end = time.perf_counter()
+        marker = marker_circle_stats(subset, cir_res.circle, cir_res.inlier_mask)
         cir_local = np.asarray(local, dtype=np.int64)[
             np.flatnonzero(cir_res.inlier_mask)
         ]
@@ -1071,6 +1072,8 @@ class UvMixin:
             "inlier_local": cir_local.astype(np.int64),
             "support_plane_index": int(p.get("plane_index", 0)),
             "n_selected": n_sel,
+            "center_sigma_mm": marker["center_sigma_mm"],
+            "normal_offset_mm": marker["normal_offset_mm"],
         }
         existing.append(circle_entry)
         fit["circles"] = existing
@@ -1097,9 +1100,13 @@ class UvMixin:
         self._refresh_active_plane_bbox()
         self._sync_action_states()
         mad = float(cir_res.stats_inliers.get("mad_sigma") or 0.0)
+        csig = marker["center_sigma_mm"]
+        off = marker["normal_offset_mm"]
+        extra = "" if csig is None else f" center σ≈{csig*1e3:.0f}um"
+        extra += "" if off is None else f" height {off*1e3:+.0f}um"
         self._status(
             f"{g['name']}: cir{next_index} Φ={cir_res.circle.diameter_mm:.3f}mm "
-            f"radial mad≈{mad*1e3:.0f}um {cir_res.status} "
+            f"radial mad≈{mad*1e3:.0f}um{extra} {cir_res.status} "
             f"(UV selection on {plane_label(p)}; "
             f"{len(existing)} circle(s) on this group)"
         )

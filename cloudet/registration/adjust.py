@@ -18,7 +18,9 @@ translation badly. Results are returned in the exported frame:
 ``x_registered = transforms[s] @ x_exported``.
 
 Diagnostics follow ``design notes``: per-class normalized residuals and variance
-factors (optionally re-weighted by variance component estimation), per-scan
+factors (optionally re-weighted by variance component estimation), with one
+class per marker class (cones ``markers``, stickers ``markers:sticker``, …)
+and one for the edges; per-scan
 posterior uncertainty at the scan's center (weak directions) and the number of
 links from a fixed scan.
 """
@@ -31,7 +33,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from cloudet.registration.markers import MarkerSet
+from cloudet.registration.markers import DEFAULT_CLASS, MarkerSet
 from cloudet.registration.scans import ScanSet
 from cloudet.registration.se3 import (
     shift_information,
@@ -49,6 +51,7 @@ __all__ = [
     "PairEdge",
     "ScanDiagnostics",
     "adjust",
+    "marker_class_key",
     "point_to_plane_information",
 ]
 
@@ -91,9 +94,18 @@ class PairEdge:
         )
 
 
+def marker_class_key(kind: str) -> str:
+    """Key in :attr:`Adjustment.classes` for marker class ``kind``.
+
+    Cones (the default class) keep the key ``"markers"``; other classes are
+    ``"markers:<kind>"`` (e.g. ``"markers:sticker"``).
+    """
+    return MARKERS if kind == DEFAULT_CLASS else f"{MARKERS}:{kind}"
+
+
 @dataclass(frozen=True)
 class ClassStats:
-    """Fit of one observation class (``markers`` or ``edges``).
+    """Fit of one observation class (``markers``, ``markers:<kind>`` or ``edges``).
 
     ``variance_factor`` is the estimated ``sigma0**2`` of the class with the
     weights as given (1 = the stated noise is right). With variance component
@@ -138,6 +150,7 @@ class ObservationResidual:
     marker: str
     residual_mm: np.ndarray  # registered observation - estimated marker
     sigma_mm: float
+    kind: str = "cone"
 
     @property
     def normalized(self) -> float:
@@ -266,6 +279,7 @@ def adjust(
     in_use = set(enabled)
 
     obs = []
+    obs_kind = []
     if markers is not None:
         for o in markers.used():
             if o.scan not in known:
@@ -280,6 +294,9 @@ def adjust(
                     f"{o.scan}/{o.marker}: no sigma_mm (set it in markers.json or pass default_sigma_mm)"
                 )
             obs.append((o.scan, o.marker, np.asarray(o.xyz, dtype=np.float64), float(sigma)))
+            obs_kind.append(o.kind)
+    obs_cls = [marker_class_key(k) for k in obs_kind]
+    class_keys = [MARKERS] + sorted(set(obs_cls) - {MARKERS}) + [EDGES]
 
     pairs = []
     for e in edges:
@@ -322,7 +339,7 @@ def adjust(
     for m in marker_names:
         X[m] = np.mean([x for _, mm, x, _ in obs_s if mm == m], axis=0)
 
-    scale = {MARKERS: 1.0, EDGES: 1.0}
+    scale = {c: 1.0 for c in class_keys}
     iterations = 0
     converged = False
     stats: dict[str, ClassStats] = {}
@@ -332,7 +349,9 @@ def adjust(
         converged = n == 0
         for _ in range(max_iterations if n else 0):
             iterations += 1
-            N, b, _, _ = _normal_equations(n, T, X, obs_s, edges_s, scan_col, marker_col, scale)
+            N, b, _, _ = _normal_equations(
+                n, T, X, obs_s, obs_cls, edges_s, scan_col, marker_col, scale
+            )
             _check_singular(N, free, marker_names)
             delta = np.linalg.solve(N, -b)
             for s, c in scan_col.items():
@@ -343,15 +362,16 @@ def adjust(
                 converged = True
                 break
 
-        N, b, Nc, chi = _normal_equations(n, T, X, obs_s, edges_s, scan_col, marker_col, scale)
+        N, b, Nc, chi = _normal_equations(
+            n, T, X, obs_s, obs_cls, edges_s, scan_col, marker_col, scale
+        )
         Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
-        counts = {MARKERS: len(obs_s), EDGES: len(edges_s)}
-        dofs = {
-            MARKERS: 3 * len(obs_s),
-            EDGES: sum(_rank(H) for *_, H in edges_s),
-        }
+        counts = {c: obs_cls.count(c) for c in class_keys}
+        counts[EDGES] = len(edges_s)
+        dofs = {c: 3 * counts[c] for c in class_keys}
+        dofs[EDGES] = sum(_rank(H) for *_, H in edges_s)
         factors = {}
-        for c in (MARKERS, EDGES):
+        for c in class_keys:
             red = dofs[c] - float(np.trace(Ninv @ Nc[c])) if n else float(dofs[c])
             vf = chi[c] / red if red > 1e-9 else float("nan")
             factors[c] = vf
@@ -420,9 +440,9 @@ def adjust(
             EdgeResidual(si, sj, e, float(e @ (scale[EDGES] * H) @ e), _rank(H))
         )
     obs_res = []
-    for (s, m, x, sig) in obs_s:
+    for (s, m, x, sig), kind in zip(obs_s, obs_kind):
         y = T[s][:3, :3] @ x + T[s][:3, 3]
-        obs_res.append(ObservationResidual(s, m, y - X[m], sig))
+        obs_res.append(ObservationResidual(s, m, y - X[m], sig, kind))
 
     return Adjustment(
         transforms=transforms,
@@ -441,24 +461,24 @@ def adjust(
     )
 
 
-def _normal_equations(n, T, X, obs_s, edges_s, scan_col, marker_col, scale):
+def _normal_equations(n, T, X, obs_s, obs_cls, edges_s, scan_col, marker_col, scale):
     N = np.zeros((n, n))
     b = np.zeros(n)
-    Nc = {MARKERS: np.zeros((n, n)), EDGES: np.zeros((n, n))}
-    chi = {MARKERS: 0.0, EDGES: 0.0}
+    Nc = {c: np.zeros((n, n)) for c in scale}
+    chi = {c: 0.0 for c in scale}
 
-    for s, m, x, sig in obs_s:
+    for (s, m, x, sig), cls in zip(obs_s, obs_cls):
         y = T[s][:3, :3] @ x + T[s][:3, 3]
         r = y - X[m]
-        w = scale[MARKERS] / sig**2
+        w = scale[cls] / sig**2
         cols, blocks = [], []
         if s in scan_col:
             cols.append(scan_col[s])
             blocks.append(np.hstack([-skew(y), np.eye(3)]))
         cols.append(marker_col[m])
         blocks.append(-np.eye(3))
-        _accumulate(N, Nc[MARKERS], b, cols, blocks, w * np.eye(3), r)
-        chi[MARKERS] += w * float(r @ r)
+        _accumulate(N, Nc[cls], b, cols, blocks, w * np.eye(3), r)
+        chi[cls] += w * float(r @ r)
 
     for si, sj, Tij, H in edges_s:
         e = _edge_error(T[si], Tij, T[sj])
