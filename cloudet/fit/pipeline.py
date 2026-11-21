@@ -13,7 +13,25 @@ from cloudet.core.array_backend import get_context
 from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 
-__all__ = ["residual_uv_map", "residual_cylinder_map"]
+__all__ = ["residual_uv_map", "residual_cylinder_map", "grid_bins_for_span"]
+
+# Residual-map grid limits when resolving ``bin_size_mm`` → bin counts.
+_MAP_MIN_BINS = 8
+_MAP_MAX_BINS = 1024
+
+
+def grid_bins_for_span(
+    span_mm: float,
+    bin_size_mm: float,
+    *,
+    min_bins: int = _MAP_MIN_BINS,
+    max_bins: int = _MAP_MAX_BINS,
+) -> int:
+    """Number of bins covering ``span_mm`` at about ``bin_size_mm`` per bin."""
+    bs = max(float(bin_size_mm), 1e-9)
+    if not np.isfinite(span_mm) or span_mm <= 0.0:
+        return int(min_bins)
+    return int(np.clip(int(np.ceil(float(span_mm) / bs)), min_bins, max_bins))
 
 
 def _seed_inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -191,8 +209,9 @@ def residual_uv_map(
     points: np.ndarray,
     plane: Plane,
     mask: np.ndarray | None = None,
-    bins: int = 200,
+    bins: int | tuple[int, int] | None = None,
     *,
+    bin_size_mm: float | None = None,
     return_points: bool = False,
     compute_backend: str = "auto",
     u_axis: np.ndarray | None = None,
@@ -209,6 +228,9 @@ def residual_uv_map(
     Pass ``u_axis`` / ``v_axis`` (and optionally ``center``) to lock the
     frame to a previous fit instead of recomputing the min-rect. Used so a
     selection refit keeps the same u–v orientation as the source plane.
+
+    Grid size: ``bin_size_mm`` (preferred) sets the target bin pitch in mm
+    along u and v (counts are clamped); or pass ``bins`` as an int / (nu, nv).
 
     Returns arrays suitable for plotting: per-bin mean signed residual
     and counts. Reveals spatial systematics (registration steps between
@@ -244,11 +266,27 @@ def residual_uv_map(
     n_ax = np.asarray(plane.normal, dtype=np.float64)
     nn = (pts - center) @ n_ax
 
+    u_span = float(uu.max() - uu.min()) if len(uu) else 0.0
+    v_span = float(vv.max() - vv.min()) if len(vv) else 0.0
+    if bin_size_mm is not None:
+        nu = grid_bins_for_span(u_span, bin_size_mm)
+        nv = grid_bins_for_span(v_span, bin_size_mm)
+        grid = (nu, nv)
+    elif bins is None:
+        grid = 400
+        nu = nv = 400
+    elif isinstance(bins, tuple):
+        grid = (int(bins[0]), int(bins[1]))
+        nu, nv = grid
+    else:
+        grid = int(bins)
+        nu = nv = grid
+
     if ctx.name == "cupy":
         xp = ctx.xp
         uu_g = xp.asarray(uu)
         vv_g = xp.asarray(vv)
-        counts, ue, ve = xp.histogram2d(uu_g, vv_g, bins=bins)
+        counts, ue, ve = xp.histogram2d(uu_g, vv_g, bins=grid)
         sums, _, _ = xp.histogram2d(uu_g, vv_g, bins=[ue, ve], weights=r_g)
         counts = ctx.asnumpy(counts)
         ue = ctx.asnumpy(ue)
@@ -256,7 +294,7 @@ def residual_uv_map(
         sums = ctx.asnumpy(sums)
         r = ctx.asnumpy(r_g)
     else:
-        counts, ue, ve = np.histogram2d(uu, vv, bins=bins)
+        counts, ue, ve = np.histogram2d(uu, vv, bins=grid)
         sums, _, _ = np.histogram2d(uu, vv, bins=[ue, ve], weights=r)
     with np.errstate(invalid="ignore"):
         mean_map = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
@@ -275,6 +313,8 @@ def residual_uv_map(
         "center": center,
         "extents_uvn": (lo, hi),
         "n_used": int(len(r)),
+        "bins_uv": (int(nu), int(nv)),
+        "bin_size_mm": None if bin_size_mm is None else float(bin_size_mm),
     }
     if return_points:
         out["u"] = uu
@@ -300,8 +340,9 @@ def residual_cylinder_map(
     points: np.ndarray,
     cylinder: Cylinder,
     mask: np.ndarray | None = None,
-    bins: int = 200,
+    bins: int | tuple[int, int] | None = None,
     *,
+    bin_size_mm: float | None = None,
     return_points: bool = False,
     max_points: int = 200_000,
     seed: int = 0,
@@ -311,6 +352,8 @@ def residual_cylinder_map(
     ``s = r·θ`` (mm) is arc length about the axis (θ ∈ (−π, π], seam at ±πr);
     ``z`` is the axial coordinate along ``cylinder.direction``. Color is the
     signed residual ``ρ − r`` (outside positive).
+
+    Grid size follows ``bin_size_mm`` or ``bins`` like :func:`residual_uv_map`.
 
     Return keys mirror ``residual_uv_map`` so the Residuals dock can reuse
     the same image/histogram path (``u`` ↔ s, ``v`` ↔ z).
@@ -341,7 +384,23 @@ def residual_cylinder_map(
     theta = np.arctan2(x2, x1)
     ss = radius * theta
 
-    counts, se, ze = np.histogram2d(ss, zz, bins=int(bins))
+    s_span = float(ss.max() - ss.min()) if len(ss) else 0.0
+    z_span = float(zz.max() - zz.min()) if len(zz) else 0.0
+    if bin_size_mm is not None:
+        ns = grid_bins_for_span(s_span, bin_size_mm)
+        nz = grid_bins_for_span(z_span, bin_size_mm)
+        grid = (ns, nz)
+    elif bins is None:
+        grid = 400
+        ns = nz = 400
+    elif isinstance(bins, tuple):
+        grid = (int(bins[0]), int(bins[1]))
+        ns, nz = grid
+    else:
+        grid = int(bins)
+        ns = nz = grid
+
+    counts, se, ze = np.histogram2d(ss, zz, bins=grid)
     sums, _, _ = np.histogram2d(ss, zz, bins=[se, ze], weights=r)
     with np.errstate(invalid="ignore"):
         mean_map = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
@@ -364,6 +423,8 @@ def residual_cylinder_map(
         "direction": u,
         "e1": e1,
         "e2": e2,
+        "bins_uv": (int(ns), int(nz)),
+        "bin_size_mm": None if bin_size_mm is None else float(bin_size_mm),
     }
     if return_points:
         out["u"] = ss

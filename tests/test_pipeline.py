@@ -27,6 +27,17 @@ def test_residual_uv_map():
     assert np.nanmax(np.abs(uv["mean"][filled])) < 5 * SIGMA
 
 
+def test_residual_uv_map_bin_size_mm():
+    """bin_size_mm chooses a grid from the face span (~100×100 mm here)."""
+    pts, plane = _clean_plane_patch()
+    uv = residual_uv_map(pts, plane, bin_size_mm=2.0)
+    nu, nv = uv["bins_uv"]
+    assert uv["mean"].shape == (nu, nv)
+    # 100 mm / 2 mm → ~50 bins (allow clamp / extent jitter).
+    assert 40 <= nu <= 60 and 40 <= nv <= 60
+    assert uv["bin_size_mm"] == 2.0
+
+
 def test_residual_uv_map_aligns_rotated_rectangle():
     """A 45°-rotated rectangle should become axis-aligned in u–v."""
     rng = np.random.default_rng(0)
