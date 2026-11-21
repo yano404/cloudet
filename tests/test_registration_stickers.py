@@ -227,3 +227,9 @@ def test_sticker_class_gets_its_own_variance_factor():
     assert res.classes["markers"].weight_scale == pytest.approx(1.0, rel=0.6)
     assert {o.kind for o in res.observations} == {"cone", "sticker"}
 
+    held = adjust(scans, MarkerSet(obs, sigma_mm=0.02), variance_components=True,
+                  fixed_variance=("markers:sticker",))
+    assert held.classes["markers:sticker"].weight_scale == 1.0
+    assert held.classes["markers:sticker"].variance_factor > 2.0
+    # over-weighted stickers pull the pose; the cones absorb it
+    assert held.classes["markers"].weight_scale < res.classes["markers"].weight_scale

@@ -260,10 +260,15 @@ def adjust(
     centers: Mapping[str, Sequence[float]] | None = None,
     origin: Sequence[float] | None = None,
     variance_components: bool = False,
+    fixed_variance: Sequence[str] = (),
     max_iterations: int = 50,
     tol: float = 1e-9,
 ) -> Adjustment:
     """Solve scan corrections and marker positions; see the module docstring.
+
+    ``fixed_variance``: class keys (e.g. ``"markers:sticker"``) whose weights
+    variance component estimation leaves as given; useful when a class has
+    too few observations for its factor to be estimated.
 
     Disabled scans, and observations / edges touching them, are left out.
     Raises ``ValueError`` when no enabled scan is fixed, a scan is not linked
@@ -387,6 +392,8 @@ def adjust(
             break
         done = True
         for c, vf in factors.items():
+            if c in fixed_variance:
+                continue
             if np.isfinite(vf) and vf > 0 and stats[c].redundancy > 0.5:
                 if abs(vf - 1.0) > 1e-3:
                     done = False
