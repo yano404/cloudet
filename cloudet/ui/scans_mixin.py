@@ -143,6 +143,10 @@ class MultiScanMixin:
     _ms_phase: str = PHASE_REGISTER
     # phase:sid -> {"groups": list, "fp_saved": str | None}
     _ms_session: dict
+    # Keep a few recently opened clouds in RAM so switching back is instant.
+    _ms_cloud_cache: dict
+    _ms_cloud_cache_order: list
+    _MS_CLOUD_CACHE_MAX = 2  # current + previous
 
     # ------------------------------------------------------------------
     # PROJECT card: scan row
@@ -286,6 +290,8 @@ class MultiScanMixin:
         self._ms_overlay_cache = {}
         self._ms_point_counts = {}
         self._ms_marker_set = None
+        self._ms_cloud_cache = {}
+        self._ms_cloud_cache_order = []
         if is_multiscan(path) or is_new_project(path):
             self._ms_root = Path(path)
             self._ms_scans = load_scans(path) or ScanSet()
@@ -659,6 +665,59 @@ class MultiScanMixin:
             self._ms_discard_dirty()
         return True
 
+    def _ms_cloud_cache_put(self, sid: str | None) -> None:
+        """Remember the open cloud so switching back skips the PLY read."""
+        if sid is None or len(getattr(self, "full_points", ())) == 0:
+            return
+        cache = self.__dict__.setdefault("_ms_cloud_cache", {})
+        order = self.__dict__.setdefault("_ms_cloud_cache_order", [])
+        cache[sid] = {
+            "points": self.full_points,
+            "display": getattr(self, "_base_display_xyz", None),
+            "grid": getattr(self, "grid", None),
+            "path": str(
+                getattr(self, "cloud_path", "")
+                or getattr(self, "cloud_edit_path", "")
+                or ""
+            ),
+        }
+        if sid in order:
+            order.remove(sid)
+        order.append(sid)
+        max_n = int(getattr(self, "_MS_CLOUD_CACHE_MAX", 2))
+        while len(order) > max_n:
+            old = order.pop(0)
+            if old != sid:
+                cache.pop(old, None)
+
+    def _ms_cloud_cache_take(self, sid: str) -> dict | None:
+        cache = getattr(self, "_ms_cloud_cache", None) or {}
+        order = getattr(self, "_ms_cloud_cache_order", None) or []
+        slot = cache.pop(sid, None)
+        if sid in order:
+            order.remove(sid)
+        return slot
+
+    def _ms_apply_cloud_slot(self, slot: dict, cloud: Path) -> None:
+        """Restore a cached cloud into the viewer (no PLY read)."""
+        self.full_points = slot["points"]
+        self._base_display_xyz = slot.get("display")
+        self.grid = slot.get("grid")
+        self.cloud_path = slot.get("path") or str(cloud)
+        self.cloud_edit_path = str(cloud)
+        if hasattr(self, "cloud_label"):
+            self.cloud_label.setText(cloud.name)
+            self.cloud_label.setToolTip(str(cloud))
+        if hasattr(self, "_refresh_base_actor"):
+            self._refresh_base_actor()
+        if hasattr(self, "_update_source_meta"):
+            self._update_source_meta()
+        if hasattr(self, "_sync_action_states"):
+            self._sync_action_states()
+        n = len(self.full_points)
+        cached = " + index" if self.grid is not None else ""
+        self._status(f"restored {n:,} points from memory{cached}")
+
     def _ms_choose(self, sid: str | None) -> None:
         """Open scan ``sid`` and load its point cloud (keeps other scans in session)."""
         if sid is None:
@@ -676,14 +735,19 @@ class MultiScanMixin:
         scan restores from the stash when present, otherwise from disk.
         Without ``load_cloud``, the Groups tree is available for browsing;
         pick / Fit / Save need the cloud (Open / double-click).
+        Recently opened clouds stay in a small RAM cache so switching back
+        does not re-read the PLY.
         """
         if self._ms_current is not None and self._ms_current != sid:
             self._ms_stash_current()
+            if load_cloud and len(self.full_points):
+                self._ms_cloud_cache_put(self._ms_current)
         scan = next(s for s in self._ms_scans.scans if s.id == sid)
         cloud = resolve_cloud_path(self._ms_root, scan)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
         cam = self._ms_camera() if load_cloud else None
+        cached = self._ms_cloud_cache_take(sid) if load_cloud else None
         self._clear_all()
         self.full_points = np.zeros((0, 3))
         self.grid = None
@@ -699,7 +763,12 @@ class MultiScanMixin:
         self._groups_synced_dir = None
         self.cloud_edit_path = str(cloud)
         if load_cloud:
-            self._load_cloud()
+            if cached is not None:
+                self._ms_apply_cloud_slot(cached, cloud)
+            else:
+                # Defer pick-index build until first P — switching is for viewing
+                # groups/markers most of the time.
+                self._load_cloud(ensure_grid=False)
         else:
             if hasattr(self, "cloud_label"):
                 self.cloud_label.setText(cloud.name + " (not loaded)")

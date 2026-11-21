@@ -272,8 +272,10 @@ class _Harness(MultiScanMixin, AppCommonMixin, QMainWindow):
     def _clear_all(self):
         self.groups = []
 
-    def _load_cloud(self):
+    def _load_cloud(self, *, ensure_grid=None):
         self.full_points = read_ply_xyz(self.cloud_edit_path)
+        self.cloud_path = self.cloud_edit_path
+        self._base_display_xyz = self.full_points[: min(10, len(self.full_points))]
 
     def _load_all(self):
         self.groups = [
@@ -439,6 +441,34 @@ def test_sticky_empty_session_reloads_groups_from_disk(qapp, tmp_path):
     win._ms_switch("scan_5", load_cloud=True)
     assert len(win.groups) == 1
     assert win.groups[0]["fit"]["circles"]
+
+
+def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):
+    """Switching back to a scan must not re-read its PLY."""
+    root = _root(tmp_path, ids=("scan_5", "scan_6"), n_points=50)
+    win = _Harness(root)
+    win._n_displayed = 0
+    loads = {"n": 0}
+    real = win._load_cloud
+
+    def counting_load(*, ensure_grid=None):
+        loads["n"] += 1
+        win.full_points = np.zeros((50, 3))
+        win.cloud_path = win.cloud_edit_path
+        win._base_display_xyz = np.zeros((10, 3))
+        win.grid = object()  # stand-in
+
+    win._load_cloud = counting_load
+    win._refresh_base_actor = lambda: None
+    win._update_source_meta = lambda: None
+
+    win._ms_switch("scan_5", load_cloud=True)
+    win._ms_switch("scan_6", load_cloud=True)
+    assert loads["n"] == 2
+    win._ms_switch("scan_5", load_cloud=True)
+    assert loads["n"] == 2  # restored from RAM
+    assert len(win.full_points) == 50
+    assert win.grid is not None
 
 
 def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):

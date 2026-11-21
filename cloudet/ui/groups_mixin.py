@@ -1190,7 +1190,7 @@ class GroupsMixin:
             self.cloud_label.setText(Path(path).name)
             self.cloud_label.setToolTip(path)
 
-    def _load_cloud(self):
+    def _load_cloud(self, *, ensure_grid: bool | None = None):
         path = getattr(self, "cloud_edit_path", "").strip()
         if not path:
             raise ValueError("no cloud file selected (Browse...)")
@@ -1217,9 +1217,12 @@ class GroupsMixin:
         )
         self._update_source_meta()
         self._sync_action_states()
-        # Build (or mmap-cache) the pick index here with the chunked path.
-        # Deferring to first pick only postponed the same RAM peak.
-        self._ensure_grid()
+        # Multi-scan: build the pick index on first P (switching is mostly for
+        # viewing). Single-scan still builds here so the first pick is snappy.
+        if ensure_grid is None:
+            ensure_grid = getattr(self, "_ms_root", None) is None
+        if ensure_grid:
+            self._ensure_grid()
         # Single-scan: restore groups from disk after the cloud is in (no Load All).
         if getattr(self, "_ms_root", None) is None and any(
             (self.project_dir / "groups").glob("group_*.json")
@@ -2706,16 +2709,16 @@ class GroupsMixin:
         # tree rebuild (that was re-reading every scan's JSON twice).
 
     def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
-        """Attach saved groups of a non-open scan (browse-only)."""
+        """Attach saved group names of a non-open scan (browse-only, cheap)."""
         if not hasattr(self, "_ms_disk_docs"):
             return
         for d in self._ms_disk_docs(sid):
             fit = d.get("fit") if isinstance(d.get("fit"), dict) else {}
-            planes = fit.get("planes") or []
-            circles = fit.get("circles") or []
+            n_planes = len(fit.get("planes") or [])
+            n_circles = len(fit.get("circles") or [])
             name = str(d.get("name") or f"G{d.get('group_id', '?')}")
             child = QTreeWidgetItem(
-                [name, f"{len(planes)} faces · {len(circles)} circles", "", ""]
+                [name, f"{n_planes} faces · {n_circles} circles", "", ""]
             )
             child.setData(
                 0, Qt.UserRole, ("disk_group", sid, int(d.get("group_id", -1)))
@@ -2724,26 +2727,7 @@ class GroupsMixin:
                 child.flags() & ~Qt.ItemIsUserCheckable & ~Qt.ItemIsEditable
             )
             child.setForeground(0, QColor(120, 120, 120))
-            for i, p in enumerate(planes):
-                label = p.get("name") or f"p{p.get('plane_index', i)}"
-                leaf = QTreeWidgetItem([str(label), "face (saved)", "", ""])
-                leaf.setData(
-                    0,
-                    Qt.UserRole,
-                    ("disk_plane", sid, int(d.get("group_id", -1)), int(p.get("plane_index", i))),
-                )
-                leaf.setFlags(leaf.flags() & ~Qt.ItemIsEditable)
-                child.addChild(leaf)
-            for i, c in enumerate(circles):
-                label = c.get("name") or f"c{c.get('circle_index', i)}"
-                leaf = QTreeWidgetItem([str(label), "circle (saved)", "", ""])
-                leaf.setData(
-                    0,
-                    Qt.UserRole,
-                    ("disk_circle", sid, int(d.get("group_id", -1)), int(c.get("circle_index", i))),
-                )
-                leaf.setFlags(leaf.flags() & ~Qt.ItemIsEditable)
-                child.addChild(leaf)
+            # Plane/circle leaves appear after the scan is opened (live tree).
             scan_item.addChild(child)
 
     def _iter_group_tree_items(self):
