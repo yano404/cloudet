@@ -1,0 +1,317 @@
+"""End-to-end scenarios on the real CloudetAppWindow (run by test_app_window_e2e.py).
+
+Each scenario builds the full window (VTK view included), drives it through
+the same methods the buttons and the tree call, and asserts on the model and
+on disk. Run one directly: ``python tests/app_scenarios.py single_scan``.
+The window is never shown; it needs a Qt platform that can create the VTK
+widget (``cocoa`` on macOS, ``xcb`` with a display on Linux; ``offscreen``
+crashes inside pyvistaqt).
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.fit.picking import PickParams
+from cloudet.project.store import SourceInfo, save_manifest
+from cloudet.registration import Scan, ScanSet
+from cloudet.registration.multiscan import load_phase_docs
+from cloudet.registration.scans import save_scans
+
+APP = QApplication.instance() or QApplication([])
+
+
+def _window(project: Path, cloud: Path | None = None):
+    from cloudet.ui.main_window import CloudetAppWindow
+
+    win = CloudetAppWindow(str(project), cloud_path=None if cloud is None else str(cloud))
+    errors: list[str] = []
+    status = win._status
+
+    def record(msg):
+        if str(msg).startswith("error"):
+            errors.append(str(msg))
+        status(msg)
+
+    win._status = record
+    win.errors = errors
+    win.autofit_cb.setChecked(True)
+    return win
+
+
+def _floor_and_wall(rng, n=40000):
+    floor = np.c_[rng.uniform(0, 200, (n, 2)), rng.normal(0, 0.02, n)]
+    wall = np.c_[rng.uniform(0, 200, n), rng.normal(300, 0.02, n), rng.uniform(10, 210, n)]
+    return np.vstack([floor, wall])
+
+
+def _single_project(tmp: Path, pts: np.ndarray) -> tuple[Path, Path]:
+    ply = tmp / "scan.ply"
+    write_ply_xyz(ply, pts)
+    proj = tmp / "proj"
+    proj.mkdir()
+    save_manifest(proj, SourceInfo(path=str(ply), n_points=len(pts)), PickParams(), n_groups=0)
+    return proj, ply
+
+
+def _multi_project(tmp: Path, rng) -> Path:
+    root = tmp / "proj"
+    (root / "ply").mkdir(parents=True)
+    for sid in ("scan_a", "scan_b"):
+        write_ply_xyz(root / "ply" / f"{sid}.ply", _floor_and_wall(rng, 30000))
+    save_scans(root, ScanSet([Scan("scan_a", "ply/scan_a.ply", fixed=True), Scan("scan_b", "ply/scan_b.ply")]))
+    return root
+
+
+def _rows(win):
+    return list(win._iter_group_tree_items())
+
+
+def single_scan(tmp: Path) -> None:
+    """Pick, tree select / rename / hide, merge, fit, save, delete, save."""
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(0)))
+    win = _window(proj, ply)
+    win._load_cloud()
+    win._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win._handle_pick(np.array([100.0, 300.0, 100.0]))
+    assert [len(g["indices"]) for g in win.groups] == [40000, 40000]
+    assert all(g["fit"] for g in win.groups) and win.active_group_id == 1
+    assert win.model.is_dirty()
+
+    win.tree.setCurrentItem(_rows(win)[0])
+    APP.processEvents()
+    assert win.active_group_id == 0
+    _rows(win)[0].setText(0, "Floor")
+    _rows(win)[1].setCheckState(0, Qt.Unchecked)
+    for _ in range(3):
+        APP.processEvents()
+    assert [g["name"] for g in win.groups] == ["Floor", "G1"]
+    assert [g["visible"] for g in win.groups] == [True, False]
+
+    for row in _rows(win):
+        row.setSelected(True)
+    win._merge_selected()
+    assert [(len(g["indices"]), g["fit"]) for g in win.groups] == [(80000, None)]
+    win._fit_active()
+    assert win.groups[0]["fit"]["planes"]
+    win._save_all()
+    assert not win.model.is_dirty()
+    assert (proj / "groups" / "group_000.json").is_file()
+
+    win._delete_groups([win.groups[0]["id"]])
+    win._save_all()
+    assert not list((proj / "groups").iterdir())
+    assert not win.errors, win.errors
+
+
+def multi_scan(tmp: Path) -> None:
+    """Switch with unsaved edits, Save All, phases, delete-all, discard, reopen."""
+    root = _multi_project(tmp, np.random.default_rng(1))
+    win = _window(root)
+    assert win._ms_current == "scan_a" and len(win.full_points) == 0
+    win._ms_choose("scan_a")
+    win._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win._handle_pick(np.array([100.0, 300.0, 100.0]))
+    win.model.select(0, "plane", 0)
+    win._ms_choose("scan_b")
+    win._handle_pick(np.array([50.0, 50.0, 0.0]))
+    assert win.model.dirty_sids() == ["scan_a", "scan_b"]
+    scan_rows = {
+        win.tree.topLevelItem(i).data(0, Qt.UserRole)[1]: win.tree.topLevelItem(i)
+        for i in range(win.tree.topLevelItemCount())
+    }
+    assert scan_rows["scan_a"].childCount() == 2  # closed scan shows its unsaved groups
+
+    win._ms_choose("scan_a")
+    assert [g["name"] for g in win.groups] == ["G0", "G1"]
+    assert (win.active_group_id, win._tree_focus, win._active_plane_index) == (0, "plane", 0)
+
+    win._save_all()  # writes scan_b too, without switching to it
+    assert win.model.dirty_sids() == [] and win._ms_current == "scan_a"
+    assert len(load_phase_docs(root, "scan_a", "register")) == 2
+    assert len(load_phase_docs(root, "scan_b", "register")) == 1
+
+    n_points = len(win.full_points)
+    win._ms_set_phase("measure")
+    assert win.project_dir.parent.name == "measure" and win.groups == ()
+    assert len(win.full_points) == n_points  # same scan: cloud kept
+    win._handle_pick(np.array([120.0, 120.0, 0.0]))
+    win.model.save()
+    win._ms_set_phase("register")
+    assert len(win.groups) == 2 and len(load_phase_docs(root, "scan_a", "measure")) == 1
+
+    win._delete_groups([g["id"] for g in win.groups])
+    win._ms_choose("scan_b")
+    win._ms_choose("scan_a")
+    assert win.groups == () and win.model.dirty_sids() == ["scan_a"]
+    win._ms_discard_dirty()
+    assert len(win.groups) == 2 and win.model.dirty_sids() == []
+
+    fresh = _window(root)
+    assert [g["name"] for g in fresh.groups] == ["G0", "G1"]
+    assert not win.errors and not fresh.errors, (win.errors, fresh.errors)
+
+
+def faces_and_features(tmp: Path) -> None:
+    """Feature detect, u–v refit, u–v circle fit, circle rename, entity deletes."""
+    rng = np.random.default_rng(2)
+    n = 120 * 120 * 12
+    xy = rng.uniform(-60, 60, (n, 2))
+    z = rng.normal(0, 0.015, n)
+    keep = np.ones(n, bool)
+    for cx, cy in ((-25, -20), (25, 18)):
+        inside = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) < 10.16
+        z[inside] += 0.31
+        keep &= ~inside | (rng.random(n) < 0.3)
+    proj, ply = _single_project(tmp, np.c_[xy[keep], z[keep]])
+    win = _window(proj, ply)
+    win._load_cloud()
+    win._handle_pick(np.array([0.0, 0.0, 0.0]))
+    gid = win.groups[0]["id"]
+    win.model.select(gid, "plane", 0)
+    assert win._aux(win._active_plane_entry()).get("uv") is not None
+
+    win._detect_features()
+    assert len(win._feat_candidates) == 2
+    win._accept_feature_candidates(list(win._feat_candidates))
+    assert [c["name"] for c in win.groups[0]["fit"]["circles"]] == ["S001", "S002"]
+    assert win._tree_focus == "circle"
+
+    win.model.select(gid, "plane", 0)
+    win._apply_uv_rect(-50, 0, -50, 0)
+    win._refit_uv_selection()
+    assert [p["plane_index"] for p in win.groups[0]["fit"]["planes"]] == [0, 1]
+    assert (win._tree_focus, win._active_plane_index) == ("plane", 1)
+
+    win.model.select(gid, "plane", 0)
+    win._apply_uv_rect(-37, -13, -32, -8)
+    win._fit_circle_uv_selection()
+    assert len(win.groups[0]["fit"]["circles"]) == 3
+
+    for item in _rows(win):
+        for j in range(item.childCount()):
+            child = item.child(j)
+            if child.data(0, Qt.UserRole)[:1] == ("circle",) and child.data(0, Qt.UserRole)[2] == 0:
+                child.setText(0, "T07")
+    for _ in range(3):
+        APP.processEvents()
+    assert win.groups[0]["fit"]["circles"][0]["name"] == "T07"
+
+    win._clear_uv_refit()
+    assert [p["plane_index"] for p in win.groups[0]["fit"]["planes"]] == [0]
+    win._delete_circles([(gid, 0)])
+    assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [1, 2]
+    win._flip_feature_side()
+    assert win.groups[0]["fit"]["planes"][0]["feature_side"] == -1
+    win._delete_planes([(gid, 0)])
+    assert win.groups[0]["fit"] is None and win._tree_focus == "group"
+    assert not win.errors, win.errors
+
+
+def cylinder(tmp: Path) -> None:
+    """3-point cylinder seed, refit, save."""
+    rng = np.random.default_rng(4)
+    n, radius = 200000, 50.0
+    th, zz = rng.uniform(0, 2 * np.pi, n), rng.uniform(0, 300, n)
+    r = radius + rng.normal(0, 0.02, n)
+    proj, ply = _single_project(tmp, np.c_[r * np.cos(th), r * np.sin(th), zz])
+    win = _window(proj, ply)
+    win._load_cloud()
+    win.fit_kind_cb.setCurrentIndex(win.fit_kind_cb.findData("cylinder"))
+    win._cyl_seed_points = [np.array([radius, 0, 150.0]), np.array([0, radius, 150.0])]
+    win._pick_layers = [{"seed": np.array([-radius, 0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
+    win._pick_layer_i = 0
+    win._handle_cylinder_3pt_pick(wall_t0=None, replace_last=False)
+    g = win.groups[-1]
+    assert abs(g["fit"]["cylinders"][0]["diameter_mm"] - 2 * radius) < 0.1
+    assert win._tree_focus == "cylinder" and "_fit_cylinder_init" not in g
+    win._fit_active()
+    win._save_all()
+    assert not win.model.is_dirty() and not win.errors, win.errors
+
+
+def resources(tmp: Path) -> None:
+    """Workspaces, settings apply, overlays kept across edits, stale pick index refused."""
+    root = _multi_project(tmp, np.random.default_rng(5))
+    win = _window(root)
+    win._ms_choose("scan_a")
+    win._ms_overlay_ids.add("scan_b")
+    win._ms_draw_overlays()
+    overlay = win.plotter.actors.get("ms_overlay_scan_b")
+    win._handle_pick(np.array([100.0, 100.0, 0.0]))
+    assert overlay is not None and win.plotter.actors.get("ms_overlay_scan_b") is overlay
+
+    win.model.save_all()
+    from cloudet.ui.workspace import WORKSPACES
+
+    for ws in WORKSPACES:
+        win._ws_set(ws, confirm=False)
+        APP.processEvents()
+    win._ws_set("mark", confirm=False)
+    assert win._ms_phase == "register" and len(win.groups) == 1
+    win._apply_settings()
+
+    pts_a = win.full_points
+    win._ms_choose("scan_b")
+    assert not win._attach_to_cloud(pts_a, grid=object())
+    assert win.grid is None
+    win._ensure_grid()
+    assert win.grid is not None
+    # A background build for scan_b that reports after switching to scan_a is
+    # refused by the cloud itself, not only by the worker token.
+    pts_b = win.full_points
+    win._ms_choose("scan_a")
+    grid_a = win.grid
+
+    class _Done:
+        token = win._grid_worker_token
+        points = pts_b
+
+    win._grid_worker = _Done()
+    win._on_grid_worker_ok(object())
+    assert win.grid is grid_a
+    assert not win.errors, win.errors
+
+
+def reduction_per_scan(tmp: Path) -> None:
+    """Unsaved reduction steps of a scan survive switching away and back; saving clears them."""
+    root = _multi_project(tmp, np.random.default_rng(6))
+    win = _window(root)
+    win._ms_choose("scan_a")
+    win._handle_pick(np.array([100.0, 100.0, 0.0]))
+    key = f"plane:{win.groups[0]['id']}:0"
+    idx = win.rd_bind_combo.findData(key)
+    assert idx >= 0, [win.rd_bind_combo.itemData(i) for i in range(win.rd_bind_combo.count())]
+    win.rd_bind_combo.setCurrentIndex(idx)
+    win._reduction_bind_active()
+    ids = list(win._reduction.ids())
+    assert ids and [k[1] for k, _s, _f in win._reduction_unsaved()] == ["scan_a"]
+
+    win._ms_choose("scan_b")
+    assert not win._reduction.ids()
+    win._ms_choose("scan_a")
+    assert list(win._reduction.ids()) == ids  # not lost by the switch
+
+    win._reduction_save_unsaved()
+    assert (root / "scans" / "scan_a" / "recipe.json").is_file()
+    assert win._reduction_unsaved() == []
+    assert not win.errors, win.errors
+
+
+SCENARIOS = {
+    f.__name__: f
+    for f in (single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan)
+}
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as d:
+        SCENARIOS[sys.argv[1]](Path(d).resolve())
+    print("ok")

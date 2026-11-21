@@ -1,0 +1,53 @@
+"""Real-window scenarios (tests/app_scenarios.py), each in its own process.
+
+The full window needs a Qt platform that can host the VTK widget, so these run
+only where one is available: macOS (``cocoa``) or Linux with a display
+(``xcb``). Set ``CLOUDET_GUI_E2E=0`` to skip them.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("pyvistaqt")
+
+SCRIPT = Path(__file__).with_name("app_scenarios.py")
+
+
+def _platform() -> str | None:
+    if os.environ.get("CLOUDET_GUI_E2E") == "0":
+        return None
+    if sys.platform == "darwin":
+        return "cocoa"
+    if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
+        return "xcb"
+    return None
+
+
+PLATFORM = _platform()
+
+
+@pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
+@pytest.mark.parametrize(
+    "scenario",
+    ["single_scan", "multi_scan", "faces_and_features", "cylinder", "resources", "reduction_per_scan"],
+)
+def test_app_window_scenario(scenario):
+    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM}
+    proc = subprocess.run(
+        [sys.executable, "-X", "faulthandler", str(SCRIPT), scenario],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    out = "\n".join(
+        line for line in (proc.stdout + proc.stderr).splitlines() if not line.startswith("qt.")
+    )
+    assert proc.returncode == 0 and out.rstrip().endswith("ok"), out[-4000:]
