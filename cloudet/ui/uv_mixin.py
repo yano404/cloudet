@@ -190,16 +190,19 @@ class UvMixin:
         self.uv_diameter_fixed_cb = QCheckBox("Fix Φ")
         self.uv_diameter_fixed_cb.setChecked(False)
         self.uv_diameter_fixed_cb.setToolTip(
-            "Lock circle diameter to Φ (mm). Only the center is estimated."
+            "Fit circle on selection: lock the diameter to Φ (mm); only the "
+            "center is estimated. Circular features always use Φ fixed, "
+            "whatever this box says."
         )
         cir_row.addWidget(self.uv_diameter_fixed_cb)
         cir_row.addWidget(QLabel("Φ (mm)"))
         self.uv_diameter_mm_spin = QDoubleSpinBox()
         self.uv_diameter_mm_spin.setRange(0.01, 1.0e6)
         self.uv_diameter_mm_spin.setDecimals(3)
-        self.uv_diameter_mm_spin.setValue(50.0)
+        self.uv_diameter_mm_spin.setValue(20.32)
         self.uv_diameter_mm_spin.setToolTip(
-            "Drawing diameter for Fit circle on selection (mm)"
+            "Drawing diameter (mm): used by Fit circle on selection when Fix Φ "
+            "is checked, and always by circular features (Detect / Click to fit)"
         )
         cir_row.addWidget(self.uv_diameter_mm_spin, stretch=1)
         self.uv_fit_circle_btn = QPushButton("Fit circle on selection")
@@ -216,6 +219,7 @@ class UvMixin:
         cir_row.addWidget(self.uv_fit_circle_btn)
         sel_lay.addLayout(cir_row)
         lay.addWidget(sel_card)
+        self._build_feature_card(lay)
 
         try:
             import pyqtgraph as pg
@@ -226,7 +230,7 @@ class UvMixin:
             self._uv_glw.setBackground("#f7f7f5")
             self._uv_glw.setMinimumHeight(420)
 
-            vb = _UVSelectViewBox.create(self._apply_uv_rect)
+            vb = _UVSelectViewBox.create(self._apply_uv_rect, self._on_uv_click)
             self._uv_plot = self._uv_glw.addPlot(
                 row=0, col=0, viewBox=vb, title="u–v map"
             )
@@ -708,6 +712,7 @@ class UvMixin:
             )
         if not has_refit and self._uv_map_mode == "refit":
             self._uv_map_mode = "base"
+        self._sync_feature_buttons()
 
     @staticmethod
     def _binned_uv_mean(
@@ -1270,6 +1275,8 @@ class UvMixin:
         self._uv_map_mode = "base"
         self._remove_uv_roi()
         self._set_uv_rect_buttons(False)
+        if self._uv_plot is not None:
+            self._remove_feature_overlay()
         if self._uv_img is not None:
             self._uv_img.clear()
         if self._uv_plot is not None:
@@ -1410,6 +1417,7 @@ class UvMixin:
         self._draw_hist(hist, vlim_um=vlim_um, mad_um=mad_um, scope=scope)
         self._sync_uv_roi_item()
         self._sync_uv_action_buttons()
+        self._draw_feature_overlay()
 
         if hasattr(self, "uv_meta_label"):
             self.uv_meta_label.setText(

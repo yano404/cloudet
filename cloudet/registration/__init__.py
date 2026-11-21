@@ -34,6 +34,7 @@ from cloudet.registration.stickers import (
     StickerCircle,
     StickerMerge,
     merge_stickers,
+    select_features,
     sticker_observations,
 )
 from cloudet.registration.scans import (
@@ -69,6 +70,7 @@ __all__ = [
     "marker_links",
     "markers_path",
     "merge_stickers",
+    "select_features",
     "pair_icp",
     "parse_markers_text",
     "point_to_plane_information",

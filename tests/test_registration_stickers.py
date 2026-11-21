@@ -17,6 +17,7 @@ from cloudet.registration import (
     load_markers,
     merge_stickers,
     save_markers,
+    select_features,
     sticker_observations,
 )
 from cloudet.registration.markers import parse_markers_text
@@ -168,6 +169,43 @@ def test_merge_warns_on_wrong_names(tmp_path):
     assert "apart across scans" in text
 
 
+def test_auto_names_are_per_project_and_matched_by_position(tmp_path):
+    feat = {"reasons": ["circular_feature", "detect"], "status": "ok", "name_auto": True}
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), "S001", **feat)])
+    b = _cloudet_project(tmp_path / "b", [
+        _cir(0, (400, 0, 0), "S001", **feat),   # another sticker, same automatic label
+        _cir(1, (0.5, 0, 0), "S002", **feat),   # the sticker of scan_a
+    ])
+    out = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
+    by = {(o.scan, o.note): o.marker for o in out.markers}
+    assert by[("scan_a", "face/cir0")] == by[("scan_b", "face/cir1")]
+    assert by[("scan_b", "face/cir0")] != by[("scan_a", "face/cir0")]
+    assert not out.warnings
+
+
+def test_feature_normal_carries_the_sign_of_the_height(tmp_path):
+    proj = _cloudet_project(tmp_path / "a", [
+        _cir(0, (0, 0, 0), normal_offset_mm=0.3, feature_normal=[0, 0, -1]),
+    ])
+    (c,) = sticker_observations(proj, "s")
+    assert c.normal == (0.0, 0.0, -1.0) and c.offset_mm == 0.3
+
+
+def test_select_features_keeps_clean_feature_circles_of_one_diameter(tmp_path):
+    feat = {"reasons": ["circular_feature", "click"], "status": "ok"}
+    proj = _cloudet_project(tmp_path / "a", [
+        _cir(0, (0, 0, 0), **feat),
+        _cir(1, (100, 0, 0), **{**feat, "status": "warn"}),
+        _cir(2, (200, 0, 0)),                                   # rim fit, not a feature
+        {**_cir(3, (300, 0, 0), **feat), "diameter_mm": 12.0},
+    ])
+    pick = lambda **kw: [c.source for c in sticker_observations(proj, "s", select=select_features(**kw))]
+    assert pick(diameter_mm=20.32) == ["face/cir0"]
+    assert pick(diameter_mm=20.32, include_warned=True) == ["face/cir0", "face/cir1"]
+    assert pick() == ["face/cir0", "face/cir3"]
+    assert len(sticker_observations(proj, "s")) == 4
+
+
 def test_sticker_class_gets_its_own_variance_factor():
     rng = np.random.default_rng(3)
     truth = {"s1": np.eye(4), "s2": make_transform(so3_exp([2e-4, -1e-4, 3e-4]), [0.3, -0.2, 0.1])}
@@ -188,3 +226,4 @@ def test_sticker_class_gets_its_own_variance_factor():
     assert res.classes["markers:sticker"].weight_scale == pytest.approx(0.25, rel=0.6)  # (0.05/0.1)^2
     assert res.classes["markers"].weight_scale == pytest.approx(1.0, rel=0.6)
     assert {o.kind for o in res.observations} == {"cone", "sticker"}
+

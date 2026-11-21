@@ -41,6 +41,7 @@ from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.project import load_manifest, load_settings
 from cloudet.reduction import ReductionSession
 from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.feature_mixin import CircularFeatureMixin
 from cloudet.ui.frame_mixin import FrameMixin
 from cloudet.ui.groups_mixin import GroupsMixin
 from cloudet.ui.icons import app_icon
@@ -57,6 +58,7 @@ class CloudetAppWindow(
     FrameMixin,
     ReductionMixin,
     UvMixin,
+    CircularFeatureMixin,
     QMainWindow,
 ):
     """Main application window for cloudet."""

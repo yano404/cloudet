@@ -1,12 +1,14 @@
 """Photogrammetry stickers fitted in Cloudet as marker observations.
 
 Each scan has its own Cloudet project (one point cloud, ``groups/*.json``);
-marker circles are fitted there (plane group → u–v map → rim selection →
-Fit circle, Φ fixed). A circle's name is the marker label: the same sticker
-should get the same name in every scan.
+sticker circles are fitted there as circular features (plane group → u–v
+map → Detect on face / Click to fit, Φ = sticker diameter) or by rim
+selection. A circle's name is the marker label: the same sticker should get
+the same name in every scan.
 
-:func:`sticker_observations` reads the circles of one project;
-:func:`merge_stickers` puts the circles of several scans into a
+:func:`sticker_observations` reads the circles of one project into plain
+:class:`StickerCircle` records (no project paths);
+:func:`merge_stickers` puts the records of several scans into a
 :class:`MarkerSet` (class ``sticker``), naming unnamed circles by position.
 
 Matching by position assumes the scans' exported frames already agree to a
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 import numpy as np
 
@@ -26,7 +28,13 @@ from cloudet.project.schema import circle_from_json
 from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
-__all__ = ["StickerCircle", "StickerMerge", "merge_stickers", "sticker_observations"]
+__all__ = [
+    "StickerCircle",
+    "StickerMerge",
+    "merge_stickers",
+    "select_features",
+    "sticker_observations",
+]
 
 STICKER_CLASS = "sticker"
 
@@ -51,28 +59,69 @@ class StickerMerge:
     warnings: list[str] = field(default_factory=list)
 
 
-def sticker_observations(cloudet_project: str | Path, scan: str) -> list[StickerCircle]:
-    """Marker circles saved in a Cloudet project, as circles of ``scan``."""
+def sticker_observations(
+    cloudet_project: str | Path,
+    scan: str,
+    *,
+    select: Callable[[dict], bool] | None = None,
+) -> list[StickerCircle]:
+    """Circles saved in a Cloudet project, as sticker circles of ``scan``.
+
+    ``select(circle_json)`` keeps only the circles used for registration
+    (default: all); see :func:`select_features`. Names given automatically in
+    Cloudet (``name_auto``, e.g. S001 from feature detection) are per project,
+    so they are dropped here and matched by position instead.
+    """
     out = []
     for doc in load_group_docs(cloudet_project):
         gname = str(doc.get("name", f"G{doc['group_id']}"))
         for c in (doc.get("fit") or {}).get("circles") or []:
+            if select is not None and not select(c):
+                continue
             cir = circle_from_json(c)
             name = c.get("name")
             name = name.strip() if isinstance(name, str) and name.strip() else None
             ci = int(c.get("circle_index", 0))
+            label = f"{gname}/cir{ci}"
+            if c.get("name_auto"):
+                name = None
+            # normal_offset_mm of a circular feature is along feature_normal.
+            normal = c.get("feature_normal") or cir.normal
             out.append(
                 StickerCircle(
                     scan=scan,
                     name=name,
                     center=tuple(float(v) for v in cir.center),
-                    normal=tuple(float(v) for v in cir.normal),
+                    normal=tuple(float(v) for v in normal),
                     offset_mm=_opt_float(c.get("normal_offset_mm")),
                     fit_sigma_mm=_opt_float(c.get("center_sigma_mm")),
-                    source=f"{gname}/cir{ci}",
+                    source=label,
                 )
             )
     return out
+
+
+def select_features(
+    diameter_mm: float | None = None,
+    *,
+    tol_mm: float = 0.05,
+    include_warned: bool = False,
+) -> Callable[[dict], bool]:
+    """Selector for circles from circular-feature fits (optionally of one Φ).
+
+    Circles with quality warnings are skipped unless ``include_warned``.
+    """
+
+    def keep(c: dict) -> bool:
+        if "circular_feature" not in (c.get("reasons") or []):
+            return False
+        if not include_warned and c.get("status") not in (None, "ok"):
+            return False
+        if diameter_mm is not None and abs(float(c.get("diameter_mm", 0.0)) - diameter_mm) > tol_mm:
+            return False
+        return True
+
+    return keep
 
 
 def _opt_float(v) -> float | None:

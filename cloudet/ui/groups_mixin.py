@@ -90,6 +90,7 @@ from cloudet.ui.constants import (
     FIT_MAX_THRESHOLD_MM,
     SETTINGS_HELP_DEFAULT,
 )
+from cloudet.ui.feature_mixin import feature_quality_text
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.qt_helpers import route_vtk_messages_to_file
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget, group_color
@@ -1090,6 +1091,8 @@ class GroupsMixin:
         finally:
             for w in controls:
                 w.blockSignals(False)
+        if hasattr(self, "_sync_feature_controls"):
+            self._sync_feature_controls()
         self._set_settings_dirty(False)
 
     def _browse_project(self):
@@ -2518,13 +2521,18 @@ class GroupsMixin:
                     diam = float(c.get("diameter_mm", 0.0))
                     mad = float(c.get("mad_sigma_mm") or 0.0)
                     qflag = "PASS" if c.get("status") == "ok" else "WARN"
-                    quality = f"{qflag}  radial {mad*1e3:.0f}um"
-                    if c.get("diameter_fixed"):
-                        quality += "  Φ fixed"
-                    if c.get("center_sigma_mm") is not None:
-                        quality += f"  center σ {float(c['center_sigma_mm'])*1e3:.0f}um"
-                    if c.get("normal_offset_mm") is not None:
-                        quality += f"  h {float(c['normal_offset_mm'])*1e3:+.0f}um"
+                    feat_q = feature_quality_text(c)
+                    if feat_q is not None:
+                        quality = f"{qflag}  {feat_q}"
+                    else:
+                        quality = f"{qflag}  radial {mad*1e3:.0f}um"
+                        if c.get("diameter_fixed"):
+                            quality += "  Φ fixed"
+                        if c.get("center_sigma_mm") is not None:
+                            quality += f"  center σ {float(c['center_sigma_mm'])*1e3:.0f}um"
+                        if c.get("normal_offset_mm") is not None:
+                            quality += f"  h {float(c['normal_offset_mm'])*1e3:+.0f}um"
+                    feat_warn = (c.get("feature_quality") or {}).get("warnings") or []
                     center = np.asarray(
                         c.get("center", [0, 0, 0]), dtype=np.float64
                     ).reshape(3)
@@ -2552,6 +2560,8 @@ class GroupsMixin:
                     )
                     for col in range(4):
                         child.setToolTip(col, geom)
+                    if feat_warn:
+                        child.setToolTip(3, "\n".join(feat_warn))
                     if (
                         g["id"] == self.active_group_id
                         and int(c.get("circle_index", c_i))
@@ -2654,6 +2664,9 @@ class GroupsMixin:
             self.tree.blockSignals(False)
             self._status(f"name {new_name!r} already used on {clash[0][0]}")
             return
+        if new_name == circle_label(c):
+            return
+        c.pop("name_auto", None)
         if new_name == default:
             c.pop("name", None)
         else:

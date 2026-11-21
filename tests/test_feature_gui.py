@@ -1,0 +1,180 @@
+"""CIRCULAR FEATURES card: detect → accept, click-fit, face side, settings."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("pyqtgraph")
+
+if "pyvista" not in sys.modules:
+    sys.modules["pyvista"] = MagicMock()
+
+from PySide6.QtWidgets import QApplication, QMainWindow, QTableWidget
+
+from cloudet.core.plane import Plane
+from cloudet.project.schema import plane_to_json
+from cloudet.project.store import CloudetSettings, load_settings, save_settings
+from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.feature_mixin import CircularFeatureMixin
+from cloudet.ui.uv_mixin import UvMixin
+
+R = 10.16
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+def _face(features, *, normal_sign=1.0, seed=0):
+    """z = 0 face (plus a slight tilt) with raised / sunk discs; returns xyz."""
+    rng = np.random.default_rng(seed)
+    n = 120 * 120 * 15
+    xy = rng.uniform(-60, 60, (n, 2))
+    z = 0.0003 * xy[:, 0] + rng.normal(0, 0.015, n)
+    keep = np.ones(n, dtype=bool)
+    for cx, cy, dh in features:
+        inside = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) < R
+        z[inside] += dh
+        keep &= ~inside | (rng.random(n) < 0.3)
+    return np.c_[xy[keep], z[keep]]
+
+
+class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin):
+    def __init__(self, pts, plane):
+        super().__init__()
+        self.project_dir = Path("/tmp/cloudet-feature-gui-test")
+        self.settings = CloudetSettings()
+        self.full_points = pts
+        self.groups = [{
+            "id": 0,
+            "name": "G0",
+            "indices": np.arange(len(pts)),
+            "fit": {"planes": [{
+                "plane_index": 0,
+                **plane_to_json(plane),
+                "n_points": len(pts),
+                "status": "ok",
+                "mad_sigma_mm": 0.015,
+                "threshold_mm": 0.5,
+            }]},
+        }]
+        self.active_group_id = 0
+        self._active_plane_index = 0
+        self._active_circle_index = 0
+        self._active_cylinder_index = 0
+        self._tree_focus = "plane"
+        self._uv_glw = self._uv_plot = self._hist_plot = self._uv_img = None
+        self._uv_cbar = self._uv_roi = self._uv_cmap = self._hist_bar = None
+        self._hist_lines = []
+        self._uv_rect = None
+        self._uv_view = None
+        self._uv_roi_block = False
+        self._uv_map_mode = "base"
+        self.status_messages: list[str] = []
+        self._build_uv_dock()
+
+    def _status(self, message):
+        self.status_messages.append(str(message))
+
+    def _guard(self, fn, *, busy=True):
+        return fn()
+
+    def _refresh_tree(self):
+        pass
+
+    def _sync_action_states(self):
+        pass
+
+    def _refresh_active_plane_bbox(self):
+        pass
+
+    def _reduction_fill_bind_combo(self):
+        pass
+
+    def circles(self):
+        return self.groups[0]["fit"].get("circles") or []
+
+    def to_uv(self, xyz):
+        b = self.groups[0]["fit"]["planes"][0]["uv_basis"]
+        w = np.asarray(xyz, float) - b["center"]
+        return float(w @ b["u"]), float(w @ b["v"])
+
+
+def _window(qapp, features, normal):
+    pts = _face(features)
+    w = _Harness(pts, Plane(np.asarray(normal, float), 0.0))
+    w._show_uv_for_selection()
+    return w
+
+
+def test_detect_review_accept_stores_named_circles(qapp):
+    feats = [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)]
+    w = _window(qapp, feats, [0, 0, 1])
+    assert w.feat_detect_btn.isEnabled()
+    w._detect_features()
+    assert len(w._feat_candidates) == 2
+    assert w._feat_review is not None
+    w._accept_feature_candidates(list(w._feat_candidates))
+    cs = w.circles()
+    assert sorted(c["name"] for c in cs) == ["S001", "S002"]
+    for c in cs:
+        assert c["name_auto"] and "circular_feature" in c["reasons"]
+        assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.03)
+        assert c["feature_params"]["diameter_mm"] == pytest.approx(20.32)
+        assert min(np.hypot(c["center"][0] - x, c["center"][1] - y) for x, y, _ in feats) < 0.03
+    w._detect_features()  # stored ones are skipped
+    assert not w._feat_candidates
+
+
+def test_second_detection_keeps_its_candidates(qapp):
+    w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
+    w._detect_features()
+    w._accept_feature_candidates(w._feat_candidates[:1])
+    w._detect_features()
+    assert len(w._feat_candidates) == 1
+    w._detect_features()  # review dialog still open from the previous run
+    assert len(w._feat_candidates) == 1
+    assert w._feat_review is not None and w._feat_review.findChild(QTableWidget).rowCount() == 1
+
+
+def test_click_fit_sets_face_side_when_sticker_is_below_the_normal(qapp):
+    w = _window(qapp, [(10.0, -5.0, -0.31)], [0, 0, 1])  # face seen from -z
+    p = w.groups[0]["fit"]["planes"][0]
+    assert "feature_side" not in p
+    w.feat_click_btn.setChecked(True)
+    u, v = w.to_uv([13.0, -2.0, 0.0])
+    assert w._on_uv_click(u, v)
+    assert p["feature_side"] == -1
+    (c,) = w.circles()
+    assert np.hypot(c["center"][0] - 10.0, c["center"][1] + 5.0) < 0.03
+    assert c["normal_offset_mm"] > 0.2
+    assert np.dot(c["feature_normal"], [0, 0, -1]) > 0.99
+    w.feat_click_btn.setChecked(False)
+    assert not w._on_uv_click(u, v)
+
+
+def test_sigma_below_lattice_step_is_an_upper_bound():
+    from cloudet.ui.feature_mixin import sigma_text
+
+    assert sigma_text(0.0023) == "<10"
+    assert sigma_text(0.0214) == "21"
+    assert sigma_text(None) == ""
+
+
+def test_feature_height_spin_goes_to_settings(qapp, tmp_path):
+    w = _window(qapp, [], [0, 0, 1])
+    w.feat_height_spin.setValue(-0.2)
+    assert w.settings.features.height_mm == pytest.approx(-0.2)
+    save_settings(tmp_path, w.settings)
+    assert load_settings(tmp_path).features.height_mm == pytest.approx(-0.2)
+    assert load_settings(tmp_path).features.ring_outer_ratio == pytest.approx(2.1)

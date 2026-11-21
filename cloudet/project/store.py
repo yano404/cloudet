@@ -45,6 +45,7 @@ import numpy as np
 import cloudet
 from cloudet.fit.picking import PickParams
 from cloudet.core.circle import Circle
+from cloudet.core.circular_feature import CircularFeatureParams
 from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.core.plyio import write_ply_xyz
@@ -117,6 +118,7 @@ class ViewSettings:
 class CloudetSettings:
     detection: PickParams = PickParams()
     view: ViewSettings = None  # type: ignore[assignment]
+    features: CircularFeatureParams = CircularFeatureParams()
 
     def __post_init__(self):
         if self.view is None:
@@ -130,6 +132,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "units": "mm",
         "detection": asdict(settings.detection),
         "view": asdict(settings.view),
+        "features": asdict(settings.features),
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
@@ -169,6 +172,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     return CloudetSettings(
         detection=detection,
         view=build(ViewSettings, "view", view_raw),
+        features=build(CircularFeatureParams, "features"),
     )
 
 
@@ -225,6 +229,7 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
             "name",
             "inlier_indices_file",
             "inlier_n",
+            "feature_side",
         )
         out_planes = []
         for p in planes:
@@ -282,12 +287,16 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
         "mad_sigma_mm",
         "threshold_mm",
         "name",
+        "name_auto",
         "support_plane_index",
         "n_selected",
         "inlier_indices_file",
         "inlier_n",
         "center_sigma_mm",
         "normal_offset_mm",
+        "feature_normal",
+        "feature_quality",
+        "feature_params",
     )
     circles = fit_summary.get("circles")
     if isinstance(circles, list):
