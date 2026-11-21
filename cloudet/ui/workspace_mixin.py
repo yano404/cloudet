@@ -7,10 +7,8 @@ children are filled from the open scan's in-memory groups.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtCore import Qt, QSettings
-from PySide6.QtGui import QAction, QColor, QKeySequence, QBrush, QFont, QShortcut
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -21,7 +19,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTabWidget,
     QToolBar,
-    QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -206,29 +203,14 @@ class WorkspaceMixin:
         dock.setObjectName("dockBrowser")
         self.browser_dock = dock
 
-        # Scan switcher above PROJECT / PICK / groups tree.
-        scan_panel = QWidget()
-        scan_lay = QVBoxLayout(scan_panel)
-        scan_lay.setContentsMargins(0, 0, 0, 0)
-        scan_lay.setSpacing(4)
-        hint = QLabel(
-            "Scans (double-click to open). Groups / planes of the open scan "
-            "are in the tree below — same as before."
-        )
+        # Compact bar: Add scans. The group tree itself lists scans as roots.
+        bar = QWidget()
+        bar_lay = QHBoxLayout(bar)
+        bar_lay.setContentsMargins(0, 0, 0, 0)
+        hint = QLabel("Double-click a scan to open. Groups hang under the open scan.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        scan_lay.addWidget(hint)
-        self.ws_browser = QTreeWidget()
-        self.ws_browser.setHeaderLabels(["Scan", "Info"])
-        self.ws_browser.setAlternatingRowColors(True)
-        self.ws_browser.setRootIsDecorated(False)
-        self.ws_browser.setExpandsOnDoubleClick(False)
-        self.ws_browser.setMinimumHeight(90)
-        self.ws_browser.setMaximumHeight(160)
-        self.ws_browser.itemDoubleClicked.connect(self._ws_browser_activated)
-        scan_lay.addWidget(self.ws_browser)
-        foot = QHBoxLayout()
-        foot.setContentsMargins(0, 0, 0, 0)
+        bar_lay.addWidget(hint, stretch=1)
         self.ws_add_btn = QPushButton("Add scans")
         self.ws_add_btn.setObjectName("secondaryBtn")
         self.ws_add_btn.setToolTip(
@@ -243,31 +225,34 @@ class WorkspaceMixin:
                 lambda: self._guard(self._ms_add_folder),
             )
         self.ws_add_btn.setMenu(menu)
-        foot.addWidget(self.ws_add_btn)
-        foot.addStretch(1)
-        scan_lay.addLayout(foot)
+        bar_lay.addWidget(self.ws_add_btn)
 
         tabs = dock.widget()
         if isinstance(tabs, QTabWidget) and tabs.count() > 0:
             gw = tabs.widget(0)
             gl = gw.layout() if gw is not None else None
             if gl is not None:
-                gl.insertWidget(0, scan_panel)
+                gl.insertWidget(0, bar)
             else:
-                dock.setWidget(scan_panel)
+                dock.setWidget(bar)
         else:
-            # Harness / minimal docks: browser is the whole left pane.
             host = QWidget()
             host_lay = QVBoxLayout(host)
             host_lay.setContentsMargins(8, 6, 8, 6)
-            host_lay.addWidget(scan_panel)
+            host_lay.addWidget(bar)
             if getattr(self, "tree", None) is not None:
                 host_lay.addWidget(self.tree, stretch=1)
             dock.setWidget(host)
 
-        # PROJECT / SOURCE cards are redundant: project open is Project menu,
-        # scan switch + Add scans are above, cloud status is the window title /
-        # status bar. Keep the widgets for harnesses; do not show them.
+        # Unified tree = self.tree (scan → group → plane). Alias for callers.
+        self.ws_browser = getattr(self, "tree", None)
+        if getattr(self, "tree", None) is not None:
+            self.tree.setRootIsDecorated(True)
+            self.tree.setExpandsOnDoubleClick(False)
+            if not getattr(self, "_ws_tree_dbl_wired", False):
+                self.tree.itemDoubleClicked.connect(self._ws_tree_double_clicked)
+                self._ws_tree_dbl_wired = True
+
         if hasattr(self, "project_card"):
             self.project_card.hide()
         if hasattr(self, "source_card"):
@@ -275,47 +260,30 @@ class WorkspaceMixin:
         if hasattr(self, "ms_row"):
             self.ms_row.hide()
         if hasattr(self, "groups_title"):
-            self.groups_title.setText("GROUPS")
+            self.groups_title.hide()
+        if hasattr(self, "group_count_label"):
+            self.group_count_label.hide()
         dock.setVisible(True)
+        if hasattr(self, "_refresh_tree"):
+            self._refresh_tree()
 
-    def _ws_browser_activated(self, item: QTreeWidgetItem, _column: int) -> None:
+    def _ws_tree_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
         data = item.data(0, Qt.UserRole)
-        if not data:
+        if not data or data[0] != "scan":
             return
-        kind, payload = data
-        if kind == "scan" and hasattr(self, "_ms_choose"):
-            self._guard(lambda: self._ms_choose(payload))
+        sid = data[1]
+        if sid == getattr(self, "_ms_current", None):
+            return
+        if hasattr(self, "_ms_choose"):
+            self._guard(lambda: self._ms_choose(sid))
 
     def _ws_fill_browser(self) -> None:
-        """Fill the scan switcher only. Planes stay in ``self.tree``."""
-        if not hasattr(self, "ws_browser"):
-            return
-        tree = self.ws_browser
-        tree.clear()
-        multi = getattr(self, "_ms_root", None) is not None
-        info = WORKSPACE_INFO[self._ws_current]
-        if multi:
-            sids = self._ms_scan_ids() if hasattr(self, "_ms_scan_ids") else []
-            for sid in sids:
-                open_ = sid == getattr(self, "_ms_current", None)
-                row = QTreeWidgetItem([sid + ("  (open)" if open_ else ""), ""])
-                row.setData(0, Qt.UserRole, ("scan", sid))
-                if open_:
-                    font = QFont(row.font(0))
-                    font.setBold(True)
-                    row.setFont(0, font)
-                row.setForeground(0, QBrush(QColor(info.color)))
-                row.setText(1, self._ws_scan_info(sid))
-                tree.addTopLevelItem(row)
-        else:
-            proj = getattr(self, "project_dir", None)
-            name = Path(proj).name if proj is not None else "project"
-            root = QTreeWidgetItem([name or "project", "single-scan"])
-            root.setData(0, Qt.UserRole, ("project", None))
-            tree.addTopLevelItem(root)
+        """Rebuild the unified scan/group tree."""
         if hasattr(self, "ws_add_btn"):
+            multi = getattr(self, "_ms_root", None) is not None
             self.ws_add_btn.setVisible(multi)
-        tree.resizeColumnToContents(0)
+        if hasattr(self, "_refresh_tree") and getattr(self, "tree", None) is not None:
+            self._refresh_tree()
 
     def _ws_scan_info(self, sid: str) -> str:
         ws = self._ws_current

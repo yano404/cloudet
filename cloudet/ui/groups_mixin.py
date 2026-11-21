@@ -2491,6 +2491,46 @@ class GroupsMixin:
     def _refresh_tree(self):
         self.tree.blockSignals(True)
         _reset_tree_widget(self.tree)
+        # Multi-scan Browser: one tree scan → group → plane/circle.
+        open_parent = None
+        multi = (
+            getattr(self, "_ms_root", None) is not None
+            and hasattr(self, "browser_dock")
+            and hasattr(self, "_ms_scan_ids")
+        )
+        if multi:
+            accent = None
+            try:
+                from cloudet.ui.workspace import WORKSPACE_INFO
+
+                accent = WORKSPACE_INFO.get(getattr(self, "_ws_current", ""), None)
+            except Exception:
+                accent = None
+            for sid in self._ms_scan_ids():
+                open_ = sid == getattr(self, "_ms_current", None)
+                detail = (
+                    self._ws_scan_info(sid) if hasattr(self, "_ws_scan_info") else ""
+                )
+                scan_item = QTreeWidgetItem(
+                    [f"{sid}  (open)" if open_ else sid, detail, "", ""]
+                )
+                scan_item.setData(0, Qt.UserRole, ("scan", sid))
+                scan_item.setFlags(
+                    scan_item.flags()
+                    & ~Qt.ItemIsUserCheckable
+                    & ~Qt.ItemIsEditable
+                )
+                if open_:
+                    f = scan_item.font(0)
+                    f.setBold(True)
+                    scan_item.setFont(0, f)
+                    if accent is not None:
+                        scan_item.setForeground(0, QColor(accent.color))
+                    open_parent = scan_item
+                self.tree.addTopLevelItem(scan_item)
+                if open_:
+                    scan_item.setExpanded(True)
+
         for g in sorted(self.groups, key=lambda x: x["id"]):
             item = QTreeWidgetItem([g["name"], "", f"{len(g['indices']):,}", ""])
             item.setData(0, Qt.UserRole, ("group", g["id"]))
@@ -2649,7 +2689,10 @@ class GroupsMixin:
                     else:
                         child.setForeground(3, QColor(160, 90, 0))
                     item.addChild(child)
-            self.tree.addTopLevelItem(item)
+            if open_parent is not None:
+                open_parent.addChild(item)
+            else:
+                self.tree.addTopLevelItem(item)
             item.setExpanded(True)
         self.tree.blockSignals(False)
         self._restore_tree_selection()
@@ -2658,16 +2701,26 @@ class GroupsMixin:
         if getattr(self, "_ms_root", None) is not None:
             self._markers_refresh()
 
+    def _iter_group_tree_items(self):
+        """Yield group rows whether flat (single-scan) or under a scan parent."""
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            data = item.data(0, Qt.UserRole)
+            if data and data[0] == "scan":
+                for j in range(item.childCount()):
+                    yield item.child(j)
+            else:
+                yield item
+
     def _restore_tree_selection(self):
         gid = self.active_group_id
         if gid is None:
             return
         pi = self._active_plane_index
         ci = int(getattr(self, "_active_circle_index", 0))
-        for i in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(i)
+        for item in self._iter_group_tree_items():
             data = item.data(0, Qt.UserRole)
-            if not data or data[1] != gid:
+            if not data or data[0] != "group" or data[1] != gid:
                 continue
             chosen = item
             if self._tree_focus == "plane":
@@ -2694,6 +2747,11 @@ class GroupsMixin:
             self._reduction_fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
+        if data and data[0] == "scan":
+            # Opening a scan is double-click; selection alone does not switch.
+            self._sync_action_states()
+            self._reduction_fill_bind_combo()
+            return
         if data and data[0] in ("group", "plane", "circle", "cylinder"):
             gid = data[1]
             if data[0] == "plane":

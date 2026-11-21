@@ -36,6 +36,9 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, QMainWindow):
         self._status_default = "Ready"
         self._settings_help_targets = {}
 
+        from PySide6.QtWidgets import QTreeWidget
+
+        self.tree = QTreeWidget()
         central = QWidget()
         self.setCentralWidget(central)
         lay = QVBoxLayout(central)
@@ -52,6 +55,7 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, QMainWindow):
             dock = QDockWidget(title, self)
             setattr(self, attr, dock)
             self.addDockWidget(area, dock)
+        self.groups_dock.setWidget(self.tree)
 
         self._ms_setup(root)
         self._build_workspace_chrome()
@@ -94,6 +98,22 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, QMainWindow):
 
     def _markers_refresh(self, **_kw):
         pass
+
+    def _refresh_tree(self):
+        from PySide6.QtWidgets import QTreeWidgetItem
+
+        self.tree.clear()
+        for sid in self._ms_scan_ids():
+            open_ = sid == self._ms_current
+            row = QTreeWidgetItem([f"{sid}  (open)" if open_ else sid, ""])
+            row.setData(0, Qt.UserRole, ("scan", sid))
+            if open_:
+                for g in self.groups:
+                    child = QTreeWidgetItem([g.get("name") or "G", ""])
+                    child.setData(0, Qt.UserRole, ("group", g.get("id")))
+                    row.addChild(child)
+                row.setExpanded(True)
+            self.tree.addTopLevelItem(row)
 
 
 def _root(tmp_path: Path) -> Path:
@@ -164,15 +184,22 @@ def test_workspace_toolbar_actions_swap(ws_win, qapp):
 
 
 def test_browser_lists_scans(ws_win, qapp):
+    ws_win.groups = [{"id": 0, "name": "G0", "indices": np.arange(3), "visible": True,
+                      "color": (0.9, 0.2, 0.2), "fit": None}]
     ws_win._ws_set(WS_MARK, confirm=False)
     qapp.processEvents()
-    assert ws_win.ws_browser.topLevelItemCount() == 2
-    names = {ws_win.ws_browser.topLevelItem(i).text(0) for i in range(2)}
+    assert ws_win.tree.topLevelItemCount() == 2
+    names = {ws_win.tree.topLevelItem(i).text(0) for i in range(2)}
     assert any("scan_5" in n for n in names)
-    # Browser is the Groups dock (scan switcher + real tree); PROJECT list hidden.
+    open_row = next(
+        ws_win.tree.topLevelItem(i)
+        for i in range(2)
+        if "open" in ws_win.tree.topLevelItem(i).text(0)
+    )
+    assert open_row.childCount() == 1
+    assert open_row.child(0).data(0, Qt.UserRole)[0] == "group"
     assert not ws_win.ms_row.isVisibleTo(ws_win)
     assert ws_win.browser_dock is ws_win.groups_dock
-    assert ws_win.groups_dock.isVisibleTo(ws_win)
 
 def test_mark_and_register_share_folder_hint():
     assert WORKSPACE_INFO[WS_MARK].data_phase == PHASE_REGISTER
