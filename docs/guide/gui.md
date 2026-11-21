@@ -103,9 +103,12 @@ or is new (no `manifest.json` or saved groups):
   the Browser (or **Open** in the legacy list) to load that scan's point cloud.
   There is no Load All: groups are restored whenever a project or scan is opened.
 - The legacy **PROJECT** scan list (Groups dock) still lists scans; the open
-  scan is bold. Switching keeps unsaved groups in a session stash (only one
-  cloud is in memory). **Save All** writes every dirty scan in the data phase;
-  closing or changing workspace asks if any are still dirty. The first visit
+  scan is bold. Switching keeps the unsaved groups of every scan, including the
+  selected group / face / circle, hidden groups and the Reduction steps (only one
+  cloud is in memory).
+  **Save All** writes every dirty scan in the data phase, reading the clouds of
+  closed scans as needed; closing or changing workspace asks if any are still
+  dirty. The first visit
   of a scan that loads the PLY builds its display / pick caches; later visits
   reuse them.
 - Check a scan in the list to show its cloud with the open scan (view only;
