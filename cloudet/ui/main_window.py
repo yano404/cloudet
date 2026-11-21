@@ -47,6 +47,7 @@ from cloudet.ui.groups_mixin import GroupsMixin
 from cloudet.ui.icons import app_icon
 from cloudet.ui.qt_helpers import install_qt_message_filter, route_vtk_messages_to_file
 from cloudet.ui.reduction_mixin import ReductionMixin
+from cloudet.ui.registration_mixin import RegistrationMixin
 from cloudet.ui.render_mixin import RenderMixin
 from cloudet.ui.scans_mixin import MultiScanMixin
 from cloudet.ui.uv_mixin import UvMixin
@@ -54,6 +55,7 @@ from cloudet.ui.uv_mixin import UvMixin
 
 class CloudetAppWindow(
     MultiScanMixin,
+    RegistrationMixin,
     AppCommonMixin,
     GroupsMixin,
     RenderMixin,
@@ -145,6 +147,7 @@ class CloudetAppWindow(
         self._build_reduction_dock()
         self._build_measure_dock()
         self._build_markers_dock()
+        self._build_registration_dock()
         self._build_shortcuts()
         self._rebuild_status_default()
         self._refresh_frame_overlay()

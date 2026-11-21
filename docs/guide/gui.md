@@ -98,6 +98,21 @@ or is new (no `manifest.json` or saved groups):
   are kept; stickers of every scan are replaced; the previous file is kept as
   `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
+- The **Registration** dock (tab next to Markers) registers the scans, as
+  `cloudet register` does (settings and files: see
+  [CLI → register](cli.md#register-the-scans-of-a-multi-scan-project)).
+  **Compute edges** runs ICP between every overlapping pair in the
+  background (minutes; **Cancel** keeps the finished pairs; unchanged pairs
+  are reused). **Adjust** solves the scan poses from `markers.json` and the
+  used edges. Settings marked `*` change the ICP edges; the others (δ,
+  acceptance, variance components, *Hold sticker σ*) only the adjustment, and
+  the edge table's *Used* column follows them immediately. Settings are saved
+  to `settings.json` when either runs. The scan table shows the last
+  adjustment: links from the fixed scan, displacement, and 1σ of translation
+  and rotation at the scan's center. Keep *Hold sticker σ* on while there are
+  few stickers (their exported σ is used); turn it off to estimate it.
+- **Registered** (scan list) draws the checked scans where the last
+  registration puts them relative to the open scan; off, as exported.
 
 A folder of the older single-scan layout (`manifest.json` or saved groups,
 no `scans.json`) still opens as a single-scan project.

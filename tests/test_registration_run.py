@@ -198,3 +198,87 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
     rec = edges.records[("a", "b")]
     assert rec.status == "no_overlap" and rec.result is None
     assert rec.acceptance(PARAMS) == (False, "no overlap")
+
+
+# ---------------------------------------------------------------- GUI
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
+
+from cloudet.project.store import CloudetSettings  # noqa: E402
+from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
+from cloudet.ui.registration_mixin import RegistrationMixin  # noqa: E402
+from cloudet.ui.scans_mixin import MultiScanMixin  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    return QApplication.instance() or QApplication([])
+
+
+class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, QMainWindow):
+    def __init__(self, root):
+        super().__init__()
+        self.project_dir = root
+        self.settings = load_settings(root)
+        self.full_points = np.zeros((0, 3))
+        self.groups: list[dict] = []
+        self._view_frame = None
+        self.messages: list[str] = []
+        w = QWidget()
+        self._build_scan_row(QVBoxLayout(w))
+        self.setCentralWidget(w)
+        self._build_markers_dock()
+        self._build_registration_dock()
+        self._ms_setup(root)
+
+    def _status(self, msg):
+        self.messages.append(msg)
+
+    def _guard(self, fn, *, busy=True):
+        return fn()
+
+    def _update_project_labels(self):
+        pass
+
+
+def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
+    from dataclasses import replace
+
+    root, _ = project
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    win = _Harness(root)
+    assert not win.registration_dock.isHidden()
+    assert win._rg_params() == PARAMS
+    assert win.rg_edge_table.rowCount() == 3
+    assert {win.rg_edge_table.item(i, 2).text() for i in range(3)} == {"yes"}
+
+    win.rg_inputs["min_inliers"].setValue(10**8 - 1)
+    assert {win.rg_edge_table.item(i, 2).text() for i in range(3)} == {"no"}
+    assert "0 used" in win.rg_summary.text()
+    win._rg_adjust()
+    assert "Adjustment failed" in win.rg_summary.text() and "not linked" in win.rg_summary.text()
+    assert load_settings(root).registration.min_inliers == 10**8 - 1
+
+    win.rg_inputs["min_inliers"].setValue(PARAMS.min_inliers)
+    win.rg_inputs["hold_sticker_sigma"].setChecked(False)
+    win._rg_adjust()
+    assert load_settings(root).registration == replace(PARAMS, hold_sticker_sigma=False)
+    texts = {win.rg_scan_table.item(i, 0).text(): win.rg_scan_table.item(i, 2).text() for i in range(3)}
+    assert texts["a"] == "fixed" and float(texts["b"]) > 0.1
+    assert "Last adjustment" in win.rg_summary.text()
+    assert win.sc_reg_cb.isEnabled()
+
+    win._ms_current = "b"
+    assert win._ms_overlay_matrix("c") is None  # not checked: as exported
+    win.sc_reg_cb.setChecked(True)
+    T = load_transforms(root)
+    np.testing.assert_allclose(win._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
+
+    win._rg_compute(wait=True)
+    qapp.processEvents()
+    assert win._rg_worker is None and win.rg_edges_btn.isEnabled()
+    assert any("edges done" in m for m in win.messages)
+    assert win.rg_edge_table.rowCount() == 3

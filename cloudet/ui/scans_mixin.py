@@ -8,7 +8,8 @@ Switching saves or discards the open
 scan's groups (asked when they differ from disk), then loads the chosen
 scan's cloud (from ``scans.json``) and saved groups. The Markers dock lists
 the circles of every scan from the group JSON and exports the stickers to
-``registration/markers.json``.
+``registration/markers.json``. Checked scans are drawn with the open one, as
+exported or (Registered) placed by the last registration.
 """
 
 from __future__ import annotations
@@ -144,6 +145,14 @@ class MultiScanMixin:
         self.sc_names_cb.setToolTip("Show the names of the circles of checked scans.")
         self.sc_names_cb.toggled.connect(lambda _=None: self._guard(self._ms_draw_overlays, busy=False))
         row.addWidget(self.sc_names_cb)
+        self.sc_reg_cb = QCheckBox("Registered")
+        self.sc_reg_cb.setToolTip(
+            "Show the checked scans placed by the last registration (relative to the open scan), "
+            "instead of in their exported coordinates."
+        )
+        self.sc_reg_cb.setEnabled(False)
+        self.sc_reg_cb.toggled.connect(lambda _=None: self._guard(self._ms_draw_overlays, busy=False))
+        row.addWidget(self.sc_reg_cb)
         row.addStretch(1)
         self.ms_add_btn = QPushButton("Add scans")
         self.ms_add_btn.setObjectName("secondaryBtn")
@@ -231,6 +240,8 @@ class MultiScanMixin:
             else:
                 self._status("new project: add point clouds under PROJECT → Add scans")
             self._markers_refresh(reload_disk=True)
+        if hasattr(self, "_rg_reload"):
+            self._rg_reload()
 
     def _ms_scan_ids(self) -> list[str]:
         return [s.id for s in self._ms_scans.enabled()] if self._ms_scans is not None else []
@@ -393,6 +404,8 @@ class MultiScanMixin:
         self._ms_scans = add_scans(self._ms_root, proposed)
         self._ms_fill_scan_list()
         self._ms_sync_actions()
+        if hasattr(self, "_rg_reload"):
+            self._rg_reload()
         self._markers_refresh(reload_disk=True)
         ids = [s.id for s in proposed]
         self._status(f"added {len(ids)} scans: {', '.join(ids)}")
@@ -540,6 +553,31 @@ class MultiScanMixin:
                 del self._ms_overlay_cache[key]
         self._ms_draw_overlays()
 
+    def _ms_on_transforms_changed(self) -> None:
+        """Take the transforms of the last saved registration (Registration dock)."""
+        doc = getattr(self, "_rg_doc", None)
+        self._ms_transforms = (
+            {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()} if doc else {}
+        )
+        if hasattr(self, "sc_reg_cb"):
+            self.sc_reg_cb.setEnabled(bool(self._ms_transforms))
+            if not self._ms_transforms:
+                self.sc_reg_cb.setChecked(False)
+        self._ms_draw_overlays()
+
+    def _ms_overlay_matrix(self, sid: str) -> np.ndarray | None:
+        """Exported coordinates of ``sid`` → the open scan's, from the registration (None: as exported)."""
+        if not (hasattr(self, "sc_reg_cb") and self.sc_reg_cb.isChecked()):
+            return None
+        tf = getattr(self, "_ms_transforms", {})
+        if sid not in tf:
+            return None
+        if self._ms_current is None:
+            return tf[sid]
+        if self._ms_current not in tf:
+            return None
+        return np.linalg.inv(tf[self._ms_current]) @ tf[sid]
+
     def _ms_overlay_points(self, sid: str) -> np.ndarray:
         v = self.settings.view
         key = (sid, float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
@@ -569,11 +607,19 @@ class MultiScanMixin:
         ] if self._ms_root is not None else []
         v = self.settings.view
         names_on = not hasattr(self, "sc_names_cb") or self.sc_names_cb.isChecked()
+        unplaced = []
         for sid in sids:
             color = self._ms_scan_color(sid)
+            M = self._ms_overlay_matrix(sid)
+            if M is None and self.sc_reg_cb.isChecked():
+                unplaced.append(sid)
+
+            def place(xyz, M=M):
+                return self._to_view_points(xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3])
+
             name = f"ms_overlay_{sid}"
             self.plotter.add_points(
-                self._to_view_points(self._ms_overlay_points(sid)),
+                place(self._ms_overlay_points(sid)),
                 name=name, color=color, point_size=v.base_point_size,
                 render_points_as_spheres=False, reset_camera=False, pickable=False,
             )
@@ -581,7 +627,7 @@ class MultiScanMixin:
             pts, lines, centers, labels = _rings(self._ms_saved_circles(sid))
             if pts is None:
                 continue
-            ring = pv.PolyData(self._to_view_points(pts))
+            ring = pv.PolyData(place(pts))
             ring.lines = lines
             name = f"ms_overlay_cir_{sid}"
             self.plotter.add_mesh(ring, name=name, color=color, line_width=2.0, reset_camera=False, pickable=False)
@@ -589,11 +635,13 @@ class MultiScanMixin:
             if names_on:
                 name = f"ms_overlay_lbl_{sid}"
                 self.plotter.add_point_labels(
-                    self._to_view_points(centers), [f"{sid}:{s}" for s in labels], name=name,
+                    place(centers), [f"{sid}:{s}" for s in labels], name=name,
                     font_size=11, text_color=color, show_points=False, shape=None,
                     always_visible=True, reset_camera=False,
                 )
                 self._ms_overlay_actors.append(name)
+        if unplaced:
+            self._status(f"not in the last registration (shown as exported): {', '.join(unplaced)}")
         if sids and not old and not len(self.full_points):
             self.plotter.reset_camera()
         if render:

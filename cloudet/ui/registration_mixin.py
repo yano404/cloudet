@@ -1,0 +1,424 @@
+"""Registration dock (multi-scan projects): settings, ICP edges, adjustment, results.
+
+Compute edges runs :func:`cloudet.registration.run.compute_edges` in a worker
+thread (minutes for a dozen scans; cached pairs are skipped) and can be
+cancelled; Adjust runs :func:`adjust_project` with the markers in
+``registration/markers.json``. The settings are ``registration`` in the
+project's ``settings.json`` and are saved when either runs. The tables show
+the pairs that overlap (with the acceptance under the current settings) and
+the per-scan result of the last saved adjustment.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, fields
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from cloudet.project.store import RegistrationParams, save_settings
+from cloudet.registration.run import (
+    EDGE_KEYS,
+    EdgeSet,
+    adjust_project,
+    compute_edges,
+    load_edges,
+    load_registration,
+)
+from cloudet.ui.widgets import UI_STYLE
+
+EDGE_COLUMNS = ("Source", "Target", "Used", "Overlap", "Inliers", "Blocks", "RMS µm", "χ²/dof", "Note")
+SCAN_COLUMNS = ("Scan", "Hops", "|d| mm", "σt µm", "σr µrad")
+
+# (field, label, decimals (None = integer), minimum, maximum, tooltip)
+NUMBER_FIELDS = (
+    ("voxel_mm", "Thinning mm", 2, 0.1, 50.0, "Each scan is thinned to one point per cube of this size before ICP."),
+    ("overlap_mm", "ICP radius mm", 2, 0.1, 50.0, "ICP correspondence radius; also the overlap test."),
+    ("min_overlap_points", "Min overlap", None, 0, 10**8, "Pairs with fewer overlapping (thinned) points are not tried."),
+    ("block_mm", "Block mm", 1, 1.0, 10000.0, "Residuals within cubes of this size are treated as correlated."),
+    ("max_iterations", "ICP iterations", None, 1, 1000, "ICP iterations per pair."),
+    ("long_sigma_mm", "δ mm", 3, 0.0, 10.0, "Error shared by a whole overlap, added to every edge (0 = none)."),
+    ("min_blocks", "Min blocks", None, 0, 10**6, "Edges with fewer blocks are not used."),
+    ("min_inliers", "Min inliers", None, 0, 10**8, "Edges with fewer inlier correspondences are not used."),
+)
+CHECK_FIELDS = (
+    ("variance_components", "Variance components", "Re-weight markers and edges by variance component estimation."),
+    (
+        "hold_sticker_sigma",
+        "Hold sticker σ",
+        "Stickers keep the σ they were exported with (Markers dock) under variance component "
+        "estimation. Turn off to estimate it once there are about 10 stickers.",
+    ),
+)
+
+
+class _EdgeWorker(QThread):
+    progress = Signal(str, float)
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, root, params, force, parent=None):
+        super().__init__(parent)
+        self.root, self.params, self.force = root, params, force
+        self.cancel = False
+
+    def run(self):  # noqa: D401 - QThread entry point
+        try:
+            edges = compute_edges(
+                self.root, self.params, force=self.force,
+                progress=lambda msg, frac: self.progress.emit(msg, frac),
+                cancelled=lambda: self.cancel,
+            )
+        except Exception as e:  # reported in the dock
+            self.failed.emit(f"{type(e).__name__}: {e}")
+            return
+        self.finished_ok.emit(edges)
+
+
+def _item(text: str, *, grey: bool = False, align_right: bool = False) -> QTableWidgetItem:
+    it = QTableWidgetItem(text)
+    if grey:
+        it.setForeground(QBrush(QColor(140, 140, 140)))
+    if align_right:
+        it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    return it
+
+
+class RegistrationMixin:
+    _rg_worker: _EdgeWorker | None = None
+    _rg_edges: EdgeSet | None = None
+    _rg_doc: dict | None = None
+
+    def _build_registration_dock(self) -> None:
+        dock = QDockWidget("Registration", self)
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        dock.setStyleSheet(UI_STYLE)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+        title = QLabel("REGISTRATION")
+        title.setObjectName("sectionTitle")
+        lay.addWidget(title)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
+        self.rg_inputs: dict[str, QWidget] = {}
+        for k, (name, label, dec, lo, hi, tip) in enumerate(NUMBER_FIELDS):
+            if dec is None:
+                box = QSpinBox()
+                box.setRange(int(lo), int(hi))
+                box.setGroupSeparatorShown(True)
+            else:
+                box = QDoubleSpinBox()
+                box.setDecimals(dec)
+                box.setRange(lo, hi)
+                box.setSingleStep(10 ** -dec if dec else 1.0)
+            box.setToolTip(tip + (" Changing it recomputes the edges." if name in EDGE_KEYS else ""))
+            lab = QLabel(label + (" *" if name in EDGE_KEYS else ""))
+            lab.setToolTip(box.toolTip())
+            r, c = k // 2, k % 2
+            grid.addWidget(lab, r, 2 * c)
+            grid.addWidget(box, r, 2 * c + 1)
+            box.valueChanged.connect(lambda _=None: self._rg_on_form_changed())
+            self.rg_inputs[name] = box
+        row = (len(NUMBER_FIELDS) + 1) // 2
+        for k, (name, label, tip) in enumerate(CHECK_FIELDS):
+            cb = QCheckBox(label)
+            cb.setToolTip(tip)
+            cb.toggled.connect(lambda _=None: self._rg_on_form_changed())
+            grid.addWidget(cb, row, 2 * k, 1, 2)
+            self.rg_inputs[name] = cb
+        lay.addLayout(grid)
+        note = QLabel("* recomputes the ICP edges; the others apply at Adjust.")
+        note.setObjectName("muted")
+        lay.addWidget(note)
+
+        btns = QHBoxLayout()
+        self.rg_edges_btn = QPushButton("Compute edges")
+        self.rg_edges_btn.setObjectName("primaryBtn")
+        self.rg_edges_btn.setToolTip(
+            "ICP between every overlapping pair of enabled scans (reads the clouds; minutes). "
+            "Pairs whose clouds and * settings are unchanged are reused."
+        )
+        self.rg_edges_btn.clicked.connect(lambda: self._guard(self._rg_compute, busy=False))
+        btns.addWidget(self.rg_edges_btn)
+        self.rg_cancel_btn = QPushButton("Cancel")
+        self.rg_cancel_btn.setObjectName("secondaryBtn")
+        self.rg_cancel_btn.setToolTip("Stop after the current pair (finished pairs are kept).")
+        self.rg_cancel_btn.clicked.connect(self._rg_cancel)
+        self.rg_cancel_btn.hide()
+        btns.addWidget(self.rg_cancel_btn)
+        self.rg_adjust_btn = QPushButton("Adjust")
+        self.rg_adjust_btn.setObjectName("primaryBtn")
+        self.rg_adjust_btn.setToolTip(
+            "Joint adjustment of the scans from registration/markers.json (export the stickers "
+            "in the Markers dock first) and the used edges. Writes transforms.json and covariance.npz."
+        )
+        self.rg_adjust_btn.clicked.connect(lambda: self._guard(self._rg_adjust))
+        btns.addWidget(self.rg_adjust_btn)
+        btns.addStretch(1)
+        lay.addLayout(btns)
+        self.rg_progress = QProgressBar()
+        self.rg_progress.setRange(0, 1000)
+        self.rg_progress.setTextVisible(True)
+        self.rg_progress.hide()
+        lay.addWidget(self.rg_progress)
+
+        self.rg_summary = QLabel("")
+        self.rg_summary.setObjectName("muted")
+        self.rg_summary.setWordWrap(True)
+        self.rg_summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(self.rg_summary)
+
+        self.rg_edge_table = self._rg_table(EDGE_COLUMNS)
+        lay.addWidget(self.rg_edge_table, stretch=3)
+        self.rg_scan_table = self._rg_table(SCAN_COLUMNS)
+        self.rg_scan_table.setToolTip(
+            "Last saved adjustment: links from a fixed scan, displacement and 1σ (largest axis) "
+            "of translation / rotation at the scan's center."
+        )
+        lay.addWidget(self.rg_scan_table, stretch=2)
+
+        dock.setWidget(w)
+        dock.setMinimumWidth(340)
+        self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.registration_dock = dock
+        if hasattr(self, "markers_dock"):
+            self.tabifyDockWidget(self.markers_dock, dock)
+        dock.setVisible(False)
+
+    @staticmethod
+    def _rg_table(columns) -> QTableWidget:
+        t = QTableWidget(0, len(columns))
+        t.setHorizontalHeaderLabels(list(columns))
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        t.setSelectionBehavior(QTableWidget.SelectRows)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        return t
+
+    # ------------------------------------------------------------------
+    # settings form
+    # ------------------------------------------------------------------
+
+    def _rg_write_form(self, params: RegistrationParams) -> None:
+        for name, box in self.rg_inputs.items():
+            box.blockSignals(True)
+            v = getattr(params, name)
+            if isinstance(box, QCheckBox):
+                box.setChecked(bool(v))
+            else:
+                box.setValue(v)
+            box.blockSignals(False)
+
+    def _rg_params(self) -> RegistrationParams:
+        vals = {}
+        for f in fields(RegistrationParams):
+            box = self.rg_inputs[f.name]
+            vals[f.name] = box.isChecked() if isinstance(box, QCheckBox) else box.value()
+        return RegistrationParams(**vals)
+
+    def _rg_save_params(self, params: RegistrationParams) -> None:
+        if params != self.settings.registration:
+            self.settings.registration = params
+            save_settings(self._ms_root, self.settings)
+
+    def _rg_on_form_changed(self) -> None:
+        self._rg_fill_edges()
+
+    # ------------------------------------------------------------------
+    # state
+    # ------------------------------------------------------------------
+
+    def _rg_reload(self) -> None:
+        """Re-read the cached edges and the last adjustment of the project."""
+        if not hasattr(self, "rg_inputs"):
+            return
+        multi = getattr(self, "_ms_root", None) is not None
+        if hasattr(self, "registration_dock"):
+            self.registration_dock.setVisible(multi)
+        self._rg_edges, self._rg_doc = None, None
+        if multi:
+            self._rg_write_form(self.settings.registration)
+            self._rg_edges = load_edges(self._ms_root, self._ms_scans)
+            try:
+                self._rg_doc = load_registration(self._ms_root)
+            except (OSError, ValueError) as e:
+                self._status(f"registration: {e}")
+        self._rg_fill_edges()
+        self._rg_fill_scans()
+        self._rg_sync_buttons()
+        if hasattr(self, "_ms_on_transforms_changed"):
+            self._ms_on_transforms_changed()
+
+    def _rg_sync_buttons(self) -> None:
+        running = self._rg_worker is not None
+        n = len(self._ms_scan_ids()) if getattr(self, "_ms_root", None) is not None else 0
+        self.rg_edges_btn.setEnabled(not running and n >= 2)
+        self.rg_adjust_btn.setEnabled(not running and n >= 1)
+        self.rg_cancel_btn.setVisible(running)
+        self.rg_progress.setVisible(running)
+
+    def _rg_fill_edges(self) -> None:
+        t = self.rg_edge_table
+        edges = self._rg_edges
+        params = self._rg_params()
+        recs = [r for r in edges.records.values() if r.status != "no_overlap"] if edges else []
+        used_doc = {
+            (e["source"], e["target"]): e for e in (self._rg_doc or {}).get("edges", [])
+        }
+        t.setRowCount(len(recs))
+        for i, rec in enumerate(recs):
+            ok, why = rec.acceptance(params)
+            r = rec.result
+            d = used_doc.get((rec.source, rec.target), {})
+            chi = f"{d['chi2'] / d['dof']:.2f}" if d.get("dof") else ""
+            cells = (
+                (rec.source, False), (rec.target, False), ("yes" if ok else "no", False),
+                (f"{rec.overlap_points:,}", True),
+                (f"{r.n_inliers:,}" if r else "", True), (str(r.n_blocks) if r else "", True),
+                (f"{r.rmse_mm * 1e3:.0f}" if r else "", True), (chi, True),
+                (why or rec.message, False),
+            )
+            for j, (text, right) in enumerate(cells):
+                t.setItem(i, j, _item(text, grey=not ok, align_right=right))
+        self._rg_fill_summary()
+
+    def _rg_fill_scans(self) -> None:
+        t = self.rg_scan_table
+        doc = self._rg_doc or {}
+        diag = doc.get("scans", {})
+        sids = self._ms_scan_ids() if getattr(self, "_ms_root", None) is not None else []
+        t.setRowCount(len(sids))
+        for i, sid in enumerate(sids):
+            d = diag.get(sid)
+            if d is None:
+                cells = (sid, "", "", "", "not in the last adjustment" if doc else "")
+                grey = True
+            elif d.get("fixed"):
+                cells = (sid, "0", "fixed", "", "")
+                grey = False
+            else:
+                disp = sum(x * x for x in d["displacement_mm"]) ** 0.5
+                cells = (
+                    sid, str(d["hops"]), f"{disp:.3f}",
+                    f"{d['translation_std_max_mm'] * 1e3:.0f}", f"{d['rotation_std_max_urad']:.0f}",
+                )
+                grey = False
+            for j, text in enumerate(cells):
+                t.setItem(i, j, _item(text, grey=grey, align_right=j > 0))
+
+    def _rg_fill_summary(self) -> None:
+        parts = []
+        edges = self._rg_edges
+        if edges is None or not edges.records:
+            parts.append("No edges yet (Compute edges).")
+        else:
+            params = self._rg_params()
+            n = len(edges.records)
+            n_ov = sum(1 for r in edges.records.values() if r.status != "no_overlap")
+            n_ok = len(edges.accepted(params))
+            parts.append(f"{n} pairs: {n_ov} overlap, {n_ok} used with these settings.")
+        doc = self._rg_doc
+        if doc is None:
+            parts.append("Not adjusted yet.")
+        else:
+            cls = "; ".join(
+                f"{k} n={c['count']} VF {c['variance_factor']:.2f}"
+                + (f" (w÷{c['weight_scale']:.2f})" if abs(c.get("weight_scale", 1.0) - 1.0) > 1e-6 else "")
+                for k, c in doc.get("classes", {}).items()
+            )
+            when = doc.get("created", "").replace("T", " ")[:16]
+            conv = "" if doc.get("converged", True) else "  NOT CONVERGED"
+            parts.append(f"Last adjustment {when}: {cls}{conv}")
+            if doc.get("params") and doc["params"] != asdict(self._rg_params()):
+                parts.append("(settings changed since; Adjust again)")
+        self.rg_summary.setText("  ".join(parts))
+
+    # ------------------------------------------------------------------
+    # actions
+    # ------------------------------------------------------------------
+
+    def _rg_compute(self, *, force: bool = False, wait: bool = False) -> None:
+        if self._ms_root is None or self._rg_worker is not None:
+            return
+        params = self._rg_params()
+        self._rg_save_params(params)
+        worker = _EdgeWorker(self._ms_root, params, force, self)
+        worker.progress.connect(self._rg_on_progress)
+        worker.finished_ok.connect(self._rg_on_edges)
+        worker.failed.connect(self._rg_on_failed)
+        self._rg_worker = worker
+        self.rg_progress.setValue(0)
+        self.rg_progress.setFormat("starting …")
+        self._rg_sync_buttons()
+        worker.start()
+        if wait:
+            worker.wait()
+
+    def _rg_cancel(self) -> None:
+        if self._rg_worker is not None:
+            self._rg_worker.cancel = True
+            self.rg_progress.setFormat("cancelling after this pair …")
+
+    def _rg_on_progress(self, msg: str, frac: float) -> None:
+        self.rg_progress.setValue(int(1000 * max(0.0, min(1.0, frac))))
+        self.rg_progress.setFormat(f"{msg}  (%p%)")
+
+    def _rg_done(self) -> None:
+        if self._rg_worker is not None:
+            self._rg_worker.wait()
+            self._rg_worker.deleteLater()
+        self._rg_worker = None
+        self._rg_sync_buttons()
+
+    def _rg_on_edges(self, edges: EdgeSet) -> None:
+        cancelled = self._rg_worker is not None and self._rg_worker.cancel
+        self._rg_done()
+        self._rg_edges = edges
+        self._rg_fill_edges()
+        n_ok = len(edges.accepted(self._rg_params()))
+        self._status(
+            f"edges {'cancelled; kept' if cancelled else 'done:'} {len(edges.records)} pairs, "
+            f"{n_ok} usable — press Adjust"
+        )
+
+    def _rg_on_failed(self, msg: str) -> None:
+        self._rg_done()
+        self.rg_summary.setText(f"Compute edges failed: {msg}")
+        self._status(f"error: {msg}")
+
+    def _rg_adjust(self) -> None:
+        if self._ms_root is None:
+            raise ValueError("not a multi-scan project")
+        params = self._rg_params()
+        self._rg_save_params(params)
+        edges = self._rg_edges if self._rg_edges is not None else EdgeSet()
+        try:
+            res = adjust_project(self._ms_root, params, edges)
+        except ValueError as e:
+            self.rg_summary.setText(f"Adjustment failed: {e}")
+            self._status(f"adjustment failed: {e}")
+            return
+        self._rg_reload()
+        n_used = sum(1 for ok, _ in res.edge_status.values() if ok)
+        n_obs = len(res.adjustment.observations)
+        self._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations and {n_used} edges")

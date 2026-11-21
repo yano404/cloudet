@@ -46,6 +46,7 @@ __all__ = [
     "edges_dir",
     "estimate_overlap",
     "load_edges",
+    "load_registration",
     "load_transforms",
     "registration_dir",
     "transforms_path",
@@ -520,12 +521,20 @@ def save_registration(root: str | Path, res: RegistrationResult) -> Path:
     return path
 
 
-def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
-    """``{scan_id: 4×4}`` of the last saved registration, or ``None``."""
+def load_registration(root: str | Path) -> dict | None:
+    """The saved ``transforms.json`` document, or ``None``."""
     path = transforms_path(root)
     if not path.is_file():
         return None
     doc = read_json(path)
     if doc.get("version") != TRANSFORMS_VERSION:
         raise ValueError(f"{path}: unsupported version {doc.get('version')}")
+    return doc
+
+
+def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
+    """``{scan_id: 4×4}`` of the last saved registration, or ``None``."""
+    doc = load_registration(root)
+    if doc is None:
+        return None
     return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
