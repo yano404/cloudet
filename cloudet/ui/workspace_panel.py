@@ -37,7 +37,6 @@ from cloudet.ui.workspace import (
     WS_REDUCE,
     WS_REGISTER,
 )
-from cloudet.ui.window_state import WindowState
 
 
 # Dock attributes controlled by the workspace (right-side tables / maps).
@@ -50,8 +49,18 @@ _WS_RIGHT_DOCKS = (
 )
 
 
-class WorkspaceMixin(WindowState):
+class WorkspacePanel:
     """Chrome: workspace combo, toolbar, browser dock, layout memory."""
+
+    _ws_tree_dbl_wired: bool = False
+    ws_add_btn = None
+    ws_badge = None
+    ws_combo = None
+    ws_stale_label = None
+    ws_toolbar = None
+
+    def __init__(self, win):
+        self.win = win  # the main window: shared state and services
 
     _ws_current: str = WS_MARK
     _ws_switching: bool = False
@@ -62,14 +71,14 @@ class WorkspaceMixin(WindowState):
     def _build_workspace_chrome(self) -> None:
         self._ws_layouts = {}
         self._ws_actions = {}
-        self._ws_current = WS_MARK
+        self.win._ws_current = WS_MARK
         self._name_docks()
         self._build_browser_dock()
         self._build_workspace_toolbar()
         self._build_workspace_shortcuts()
         self._ws_wire_view_menu()
         # First paint after docks exist; no save yet.
-        self._ws_apply(self._ws_current, restore_layout=False, confirm=False)
+        self._ws_apply(self.win._ws_current, restore_layout=False, confirm=False)
 
     def _name_docks(self) -> None:
         """Stable objectNames for saveState / restoreState."""
@@ -81,12 +90,12 @@ class WorkspaceMixin(WindowState):
             "reduction_dock": "dockReduction",
         }
         for attr, name in mapping.items():
-            dock = getattr(self, attr, None)
+            dock = getattr(self.win, attr, None)
             if dock is not None:
                 dock.setObjectName(name)
         # Face title (display only; internal uv_dock kept).
-        if self.uv_dock is not None:
-            self.uv_dock.setWindowTitle("Face")
+        if self.win.uv_dock is not None:
+            self.win.uv_dock.setWindowTitle("Face")
 
     # ------------------------------------------------------------------
     # Toolbar + workspace combo
@@ -99,7 +108,7 @@ class WorkspaceMixin(WindowState):
         tb.setFloatable(False)
         tb.setIconSize(tb.iconSize())
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.addToolBar(Qt.TopToolBarArea, tb)
+        self.win.addToolBar(Qt.TopToolBarArea, tb)
         self.ws_toolbar = tb
 
         wrap = QWidget()
@@ -140,7 +149,7 @@ class WorkspaceMixin(WindowState):
             for action_id, label in info.toolbar:
                 if action_id in self._ws_actions:
                     continue
-                act = QAction(label, self)
+                act = QAction(label, self.win)
                 act.setObjectName(f"wsAct_{action_id}")
                 act.setEnabled(False)  # skeleton: visible but not wired
                 act.setToolTip(f"{label} (not wired yet — skeleton)")
@@ -152,8 +161,8 @@ class WorkspaceMixin(WindowState):
         for i, key in enumerate(WORKSPACES, start=1):
             QShortcut(
                 QKeySequence(f"Ctrl+{i}"),
-                self,
-                lambda k=key: self._guard(lambda: self._ws_set(k), busy=False),
+                self.win,
+                lambda k=key: self.win._guard(lambda: self._ws_set(k), busy=False),
             )
 
     def _ws_on_combo(self, index: int) -> None:
@@ -161,11 +170,11 @@ class WorkspaceMixin(WindowState):
             return
         key = self.ws_combo.itemData(index)
         if key:
-            self._guard(lambda: self._ws_set(str(key)), busy=False)
+            self.win._guard(lambda: self._ws_set(str(key)), busy=False)
 
     def _ws_refresh_combo_items(self) -> None:
         """Multi-scan: all four. Single-scan: Mark + Measure only."""
-        multi = self._ms_root is not None
+        multi = self.win._ms_root is not None
         allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
         self._ws_switching = True
         try:
@@ -194,13 +203,13 @@ class WorkspaceMixin(WindowState):
         Do not invent a second tree for planes — reuse ``self.tree`` (geometry /
         quality columns, selection, Fit/Save). Only the scan switcher is new.
         """
-        dock = self.groups_dock
+        dock = self.win.groups_dock
         if dock is None:  # a window without the Groups dock
-            dock = QDockWidget("Browser", self)
-            self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+            dock = QDockWidget("Browser", self.win)
+            self.win.addDockWidget(Qt.LeftDockWidgetArea, dock)
         dock.setWindowTitle("Browser")
         dock.setObjectName("dockBrowser")
-        self.browser_dock = dock
+        self.win.browser_dock = dock
 
         # Compact bar: Add scans. The group tree itself lists scans as roots.
         bar = QWidget()
@@ -216,10 +225,10 @@ class WorkspaceMixin(WindowState):
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
         menu = QMenu(self.ws_add_btn)
-        menu.addAction("PLY files…", lambda: self._guard(self._ms_add_files))
+        menu.addAction("PLY files…", lambda: self.win._guard(self.win.scans_panel._ms_add_files))
         menu.addAction(
             "All PLY files in a folder…",
-            lambda: self._guard(self._ms_add_folder),
+            lambda: self.win._guard(self.win.scans_panel._ms_add_folder),
         )
         self.ws_add_btn.setMenu(menu)
         bar_lay.addWidget(self.ws_add_btn)
@@ -237,65 +246,65 @@ class WorkspaceMixin(WindowState):
             host_lay = QVBoxLayout(host)
             host_lay.setContentsMargins(8, 6, 8, 6)
             host_lay.addWidget(bar)
-            if self.tree is not None:
-                host_lay.addWidget(self.tree, stretch=1)
+            if self.win.tree is not None:
+                host_lay.addWidget(self.win.tree, stretch=1)
             dock.setWidget(host)
 
         # Unified tree = self.tree (scan → group → plane). Alias for callers.
-        self.ws_browser = self.tree
-        if self.tree is not None:
-            self.tree.setRootIsDecorated(True)
-            self.tree.setExpandsOnDoubleClick(False)
+        self.ws_browser = self.win.tree
+        if self.win.tree is not None:
+            self.win.tree.setRootIsDecorated(True)
+            self.win.tree.setExpandsOnDoubleClick(False)
             if not self._ws_tree_dbl_wired:
-                self.tree.itemDoubleClicked.connect(self._ws_tree_double_clicked)
+                self.win.tree.itemDoubleClicked.connect(self._ws_tree_double_clicked)
                 self._ws_tree_dbl_wired = True
 
-        if self.project_card is not None:
-            self.project_card.hide()
-        if self.source_card is not None:
-            self.source_card.hide()
-        if self.ms_row is not None:
-            self.ms_row.hide()
-        if self.groups_title is not None:
-            self.groups_title.hide()
-        if self.group_count_label is not None:
-            self.group_count_label.hide()
+        if self.win.project_card is not None:
+            self.win.project_card.hide()
+        if self.win.source_card is not None:
+            self.win.source_card.hide()
+        if self.win.ms_row is not None:
+            self.win.ms_row.hide()
+        if self.win.groups_title is not None:
+            self.win.groups_title.hide()
+        if self.win.group_count_label is not None:
+            self.win.group_count_label.hide()
         dock.setVisible(True)
-        self._refresh_tree()
+        self.win.groups_panel._refresh_tree()
 
     def _ws_tree_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
         data = item.data(0, Qt.UserRole)
         if not data or data[0] != "scan":
             return
         sid = data[1]
-        if sid == self._ms_current:
+        if sid == self.win._ms_current:
             return
-        self._guard(lambda: self._ms_choose(sid))
+        self.win._guard(lambda: self.win.scans_panel._ms_choose(sid))
 
     def _ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
         if self.ws_add_btn is not None:
-            multi = self._ms_root is not None
+            multi = self.win._ms_root is not None
             self.ws_add_btn.setVisible(multi)
-        if self.tree is not None:
-            self._refresh_tree()
+        if self.win.tree is not None:
+            self.win.groups_panel._refresh_tree()
 
     def _ws_scan_info(self, sid: str) -> str:
-        ws = self._ws_current
+        ws = self.win._ws_current
         if ws in (WS_MARK, WS_REGISTER):
-            n = int(self._ms_marker_count(sid))
+            n = int(self.win.scans_panel._ms_marker_count(sid))
             dirty = ""
             if (
                 ws == WS_MARK
-                and sid == self._ms_current
-                and self._ms_dirty()
+                and sid == self.win._ms_current
+                and self.win.scans_panel._ms_dirty()
             ):
                 dirty = " · dirty"
             return f"{n} markers{dirty}"
         if ws == WS_MEASURE:
             # Groups count from measure folder is not cheap here; show open-scan live.
-            if sid == self._ms_current:
-                return f"{len(self.groups)} groups"
+            if sid == self.win._ms_current:
+                return f"{len(self.win.groups)} groups"
             return ""
         return ""
 
@@ -306,11 +315,11 @@ class WorkspaceMixin(WindowState):
     def _ws_set(self, workspace: str, *, confirm: bool = True) -> None:
         if workspace not in WORKSPACE_INFO:
             return
-        multi = self._ms_root is not None
+        multi = self.win._ms_root is not None
         allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
         if workspace not in allowed:
             workspace = WS_MARK
-        if workspace == self._ws_current and confirm:
+        if workspace == self.win._ws_current and confirm:
             # Still refresh chrome (e.g. after project open).
             self._ws_apply(workspace, restore_layout=False, confirm=False)
             return
@@ -319,10 +328,10 @@ class WorkspaceMixin(WindowState):
         # Data-phase change (Mark/Register share register; Measure switches folder).
         target_phase = info.data_phase
         if target_phase is not None:
-            if target_phase != self._ms_phase:
+            if target_phase != self.win._ms_phase:
                 # _ms_set_phase asks Save/Discard/Cancel when dirty.
-                self._ms_set_phase(target_phase)
-                if self._ms_phase != target_phase:
+                self.win.scans_panel._ms_set_phase(target_phase)
+                if self.win._ms_phase != target_phase:
                     # User cancelled — snap combo back.
                     self._ws_sync_combo()
                     return
@@ -333,11 +342,11 @@ class WorkspaceMixin(WindowState):
 
     def _ws_apply(self, workspace: str, *, restore_layout: bool, confirm: bool) -> None:
         del confirm  # reserved for future leave-hooks on Reduce
-        prev = self._ws_current
+        prev = self.win._ws_current
         if restore_layout and prev in WORKSPACE_INFO:
             self._ws_save_layout(prev)
 
-        self._ws_current = workspace
+        self.win._ws_current = workspace
         self._ws_sync_combo()
         self._ws_apply_toolbar()
         self._ws_apply_docks()
@@ -346,14 +355,14 @@ class WorkspaceMixin(WindowState):
         self._ws_apply_chrome()
         self._ws_fill_browser()
         self._ws_update_stale()
-        self._update_project_labels()
+        self.win.groups_panel._update_project_labels()
 
     def _ws_sync_combo(self) -> None:
         if self.ws_combo is None:
             return
         self._ws_switching = True
         try:
-            idx = self.ws_combo.findData(self._ws_current)
+            idx = self.ws_combo.findData(self.win._ws_current)
             if idx >= 0:
                 self.ws_combo.setCurrentIndex(idx)
         finally:
@@ -367,34 +376,34 @@ class WorkspaceMixin(WindowState):
         for act in list(self._ws_actions.values()):
             if act in tb.actions():
                 tb.removeAction(act)
-        info = WORKSPACE_INFO[self._ws_current]
+        info = WORKSPACE_INFO[self.win._ws_current]
         for action_id, _label in info.toolbar:
             act = self._ws_actions.get(action_id)
             if act is not None:
                 tb.addAction(act)
 
     def _ws_apply_docks(self) -> None:
-        info = WORKSPACE_INFO.get(self._ws_current, WORKSPACE_INFO[WS_MARK])
+        info = WORKSPACE_INFO.get(self.win._ws_current, WORKSPACE_INFO[WS_MARK])
         show = set(info.docks)
         for attr in _WS_RIGHT_DOCKS:
-            dock = getattr(self, attr, None)
+            dock = getattr(self.win, attr, None)
             if dock is None:
                 continue
             dock.setVisible(attr in show)
         # Raise primary dock.
         if info.docks:
-            primary = getattr(self, info.docks[0], None)
+            primary = getattr(self.win, info.docks[0], None)
             if primary is not None:
                 primary.raise_()
         # Left: Browser (= groups dock with scan switcher + real group tree).
-        left = self.browser_dock or self.groups_dock
+        left = self.win.browser_dock or self.win.groups_dock
         if left is not None:
             left.setVisible(True)
-        if self.ms_row is not None:
-            self.ms_row.setVisible(False)
+        if self.win.ms_row is not None:
+            self.win.ms_row.setVisible(False)
 
     def _ws_apply_chrome(self) -> None:
-        info = WORKSPACE_INFO[self._ws_current]
+        info = WORKSPACE_INFO[self.win._ws_current]
         if self.ws_badge is not None:
             self.ws_badge.setText(f"{info.title}  ·  {info.folder_hint}")
             self.ws_badge.setStyleSheet(
@@ -407,11 +416,11 @@ class WorkspaceMixin(WindowState):
         # The window title (with the workspace) is rebuilt by _update_project_labels.
 
     def _ws_title_suffix(self) -> str:
-        info = WORKSPACE_INFO.get(self._ws_current)
+        info = WORKSPACE_INFO.get(self.win._ws_current)
         return f" [{info.title}]" if info else ""
 
     def _ws_save_layout(self, workspace: str) -> None:
-        state = self.saveState()
+        state = self.win.saveState()
         self._ws_layouts[workspace] = state
         settings = QSettings(WS_LAYOUT_ORG, WS_LAYOUT_APP)
         settings.setValue(WS_LAYOUT_KEY.format(workspace=workspace), state)
@@ -424,7 +433,7 @@ class WorkspaceMixin(WindowState):
             if state is not None:
                 self._ws_layouts[workspace] = state
         if state is not None:
-            self.restoreState(state)
+            self.win.restoreState(state)
         # restoreState can re-show docks we want hidden — re-apply visibility.
         self._ws_apply_docks()
 
@@ -433,16 +442,16 @@ class WorkspaceMixin(WindowState):
         label = self.ws_stale_label
         if label is None:
             return
-        root = self._ms_root
+        root = self.win._ms_root
         if root is None:
             label.setVisible(False)
             return
         markers = root / "registration" / "markers.json"
         transforms = root / "registration" / "transforms.json"
         stale = False
-        if markers.is_file() and self._ws_current in (WS_MEASURE, WS_REDUCE, WS_REGISTER):
+        if markers.is_file() and self.win._ws_current in (WS_MEASURE, WS_REDUCE, WS_REGISTER):
             if not transforms.is_file():
-                stale = self._ws_current in (WS_MEASURE, WS_REDUCE)
+                stale = self.win._ws_current in (WS_MEASURE, WS_REDUCE)
             else:
                 stale = markers.stat().st_mtime > transforms.stat().st_mtime + 1.0
         if stale:
@@ -452,7 +461,7 @@ class WorkspaceMixin(WindowState):
             label.setVisible(False)
 
     def _ws_wire_view_menu(self) -> None:
-        menu = self.menuBar().addMenu("View")
+        menu = self.win.menuBar().addMenu("View")
         seen: set[int] = set()
         for attr, title in (
             ("browser_dock", "Browser"),
@@ -462,7 +471,7 @@ class WorkspaceMixin(WindowState):
             ("measure_dock", "Measure"),
             ("reduction_dock", "Reduction"),
         ):
-            dock = getattr(self, attr, None)
+            dock = getattr(self.win, attr, None)
             if dock is None:
                 continue
             ident = id(dock)
@@ -478,7 +487,7 @@ class WorkspaceMixin(WindowState):
         if self.ws_combo is None:
             return
         self._ws_refresh_combo_items()
-        multi = self._ms_root is not None
-        if not multi and self._ws_current not in SINGLE_SCAN_WORKSPACES:
-            self._ws_current = WS_MARK
-        self._ws_apply(self._ws_current, restore_layout=False, confirm=False)
+        multi = self.win._ms_root is not None
+        if not multi and self.win._ws_current not in SINGLE_SCAN_WORKSPACES:
+            self.win._ws_current = WS_MARK
+        self._ws_apply(self.win._ws_current, restore_layout=False, confirm=False)

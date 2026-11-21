@@ -42,7 +42,6 @@ from cloudet.core.circular_feature import (
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
 from cloudet.ui.plane_labels import circle_label, plane_label
-from cloudet.ui.window_state import WindowState
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
 
 
@@ -83,8 +82,18 @@ def _result_rank(res) -> tuple:
     return (len(res.warnings), res.mismatch)
 
 
-class CircularFeatureMixin(WindowState):
+class CircularFeaturePanel:
     """Circular-feature controls inside the Residuals SELECTION card (shared Φ)."""
+
+    _feat_candidates: tuple = ()
+    _feat_overlay_items: tuple = ()
+    _feat_side: int | None = None
+    feat_click_btn = None
+    feat_detect_btn = None
+    feat_height_spin = None
+
+    def __init__(self, win):
+        self.win = win  # the main window: shared state and services
 
     def _build_feature_controls(self, lay) -> None:
         """Append step-h / Click to fit / Detect to the SELECTION card layout."""
@@ -106,7 +115,7 @@ class CircularFeatureMixin(WindowState):
             "Swap which side of this face counts as 'up' for step heights. "
             "Set automatically by the first successful fit on the face."
         )
-        self.feat_flip_btn.clicked.connect(lambda: self._guard(self._flip_feature_side))
+        self.feat_flip_btn.clicked.connect(lambda: self.win._guard(self._flip_feature_side))
         row.addWidget(self.feat_flip_btn)
         lay.addLayout(row)
 
@@ -127,7 +136,7 @@ class CircularFeatureMixin(WindowState):
             "(review accept / reject). Prefer Fit marker on selection when the "
             "rim is clear enough to select."
         )
-        self.feat_detect_btn.clicked.connect(lambda: self._guard(self._detect_features))
+        self.feat_detect_btn.clicked.connect(lambda: self.win._guard(self._detect_features))
         row2.addWidget(self.feat_detect_btn)
         lay.addLayout(row2)
 
@@ -146,22 +155,22 @@ class CircularFeatureMixin(WindowState):
         if self.feat_height_spin is None:
             return
         self.feat_height_spin.blockSignals(True)
-        self.feat_height_spin.setValue(float(self.settings.features.height_mm))
+        self.feat_height_spin.setValue(float(self.win.settings.features.height_mm))
         self.feat_height_spin.blockSignals(False)
         self._sync_feature_buttons()
 
     def _on_feature_height_changed(self, value: float) -> None:
-        self.settings.features = replace(self.settings.features, height_mm=float(value))
-        self._set_settings_dirty(True)
+        self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
+        self.win._set_settings_dirty(True)
 
     def _sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
             return
-        g = self._active_group()
+        g = self.win._active_group()
         ok = (
             g is not None
-            and not self._residual_map_prefers_cylinder(g)
-            and self._active_plane_entry() is not None
+            and not self.win.uv_panel._residual_map_prefers_cylinder(g)
+            and self.win.uv_panel._active_plane_entry() is not None
         )
         for w in (self.feat_detect_btn, self.feat_click_btn, self.feat_flip_btn):
             w.setEnabled(ok)
@@ -169,16 +178,16 @@ class CircularFeatureMixin(WindowState):
             self.feat_click_btn.setChecked(False)
 
     def _feature_params(self):
-        return self.settings.features
+        return self.win.settings.features
 
     def _feature_diameter(self) -> float:
-        return float(self.uv_diameter_mm_spin.value())
+        return float(self.win.uv_diameter_mm_spin.value())
 
     def _feature_face(self, g: dict, p: dict, side: int):
         """``(frame, cloud)`` for the active face in its u–v map frame."""
-        if self._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
+        if self.win._aux(p).get("uv") is None and self.win.uv_panel._ensure_plane_uv(g, p) is None:
             raise ValueError("u–v map missing; Fit the plane again first")
-        basis = self._aux(p)["uv_basis"]
+        basis = self.win._aux(p)["uv_basis"]
         plane = plane_from_json(p)
         center = np.asarray(basis["center"], dtype=np.float64)
         origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
@@ -194,7 +203,7 @@ class CircularFeatureMixin(WindowState):
             slab,
         )
         if self._feat_cloud_cache is None or self._feat_cloud_cache[0] != key:
-            pts = self.full_points[g["indices"]]
+            pts = self.win.full_points[g["indices"]]
             self._feat_cloud_cache = (key, FaceCloud(pts, frame, slab))
         return frame, self._feat_cloud_cache[1]
 
@@ -218,29 +227,29 @@ class CircularFeatureMixin(WindowState):
         if not tried:
             return None, 1, None, ""
         _, s, frame, res = min(tried, key=lambda t: t[0])
-        self._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=s)
+        self.win._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=s)
         return res, s, frame, f" (face side set to {'+' if s > 0 else '-'}normal)"
 
     def _flip_feature_side(self) -> None:
         g, p = self._feature_target()
         side = -int(p.get("feature_side") or 1)
-        self._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=side)
+        self.win._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=side)
         self._clear_feature_candidates()
-        self._status(
+        self.win._status(
             f"{g['name']}/{plane_label(p)}: face side now "
             f"{'+' if side > 0 else '-'}normal"
         )
 
     def _feature_target(self) -> tuple[dict, dict]:
-        g = self._active_group()
+        g = self.win._active_group()
         if g is None or g.get("fit") is None:
             raise ValueError("no fitted active group")
-        if self._residual_map_prefers_cylinder(g):
+        if self.win.uv_panel._residual_map_prefers_cylinder(g):
             raise ValueError("circular features need a plane face (not a cylinder map)")
-        p = self._active_plane_entry()
+        p = self.win.uv_panel._active_plane_entry()
         if p is None:
             raise ValueError("no supporting plane; Fit a plane first")
-        if self.full_points.size == 0 or len(g.get("indices", [])) == 0:
+        if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
             raise ValueError("no points loaded for this group")
         return g, p
 
@@ -252,27 +261,27 @@ class CircularFeatureMixin(WindowState):
         btn = self.feat_click_btn
         if btn is None or not btn.isChecked() or not btn.isEnabled():
             return False
-        self._guard(lambda: self._fit_feature_at(u, v))
+        self.win._guard(lambda: self._fit_feature_at(u, v))
         return True
 
     def _fit_feature_at(self, u: float, v: float) -> None:
         g, p = self._feature_target()
         params = self._feature_params()
         diam = self._feature_diameter()
-        self._status(f"fitting circular feature near u={u:.1f} v={v:.1f} ...")
+        self.win._status(f"fitting circular feature near u={u:.1f} v={v:.1f} ...")
         QApplication.processEvents()
         fit, side, _, note = self._with_feature_side(
             g, p, lambda cloud: fit_circular_feature(cloud, None, (u, v), diam, params)
         )
         if fit is None:
             kind = "protrusion" if params.height_mm >= 0 else "recess"
-            self._status(
+            self.win._status(
                 f"no {kind} of Φ {diam:.2f} mm (step {params.height_mm:+.2f} mm) "
                 f"near u={u:.1f} v={v:.1f}"
             )
             return
         entry = self._append_feature_circle(g, p, fit, side, source="click")
-        self._status(
+        self.win._status(
             f"{g['name']}: {circle_label(entry)}  {feature_quality_text(entry)}"
             + (f"  ⚠ {'; '.join(fit.warnings)}" if fit.warnings else "")
             + note
@@ -299,7 +308,7 @@ class CircularFeatureMixin(WindowState):
         if old is not None:
             old.close()
         self._clear_feature_candidates()
-        self._status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
+        self.win._status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
         QApplication.processEvents()
 
         def run(cloud):
@@ -310,13 +319,13 @@ class CircularFeatureMixin(WindowState):
 
         found, side, _, note = self._with_feature_side(g, p, run)
         if not found:
-            self._status(f"no circular features found on {g['name']}/{plane_label(p)}")
+            self.win._status(f"no circular features found on {g['name']}/{plane_label(p)}")
             return
         self._feat_candidates = list(found)
         self._feat_side = side
         self._draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
-        self._status(
+        self.win._status(
             f"{len(found)} candidate(s) on {g['name']}/{plane_label(p)} "
             f"({n_ok} without warnings){note}; review and accept"
         )
@@ -326,7 +335,7 @@ class CircularFeatureMixin(WindowState):
         old, self._feat_review = self._feat_review, None
         if old is not None:
             old.close()
-        dlg = QDialog(self)
+        dlg = QDialog(self.win)
         dlg.setWindowTitle("Circular feature candidates")
         dlg.setAttribute(Qt.WA_DeleteOnClose, True)
         lay = QVBoxLayout(dlg)
@@ -389,7 +398,7 @@ class CircularFeatureMixin(WindowState):
                 for i in range(table.rowCount())
                 if table.item(i, 0).checkState() == Qt.Checked
             ]
-            self._guard(lambda: self._accept_feature_candidates(keep))
+            self.win._guard(lambda: self._accept_feature_candidates(keep))
             dlg.close()
 
         acc.clicked.connect(accept)
@@ -406,17 +415,17 @@ class CircularFeatureMixin(WindowState):
 
     def _accept_feature_candidates(self, fits: list[CircularFeatureFit]) -> None:
         if not fits:
-            self._status("no candidates accepted")
+            self.win._status("no candidates accepted")
             return
         g, p = self._feature_target()
         side = int(self._feat_side if self._feat_side is not None else (p.get("feature_side") or 1))
-        with self.model.transaction():
+        with self.win.model.transaction():
             names = [
                 circle_label(self._append_feature_circle(g, p, f, side, source="detect"))
                 for f in fits
             ]
         self._clear_feature_candidates()
-        self._status(f"{g['name']}: stored {len(names)} circle(s): {', '.join(names)}")
+        self.win._status(f"{g['name']}: stored {len(names)} circle(s): {', '.join(names)}")
 
     def _clear_feature_candidates(self) -> None:
         self._feat_candidates = []
@@ -429,7 +438,7 @@ class CircularFeatureMixin(WindowState):
 
     def _next_feature_name(self) -> str:
         used = 0
-        for g in self.groups:
+        for g in self.win.groups:
             for c in (g.get("fit") or {}).get("circles") or []:
                 m = _FEATURE_NAME.match(str(c.get("name") or ""))
                 if m:
@@ -459,9 +468,9 @@ class CircularFeatureMixin(WindowState):
                 "feature_side": int(side),
             },
         }
-        with self.model.transaction():
-            index = self._append_entity(g["id"], "circle", entry)
-            self.model.select(g["id"], "circle", index)
+        with self.win.model.transaction():
+            index = self.win._append_entity(g["id"], "circle", entry)
+            self.win.model.select(g["id"], "circle", index)
         return {**entry, "circle_index": index}
 
     # ------------------------------------------------------------------
@@ -471,25 +480,25 @@ class CircularFeatureMixin(WindowState):
     def _remove_feature_overlay(self) -> None:
         for it in self._feat_overlay_items:
             try:
-                self._uv_plot.removeItem(it)
+                self.win._uv_plot.removeItem(it)
             except Exception:
                 pass
         self._feat_overlay_items = []
 
     def _draw_feature_overlay(self) -> None:
-        if self._uv_plot is None:
+        if self.win._uv_plot is None:
             return
         import pyqtgraph as pg
 
         self._remove_feature_overlay()
-        view = self._uv_view
+        view = self.win._uv_view
         if view is None or view.get("kind") != "plane":
             return
-        g = self._active_group()
-        p = self._active_plane_entry()
-        if g is None or p is None or self._aux(p).get("uv_basis") is None:
+        g = self.win._active_group()
+        p = self.win.uv_panel._active_plane_entry()
+        if g is None or p is None or self.win._aux(p).get("uv_basis") is None:
             return
-        basis = self._aux(p)["uv_basis"]
+        basis = self.win._aux(p)["uv_basis"]
         c0 = np.asarray(basis["center"], dtype=np.float64)
         bu = np.asarray(basis["u"], dtype=np.float64)
         bv = np.asarray(basis["v"], dtype=np.float64)
@@ -497,12 +506,12 @@ class CircularFeatureMixin(WindowState):
 
         def ring(cu, cv, r, pen, label=None, color="#1f7a1f"):
             curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen)
-            self._uv_plot.addItem(curve)
+            self.win._uv_plot.addItem(curve)
             self._feat_overlay_items.append(curve)
             if label:
                 txt = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
                 txt.setPos(cu, cv + r)
-                self._uv_plot.addItem(txt)
+                self.win._uv_plot.addItem(txt)
                 self._feat_overlay_items.append(txt)
 
         for c in (g.get("fit") or {}).get("circles") or []:

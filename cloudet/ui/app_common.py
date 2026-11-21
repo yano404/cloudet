@@ -22,19 +22,19 @@ class AppCommonMixin(WindowState):
     """Status bar, error guard, settings help event filter."""
 
     def _build_shortcuts(self):
-        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self._guard(self._save_all))
-        QShortcut(QKeySequence("F"), self, lambda: self._guard(self._fit_active))
-        QShortcut(QKeySequence("Backspace"), self, lambda: self._guard(self._delete_active))
+        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self._guard(self.groups_panel._save_all))
+        QShortcut(QKeySequence("F"), self, lambda: self._guard(self.groups_panel._fit_active))
+        QShortcut(QKeySequence("Backspace"), self, lambda: self._guard(self.groups_panel._delete_active))
         rd_del = QShortcut(QKeySequence("Delete"), self.rd_tree)
         rd_del.setContext(Qt.WidgetWithChildrenShortcut)
         rd_del.activated.connect(
-            lambda: self._guard(self._reduction_delete_selected, busy=False)
+            lambda: self._guard(self.reduction_panel._reduction_delete_selected, busy=False)
         )
         if self.rd_measure_tree is not None:
             meas_del = QShortcut(QKeySequence("Delete"), self.rd_measure_tree)
             meas_del.setContext(Qt.WidgetWithChildrenShortcut)
             meas_del.activated.connect(
-                lambda: self._guard(self._reduction_delete_measures, busy=False)
+                lambda: self._guard(self.reduction_panel._reduction_delete_measures, busy=False)
             )
         QShortcut(QKeySequence("M"), self, self.append_cb.toggle)
         QShortcut(QKeySequence("V"), self, self.solo_cb.toggle)
@@ -46,17 +46,17 @@ class AppCommonMixin(WindowState):
                               ("less", -1), ("<", -1)):
             self.plotter.add_key_event(
                 keysym,
-                lambda d=delta: self._guard(lambda: self._cycle_pick_depth(d)),
+                lambda d=delta: self._guard(lambda: self.groups_panel._cycle_pick_depth(d)),
             )
         # Escape clears an in-progress cylinder 3-point seed (VTK has focus).
         self.plotter.add_key_event(
             "Escape",
-            lambda: self._guard(self._clear_cylinder_seeds, busy=False),
+            lambda: self._guard(self.groups_panel._clear_cylinder_seeds, busy=False),
         )
         QShortcut(
             QKeySequence(Qt.Key_Escape),
             self,
-            lambda: self._guard(self._clear_cylinder_seeds, busy=False),
+            lambda: self._guard(self.groups_panel._clear_cylinder_seeds, busy=False),
         )
 
     def _register_settings_help(self, widget: QWidget, html: str):
@@ -233,7 +233,7 @@ class AppCommonMixin(WindowState):
                 f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
             )
         if self._ms_root is not None:
-            self._update_project_labels()
+            self.groups_panel._update_project_labels()
 
     def _sync_action_states(self):
         if self.fit_btn is None:
@@ -241,7 +241,7 @@ class AppCommonMixin(WindowState):
         has_groups = bool(self.groups)
         has_cloud = len(self.full_points) > 0
         active = self._active_group() is not None
-        selected = len(self._selected_group_ids()) if self.tree is not None else 0
+        selected = len(self.groups_panel._selected_group_ids()) if self.tree is not None else 0
         self.fit_btn.setEnabled(active and has_cloud)
         self.fit_all_btn.setEnabled(has_groups and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)

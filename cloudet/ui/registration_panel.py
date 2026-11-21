@@ -42,7 +42,6 @@ from cloudet.registration.run import (
     load_registration,
 )
 from cloudet.ui.widgets import UI_STYLE
-from cloudet.ui.window_state import WindowState
 
 EDGE_COLUMNS = ("Source", "Target", "Used", "Overlap", "Inliers", "Blocks", "RMS µm", "χ²/dof", "Note")
 SCAN_COLUMNS = ("Scan", "Hops", "|d| mm", "σt µm", "σr µrad")
@@ -101,13 +100,20 @@ def _item(text: str, *, grey: bool = False, align_right: bool = False) -> QTable
     return it
 
 
-class RegistrationMixin(WindowState):
+class RegistrationPanel:
+    """Registration dock."""
+
+    rg_inputs = None
+
+    def __init__(self, win):
+        self.win = win  # the main window: shared state and services
+
     _rg_worker: _EdgeWorker | None = None
     _rg_edges: EdgeSet | None = None
     _rg_doc: dict | None = None
 
     def _build_registration_dock(self) -> None:
-        dock = QDockWidget("Registration", self)
+        dock = QDockWidget("Registration", self.win)
         dock.setObjectName("dockRegistration")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
@@ -160,7 +166,7 @@ class RegistrationMixin(WindowState):
             "ICP between every overlapping pair of enabled scans (reads the clouds; minutes). "
             "Pairs whose clouds and * settings are unchanged are reused."
         )
-        self.rg_edges_btn.clicked.connect(lambda: self._guard(self._rg_compute, busy=False))
+        self.rg_edges_btn.clicked.connect(lambda: self.win._guard(self._rg_compute, busy=False))
         btns.addWidget(self.rg_edges_btn)
         self.rg_cancel_btn = QPushButton("Cancel")
         self.rg_cancel_btn.setObjectName("secondaryBtn")
@@ -174,7 +180,7 @@ class RegistrationMixin(WindowState):
             "Joint adjustment of the scans from registration/markers.json (export the stickers "
             "in the Markers dock first) and the used edges. Writes transforms.json and covariance.npz."
         )
-        self.rg_adjust_btn.clicked.connect(lambda: self._guard(self._rg_adjust))
+        self.rg_adjust_btn.clicked.connect(lambda: self.win._guard(self._rg_adjust))
         btns.addWidget(self.rg_adjust_btn)
         btns.addStretch(1)
         lay.addLayout(btns)
@@ -201,10 +207,10 @@ class RegistrationMixin(WindowState):
 
         dock.setWidget(w)
         dock.setMinimumWidth(340)
-        self.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.registration_dock = dock
-        if self.markers_dock is not None:
-            self.tabifyDockWidget(self.markers_dock, dock)
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.registration_dock = dock
+        if self.win.markers_dock is not None:
+            self.win.tabifyDockWidget(self.win.markers_dock, dock)
         dock.setVisible(False)
 
     @staticmethod
@@ -239,9 +245,9 @@ class RegistrationMixin(WindowState):
         return RegistrationParams(**vals)
 
     def _rg_save_params(self, params: RegistrationParams) -> None:
-        if params != self.settings.registration:
-            self.settings.registration = params
-            save_settings(self._ms_root, self.settings)
+        if params != self.win.settings.registration:
+            self.win.settings.registration = params
+            save_settings(self.win._ms_root, self.win.settings)
 
     def _rg_on_form_changed(self) -> None:
         self._rg_fill_edges()
@@ -254,26 +260,26 @@ class RegistrationMixin(WindowState):
         """Re-read the cached edges and the last adjustment of the project."""
         if self.rg_inputs is None:
             return
-        multi = self._ms_root is not None
-        register = multi and not self._ms_is_measure()
-        if self.registration_dock is not None:
-            self.registration_dock.setVisible(register)
-        self._rg_edges, self._rg_doc = None, None
+        multi = self.win._ms_root is not None
+        register = multi and not self.win.scans_panel._ms_is_measure()
+        if self.win.registration_dock is not None:
+            self.win.registration_dock.setVisible(register)
+        self._rg_edges, self.win._rg_doc = None, None
         if multi:
-            self._rg_write_form(self.settings.registration)
-            self._rg_edges = load_edges(self._ms_root, self._ms_scans)
+            self._rg_write_form(self.win.settings.registration)
+            self._rg_edges = load_edges(self.win._ms_root, self.win._ms_scans)
             try:
-                self._rg_doc = load_registration(self._ms_root)
+                self.win._rg_doc = load_registration(self.win._ms_root)
             except (OSError, ValueError) as e:
-                self._status(f"registration: {e}")
+                self.win._status(f"registration: {e}")
         self._rg_fill_edges()
         self._rg_fill_scans()
         self._rg_sync_buttons()
-        self._ms_on_transforms_changed()
+        self.win.scans_panel._ms_on_transforms_changed()
 
     def _rg_sync_buttons(self) -> None:
         running = self._rg_worker is not None
-        n = len(self._ms_scan_ids()) if self._ms_root is not None else 0
+        n = len(self.win.scans_panel._ms_scan_ids()) if self.win._ms_root is not None else 0
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
         self.rg_cancel_btn.setVisible(running)
@@ -285,7 +291,7 @@ class RegistrationMixin(WindowState):
         params = self._rg_params()
         recs = [r for r in edges.records.values() if r.status != "no_overlap"] if edges else []
         used_doc = {
-            (e["source"], e["target"]): e for e in (self._rg_doc or {}).get("edges", [])
+            (e["source"], e["target"]): e for e in (self.win._rg_doc or {}).get("edges", [])
         }
         t.setRowCount(len(recs))
         for i, rec in enumerate(recs):
@@ -306,9 +312,9 @@ class RegistrationMixin(WindowState):
 
     def _rg_fill_scans(self) -> None:
         t = self.rg_scan_table
-        doc = self._rg_doc or {}
+        doc = self.win._rg_doc or {}
         diag = doc.get("scans", {})
-        sids = self._ms_scan_ids() if self._ms_root is not None else []
+        sids = self.win.scans_panel._ms_scan_ids() if self.win._ms_root is not None else []
         t.setRowCount(len(sids))
         for i, sid in enumerate(sids):
             d = diag.get(sid)
@@ -339,7 +345,7 @@ class RegistrationMixin(WindowState):
             n_ov = sum(1 for r in edges.records.values() if r.status != "no_overlap")
             n_ok = len(edges.accepted(params))
             parts.append(f"{n} pairs: {n_ov} overlap, {n_ok} used with these settings.")
-        doc = self._rg_doc
+        doc = self.win._rg_doc
         if doc is None:
             parts.append("Not adjusted yet.")
         else:
@@ -360,11 +366,11 @@ class RegistrationMixin(WindowState):
     # ------------------------------------------------------------------
 
     def _rg_compute(self, *, force: bool = False, wait: bool = False) -> None:
-        if self._ms_root is None or self._rg_worker is not None:
+        if self.win._ms_root is None or self._rg_worker is not None:
             return
         params = self._rg_params()
         self._rg_save_params(params)
-        worker = _EdgeWorker(self._ms_root, params, force, self)
+        worker = _EdgeWorker(self.win._ms_root, params, force, self.win)
         worker.progress.connect(self._rg_on_progress)
         worker.finished_ok.connect(self._rg_on_edges)
         worker.failed.connect(self._rg_on_failed)
@@ -398,7 +404,7 @@ class RegistrationMixin(WindowState):
         self._rg_edges = edges
         self._rg_fill_edges()
         n_ok = len(edges.accepted(self._rg_params()))
-        self._status(
+        self.win._status(
             f"edges {'cancelled; kept' if cancelled else 'done:'} {len(edges.records)} pairs, "
             f"{n_ok} usable — press Adjust"
         )
@@ -406,21 +412,21 @@ class RegistrationMixin(WindowState):
     def _rg_on_failed(self, msg: str) -> None:
         self._rg_done()
         self.rg_summary.setText(f"Compute edges failed: {msg}")
-        self._status(f"error: {msg}")
+        self.win._status(f"error: {msg}")
 
     def _rg_adjust(self) -> None:
-        if self._ms_root is None:
+        if self.win._ms_root is None:
             raise ValueError("not a multi-scan project")
         params = self._rg_params()
         self._rg_save_params(params)
         edges = self._rg_edges if self._rg_edges is not None else EdgeSet()
         try:
-            res = adjust_project(self._ms_root, params, edges)
+            res = adjust_project(self.win._ms_root, params, edges)
         except ValueError as e:
             self.rg_summary.setText(f"Adjustment failed: {e}")
-            self._status(f"adjustment failed: {e}")
+            self.win._status(f"adjustment failed: {e}")
             return
         self._rg_reload()
         n_used = sum(1 for ok, _ in res.edge_status.values() if ok)
         n_obs = len(res.adjustment.observations)
-        self._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations and {n_used} edges")
+        self.win._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations and {n_used} edges")

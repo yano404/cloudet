@@ -1,0 +1,103 @@
+"""Stand-ins for the panels a GUI test leaves out.
+
+Each one implements only the hooks other parts of the window call; a hook a
+test needs but a stand-in lacks fails loudly with AttributeError.
+"""
+
+from __future__ import annotations
+
+
+class StandIn:
+    def __init__(self, win):
+        self.win = win
+
+
+class RenderStandIn(StandIn):
+    """No 3D view."""
+
+    def _sync_group_actors(self):
+        pass
+
+    def _refresh_group_actors(self):
+        pass
+
+    def _remove_group_actors(self):
+        pass
+
+    def _refresh_base_actor(self):
+        pass
+
+    def _refresh_active_plane_bbox(self, *, render=True):
+        pass
+
+
+class GroupsStandIn(StandIn):
+    """No Groups dock."""
+
+    def _refresh_tree(self):
+        pass
+
+    def _update_project_labels(self):
+        pass
+
+    def _reset_scan_view(self):
+        pass
+
+    def _check_groups_fit_cloud(self):
+        pass
+
+    def _cancel_grid_worker(self):
+        pass
+
+    def _schedule_grid_build(self):
+        pass
+
+    def _source_cloud_path(self):
+        return self.win.cloud_path
+
+
+class UvStandIn(StandIn):
+    def _show_uv_for_selection(self):
+        pass
+
+
+class ReductionStandIn(StandIn):
+    def _reduction_fill_bind_combo(self):
+        pass
+
+    def _reduction_enter_scan(self, key):
+        return ""
+
+    def _reduction_forget_sessions(self):
+        pass
+
+    def _reduction_unsaved(self):
+        return []
+
+
+class WorkspaceStandIn(StandIn):
+    """No workspace bar: Markers / Registration are shown in Register only."""
+
+    def _ws_apply_docks(self):
+        win = self.win
+        register = win._ms_root is not None and not win.scans_panel._ms_is_measure()
+        for dock in (win.markers_dock, win.registration_dock):
+            if dock is not None:
+                dock.setVisible(register)
+
+    def _ws_title_suffix(self):
+        return ""
+
+    def _ws_fill_browser(self):
+        pass
+
+    def _ws_on_project_changed(self):
+        pass
+
+    def _ws_scan_info(self, sid):
+        return ""
+
+
+class RegistrationStandIn(StandIn):
+    def _rg_reload(self):
+        pass

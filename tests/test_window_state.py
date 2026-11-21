@@ -1,16 +1,20 @@
-"""Structure of the window's mixins: shared state is declared once, nothing is probed.
+"""Structure of the main window: a small core plus independent panels.
 
-The mixins share one ``self``. These checks keep that sharing explicit:
+The window (``CloudetAppWindow`` = ``WindowState`` + ``EditStateMixin`` +
+``AppCommonMixin``) holds what every part shares. Each dock / feature is a
+panel object (``*Panel``) that reaches the window only through ``self.win``
+and other panels only through ``self.win.<name>_panel``. These checks keep it
+that way, statically:
 
-- no ``hasattr(self, "x")`` / ``getattr(self, "x", ...)``: a misspelt or renamed
-  name would silently read as "absent" and switch a feature off;
-- an attribute that one mixin writes and another reads is declared on
-  :class:`~cloudet.ui.window_state.WindowState` (so it exists from the start
-  and its owner is documented);
-- every attribute has one writer: only one module assigns it; the others
-  change it through that module's methods;
-- the open cloud is replaced only through ``WindowState._set_cloud`` /
-  ``_attach_to_cloud``.
+- a panel uses only its own attributes on ``self``; everything else goes
+  through ``self.win`` (no hidden shared namespace);
+- every ``win.<name>`` / ``win.<panel>.<name>`` resolves on its class, so a
+  rename or typo fails here instead of on a rarely used path;
+- window attributes that panels write are declared on ``WindowState``, and
+  each attribute has one writer module;
+- no ``hasattr`` / ``getattr(self, "x")`` probing;
+- the open cloud is replaced only by ``WindowState._set_cloud`` /
+  ``_attach_to_cloud``; docks the workspace finds by name live on the window.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ pytest.importorskip("PySide6")
 from cloudet.ui.window_state import WindowState  # noqa: E402
 
 UI = Path(__file__).resolve().parents[1] / "cloudet" / "ui"
-COMPOSITION_ROOT = {"main_window.py", "window_state.py"}
+CORE_CLASSES = {"WindowState", "EditStateMixin", "AppCommonMixin", "CloudetAppWindow"}
 
 
 def _modules():
@@ -34,14 +38,158 @@ def _modules():
         yield path, ast.parse(path.read_text(encoding="utf-8"))
 
 
-def _self_attrs(tree):
-    """(attribute, is_store) for every ``self.<attr>`` in the window's classes (not workers)."""
-    for cls in tree.body:
-        if not (isinstance(cls, ast.ClassDef) and (cls.name.endswith("Mixin") or cls.name == "CloudetAppWindow")):
+def _classes(kind):
+    """(module, ClassDef) for panels (``kind="panel"``) or the window core (``"core"``)."""
+    for path, tree in _modules():
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            if kind == "panel" and node.name.endswith("Panel"):
+                yield path.name, node
+            if kind == "core" and node.name in CORE_CLASSES:
+                yield path.name, node
+
+
+def _owned(cls: ast.ClassDef) -> set[str]:
+    """Names a class defines: methods, class attributes, attributes it assigns on self."""
+    names = set()
+    for stmt in cls.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            names |= {t.id for t in stmt.targets if isinstance(t, ast.Name)}
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            names.add(stmt.target.id)
+    for node in ast.walk(cls):
+        if _is_self_attr(node) and isinstance(node.ctx, ast.Store):
+            names.add(node.attr)
+        if (  # widgets made by setattr(self, name, ...) with a computed name
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "setattr"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "self"
+        ):
+            names.add("<dynamic>")
+    return names
+
+
+def _is_self_attr(node) -> bool:
+    return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self"
+
+
+def _win_chain(node):
+    """For ``self.win.a`` → ('a',); for ``self.win.p_panel.b`` → ('p_panel', 'b')."""
+    if not isinstance(node, ast.Attribute):
+        return None
+    inner = node.value
+    if _is_self_attr(inner) and inner.attr == "win":
+        return (node.attr,)
+    if isinstance(inner, ast.Attribute) and _is_self_attr(inner.value) and inner.value.attr == "win":
+        return (inner.attr, node.attr)
+    return None
+
+
+PANELS = {cls.name: (module, cls) for module, cls in _classes("panel")}
+PANEL_ATTR = {}  # "groups_panel" -> panel class name, from the window's __init__
+for _module, _cls in _classes("core"):
+    for _node in ast.walk(_cls):
+        if (
+            isinstance(_node, ast.Assign)
+            and len(_node.targets) == 1
+            and _is_self_attr(_node.targets[0])
+            and _node.targets[0].attr.endswith("_panel")
+            and isinstance(_node.value, ast.Call)
+            and isinstance(_node.value.func, ast.Name)
+        ):
+            PANEL_ATTR[_node.targets[0].attr] = _node.value.func.id
+
+
+def _window_class():
+    from cloudet.ui.main_window import CloudetAppWindow
+
+    return CloudetAppWindow
+
+
+def test_window_is_composed_of_all_panels():
+    assert set(PANEL_ATTR.values()) == set(PANELS), (PANEL_ATTR, sorted(PANELS))
+
+
+def test_panels_are_independent_objects():
+    for name, (module, cls) in PANELS.items():
+        bases = [ast.unparse(b) for b in cls.bases]
+        assert not bases, f"{module}: {name} must not inherit window classes ({bases})"
+
+
+def test_panels_use_only_their_own_attributes_on_self():
+    bad = []
+    for name, (module, cls) in PANELS.items():
+        own = _owned(cls)
+        for node in ast.walk(cls):
+            if _is_self_attr(node) and node.attr != "win" and node.attr not in own:
+                if "<dynamic>" in own and node.attr.startswith("rd_"):
+                    continue
+                bad.append(f"{module}:{node.lineno} self.{node.attr}")
+    assert not bad, "reach shared state through self.win:\n" + "\n".join(sorted(set(bad)))
+
+
+def test_cross_object_references_resolve():
+    window = _window_class()
+    owned = {pname: _owned(cls) for pname, (_m, cls) in PANELS.items()}
+    bad = []
+
+    def check_panel(attr_name, name, where):
+        pclass = PANEL_ATTR.get(attr_name)
+        if pclass is None:
+            bad.append(f"{where}: unknown panel {attr_name}")
+        elif name not in owned[pclass]:
+            bad.append(f"{where}: {pclass} has no {name}")
+
+    for pname, (module, cls) in PANELS.items():
+        for node in ast.walk(cls):
+            chain = _win_chain(node)
+            if chain is None:
+                continue
+            where = f"{module}:{node.lineno}"
+            if len(chain) == 2 and chain[0].endswith("_panel"):
+                check_panel(chain[0], chain[1], where)
+            elif len(chain) == 1 and not chain[0].endswith("_panel") and not hasattr(window, chain[0]):
+                bad.append(f"{where}: window has no {chain[0]}")
+    for module, cls in _classes("core"):
+        for node in ast.walk(cls):
+            if isinstance(node, ast.Attribute) and _is_self_attr(node.value) and node.value.attr.endswith("_panel"):
+                check_panel(node.value.attr, node.attr, f"{module}:{node.lineno}")
+    assert not bad, "\n".join(sorted(set(bad)))
+
+
+def test_window_attributes_written_by_panels_are_declared():
+    bad = []
+    for name, (module, cls) in PANELS.items():
+        for node in ast.walk(cls):
+            chain = _win_chain(node)
+            if chain and len(chain) == 1 and isinstance(node.ctx, ast.Store) and not hasattr(WindowState, chain[0]):
+                bad.append(f"{module}:{node.lineno} win.{chain[0]}")
+    assert not bad, "declare shared window state on WindowState:\n" + "\n".join(bad)
+
+
+def test_each_window_attribute_has_one_writer_module():
+    writers = collections.defaultdict(set)
+    for module, cls in _classes("core"):
+        if module == "main_window.py":  # composition root: initial values only
             continue
         for node in ast.walk(cls):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
-                yield node.attr, isinstance(node.ctx, ast.Store)
+            if _is_self_attr(node) and isinstance(node.ctx, ast.Store):
+                writers[node.attr].add(module)
+    for name, (module, cls) in PANELS.items():
+        for node in ast.walk(cls):
+            chain = _win_chain(node)
+            if chain and len(chain) == 1 and isinstance(node.ctx, ast.Store):
+                writers[chain[0]].add(module)
+    shared = {a: sorted(m) for a, m in writers.items() if len(m) > 1}
+    assert not shared, "assign through the owner's method instead:\n" + "\n".join(
+        f"{a}: {m}" for a, m in sorted(shared.items())
+    )
 
 
 def test_no_attribute_probing_on_self():
@@ -53,41 +201,12 @@ def test_no_attribute_probing_on_self():
                 and isinstance(node.func, ast.Name)
                 and node.func.id in ("hasattr", "getattr")
                 and len(node.args) >= 2
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id == "self"
+                and isinstance(node.args[0], (ast.Name, ast.Attribute))
+                and ast.unparse(node.args[0]) in ("self", "self.win")
                 and isinstance(node.args[1], ast.Constant)
             ):
-                bad.append(f"{path.name}:{node.lineno} {node.func.id}(self, {node.args[1].value!r})")
-    assert not bad, "declare the attribute on WindowState and read it directly:\n" + "\n".join(bad)
-
-
-def test_every_mixin_shares_window_state():
-    for path, tree in _modules():
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef) and node.name.endswith("Mixin"):
-                bases = {b.id for b in node.bases if isinstance(b, ast.Name)}
-                assert "WindowState" in bases, f"{path.name}: {node.name} must inherit WindowState"
-
-
-def test_cross_mixin_attributes_are_declared():
-    writers = collections.defaultdict(set)
-    readers = collections.defaultdict(set)
-    methods = set()
-    for path, tree in _modules():
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                methods.add(node.name)
-        for attr, store in _self_attrs(tree):
-            (writers if store else readers)[attr].add(path.name)
-    declared = set(dir(WindowState))
-    undeclared = []
-    for attr, wmods in writers.items():
-        mixin_writers = wmods - COMPOSITION_ROOT
-        other_readers = readers[attr] - wmods - COMPOSITION_ROOT
-        shared = len(mixin_writers) > 1 or (mixin_writers and other_readers)
-        if shared and attr not in declared and attr not in methods:
-            undeclared.append(f"{attr}: written in {sorted(wmods)}, read in {sorted(other_readers)}")
-    assert not undeclared, "shared between mixins but not declared on WindowState:\n" + "\n".join(sorted(undeclared))
+                bad.append(f"{path.name}:{node.lineno} {ast.unparse(node)}")
+    assert not bad, "declare the attribute and read it directly:\n" + "\n".join(bad)
 
 
 def test_open_cloud_has_one_owner():
@@ -102,15 +221,11 @@ def test_open_cloud_has_one_owner():
     assert not bad, "use _set_cloud / _attach_to_cloud:\n" + "\n".join(bad)
 
 
-def test_each_attribute_has_one_writer_module():
-    writers = collections.defaultdict(set)
-    for path, tree in _modules():
-        if path.name == "main_window.py":  # composition root: initial values only
-            continue
-        for attr, store in _self_attrs(tree):
-            if store:
-                writers[attr].add(path.name)
-    shared = {a: sorted(m) for a, m in writers.items() if len(m) > 1}
-    assert not shared, "assign through the owner's method instead:\n" + "\n".join(
-        f"{a}: {m}" for a, m in sorted(shared.items())
-    )
+def test_docks_named_by_the_workspace_live_on_the_window():
+    """The workspace finds docks by name on the window (getattr(win, name))."""
+    from cloudet.ui.workspace import WORKSPACE_INFO
+    from cloudet.ui.workspace_panel import _WS_RIGHT_DOCKS
+
+    names = set(_WS_RIGHT_DOCKS) | {d for info in WORKSPACE_INFO.values() for d in info.docks}
+    missing = sorted(n for n in names if not hasattr(WindowState, n))
+    assert not missing, f"declare these docks on WindowState: {missing}"

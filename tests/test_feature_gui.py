@@ -24,8 +24,9 @@ from cloudet.project.schema import plane_to_json
 from cloudet.project.store import CloudetSettings, load_settings, save_settings
 from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.edit_state import EditStateMixin
-from cloudet.ui.feature_mixin import CircularFeatureMixin
-from cloudet.ui.uv_mixin import UvMixin
+from cloudet.ui.feature_panel import CircularFeaturePanel
+from cloudet.ui.uv_panel import UvPanel
+from panel_stubs import GroupsStandIn, ReductionStandIn, RenderStandIn
 
 R = 10.16
 
@@ -51,9 +52,16 @@ def _face(features, *, normal_sign=1.0, seed=0):
     return np.c_[xy[keep], z[keep]]
 
 
-class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin, EditStateMixin):
+class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
+    """The Face dock (u–v map + circular features) on one fitted face."""
+
     def __init__(self, pts, plane):
         super().__init__()
+        self.uv_panel = UvPanel(self)
+        self.feature_panel = CircularFeaturePanel(self)
+        self.render_panel = RenderStandIn(self)
+        self.groups_panel = GroupsStandIn(self)
+        self.reduction_panel = ReductionStandIn(self)
         self.project_dir = Path("/tmp/cloudet-feature-gui-test")
         self.settings = CloudetSettings()
         self._set_cloud(pts)
@@ -65,15 +73,8 @@ class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin, EditS
             "mad_sigma_mm": 0.015,
             "threshold_mm": 0.5,
         }]})
-        self._uv_glw = self._uv_plot = self._hist_plot = self._uv_img = None
-        self._uv_cbar = self._uv_roi = self._uv_cmap = self._hist_bar = None
-        self._hist_lines = []
-        self._uv_rect = None
-        self._uv_view = None
-        self._uv_roi_block = False
-        self._uv_map_mode = "base"
         self.status_messages: list[str] = []
-        self._build_uv_dock()
+        self.uv_panel._build_uv_dock()
         self._init_edit_state(InMemoryRepository({("register", "s"): (g,)}))
         self.model.open_scan("s")
         self.model.select(0, "plane", 0)
@@ -83,22 +84,6 @@ class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin, EditS
 
     def _guard(self, fn, *, busy=True):
         return fn()
-
-    def _refresh_tree(self):
-        pass
-
-    def _sync_action_states(self):
-        pass
-
-    def _refresh_active_plane_bbox(self):
-        pass
-
-    def _reduction_fill_bind_combo(self):
-        pass
-
-    # Stand-ins for the parts of the window this harness leaves out.
-    def _sync_group_actors(self):
-        pass
 
     def circles(self):
         return self.groups[0]["fit"].get("circles") or []
@@ -112,18 +97,18 @@ class _Harness(QMainWindow, AppCommonMixin, UvMixin, CircularFeatureMixin, EditS
 def _window(qapp, features, normal):
     pts = _face(features)
     w = _Harness(pts, Plane(np.asarray(normal, float), 0.0))
-    w._show_uv_for_selection()
+    w.uv_panel._show_uv_for_selection()
     return w
 
 
 def test_detect_review_accept_stores_named_circles(qapp):
     feats = [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)]
     w = _window(qapp, feats, [0, 0, 1])
-    assert w.feat_detect_btn.isEnabled()
-    w._detect_features()
-    assert len(w._feat_candidates) == 2
-    assert w._feat_review is not None
-    w._accept_feature_candidates(list(w._feat_candidates))
+    assert w.feature_panel.feat_detect_btn.isEnabled()
+    w.feature_panel._detect_features()
+    assert len(w.feature_panel._feat_candidates) == 2
+    assert w.feature_panel._feat_review is not None
+    w.feature_panel._accept_feature_candidates(list(w.feature_panel._feat_candidates))
     cs = w.circles()
     assert sorted(c["name"] for c in cs) == ["S001", "S002"]
     for c in cs:
@@ -131,38 +116,38 @@ def test_detect_review_accept_stores_named_circles(qapp):
         assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.03)
         assert c["feature_params"]["diameter_mm"] == pytest.approx(20.32)
         assert min(np.hypot(c["center"][0] - x, c["center"][1] - y) for x, y, _ in feats) < 0.03
-    w._detect_features()  # stored ones are skipped
-    assert not w._feat_candidates
+    w.feature_panel._detect_features()  # stored ones are skipped
+    assert not w.feature_panel._feat_candidates
 
 
 def test_second_detection_keeps_its_candidates(qapp):
     w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
-    w._detect_features()
-    w._accept_feature_candidates(w._feat_candidates[:1])
-    w._detect_features()
-    assert len(w._feat_candidates) == 1
-    w._detect_features()  # review dialog still open from the previous run
-    assert len(w._feat_candidates) == 1
-    assert w._feat_review is not None and w._feat_review.findChild(QTableWidget).rowCount() == 1
+    w.feature_panel._detect_features()
+    w.feature_panel._accept_feature_candidates(w.feature_panel._feat_candidates[:1])
+    w.feature_panel._detect_features()
+    assert len(w.feature_panel._feat_candidates) == 1
+    w.feature_panel._detect_features()  # review dialog still open from the previous run
+    assert len(w.feature_panel._feat_candidates) == 1
+    assert w.feature_panel._feat_review is not None and w.feature_panel._feat_review.findChild(QTableWidget).rowCount() == 1
 
 
 def test_click_fit_sets_face_side_when_sticker_is_below_the_normal(qapp):
     w = _window(qapp, [(10.0, -5.0, -0.31)], [0, 0, 1])  # face seen from -z
     assert "feature_side" not in w.groups[0]["fit"]["planes"][0]
-    w.feat_click_btn.setChecked(True)
+    w.feature_panel.feat_click_btn.setChecked(True)
     u, v = w.to_uv([13.0, -2.0, 0.0])
-    assert w._on_uv_click(u, v)
+    assert w.feature_panel._on_uv_click(u, v)
     assert w.groups[0]["fit"]["planes"][0]["feature_side"] == -1
     (c,) = w.circles()
     assert np.hypot(c["center"][0] - 10.0, c["center"][1] + 5.0) < 0.03
     assert c["normal_offset_mm"] > 0.2
     assert np.dot(c["feature_normal"], [0, 0, -1]) > 0.99
-    w.feat_click_btn.setChecked(False)
-    assert not w._on_uv_click(u, v)
+    w.feature_panel.feat_click_btn.setChecked(False)
+    assert not w.feature_panel._on_uv_click(u, v)
 
 
 def test_sigma_below_lattice_step_is_an_upper_bound():
-    from cloudet.ui.feature_mixin import sigma_text
+    from cloudet.ui.feature_panel import sigma_text
 
     assert sigma_text(0.0023) == "<10"
     assert sigma_text(0.0214) == "21"
@@ -171,7 +156,7 @@ def test_sigma_below_lattice_step_is_an_upper_bound():
 
 def test_feature_height_spin_goes_to_settings(qapp, tmp_path):
     w = _window(qapp, [], [0, 0, 1])
-    w.feat_height_spin.setValue(-0.2)
+    w.feature_panel.feat_height_spin.setValue(-0.2)
     assert w.settings.features.height_mm == pytest.approx(-0.2)
     save_settings(tmp_path, w.settings)
     assert load_settings(tmp_path).features.height_mm == pytest.approx(-0.2)

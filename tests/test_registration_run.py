@@ -209,8 +209,15 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  #
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
 from cloudet.ui.edit_state import EditStateMixin  # noqa: E402
-from cloudet.ui.registration_mixin import RegistrationMixin  # noqa: E402
-from cloudet.ui.scans_mixin import MultiScanMixin  # noqa: E402
+from cloudet.ui.registration_panel import RegistrationPanel  # noqa: E402
+from cloudet.ui.scans_panel import MultiScanPanel  # noqa: E402
+from panel_stubs import (  # noqa: E402
+    GroupsStandIn,
+    ReductionStandIn,
+    RenderStandIn,
+    UvStandIn,
+    WorkspaceStandIn,
+)
 
 
 @pytest.fixture(scope="module")
@@ -219,19 +226,34 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, EditStateMixin, QMainWindow):
+class _Groups(GroupsStandIn):
+    def _load_cloud(self, *, ensure_grid=None):
+        from cloudet.core.plyio import read_ply_xyz
+        from cloudet.registration.scans import resolve_cloud_path
+
+        win = self.win
+        win._set_cloud(read_ply_xyz(resolve_cloud_path(win._ms_root, win._ms_scans.get(win._ms_current))))
+
+
+class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
     def __init__(self, root):
         super().__init__()
+        self.scans_panel = MultiScanPanel(self)
+        self.registration_panel = RegistrationPanel(self)
+        self.groups_panel = _Groups(self)
+        self.render_panel = RenderStandIn(self)
+        self.uv_panel = UvStandIn(self)
+        self.reduction_panel = ReductionStandIn(self)
+        self.workspace_panel = WorkspaceStandIn(self)
         self.project_dir = root
         self.settings = load_settings(root)
-        self._view_frame = None
         self.messages: list[str] = []
         w = QWidget()
-        self._build_scan_row(QVBoxLayout(w))
+        self.scans_panel._build_scan_row(QVBoxLayout(w))
         self.setCentralWidget(w)
-        self._build_markers_dock()
-        self._build_registration_dock()
-        self._ms_setup(root)
+        self.scans_panel._build_markers_dock()
+        self.registration_panel._build_registration_dock()
+        self.scans_panel._ms_setup(root)
 
     def _status(self, msg):
         self.messages.append(msg)
@@ -239,79 +261,8 @@ class _Harness(MultiScanMixin, RegistrationMixin, AppCommonMixin, EditStateMixin
     def _guard(self, fn, *, busy=True):
         return fn()
 
-    def _update_project_labels(self):
-        pass
-
-    def _reset_scan_view(self):
-        pass
-
-    def _check_groups_fit_cloud(self):
-        pass
-
-    def _reduction_enter_scan(self, key):
-        return ""
-
-    def _reduction_forget_sessions(self):
-        pass
-
-    def _reduction_unsaved(self):
-        return []
-
-    # Stand-ins for the parts of the window this harness leaves out.
-    def _ws_apply_docks(self):
-        register = self._ms_root is not None and not self._ms_is_measure()
-        for dock in (self.markers_dock, self.registration_dock):  # None before they are built
-            if dock is not None:
-                dock.setVisible(register)
-
-    def _ws_title_suffix(self):
-        return ""
-
-    def _ws_fill_browser(self):
-        pass
-
-    def _ws_on_project_changed(self):
-        pass
-
-    def _refresh_base_actor(self):
-        pass
-
-    def _refresh_group_actors(self):
-        pass
-
-    def _sync_group_actors(self):
-        pass
-
-    def _refresh_tree(self):
-        pass
-
-    def _show_uv_for_selection(self):
-        pass
-
-    def _reduction_fill_bind_combo(self):
-        pass
-
-    def _sync_action_states(self):
-        pass
-
     def _update_source_meta(self):
         pass
-
-    def _cancel_grid_worker(self):
-        pass
-
-    def _schedule_grid_build(self):
-        pass
-
-    def _source_cloud_path(self):
-        return ""
-
-    def _load_cloud(self, *, ensure_grid=None):
-        from cloudet.core.plyio import read_ply_xyz
-        from cloudet.registration.scans import resolve_cloud_path
-
-        scan = self._ms_scans.get(self._ms_current)
-        self._set_cloud(read_ply_xyz(resolve_cloud_path(self._ms_root, scan)))
 
 
 def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
@@ -321,41 +272,41 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     save_settings(root, CloudetSettings(registration=PARAMS))
     win = _Harness(root)
     assert not win.registration_dock.isHidden()
-    assert win._rg_params() == PARAMS
-    assert win.rg_edge_table.rowCount() == 3
-    assert {win.rg_edge_table.item(i, 2).text() for i in range(3)} == {"yes"}
+    assert win.registration_panel._rg_params() == PARAMS
+    assert win.registration_panel.rg_edge_table.rowCount() == 3
+    assert {win.registration_panel.rg_edge_table.item(i, 2).text() for i in range(3)} == {"yes"}
 
-    win.rg_inputs["min_inliers"].setValue(10**8 - 1)
-    assert {win.rg_edge_table.item(i, 2).text() for i in range(3)} == {"no"}
-    assert "0 used" in win.rg_summary.text()
-    win._rg_adjust()
-    assert "Adjustment failed" in win.rg_summary.text() and "not linked" in win.rg_summary.text()
+    win.registration_panel.rg_inputs["min_inliers"].setValue(10**8 - 1)
+    assert {win.registration_panel.rg_edge_table.item(i, 2).text() for i in range(3)} == {"no"}
+    assert "0 used" in win.registration_panel.rg_summary.text()
+    win.registration_panel._rg_adjust()
+    assert "Adjustment failed" in win.registration_panel.rg_summary.text() and "not linked" in win.registration_panel.rg_summary.text()
     assert load_settings(root).registration.min_inliers == 10**8 - 1
 
-    win.rg_inputs["min_inliers"].setValue(PARAMS.min_inliers)
-    win.rg_inputs["hold_sticker_sigma"].setChecked(False)
-    win._rg_adjust()
+    win.registration_panel.rg_inputs["min_inliers"].setValue(PARAMS.min_inliers)
+    win.registration_panel.rg_inputs["hold_sticker_sigma"].setChecked(False)
+    win.registration_panel._rg_adjust()
     assert load_settings(root).registration == replace(PARAMS, hold_sticker_sigma=False)
-    texts = {win.rg_scan_table.item(i, 0).text(): win.rg_scan_table.item(i, 2).text() for i in range(3)}
+    texts = {win.registration_panel.rg_scan_table.item(i, 0).text(): win.registration_panel.rg_scan_table.item(i, 2).text() for i in range(3)}
     assert texts["a"] == "fixed" and float(texts["b"]) > 0.1
-    assert "Last adjustment" in win.rg_summary.text()
-    assert win.sc_reg_cb.isEnabled()
+    assert "Last adjustment" in win.registration_panel.rg_summary.text()
+    assert win.scans_panel.sc_reg_cb.isEnabled()
 
     win.model.open_scan("b")
-    assert win._ms_overlay_matrix("c") is None  # not checked: as exported
-    win.sc_reg_cb.setChecked(True)
+    assert win.scans_panel._ms_overlay_matrix("c") is None  # not checked: as exported
+    win.scans_panel.sc_reg_cb.setChecked(True)
     T = load_transforms(root)
-    np.testing.assert_allclose(win._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
+    np.testing.assert_allclose(win.scans_panel._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
 
-    win._rg_compute(wait=True)
+    win.registration_panel._rg_compute(wait=True)
     qapp.processEvents()
-    assert win._rg_worker is None and win.rg_edges_btn.isEnabled()
+    assert win.registration_panel._rg_worker is None and win.registration_panel.rg_edges_btn.isEnabled()
     assert any("edges done" in m for m in win.messages)
-    assert win.rg_edge_table.rowCount() == 3
+    assert win.registration_panel.rg_edge_table.rowCount() == 3
 
     from cloudet.registration.multiscan import PHASE_MEASURE
 
-    win._ms_set_phase(PHASE_MEASURE)
-    assert win.sc_reg_cb.isChecked() and not win.sc_reg_cb.isEnabled()
+    win.scans_panel._ms_set_phase(PHASE_MEASURE)
+    assert win.scans_panel.sc_reg_cb.isChecked() and not win.scans_panel.sc_reg_cb.isEnabled()
     assert win.registration_dock.isHidden() and win.markers_dock.isHidden()
-    np.testing.assert_allclose(win._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
+    np.testing.assert_allclose(win.scans_panel._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)

@@ -252,13 +252,13 @@ class EditStateMixin(WindowState):
         self._render_edit_state(change)
 
     def _render_edit_state(self, change) -> None:
-        self._sync_group_actors()
-        self._refresh_tree()
-        self._show_uv_for_selection()
-        self._reduction_fill_bind_combo()
+        self.render_panel._sync_group_actors()
+        self.groups_panel._refresh_tree()
+        self.uv_panel._show_uv_for_selection()
+        self.reduction_panel._reduction_fill_bind_combo()
         self._sync_action_states()
         if self._ms_root is not None:
-            self._ms_on_edit_state_changed(change)
+            self.scans_panel._ms_on_edit_state_changed(change)
 
 
 def groups_from_dicts(dicts) -> list:

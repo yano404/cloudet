@@ -8,6 +8,7 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -84,10 +85,9 @@ from cloudet.ui.constants import (
     FIT_MAX_THRESHOLD_MM,
     SETTINGS_HELP_DEFAULT,
 )
-from cloudet.ui.feature_mixin import feature_quality_text
+from cloudet.ui.feature_panel import feature_quality_text
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
-from cloudet.ui.window_state import WindowState
 
 
 class _GridWorker(QThread):
@@ -115,11 +115,32 @@ class _GridWorker(QThread):
         self.finished_ok.emit(grid)
 
 
-class GroupsMixin(WindowState):
+class GroupsPanel:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
+    _cyl_seed_points: tuple = ()
+    _grid_worker: Any = None
+    _grid_worker_token: int = 0
+    _pick_raw_hit: Any = None
+    _settings_controls: tuple = ()
+    project_label = None
+    fit_kind_cb = None
+    multiplane_cb = None
+    diam_box = None
+    diameter_fixed_cb = None
+    diameter_mm_spin = None
+
+    def __init__(self, win):
+        self.win = win  # the main window: shared state and services
+        # Depth-layer candidates for the last screen pick (front → back).
+        self._pick_layers: list[dict] = []
+        self._pick_layer_i: int = 0
+        self._pick_replace_gid: int | None = None
+        # Cylinder 3-point circumference seeds (survey XYZ), length 0–2 while pending.
+        self._cyl_seed_points: list[np.ndarray] = []
+
     def _build_dock(self):
-        dock = QDockWidget("Groups", self)
+        dock = QDockWidget("Groups", self.win)
         dock.setObjectName("dockGroups")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable
@@ -135,12 +156,12 @@ class GroupsMixin(WindowState):
         gl.setSpacing(8)
 
         project_card, pr_lay = _make_collapsible_card("PROJECT")
-        self.project_card = project_card
-        self.project_label = QLabel(self.project_dir.name)
+        self.win.project_card = project_card
+        self.project_label = QLabel(self.win.project_dir.name)
         self.project_label.setWordWrap(True)
-        self.project_label.setToolTip(str(self.project_dir.resolve()))
+        self.project_label.setToolTip(str(self.win.project_dir.resolve()))
         pr_lay.addWidget(self.project_label)
-        self.project_meta_label = QLabel(str(self.project_dir.resolve()))
+        self.project_meta_label = QLabel(str(self.win.project_dir.resolve()))
         self.project_meta_label.setObjectName("muted")
         self.project_meta_label.setWordWrap(True)
         pr_lay.addWidget(self.project_meta_label)
@@ -152,20 +173,20 @@ class GroupsMixin(WindowState):
             "(then add point clouds with Add scans)."
         )
         self.browse_project_btn.clicked.connect(
-            lambda: self._guard(self._browse_project, busy=False)
+            lambda: self.win._guard(self._browse_project, busy=False)
         )
         project_row.addWidget(self.browse_project_btn)
         pr_lay.addLayout(project_row)
-        self._build_scan_row(pr_lay)
+        self.win.scans_panel._build_scan_row(pr_lay)
         gl.addWidget(project_card)
 
         source_card, s_lay = _make_collapsible_card("SOURCE")
-        self.cloud_label = QLabel("(no cloud loaded)")
-        self.cloud_label.setWordWrap(True)
-        s_lay.addWidget(self.cloud_label)
-        self.source_meta_label = QLabel("0 pts displayed")
-        self.source_meta_label.setObjectName("muted")
-        s_lay.addWidget(self.source_meta_label)
+        self.win.cloud_label = QLabel("(no cloud loaded)")
+        self.win.cloud_label.setWordWrap(True)
+        s_lay.addWidget(self.win.cloud_label)
+        self.win.source_meta_label = QLabel("0 pts displayed")
+        self.win.source_meta_label.setObjectName("muted")
+        s_lay.addWidget(self.win.source_meta_label)
         source_row = QHBoxLayout()
         self.open_cloud_btn = QPushButton("Open...")
         self.open_cloud_btn.setObjectName("secondaryBtn")
@@ -173,45 +194,45 @@ class GroupsMixin(WindowState):
         source_row.addWidget(self.open_cloud_btn)
         self.load_cloud_btn = QPushButton("Load")
         self.load_cloud_btn.setObjectName("primaryBtn")
-        self.load_cloud_btn.clicked.connect(lambda: self._guard(self._load_cloud))
+        self.load_cloud_btn.clicked.connect(lambda: self.win._guard(self._load_cloud))
         source_row.addWidget(self.load_cloud_btn)
         s_lay.addLayout(source_row)
         gl.addWidget(source_card)
-        self.source_card = source_card
+        self.win.source_card = source_card
 
         pick_card, p_lay = _make_collapsible_card("PICK")
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
         self.mode_new_rb = QCheckBox("New")
         self.mode_append_rb = QCheckBox("Append")
-        self.mode_group = QButtonGroup(self)
+        self.mode_group = QButtonGroup(self.win)
         self.mode_group.setExclusive(True)
         self.mode_group.addButton(self.mode_new_rb)
         self.mode_group.addButton(self.mode_append_rb)
         self.mode_new_rb.setChecked(True)
         self.mode_new_rb.toggled.connect(
-            lambda checked: self.append_cb.setChecked(not checked)
+            lambda checked: self.win.append_cb.setChecked(not checked)
         )
         self.mode_append_rb.toggled.connect(
-            lambda checked: self.append_cb.setChecked(checked)
+            lambda checked: self.win.append_cb.setChecked(checked)
         )
         mode_row.addWidget(self.mode_new_rb)
         mode_row.addWidget(self.mode_append_rb)
         mode_row.addStretch()
         p_lay.addLayout(mode_row)
 
-        self.append_cb = QCheckBox("Append picks to active group")
-        self.append_cb.hide()
-        self.append_cb.toggled.connect(
+        self.win.append_cb = QCheckBox("Append picks to active group")
+        self.win.append_cb.hide()
+        self.win.append_cb.toggled.connect(
             lambda checked: (
                 self.mode_append_rb.setChecked(checked),
                 self.mode_new_rb.setChecked(not checked),
             )
         )
-        p_lay.addWidget(self.append_cb)
-        self.solo_cb = QCheckBox("Show only active group")
-        self.solo_cb.toggled.connect(lambda _: self._refresh_group_actors())
-        p_lay.addWidget(self.solo_cb)
+        p_lay.addWidget(self.win.append_cb)
+        self.win.solo_cb = QCheckBox("Show only active group")
+        self.win.solo_cb.toggled.connect(lambda _: self.win.render_panel._refresh_group_actors())
+        p_lay.addWidget(self.win.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
         self.autofit_cb.setChecked(True)
         self.autofit_cb.setToolTip(
@@ -304,7 +325,7 @@ class GroupsMixin(WindowState):
         self.depth_prev_btn.setObjectName("depthArrow")
         self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
         self.depth_prev_btn.clicked.connect(
-            lambda: self._guard(lambda: self._cycle_pick_depth(-1))
+            lambda: self.win._guard(lambda: self._cycle_pick_depth(-1))
         )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
@@ -316,7 +337,7 @@ class GroupsMixin(WindowState):
         self.depth_next_btn.setObjectName("depthArrow")
         self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
         self.depth_next_btn.clicked.connect(
-            lambda: self._guard(lambda: self._cycle_pick_depth(+1))
+            lambda: self.win._guard(lambda: self._cycle_pick_depth(+1))
         )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
@@ -332,69 +353,69 @@ class GroupsMixin(WindowState):
         self._update_depth_controls()
 
         groups_hdr = QHBoxLayout()
-        self.groups_title = QLabel("GROUPS")
-        self.groups_title.setObjectName("sectionTitle")
-        groups_hdr.addWidget(self.groups_title)
+        self.win.groups_title = QLabel("GROUPS")
+        self.win.groups_title.setObjectName("sectionTitle")
+        groups_hdr.addWidget(self.win.groups_title)
         groups_hdr.addStretch()
-        self.group_count_label = QLabel("0")
-        self.group_count_label.setObjectName("muted")
-        groups_hdr.addWidget(self.group_count_label)
+        self.win.group_count_label = QLabel("0")
+        self.win.group_count_label.setObjectName("muted")
+        groups_hdr.addWidget(self.win.group_count_label)
         gl.addLayout(groups_hdr)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["name", "geometry", "points", "quality"])
-        self.tree.setColumnWidth(0, 100)
-        self.tree.setColumnWidth(1, 320)
-        self.tree.setToolTip(
+        self.win.tree = QTreeWidget()
+        self.win.tree.setHeaderLabels(["name", "geometry", "points", "quality"])
+        self.win.tree.setColumnWidth(0, 100)
+        self.win.tree.setColumnWidth(1, 320)
+        self.win.tree.setToolTip(
             "Planes: n, d. Circles: Φ and center. Cylinders: Φ and axis."
         )
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setMouseTracking(True)
-        self.tree.viewport().setMouseTracking(True)
-        self.tree.viewport().installEventFilter(self)
-        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.itemChanged.connect(self._on_item_changed)
-        self.tree.currentItemChanged.connect(self._on_item_selected)
-        gl.addWidget(self.tree, stretch=1)
-        self.tree.itemSelectionChanged.connect(self._sync_action_states)
+        self.win.tree.setAlternatingRowColors(True)
+        self.win.tree.setMouseTracking(True)
+        self.win.tree.viewport().setMouseTracking(True)
+        self.win.tree.viewport().installEventFilter(self.win)
+        self.win.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.win.tree.itemChanged.connect(self._on_item_changed)
+        self.win.tree.currentItemChanged.connect(self._on_item_selected)
+        gl.addWidget(self.win.tree, stretch=1)
+        self.win.tree.itemSelectionChanged.connect(self.win._sync_action_states)
 
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)
-        self.fit_btn = QPushButton("Fit")
-        self.fit_btn.setObjectName("primaryBtn")
-        self.fit_btn.setToolTip(
+        self.win.fit_btn = QPushButton("Fit")
+        self.win.fit_btn.setObjectName("primaryBtn")
+        self.win.fit_btn.setToolTip(
             "Fit the active group (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.fit_btn.clicked.connect(lambda: self._guard(self._fit_active))
-        toolbar.addWidget(self.fit_btn, 0, 0)
-        self.fit_all_btn = QPushButton("Fit All")
-        self.fit_all_btn.setObjectName("secondaryBtn")
-        self.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
-        self.fit_all_btn.clicked.connect(lambda: self._guard(self._fit_all))
-        toolbar.addWidget(self.fit_all_btn, 0, 1)
-        self.merge_btn = QPushButton("Merge")
-        self.merge_btn.setObjectName("secondaryBtn")
-        self.merge_btn.clicked.connect(lambda: self._guard(self._merge_selected))
-        toolbar.addWidget(self.merge_btn, 0, 2)
-        self.delete_btn = QPushButton("Delete")
-        self.delete_btn.setObjectName("dangerBtn")
-        self.delete_btn.setToolTip(
+        self.win.fit_btn.clicked.connect(lambda: self.win._guard(self._fit_active))
+        toolbar.addWidget(self.win.fit_btn, 0, 0)
+        self.win.fit_all_btn = QPushButton("Fit All")
+        self.win.fit_all_btn.setObjectName("secondaryBtn")
+        self.win.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
+        self.win.fit_all_btn.clicked.connect(lambda: self.win._guard(self._fit_all))
+        toolbar.addWidget(self.win.fit_all_btn, 0, 1)
+        self.win.merge_btn = QPushButton("Merge")
+        self.win.merge_btn.setObjectName("secondaryBtn")
+        self.win.merge_btn.clicked.connect(lambda: self.win._guard(self._merge_selected))
+        toolbar.addWidget(self.win.merge_btn, 0, 2)
+        self.win.delete_btn = QPushButton("Delete")
+        self.win.delete_btn.setObjectName("dangerBtn")
+        self.win.delete_btn.setToolTip(
             "Delete the selected plane or circle, or the whole group if a "
             "group row is selected. Backspace does the same. Double-click a "
             "name to rename."
         )
-        self.delete_btn.clicked.connect(lambda: self._guard(self._delete_active))
-        toolbar.addWidget(self.delete_btn, 0, 3)
+        self.win.delete_btn.clicked.connect(lambda: self.win._guard(self._delete_active))
+        toolbar.addWidget(self.win.delete_btn, 0, 3)
         gl.addLayout(toolbar)
-        self.save_all_btn = QPushButton("Save All")
-        self.save_all_btn.setObjectName("primaryBtn")
-        self.save_all_btn.setToolTip(
+        self.win.save_all_btn = QPushButton("Save All")
+        self.win.save_all_btn.setObjectName("primaryBtn")
+        self.win.save_all_btn.setToolTip(
             "Save groups for every dirty scan in this phase (Ctrl+S). "
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.save_all_btn.clicked.connect(lambda: self._guard(self._save_all))
-        gl.addWidget(self.save_all_btn)
+        self.win.save_all_btn.clicked.connect(lambda: self.win._guard(self._save_all))
+        gl.addWidget(self.win.save_all_btn)
 
         tabs.addTab(gw, "Groups")
 
@@ -411,7 +432,7 @@ class GroupsMixin(WindowState):
         settings_body_layout.setSpacing(8)
         settings_scroll.setWidget(settings_body)
         swl.addWidget(settings_scroll, stretch=1)
-        d, v = self.settings.detection, self.settings.view
+        d, v = self.win.settings.detection, self.win.settings.view
 
         def setting_tip(
             title: str,
@@ -481,7 +502,7 @@ class GroupsMixin(WindowState):
             lbl.setFixedWidth(205)
             lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             if tip_text:
-                self._register_settings_help(lbl, tip_text)
+                self.win._register_settings_help(lbl, tip_text)
             return lbl
 
         # --- Detection controls ---
@@ -899,33 +920,33 @@ class GroupsMixin(WindowState):
         help_title = QLabel("HELP")
         help_title.setObjectName("sectionTitle")
         help_layout.addWidget(help_title)
-        self.settings_help_label = QLabel(SETTINGS_HELP_DEFAULT)
-        self.settings_help_label.setWordWrap(True)
+        self.win.settings_help_label = QLabel(SETTINGS_HELP_DEFAULT)
+        self.win.settings_help_label.setWordWrap(True)
         # Rich-text content has a different size hint for every setting.
         # Ignore that horizontal hint so hovering never resizes the dock.
-        self.settings_help_label.setSizePolicy(
+        self.win.settings_help_label.setSizePolicy(
             QSizePolicy.Ignored, QSizePolicy.Preferred
         )
-        self.settings_help_label.setMinimumWidth(0)
-        self.settings_help_label.setMinimumHeight(125)
-        self.settings_help_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        help_layout.addWidget(self.settings_help_label)
+        self.win.settings_help_label.setMinimumWidth(0)
+        self.win.settings_help_label.setMinimumHeight(125)
+        self.win.settings_help_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        help_layout.addWidget(self.win.settings_help_label)
         swl.addWidget(help_card)
 
         row = QHBoxLayout()
-        self.apply_btn = QPushButton("Apply")
-        self.apply_btn.setObjectName("primaryBtn")
+        self.win.apply_btn = QPushButton("Apply")
+        self.win.apply_btn.setObjectName("primaryBtn")
         # Detection-only Apply must stay lightweight; WaitCursor is set
         # inside _apply_settings only when display rebuild is needed.
-        self.apply_btn.clicked.connect(lambda: self._guard(self._apply_settings, busy=False))
-        row.addWidget(self.apply_btn)
+        self.win.apply_btn.clicked.connect(lambda: self.win._guard(self._apply_settings, busy=False))
+        row.addWidget(self.win.apply_btn)
         self.save_settings_btn = QPushButton("Save as Default")
         self.save_settings_btn.setObjectName("secondaryBtn")
-        self.save_settings_btn.clicked.connect(lambda: self._guard(self._save_settings, busy=False))
+        self.save_settings_btn.clicked.connect(lambda: self.win._guard(self._save_settings, busy=False))
         row.addWidget(self.save_settings_btn)
-        self.settings_dirty_label = QLabel("Saved")
-        self.settings_dirty_label.setObjectName("muted")
-        row.addWidget(self.settings_dirty_label)
+        self.win.settings_dirty_label = QLabel("Saved")
+        self.win.settings_dirty_label.setObjectName("muted")
+        row.addWidget(self.win.settings_dirty_label)
         row.addStretch()
         swl.addLayout(row)
 
@@ -940,23 +961,23 @@ class GroupsMixin(WindowState):
         for w in self._settings_controls:
             help_text = w.toolTip()
             if help_text:
-                self._register_settings_help(w, help_text)
+                self.win._register_settings_help(w, help_text)
                 # Native Qt tooltips can appear on the wrong macOS display.
                 w.setToolTip("")
             if isinstance(w, (QDoubleSpinBox, QSpinBox)):
-                w.valueChanged.connect(lambda *_: self._set_settings_dirty(True))
+                w.valueChanged.connect(lambda *_: self.win._set_settings_dirty(True))
             elif isinstance(w, QCheckBox):
-                w.toggled.connect(lambda *_: self._set_settings_dirty(True))
+                w.toggled.connect(lambda *_: self.win._set_settings_dirty(True))
             elif isinstance(w, QComboBox):
-                w.currentTextChanged.connect(lambda *_: self._set_settings_dirty(True))
-        self._set_settings_dirty(False)
+                w.currentTextChanged.connect(lambda *_: self.win._set_settings_dirty(True))
+        self.win._set_settings_dirty(False)
 
         tabs.addTab(sw, "Settings")
         dock.setWidget(tabs)
         dock.setMinimumWidth(380)
-        self.addDockWidget(Qt.LeftDockWidgetArea, dock)
-        self.groups_dock = dock
-        self._sync_action_states()
+        self.win.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.win.groups_dock = dock
+        self.win._sync_action_states()
 
     def _read_form_detection(self) -> PickParams:
         max_in = self.s_maxinplane.value()
@@ -971,19 +992,19 @@ class GroupsMixin(WindowState):
             cell_size_mm=self.s_cell.value(),
             ransac_backend=self.s_backend.currentData() or "seeded",
             compute_backend=self.s_compute_backend.currentText(),
-            seed=self.settings.detection.seed,
-            min_points_per_cell=self.settings.detection.min_points_per_cell,
+            seed=self.win.settings.detection.seed,
+            min_points_per_cell=self.win.settings.detection.min_points_per_cell,
             expand_step_mm=self.s_expand.value(),
             max_expand_rounds=self.s_maxexp.value(),
             max_inplane_radius_mm=None if max_in <= 0 else max_in,
-            refine_max_points=self.settings.detection.refine_max_points,
+            refine_max_points=self.win.settings.detection.refine_max_points,
             cylinder_shell_half_width_mm=float(self.s_cyl_shell.value()),
             cylinder_axial_half_length_mm=float(self.s_cyl_axial.value()),
         )
 
     def _read_form_view(self) -> ViewSettings:
         # Preserve fields not exposed in the form (axis_*).
-        old = self.settings.view
+        old = self.win.settings.view
         return ViewSettings(
             base_point_size=self.s_ptsize.value(),
             active_point_size=self.s_active_pt.value(),
@@ -1001,18 +1022,18 @@ class GroupsMixin(WindowState):
 
     def _apply_settings(self) -> str:
         """Apply form values. Returns a short summary of what ran (for status)."""
-        old_det = self.settings.detection
-        old_view = self.settings.view
+        old_det = self.win.settings.detection
+        old_view = self.win.settings.view
         new_det = self._read_form_detection()
         new_view = self._read_form_view()
         effects = classify_settings_apply(old_det, new_det, old_view, new_view)
 
-        self.settings.detection = new_det
-        self.settings.view = new_view
+        self.win.settings.detection = new_det
+        self.win.settings.view = new_view
         set_default_backend(new_det.compute_backend)
 
         if effects.invalidate_grid:
-            self._attach_to_cloud(self.full_points, grid=None)
+            self.win._attach_to_cloud(self.win.full_points, grid=None)
 
         # Fast path: Detection (and/or axis-only view) — never touch the plotter.
         if not effects.refresh_display and not effects.update_point_sizes:
@@ -1025,43 +1046,43 @@ class GroupsMixin(WindowState):
                 summary = "view (no redraw)"
             else:
                 summary = "unchanged"
-            self._status(f"settings applied ({summary})")
-            self._set_settings_dirty(False)
+            self.win._status(f"settings applied ({summary})")
+            self.win._set_settings_dirty(False)
             return summary
 
         if effects.refresh_display:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                self._attach_to_cloud(self.full_points, display=None)
+                self.win._attach_to_cloud(self.win.full_points, display=None)
                 backend = resolve_display_backend(
-                    self.settings.view.display_downsample_backend
+                    self.win.settings.view.display_downsample_backend
                 )
                 QApplication.processEvents()
-                self._refresh_base_actor()
-                self._refresh_group_actors()
-                self._update_source_meta()
+                self.win.render_panel._refresh_base_actor()
+                self.win.render_panel._refresh_group_actors()
+                self.win._update_source_meta()
                 summary = (
                     f"display refreshed via {backend}; "
-                    f"showing {self._n_displayed:,} pts"
+                    f"showing {self.win._n_displayed:,} pts"
                 )
-                self._status(f"settings applied ({summary})")
+                self.win._status(f"settings applied ({summary})")
             finally:
                 QApplication.restoreOverrideCursor()
-            self._set_settings_dirty(False)
+            self.win._set_settings_dirty(False)
             return summary
 
         # Point sizes only: update VTK properties; do not re-upload points.
-        self._set_actor_point_sizes_only()
+        self.win.render_panel._set_actor_point_sizes_only()
         summary = "point sizes updated"
-        self._status(f"settings applied ({summary})")
-        self._set_settings_dirty(False)
+        self.win._status(f"settings applied ({summary})")
+        self.win._set_settings_dirty(False)
         return summary
 
     def _save_settings(self):
         summary = self._apply_settings()
-        path = save_settings(self._ms_root or self.project_dir, self.settings)
-        self._status(f"saved settings to {path}  [{summary}]")
-        self._set_settings_dirty(False)
+        path = save_settings(self.win._ms_root or self.win.project_dir, self.win.settings)
+        self.win._status(f"saved settings to {path}  [{summary}]")
+        self.win._set_settings_dirty(False)
 
     # ------------------------------------------------------------------
     # cloud
@@ -1070,31 +1091,31 @@ class GroupsMixin(WindowState):
     def _update_project_labels(self):
         if self.project_label is None:
             return
-        resolved = str(self.project_dir.resolve())
-        label = self._ms_project_label() or self.project_dir.name
-        if self._ms_root is None:
-            label = f"{label}{self._ws_title_suffix()}"
+        resolved = str(self.win.project_dir.resolve())
+        label = self.win.scans_panel._ms_project_label() or self.win.project_dir.name
+        if self.win._ms_root is None:
+            label = f"{label}{self.win.workspace_panel._ws_title_suffix()}"
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
         meta = resolved
-        if self._ms_root is not None:
+        if self.win._ms_root is not None:
             # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
-            meta = str(self._ms_root.resolve())
+            meta = str(self.win._ms_root.resolve())
             cloud = Path(self._source_cloud_path()).name if self._source_cloud_path() else ""
-            if len(self.full_points):
+            if len(self.win.full_points):
                 meta = (
                     f"{cloud}\n"
-                    f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
+                    f"{len(self.win.full_points):,} pts loaded  |  {self.win._n_displayed:,} displayed"
                 )
             elif cloud:
                 meta = f"{cloud}\nindex only — Open to load the PLY"
         self.project_meta_label.setText(meta)
         self.project_meta_label.setToolTip(resolved)
-        self.setWindowTitle(f"cloudet - {label}")
+        self.win.setWindowTitle(f"cloudet - {label}")
 
     def _write_form_from_settings(self):
         """Push loaded settings into the Settings form without marking dirty."""
-        d, v = self.settings.detection, self.settings.view
+        d, v = self.win.settings.detection, self.win.settings.view
         controls = self._settings_controls
         for w in controls:
             w.blockSignals(True)
@@ -1136,14 +1157,14 @@ class GroupsMixin(WindowState):
         finally:
             for w in controls:
                 w.blockSignals(False)
-        self._sync_feature_controls()
-        self._set_settings_dirty(False)
+        self.win.feature_panel._sync_feature_controls()
+        self.win._set_settings_dirty(False)
 
     def _browse_project(self):
         path = QFileDialog.getExistingDirectory(
-            self,
+            self.win,
             "Open or create project folder",
-            str(self.project_dir),
+            str(self.win.project_dir),
         )
         if not path:
             return
@@ -1151,13 +1172,13 @@ class GroupsMixin(WindowState):
 
     def _set_project_dir(self, path: Path):
         path = Path(path).expanduser()
-        if path.resolve() == self.project_dir.resolve():
-            self._status(f"project already set to {path}")
+        if path.resolve() == self.win.project_dir.resolve():
+            self.win._status(f"project already set to {path}")
             return
-        unsaved = self._unsaved_scans()
+        unsaved = self.win._unsaved_scans()
         if unsaved:
             answer = QMessageBox.question(
-                self,
+                self.win,
                 "Switch project?",
                 f"Unsaved groups ({', '.join(unsaved[:6])}) will be lost.\n"
                 "Save All first if you need them.\n\n"
@@ -1167,77 +1188,77 @@ class GroupsMixin(WindowState):
             )
             if answer != QMessageBox.Yes:
                 return
-        if not self._confirm_drop_reduction(f"Save them before switching to {path}?"):
+        if not self.win.scans_panel._confirm_drop_reduction(f"Save them before switching to {path}?"):
             return
 
         path.mkdir(parents=True, exist_ok=True)
         self._reset_scan_view()
-        self._set_work_dir(path)
-        self.settings = load_settings(self.project_dir, warn=self._status)
-        set_default_backend(self.settings.detection.compute_backend)
+        self.win._set_work_dir(path)
+        self.win.settings = load_settings(self.win.project_dir, warn=self.win._status)
+        set_default_backend(self.win.settings.detection.compute_backend)
         self._write_form_from_settings()
-        self._attach_to_cloud(self.full_points, grid=None)  # cell size may differ
+        self.win._attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
 
         # Prefer the cloud recorded in the new project's manifest when present.
-        manifest = load_manifest(self.project_dir)
+        manifest = load_manifest(self.win.project_dir)
         src = (manifest or {}).get("source", {}).get("path", "")
         if src:
-            self._set_cloud_source(src)
+            self.win._set_cloud_source(src)
 
-        self._ms_setup(self.project_dir)  # new model; a single-scan project opens its groups
+        self.win.scans_panel._ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
         self._update_project_labels()
-        self._rebuild_status_default()
-        if self._ms_root is None:
-            self._status(f"project set to {self.project_dir.resolve()}")
+        self.win._rebuild_status_default()
+        if self.win._ms_root is None:
+            self.win._status(f"project set to {self.win.project_dir.resolve()}")
 
     def _browse_cloud(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select point cloud", "",
+            self.win, "Select point cloud", "",
             "Point clouds (*.ply);;All files (*)",
         )
         if path:
-            self._set_cloud_source(path)
+            self.win._set_cloud_source(path)
 
     def _load_cloud(self, *, ensure_grid: bool | None = None):
-        path = self.cloud_edit_path.strip()
+        path = self.win.cloud_edit_path.strip()
         if not path:
             raise ValueError("no cloud file selected (Browse...)")
         if not os.path.exists(path):
             raise FileNotFoundError(path)
-        self._status(f"loading {path} ...")
+        self.win._status(f"loading {path} ...")
         QApplication.processEvents()
-        self._set_cloud(read_ply_xyz(path), path=path)
+        self.win._set_cloud(read_ply_xyz(path), path=path)
         try:
             self._check_groups_fit_cloud()
         except Exception:
-            self._set_cloud(None)
+            self.win._set_cloud(None)
             raise
-        self.cloud_label.setText(Path(path).name)
-        self.cloud_label.setToolTip(path)
+        self.win.cloud_label.setText(Path(path).name)
+        self.win.cloud_label.setToolTip(path)
         backend = resolve_display_backend(
-            self.settings.view.display_downsample_backend
+            self.win.settings.view.display_downsample_backend
         )
         QApplication.processEvents()
-        self._refresh_base_actor()
-        self.plotter.reset_camera()
-        self._refresh_group_actors()
-        self._show_uv_for_selection()
-        self._status(
-            f"loaded {len(self.full_points):,} points "
-            f"(displaying {self._n_displayed:,} via {backend})"
+        self.win.render_panel._refresh_base_actor()
+        self.win.plotter.reset_camera()
+        self.win.render_panel._refresh_group_actors()
+        self.win.uv_panel._show_uv_for_selection()
+        self.win._status(
+            f"loaded {len(self.win.full_points):,} points "
+            f"(displaying {self.win._n_displayed:,} via {backend})"
         )
-        self._update_source_meta()
-        self._sync_action_states()
+        self.win._update_source_meta()
+        self.win._sync_action_states()
         # Multi-scan: build the pick index on first P (switching is mostly for
         # viewing). Single-scan still builds here so the first pick is snappy.
         if ensure_grid is None:
-            ensure_grid = self._ms_root is None
+            ensure_grid = self.win._ms_root is None
         if ensure_grid:
             self._ensure_grid()
 
     def _source_cloud_path(self) -> str:
         return str(
-            self.cloud_path or self.cloud_edit_path or ""
+            self.win.cloud_path or self.win.cloud_edit_path or ""
         ).strip()
 
     def _cancel_grid_worker(self) -> None:
@@ -1259,23 +1280,23 @@ class GroupsMixin(WindowState):
 
     def _schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
-        if len(self.full_points) == 0:
+        if len(self.win.full_points) == 0:
             return
-        if self.grid is not None:
+        if self.win.grid is not None:
             return
         # Disk cache hit is cheap — do it on the UI thread and skip the worker.
         cell = VoxelHashGrid.cell_size_for_radius(
-            self.settings.detection.local_radius_mm
+            self.win.settings.detection.local_radius_mm
         )
         source = self._source_cloud_path()
-        cache_dir = self._ms_cache_dir()
+        cache_dir = self.win.scans_panel._ms_cache_dir()
         if source:
             cached = load_voxel_grid(
-                cache_dir, self.full_points, source, cell
+                cache_dir, self.win.full_points, source, cell
             )
             if cached is not None:
-                self._attach_to_cloud(self.full_points, grid=cached)
-                self._status("spatial index ready (cached)")
+                self.win._attach_to_cloud(self.win.full_points, grid=cached)
+                self.win._status("spatial index ready (cached)")
                 return
         worker = self._grid_worker
         if worker is not None and worker.isRunning():
@@ -1283,11 +1304,11 @@ class GroupsMixin(WindowState):
         self._cancel_grid_worker()
         token = int(self._grid_worker_token) + 1
         self._grid_worker_token = token
-        self._status(
+        self.win._status(
             f"building spatial index in background "
-            f"({len(self.full_points):,} pts, cell={cell:.1f} mm) ..."
+            f"({len(self.win.full_points):,} pts, cell={cell:.1f} mm) ..."
         )
-        worker = _GridWorker(self.full_points, cell, token, parent=self)
+        worker = _GridWorker(self.win.full_points, cell, token, parent=self.win)
         worker.finished_ok.connect(self._on_grid_worker_ok)
         worker.failed.connect(self._on_grid_worker_failed)
         self._grid_worker = worker
@@ -1298,37 +1319,37 @@ class GroupsMixin(WindowState):
         if worker is None or worker.token != self._grid_worker_token:
             return
         self._grid_worker = None
-        if not self._attach_to_cloud(worker.points, grid=grid):
+        if not self.win._attach_to_cloud(worker.points, grid=grid):
             return  # built for a cloud that is no longer open
         source = self._source_cloud_path()
         if source:
-            cache_dir = self._ms_cache_dir()
+            cache_dir = self.win.scans_panel._ms_cache_dir()
             try:
-                save_voxel_grid(cache_dir, self.grid, source)
+                save_voxel_grid(cache_dir, self.win.grid, source)
             except Exception:
                 traceback.print_exc()
-        self._status("spatial index ready")
+        self.win._status("spatial index ready")
 
     def _on_grid_worker_failed(self, msg: str) -> None:
         worker = self._grid_worker
         if worker is None or worker.token != self._grid_worker_token:
             return
         self._grid_worker = None
-        self._status(f"spatial index failed: {msg}")
+        self.win._status(f"spatial index failed: {msg}")
 
     def _ensure_grid(self) -> VoxelHashGrid:
-        if len(self.full_points) == 0:
+        if len(self.win.full_points) == 0:
             raise ValueError("no cloud loaded")
         cell = VoxelHashGrid.cell_size_for_radius(
-            self.settings.detection.local_radius_mm
+            self.win.settings.detection.local_radius_mm
         )
-        if self.grid is not None and self.grid.cell_size == cell:
-            return self.grid
+        if self.win.grid is not None and self.win.grid.cell_size == cell:
+            return self.win.grid
         # Wait for an in-flight background build (first Pick while building).
         worker = self._grid_worker
         if worker is not None and worker.isRunning():
-            self._status(
-                f"building spatial index ({len(self.full_points):,} pts, "
+            self.win._status(
+                f"building spatial index ({len(self.win.full_points):,} pts, "
                 f"cell={cell:.1f} mm) — please wait ..."
             )
             QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
@@ -1338,93 +1359,93 @@ class GroupsMixin(WindowState):
                     worker.wait(50)
             finally:
                 QApplication.restoreOverrideCursor()
-            if self.grid is not None and self.grid.cell_size == cell:
-                return self.grid
+            if self.win.grid is not None and self.win.grid.cell_size == cell:
+                return self.win.grid
         source = self._source_cloud_path()
-        cache_dir = self._ms_cache_dir()
+        cache_dir = self.win.scans_panel._ms_cache_dir()
         if source:
             cached = load_voxel_grid(
-                cache_dir, self.full_points, source, cell
+                cache_dir, self.win.full_points, source, cell
             )
             if cached is not None:
-                self._attach_to_cloud(self.full_points, grid=cached)
-                self._status("spatial index ready (cached)")
-                return self.grid
-        self._status(
-            f"building spatial index ({len(self.full_points):,} pts, "
+                self.win._attach_to_cloud(self.win.full_points, grid=cached)
+                self.win._status("spatial index ready (cached)")
+                return self.win.grid
+        self.win._status(
+            f"building spatial index ({len(self.win.full_points):,} pts, "
             f"cell={cell:.1f} mm) ..."
         )
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         QApplication.processEvents()
         try:
-            self._attach_to_cloud(self.full_points, grid=VoxelHashGrid(self.full_points, cell_size=cell))
+            self.win._attach_to_cloud(self.win.full_points, grid=VoxelHashGrid(self.win.full_points, cell_size=cell))
         finally:
             QApplication.restoreOverrideCursor()
         if source:
-            save_voxel_grid(cache_dir, self.grid, source)
-        self._status("spatial index ready")
-        return self.grid
+            save_voxel_grid(cache_dir, self.win.grid, source)
+        self.win._status("spatial index ready")
+        return self.win.grid
 
     # ------------------------------------------------------------------
     # rendering
     # ------------------------------------------------------------------
 
     def _ensure_base_display_xyz(self) -> np.ndarray:
-        if self._base_display_xyz is not None:
-            return self._base_display_xyz
-        v = self.settings.view
+        if self.win._base_display_xyz is not None:
+            return self.win._base_display_xyz
+        v = self.win.settings.view
         voxel = float(v.display_voxel_size_mm)
         max_points = int(v.display_max_points)
         backend = v.display_downsample_backend
         source = self._source_cloud_path()
-        cache_dir = self._ms_cache_dir()
+        cache_dir = self.win.scans_panel._ms_cache_dir()
         if source:
             cached = load_display_xyz(
                 cache_dir,
-                len(self.full_points),
+                len(self.win.full_points),
                 source,
                 voxel_size=voxel,
                 max_points=max_points,
                 backend=backend,
             )
             if cached is not None:
-                self._attach_to_cloud(self.full_points, display=cached)
-                self._status("display ready (cached)")
-                return self._base_display_xyz
+                self.win._attach_to_cloud(self.win.full_points, display=cached)
+                self.win._status("display ready (cached)")
+                return self.win._base_display_xyz
         resolved = resolve_display_backend(backend)
-        self._status(
-            f"decimating {len(self.full_points):,} points for display "
+        self.win._status(
+            f"decimating {len(self.win.full_points):,} points for display "
             f"({resolved}) ..."
         )
         QApplication.processEvents()
         xyz = display_xyz(
-            self.full_points,
+            self.win.full_points,
             voxel,
             max_points,
             backend=backend,
         )
-        self._attach_to_cloud(self.full_points, display=xyz)
+        self.win._attach_to_cloud(self.win.full_points, display=xyz)
         if source:
             save_display_xyz(
                 cache_dir,
                 xyz,
                 source,
-                len(self.full_points),
+                len(self.win.full_points),
                 voxel_size=voxel,
                 max_points=max_points,
                 backend=backend,
             )
-        return self._base_display_xyz
+        return self.win._base_display_xyz
 
     def _camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (camera_origin, unit direction toward ``world``)."""
-        cam = np.asarray(self.plotter.camera_position[0], dtype=np.float64)
+        cam = np.asarray(self.win.plotter.camera_position[0], dtype=np.float64)
         world = np.asarray(world, dtype=np.float64)
         direction = world - cam
         n = float(np.linalg.norm(direction))
         if n == 0.0:
             # Fallback: camera look direction.
-            focus = np.asarray(self.plotter.camera_position[1], dtype=np.float64)
+            focus = np.asarray(self.win.plotter.camera_position[1], dtype=np.float64)
             direction = focus - cam
             n = float(np.linalg.norm(direction)) or 1.0
         return cam, direction / n
@@ -1443,8 +1464,8 @@ class GroupsMixin(WindowState):
         # may hold too few points to seed from. Widen only until the front
         # layer is solid: a wider cylinder also sweeps in neighbouring
         # geometry and invents surfaces that are not under the cursor.
-        xyz = self._to_view_points(self._ensure_base_display_xyz())
-        base_r = max(self.settings.detection.local_radius_mm * 0.3, 2.0)
+        xyz = self.win.frame_panel._to_view_points(self._ensure_base_display_xyz())
+        base_r = max(self.win.settings.detection.local_radius_mm * 0.3, 2.0)
         best: list[dict] = []
         for scale in (1.0, 2.0, 4.0, 8.0):
             layers = depth_layers_along_ray(
@@ -1472,11 +1493,11 @@ class GroupsMixin(WindowState):
 
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
-        self._guard(lambda: self._start_pick_at(world))
+        self.win._guard(lambda: self._start_pick_at(world))
 
     def _start_pick_at(self, world: np.ndarray):
         """Fresh screen pick: snap to the frontmost surface on the view ray."""
-        if len(self.full_points) == 0:
+        if len(self.win.full_points) == 0:
             raise ValueError("load a cloud first")
         wall_t0 = time.perf_counter()
         if self.snap_front_cb.isChecked():
@@ -1566,7 +1587,7 @@ class GroupsMixin(WindowState):
             text = "P : Pick"
             if n_layers > 1:
                 text += "\n< : Nearer\n> : Farther"
-        actor = (getattr(self.plotter, "actors", None) or {}).get(
+        actor = (getattr(self.win.plotter, "actors", None) or {}).get(
             "_point_picking_message"
         )
         if actor is not None:
@@ -1587,12 +1608,12 @@ class GroupsMixin(WindowState):
                 depth_tag += f", snapped {moved:.0f} mm nearer"
         if n_layers > 1:
             depth_tag += " (> farther / < nearer)"
-        world = self._to_survey_point(world_view)
+        world = self.win.frame_panel._to_survey_point(world_view)
 
         # Depth cycling replaces the group it just made (same id, no id burnt).
         reuse_gid = None
         if replace and self._pick_replace_gid is not None:
-            if self._get_group(self._pick_replace_gid) is not None:
+            if self.win._get_group(self._pick_replace_gid) is not None:
                 reuse_gid = self._pick_replace_gid
 
         t_pick0 = time.perf_counter()
@@ -1601,7 +1622,7 @@ class GroupsMixin(WindowState):
         if self.fit_kind_cb is not None:
             fit_kind = str(self.fit_kind_cb.currentData() or "plane")
         # Cylinder: wide ball, then radial shell (not a plane slab).
-        local_r = float(self.settings.detection.local_radius_mm)
+        local_r = float(self.win.settings.detection.local_radius_mm)
         cyl_diam = None
         if fit_kind == "cylinder" and self.diameter_fixed_cb is not None:
             if self.diameter_fixed_cb.isChecked() and self.diameter_mm_spin is not None:
@@ -1614,20 +1635,20 @@ class GroupsMixin(WindowState):
             seed_radius_mm = local_r
         want_cell = VoxelHashGrid.cell_size_for_radius(local_r)
         had_grid = (
-            self.grid is not None and self.grid.cell_size == want_cell
+            self.win.grid is not None and self.win.grid.cell_size == want_cell
         )
         t_grid0 = time.perf_counter()
         grid = self._ensure_grid()
         grid_build_s = 0.0 if had_grid else time.perf_counter() - t_grid0
         if fit_kind == "cylinder":
-            self._status(
+            self.win._status(
                 f"picking ({depth_tag}): cylinder shell seed "
                 f"ball r≈{seed_radius_mm:.0f} mm"
                 + (f", Φ={cyl_diam:.1f}" if cyl_diam else "")
                 + " ..."
             )
         else:
-            self._status(f"picking ({depth_tag}): local plane + refine ...")
+            self.win._status(f"picking ({depth_tag}): local plane + refine ...")
         QApplication.processEvents()
         t_query0 = time.perf_counter()
         nb = grid.radius_indices(world, seed_radius_mm)
@@ -1642,12 +1663,12 @@ class GroupsMixin(WindowState):
             "fit_kind": fit_kind,
         }
         compute = resolve_compute_backend(
-            self.settings.detection.compute_backend, n_points=len(self.full_points)
+            self.win.settings.detection.compute_backend, n_points=len(self.win.full_points)
         )
         if fit_kind == "cylinder":
-            det = self.settings.detection
+            det = self.win.settings.detection
             indices, plane = pick_cylinder_region(
-                self.full_points,
+                self.win.full_points,
                 world,
                 nb,
                 diameter_mm=cyl_diam,
@@ -1657,10 +1678,10 @@ class GroupsMixin(WindowState):
             )
         else:
             indices, plane = pick_plane_region(
-                self.full_points,
+                self.win.full_points,
                 world,
                 nb,
-                self.settings.detection,
+                self.win.settings.detection,
                 compute_backend=compute,
                 timings=pick_detail,
             )
@@ -1669,13 +1690,13 @@ class GroupsMixin(WindowState):
         indices = np.asarray(indices, dtype=np.int64)
         if (
             not replace
-            and self.append_cb.isChecked()
-            and self.active_group_id is not None
+            and self.win.append_cb.isChecked()
+            and self.win.active_group_id is not None
         ):
-            old = self._active_group()
+            old = self.win._active_group()
             gid = old["id"]
             merged = np.union1d(old["indices"], indices)
-            self.model.update_group(
+            self.win.model.update_group(
                 gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
             action = (
@@ -1685,40 +1706,40 @@ class GroupsMixin(WindowState):
             self._pick_replace_gid = None  # append is not depth-replaceable
         elif reuse_gid is not None:
             gid = reuse_gid
-            self.model.update_group(
+            self.win.model.update_group(
                 gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
-            self.model.select(gid)
-            action = f"replaced {self._get_group(gid)['name']} with {len(indices):,} points"
+            self.win.model.select(gid)
+            action = f"replaced {self.win._get_group(gid)['name']} with {len(indices):,} points"
         else:
-            gid = self.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
+            gid = self.win.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
             self._pick_replace_gid = gid
-            action = f"added {self._get_group(gid)['name']} with {len(indices):,} points"
-        g = self._get_group(gid)
+            action = f"added {self.win._get_group(gid)['name']} with {len(indices):,} points"
+        g = self.win._get_group(gid)
 
-        pts = self.full_points[g["indices"]]
+        pts = self.win.full_points[g["indices"]]
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
-        self._status(coarse_msg)
+        self.win._status(coarse_msg)
         QApplication.processEvents()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
             compute = resolve_compute_backend(
-                self.settings.detection.compute_backend, n_points=n_g
+                self.win.settings.detection.compute_backend, n_points=n_g
             )
-            self._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
+            self.win._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
             QApplication.processEvents()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
-            g = self._get_group(gid)
+            g = self.win._get_group(gid)
             timing["pick_s"] = pick_s
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["post_s"] = time.perf_counter() - t_post0
             timing["wall_s"] = time.perf_counter() - flow_t0
             timing["pick_detail"] = pick_detail
-            self._log_fit_timing(timing, kind="pick+fit")
+            self.win._log_fit_timing(timing, kind="pick+fit")
             fit = g.get("fit") or {}
             fit_kind = timing.get("fit_kind") or "plane"
             if fit_kind == "cylinder" and fit.get("cylinders"):
@@ -1740,18 +1761,18 @@ class GroupsMixin(WindowState):
                 )
                 if n_cir:
                     detail += f" · {n_cir} circle(s)"
-            self._status(
+            self.win._status(
                 f"{g['name']}: {detail} [{compute}, "
-                f"{self._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log"
+                f"{self.win._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log"
             )
         else:
             timing = {
                 "group": g["name"],
                 "n_pts": len(g["indices"]),
                 "compute": resolve_compute_backend(
-                    self.settings.detection.compute_backend, n_points=len(g["indices"])
+                    self.win.settings.detection.compute_backend, n_points=len(g["indices"])
                 ),
-                "ransac_backend": self.settings.detection.ransac_backend,
+                "ransac_backend": self.win.settings.detection.ransac_backend,
                 "multi": False,
                 "fit_s": 0.0,
                 "uv_s": 0.0,
@@ -1763,8 +1784,8 @@ class GroupsMixin(WindowState):
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
-            self._log_fit_timing(timing, kind="pick")
-            self._status(
+            self.win._log_fit_timing(timing, kind="pick")
+            self.win._status(
                 f"{coarse_msg}  |  pick {pick_s:.2f}s"
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
                 + f" = {timing['wall_s']:.2f}s  |  fit.log"
@@ -1797,7 +1818,7 @@ class GroupsMixin(WindowState):
         self._cyl_seed_points = []
         self._refresh_cylinder_seed_markers()
         if had and not silent:
-            self._status("cylinder 3-point seed cleared (Esc)")
+            self.win._status("cylinder 3-point seed cleared (Esc)")
 
     def _refresh_cylinder_seed_markers(self):
         import pyvista as pv
@@ -1805,26 +1826,26 @@ class GroupsMixin(WindowState):
         for i in range(3):
             name = f"cyl_seed_{i}"
             try:
-                self.plotter.remove_actor(name, render=False)
+                self.win.plotter.remove_actor(name, render=False)
             except Exception:
                 pass
         seeds = self._cyl_seed_points or []
         if not seeds:
-            self.plotter.render()
+            self.win.plotter.render()
             return
         # Marker size ~2% of local pick radius, floored for visibility.
-        r = max(2.0, 0.04 * float(self.settings.detection.local_radius_mm))
+        r = max(2.0, 0.04 * float(self.win.settings.detection.local_radius_mm))
         colors = ("#e67e22", "#f39c12", "#d35400")
         for i, pt in enumerate(seeds):
-            center = self._to_view_point(pt).tolist()
-            self.plotter.add_mesh(
+            center = self.win.frame_panel._to_view_point(pt).tolist()
+            self.win.plotter.add_mesh(
                 pv.Sphere(radius=r, center=center),
                 color=colors[i % len(colors)],
                 name=f"cyl_seed_{i}",
                 pickable=False,
                 reset_camera=False,
             )
-        self.plotter.render()
+        self.win.plotter.render()
 
     def _handle_cylinder_3pt_pick(
         self, *, wall_t0: float | None, replace_last: bool
@@ -1832,7 +1853,7 @@ class GroupsMixin(WindowState):
         self._update_depth_controls()
         layer = self._pick_layers[self._pick_layer_i]
         world_view = np.asarray(layer["seed"], dtype=np.float64)
-        world = self._to_survey_point(world_view)
+        world = self.win.frame_panel._to_survey_point(world_view)
         n_layers = len(self._pick_layers)
         depth_tag = f"surface {self._pick_layer_i + 1}/{n_layers}"
         if n_layers > 1:
@@ -1849,7 +1870,7 @@ class GroupsMixin(WindowState):
         n = len(self._cyl_seed_points)
         self._refresh_cylinder_seed_markers()
         if n < 3:
-            self._status(
+            self.win._status(
                 f"cylinder seed {n}/3 on circumference ({depth_tag}) — "
                 "P again; Esc to clear"
             )
@@ -1884,8 +1905,8 @@ class GroupsMixin(WindowState):
                 "around the circumference (Esc clears all)"
             )
 
-        local_r = float(self.settings.detection.local_radius_mm)
-        det = self.settings.detection
+        local_r = float(self.win.settings.detection.local_radius_mm)
+        det = self.win.settings.detection
         # Ball only needs to cover the radial shell + short axial extent —
         # not a huge Euclidean radius that forces a full-cloud scan.
         half_w, half_len = resolve_cylinder_shell_mm(
@@ -1907,13 +1928,13 @@ class GroupsMixin(WindowState):
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
-        self._status(
+        self.win._status(
             f"picking ({depth_tag}): cylinder from 3-point seed "
             f"Φ={cyl0.diameter_mm:.1f} mm ..."
         )
         QApplication.processEvents()
 
-        had_grid = self.grid is not None
+        had_grid = self.win.grid is not None
         t_grid0 = time.perf_counter()
         grid = self._ensure_grid()
         grid_build_s = 0.0 if had_grid else time.perf_counter() - t_grid0
@@ -1932,7 +1953,7 @@ class GroupsMixin(WindowState):
             "axial_half_length_mm": half_len,
         }
         indices, plane = pick_cylinder_region_from_cylinder(
-            self.full_points,
+            self.win.full_points,
             nb,
             cyl0,
             anchor=anchor,
@@ -1942,13 +1963,13 @@ class GroupsMixin(WindowState):
         )
         pick_s = time.perf_counter() - t_pick0
 
-        gid = self.model.add_group(
+        gid = self.win.model.add_group(
             indices,
             clicked=anchor,
             coarse_plane=plane.as_array(),
             extras={"_fit_cylinder_init": cyl0},
         )
-        g = self._get_group(gid)
+        g = self.win._get_group(gid)
         self._pick_replace_gid = None
         action = f"added {g['name']} with {len(indices):,} points (3-pt seed)"
 
@@ -1956,29 +1977,29 @@ class GroupsMixin(WindowState):
         self._cyl_seed_points = []
         self._refresh_cylinder_seed_markers()
 
-        pts = self.full_points[g["indices"]]
+        pts = self.win.full_points[g["indices"]]
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
-        self._status(coarse_msg)
+        self.win._status(coarse_msg)
         QApplication.processEvents()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
             compute = resolve_compute_backend(
-                self.settings.detection.compute_backend, n_points=n_g
+                self.win.settings.detection.compute_backend, n_points=n_g
             )
-            self._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
+            self.win._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
             QApplication.processEvents()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
-            g = self._get_group(gid)
+            g = self.win._get_group(gid)
             timing["pick_s"] = pick_s
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["post_s"] = time.perf_counter() - t_post0
             timing["wall_s"] = time.perf_counter() - flow_t0
             timing["pick_detail"] = pick_detail
-            self._log_fit_timing(timing, kind="pick+fit")
+            self.win._log_fit_timing(timing, kind="pick+fit")
             fit = g.get("fit") or {}
             c = (fit.get("cylinders") or [None])[0]
             if c:
@@ -1988,19 +2009,19 @@ class GroupsMixin(WindowState):
                 )
             else:
                 detail = "cylinder fit missing"
-            self._status(
+            self.win._status(
                 f"{g['name']}: {detail} [{compute}, "
-                f"{self._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log"
+                f"{self.win._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log"
             )
         else:
             timing = {
                 "group": g["name"],
                 "n_pts": len(g["indices"]),
                 "compute": resolve_compute_backend(
-                    self.settings.detection.compute_backend,
+                    self.win.settings.detection.compute_backend,
                     n_points=len(g["indices"]),
                 ),
-                "ransac_backend": self.settings.detection.ransac_backend,
+                "ransac_backend": self.win.settings.detection.ransac_backend,
                 "multi": False,
                 "fit_s": 0.0,
                 "uv_s": 0.0,
@@ -2013,18 +2034,18 @@ class GroupsMixin(WindowState):
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
-            self._log_fit_timing(timing, kind="pick")
-            self._status(f"{coarse_msg}  |  autofit off")
+            self.win._log_fit_timing(timing, kind="pick")
+            self.win._status(f"{coarse_msg}  |  autofit off")
 
     def _fit_group(self, g, *, log: bool = True) -> dict:
         from dataclasses import replace
 
         t0 = time.perf_counter()
-        pts = self.full_points[g["indices"]]
+        pts = self.win.full_points[g["indices"]]
         n_pts = len(pts)
-        backend = self.settings.detection.ransac_backend
+        backend = self.win.settings.detection.ransac_backend
         compute = resolve_compute_backend(
-            self.settings.detection.compute_backend, n_points=n_pts
+            self.win.settings.detection.compute_backend, n_points=n_pts
         )
         kind = "plane"
         if self.fit_kind_cb is not None:
@@ -2063,17 +2084,17 @@ class GroupsMixin(WindowState):
             t_uv0 = time.perf_counter()
             try:
                 mask = res.inlier_mask
-                self._cache_uv_for_cylinder(pts, entry, mask)
+                self.win.uv_panel._cache_uv_for_cylinder(pts, entry, mask)
             except Exception:
                 pass
-            with self.model.transaction():
-                extras = self.model.group(g["id"]).extras
-                self.model.update_group(
+            with self.win.model.transaction():
+                extras = self.win.model.group(g["id"]).extras
+                self.win.model.update_group(
                     g["id"], fit=fit,
                     extras={k: v for k, v in extras.items() if k != "_fit_cylinder_init"},
                 )
-                if g["id"] == self.active_group_id:
-                    self.model.select(g["id"], "cylinder", int(entry.get("cylinder_index", 0)))
+                if g["id"] == self.win.active_group_id:
+                    self.win.model.select(g["id"], "cylinder", int(entry.get("cylinder_index", 0)))
             t_end = time.perf_counter()
             timing = {
                 "group": g["name"],
@@ -2089,7 +2110,7 @@ class GroupsMixin(WindowState):
                 "ransac_boot_mm": CYLINDER_RANSAC_THRESHOLD_MM,
             }
             if log:
-                self._log_fit_timing(timing)
+                self.win._log_fit_timing(timing)
             return timing
 
         multi = self.multiplane_cb.isChecked()
@@ -2151,16 +2172,16 @@ class GroupsMixin(WindowState):
         for entry in fit["planes"]:
             # Residual map uses a wider height band than fit inliers so
             # sticker tops (~0.15–0.3 mm) still appear on the u–v map.
-            map_mask = self._plane_residual_map_mask(pts, entry)
-            self._cache_uv_for_plane(pts, entry, map_mask)
-        with self.model.transaction():
-            self.model.update_group(g["id"], fit=fit)
-            if g["id"] == self.active_group_id:
+            map_mask = self.win.uv_panel._plane_residual_map_mask(pts, entry)
+            self.win.uv_panel._cache_uv_for_plane(pts, entry, map_mask)
+        with self.win.model.transaction():
+            self.win.model.update_group(g["id"], fit=fit)
+            if g["id"] == self.win.active_group_id:
                 # The current plane goes back to the first one (p0).
-                if self._tree_focus == "plane" and fit["planes"]:
-                    self.model.select(g["id"], "plane", int(fit["planes"][0]["plane_index"]))
+                if self.win._tree_focus == "plane" and fit["planes"]:
+                    self.win.model.select(g["id"], "plane", int(fit["planes"][0]["plane_index"]))
                 else:
-                    self.model.select(g["id"])
+                    self.win.model.select(g["id"])
         t_end = time.perf_counter()
         timing = {
             "group": g["name"],
@@ -2175,26 +2196,26 @@ class GroupsMixin(WindowState):
             "planes": fit["planes"],
         }
         if log:
-            self._log_fit_timing(timing)
+            self.win._log_fit_timing(timing)
         return timing
 
     def _fit_active(self):
-        g = self._active_group()
+        g = self.win._active_group()
         if g is None:
             raise ValueError("no active group")
         n_pts = len(g["indices"])
         compute = resolve_compute_backend(
-            self.settings.detection.compute_backend, n_points=n_pts
+            self.win.settings.detection.compute_backend, n_points=n_pts
         )
         wall_t0 = time.perf_counter()
-        self._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
+        self.win._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
         QApplication.processEvents()
         timing = self._fit_group(g, log=False)
         t_post0 = time.perf_counter()
-        g = self._get_group(g["id"])
+        g = self.win._get_group(g["id"])
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
-        self._log_fit_timing(timing)
+        self.win._log_fit_timing(timing)
         fit = g.get("fit") or {}
         fit_kind = timing.get("fit_kind") or "plane"
         if fit_kind == "cylinder" and fit.get("cylinders"):
@@ -2216,80 +2237,80 @@ class GroupsMixin(WindowState):
             )
             if n_cir:
                 detail += f" · {n_cir} circle(s)"
-        self._status(
+        self.win._status(
             f"{g['name']}: {detail} [{compute}, "
-            f"{self._fit_timing_status(timing)}]  |  fit.log"
+            f"{self.win._fit_timing_status(timing)}]  |  fit.log"
         )
-        self._sync_action_states()
+        self.win._sync_action_states()
 
     def _fit_all(self):
         totals: list[dict] = []
         all_t0 = time.perf_counter()
-        for g in self.groups:
+        for g in self.win.groups:
             n_pts = len(g["indices"])
             compute = resolve_compute_backend(
-                self.settings.detection.compute_backend, n_points=n_pts
+                self.win.settings.detection.compute_backend, n_points=n_pts
             )
-            self._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
+            self.win._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
             QApplication.processEvents()
             wall_t0 = time.perf_counter()
             timing = self._fit_group(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
-            self._log_fit_timing(timing)
+            self.win._log_fit_timing(timing)
             totals.append(timing)
         total_s = sum(t["wall_s"] for t in totals)
-        self._append_fit_log(
+        self.win._append_fit_log(
             f"fit_all  groups={len(totals)}  wall={total_s:.3f}s  "
             f"session={time.perf_counter() - all_t0:.3f}s"
         )
-        self._status(
+        self.win._status(
             f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log"
         )
-        self._sync_action_states()
+        self.win._sync_action_states()
 
     def _save_all(self):
         """Write every scan with unsaved groups (multi-scan: all scans of the phase).
 
         Groups of the open scan that have no fit yet are fitted first.
         """
-        if self.model is None or self.model.open_sid is None:
+        if self.win.model is None or self.win.model.open_sid is None:
             raise ValueError("open a scan first")
         self._fit_unfitted_groups()
-        if self._ms_root is not None:
-            self._ms_save_all_scans()
+        if self.win._ms_root is not None:
+            self.win.scans_panel._ms_save_all_scans()
             return
-        if not self.model.is_dirty():
-            self._status("nothing to save")
+        if not self.win.model.is_dirty():
+            self.win._status("nothing to save")
             return
-        n = len(self.groups)
-        self.model.save()
-        self._status(f"saved {n} groups to {self.project_dir / 'groups'}")
+        n = len(self.win.groups)
+        self.win.model.save()
+        self.win._status(f"saved {n} groups to {self.win.project_dir / 'groups'}")
 
     def _fit_unfitted_groups(self) -> None:
-        if not len(self.full_points):
+        if not len(self.win.full_points):
             return
-        for g in self.groups:
+        for g in self.win.groups:
             if g["fit"] is None:
-                self._status(f"fitting {g['name']} ...")
+                self.win._status(f"fitting {g['name']} ...")
                 QApplication.processEvents()
                 self._fit_group(g)
 
     def _check_groups_fit_cloud(self) -> None:
         """Raise when the open scan's groups do not belong to the loaded cloud."""
-        n = int(len(self.full_points))
-        if n == 0 or not self.groups:
+        n = int(len(self.win.full_points))
+        if n == 0 or not self.win.groups:
             return
-        manifest = load_manifest(self.project_dir)
+        manifest = load_manifest(self.win.project_dir)
         src_n = (manifest or {}).get("source", {}).get("n_points")
         if src_n is not None and int(src_n) != n:
             raise ValueError(f"source cloud mismatch: saved={int(src_n):,}, current={n:,}")
-        for g in self.groups:
+        for g in self.win.groups:
             if len(g["indices"]) and int(g["indices"].max()) >= n:
                 raise ValueError(f"{g['name']}: indices exceed current cloud")
 
     def _selected_group_ids(self) -> list[int]:
         ids: list[int] = []
-        for item in self.tree.selectedItems():
+        for item in self.win.tree.selectedItems():
             data = item.data(0, Qt.UserRole)
             if data and data[0] in ("group", "plane") and data[1] not in ids:
                 ids.append(data[1])
@@ -2302,29 +2323,29 @@ class GroupsMixin(WindowState):
             raise ValueError(
                 "select two or more groups in the tree (Ctrl/Shift+click) to merge"
             )
-        target = self._get_group(ids[0])
-        others = [g for g in (self._get_group(gid) for gid in ids[1:]) if g is not None]
+        target = self.win._get_group(ids[0])
+        others = [g for g in (self.win._get_group(gid) for gid in ids[1:]) if g is not None]
         merged = target["indices"]
         for other in others:
             merged = np.union1d(merged, other["indices"])
-        with self.model.transaction():
-            self.model.update_group(target["id"], indices=merged, fit=None)
-            self.model.delete_groups([g["id"] for g in others])
-            self.model.select(target["id"])
-        self._status(
+        with self.win.model.transaction():
+            self.win.model.update_group(target["id"], indices=merged, fit=None)
+            self.win.model.delete_groups([g["id"] for g in others])
+            self.win.model.select(target["id"])
+        self.win._status(
             f"merged {len(ids)} groups into {target['name']} "
             f"({len(merged):,} pts) — press Fit to refit"
         )
 
     def _delete_active(self):
-        if self.rd_tree is not None and self.rd_tree.hasFocus():
-            self._reduction_delete_selected()
+        if self.win.rd_tree is not None and self.win.rd_tree.hasFocus():
+            self.win.reduction_panel._reduction_delete_selected()
             return
         plane_sel: list[tuple[int, int]] = []
         circle_sel: list[tuple[int, int]] = []
         group_sel: list[int] = []
-        if self.tree is not None:
-            for item in self.tree.selectedItems():
+        if self.win.tree is not None:
+            for item in self.win.tree.selectedItems():
                 data = item.data(0, Qt.UserRole)
                 if not data:
                     continue
@@ -2341,7 +2362,7 @@ class GroupsMixin(WindowState):
             self._delete_planes(plane_sel)
             return
         gids = group_sel or (
-            [self.active_group_id] if self.active_group_id is not None else []
+            [self.win.active_group_id] if self.win.active_group_id is not None else []
         )
         if not gids:
             raise ValueError("no active group")
@@ -2352,44 +2373,44 @@ class GroupsMixin(WindowState):
         for gid, ci in targets:
             by_group.setdefault(gid, set()).add(int(ci))
         labels = []
-        with self.model.transaction():
+        with self.win.model.transaction():
             for gid, cis in by_group.items():
-                g = self._get_group(gid)
+                g = self.win._get_group(gid)
                 if g is None or not g.get("fit"):
                     continue
-                gone = self._remove_entities(gid, "circle", sorted(cis))
+                gone = self.win._remove_entities(gid, "circle", sorted(cis))
                 labels.extend(
                     f"{g['name']}/cir{int(c.get('circle_index', 0))}" for c in gone
                 )
                 if gone:
-                    self.model.set_active(gid)
+                    self.win.model.set_active(gid)
         if labels:
-            self._status("deleted " + ", ".join(labels))
+            self.win._status("deleted " + ", ".join(labels))
 
     def _delete_planes(self, targets: list[tuple[int, int]]):
         by_group: dict[int, set[int]] = {}
         for gid, pi in targets:
             by_group.setdefault(gid, set()).add(int(pi))
         labels = []
-        with self.model.transaction():
+        with self.win.model.transaction():
             for gid, pis in by_group.items():
-                g = self._get_group(gid)
+                g = self.win._get_group(gid)
                 if g is None or not g.get("fit"):
                     continue
-                gone = self._remove_entities(gid, "plane", sorted(pis))
+                gone = self.win._remove_entities(gid, "plane", sorted(pis))
                 labels.extend(f"{g['name']}/{plane_label(p)}" for p in gone)
                 if gone:
-                    self.model.set_active(gid)
+                    self.win.model.set_active(gid)
         if labels:
-            self._status("deleted " + ", ".join(labels))
+            self.win._status("deleted " + ", ".join(labels))
 
     def _delete_groups(self, gids: list[int]):
-        gids = sorted({gid for gid in gids if self._get_group(gid) is not None})
+        gids = sorted({gid for gid in gids if self.win._get_group(gid) is not None})
         if not gids:
             raise ValueError("no active group")
-        names = [self._get_group(gid)["name"] for gid in gids]
-        self.model.delete_groups(gids)
-        self._status("deleted " + ", ".join(names))
+        names = [self.win._get_group(gid)["name"] for gid in gids]
+        self.win.model.delete_groups(gids)
+        self.win._status("deleted " + ", ".join(names))
 
     def _reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
@@ -2397,41 +2418,41 @@ class GroupsMixin(WindowState):
         Groups (the model) and reduction steps (kept per scan by
         ``_reduction_enter_scan``) are not touched.
         """
-        was_aligned = self._view_frame is not None
-        self._replace_view_frame(None)
-        self._remove_group_actors()
-        if self._reduction is not None:
-            self._clear_reduction_preview()
-            self._clear_reduction_actors()
-            self._clear_measure_overlays()
+        was_aligned = self.win._view_frame is not None
+        self.win.frame_panel._replace_view_frame(None)
+        self.win.render_panel._remove_group_actors()
+        if self.win._reduction is not None:
+            self.win.reduction_panel._clear_reduction_preview()
+            self.win.reduction_panel._clear_reduction_actors()
+            self.win.reduction_panel._clear_measure_overlays()
         if was_aligned:
-            self._refresh_base_actor()
+            self.win.render_panel._refresh_base_actor()
 
     # ------------------------------------------------------------------
     # tree
     # ------------------------------------------------------------------
 
     def _refresh_tree(self):
-        self.tree.blockSignals(True)
-        _reset_tree_widget(self.tree)
+        self.win.tree.blockSignals(True)
+        _reset_tree_widget(self.win.tree)
         # Multi-scan Browser: one tree scan → group → plane/circle.
         open_parent = None
         multi = (
-            self._ms_root is not None
-            and self.browser_dock is not None
+            self.win._ms_root is not None
+            and self.win.browser_dock is not None
         )
         if multi:
             accent = None
             try:
                 from cloudet.ui.workspace import WORKSPACE_INFO
 
-                accent = WORKSPACE_INFO.get(self._ws_current, None)
+                accent = WORKSPACE_INFO.get(self.win._ws_current, None)
             except Exception:
                 accent = None
             # Use cached disk docs (invalidated on save / explicit Refresh).
-            for sid in self._ms_scan_ids():
-                open_ = sid == self._ms_current
-                detail = self._ws_scan_info(sid)
+            for sid in self.win.scans_panel._ms_scan_ids():
+                open_ = sid == self.win._ms_current
+                detail = self.win.workspace_panel._ws_scan_info(sid)
                 scan_item = QTreeWidgetItem(
                     [f"{sid}  (open)" if open_ else sid, detail, "", ""]
                 )
@@ -2451,11 +2472,11 @@ class GroupsMixin(WindowState):
                 else:
                     # Read-only preview from disk so counts are not the only cue.
                     self._ms_append_disk_groups(scan_item, sid)
-                self.tree.addTopLevelItem(scan_item)
+                self.win.tree.addTopLevelItem(scan_item)
                 if open_:
                     scan_item.setExpanded(True)
 
-        for g in sorted(self.groups, key=lambda x: x["id"]):
+        for g in sorted(self.win.groups, key=lambda x: x["id"]):
             item = QTreeWidgetItem([g["name"], "", f"{len(g['indices']):,}", ""])
             item.setData(0, Qt.UserRole, ("group", g["id"]))
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
@@ -2469,7 +2490,7 @@ class GroupsMixin(WindowState):
             item.setForeground(
                 0, QColor(0, 0, 0) if luminance > 0.55 else QColor(255, 255, 255)
             )
-            if g["id"] == self.active_group_id:
+            if g["id"] == self.win.active_group_id:
                 f = item.font(0)
                 f.setBold(True)
                 item.setFont(0, f)
@@ -2479,9 +2500,9 @@ class GroupsMixin(WindowState):
                     abcd = plane_from_json(p).as_array()
                     # When Align Z is active, rewrite the plane equation into the
                     # current view frame so n,d match what the user sees.
-                    if self._view_frame is not None:
+                    if self.win._view_frame is not None:
                         plane = Plane.from_array(abcd)
-                        plane = self._view_frame.apply_plane(plane)
+                        plane = self.win._view_frame.apply_plane(plane)
                         abcd = plane.as_array()
                     label = plane_label(p)
                     nxyz = (
@@ -2495,7 +2516,7 @@ class GroupsMixin(WindowState):
                     )
                     if "selection_refit" in (p.get("reasons") or []):
                         src = p.get("source_plane_index")
-                        src_p = self._find_plane(g, src) if src is not None else None
+                        src_p = self.win.uv_panel._find_plane(g, src) if src is not None else None
                         src_label = plane_label(src_p) if src_p is not None else (
                             f"p{src}" if src is not None else "selection"
                         )
@@ -2525,9 +2546,9 @@ class GroupsMixin(WindowState):
                     direction = np.asarray(
                         c.get("direction", [0, 0, 1]), dtype=np.float64
                     ).reshape(3)
-                    if self._view_frame is not None:
-                        pt = self._to_view_point(pt)
-                        direction = self._view_frame.apply_direction(direction)
+                    if self.win._view_frame is not None:
+                        pt = self.win.frame_panel._to_view_point(pt)
+                        direction = self.win._view_frame.apply_direction(direction)
                     geom = (
                         f"Φ={diam:.3f}  "
                         f"p=({pt[0]:+.1f}, {pt[1]:+.1f}, {pt[2]:+.1f})  "
@@ -2573,8 +2594,8 @@ class GroupsMixin(WindowState):
                     center = np.asarray(
                         c.get("center", [0, 0, 0]), dtype=np.float64
                     ).reshape(3)
-                    if self._view_frame is not None:
-                        center = self._to_view_point(center)
+                    if self.win._view_frame is not None:
+                        center = self.win.frame_panel._to_view_point(center)
                     geom = (
                         f"Φ={diam:.3f}  "
                         f"c=({center[0]:+.3f}, {center[1]:+.3f}, {center[2]:+.3f})"
@@ -2600,9 +2621,9 @@ class GroupsMixin(WindowState):
                     if feat_warn:
                         child.setToolTip(3, "\n".join(feat_warn))
                     if (
-                        g["id"] == self.active_group_id
+                        g["id"] == self.win.active_group_id
                         and int(c.get("circle_index", c_i))
-                        == int(self._active_circle_index)
+                        == int(self.win._active_circle_index)
                     ):
                         f = child.font(0)
                         f.setBold(True)
@@ -2616,18 +2637,18 @@ class GroupsMixin(WindowState):
             if open_parent is not None:
                 open_parent.addChild(item)
             else:
-                self.tree.addTopLevelItem(item)
+                self.win.tree.addTopLevelItem(item)
             item.setExpanded(True)
-        self.tree.blockSignals(False)
+        self.win.tree.blockSignals(False)
         self._restore_tree_selection()
-        self._sync_action_states()
-        self._reduction_fill_bind_combo()
+        self.win._sync_action_states()
+        self.win.reduction_panel._reduction_fill_bind_combo()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
 
     def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
         """Attach group names of a non-open scan (its edits if visited, else disk)."""
-        for summary in self.model.summaries(sid):
+        for summary in self.win.model.summaries(sid):
             n_planes = len(summary.entities("plane"))
             n_circles = len(summary.entities("circle"))
             child = QTreeWidgetItem(
@@ -2643,8 +2664,8 @@ class GroupsMixin(WindowState):
 
     def _iter_group_tree_items(self):
         """Yield live group rows whether flat (single-scan) or under a scan parent."""
-        for i in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(i)
+        for i in range(self.win.tree.topLevelItemCount()):
+            item = self.win.tree.topLevelItem(i)
             data = item.data(0, Qt.UserRole)
             if data and data[0] == "scan":
                 for j in range(item.childCount()):
@@ -2657,11 +2678,11 @@ class GroupsMixin(WindowState):
 
     def _restore_tree_selection(self):
         """Select the model's current row (signals blocked: this is a redraw)."""
-        gid = self.active_group_id
+        gid = self.win.active_group_id
         if gid is None:
             return
-        focus = self._tree_focus
-        want = None if focus == "group" else int(getattr(self, f"_active_{focus}_index"))
+        focus = self.win._tree_focus
+        want = None if focus == "group" else int(getattr(self.win, f"_active_{focus}_index"))
         for item in self._iter_group_tree_items():
             data = item.data(0, Qt.UserRole)
             if not data or data[0] != "group" or data[1] != gid:
@@ -2674,18 +2695,18 @@ class GroupsMixin(WindowState):
                     if cd and cd[0] == focus and int(cd[2]) == want:
                         chosen = ch
                         break
-            self.tree.blockSignals(True)
+            self.win.tree.blockSignals(True)
             try:
-                self.tree.setCurrentItem(chosen)
+                self.win.tree.setCurrentItem(chosen)
             finally:
-                self.tree.blockSignals(False)
+                self.win.tree.blockSignals(False)
             return
 
     def _on_item_selected(self, current, _prev):
         if current is None:
-            self._sync_action_states()
-            self._show_uv_for_selection()
-            self._reduction_fill_bind_combo()
+            self.win._sync_action_states()
+            self.win.uv_panel._show_uv_for_selection()
+            self.win.reduction_panel._reduction_fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
         if data and data[0] in ("group", "plane", "circle", "cylinder"):
@@ -2693,57 +2714,57 @@ class GroupsMixin(WindowState):
             kind = data[0]
             index = None if kind == "group" else int(data[2])
             same = (
-                gid == self.active_group_id
-                and kind == self._tree_focus
-                and (index is None or index == int(getattr(self, f"_active_{kind}_index")))
+                gid == self.win.active_group_id
+                and kind == self.win._tree_focus
+                and (index is None or index == int(getattr(self.win, f"_active_{kind}_index")))
             )
             if not same:
-                self.model.select(gid, kind, index)  # redraws
+                self.win.model.select(gid, kind, index)  # redraws
                 return
-        self._sync_action_states()
-        self._reduction_fill_bind_combo()
+        self.win._sync_action_states()
+        self.win.reduction_panel._reduction_fill_bind_combo()
 
     def _rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""
-        g = self._get_group(group_id)
-        c = None if g is None else self.model.group(group_id).entity("circle", circle_index)
+        g = self.win._get_group(group_id)
+        c = None if g is None else self.win.model.group(group_id).entity("circle", circle_index)
         if c is None:
             return
         default = f"cir{circle_index}"
         new_name = text.strip().replace("/", "-") or default
         clash = [
             (other_g["name"], circle_label(o))
-            for other_g in self.groups
+            for other_g in self.win.groups
             for o in ((other_g.get("fit") or {}).get("circles") or [])
             if o is not c and new_name != default and circle_label(o) == new_name
         ]
         if clash:
-            self._status(f"name {new_name!r} already used on {clash[0][0]}")
+            self.win._status(f"name {new_name!r} already used on {clash[0][0]}")
             self._refresh_tree()
             return
         if new_name == circle_label(c):
             return
-        self._set_entity(
+        self.win._set_entity(
             group_id, "circle", circle_index,
             name=None if new_name == default else new_name, name_auto=None,
         )
-        self._status(f"circle {default} → {new_name}")
+        self.win._status(f"circle {default} → {new_name}")
 
     def _rename_plane(self, text: str, group_id, plane_index: int):
-        g = self._get_group(group_id)
-        p = self._find_plane(g, plane_index)
+        g = self.win._get_group(group_id)
+        p = self.win.uv_panel._find_plane(g, plane_index)
         if g is None or p is None:
             return
         default = f"p{int(p.get('plane_index', 0))}"
         new_name = text.strip().replace("/", "-") or default
         for other in (g.get("fit") or {}).get("planes") or []:
             if other is not p and plane_label(other) == new_name:
-                self._status(f"name {new_name!r} already used on {g['name']}")
+                self.win._status(f"name {new_name!r} already used on {g['name']}")
                 self._refresh_tree()
                 return
         if new_name == plane_label(p):
             return
-        self._set_entity(group_id, "plane", plane_index, name=None if new_name == default else new_name)
+        self.win._set_entity(group_id, "plane", plane_index, name=None if new_name == default else new_name)
 
     def _on_item_changed(self, item, column):
         """Edits in the tree become model commands after the signal returns.
@@ -2758,26 +2779,26 @@ class GroupsMixin(WindowState):
         text = item.text(0)  # the row may be gone when the deferred command runs
         if kind == "plane" and column == 0:
             gid, idx = data[1], int(data[2])
-            QTimer.singleShot(0, lambda: self._guard(lambda: self._rename_plane(text, gid, idx), busy=False))
+            QTimer.singleShot(0, lambda: self.win._guard(lambda: self._rename_plane(text, gid, idx), busy=False))
         elif kind == "plane" and column == 1:
-            QTimer.singleShot(0, lambda: self._guard(self._refresh_tree, busy=False))  # not editable
+            QTimer.singleShot(0, lambda: self.win._guard(self._refresh_tree, busy=False))  # not editable
         elif kind == "circle" and column == 0:
             gid, idx = data[1], int(data[2])
-            QTimer.singleShot(0, lambda: self._guard(lambda: self._rename_circle(text, gid, idx), busy=False))
+            QTimer.singleShot(0, lambda: self.win._guard(lambda: self._rename_circle(text, gid, idx), busy=False))
         elif kind == "group":
             gid = data[1]
             visible = item.checkState(0) == Qt.Checked
             new_name = text.strip()
             QTimer.singleShot(
-                0, lambda: self._guard(lambda: self._edit_group_row(gid, visible, new_name), busy=False)
+                0, lambda: self.win._guard(lambda: self._edit_group_row(gid, visible, new_name), busy=False)
             )
 
     def _edit_group_row(self, gid: int, visible: bool, new_name: str) -> None:
-        g = self._get_group(gid)
+        g = self.win._get_group(gid)
         if g is None:
             return
-        with self.model.transaction():
+        with self.win.model.transaction():
             if visible != g["visible"]:
-                self.model.set_hidden([gid], not visible)
+                self.win.model.set_hidden([gid], not visible)
             if new_name and new_name != g["name"]:
-                self.model.update_group(gid, name=new_name)
+                self.win.model.update_group(gid, name=new_name)

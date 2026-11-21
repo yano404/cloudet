@@ -42,7 +42,7 @@ def _window(project: Path, cloud: Path | None = None):
 
     win._status = record
     win.errors = errors
-    win.autofit_cb.setChecked(True)
+    win.groups_panel.autofit_cb.setChecked(True)
     return win
 
 
@@ -71,16 +71,16 @@ def _multi_project(tmp: Path, rng) -> Path:
 
 
 def _rows(win):
-    return list(win._iter_group_tree_items())
+    return list(win.groups_panel._iter_group_tree_items())
 
 
 def single_scan(tmp: Path) -> None:
     """Pick, tree select / rename / hide, merge, fit, save, delete, save."""
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(0)))
     win = _window(proj, ply)
-    win._load_cloud()
-    win._handle_pick(np.array([100.0, 100.0, 0.0]))
-    win._handle_pick(np.array([100.0, 300.0, 100.0]))
+    win.groups_panel._load_cloud()
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     assert [len(g["indices"]) for g in win.groups] == [40000, 40000]
     assert all(g["fit"] for g in win.groups) and win.active_group_id == 1
     assert win.model.is_dirty()
@@ -97,16 +97,16 @@ def single_scan(tmp: Path) -> None:
 
     for row in _rows(win):
         row.setSelected(True)
-    win._merge_selected()
+    win.groups_panel._merge_selected()
     assert [(len(g["indices"]), g["fit"]) for g in win.groups] == [(80000, None)]
-    win._fit_active()
+    win.groups_panel._fit_active()
     assert win.groups[0]["fit"]["planes"]
-    win._save_all()
+    win.groups_panel._save_all()
     assert not win.model.is_dirty()
     assert (proj / "groups" / "group_000.json").is_file()
 
-    win._delete_groups([win.groups[0]["id"]])
-    win._save_all()
+    win.groups_panel._delete_groups([win.groups[0]["id"]])
+    win.groups_panel._save_all()
     assert not list((proj / "groups").iterdir())
     assert not win.errors, win.errors
 
@@ -116,12 +116,12 @@ def multi_scan(tmp: Path) -> None:
     root = _multi_project(tmp, np.random.default_rng(1))
     win = _window(root)
     assert win._ms_current == "scan_a" and len(win.full_points) == 0
-    win._ms_choose("scan_a")
-    win._handle_pick(np.array([100.0, 100.0, 0.0]))
-    win._handle_pick(np.array([100.0, 300.0, 100.0]))
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     win.model.select(0, "plane", 0)
-    win._ms_choose("scan_b")
-    win._handle_pick(np.array([50.0, 50.0, 0.0]))
+    win.scans_panel._ms_choose("scan_b")
+    win.groups_panel._handle_pick(np.array([50.0, 50.0, 0.0]))
     assert win.model.dirty_sids() == ["scan_a", "scan_b"]
     scan_rows = {
         win.tree.topLevelItem(i).data(0, Qt.UserRole)[1]: win.tree.topLevelItem(i)
@@ -129,29 +129,29 @@ def multi_scan(tmp: Path) -> None:
     }
     assert scan_rows["scan_a"].childCount() == 2  # closed scan shows its unsaved groups
 
-    win._ms_choose("scan_a")
+    win.scans_panel._ms_choose("scan_a")
     assert [g["name"] for g in win.groups] == ["G0", "G1"]
     assert (win.active_group_id, win._tree_focus, win._active_plane_index) == (0, "plane", 0)
 
-    win._save_all()  # writes scan_b too, without switching to it
+    win.groups_panel._save_all()  # writes scan_b too, without switching to it
     assert win.model.dirty_sids() == [] and win._ms_current == "scan_a"
     assert len(load_phase_docs(root, "scan_a", "register")) == 2
     assert len(load_phase_docs(root, "scan_b", "register")) == 1
 
     n_points = len(win.full_points)
-    win._ms_set_phase("measure")
+    win.scans_panel._ms_set_phase("measure")
     assert win.project_dir.parent.name == "measure" and win.groups == ()
     assert len(win.full_points) == n_points  # same scan: cloud kept
-    win._handle_pick(np.array([120.0, 120.0, 0.0]))
+    win.groups_panel._handle_pick(np.array([120.0, 120.0, 0.0]))
     win.model.save()
-    win._ms_set_phase("register")
+    win.scans_panel._ms_set_phase("register")
     assert len(win.groups) == 2 and len(load_phase_docs(root, "scan_a", "measure")) == 1
 
-    win._delete_groups([g["id"] for g in win.groups])
-    win._ms_choose("scan_b")
-    win._ms_choose("scan_a")
+    win.groups_panel._delete_groups([g["id"] for g in win.groups])
+    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel._ms_choose("scan_a")
     assert win.groups == () and win.model.dirty_sids() == ["scan_a"]
-    win._ms_discard_dirty()
+    win.scans_panel._ms_discard_dirty()
     assert len(win.groups) == 2 and win.model.dirty_sids() == []
 
     fresh = _window(root)
@@ -172,27 +172,27 @@ def faces_and_features(tmp: Path) -> None:
         keep &= ~inside | (rng.random(n) < 0.3)
     proj, ply = _single_project(tmp, np.c_[xy[keep], z[keep]])
     win = _window(proj, ply)
-    win._load_cloud()
-    win._handle_pick(np.array([0.0, 0.0, 0.0]))
+    win.groups_panel._load_cloud()
+    win.groups_panel._handle_pick(np.array([0.0, 0.0, 0.0]))
     gid = win.groups[0]["id"]
     win.model.select(gid, "plane", 0)
-    assert win._aux(win._active_plane_entry()).get("uv") is not None
+    assert win._aux(win.uv_panel._active_plane_entry()).get("uv") is not None
 
-    win._detect_features()
-    assert len(win._feat_candidates) == 2
-    win._accept_feature_candidates(list(win._feat_candidates))
+    win.feature_panel._detect_features()
+    assert len(win.feature_panel._feat_candidates) == 2
+    win.feature_panel._accept_feature_candidates(list(win.feature_panel._feat_candidates))
     assert [c["name"] for c in win.groups[0]["fit"]["circles"]] == ["S001", "S002"]
     assert win._tree_focus == "circle"
 
     win.model.select(gid, "plane", 0)
-    win._apply_uv_rect(-50, 0, -50, 0)
-    win._refit_uv_selection()
+    win.uv_panel._apply_uv_rect(-50, 0, -50, 0)
+    win.uv_panel._refit_uv_selection()
     assert [p["plane_index"] for p in win.groups[0]["fit"]["planes"]] == [0, 1]
     assert (win._tree_focus, win._active_plane_index) == ("plane", 1)
 
     win.model.select(gid, "plane", 0)
-    win._apply_uv_rect(-37, -13, -32, -8)
-    win._fit_circle_uv_selection()
+    win.uv_panel._apply_uv_rect(-37, -13, -32, -8)
+    win.uv_panel._fit_circle_uv_selection()
     assert len(win.groups[0]["fit"]["circles"]) == 3
 
     for item in _rows(win):
@@ -204,13 +204,13 @@ def faces_and_features(tmp: Path) -> None:
         APP.processEvents()
     assert win.groups[0]["fit"]["circles"][0]["name"] == "T07"
 
-    win._clear_uv_refit()
+    win.uv_panel._clear_uv_refit()
     assert [p["plane_index"] for p in win.groups[0]["fit"]["planes"]] == [0]
-    win._delete_circles([(gid, 0)])
+    win.groups_panel._delete_circles([(gid, 0)])
     assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [1, 2]
-    win._flip_feature_side()
+    win.feature_panel._flip_feature_side()
     assert win.groups[0]["fit"]["planes"][0]["feature_side"] == -1
-    win._delete_planes([(gid, 0)])
+    win.groups_panel._delete_planes([(gid, 0)])
     assert win.groups[0]["fit"] is None and win._tree_focus == "group"
     assert not win.errors, win.errors
 
@@ -223,17 +223,17 @@ def cylinder(tmp: Path) -> None:
     r = radius + rng.normal(0, 0.02, n)
     proj, ply = _single_project(tmp, np.c_[r * np.cos(th), r * np.sin(th), zz])
     win = _window(proj, ply)
-    win._load_cloud()
-    win.fit_kind_cb.setCurrentIndex(win.fit_kind_cb.findData("cylinder"))
-    win._cyl_seed_points = [np.array([radius, 0, 150.0]), np.array([0, radius, 150.0])]
-    win._pick_layers = [{"seed": np.array([-radius, 0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
-    win._pick_layer_i = 0
-    win._handle_cylinder_3pt_pick(wall_t0=None, replace_last=False)
+    win.groups_panel._load_cloud()
+    win.groups_panel.fit_kind_cb.setCurrentIndex(win.groups_panel.fit_kind_cb.findData("cylinder"))
+    win.groups_panel._cyl_seed_points = [np.array([radius, 0, 150.0]), np.array([0, radius, 150.0])]
+    win.groups_panel._pick_layers = [{"seed": np.array([-radius, 0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
+    win.groups_panel._pick_layer_i = 0
+    win.groups_panel._handle_cylinder_3pt_pick(wall_t0=None, replace_last=False)
     g = win.groups[-1]
     assert abs(g["fit"]["cylinders"][0]["diameter_mm"] - 2 * radius) < 0.1
     assert win._tree_focus == "cylinder" and "_fit_cylinder_init" not in g
-    win._fit_active()
-    win._save_all()
+    win.groups_panel._fit_active()
+    win.groups_panel._save_all()
     assert not win.model.is_dirty() and not win.errors, win.errors
 
 
@@ -241,41 +241,44 @@ def resources(tmp: Path) -> None:
     """Workspaces, settings apply, overlays kept across edits, stale pick index refused."""
     root = _multi_project(tmp, np.random.default_rng(5))
     win = _window(root)
-    win._ms_choose("scan_a")
-    win._ms_overlay_ids.add("scan_b")
-    win._ms_draw_overlays()
+    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel._ms_overlay_ids.add("scan_b")
+    win.scans_panel._ms_draw_overlays()
     overlay = win.plotter.actors.get("ms_overlay_scan_b")
-    win._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     assert overlay is not None and win.plotter.actors.get("ms_overlay_scan_b") is overlay
 
     win.model.save_all()
     from cloudet.ui.workspace import WORKSPACES
 
+    shown = {"register": "registration_dock", "reduce": "reduction_dock", "measure": "measure_dock"}
     for ws in WORKSPACES:
-        win._ws_set(ws, confirm=False)
+        win.workspace_panel._ws_set(ws, confirm=False)
         APP.processEvents()
-    win._ws_set("mark", confirm=False)
+        if ws in shown:  # the workspace finds its docks on the window by name
+            assert getattr(win, shown[ws]).isVisibleTo(win), ws
+    win.workspace_panel._ws_set("mark", confirm=False)
     assert win._ms_phase == "register" and len(win.groups) == 1
-    win._apply_settings()
+    win.groups_panel._apply_settings()
 
     pts_a = win.full_points
-    win._ms_choose("scan_b")
+    win.scans_panel._ms_choose("scan_b")
     assert not win._attach_to_cloud(pts_a, grid=object())
     assert win.grid is None
-    win._ensure_grid()
+    win.groups_panel._ensure_grid()
     assert win.grid is not None
     # A background build for scan_b that reports after switching to scan_a is
     # refused by the cloud itself, not only by the worker token.
     pts_b = win.full_points
-    win._ms_choose("scan_a")
+    win.scans_panel._ms_choose("scan_a")
     grid_a = win.grid
 
     class _Done:
-        token = win._grid_worker_token
+        token = win.groups_panel._grid_worker_token
         points = pts_b
 
-    win._grid_worker = _Done()
-    win._on_grid_worker_ok(object())
+    win.groups_panel._grid_worker = _Done()
+    win.groups_panel._on_grid_worker_ok(object())
     assert win.grid is grid_a
     assert not win.errors, win.errors
 
@@ -284,24 +287,24 @@ def reduction_per_scan(tmp: Path) -> None:
     """Unsaved reduction steps of a scan survive switching away and back; saving clears them."""
     root = _multi_project(tmp, np.random.default_rng(6))
     win = _window(root)
-    win._ms_choose("scan_a")
-    win._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     key = f"plane:{win.groups[0]['id']}:0"
-    idx = win.rd_bind_combo.findData(key)
-    assert idx >= 0, [win.rd_bind_combo.itemData(i) for i in range(win.rd_bind_combo.count())]
-    win.rd_bind_combo.setCurrentIndex(idx)
-    win._reduction_bind_active()
+    idx = win.reduction_panel.rd_bind_combo.findData(key)
+    assert idx >= 0, [win.reduction_panel.rd_bind_combo.itemData(i) for i in range(win.reduction_panel.rd_bind_combo.count())]
+    win.reduction_panel.rd_bind_combo.setCurrentIndex(idx)
+    win.reduction_panel._reduction_bind_active()
     ids = list(win._reduction.ids())
-    assert ids and [k[1] for k, _s, _f in win._reduction_unsaved()] == ["scan_a"]
+    assert ids and [k[1] for k, _s, _f in win.reduction_panel._reduction_unsaved()] == ["scan_a"]
 
-    win._ms_choose("scan_b")
+    win.scans_panel._ms_choose("scan_b")
     assert not win._reduction.ids()
-    win._ms_choose("scan_a")
+    win.scans_panel._ms_choose("scan_a")
     assert list(win._reduction.ids()) == ids  # not lost by the switch
 
-    win._reduction_save_unsaved()
+    win.reduction_panel._reduction_save_unsaved()
     assert (root / "scans" / "scan_a" / "recipe.json").is_file()
-    assert win._reduction_unsaved() == []
+    assert win.reduction_panel._reduction_unsaved() == []
     assert not win.errors, win.errors
 
 

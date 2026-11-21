@@ -1,12 +1,13 @@
-"""Attributes the window's mixins share, declared once with their defaults.
+"""State the whole window shares, declared once with its defaults.
 
-Every mixin inherits :class:`WindowState`, so each of these names exists from
-the start, whatever the composition or construction order: code reads
-``self.tree`` / ``self._ms_root`` directly instead of probing with
-``hasattr`` / ``getattr``, and a misspelt name raises instead of silently
-reading as "not there". Widgets are ``None`` until their ``_build_*`` method
-runs. ``tests/test_window_state.py`` checks that an attribute one mixin reads
-and another writes is declared here.
+The main window inherits :class:`WindowState`; each dock / feature is a
+separate panel object that reads and writes this shared state only through
+``panel.win``. Everything a single panel uses lives in that panel. Names
+exist from the start, whatever the construction order, so code reads
+``win.tree`` / ``win._ms_root`` directly and a misspelt name raises instead of
+silently reading as "not there". Widgets are ``None`` until built.
+``tests/test_window_state.py`` checks that window attributes panels write are
+declared here and that each has one writer module.
 
 The open scan's point cloud and what is derived from it (display points, pick
 index) are one :class:`LoadedCloud`, replaced only by :meth:`_set_cloud` and
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -53,20 +53,24 @@ class WindowState:
     model: Any = None  # ProjectModel (EditStateMixin)
     _ms_root: Path | None = None
     _ms_scans: Any = None
-    _ms_cloud_ram: Any = None
-    _ms_marker_set: Any = None
-    _ms_overlay_actors: tuple = ()
-    _ms_overlay_ids: frozenset = frozenset()  # a set once a project is open
-    _ms_transforms: MappingProxyType = MappingProxyType({})
     _rg_doc: Any = None
     _ws_current: str = ""
-    _ws_tree_dbl_wired: bool = False
     _reduction: Any = None
-    _rd_form_entity_id: str | None = None
     _view_frame: Any = None
     _vtk_log_path: Path | None = None
     _fit_log_path: Path | None = None
     cloud_edit_path: str = ""  # the cloud chosen to load (SOURCE card / open scan)
+
+    @property
+    def _ms_current(self) -> str | None:
+        """The open scan of a multi-scan project (None in a single-scan project)."""
+        if self._ms_root is None or self.model is None:
+            return None
+        return self.model.open_sid
+
+    @property
+    def _ms_phase(self) -> str:
+        return "register" if self.model is None else self.model.phase
 
     def _set_work_dir(self, path: Path) -> None:
         """Folder the open scan's groups, logs and recipe live in."""
@@ -119,23 +123,12 @@ class WindowState:
         self._cloud = replace(self._cloud, **derived)
         return True
 
-    # -- per-mixin working state -------------------------------------------
-    _cyl_seed_points: tuple = ()
+    # -- working state used by more than one part --------------------------
     _entity_aux: Any = None
-    _feat_candidates: tuple = ()
-    _feat_overlay_items: tuple = ()
-    _feat_side: int | None = None
-    _grid_worker: Any = None
-    _grid_worker_token: int = 0
-    _group_actor_state: MappingProxyType = MappingProxyType({})
     _group_views: tuple = (None, ())
     _model_unsub: Any = None
-    _pick_raw_hit: Any = None
-    _settings_controls: tuple = ()
     _uv_plot: Any = None
-    _uv_shown_key: Any = None
     _uv_view: Any = None
-    _axes_widget: Any = None
     _n_displayed: int = 0
 
     # -- widgets (None until built) -----------------------------------------
@@ -147,23 +140,14 @@ class WindowState:
     markers_dock = None
     registration_dock = None
     reduction_dock = None
-    ws_add_btn = ws_badge = ws_combo = ws_stale_label = ws_toolbar = None
-    cloud_label = project_label = project_card = source_card = source_meta_label = None
+    measure_dock = None
+    cloud_label = project_card = source_card = source_meta_label = None
     groups_title = group_count_label = settings_dirty_label = settings_help_label = None
     fit_btn = fit_all_btn = merge_btn = delete_btn = save_all_btn = apply_btn = None
-    fit_kind_cb = multiplane_cb = solo_cb = append_cb = None
-    diam_box = diameter_fixed_cb = diameter_mm_spin = None
-    feat_click_btn = feat_detect_btn = feat_height_spin = uv_diameter_mm_spin = None
-    mk_table = ms_import_act = ms_open_btn = ms_register_btn = ms_row = None
-    sc_names_cb = sc_reg_cb = sc_tree = None
-    rg_inputs = None
-    uv_bin_mm_spin = uv_clear_rect_btn = uv_clear_refit_btn = uv_fit_circle_btn = None
-    uv_map_base_btn = uv_map_refit_btn = uv_meta_label = uv_range_spin = uv_refit_btn = None
-    rd_tree = rd_stack = rd_apply_btn = rd_delete_btn = rd_reset_size_btn = None
-    rd_axis_diam_spin = rd_axis_spin = rd_bind_combo = rd_export_frame_cb = None
+    solo_cb = append_cb = None
+    uv_diameter_mm_spin = None
+    ms_row = None
+    rd_tree = None
     rd_frame_align_btn = rd_frame_axis = rd_frame_flip = rd_frame_origin = None
     rd_frame_status = rd_frame_survey_btn = rd_frame_yaw_kind = rd_frame_yaw_ref = rd_frame_yaw_to = None
-    rd_id_edit = rd_id_form = rd_mode_update = rd_offset_slider = rd_op_combo = None
-    rd_measure_a = rd_measure_a_lbl = rd_measure_add_btn = rd_measure_b = None
-    rd_measure_del_btn = rd_measure_live = rd_measure_op = rd_measure_tree = None
-    rd_patch_spin = rd_point_spin = rd_selection_label = rd_size_hint = None
+    rd_measure_tree = None

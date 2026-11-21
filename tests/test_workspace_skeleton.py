@@ -19,7 +19,7 @@ from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
 from cloudet.registration.scans import save_scans
 from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.edit_state import EditStateMixin
-from cloudet.ui.scans_mixin import MultiScanMixin
+from cloudet.ui.scans_panel import MultiScanPanel
 from cloudet.ui.workspace import (
     WORKSPACE_INFO,
     WS_MARK,
@@ -27,14 +27,62 @@ from cloudet.ui.workspace import (
     WS_REDUCE,
     WS_REGISTER,
 )
-from cloudet.ui.workspace_mixin import WorkspaceMixin
+from cloudet.ui.workspace_panel import WorkspacePanel
+from panel_stubs import (
+    GroupsStandIn,
+    ReductionStandIn,
+    RegistrationStandIn,
+    RenderStandIn,
+    UvStandIn,
+)
 
 
-class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, EditStateMixin, QMainWindow):
+class _Scans(MultiScanPanel):
+    def _ms_draw_overlays(self, **_kw):
+        pass
+
+    def _markers_refresh(self, **_kw):
+        pass
+
+
+class _Groups(GroupsStandIn):
+    """A Browser tree with scan rows and the open scan's groups."""
+
+    def _load_cloud(self, *, ensure_grid=None):
+        pass
+
+    def _save_all(self):
+        pass
+
+    def _refresh_tree(self):
+        from PySide6.QtWidgets import QTreeWidgetItem
+
+        win = self.win
+        win.tree.clear()
+        for sid in win.scans_panel._ms_scan_ids():
+            open_ = sid == win._ms_current
+            row = QTreeWidgetItem([f"{sid}  (open)" if open_ else sid, ""])
+            row.setData(0, Qt.UserRole, ("scan", sid))
+            if open_:
+                for g in win.groups:
+                    child = QTreeWidgetItem([g.get("name") or "G", ""])
+                    child.setData(0, Qt.UserRole, ("group", g.get("id")))
+                    row.addChild(child)
+                row.setExpanded(True)
+            win.tree.addTopLevelItem(row)
+
+
+class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
     def __init__(self, root: Path):
         super().__init__()
+        self.workspace_panel = WorkspacePanel(self)
+        self.scans_panel = _Scans(self)
+        self.groups_panel = _Groups(self)
+        self.render_panel = RenderStandIn(self)
+        self.uv_panel = UvStandIn(self)
+        self.reduction_panel = ReductionStandIn(self)
+        self.registration_panel = RegistrationStandIn(self)
         self.project_dir = root
-        self._n_displayed = 0
         self._status_default = "Ready"
         self._settings_help_targets = {}
 
@@ -44,7 +92,7 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, EditStateMixin, Q
         central = QWidget()
         self.setCentralWidget(central)
         lay = QVBoxLayout(central)
-        self._build_scan_row(lay)
+        self.scans_panel._build_scan_row(lay)
 
         for attr, title, area in (
             ("groups_dock", "Groups", Qt.LeftDockWidgetArea),
@@ -59,8 +107,8 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, EditStateMixin, Q
             self.addDockWidget(area, dock)
         self.groups_dock.setWidget(self.tree)
 
-        self._ms_setup(root)
-        self._build_workspace_chrome()
+        self.scans_panel._ms_setup(root)
+        self.workspace_panel._build_workspace_chrome()
 
     def _status(self, msg):
         pass
@@ -68,88 +116,11 @@ class _Harness(WorkspaceMixin, MultiScanMixin, AppCommonMixin, EditStateMixin, Q
     def _guard(self, fn, *, busy=True):
         return fn()
 
-    def _reset_scan_view(self):
-        pass
-
-    def _check_groups_fit_cloud(self):
-        pass
-
-    def _reduction_enter_scan(self, key):
-        return ""
-
-    def _reduction_forget_sessions(self):
-        pass
-
-    def _reduction_unsaved(self):
-        return []
-
-    def _load_cloud(self, *, ensure_grid=None):
-        pass
-
-    def _save_all(self):
-        pass
-
-    # Stand-ins for the parts of the window this harness leaves out.
-    def _rg_reload(self):
-        pass
-
-    def _sync_group_actors(self):
-        pass
-
-    def _show_uv_for_selection(self):
-        pass
-
-    def _reduction_fill_bind_combo(self):
-        pass
-
-    def _refresh_base_actor(self):
-        pass
-
     def _update_source_meta(self):
-        pass
-
-    def _cancel_grid_worker(self):
-        pass
-
-    def _schedule_grid_build(self):
-        pass
-
-    def _source_cloud_path(self):
-        return ""
-
-    def _update_project_labels(self):
-        pass
-
-    def _refresh_tree(self):
-        pass
-
-    def _refresh_group_actors(self):
         pass
 
     def _sync_action_states(self):
         pass
-
-    def _ms_draw_overlays(self, **_kw):
-        pass
-
-    def _markers_refresh(self, **_kw):
-        pass
-
-    def _refresh_tree(self):
-        from PySide6.QtWidgets import QTreeWidgetItem
-
-        self.tree.clear()
-        for sid in self._ms_scan_ids():
-            open_ = sid == self._ms_current
-            row = QTreeWidgetItem([f"{sid}  (open)" if open_ else sid, ""])
-            row.setData(0, Qt.UserRole, ("scan", sid))
-            if open_:
-                for g in self.groups:
-                    child = QTreeWidgetItem([g.get("name") or "G", ""])
-                    child.setData(0, Qt.UserRole, ("group", g.get("id")))
-                    row.addChild(child)
-                row.setExpanded(True)
-            self.tree.addTopLevelItem(row)
 
 
 def _root(tmp_path: Path) -> Path:
@@ -182,46 +153,46 @@ def ws_win(qapp, tmp_path):
 
 
 def test_workspace_dock_matrix(ws_win, qapp):
-    ws_win._ws_set(WS_MARK, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_MARK, confirm=False)
     qapp.processEvents()
     assert ws_win.uv_dock.isVisibleTo(ws_win) and ws_win.markers_dock.isVisibleTo(ws_win)
     assert not ws_win.registration_dock.isVisibleTo(ws_win)
     assert not ws_win.reduction_dock.isVisibleTo(ws_win)
 
-    ws_win._ws_set(WS_REGISTER, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_REGISTER, confirm=False)
     qapp.processEvents()
     assert ws_win._ms_phase == PHASE_REGISTER  # same data folder as Mark
     assert ws_win.registration_dock.isVisibleTo(ws_win)
     assert not ws_win.markers_dock.isVisibleTo(ws_win)
     assert not ws_win.uv_dock.isVisibleTo(ws_win)
 
-    ws_win._ws_set(WS_MEASURE, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_MEASURE, confirm=False)
     qapp.processEvents()
     assert ws_win._ms_phase == PHASE_MEASURE
     assert ws_win.uv_dock.isVisibleTo(ws_win) and ws_win.measure_dock.isVisibleTo(ws_win)
     assert not ws_win.markers_dock.isVisibleTo(ws_win)
 
-    ws_win._ws_set(WS_REDUCE, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_REDUCE, confirm=False)
     qapp.processEvents()
     assert ws_win.reduction_dock.isVisibleTo(ws_win)
     assert not ws_win.uv_dock.isVisibleTo(ws_win)
 
 
 def test_workspace_toolbar_actions_swap(ws_win, qapp):
-    ws_win._ws_set(WS_MARK, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_MARK, confirm=False)
     qapp.processEvents()
-    labels = {a.text() for a in ws_win.ws_toolbar.actions() if a.text()}
+    labels = {a.text() for a in ws_win.workspace_panel.ws_toolbar.actions() if a.text()}
     assert "Detect on face" in labels and "Export markers" in labels
-    ws_win._ws_set(WS_REGISTER, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_REGISTER, confirm=False)
     qapp.processEvents()
-    labels = {a.text() for a in ws_win.ws_toolbar.actions() if a.text()}
+    labels = {a.text() for a in ws_win.workspace_panel.ws_toolbar.actions() if a.text()}
     assert "Compute edges" in labels and "Adjust" in labels
     assert "Detect on face" not in labels
 
 
 def test_browser_lists_scans(ws_win, qapp):
     ws_win.model.add_group(np.arange(3), name="G0")
-    ws_win._ws_set(WS_MARK, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_MARK, confirm=False)
     qapp.processEvents()
     assert ws_win.tree.topLevelItemCount() == 2
     names = {ws_win.tree.topLevelItem(i).text(0) for i in range(2)}

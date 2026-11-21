@@ -109,10 +109,45 @@ from cloudet.ui.plane_labels import (
     plane_label,
 )
 from cloudet.ui.widgets import UI_STYLE, _line_tube_mesh, _make_collapsible_card, _reset_combo, _reset_tree_widget
-from cloudet.ui.window_state import WindowState
 
 
-class ReductionMixin(WindowState):
+class ReductionPanel:
+    """Reduction and Measure docks."""
+
+    _rd_form_entity_id: str | None = None
+    rd_stack = None
+    rd_apply_btn = None
+    rd_delete_btn = None
+    rd_reset_size_btn = None
+    rd_axis_diam_spin = None
+    rd_axis_spin = None
+    rd_bind_combo = None
+    rd_export_frame_cb = None
+    rd_id_edit = None
+    rd_id_form = None
+    rd_mode_update = None
+    rd_offset_slider = None
+    rd_op_combo = None
+    rd_measure_a = None
+    rd_measure_a_lbl = None
+    rd_measure_add_btn = None
+    rd_measure_b = None
+    rd_measure_del_btn = None
+    rd_measure_live = None
+    rd_measure_op = None
+    rd_patch_spin = None
+    rd_point_spin = None
+    rd_selection_label = None
+    rd_size_hint = None
+
+    def __init__(self, win):
+        self.win = win  # the main window: shared state and services
+        self._reduction_actor_names: list[str] = []
+        self._reduction_measure_actor_names: list[str] = []
+        self._rd_offset_sync = False
+        self._rd_loading_step = False
+        self._rd_form_entity_id: str | None = None
+
     # Reduction steps of the open scan are self._reduction; those of scans
     # visited earlier wait in _reduction_sessions, keyed (phase, scan id).
     _reduction_sessions: dict = {}  # replaced by a fresh dict per project
@@ -122,7 +157,7 @@ class ReductionMixin(WindowState):
     """Reduction / measure docks and recipe-driven geometry construction."""
 
     def _build_reduction_dock(self):
-        dock = QDockWidget("Reduction", self)
+        dock = QDockWidget("Reduction", self.win)
         dock.setObjectName("dockReduction")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
@@ -234,7 +269,7 @@ class ReductionMixin(WindowState):
         self._reduction_lock_operation_stack_height()
 
         mode_row = QHBoxLayout()
-        self.rd_mode_group = QButtonGroup(self)
+        self.rd_mode_group = QButtonGroup(self.win)
         self.rd_mode_update = QRadioButton("Update selected")
         self.rd_mode_new = QRadioButton("Create new")
         self.rd_mode_group.addButton(self.rd_mode_update, 0)
@@ -248,7 +283,7 @@ class ReductionMixin(WindowState):
         self.rd_apply_btn = QPushButton("Apply")
         self.rd_apply_btn.setObjectName("primaryBtn")
         self.rd_apply_btn.clicked.connect(
-            lambda: self._guard(self._reduction_apply, busy=False)
+            lambda: self.win._guard(self._reduction_apply, busy=False)
         )
         op_lay.addWidget(self.rd_apply_btn)
         lay.addWidget(op_card)
@@ -396,20 +431,20 @@ class ReductionMixin(WindowState):
         self.rd_selection_label.setObjectName("muted")
         self.rd_selection_label.setWordWrap(True)
         tree_lay.addWidget(self.rd_selection_label)
-        self.rd_tree = QTreeWidget()
-        self.rd_tree.setHeaderLabels(["id", "type", "size", "detail"])
-        self.rd_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.rd_tree.setRootIsDecorated(False)
-        self.rd_tree.setAlternatingRowColors(True)
-        self.rd_tree.setEditTriggers(
+        self.win.rd_tree = QTreeWidget()
+        self.win.rd_tree.setHeaderLabels(["id", "type", "size", "detail"])
+        self.win.rd_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.win.rd_tree.setRootIsDecorated(False)
+        self.win.rd_tree.setAlternatingRowColors(True)
+        self.win.rd_tree.setEditTriggers(
             QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
         )
-        self.rd_tree.itemChanged.connect(self._on_reduction_item_changed)
-        self.rd_tree.itemSelectionChanged.connect(self._sync_reduction_entity_actions)
-        _esc = QShortcut(QKeySequence(Qt.Key_Escape), self.rd_tree)
+        self.win.rd_tree.itemChanged.connect(self._on_reduction_item_changed)
+        self.win.rd_tree.itemSelectionChanged.connect(self._sync_reduction_entity_actions)
+        _esc = QShortcut(QKeySequence(Qt.Key_Escape), self.win.rd_tree)
         _esc.setContext(Qt.WidgetShortcut)
-        _esc.activated.connect(self.rd_tree.clearSelection)
-        tree_lay.addWidget(self.rd_tree)
+        _esc.activated.connect(self.win.rd_tree.clearSelection)
+        tree_lay.addWidget(self.win.rd_tree)
         ent_btn_row = QHBoxLayout()
         self.rd_delete_btn = QPushButton("Delete")
         self.rd_delete_btn.setObjectName("dangerBtn")
@@ -419,13 +454,13 @@ class ReductionMixin(WindowState):
             "Double-click an id to rename. Backspace/Delete when the list is focused."
         )
         self.rd_delete_btn.clicked.connect(
-            lambda: self._guard(self._reduction_delete_selected, busy=False)
+            lambda: self.win._guard(self._reduction_delete_selected, busy=False)
         )
         ent_btn_row.addWidget(self.rd_delete_btn)
         clear_btn = QPushButton("Clear session")
         clear_btn.setObjectName("dangerBtn")
         clear_btn.clicked.connect(
-            lambda: self._guard(self._reduction_clear, busy=False)
+            lambda: self.win._guard(self._reduction_clear, busy=False)
         )
         ent_btn_row.addWidget(clear_btn)
         tree_lay.addLayout(ent_btn_row)
@@ -435,66 +470,66 @@ class ReductionMixin(WindowState):
         frame_form = QFormLayout()
         frame_form.setContentsMargins(0, 0, 0, 0)
         frame_form.setSpacing(4)
-        self.rd_frame_axis = QComboBox()
-        self.rd_frame_origin = QComboBox()
-        for c in (self.rd_frame_axis, self.rd_frame_origin):
+        self.win.rd_frame_axis = QComboBox()
+        self.win.rd_frame_origin = QComboBox()
+        for c in (self.win.rd_frame_axis, self.win.rd_frame_origin):
             c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             c.setMinimumContentsLength(12)
-            c.currentIndexChanged.connect(self._on_frame_combo_changed)
-        self.rd_frame_flip = QComboBox()
-        self.rd_frame_flip.addItem("along axis", False)
-        self.rd_frame_flip.addItem("flipped", True)
-        self.rd_frame_flip.currentIndexChanged.connect(self._on_frame_combo_changed)
-        self.rd_frame_yaw_to = QComboBox()
-        self.rd_frame_yaw_to.addItem("(none)", None)
-        self.rd_frame_yaw_to.addItem("→ +X", "x")
-        self.rd_frame_yaw_to.addItem("→ −X", "-x")
-        self.rd_frame_yaw_to.addItem("→ +Y", "y")
-        self.rd_frame_yaw_to.addItem("→ −Y", "-y")
-        self.rd_frame_yaw_to.currentIndexChanged.connect(self._on_frame_combo_changed)
-        self.rd_frame_yaw_kind = QComboBox()
-        self.rd_frame_yaw_kind.addItem("Line", "line")
-        self.rd_frame_yaw_kind.addItem("Plane normal", "plane")
-        self.rd_frame_yaw_kind.currentIndexChanged.connect(self._on_frame_yaw_kind_changed)
-        self.rd_frame_yaw_ref = QComboBox()
-        self.rd_frame_yaw_ref.setSizeAdjustPolicy(
+            c.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
+        self.win.rd_frame_flip = QComboBox()
+        self.win.rd_frame_flip.addItem("along axis", False)
+        self.win.rd_frame_flip.addItem("flipped", True)
+        self.win.rd_frame_flip.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
+        self.win.rd_frame_yaw_to = QComboBox()
+        self.win.rd_frame_yaw_to.addItem("(none)", None)
+        self.win.rd_frame_yaw_to.addItem("→ +X", "x")
+        self.win.rd_frame_yaw_to.addItem("→ −X", "-x")
+        self.win.rd_frame_yaw_to.addItem("→ +Y", "y")
+        self.win.rd_frame_yaw_to.addItem("→ −Y", "-y")
+        self.win.rd_frame_yaw_to.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
+        self.win.rd_frame_yaw_kind = QComboBox()
+        self.win.rd_frame_yaw_kind.addItem("Line", "line")
+        self.win.rd_frame_yaw_kind.addItem("Plane normal", "plane")
+        self.win.rd_frame_yaw_kind.currentIndexChanged.connect(self.win.frame_panel._on_frame_yaw_kind_changed)
+        self.win.rd_frame_yaw_ref = QComboBox()
+        self.win.rd_frame_yaw_ref.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
-        self.rd_frame_yaw_ref.setMinimumContentsLength(12)
-        self.rd_frame_yaw_ref.currentIndexChanged.connect(self._on_frame_combo_changed)
-        frame_form.addRow("Axis", self.rd_frame_axis)
-        frame_form.addRow("Origin", self.rd_frame_origin)
-        frame_form.addRow("+Z", self.rd_frame_flip)
-        frame_form.addRow("XY", self.rd_frame_yaw_to)
-        frame_form.addRow("XY from", self.rd_frame_yaw_kind)
-        frame_form.addRow("", self.rd_frame_yaw_ref)
+        self.win.rd_frame_yaw_ref.setMinimumContentsLength(12)
+        self.win.rd_frame_yaw_ref.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
+        frame_form.addRow("Axis", self.win.rd_frame_axis)
+        frame_form.addRow("Origin", self.win.rd_frame_origin)
+        frame_form.addRow("+Z", self.win.rd_frame_flip)
+        frame_form.addRow("XY", self.win.rd_frame_yaw_to)
+        frame_form.addRow("XY from", self.win.rd_frame_yaw_kind)
+        frame_form.addRow("", self.win.rd_frame_yaw_ref)
         frame_lay.addLayout(frame_form)
         frame_btn_row = QHBoxLayout()
-        self.rd_frame_align_btn = QPushButton("Align Z")
-        self.rd_frame_align_btn.setObjectName("primaryBtn")
-        self.rd_frame_align_btn.setEnabled(False)
-        self.rd_frame_align_btn.setToolTip(
+        self.win.rd_frame_align_btn = QPushButton("Align Z")
+        self.win.rd_frame_align_btn.setObjectName("primaryBtn")
+        self.win.rd_frame_align_btn.setEnabled(False)
+        self.win.rd_frame_align_btn.setToolTip(
             "Show the cloud and overlays with this axis as global +Z "
             "and this origin at (0, 0, 0). Optionally map a line direction or "
             "plane normal (XY projection) onto ±X or ±Y. Survey data is not rewritten."
         )
-        self.rd_frame_align_btn.clicked.connect(
-            lambda: self._guard(self._frame_align, busy=False)
+        self.win.rd_frame_align_btn.clicked.connect(
+            lambda: self.win._guard(self.win.frame_panel._frame_align, busy=False)
         )
-        frame_btn_row.addWidget(self.rd_frame_align_btn)
-        self.rd_frame_survey_btn = QPushButton("Survey")
-        self.rd_frame_survey_btn.setObjectName("secondaryBtn")
-        self.rd_frame_survey_btn.setEnabled(False)
-        self.rd_frame_survey_btn.setToolTip("Return the 3D view to survey coordinates.")
-        self.rd_frame_survey_btn.clicked.connect(
-            lambda: self._guard(self._frame_survey, busy=False)
+        frame_btn_row.addWidget(self.win.rd_frame_align_btn)
+        self.win.rd_frame_survey_btn = QPushButton("Survey")
+        self.win.rd_frame_survey_btn.setObjectName("secondaryBtn")
+        self.win.rd_frame_survey_btn.setEnabled(False)
+        self.win.rd_frame_survey_btn.setToolTip("Return the 3D view to survey coordinates.")
+        self.win.rd_frame_survey_btn.clicked.connect(
+            lambda: self.win._guard(self.win.frame_panel._frame_survey, busy=False)
         )
-        frame_btn_row.addWidget(self.rd_frame_survey_btn)
+        frame_btn_row.addWidget(self.win.rd_frame_survey_btn)
         frame_lay.addLayout(frame_btn_row)
-        self.rd_frame_status = QLabel("frame: survey")
-        self.rd_frame_status.setObjectName("muted")
-        self.rd_frame_status.setWordWrap(True)
-        frame_lay.addWidget(self.rd_frame_status)
+        self.win.rd_frame_status = QLabel("frame: survey")
+        self.win.rd_frame_status.setObjectName("muted")
+        self.win.rd_frame_status.setWordWrap(True)
+        frame_lay.addWidget(self.win.rd_frame_status)
         frame_hint = QLabel(
             "Display only. Groups, recipe, and Fit stay in survey coordinates. "
             "Reduction overlays and the Entities table follow this view. "
@@ -524,19 +559,19 @@ class ReductionMixin(WindowState):
             "Opening a project also restores project_dir/recipe.json when groups load."
         )
         load_recipe_btn.clicked.connect(
-            lambda: self._guard(self._reduction_load_recipe, busy=False)
+            lambda: self.win._guard(self._reduction_load_recipe, busy=False)
         )
         exp_row.addWidget(load_recipe_btn)
         save_recipe_btn = QPushButton("Save recipe…")
         save_recipe_btn.setObjectName("secondaryBtn")
         save_recipe_btn.clicked.connect(
-            lambda: self._guard(self._reduction_save_recipe, busy=False)
+            lambda: self.win._guard(self._reduction_save_recipe, busy=False)
         )
         exp_row.addWidget(save_recipe_btn)
         save_geom_btn = QPushButton("Export geometry…")
         save_geom_btn.setObjectName("primaryBtn")
         save_geom_btn.clicked.connect(
-            lambda: self._guard(self._reduction_export_geometry, busy=False)
+            lambda: self.win._guard(self._reduction_export_geometry, busy=False)
         )
         exp_row.addWidget(save_geom_btn)
         exp_lay.addLayout(exp_row)
@@ -548,19 +583,19 @@ class ReductionMixin(WindowState):
         scroll.setFrameShape(QFrame.NoFrame)
         dock.setWidget(scroll)
         dock.setMinimumWidth(340)
-        self.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.reduction_dock = dock
-        if self.uv_dock is not None:
-            self.tabifyDockWidget(self.uv_dock, dock)
-            self.uv_dock.raise_()
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.reduction_dock = dock
+        if self.win.uv_dock is not None:
+            self.win.tabifyDockWidget(self.win.uv_dock, dock)
+            self.win.uv_dock.raise_()
 
         self._rd_offset_sync = False
-        self._reduction_fill_frame_yaw_ref()
+        self.win.frame_panel._reduction_fill_frame_yaw_ref()
         self._reduction_on_op_changed()
-        self._update_frame_controls()
+        self.win.frame_panel._update_frame_controls()
 
     def _build_measure_dock(self):
-        dock = QDockWidget("Measure", self)
+        dock = QDockWidget("Measure", self.win)
         dock.setObjectName("dockMeasure")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
@@ -613,25 +648,25 @@ class ReductionMixin(WindowState):
         self.rd_measure_add_btn.setObjectName("primaryBtn")
         self.rd_measure_add_btn.setEnabled(False)
         self.rd_measure_add_btn.clicked.connect(
-            lambda: self._guard(self._reduction_add_measure, busy=False)
+            lambda: self.win._guard(self._reduction_add_measure, busy=False)
         )
         lay.addWidget(self.rd_measure_add_btn)
 
-        self.rd_measure_tree = QTreeWidget()
-        self.rd_measure_tree.setHeaderLabels(["id", "type", "value", "of"])
-        self.rd_measure_tree.setRootIsDecorated(False)
-        self.rd_measure_tree.setAlternatingRowColors(True)
-        self.rd_measure_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.rd_measure_tree.itemSelectionChanged.connect(
+        self.win.rd_measure_tree = QTreeWidget()
+        self.win.rd_measure_tree.setHeaderLabels(["id", "type", "value", "of"])
+        self.win.rd_measure_tree.setRootIsDecorated(False)
+        self.win.rd_measure_tree.setAlternatingRowColors(True)
+        self.win.rd_measure_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.win.rd_measure_tree.itemSelectionChanged.connect(
             self._sync_measure_delete_enabled
         )
-        lay.addWidget(self.rd_measure_tree, stretch=1)
+        lay.addWidget(self.win.rd_measure_tree, stretch=1)
 
         self.rd_measure_del_btn = QPushButton("Delete")
         self.rd_measure_del_btn.setObjectName("dangerBtn")
         self.rd_measure_del_btn.setEnabled(False)
         self.rd_measure_del_btn.clicked.connect(
-            lambda: self._guard(self._reduction_delete_measures, busy=False)
+            lambda: self.win._guard(self._reduction_delete_measures, busy=False)
         )
         lay.addWidget(self.rd_measure_del_btn)
 
@@ -645,21 +680,21 @@ class ReductionMixin(WindowState):
 
         dock.setWidget(w)
         dock.setMinimumWidth(340)
-        self.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.measure_dock = dock
-        if self.uv_dock is not None:
-            self.tabifyDockWidget(self.uv_dock, dock)
-        elif self.reduction_dock is not None:
-            self.tabifyDockWidget(self.reduction_dock, dock)
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.measure_dock = dock
+        if self.win.uv_dock is not None:
+            self.win.tabifyDockWidget(self.win.uv_dock, dock)
+        elif self.win.reduction_dock is not None:
+            self.win.tabifyDockWidget(self.win.reduction_dock, dock)
 
         self._reduction_on_measure_op()
     def _reduction_new_id(self, prefix: str) -> str:
         typed = self.rd_id_edit.text().strip() if self.rd_id_edit is not None else ""
         if typed:
-            if typed in self._reduction.ids():
+            if typed in self.win._reduction.ids():
                 raise ValueError(f"id {typed!r} already exists")
             return typed
-        return self._reduction.unique_id(prefix)
+        return self.win._reduction.unique_id(prefix)
 
     def _reduction_combo_id(self, combo: QComboBox | None) -> str | None:
         if combo is None or combo.currentIndex() < 0:
@@ -679,14 +714,14 @@ class ReductionMixin(WindowState):
         allowed: set[str] | None = None,
         include_aligned: bool = True,
     ) -> None:
-        ids = self._reduction.ids(kind=kind) if kind else self._reduction.ids()
+        ids = self.win._reduction.ids(kind=kind) if kind else self.win._reduction.ids()
         if allowed is not None:
             ids = [eid for eid in ids if eid in allowed]
         combo.blockSignals(True)
         _reset_combo(combo)
         combo.addItem(placeholder, None)
         if include_aligned and kind in ("line", "plane", "point"):
-            extras = self._reduction.available_aligned_ids(
+            extras = self.win._reduction.available_aligned_ids(
                 kind=kind, before=None if allowed is None else allowed
             )
             for eid in ALIGNED_ENTITY_IDS:
@@ -694,7 +729,7 @@ class ReductionMixin(WindowState):
                     continue
                 combo.addItem(ALIGNED_LABELS.get(eid, eid), eid)
         for eid in ids:
-            tag = RD_KIND_LABEL.get(self._reduction.kind_of(eid), "")
+            tag = RD_KIND_LABEL.get(self.win._reduction.kind_of(eid), "")
             combo.addItem(f"{eid}  ({tag})" if tag else eid, eid)
         if keep:
             idx = combo.findData(keep)
@@ -710,7 +745,7 @@ class ReductionMixin(WindowState):
         combo.blockSignals(True)
         _reset_combo(combo)
         combo.addItem("(choose a fitted Groups entity)", None)
-        for g in self.groups:
+        for g in self.win.groups:
             fit = g.get("fit") or {}
             for p in fit.get("planes") or []:
                 pi = int(p.get("plane_index", 0))
@@ -758,13 +793,13 @@ class ReductionMixin(WindowState):
         keep.update(
             {
                 "frame_axis": self._reduction_combo_id(
-                    self.rd_frame_axis
+                    self.win.rd_frame_axis
                 ),
                 "frame_origin": self._reduction_combo_id(
-                    self.rd_frame_origin
+                    self.win.rd_frame_origin
                 ),
                 "frame_yaw": self._reduction_combo_id(
-                    self.rd_frame_yaw_ref
+                    self.win.rd_frame_yaw_ref
                 ),
                 "measure_a": self._reduction_combo_id(
                     self.rd_measure_a
@@ -787,32 +822,32 @@ class ReductionMixin(WindowState):
                 self._reduction_fill_combo(
                     combo, kind=field.kind, keep=keep.get(field.widget), **fill_kw
                 )
-        if include_frame and self.rd_frame_axis is not None:
+        if include_frame and self.win.rd_frame_axis is not None:
             self._reduction_fill_combo(
-                self.rd_frame_axis,
+                self.win.rd_frame_axis,
                 kind="line",
                 keep=keep.get("frame_axis"),
                 include_aligned=False,
             )
             self._reduction_fill_combo(
-                self.rd_frame_origin,
+                self.win.rd_frame_origin,
                 kind="point",
                 keep=keep.get("frame_origin"),
                 include_aligned=False,
             )
-            if self.rd_frame_yaw_ref is not None:
-                spec = self._reduction.frame_spec or {}
+            if self.win.rd_frame_yaw_ref is not None:
+                spec = self.win._reduction.frame_spec or {}
                 yaw_kind = "plane" if spec.get("yaw_plane") else "line"
-                idx = self.rd_frame_yaw_kind.findData(yaw_kind)
+                idx = self.win.rd_frame_yaw_kind.findData(yaw_kind)
                 if idx >= 0:
-                    self.rd_frame_yaw_kind.blockSignals(True)
-                    self.rd_frame_yaw_kind.setCurrentIndex(idx)
-                    self.rd_frame_yaw_kind.blockSignals(False)
-                self._reduction_fill_frame_yaw_ref(keep=keep.get("frame_yaw"))
-            if rename and self._view_frame is not None:
+                    self.win.rd_frame_yaw_kind.blockSignals(True)
+                    self.win.rd_frame_yaw_kind.setCurrentIndex(idx)
+                    self.win.rd_frame_yaw_kind.blockSignals(False)
+                self.win.frame_panel._reduction_fill_frame_yaw_ref(keep=keep.get("frame_yaw"))
+            if rename and self.win._view_frame is not None:
                 old, new = rename
-                self._replace_view_frame(self._view_frame.relabel(old, new))
-            self._sync_frame_align_enabled()
+                self.win.frame_panel._replace_view_frame(self.win._view_frame.relabel(old, new))
+            self.win.frame_panel._sync_frame_align_enabled()
         if self.rd_measure_a is not None:
             kinds, _labels = self._measure_operand_meta()
             self._reduction_fill_combo(
@@ -847,7 +882,7 @@ class ReductionMixin(WindowState):
         if len(ids) != 1:
             return None
         eid = ids[0]
-        step = self._reduction.construct_step(eid)
+        step = self.win._reduction.construct_step(eid)
         if step is None:
             return None
         if step.get("op") not in RD_RECIPE_TO_GUI_OP:
@@ -860,8 +895,8 @@ class ReductionMixin(WindowState):
         eid = self._reduction_editing_id()
         if eid is None:
             return None
-        allowed = self._reduction.operand_ids_before(eid)
-        allowed.update(self._reduction.available_aligned_ids(before=allowed))
+        allowed = self.win._reduction.operand_ids_before(eid)
+        allowed.update(self.win._reduction.available_aligned_ids(before=allowed))
         return allowed
 
     def _reduction_set_combo(self, combo: QComboBox | None, eid: str | None) -> None:
@@ -912,7 +947,7 @@ class ReductionMixin(WindowState):
         if eid is None:
             self._reduction_sync_apply_button()
             return
-        step = self._reduction.construct_step(eid)
+        step = self.win._reduction.construct_step(eid)
         if step is None:
             self._reduction_sync_apply_button()
             return
@@ -1045,7 +1080,7 @@ class ReductionMixin(WindowState):
             return
         parts = []
         for eid in ids:
-            kind = self._reduction.kind_of(eid)
+            kind = self.win._reduction.kind_of(eid)
             name = ALIGNED_LABELS.get(eid, eid)
             tag = RD_KIND_LABEL.get(kind, kind)
             parts.append(f"{name} [{tag}]")
@@ -1055,11 +1090,11 @@ class ReductionMixin(WindowState):
         if is_aligned_id(eid):
             base = RD_ALIGNED.get(eid, RD_AXIS)
             if selected:
-                return "#ffffff" if self._reduction.kind_of(eid) == "line" else base
+                return "#ffffff" if self.win._reduction.kind_of(eid) == "line" else base
             return base
-        kind = self._reduction.kind_of(eid)
+        kind = self.win._reduction.kind_of(eid)
         if kind == "plane":
-            rec = self._reduction.record_of(eid)
+            rec = self.win._reduction.record_of(eid)
             base = RD_PLANE_SCANNED if rec.get("provenance") == "scanned" else RD_PLANE_OFFSET
         elif kind == "line":
             base = RD_AXIS
@@ -1119,14 +1154,14 @@ class ReductionMixin(WindowState):
             "rd_preview_end0",
             "rd_preview_end1",
         ):
-            self.plotter.remove_actor(name, render=False)
+            self.win.plotter.remove_actor(name, render=False)
 
     def _reduction_preview_step(self):
         op = self._reduction_current_op()
         if op not in GUI_ID_PREFIX:
             return None
         return preview_construct_step(
-            self._reduction,
+            self.win._reduction,
             self._reduction_step_from_form("__preview__"),
         )
 
@@ -1135,14 +1170,14 @@ class ReductionMixin(WindowState):
         try:
             preview = self._reduction_preview_step()
             if preview is None:
-                self.plotter.render()
+                self.win.plotter.render()
                 return
             self._reduction_draw_preview(preview)
         except (ValueError, KeyError, TypeError) as e:
-            self._status(f"preview: {e}")
+            self.win._status(f"preview: {e}")
         except Exception:
             traceback.print_exc()
-        self.plotter.render()
+        self.win.plotter.render()
 
     def _reduction_draw_preview(self, preview) -> None:
         if preview.kind == "plane" and preview.plane is not None:
@@ -1151,10 +1186,10 @@ class ReductionMixin(WindowState):
                 center=preview.anchor,
                 size_mm=preview.overlay_mm,
             )
-            corners = self._to_view_points(corners)
+            corners = self.win.frame_panel._to_view_points(corners)
             faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
             mesh = pv.PolyData(corners, faces=faces)
-            self.plotter.add_mesh(
+            self.win.plotter.add_mesh(
                 mesh,
                 name="rd_preview_offset",
                 color="#2ecc71",
@@ -1163,7 +1198,7 @@ class ReductionMixin(WindowState):
                 pickable=False,
                 render=False,
             )
-            self.plotter.add_mesh(
+            self.win.plotter.add_mesh(
                 mesh,
                 name="rd_preview_offset_e",
                 style="wireframe",
@@ -1181,8 +1216,8 @@ class ReductionMixin(WindowState):
                 half_length_mm=float(preview.overlay_mm),
                 center=center,
             )
-            seg = self._to_view_points(seg)
-            self.plotter.add_mesh(
+            seg = self.win.frame_panel._to_view_points(seg)
+            self.win.plotter.add_mesh(
                 _line_tube_mesh(seg[0], seg[1], preview.overlay_width_mm),
                 name="rd_preview_axis",
                 color="#2ecc71",
@@ -1196,12 +1231,12 @@ class ReductionMixin(WindowState):
                 end_a, end_b = preview.segment_ends
                 diam = float(
                     preview.overlay_width_mm
-                    or self._reduction.display_default_mm.get("line_diameter", 1.0)
+                    or self.win._reduction.display_default_mm.get("line_diameter", 1.0)
                 )
-                self.plotter.add_mesh(
+                self.win.plotter.add_mesh(
                     _line_tube_mesh(
-                        self._to_view_point(end_a),
-                        self._to_view_point(end_b),
+                        self.win.frame_panel._to_view_point(end_a),
+                        self.win.frame_panel._to_view_point(end_b),
                         diam,
                     ),
                     name="rd_preview_axis",
@@ -1211,13 +1246,13 @@ class ReductionMixin(WindowState):
                     render=False,
                 )
                 for i, pt in enumerate((end_a, end_b)):
-                    self.plotter.add_mesh(
+                    self.win.plotter.add_mesh(
                         pv.Sphere(
                             radius=max(
-                                float(self._reduction.display_default_mm.get("point", 4.0)),
+                                float(self.win._reduction.display_default_mm.get("point", 4.0)),
                                 0.5,
                             ),
-                            center=self._to_view_point(pt).tolist(),
+                            center=self.win.frame_panel._to_view_point(pt).tolist(),
                         ),
                         name=f"rd_preview_end{i}",
                         color="#27ae60",
@@ -1225,9 +1260,9 @@ class ReductionMixin(WindowState):
                         pickable=False,
                         render=False,
                     )
-            r = max(float(self._reduction.display_default_mm.get("point", 4.0)), 0.5)
-            self.plotter.add_mesh(
-                pv.Sphere(radius=r * 1.4, center=self._to_view_point(preview.point).tolist()),
+            r = max(float(self.win._reduction.display_default_mm.get("point", 4.0)), 0.5)
+            self.win.plotter.add_mesh(
+                pv.Sphere(radius=r * 1.4, center=self.win.frame_panel._to_view_point(preview.point).tolist()),
                 name="rd_preview_point",
                 color="#2ecc71",
                 reset_camera=False,
@@ -1248,7 +1283,7 @@ class ReductionMixin(WindowState):
         prefix = GUI_ID_PREFIX.get(op, "entity")
         entity_id = self._reduction_new_id(prefix)
         step = self._reduction_step_from_form(entity_id)
-        self._reduction.apply_step(step)
+        self.win._reduction.apply_step(step)
         self._reduction_after_create(step)
 
     def _reduction_after_create(self, step: dict) -> None:
@@ -1258,23 +1293,23 @@ class ReductionMixin(WindowState):
         self._refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
         self._refresh_reduction_actors()
-        self._status(f"created {entity_id}")
+        self.win._status(f"created {entity_id}")
 
     def _reduction_status_with_replay(self, message: str) -> None:
-        warnings = list(self._reduction.replay_warnings)
+        warnings = list(self.win._reduction.replay_warnings)
         if warnings:
             message = f"{message}  ({'; '.join(warnings)})"
-        self._status(message)
+        self.win._status(message)
 
     def _reduction_update_step(self, entity_id: str) -> None:
-        existing = self._reduction.construct_step(entity_id)
+        existing = self.win._reduction.construct_step(entity_id)
         step = self._reduction_step_from_form(entity_id)
         if existing is not None and str(existing.get("op") or "") != str(step.get("op") or ""):
             raise ValueError(
                 f"cannot change operation of {entity_id!r} while updating; "
                 "switch to Create new to make a different kind of entity"
             )
-        self._reduction.replace_construct_step(entity_id, step)
+        self.win._reduction.replace_construct_step(entity_id, step)
         self._rd_form_entity_id = entity_id
         self._reduction_refresh_view()
         self._reduction_status_with_replay(f"updated {entity_id}")
@@ -1283,8 +1318,8 @@ class ReductionMixin(WindowState):
         if g.get("clicked") is not None:
             return np.asarray(g["clicked"], dtype=np.float64).reshape(3)
         idx = g.get("indices")
-        if idx is not None and len(idx) and self.full_points.size:
-            return np.mean(self.full_points[idx], axis=0)
+        if idx is not None and len(idx) and self.win.full_points.size:
+            return np.mean(self.win.full_points[idx], axis=0)
         return np.zeros(3, dtype=np.float64)
 
     def _reduction_bind_active(self):
@@ -1301,7 +1336,7 @@ class ReductionMixin(WindowState):
         else:
             raise ValueError(f"bad Groups fit key: {key!r}")
         kind = kind.lower()
-        g = self._get_group(int(gid_s))
+        g = self.win._get_group(int(gid_s))
         if g is None or g.get("fit") is None:
             raise ValueError("that Groups fit is no longer available; Fit again")
         idx = int(idx_s or 0)
@@ -1323,7 +1358,7 @@ class ReductionMixin(WindowState):
             alias = self.rd_id_edit.text().strip() or f"{g['name']}_{plane_id_token(p)}"
             plane = plane_from_json(p)
             quality = {k: p.get(k) for k in quality_keys if p.get(k) is not None}
-            self._reduction.bind_scanned(
+            self.win._reduction.bind_scanned(
                 alias,
                 plane,
                 group_name=str(g["name"]),
@@ -1348,7 +1383,7 @@ class ReductionMixin(WindowState):
             cyl = cylinder_from_json(c)
             line = Line(point=cyl.point, direction=cyl.direction)
             quality = {k: c.get(k) for k in quality_keys if c.get(k) is not None}
-            self._reduction.bind_scanned_line(
+            self.win._reduction.bind_scanned_line(
                 alias,
                 line,
                 group_name=str(g["name"]),
@@ -1373,7 +1408,7 @@ class ReductionMixin(WindowState):
             )
             cir = circle_from_json(c)
             quality = {k: c.get(k) for k in quality_keys if c.get(k) is not None}
-            self._reduction.bind_scanned_point(
+            self.win._reduction.bind_scanned_point(
                 alias,
                 cir.center,
                 group_name=str(g["name"]),
@@ -1395,12 +1430,12 @@ class ReductionMixin(WindowState):
         self._reduction_status_with_replay(f"imported {alias!r} ← {tag}")
 
     def _reduction_clear(self):
-        self._reduction.clear()
-        if self._view_frame is not None:
-            self._set_view_frame(None, reset_camera=False)
+        self.win._reduction.clear()
+        if self.win._view_frame is not None:
+            self.win.frame_panel._set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
-        self._reduction_restore_frame_combos()
-        self._status("reduction session cleared")
+        self.win.frame_panel._reduction_restore_frame_combos()
+        self.win._status("reduction session cleared")
 
     def _reduction_refresh_view(self):
         self._clear_reduction_preview()
@@ -1462,7 +1497,7 @@ class ReductionMixin(WindowState):
         text = "choose two operands"
         if spec is not None:
             try:
-                rec = self._reduction.evaluate_measure(spec)
+                rec = self.win._reduction.evaluate_measure(spec)
                 text = self._format_measure_value(rec)
                 ok = True
             except (KeyError, ValueError, TypeError) as e:
@@ -1478,46 +1513,46 @@ class ReductionMixin(WindowState):
             raise ValueError("choose two operands")
         spec = dict(spec)
         spec.pop("id", None)
-        mid = self._reduction.add_measure(spec)
+        mid = self.win._reduction.add_measure(spec)
         self._refresh_measure_tree()
         self._refresh_measure_overlays(render=True)
-        rec = self._reduction.evaluate_measure(
-            next(m for m in self._reduction.measures if m["id"] == mid)
+        rec = self.win._reduction.evaluate_measure(
+            next(m for m in self.win._reduction.measures if m["id"] == mid)
         )
-        self._status(f"measure {mid}: {self._format_measure_value(rec)}")
+        self.win._status(f"measure {mid}: {self._format_measure_value(rec)}")
 
     def _sync_measure_delete_enabled(self) -> None:
         if self.rd_measure_del_btn is None:
             return
         n = 0
-        if self.rd_measure_tree is not None:
-            n = len(self.rd_measure_tree.selectedItems())
+        if self.win.rd_measure_tree is not None:
+            n = len(self.win.rd_measure_tree.selectedItems())
         self.rd_measure_del_btn.setEnabled(n > 0)
 
     def _reduction_delete_measures(self) -> None:
         ids = []
-        for item in self.rd_measure_tree.selectedItems():
+        for item in self.win.rd_measure_tree.selectedItems():
             mid = item.data(0, Qt.UserRole)
             if mid:
                 ids.append(str(mid))
         if not ids:
             raise ValueError("select a measurement to delete")
         for mid in ids:
-            self._reduction.remove_measure(mid)
+            self.win._reduction.remove_measure(mid)
         self._refresh_measure_tree()
         self._refresh_measure_overlays(render=True)
-        self._status("deleted " + ", ".join(ids))
+        self.win._status("deleted " + ", ".join(ids))
 
     def _refresh_measure_tree(self) -> None:
-        if self.rd_measure_tree is None:
+        if self.win.rd_measure_tree is None:
             return
         prev = {
             str(item.data(0, Qt.UserRole))
-            for item in self.rd_measure_tree.selectedItems()
+            for item in self.win.rd_measure_tree.selectedItems()
             if item.data(0, Qt.UserRole)
         }
-        self.rd_measure_tree.blockSignals(True)
-        _reset_tree_widget(self.rd_measure_tree)
+        self.win.rd_measure_tree.blockSignals(True)
+        _reset_tree_widget(self.win.rd_measure_tree)
         labels = {
             "distance_points": "point - point",
             "distance_point_plane": "point - plane",
@@ -1526,9 +1561,9 @@ class ReductionMixin(WindowState):
             "angle_lines": "line - line",
             "angle_line_plane": "line - plane",
         }
-        for spec in self._reduction.measures:
+        for spec in self.win._reduction.measures:
             try:
-                rec = self._reduction.evaluate_measure(spec)
+                rec = self.win._reduction.evaluate_measure(spec)
                 val = self._format_measure_value(rec)
             except (KeyError, ValueError, TypeError):
                 rec = spec
@@ -1539,39 +1574,39 @@ class ReductionMixin(WindowState):
                 [spec["id"], labels.get(spec["op"], spec["op"]), val, of]
             )
             item.setData(0, Qt.UserRole, spec["id"])
-            self.rd_measure_tree.addTopLevelItem(item)
+            self.win.rd_measure_tree.addTopLevelItem(item)
             if spec["id"] in prev:
                 item.setSelected(True)
-        self.rd_measure_tree.blockSignals(False)
-        self.rd_measure_tree.resizeColumnToContents(0)
-        self.rd_measure_tree.resizeColumnToContents(1)
+        self.win.rd_measure_tree.blockSignals(False)
+        self.win.rd_measure_tree.resizeColumnToContents(0)
+        self.win.rd_measure_tree.resizeColumnToContents(1)
         self._sync_measure_delete_enabled()
 
     def _clear_measure_overlays(self) -> None:
         for name in self._reduction_measure_actor_names:
-            self.plotter.remove_actor(name, render=False)
+            self.win.plotter.remove_actor(name, render=False)
         self._reduction_measure_actor_names = []
 
     def _measure_segment_survey(self, spec: dict):
         op = spec["op"]
         if op == "distance_points":
-            return self._reduction.point(spec["a"]), self._reduction.point(spec["b"])
+            return self.win._reduction.point(spec["a"]), self.win._reduction.point(spec["b"])
         if op == "distance_point_plane":
-            p = self._reduction.point(spec["point"])
-            foot = project_point_to_plane(p, self._reduction.plane(spec["plane"]))
+            p = self.win._reduction.point(spec["point"])
+            foot = project_point_to_plane(p, self.win._reduction.plane(spec["plane"]))
             return p, foot
         if op == "distance_point_line":
-            p = self._reduction.point(spec["point"])
-            foot = project_point_to_line(p, self._reduction.line(spec["line"]))
+            p = self.win._reduction.point(spec["point"])
+            foot = project_point_to_line(p, self.win._reduction.line(spec["line"]))
             return p, foot
         return None
 
     def _add_measure_segment(self, name: str, p0, p1, *, color: str, diameter: float) -> None:
-        seg = self._to_view_points(np.stack([p0, p1], axis=0))
+        seg = self.win.frame_panel._to_view_points(np.stack([p0, p1], axis=0))
         if float(np.linalg.norm(seg[1] - seg[0])) < 1e-9:
             return
         mesh = _line_tube_mesh(seg[0], seg[1], diameter)
-        self.plotter.add_mesh(
+        self.win.plotter.add_mesh(
             mesh,
             name=name,
             color=color,
@@ -1582,11 +1617,11 @@ class ReductionMixin(WindowState):
         self._reduction_measure_actor_names.append(name)
 
     def _refresh_measure_overlays(self, *, render: bool = True) -> None:
-        if self.plotter is None:
+        if self.win.plotter is None:
             return
         self._clear_measure_overlays()
-        diam = float(self._reduction.display_default_mm.get("line_diameter", 1.0))
-        for spec in self._reduction.measures:
+        diam = float(self.win._reduction.display_default_mm.get("line_diameter", 1.0))
+        for spec in self.win._reduction.measures:
             try:
                 ends = self._measure_segment_survey(spec)
             except (KeyError, ValueError, TypeError):
@@ -1607,7 +1642,7 @@ class ReductionMixin(WindowState):
                     "rd_meas_live", ends[0], ends[1], color="#2ecc71", diameter=diam * 1.2
                 )
         if render:
-            self.plotter.render()
+            self.win.plotter.render()
 
     def _reduction_try_bind_face(self, alias: str, spec: dict):
         """Resolve a recipe face from in-memory Groups, or None to use disk."""
@@ -1624,13 +1659,13 @@ class ReductionMixin(WindowState):
             raise ValueError(f"faces.{alias}: need name or group_id")
         g = None
         if name is not None:
-            matches = [x for x in self.groups if str(x["name"]) == str(name)]
+            matches = [x for x in self.win.groups if str(x["name"]) == str(name)]
             if len(matches) > 1:
                 raise ValueError(f"faces.{alias}: multiple groups named {name!r}")
             if len(matches) == 1:
                 g = matches[0]
         else:
-            g = self._get_group(int(group_id))
+            g = self.win._get_group(int(group_id))
         if g is None or not g.get("fit"):
             return None
 
@@ -1747,7 +1782,7 @@ class ReductionMixin(WindowState):
     # ------------------------------------------------------------------
 
     def _reduction_fingerprint(self, session=None) -> str:
-        session = session or self._reduction
+        session = session or self.win._reduction
         if not session.ids():
             return ""
         try:
@@ -1764,19 +1799,19 @@ class ReductionMixin(WindowState):
         """
         if self._reduction_key is not None and self._reduction_key != key:
             self._reduction_sessions[self._reduction_key] = (
-                self._reduction, self._reduction_saved_fp, self._reduction_folder,
+                self.win._reduction, self._reduction_saved_fp, self._reduction_folder,
             )
         kept = self._reduction_sessions.pop(key, None)
         self._reduction_key = key
         if kept is not None:
-            self._reduction, self._reduction_saved_fp, self._reduction_folder = kept
+            self.win._reduction, self._reduction_saved_fp, self._reduction_folder = kept
             self._reduction_refresh_view()
-            self._reduction_restore_frame_combos()
+            self.win.frame_panel._reduction_restore_frame_combos()
             return ""
-        self._reduction = ReductionSession()
-        self._reduction_folder = self.project_dir
+        self.win._reduction = ReductionSession()
+        self._reduction_folder = self.win.project_dir
         note = ""
-        recipe = self.project_dir / "recipe.json"
+        recipe = self.win.project_dir / "recipe.json"
         if recipe.is_file():
             try:
                 n_ent = self._reduction_load_recipe_path(recipe, confirm=False)
@@ -1797,7 +1832,7 @@ class ReductionMixin(WindowState):
         """(key, session, folder) of every scan whose steps differ from its recipe.json."""
         out = []
         if self._reduction_key is not None and self._reduction_fingerprint() != self._reduction_saved_fp:
-            out.append((self._reduction_key, self._reduction, self._reduction_folder))
+            out.append((self._reduction_key, self.win._reduction, self._reduction_folder))
         for key, (session, saved_fp, folder) in self._reduction_sessions.items():
             if self._reduction_fingerprint(session) != saved_fp:
                 out.append((key, session, folder))
@@ -1805,7 +1840,7 @@ class ReductionMixin(WindowState):
 
     def _reduction_save_unsaved(self) -> None:
         """Write the unsaved sessions to their scans' ``recipe.json``."""
-        self._reduction_capture_frame_spec()
+        self.win.frame_panel._reduction_capture_frame_spec()
         for key, session, folder in self._reduction_unsaved():
             write_recipe_json(Path(folder) / "recipe.json", session.to_recipe())
             fp = self._reduction_fingerprint(session)
@@ -1816,9 +1851,9 @@ class ReductionMixin(WindowState):
 
     def _reduction_load_recipe_path(self, path: str | Path, *, confirm: bool = True) -> int:
         path = Path(path)
-        if confirm and self._reduction.ids():
+        if confirm and self.win._reduction.ids():
             answer = QMessageBox.question(
-                self,
+                self.win,
                 "Load recipe?",
                 "This replaces the current reduction session.\n\n"
                 f"Load:\n{path}",
@@ -1828,39 +1863,39 @@ class ReductionMixin(WindowState):
             if answer != QMessageBox.Yes:
                 return 0
         recipe = load_recipe(path)
-        self._reduction.apply_recipe(
+        self.win._reduction.apply_recipe(
             recipe,
-            project_dir=self.project_dir,
+            project_dir=self.win.project_dir,
             bind_face=self._reduction_try_bind_face,
         )
-        if self._view_frame is not None:
-            self._set_view_frame(None, reset_camera=False)
+        if self.win._view_frame is not None:
+            self.win.frame_panel._set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
-        self._reduction_restore_frame_combos()
-        return len(self._reduction.ids())
+        self.win.frame_panel._reduction_restore_frame_combos()
+        return len(self.win._reduction.ids())
 
     def _reduction_load_recipe(self):
         path, _ = QFileDialog.getOpenFileName(
-            self,
+            self.win,
             "Load reduction recipe",
-            str(self.project_dir / "recipe.json"),
+            str(self.win.project_dir / "recipe.json"),
             "JSON (*.json)",
         )
         if not path:
             return
         n = self._reduction_load_recipe_path(path, confirm=True)
         if n:
-            if self.reduction_dock is not None:
-                self.reduction_dock.raise_()
-            self._status(f"loaded recipe → {path}  ({n} entities)")
+            if self.win.reduction_dock is not None:
+                self.win.reduction_dock.raise_()
+            self.win._status(f"loaded recipe → {path}  ({n} entities)")
 
     def _reduction_save_recipe(self):
-        self._reduction_capture_frame_spec()
-        recipe = self._reduction.to_recipe()
+        self.win.frame_panel._reduction_capture_frame_spec()
+        recipe = self.win._reduction.to_recipe()
         path, _ = QFileDialog.getSaveFileName(
-            self,
+            self.win,
             "Save reduction recipe",
-            str(self.project_dir / "recipe.json"),
+            str(self.win.project_dir / "recipe.json"),
             "JSON (*.json)",
         )
         if not path:
@@ -1868,23 +1903,23 @@ class ReductionMixin(WindowState):
         write_recipe_json(path, recipe)
         if self._reduction_folder is not None and Path(path).resolve() == (Path(self._reduction_folder) / "recipe.json").resolve():
             self._reduction_saved_fp = self._reduction_fingerprint()
-        self._status(f"saved recipe → {path}")
+        self.win._status(f"saved recipe → {path}")
 
     def _reduction_export_geometry(self):
-        self._reduction_capture_frame_spec()
+        self.win.frame_panel._reduction_capture_frame_spec()
         want_aligned = bool(
             self.rd_export_frame_cb and self.rd_export_frame_cb.isChecked()
         )
-        aligned_frame = self._reduction.rigid_frame() if want_aligned else None
+        aligned_frame = self.win._reduction.rigid_frame() if want_aligned else None
         result = export_reduction_result(
-            self._reduction,
-            source_project=str(self.project_dir.resolve()),
+            self.win._reduction,
+            source_project=str(self.win.project_dir.resolve()),
             aligned_frame=aligned_frame,
         )
         path, _ = QFileDialog.getSaveFileName(
-            self,
+            self.win,
             "Export geometry.json",
-            str(self.project_dir / "geometry.json"),
+            str(self.win.project_dir / "geometry.json"),
             "JSON (*.json)",
         )
         if not path:
@@ -1898,34 +1933,34 @@ class ReductionMixin(WindowState):
             if Path(path).name == "geometry.json"
             else Path(path).stem + ".recipe.json"
         )
-        self._reduction_capture_frame_spec()
-        write_recipe_json(recipe_path, self._reduction.to_recipe())
+        self.win.frame_panel._reduction_capture_frame_spec()
+        write_recipe_json(recipe_path, self.win._reduction.to_recipe())
         if want_aligned and result.aligned is not None:
             frame_note = ", survey + aligned"
         elif want_aligned:
             frame_note = ", survey (set FRAME axis and origin for aligned)"
         else:
             frame_note = ", survey only"
-        self._status(
+        self.win._status(
             f"exported {path} + {summary_path.name}  "
             f"({len(result.planes)} planes, "
             f"{len(result.lines)} lines, {len(result.points)} points{frame_note})"
         )
 
     def _refresh_reduction_tree(self):
-        if self.rd_tree is None:
+        if self.win.rd_tree is None:
             return
         prev_tree = set(self._reduction_tree_selected_ids())
         prev_sel = set(self._reduction_selected_ids())
-        self.rd_tree.blockSignals(True)
-        _reset_tree_widget(self.rd_tree)
+        self.win.rd_tree.blockSignals(True)
+        _reset_tree_widget(self.win.rd_tree)
         bold = QFont()
         bold.setBold(True)
-        for eid in self._reduction.ids():
-            kind = self._reduction.kind_of(eid)
-            rec = self._reduction.record_of(eid)
+        for eid in self.win._reduction.ids():
+            kind = self.win._reduction.kind_of(eid)
+            rec = self.win._reduction.record_of(eid)
             type_label = RD_KIND_LABEL.get(kind, kind)
-            size_txt = f"{self._reduction.overlay_mm(eid):g}"
+            size_txt = f"{self.win._reduction.overlay_mm(eid):g}"
             item = QTreeWidgetItem([eid, type_label, size_txt, self._reduction_detail_text(eid)])
             item.setData(0, Qt.UserRole, eid)
             item.setFlags(
@@ -1937,7 +1972,7 @@ class ReductionMixin(WindowState):
             )
             item.setCheckState(
                 0,
-                Qt.Checked if self._reduction.visible.get(eid, True) else Qt.Unchecked,
+                Qt.Checked if self.win._reduction.visible.get(eid, True) else Qt.Unchecked,
             )
             # Type column colour hint.
             if kind == "plane":
@@ -1954,7 +1989,7 @@ class ReductionMixin(WindowState):
                 item.setFont(3, bold)
                 for col in range(4):
                     item.setBackground(col, QColor("#e8f0fe"))
-            self.rd_tree.addTopLevelItem(item)
+            self.win.rd_tree.addTopLevelItem(item)
             if eid in prev_tree:
                 item.setSelected(True)
         muted = QColor("#8b919a")
@@ -1972,7 +2007,7 @@ class ReductionMixin(WindowState):
             )
             item.setCheckState(
                 0,
-                Qt.Checked if self._reduction.visible.get(eid, True) else Qt.Unchecked,
+                Qt.Checked if self.win._reduction.visible.get(eid, True) else Qt.Unchecked,
             )
             item.setForeground(0, muted)
             item.setForeground(1, QColor(RD_ALIGNED.get(eid, RD_AXIS)))
@@ -1983,12 +2018,12 @@ class ReductionMixin(WindowState):
             if eid in prev_sel:
                 for col in range(4):
                     item.setBackground(col, QColor("#e8f0fe"))
-            self.rd_tree.addTopLevelItem(item)
+            self.win.rd_tree.addTopLevelItem(item)
             if eid in prev_tree:
                 item.setSelected(True)
-        self.rd_tree.blockSignals(False)
-        self.rd_tree.resizeColumnToContents(0)
-        self.rd_tree.resizeColumnToContents(1)
+        self.win.rd_tree.blockSignals(False)
+        self.win.rd_tree.resizeColumnToContents(0)
+        self.win.rd_tree.resizeColumnToContents(1)
         self._reduction_update_selection_label()
         self._sync_reduction_entity_actions()
 
@@ -1998,28 +2033,28 @@ class ReductionMixin(WindowState):
             return
         eid = str(eid)
         if column == 2:
-            if eid not in self._reduction.ids():
+            if eid not in self.win._reduction.ids():
                 return
             raw = item.text(2).strip().replace("mm", "")
             try:
                 size = float(raw)
             except ValueError:
-                self.rd_tree.blockSignals(True)
-                item.setText(2, f"{self._reduction.overlay_mm(eid):g}")
-                self.rd_tree.blockSignals(False)
-                self._status("size must be a number (mm)")
+                self.win.rd_tree.blockSignals(True)
+                item.setText(2, f"{self.win._reduction.overlay_mm(eid):g}")
+                self.win.rd_tree.blockSignals(False)
+                self.win._status("size must be a number (mm)")
                 return
             if size <= 0:
-                self.rd_tree.blockSignals(True)
-                item.setText(2, f"{self._reduction.overlay_mm(eid):g}")
-                self.rd_tree.blockSignals(False)
+                self.win.rd_tree.blockSignals(True)
+                item.setText(2, f"{self.win._reduction.overlay_mm(eid):g}")
+                self.win.rd_tree.blockSignals(False)
                 return
-            self._reduction.set_overlay_mm(eid, size)
+            self.win._reduction.set_overlay_mm(eid, size)
             self._reduction_sync_size_controls_from_selection()
             self._refresh_reduction_entity_overlays([eid])
             return
         if column in (1, 3):
-            self.rd_tree.blockSignals(True)
+            self.win.rd_tree.blockSignals(True)
             if is_aligned_id(eid):
                 if is_aligned_origin_id(eid):
                     item.setText(1, "origin")
@@ -2028,38 +2063,38 @@ class ReductionMixin(WindowState):
                 else:
                     item.setText(1, "plane")
                 item.setText(3, "FRAME triad")
-            elif eid in self._reduction.ids():
-                kind = self._reduction.kind_of(eid)
+            elif eid in self.win._reduction.ids():
+                kind = self.win._reduction.kind_of(eid)
                 if column == 1:
                     item.setText(1, RD_KIND_LABEL.get(kind, kind))
                 else:
                     item.setText(3, self._reduction_detail_text(eid))
-            self.rd_tree.blockSignals(False)
+            self.win.rd_tree.blockSignals(False)
             return
         if column != 0:
             return
         vis = item.checkState(0) == Qt.Checked
-        was_vis = self._reduction.visible.get(eid, True)
+        was_vis = self.win._reduction.visible.get(eid, True)
         if is_aligned_id(eid):
-            self._reduction.visible[eid] = vis
+            self.win._reduction.visible[eid] = vis
             if vis != was_vis:
                 self._apply_reduction_entity_visibility(eid, vis)
             return
-        if eid in self._reduction.ids():
-            self._reduction.visible[eid] = vis
+        if eid in self.win._reduction.ids():
+            self.win._reduction.visible[eid] = vis
         new_id = item.text(0).strip()
         if new_id != eid:
             try:
-                self._reduction.rename(eid, new_id)
+                self.win._reduction.rename(eid, new_id)
             except (KeyError, ValueError) as e:
-                self.rd_tree.blockSignals(True)
+                self.win.rd_tree.blockSignals(True)
                 item.setText(0, eid)
-                self.rd_tree.blockSignals(False)
-                self._status(str(e))
+                self.win.rd_tree.blockSignals(False)
+                self.win._status(str(e))
                 return
             item.setData(0, Qt.UserRole, new_id)
             self._reduction_refresh_operand_combos(rename=(eid, new_id))
-            self._status(f"renamed {eid!r} → {new_id!r}")
+            self.win._status(f"renamed {eid!r} → {new_id!r}")
             self._refresh_reduction_actors()
             return
         if vis != was_vis:
@@ -2071,7 +2106,7 @@ class ReductionMixin(WindowState):
         real = [
             eid
             for eid in self._reduction_tree_selected_ids()
-            if eid in self._reduction.ids()
+            if eid in self.win._reduction.ids()
         ]
         self.rd_delete_btn.setEnabled(bool(real))
         if self.rd_reset_size_btn is not None:
@@ -2099,7 +2134,7 @@ class ReductionMixin(WindowState):
             return [
                 eid
                 for eid in ids
-                if eid in self._reduction.ids() and self._reduction.kind_of(eid) == kind
+                if eid in self.win._reduction.ids() and self.win._reduction.kind_of(eid) == kind
             ]
 
         tree = take(self._reduction_tree_selected_ids())
@@ -2114,25 +2149,25 @@ class ReductionMixin(WindowState):
         if targets:
             for eid in targets:
                 if kind == "line_diameter":
-                    self._reduction.set_overlay_width_mm(eid, size_mm)
+                    self.win._reduction.set_overlay_width_mm(eid, size_mm)
                 else:
-                    self._reduction.set_overlay_mm(eid, size_mm)
+                    self.win._reduction.set_overlay_mm(eid, size_mm)
             if kind != "line_diameter":
                 self._reduction_update_tree_size_cells(targets)
             return targets
-        self._reduction.display_default_mm[kind] = size_mm
+        self.win._reduction.display_default_mm[kind] = size_mm
         if kind == "line_diameter":
             return [
                 eid
-                for eid in self._reduction.ids()
-                if self._reduction.kind_of(eid) == "line"
-                and eid not in self._reduction.display_width_mm
+                for eid in self.win._reduction.ids()
+                if self.win._reduction.kind_of(eid) == "line"
+                and eid not in self.win._reduction.display_width_mm
             ]
         affected = [
             eid
-            for eid in self._reduction.ids()
-            if self._reduction.kind_of(eid) == kind
-            and eid not in self._reduction.display_mm
+            for eid in self.win._reduction.ids()
+            if self.win._reduction.kind_of(eid) == kind
+            and eid not in self.win._reduction.display_mm
         ]
         self._reduction_update_tree_size_cells(affected)
         return affected
@@ -2144,27 +2179,27 @@ class ReductionMixin(WindowState):
         if not ids:
             ids = self._reduction_tree_selected_ids()
         for eid in ids:
-            self._reduction.clear_overlay_mm(eid)
-            self._reduction.clear_overlay_width_mm(eid)
+            self.win._reduction.clear_overlay_mm(eid)
+            self.win._reduction.clear_overlay_width_mm(eid)
         self._reduction_update_tree_size_cells(ids)
         self._reduction_sync_size_controls_from_selection()
         self._refresh_reduction_entity_overlays(ids)
         if ids:
-            self._status("reset overlay size for " + ", ".join(ids))
+            self.win._status("reset overlay size for " + ", ".join(ids))
 
     def _reduction_update_tree_size_cells(self, eids: list[str] | None = None):
-        if self.rd_tree is None:
+        if self.win.rd_tree is None:
             return
         want = None if eids is None else set(eids)
-        self.rd_tree.blockSignals(True)
-        for i in range(self.rd_tree.topLevelItemCount()):
-            item = self.rd_tree.topLevelItem(i)
+        self.win.rd_tree.blockSignals(True)
+        for i in range(self.win.rd_tree.topLevelItemCount()):
+            item = self.win.rd_tree.topLevelItem(i)
             eid = item.data(0, Qt.UserRole)
             if not eid or (want is not None and str(eid) not in want):
                 continue
-            if str(eid) in self._reduction.ids():
-                item.setText(2, f"{self._reduction.overlay_mm(str(eid)):g}")
-        self.rd_tree.blockSignals(False)
+            if str(eid) in self.win._reduction.ids():
+                item.setText(2, f"{self.win._reduction.overlay_mm(str(eid)):g}")
+        self.win.rd_tree.blockSignals(False)
 
     def _reduction_sync_size_controls_from_selection(self):
         if self.rd_patch_spin is None:
@@ -2189,16 +2224,16 @@ class ReductionMixin(WindowState):
                 if not eids:
                     key = kind
                     fallback = 1.0 if kind == "line_diameter" else 200.0
-                    val = float(self._reduction.display_default_mm.get(key, fallback))
+                    val = float(self.win._reduction.display_default_mm.get(key, fallback))
                     if spin is not None:
                         spin.setValue(val)
                     if lbl is not None:
                         lbl.setText(f"{labels[kind]}  (default)")
                     continue
                 if kind == "line_diameter":
-                    sizes = [self._reduction.overlay_width_mm(e) for e in eids]
+                    sizes = [self.win._reduction.overlay_width_mm(e) for e in eids]
                 else:
-                    sizes = [self._reduction.overlay_mm(e) for e in eids]
+                    sizes = [self.win._reduction.overlay_mm(e) for e in eids]
                 if spin is not None and len(set(round(s, 4) for s in sizes)) == 1:
                     spin.setValue(sizes[0])
                 if lbl is not None:
@@ -2220,9 +2255,9 @@ class ReductionMixin(WindowState):
 
     def _reduction_tree_selected_ids(self) -> list[str]:
         ids: list[str] = []
-        if self.rd_tree is None:
+        if self.win.rd_tree is None:
             return ids
-        for item in self.rd_tree.selectedItems():
+        for item in self.win.rd_tree.selectedItems():
             eid = item.data(0, Qt.UserRole)
             if eid and str(eid) not in ids:
                 ids.append(str(eid))
@@ -2230,7 +2265,7 @@ class ReductionMixin(WindowState):
 
     def _reduction_aligned_entity_ids(self) -> list[str]:
         """FRAME triad ids shown as virtual ENTITIES rows."""
-        available = self._reduction.available_aligned_ids()
+        available = self.win._reduction.available_aligned_ids()
         return [eid for eid in ALIGNED_ENTITY_IDS if eid in available]
 
     def _reduction_aligned_axis_ids(self) -> list[str]:
@@ -2241,10 +2276,10 @@ class ReductionMixin(WindowState):
         ]
 
     def _reduction_overlay_ids(self) -> list[str]:
-        return list(self._reduction.ids()) + self._reduction_aligned_entity_ids()
+        return list(self.win._reduction.ids()) + self._reduction_aligned_entity_ids()
 
     def _reduction_has_overlay(self, eid: str) -> bool:
-        return eid in self._reduction.ids() or eid in self._reduction_aligned_entity_ids()
+        return eid in self.win._reduction.ids() or eid in self._reduction_aligned_entity_ids()
 
     def _reduction_overlay_selected_ids(self) -> set[str]:
         return set(self._reduction_selected_ids()) | set(
@@ -2255,12 +2290,12 @@ class ReductionMixin(WindowState):
         ids = self._reduction_tree_selected_ids()
         if not ids:
             raise ValueError("select an entity in the list to delete")
-        real = [eid for eid in ids if eid in self._reduction.ids()]
+        real = [eid for eid in ids if eid in self.win._reduction.ids()]
         if not real:
             raise ValueError("aligned entities cannot be renamed or deleted")
         removed: list[str] = []
         for eid in real:
-            removed.extend(self._reduction.remove(eid))
+            removed.extend(self.win._reduction.remove(eid))
         # Unique, keep order
         seen: set[str] = set()
         ordered = []
@@ -2273,13 +2308,13 @@ class ReductionMixin(WindowState):
         self._clear_reduction_preview()
         self._refresh_reduction_actors()
         if ordered:
-            self._status("deleted " + ", ".join(ordered))
+            self.win._status("deleted " + ", ".join(ordered))
 
     def _reduction_detail_text(self, eid: str) -> str:
-        rec = self._reduction.record_of(eid)
-        kind = self._reduction.kind_of(eid)
-        if self._view_frame is not None:
-            rec = transform_record(kind, rec, self._view_frame)
+        rec = self.win._reduction.record_of(eid)
+        kind = self.win._reduction.kind_of(eid)
+        if self.win._view_frame is not None:
+            rec = transform_record(kind, rec, self.win._view_frame)
         if kind == "plane" and "distance_mm" in rec:
             return f"offset {rec['distance_mm']:g} mm"
         if kind == "line":
@@ -2296,38 +2331,38 @@ class ReductionMixin(WindowState):
 
     def _clear_reduction_actors(self):
         for name in self._reduction_actor_names:
-            self.plotter.remove_actor(name, render=False)
+            self.win.plotter.remove_actor(name, render=False)
         self._reduction_actor_names = []
 
     def _reduction_label_position(self, eid: str) -> np.ndarray:
         if is_aligned_axis_id(eid):
-            line = self._reduction.line(eid)
-            return axis_arrow_points(line, self._reduction.overlay_mm(eid))[1]
+            line = self.win._reduction.line(eid)
+            return axis_arrow_points(line, self.win._reduction.overlay_mm(eid))[1]
         if is_aligned_origin_id(eid):
-            return self._reduction.point(eid)
+            return self.win._reduction.point(eid)
         if is_aligned_plane_id(eid):
-            plane = self._reduction.plane(eid)
-            origin = self._reduction.point(ALIGNED_ORIGIN_ID)
-            size = self._reduction.overlay_mm(eid)
+            plane = self.win._reduction.plane(eid)
+            origin = self.win._reduction.point(ALIGNED_ORIGIN_ID)
+            size = self.win._reduction.overlay_mm(eid)
             return origin + plane.normal * (size * 0.08)
-        kind = self._reduction.kind_of(eid)
-        anchor = self._reduction.anchors.get(eid)
-        size = self._reduction.overlay_mm(eid)
+        kind = self.win._reduction.kind_of(eid)
+        anchor = self.win._reduction.anchors.get(eid)
+        size = self.win._reduction.overlay_mm(eid)
         if kind == "plane":
-            plane = self._reduction.plane(eid)
+            plane = self.win._reduction.plane(eid)
             center = anchor if anchor is not None else -plane.d * plane.normal
             center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
             return center + plane.normal * (size * 0.08)
         if kind == "line":
-            line = self._reduction.line(eid)
+            line = self.win._reduction.line(eid)
             seg = line_segment_points(line, half_length_mm=size, center=anchor)
             return 0.5 * (seg[0] + seg[1])
-        return self._reduction.point(eid)
+        return self.win._reduction.point(eid)
 
     def _reduction_point_radius_mm(self, eid: str | None = None) -> float:
-        if eid is not None and eid in self._reduction.ids():
-            return max(self._reduction.overlay_mm(eid), 0.5)
-        return max(float(self._reduction.display_default_mm.get("point", 4.0)), 0.5)
+        if eid is not None and eid in self.win._reduction.ids():
+            return max(self.win._reduction.overlay_mm(eid), 0.5)
+        return max(float(self.win._reduction.display_default_mm.get("point", 4.0)), 0.5)
 
     def _reduction_entity_actor_names(self, eid: str) -> list[str]:
         name = self._reduction_actor_name(eid)
@@ -2345,17 +2380,17 @@ class ReductionMixin(WindowState):
     def _remove_reduction_entity_overlay(self, eid: str) -> None:
         names = self._reduction_entity_actor_names(eid)
         for n in names:
-            self.plotter.remove_actor(n, render=False)
+            self.win.plotter.remove_actor(n, render=False)
         drop = set(names)
         self._reduction_actor_names = [n for n in self._reduction_actor_names if n not in drop]
 
     def _add_aligned_axis_overlay(self, eid: str, *, selected: bool) -> None:
         """RGB arrow from FRAME origin along the view +X/+Y/+Z direction."""
-        line = self._reduction.line(eid)
-        length = max(self._reduction.overlay_mm(eid), 1.0)
+        line = self.win._reduction.line(eid)
+        length = max(self.win._reduction.overlay_mm(eid), 1.0)
         origin, tip = axis_arrow_points(line, length)
-        origin_v = self._to_view_point(origin)
-        tip_v = self._to_view_point(tip)
+        origin_v = self.win.frame_panel._to_view_point(origin)
+        tip_v = self.win.frame_panel._to_view_point(tip)
         d = tip_v - origin_v
         n = float(np.linalg.norm(d))
         if n < 1e-9:
@@ -2365,12 +2400,12 @@ class ReductionMixin(WindowState):
         if tip_len > 0.4 * n:
             tip_len = 0.4 * n
         shaft_end = tip_v - tip_len * d
-        diam = self._reduction.overlay_width_mm(eid)
+        diam = self.win._reduction.overlay_width_mm(eid)
         if selected:
             diam *= 1.35
         color = RD_ALIGNED.get(eid, RD_AXIS)
         name = self._reduction_actor_name(eid)
-        self.plotter.add_mesh(
+        self.win.plotter.add_mesh(
             _line_tube_mesh(origin_v, shaft_end, diam),
             name=name,
             color=color,
@@ -2387,7 +2422,7 @@ class ReductionMixin(WindowState):
             resolution=16,
         )
         tname = name + "_tip"
-        self.plotter.add_mesh(
+        self.win.plotter.add_mesh(
             cone,
             name=tname,
             color=color,
@@ -2402,7 +2437,7 @@ class ReductionMixin(WindowState):
                 center=tip_v.tolist(),
             )
             cname = name + "_cap0"
-            self.plotter.add_mesh(
+            self.win.plotter.add_mesh(
                 cap,
                 name=cname,
                 color=RD_SELECTED_RING,
@@ -2413,13 +2448,13 @@ class ReductionMixin(WindowState):
             self._reduction_actor_names.append(cname)
 
     def _add_aligned_origin_overlay(self, eid: str, *, selected: bool) -> None:
-        pt = self._to_view_point(self._reduction.point(eid))
-        r = max(self._reduction.overlay_mm(eid), 6.0)
+        pt = self.win.frame_panel._to_view_point(self.win._reduction.point(eid))
+        r = max(self.win._reduction.overlay_mm(eid), 6.0)
         if selected:
             r *= 1.4
         name = self._reduction_actor_name(eid)
         mesh = pv.Sphere(radius=r, center=pt.tolist())
-        self.plotter.add_mesh(
+        self.win.plotter.add_mesh(
             mesh,
             name=name,
             color=RD_ALIGNED.get(eid, RD_POINT),
@@ -2431,7 +2466,7 @@ class ReductionMixin(WindowState):
         if selected:
             ring = pv.Sphere(radius=r * 1.35, center=pt.tolist())
             rname = name + "_ring"
-            self.plotter.add_mesh(
+            self.win.plotter.add_mesh(
                 ring,
                 name=rname,
                 style="wireframe",
@@ -2444,18 +2479,18 @@ class ReductionMixin(WindowState):
             self._reduction_actor_names.append(rname)
 
     def _add_aligned_plane_overlay(self, eid: str, *, selected: bool) -> None:
-        plane = self._reduction.plane(eid)
-        origin = self._reduction.point(ALIGNED_ORIGIN_ID)
-        size = max(self._reduction.overlay_mm(eid), 1.0)
+        plane = self.win._reduction.plane(eid)
+        origin = self.win._reduction.point(ALIGNED_ORIGIN_ID)
+        size = max(self.win._reduction.overlay_mm(eid), 1.0)
         corners_s = plane_patch_corners(plane, center=origin, size_mm=size)
-        corners = self._to_view_points(corners_s)
+        corners = self.win.frame_panel._to_view_points(corners_s)
         faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
         mesh = pv.PolyData(corners, faces=faces)
         color = RD_ALIGNED.get(eid, RD_PLANE_OFFSET)
         opacity = 0.40 if selected else 0.22
         lw = 4 if selected else 2
         name = self._reduction_actor_name(eid)
-        self.plotter.add_mesh(
+        self.win.plotter.add_mesh(
             mesh,
             name=name,
             color=color,
@@ -2466,7 +2501,7 @@ class ReductionMixin(WindowState):
         )
         edge_name = name + "_e"
         edge_color = RD_SELECTED_RING if selected else color
-        self.plotter.add_mesh(
+        self.win.plotter.add_mesh(
             mesh,
             name=edge_name,
             style="wireframe",
@@ -2490,20 +2525,20 @@ class ReductionMixin(WindowState):
             except Exception:
                 traceback.print_exc()
             return
-        kind = self._reduction.kind_of(eid)
+        kind = self.win._reduction.kind_of(eid)
         name = self._reduction_actor_name(eid)
-        anchor = self._reduction.anchors.get(eid)
-        size = self._reduction.overlay_mm(eid)
+        anchor = self.win._reduction.anchors.get(eid)
+        size = self.win._reduction.overlay_mm(eid)
         try:
             if kind == "plane":
-                plane = self._reduction.plane(eid)
+                plane = self.win._reduction.plane(eid)
                 corners_s = plane_patch_corners(
                     plane, center=anchor, size_mm=size
                 )
-                corners = self._to_view_points(corners_s)
+                corners = self.win.frame_panel._to_view_points(corners_s)
                 faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
                 mesh = pv.PolyData(corners, faces=faces)
-                rec = self._reduction.record_of(eid)
+                rec = self.win._reduction.record_of(eid)
                 color = (
                     RD_PLANE_SCANNED
                     if rec.get("provenance") == "scanned"
@@ -2511,7 +2546,7 @@ class ReductionMixin(WindowState):
                 )
                 opacity = 0.55 if selected else 0.35
                 lw = 4 if selected else 2
-                self.plotter.add_mesh(
+                self.win.plotter.add_mesh(
                     mesh,
                     name=name,
                     color=color,
@@ -2522,7 +2557,7 @@ class ReductionMixin(WindowState):
                 )
                 edge_name = name + "_e"
                 edge_color = RD_SELECTED_RING if selected else color
-                self.plotter.add_mesh(
+                self.win.plotter.add_mesh(
                     mesh,
                     name=edge_name,
                     style="wireframe",
@@ -2534,12 +2569,12 @@ class ReductionMixin(WindowState):
                 )
                 self._reduction_actor_names.extend([name, edge_name])
                 center = corners.mean(axis=0)
-                tip = self._to_view_point(
+                tip = self.win.frame_panel._to_view_point(
                     corners_s.mean(axis=0) + plane.normal * (size * 0.2)
                 )
                 nar = pv.Line(center, tip)
                 nname = name + "_n"
-                self.plotter.add_mesh(
+                self.win.plotter.add_mesh(
                     nar,
                     name=nname,
                     color=RD_NORMAL if not selected else "#ffffff",
@@ -2550,16 +2585,16 @@ class ReductionMixin(WindowState):
                 )
                 self._reduction_actor_names.append(nname)
             elif kind == "line":
-                line = self._reduction.line(eid)
+                line = self.win._reduction.line(eid)
                 seg = line_segment_points(
                     line, half_length_mm=size, center=anchor
                 )
-                seg = self._to_view_points(seg)
-                diam = self._reduction.overlay_width_mm(eid)
+                seg = self.win.frame_panel._to_view_points(seg)
+                diam = self.win._reduction.overlay_width_mm(eid)
                 if selected:
                     diam *= 1.25
                 mesh = _line_tube_mesh(seg[0], seg[1], diam)
-                self.plotter.add_mesh(
+                self.win.plotter.add_mesh(
                     mesh,
                     name=name,
                     color=RD_AXIS,
@@ -2569,13 +2604,13 @@ class ReductionMixin(WindowState):
                 )
                 self._reduction_actor_names.append(name)
                 if selected:
-                    cap_r = max(0.5 * self._reduction.overlay_width_mm(eid) * 1.6, 0.4)
+                    cap_r = max(0.5 * self.win._reduction.overlay_width_mm(eid) * 1.6, 0.4)
                     for i, pt in enumerate(seg):
                         cap = pv.Sphere(
                             radius=cap_r, center=pt.tolist()
                         )
                         cname = f"{name}_cap{i}"
-                        self.plotter.add_mesh(
+                        self.win.plotter.add_mesh(
                             cap,
                             name=cname,
                             color=RD_SELECTED_RING,
@@ -2585,10 +2620,10 @@ class ReductionMixin(WindowState):
                         )
                         self._reduction_actor_names.append(cname)
             elif kind == "point":
-                pt = self._to_view_point(self._reduction.point(eid))
+                pt = self.win.frame_panel._to_view_point(self.win._reduction.point(eid))
                 r = size * (1.4 if selected else 1.0)
                 mesh = pv.Sphere(radius=r, center=pt.tolist())
-                self.plotter.add_mesh(
+                self.win.plotter.add_mesh(
                     mesh,
                     name=name,
                     color=RD_POINT,
@@ -2600,7 +2635,7 @@ class ReductionMixin(WindowState):
                 if selected:
                     ring = pv.Sphere(radius=r * 1.35, center=pt.tolist())
                     rname = name + "_ring"
-                    self.plotter.add_mesh(
+                    self.win.plotter.add_mesh(
                         ring,
                         name=rname,
                         style="wireframe",
@@ -2620,26 +2655,26 @@ class ReductionMixin(WindowState):
         """Rebuild overlays for ``eids`` only; leave the rest in place."""
         if not eids:
             if render:
-                self.plotter.render()
+                self.win.plotter.render()
             return
         selected = set(self._reduction_overlay_selected_ids())
         for eid in eids:
             self._remove_reduction_entity_overlay(eid)
-            if self._reduction_has_overlay(eid) and self._reduction.visible.get(eid, True):
+            if self._reduction_has_overlay(eid) and self.win._reduction.visible.get(eid, True):
                 self._add_reduction_entity_overlay(eid, selected=eid in selected)
         self._refresh_reduction_labels(render=False)
         if render:
-            self.plotter.render()
+            self.win.plotter.render()
 
     def _refresh_reduction_labels(self, *, render: bool = True) -> None:
-        self.plotter.remove_actor("rd_labels", render=False)
+        self.win.plotter.remove_actor("rd_labels", render=False)
         self._reduction_actor_names = [
             n for n in self._reduction_actor_names if n != "rd_labels"
         ]
         label_pts: list[np.ndarray] = []
         label_text: list[str] = []
         for eid in self._reduction_overlay_ids():
-            if not self._reduction.visible.get(eid, True):
+            if not self.win._reduction.visible.get(eid, True):
                 continue
             try:
                 label_pts.append(self._reduction_label_position(eid))
@@ -2647,8 +2682,8 @@ class ReductionMixin(WindowState):
             except Exception:
                 traceback.print_exc()
         if label_pts:
-            pts = self._to_view_points(np.stack(label_pts, axis=0))
-            self.plotter.add_point_labels(
+            pts = self.win.frame_panel._to_view_points(np.stack(label_pts, axis=0))
+            self.win.plotter.add_point_labels(
                 pts,
                 label_text,
                 name="rd_labels",
@@ -2662,12 +2697,12 @@ class ReductionMixin(WindowState):
             )
             self._reduction_actor_names.append("rd_labels")
         if render:
-            self.plotter.render()
+            self.win.plotter.render()
 
     def _apply_reduction_entity_visibility(self, eid: str, visible: bool) -> None:
         """Show or hide one overlay without rebuilding the rest."""
         names = self._reduction_entity_actor_names(eid)
-        actors = getattr(self.plotter, "actors", None) or {}
+        actors = getattr(self.win.plotter, "actors", None) or {}
         if visible and not names:
             selected = eid in self._reduction_overlay_selected_ids()
             self._add_reduction_entity_overlay(eid, selected=selected)
@@ -2683,10 +2718,10 @@ class ReductionMixin(WindowState):
         self._clear_reduction_actors()
         selected = self._reduction_overlay_selected_ids()
         for eid in self._reduction_overlay_ids():
-            if not self._reduction.visible.get(eid, True):
+            if not self.win._reduction.visible.get(eid, True):
                 continue
             self._add_reduction_entity_overlay(eid, selected=eid in selected)
         self._refresh_reduction_labels(render=False)
         self._refresh_measure_overlays(render=False)
         if render:
-            self.plotter.render()
+            self.win.plotter.render()
