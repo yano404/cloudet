@@ -426,21 +426,41 @@ def test_single_project_folder_hides_scan_row(qapp, tmp_path):
     assert not win._ms_dirty()
 
 
-def test_sticky_empty_session_reloads_groups_from_disk(qapp, tmp_path):
-    """Empty session stash must not permanently hide on-disk groups."""
+def test_clear_all_stays_empty_across_switch(qapp, tmp_path):
+    """Unsaved clear-all must remain empty (and dirty) after A→B→A."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = _Harness(root)
-    # Simulate a bad prior visit that stashed empty groups with fp([]).
-    from cloudet.registration.multiscan import groups_fingerprint
-
-    win._ms_session[f"{win._ms_phase}:scan_5"] = {
-        "groups": [],
-        "fp_saved": groups_fingerprint([]),
-    }
     win._ms_switch("scan_5", load_cloud=True)
     assert len(win.groups) == 1
-    assert win.groups[0]["fit"]["circles"]
+    win.groups = []
+    win._ms_switch("scan_6", load_cloud=True)
+    win._ms_switch("scan_5", load_cloud=True)
+    assert win.groups == []
+    assert win._ms_sid_dirty("scan_5")
+
+
+def test_dirty_query_does_not_mutate_session(qapp, tmp_path):
+    """Tree refresh / unsaved checks must not rewrite the session store."""
+    root = _root(tmp_path, ids=("scan_5", "scan_6"))
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    win = _Harness(root)
+    win._ms_switch("scan_5", load_cloud=True)
+    win._ms_commit_current()
+    before = win._ms_store.get("scan_5").groups
+
+    def clear_and_query():
+        win.groups = []
+        win._ms_dirty_sids()
+        win._ms_dirty()
+
+    win._clear_all = clear_and_query
+    win._ms_switch("scan_6", load_cloud=True)
+    entry = win._ms_store.get("scan_5")
+    assert entry is not None
+    assert len(entry.groups) == len(before) == 1
+    win._ms_switch("scan_5", load_cloud=True)
+    assert len(win.groups) == 1
 
 
 def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):

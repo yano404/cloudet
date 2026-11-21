@@ -6,9 +6,10 @@ referenced, not copied). Phase **Register** keeps groups in
 ``scans/<scan_id>/`` (markers / stickers); phase **Measure** in
 ``measure/<scan_id>/`` (detector faces). Display and pick caches always live
 in ``scans/<id>/cache/``. Only one scan's cloud is in memory; group edits for
-visited scans stay in a per-phase session stash when switching. **Save All**
-writes every dirty scan in the current phase to disk (loading each cloud as
-needed). Closing the project or changing phase asks when any scan is dirty.
+visited scans stay in a per-phase :class:`~cloudet.project.session.ScanSessionStore`
+when switching. **Save All** writes every dirty scan in the current phase to
+disk (loading each cloud as needed). Closing the project or changing phase
+asks when any scan is dirty.
 The Markers and Registration docks are Register-only. Checked scans are drawn
 with the open one, as exported or (Registered / Measure) placed by the last
 registration.
@@ -16,7 +17,6 @@ registration.
 
 from __future__ import annotations
 
-import copy
 from dataclasses import replace
 from pathlib import Path
 
@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.plyio import read_ply_count
+from cloudet.project.session import ScanSessionStore
 from cloudet.project.store import prune_groups
 from cloudet.registration.markers import load_markers
 from cloudet.registration.multiscan import (
@@ -141,8 +142,7 @@ class MultiScanMixin:
     _ms_current: str | None = None
     _ms_saved_fp: str | None = None
     _ms_phase: str = PHASE_REGISTER
-    # phase:sid -> {"groups": list, "fp_saved": str | None}
-    _ms_session: dict
+    _ms_store: ScanSessionStore
     # Keep a few recently opened clouds in RAM so switching back is instant.
     _ms_cloud_cache: dict
     _ms_cloud_cache_order: list
@@ -285,7 +285,7 @@ class MultiScanMixin:
         self._ms_current = None
         self._ms_saved_fp = None
         self._ms_phase = PHASE_REGISTER
-        self._ms_session = {}
+        self._ms_store = ScanSessionStore(phase=PHASE_REGISTER)
         self._ms_overlay_ids = set()
         self._ms_overlay_cache = {}
         self._ms_point_counts = {}
@@ -484,13 +484,21 @@ class MultiScanMixin:
             if hasattr(self, "ms_register_btn"):
                 (self.ms_measure_btn if self._ms_is_measure() else self.ms_register_btn).setChecked(True)
             return
-        self._ms_stash_current()
+        self._ms_commit_current()
         self._ms_phase = phase
+        self._ms_store.set_phase(phase)
         if hasattr(self, "ms_register_btn"):
             (self.ms_measure_btn if phase == PHASE_MEASURE else self.ms_register_btn).setChecked(True)
         self._ms_sync_phase_ui()
-        if self._ms_current is not None:
-            self._ms_switch(self._ms_current, load_cloud=len(self.full_points) > 0)
+        cur = self._ms_current
+        had_cloud = len(self.full_points) > 0
+        # Live groups belong to the previous phase; do not commit them into the
+        # new phase when _ms_switch runs.
+        self._ms_current = None
+        self._ms_saved_fp = None
+        self.groups = []
+        if cur is not None:
+            self._ms_switch(cur, load_cloud=had_cloud)
         else:
             self._ms_fill_scan_list()
             self._ms_draw_overlays()
@@ -508,28 +516,22 @@ class MultiScanMixin:
         else:
             self._status("Register — stickers & cones, then Align. Switch to Measure after Export.")
 
-    def _ms_session_key(self, sid: str | None = None) -> str:
-        sid = self._ms_current if sid is None else sid
-        return f"{self._ms_phase}:{sid}"
-
-    def _ms_stash_current(self) -> None:
-        """Keep the open scan's groups in the session (survives switching)."""
+    def _ms_commit_current(self) -> None:
+        """Write the open scan's live groups into the session store (explicit only)."""
         if self._ms_root is None or self._ms_current is None:
             return
-        if not hasattr(self, "_ms_session") or self._ms_session is None:
-            self._ms_session = {}
-        self._ms_session[self._ms_session_key()] = {
-            "groups": copy.deepcopy(self.groups),
-            "fp_saved": self._ms_saved_fp,
-        }
+        disk_fp = self._ms_saved_fp
+        if disk_fp is None:
+            disk_fp = groups_fingerprint([])
+        self._ms_store.put(self._ms_current, self.groups, disk_fp=disk_fp)
 
-    def _ms_restore_session(self, sid: str) -> bool:
-        """Load groups from the session stash. Returns True if restored."""
-        entry = getattr(self, "_ms_session", {}).get(self._ms_session_key(sid))
+    def _ms_apply_edit_state(self, sid: str) -> bool:
+        """Restore groups from the session store. Returns True if an entry existed."""
+        entry = self._ms_store.get(sid)
         if entry is None:
             return False
-        self.groups = copy.deepcopy(entry["groups"])
-        self._ms_saved_fp = entry["fp_saved"]
+        self.groups = entry.groups
+        self._ms_saved_fp = entry.disk_fp
         if hasattr(self, "_refresh_tree"):
             self._refresh_tree()
         if hasattr(self, "_refresh_group_actors"):
@@ -545,31 +547,25 @@ class MultiScanMixin:
 
     def _ms_sid_dirty(self, sid: str) -> bool:
         if sid == self._ms_current:
-            if self._ms_saved_fp is None:
-                return bool(self.groups)
-            return groups_fingerprint(self.groups) != self._ms_saved_fp
-        entry = getattr(self, "_ms_session", {}).get(self._ms_session_key(sid))
-        if entry is None:
-            return False
-        if entry["fp_saved"] is None:
-            return bool(entry["groups"])
-        return groups_fingerprint(entry["groups"]) != entry["fp_saved"]
+            return self._ms_store.is_dirty(
+                sid,
+                live_groups=self.groups,
+                live_disk_fp=self._ms_saved_fp,
+            )
+        return self._ms_store.is_dirty(sid)
 
     def _ms_dirty_sids(self) -> list[str]:
-        """Scan ids in the current phase with groups that differ from disk."""
-        self._ms_stash_current()
-        ids: list[str] = []
-        seen: set[str] = set()
-        for key in list(getattr(self, "_ms_session", {}).keys()):
-            phase, _, sid = key.partition(":")
-            if phase != self._ms_phase or sid in seen:
-                continue
-            seen.add(sid)
-            if self._ms_sid_dirty(sid):
-                ids.append(sid)
-        if self._ms_current and self._ms_current not in seen and self._ms_sid_dirty(self._ms_current):
-            ids.append(self._ms_current)
-        return ids
+        """Scan ids in the current phase with groups that differ from disk.
+
+        Read-only: never writes the session store.
+        """
+        if self._ms_root is None:
+            return []
+        return self._ms_store.dirty_sids(
+            live_sid=self._ms_current,
+            live_groups=self.groups if self._ms_current is not None else None,
+            live_disk_fp=self._ms_saved_fp,
+        )
 
     def _ms_dirty(self) -> bool:
         if self._ms_root is None:
@@ -592,9 +588,10 @@ class MultiScanMixin:
 
     def _ms_discard_dirty(self) -> None:
         """Drop session edits for dirty scans (reload open scan from disk)."""
-        for sid in self._ms_dirty_sids():
-            self._ms_session.pop(self._ms_session_key(sid), None)
+        self._ms_store.discard_dirty()
         if self._ms_current is not None:
+            # Open scan may still hold live dirty groups; force unread then reload.
+            self._ms_store.discard(self._ms_current)
             had_cloud = len(self.full_points) > 0
             self._ms_switch(self._ms_current, load_cloud=had_cloud)
 
@@ -644,11 +641,8 @@ class MultiScanMixin:
     def _ms_mark_saved(self) -> None:
         """Called after the open scan's groups were saved or loaded."""
         if self._ms_root is not None and self._ms_current is not None:
+            self._ms_store.mark_saved(self._ms_current, self.groups)
             self._ms_saved_fp = groups_fingerprint(self.groups)
-            self._ms_session[self._ms_session_key()] = {
-                "groups": copy.deepcopy(self.groups),
-                "fp_saved": self._ms_saved_fp,
-            }
             self._markers_refresh(reload_disk=True)
             self._ms_fill_scan_list()
 
@@ -725,22 +719,24 @@ class MultiScanMixin:
         # Same scan with no cloud yet: Open loads the PLY without re-asking.
         if sid == self._ms_current and len(self.full_points):
             return
-        self._ms_stash_current()
         self._ms_switch(sid, load_cloud=True)
 
     def _ms_switch(self, sid: str, *, load_cloud: bool = True) -> None:
         """Make ``sid`` the active scan; optionally read its PLY.
 
-        Group edits of the previous scan stay in the session stash. The new
-        scan restores from the stash when present, otherwise from disk.
-        Without ``load_cloud``, the Groups tree is available for browsing;
-        pick / Fit / Save need the cloud (Open / double-click).
-        Recently opened clouds stay in a small RAM cache so switching back
-        does not re-read the PLY.
+        Group edits of the previous scan are committed to
+        :class:`~cloudet.project.session.ScanSessionStore`. The new scan
+        restores from the store when present (including an intentional empty
+        edit), otherwise from disk. Without ``load_cloud``, the Groups tree is
+        available for browsing; pick / Fit / Save need the cloud
+        (Open / double-click). Recently opened clouds stay in a small RAM
+        cache so switching back does not re-read the PLY.
         """
-        if self._ms_current is not None and self._ms_current != sid:
-            self._ms_stash_current()
-            if load_cloud and len(self.full_points):
+        if self._ms_current is not None:
+            # Always commit live edits before clearing (including same-scan
+            # Open that reloads the PLY).
+            self._ms_commit_current()
+            if self._ms_current != sid and load_cloud and len(self.full_points):
                 self._ms_cloud_cache_put(self._ms_current)
         scan = next(s for s in self._ms_scans.scans if s.id == sid)
         cloud = resolve_cloud_path(self._ms_root, scan)
@@ -781,15 +777,10 @@ class MultiScanMixin:
                 except Exception:
                     pass
         self._update_project_labels()
-        restored = self._ms_restore_session(sid)
-        if restored and self.groups:
-            pass
-        elif restored and not self.groups and self._ms_sid_dirty(sid):
-            # User cleared groups in-session (unsaved); keep empty.
+        if self._ms_apply_edit_state(sid):
+            # Store entry wins, including intentional empty (unsaved clear-all).
             pass
         elif self._ms_load_docs(sid):
-            # Disk has groups. Covers first open and sticky empty stash
-            # (empty session with fp of [] that blocked reload forever).
             self._load_all()
         else:
             if hasattr(self, "_refresh_tree"):
@@ -797,9 +788,9 @@ class MultiScanMixin:
             if hasattr(self, "_sync_action_states"):
                 self._sync_action_states()
             self._ms_saved_fp = groups_fingerprint(self.groups)
+            self._ms_store.put(sid, self.groups, disk_fp=self._ms_saved_fp)
         self._groups_synced_dir = d
         self._ms_set_camera(cam)
-        self._ms_stash_current()
         # One marker/doc refresh after the tree is settled (avoid double disk walk).
         if hasattr(self, "_markers_refresh"):
             self._markers_refresh(reload_disk=False)
@@ -1200,7 +1191,8 @@ class MultiScanMixin:
                         place(np.vstack(label_pts)),
                         label_txt,
                         name=name,
-                        font_size=11, text_color=color, show_points=False, shape=None,
+                        # Black on light clouds; scan tint is for rings/points only.
+                        font_size=11, text_color="black", show_points=False, shape=None,
                         always_visible=True, reset_camera=False,
                     )
                     self._ms_overlay_actors.append(name)
