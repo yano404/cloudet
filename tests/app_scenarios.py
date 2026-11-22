@@ -308,9 +308,42 @@ def reduction_per_scan(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def unreadable_group(tmp: Path) -> None:
+    """A group that cannot be read is reported once and survives saving the scan."""
+    import cloudet.ui.edit_state as edit_state
+
+    root = _multi_project(tmp, np.random.default_rng(1))
+    win = _window(root)
+    win.scans_panel._ms_choose("scan_a")
+    for xyz in ([100.0, 100.0, 0.0], [100.0, 300.0, 100.0]):
+        win.groups_panel._handle_pick(np.array(xyz))
+    win.groups_panel._save_all()
+    gdir = root / "scans" / "scan_a" / "groups"
+    (gdir / "group_000_indices.npy").unlink()
+
+    shown = []
+    edit_state.QMessageBox.warning = staticmethod(lambda *a: shown.append(a[2]))
+    fresh = _window(root)
+    fresh.scans_panel._ms_choose("scan_a")
+    APP.processEvents()  # the report is shown after the command
+    assert [g["id"] for g in fresh.groups] == [1]
+    assert len(shown) == 1 and "G0" in shown[0], shown
+    fresh.groups_panel._delete_groups([1])
+    fresh.groups_panel._save_all()  # deletes G1 only
+    assert (gdir / "group_000.json").exists() and not list(gdir.glob("group_001*"))
+    fresh.scans_panel._ms_choose("scan_b")
+    fresh.scans_panel._ms_choose("scan_a")
+    APP.processEvents()
+    assert len(shown) == 1  # once per scan
+    assert not win.errors and not fresh.errors, (win.errors, fresh.errors)
+
+
 SCENARIOS = {
     f.__name__: f
-    for f in (single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan)
+    for f in (
+        single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
+        unreadable_group,
+    )
 }
 
 

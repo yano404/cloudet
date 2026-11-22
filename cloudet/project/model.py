@@ -512,8 +512,6 @@ def _read_group_docs(d: Path) -> tuple[list[dict], dict[int, str]]:
             bad[gid] = f"{path.name}: point indices file is missing"
             continue
         docs.append(doc)
-    for gid, why in bad.items():
-        log.warning("%s: group %d is not loaded and will be kept as is (%s)", d, gid, why)
     return docs, bad
 
 
@@ -569,7 +567,8 @@ class DiskGroupRepository:
                 )
             except (OSError, ValueError, KeyError, TypeError) as e:
                 bad[gid] = f"group_{gid:03d}: {e}"
-                log.warning("%s: group %d is not loaded and will be kept as is (%s)", d, gid, e)
+        for gid, why in sorted(bad.items()):
+            log.warning("%s: group %d is not loaded and will be kept as is (%s)", d, gid, why)
         return LoadedScan(tuple(out), bad)
 
     def peek(self, phase: str, sid: str) -> list[GroupSummary]:

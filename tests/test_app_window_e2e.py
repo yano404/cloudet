@@ -36,7 +36,10 @@ PLATFORM = _platform()
 @pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
 @pytest.mark.parametrize(
     "scenario",
-    ["single_scan", "multi_scan", "faces_and_features", "cylinder", "resources", "reduction_per_scan"],
+    [
+        "single_scan", "multi_scan", "faces_and_features", "cylinder", "resources",
+        "reduction_per_scan", "unreadable_group",
+    ],
 )
 def test_app_window_scenario(scenario):
     env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM}
@@ -50,4 +53,4 @@ def test_app_window_scenario(scenario):
     out = "\n".join(
         line for line in (proc.stdout + proc.stderr).splitlines() if not line.startswith("qt.")
     )
-    assert proc.returncode == 0 and out.rstrip().endswith("ok"), out[-4000:]
+    assert proc.returncode == 0 and proc.stdout.rstrip().endswith("ok"), out[-4000:]
