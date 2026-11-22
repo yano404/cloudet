@@ -262,9 +262,11 @@ def resources(tmp: Path) -> None:
     from dataclasses import replace
 
     win.settings.view = replace(win.settings.view, cloud_cache_max_points=1_234_567)  # not in the form
+    win.settings.detection = replace(win.settings.detection, final_refit_rounds=7, final_refit_tolerance=0.001)
     win.groups_panel.s_maxoverlay.setValue(10_000)
     win.groups_panel._apply_settings()
     assert win.settings.view.cloud_cache_max_points == 1_234_567  # kept by Apply
+    assert (win.settings.detection.final_refit_rounds, win.settings.detection.final_refit_tolerance) == (7, 0.001)
     assert win.settings.view.overlay_max_points == 10_000
     overlay = win.plotter.actors.get("ms_overlay_scan_b")
     assert overlay is not None and overlay.GetMapper().GetInput().GetNumberOfPoints() == 10_000
@@ -497,6 +499,74 @@ def busy_input(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def _check_group_actors(win) -> None:
+    """Group actors on screen are exactly the visible groups, each drawn from its current points."""
+    import cloudet.ui.render_panel as render_panel
+
+    on_screen = {n for n in win.plotter.actors if n.startswith("group_")}
+    want = {f"group_{g['id']:03d}" for g in win.groups if g["visible"]}
+    assert on_screen == want, (on_screen, want)
+    settings = win.render_panel._group_display_settings()
+    for g in win.groups:
+        if not g["visible"]:
+            continue
+        actor = win.plotter.actors[f"group_{g['id']:03d}"]
+        n = actor.GetMapper().GetInput().GetNumberOfPoints()
+        expect = len(render_panel.display_xyz(win.full_points[g["indices"]], *settings[:2], backend=settings[2]))
+        assert n == expect, (g["id"], n, expect)
+
+
+def group_display_switch(tmp: Path) -> None:
+    """Switching scans while groups are decimated leaves no actor of the scan left behind."""
+    import time
+
+    import cloudet.ui.render_panel as render_panel
+
+    real = render_panel._group_display_xyz
+
+    def slow(points, indices, settings):
+        time.sleep(0.4)
+        return real(points, indices, settings)
+
+    render_panel._group_display_xyz = slow
+    render_panel.SYNC_GROUP_DISPLAY_POINTS = 0
+    root = _multi_project(tmp, np.random.default_rng(1))
+    win = _window(root)
+    win.groups_panel.autofit_cb.setChecked(False)
+    rp = win.render_panel
+
+    def wait():
+        deadline = time.monotonic() + 30
+        while rp._display_jobs.running is not None and time.monotonic() < deadline:
+            win._pump()
+            time.sleep(0.01)
+        APP.processEvents()
+
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
+    wait()
+    _check_group_actors(win)
+    win.scans_panel._ms_choose("scan_b")  # scan_b has no groups
+    wait()
+    _check_group_actors(win)
+    win.scans_panel._ms_choose("scan_a")  # the cloud comes back from the RAM cache
+    win.scans_panel._ms_choose("scan_b")  # ... and goes away while scan_a's groups are decimated
+    wait()
+    _check_group_actors(win)
+    win.scans_panel._ms_choose("scan_a")
+    wait()
+    _check_group_actors(win)
+    win.model.save_all()
+    rp._group_xyz.clear()
+    rp._refresh_group_actors()
+    worker = rp._display_thread
+    assert worker is not None and worker.isRunning()
+    win.close()  # waits for every worker thread of the window
+    assert not worker.isRunning()
+    assert not win.errors, win.errors
+
+
 def group_display(tmp: Path) -> None:
     """Large groups are decimated in the background: one job at a time, stale results unused."""
     import time
@@ -540,7 +610,18 @@ def group_display(tmp: Path) -> None:
     g1 = win.groups[1]["id"]
     wait()
     assert {f"group_{g0:03d}", f"group_{g1:03d}"} <= set(win.plotter.actors)
-    assert 1 <= len(starts) <= 3, starts  # one at a time (spy), only the latest request waits
+    decimated = [gid for job in starts for gid, _ in job.items]
+    assert sorted(decimated) == sorted([g0, g1]), decimated  # each group once, never in parallel (spy)
+    _check_group_actors(win)
+
+    # points added to a group while it is decimated: the actor shows the new points
+    win.model.select(g1)
+    win.append_cb.setChecked(True)
+    win.groups_panel._handle_pick(np.array([150.0, 100.0, 0.0]))  # floor points into G1
+    win.append_cb.setChecked(False)
+    win.model.update_group(g1, name="appended")  # another edit while the job runs
+    wait()
+    _check_group_actors(win)
 
     # a group deleted while its points are decimated never gets an actor
     rp._group_xyz.clear()
@@ -596,7 +677,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, busy_input, grid_builds, group_display, render_once,
+        unreadable_group, busy_input, grid_builds, group_display, group_display_switch, render_once,
     )
 }
 

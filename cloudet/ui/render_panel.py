@@ -273,13 +273,17 @@ class RenderPanel:
 
         Only groups whose points, visibility or active state changed are redrawn.
         A large group whose display points are not ready is decimated in the
-        background; its actor appears when they arrive (and is redrawn then).
+        background; its actor appears when they arrive.
+
+        Rules: every group actor on screen is in ``_group_actor_state`` (so
+        it is removed when its group or scan goes away); a group without
+        display points has no actor; the background job always decimates
+        what is missing *now*.
         """
         state = self._group_actor_state
         new_state = {}
         missing = []
-        live = {g["id"] for g in self.win.groups}
-        self._group_xyz = {gid: e for gid, e in self._group_xyz.items() if gid in live}
+        self._group_xyz = {gid: e for gid, e in self._group_xyz.items() if self._is_current(gid, e[0], e[1])}
         for g in self.win.groups:
             key = (
                 g["indices"],
@@ -298,7 +302,7 @@ class RenderPanel:
                 new_state[g["id"]] = key
             else:
                 missing.append((g["id"], g["indices"]))
-        for gid in set(state) - set(new_state) - {gid for gid, _ in missing}:
+        for gid in set(state) - set(new_state):
             self.win.plotter.remove_actor(f"group_{gid:03d}", render=False)
         self._group_actor_state = new_state
         if missing:
@@ -308,6 +312,13 @@ class RenderPanel:
         else:
             self._display_jobs.cancel()
         self.win.plotter.render()
+
+    def _is_current(self, gid, indices, points) -> bool:
+        """Whether ``(gid, indices, points)`` is a group of the open scan as shown now."""
+        if points is not self.win.full_points:
+            return False
+        g = self.win._get_group(gid)
+        return g is not None and g["indices"] is indices
 
     def _group_display_settings(self) -> tuple:
         v = self.win.settings.view
@@ -335,16 +346,20 @@ class RenderPanel:
 
     def _on_group_display_built(self, job: _GroupDisplayJob, out: dict, error: str) -> None:
         self._display_thread = None
-        wanted = self._display_jobs.done(job)  # may start the job that waited
+        # The next job is decided by the sync below from what is missing now,
+        # not by the request that waited (it may be partly done by this one).
+        wanted = self._display_jobs.wanted == job
+        self._display_jobs.cancel()
+        self._display_jobs.done(job)
         if error:
             if wanted:
                 self.win._status(f"group display failed: {error}")
             return
-        # Keep every result: lookups check that the group and cloud are the same.
-        for gid, idx in job.items:
-            if gid in out:
+        settings = self._group_display_settings()
+        for gid, idx in job.items:  # keep only results for groups shown as they are now
+            if gid in out and job.settings == settings and self._is_current(gid, idx, job.points):
                 self._group_xyz[gid] = (idx, job.points, job.settings, out[gid])
-        if job.points is self.win.full_points:
+        with self.win._rendering_held():
             self._sync_group_actors()
 
     def _group_actor_visible(self, g) -> bool:
@@ -360,8 +375,7 @@ class RenderPanel:
         xyz = self._cached_group_xyz(g)
         if xyz is None:
             if len(g["indices"]) > SYNC_GROUP_DISPLAY_POINTS:
-                if self._group_actor_state.get(g["id"], (None,))[0] is not g["indices"]:
-                    self.win.plotter.remove_actor(name, render=False)  # stale points
+                self.win.plotter.remove_actor(name, render=False)  # it is not tracked while pending
                 return False
             settings = self._group_display_settings()
             xyz = _group_display_xyz(self.win.full_points, g["indices"], settings)

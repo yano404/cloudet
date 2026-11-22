@@ -382,7 +382,8 @@ class AppCommonMixin(WindowState):
             if busy:
                 QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                fn()
+                with self._rendering_held():  # one render of the 3D view per action
+                    fn()
             finally:
                 if busy:
                     QApplication.restoreOverrideCursor()
