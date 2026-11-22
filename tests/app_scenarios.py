@@ -543,6 +543,14 @@ def group_display(tmp: Path) -> None:
     assert f"group_{g0:03d}" in win.plotter.actors
     assert not win.errors, win.errors
 
+    # closing the window while a job runs must not abort the process
+    win.model.save()
+    rp._group_xyz.clear()
+    rp._refresh_group_actors()
+    assert rp._display_thread is not None and rp._display_thread.isRunning()
+    win.close()
+    assert rp._display_thread is None or not rp._display_thread.isRunning()
+
 
 SCENARIOS = {
     f.__name__: f

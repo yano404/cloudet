@@ -319,6 +319,13 @@ class RenderPanel:
             return e[3]
         return None
 
+    def _finish_background(self) -> None:
+        """Drop wanted group displays and wait for a running job (window closing)."""
+        self._display_jobs.cancel()
+        thread = self._display_thread
+        if thread is not None:
+            thread.wait()
+
     def _start_display_thread(self, job: _GroupDisplayJob) -> None:
         worker = _GroupDisplayWorker(job, parent=self.win)
         worker.built.connect(self._on_group_display_built)

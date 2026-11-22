@@ -1275,6 +1275,13 @@ class GroupsPanel:
             self.win.cloud_path or self.win.cloud_edit_path or ""
         ).strip()
 
+    def _finish_background(self) -> None:
+        """Drop wanted index builds and wait for a running one (window closing)."""
+        self._grid_jobs.cancel()
+        thread = self._grid_thread
+        if thread is not None:
+            thread.wait()
+
     def _cancel_grid_build(self) -> None:
         """Stop wanting a spatial index (the cloud is going away).
 
