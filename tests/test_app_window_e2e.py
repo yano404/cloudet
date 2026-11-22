@@ -39,6 +39,7 @@ PLATFORM = _platform()
     [
         "single_scan", "multi_scan", "faces_and_features", "cylinder", "resources",
         "reduction_per_scan", "unreadable_group", "busy_input", "grid_builds", "group_display", "group_display_switch", "render_once",
+        "close_during_edges", "render_hold", "group_display_scans", "group_display_error",
     ],
 )
 def test_app_window_scenario(scenario):

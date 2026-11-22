@@ -673,11 +673,180 @@ def render_once(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def close_during_edges(tmp: Path) -> None:
+    """Closing the window while edges are computed stops the worker after its pair."""
+    import time
+
+    import cloudet.ui.registration_panel as registration_panel
+
+    def slow_edges(root, params, *, force=False, progress=None, cancelled=None):
+        for k in range(100):  # 100 "pairs" of 0.1 s
+            if cancelled is not None and cancelled():
+                break
+            time.sleep(0.1)
+        raise RuntimeError("stopped")  # a fake; the dock reports it (no edges file is written)
+
+    registration_panel.compute_edges = slow_edges
+    root = _multi_project(tmp, np.random.default_rng(13))
+    win = _window(root)
+    win.registration_panel._rg_compute()
+    worker = win.registration_panel._rg_worker
+    time.sleep(0.3)
+    assert worker is not None and worker.isRunning()
+    t0 = time.perf_counter()
+    win.close()
+    took = time.perf_counter() - t0
+    assert worker.cancel and not worker.isRunning()
+    assert took < 1.5, took  # one pair, not the remaining ~9 s
+
+
+def render_hold(tmp: Path) -> None:
+    """An action renders once, a pump inside it shows progress, a background result renders once."""
+    import time
+
+    import cloudet.ui.render_panel as render_panel
+
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(14)))
+    win = _window(proj, ply)
+    win.show()
+    win.groups_panel._load_cloud()
+    renders = []
+    real = win._render_now
+    win._render_now = lambda *a, **k: (renders.append(1), real(*a, **k))[1]
+
+    def thrice():
+        for _ in range(3):
+            win.plotter.render()
+
+    win._guard(thrice)
+    assert len(renders) == 1, renders  # one render per action
+
+    seen = {}
+    fit = win.groups_panel._fit_group
+
+    def spy(g, **kw):
+        seen["renders"] = len(renders)
+        seen["actor"] = f"group_{g['id']:03d}" in win.plotter.actors
+        return fit(g, **kw)
+
+    win.groups_panel._fit_group = spy
+    renders.clear()
+    win._guard(lambda: win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0])))
+    assert seen["actor"] and seen["renders"] >= 1, seen  # the new group is on screen while it is fitted
+
+    # a background result with two groups renders once
+    rp = win.render_panel
+    groups = [(g["id"], g["indices"]) for g in win.groups]
+    job = render_panel._GroupDisplayJob(win.full_points, groups, rp._group_display_settings())
+    out = {gid: render_panel._group_display_xyz(win.full_points, idx, job.settings) for gid, idx in groups}
+    rp._group_xyz.clear()
+    rp._group_actor_state = {}
+    rp._display_jobs.running = job
+    renders.clear()
+    rp._on_group_display_built(job, out, "")
+    assert len(renders) == 1, renders
+    assert not win.errors, win.errors
+
+
+def group_display_scans(tmp: Path) -> None:
+    """Same group ids in two scans: no result of one is drawn in the other; coming back reuses points."""
+    import time
+
+    import cloudet.ui.render_panel as render_panel
+
+    real = render_panel._group_display_xyz
+    calls = []
+
+    def slow(points, indices, settings):
+        calls.append(len(indices))
+        time.sleep(0.4)
+        return real(points, indices, settings)
+
+    render_panel._group_display_xyz = slow
+    render_panel.SYNC_GROUP_DISPLAY_POINTS = 0
+    root = _multi_project(tmp, np.random.default_rng(1))
+    win = _window(root)
+    win.groups_panel.autofit_cb.setChecked(False)
+    rp = win.render_panel
+
+    def wait():
+        deadline = time.monotonic() + 30
+        while rp._display_jobs.running is not None and time.monotonic() < deadline:
+            win._pump()
+            time.sleep(0.01)
+        APP.processEvents()
+
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))  # scan_a G0
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # scan_a G1
+    wait()
+    _check_group_actors(win)
+    win.scans_panel._ms_choose("scan_b")
+    win.groups_panel._handle_pick(np.array([50.0, 50.0, 0.0]))  # scan_b G0, decimated in the background
+    n = len(calls)
+    win.scans_panel._ms_choose("scan_a")  # back before scan_b's job is done (cloud from the RAM cache)
+    _check_group_actors(win)  # scan_a's groups come back at once ...
+    assert len(calls) == n, "scan_a's groups were decimated again"  # ... from their kept points
+    wait()  # scan_b's job finishes while scan_a is open
+    _check_group_actors(win)
+    win.model.select(0)  # scan_a G0 becomes active (redrawn)
+    win.model.set_hidden([1], True)
+    win.model.set_hidden([1], False)
+    _check_group_actors(win)
+    win.scans_panel._ms_choose("scan_b")
+    wait()
+    _check_group_actors(win)
+    win.model.select(0)
+    _check_group_actors(win)
+    assert not win.errors, win.errors
+
+
+def group_display_error(tmp: Path) -> None:
+    """A failed decimation is reported and does not swallow the request that waited."""
+    import time
+
+    import cloudet.ui.render_panel as render_panel
+
+    real = render_panel._group_display_xyz
+    n = {"calls": 0}
+
+    def flaky(points, indices, settings):
+        n["calls"] += 1
+        time.sleep(0.4)
+        if n["calls"] == 1:
+            raise MemoryError("first one fails")
+        return real(points, indices, settings)
+
+    render_panel._group_display_xyz = flaky
+    render_panel.SYNC_GROUP_DISPLAY_POINTS = 0
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(15)))
+    win = _window(proj, ply)
+    win.groups_panel._load_cloud()
+    win.groups_panel.autofit_cb.setChecked(False)
+    rp = win.render_panel
+    messages = []
+    status = win._status
+    win._status = lambda msg: (messages.append(str(msg)), status(msg))[1]
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))  # G0: its job fails
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # G1: waits meanwhile
+    deadline = time.monotonic() + 30
+    while rp._display_jobs.running is not None and time.monotonic() < deadline:
+        win._pump()
+        time.sleep(0.01)
+    APP.processEvents()
+    g0, g1 = (g["id"] for g in win.groups)
+    assert f"group_{g1:03d}" in win.plotter.actors  # the waiting group is drawn
+    assert f"group_{g0:03d}" not in win.plotter.actors  # the failed one has no actor ...
+    assert any("group display failed" in m for m in messages)  # ... and the failure is shown
+    assert rp._display_jobs.running is None  # no retry loop
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, busy_input, grid_builds, group_display, group_display_switch, render_once,
+        close_during_edges, render_hold, group_display_scans, group_display_error,
     )
 }
 

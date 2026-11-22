@@ -57,7 +57,7 @@ cloudet --cloud C:\path\to\scan.ply
 ```
 
 Settings → **Compute backend** では、`auto`（利用可能なら CuPy）、`numpy`、`cupy` を選択できます。
-**Display downsampling method** が `auto` の場合も、CuPy がインストールされていれば Open3D より優先されます。
+**Display downsampling method** が `auto` の場合は、CuPy がインストールされていれば CuPy、なければ NumPy を使います（ここでは Open3D と同等以上に速く、読み込み時間もかかりません）。Open3D を使うには `open3d` を明示してください。
 
 CuPy は必須ではありません。Mac などの CPU のみの環境でも、NumPy を使用して動作します。約 5 万点未満の点群は、`auto` モードでも CPU で処理します。`CLOUDET_COMPUTE_BACKEND=numpy` を設定すれば、常に CPU を使用できます。
 

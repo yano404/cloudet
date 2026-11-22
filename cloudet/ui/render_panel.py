@@ -1,6 +1,7 @@
 """3D view actor rendering (base cloud, groups, plane bbox, frame overlay)."""
 
 from __future__ import annotations
+import weakref
 from types import MappingProxyType
 
 import numpy as np
@@ -55,6 +56,9 @@ class _GroupDisplayWorker(QThread):
         super().__init__(parent)
         self.job = job
 
+    def stop(self) -> None:
+        """Decimation cannot be stopped; its result is dropped."""
+
     def run(self) -> None:
         try:
             out = {gid: _group_display_xyz(self.job.points, idx, self.job.settings) for gid, idx in self.job.items}
@@ -71,9 +75,12 @@ class RenderPanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
-        # Decimated display points per group: gid -> (indices, cloud, settings, xyz).
-        # Valid only while the group's indices and the cloud are the same objects.
+        # Decimated display points: (id(cloud), gid) -> (weakref to cloud, indices,
+        # settings, xyz). Valid only for that very cloud and indices object; a
+        # cloud that comes back from the RAM cache finds its groups' points again.
         self._group_xyz: dict = {}
+        # Groups whose decimation failed: (id(cloud), gid) -> indices (no retry loop).
+        self._group_xyz_failed: dict = {}
         self._display_jobs = OneAtATime(self._start_display_thread)
         self._display_thread = None
 
@@ -283,7 +290,7 @@ class RenderPanel:
         state = self._group_actor_state
         new_state = {}
         missing = []
-        self._group_xyz = {gid: e for gid, e in self._group_xyz.items() if self._is_current(gid, e[0], e[1])}
+        self._prune_group_xyz()
         for g in self.win.groups:
             key = (
                 g["indices"],
@@ -313,6 +320,23 @@ class RenderPanel:
             self._display_jobs.cancel()
         self.win.plotter.render()
 
+    def _prune_group_xyz(self) -> None:
+        """Drop entries of freed clouds, and of the open cloud's groups that changed or went away."""
+        cur = id(self.win.full_points)
+        keep = {}
+        for (cid, gid), e in self._group_xyz.items():
+            cloud = e[0]()
+            if cloud is None or cid != id(cloud):
+                continue
+            if cloud is self.win.full_points and not self._is_current(gid, e[1], cloud):
+                continue
+            keep[(cid, gid)] = e
+        self._group_xyz = keep
+        self._group_xyz_failed = {
+            k: idx for k, idx in self._group_xyz_failed.items()
+            if k[0] == cur and self._is_current(k[1], idx, self.win.full_points)
+        }
+
     def _is_current(self, gid, indices, points) -> bool:
         """Whether ``(gid, indices, points)`` is a group of the open scan as shown now."""
         if points is not self.win.full_points:
@@ -325,10 +349,18 @@ class RenderPanel:
         return (float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
 
     def _cached_group_xyz(self, g):
-        e = self._group_xyz.get(g["id"])
-        if e is not None and e[0] is g["indices"] and e[1] is self.win.full_points and e[2] == self._group_display_settings():
+        e = self._group_xyz.get((id(self.win.full_points), g["id"]))
+        if (
+            e is not None
+            and e[0]() is self.win.full_points
+            and e[1] is g["indices"]
+            and e[2] == self._group_display_settings()
+        ):
             return e[3]
         return None
+
+    def _remember_group_xyz(self, gid, indices, points, settings, xyz) -> None:
+        self._group_xyz[(id(points), gid)] = (weakref.ref(points), indices, settings, xyz)
 
     def _finish_background(self) -> None:
         """Drop wanted group displays and wait for a running job (window closing)."""
@@ -348,19 +380,20 @@ class RenderPanel:
         self._display_thread = None
         # The next job is decided by the sync below from what is missing now,
         # not by the request that waited (it may be partly done by this one).
-        wanted = self._display_jobs.wanted == job
         self._display_jobs.cancel()
         self._display_jobs.done(job)
-        if error:
-            if wanted:
-                self.win._status(f"group display failed: {error}")
-            return
         settings = self._group_display_settings()
-        for gid, idx in job.items:  # keep only results for groups shown as they are now
-            if gid in out and job.settings == settings and self._is_current(gid, idx, job.points):
-                self._group_xyz[gid] = (idx, job.points, job.settings, out[gid])
+        current = [(gid, idx) for gid, idx in job.items
+                   if job.settings == settings and self._is_current(gid, idx, job.points)]
+        if error:
+            self.win._status(f"group display failed: {error}")
+            for gid, idx in current:  # shown without colour; not retried until they change
+                self._group_xyz_failed[(id(job.points), gid)] = idx
+        for gid, idx in current:  # keep only results for groups shown as they are now
+            if gid in out:
+                self._remember_group_xyz(gid, idx, job.points, job.settings, out[gid])
         with self.win._rendering_held():
-            self._sync_group_actors()
+            self._sync_group_actors()  # starts whatever is still missing
 
     def _group_actor_visible(self, g) -> bool:
         solo = self.win.solo_cb is not None and self.win.solo_cb.isChecked()
@@ -374,12 +407,15 @@ class RenderPanel:
             return True
         xyz = self._cached_group_xyz(g)
         if xyz is None:
+            if self._group_xyz_failed.get((id(self.win.full_points), g["id"])) is g["indices"]:
+                self.win.plotter.remove_actor(name, render=False)
+                return True  # its decimation failed (reported); no actor, no retry
             if len(g["indices"]) > SYNC_GROUP_DISPLAY_POINTS:
                 self.win.plotter.remove_actor(name, render=False)  # it is not tracked while pending
                 return False
             settings = self._group_display_settings()
             xyz = _group_display_xyz(self.win.full_points, g["indices"], settings)
-            self._group_xyz[g["id"]] = (g["indices"], self.win.full_points, settings, xyz)
+            self._remember_group_xyz(g["id"], g["indices"], self.win.full_points, settings, xyz)
         self.win.plotter.remove_actor(name, render=False)
         v = self.win.settings.view
         xyz = self.win.frame_panel._to_view_points(xyz)

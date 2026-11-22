@@ -57,7 +57,7 @@ cloudet --cloud C:\path\to\scan.ply
 ```
 
 In Settings → **Compute backend**: `auto` (CuPy when available), `numpy`, or `cupy`.  
-**Display downsampling method** `auto` also prefers CuPy over Open3D when installed.
+**Display downsampling method** `auto` uses CuPy when installed, else NumPy (as fast as Open3D here, without its import time); choose `open3d` explicitly to use it.
 
 CuPy is not required: Mac and CPU-only machines keep using NumPy. Clouds under ~50k points stay on CPU even in `auto` mode. Set `CLOUDET_COMPUTE_BACKEND=numpy` to force CPU.
 
