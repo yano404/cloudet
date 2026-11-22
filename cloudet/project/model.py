@@ -669,6 +669,7 @@ class ProjectModel:
         self._listeners: list[Listener] = []
         self._notifying = False
         self._tx_depth = 0
+        self._running = False  # a command body is executing
         self._pending_kinds: set[str] = set()
         self._pending_sids: set[str] = set()
 
@@ -895,18 +896,29 @@ class ProjectModel:
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Group commands: one notification at the end; on error, roll everything back."""
-        with self._command():
+        with self._command(body=False):
             yield
 
     # -- internals ----------------------------------------------------------
 
     @contextmanager
-    def _command(self) -> Iterator[None]:
+    def _command(self, *, body: bool = True) -> Iterator[None]:
+        """Run one command (``body``) or a transaction's block.
+
+        Commands run one at a time: a command issued while another command's
+        body runs (e.g. from an event loop pumped while ``save`` reads a
+        cloud) raises, so it can neither be lost under the outer command's
+        result nor rolled back with it. Commands nest only directly inside
+        :meth:`transaction`.
+        """
         if self._notifying:
             raise RuntimeError("model command issued from a change notification")
+        if self._running:
+            raise RuntimeError("model command issued while another command is running")
         outer = self._tx_depth == 0
         snapshot = (dict(self._docs), self._phase, self._open) if outer else None
         self._tx_depth += 1
+        self._running = body
         try:
             yield
         except BaseException:
@@ -916,6 +928,7 @@ class ProjectModel:
                 self._pending_sids.clear()
             raise
         finally:
+            self._running = False
             self._tx_depth -= 1
         if outer:
             self._flush()

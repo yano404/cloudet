@@ -128,6 +128,8 @@ class WindowState:
     _group_views: tuple = (None, ())
     _model_unsub: Any = None
     _unreadable_reported: Any = frozenset()
+    _input_gate: Any = None
+    _pumping: int = 0
     _uv_plot: Any = None
     _uv_view: Any = None
     _n_displayed: int = 0

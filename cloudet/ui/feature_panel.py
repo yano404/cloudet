@@ -269,7 +269,7 @@ class CircularFeaturePanel:
         params = self._feature_params()
         diam = self._feature_diameter()
         self.win._status(f"fitting circular feature near u={u:.1f} v={v:.1f} ...")
-        QApplication.processEvents()
+        self.win._pump()
         fit, side, _, note = self._with_feature_side(
             g, p, lambda cloud: fit_circular_feature(cloud, None, (u, v), diam, params)
         )
@@ -309,7 +309,7 @@ class CircularFeaturePanel:
             old.close()
         self._clear_feature_candidates()
         self.win._status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
-        QApplication.processEvents()
+        self.win._pump()
 
         def run(cloud):
             frame = cloud.frame

@@ -1057,7 +1057,7 @@ class GroupsPanel:
                 backend = resolve_display_backend(
                     self.win.settings.view.display_downsample_backend
                 )
-                QApplication.processEvents()
+                self.win._pump()
                 self.win.render_panel._refresh_base_actor()
                 self.win.render_panel._refresh_group_actors()
                 self.win._update_source_meta()
@@ -1226,7 +1226,7 @@ class GroupsPanel:
         if not os.path.exists(path):
             raise FileNotFoundError(path)
         self.win._status(f"loading {path} ...")
-        QApplication.processEvents()
+        self.win._pump()
         self.win._set_cloud(read_ply_xyz(path), path=path)
         try:
             self._check_groups_fit_cloud()
@@ -1238,7 +1238,7 @@ class GroupsPanel:
         backend = resolve_display_backend(
             self.win.settings.view.display_downsample_backend
         )
-        QApplication.processEvents()
+        self.win._pump()
         self.win.render_panel._refresh_base_actor()
         self.win.plotter.reset_camera()
         self.win.render_panel._refresh_group_actors()
@@ -1355,7 +1355,7 @@ class GroupsPanel:
             QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
             try:
                 while worker.isRunning():
-                    QApplication.processEvents()
+                    self.win._pump()
                     worker.wait(50)
             finally:
                 QApplication.restoreOverrideCursor()
@@ -1376,7 +1376,7 @@ class GroupsPanel:
             f"cell={cell:.1f} mm) ..."
         )
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
-        QApplication.processEvents()
+        self.win._pump()
         try:
             self.win._attach_to_cloud(self.win.full_points, grid=VoxelHashGrid(self.win.full_points, cell_size=cell))
         finally:
@@ -1417,7 +1417,7 @@ class GroupsPanel:
             f"decimating {len(self.win.full_points):,} points for display "
             f"({resolved}) ..."
         )
-        QApplication.processEvents()
+        self.win._pump()
         xyz = display_xyz(
             self.win.full_points,
             voxel,
@@ -1649,7 +1649,7 @@ class GroupsPanel:
             )
         else:
             self.win._status(f"picking ({depth_tag}): local plane + refine ...")
-        QApplication.processEvents()
+        self.win._pump()
         t_query0 = time.perf_counter()
         nb = grid.radius_indices(world, seed_radius_mm)
         neighbor_query_s = time.perf_counter() - t_query0
@@ -1721,7 +1721,7 @@ class GroupsPanel:
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
         self.win._status(coarse_msg)
-        QApplication.processEvents()
+        self.win._pump()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
@@ -1729,7 +1729,7 @@ class GroupsPanel:
                 self.win.settings.detection.compute_backend, n_points=n_g
             )
             self.win._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
-            QApplication.processEvents()
+            self.win._pump()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
             g = self.win._get_group(gid)
@@ -1932,7 +1932,7 @@ class GroupsPanel:
             f"picking ({depth_tag}): cylinder from 3-point seed "
             f"Φ={cyl0.diameter_mm:.1f} mm ..."
         )
-        QApplication.processEvents()
+        self.win._pump()
 
         had_grid = self.win.grid is not None
         t_grid0 = time.perf_counter()
@@ -1981,7 +1981,7 @@ class GroupsPanel:
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
         self.win._status(coarse_msg)
-        QApplication.processEvents()
+        self.win._pump()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
@@ -1989,7 +1989,7 @@ class GroupsPanel:
                 self.win.settings.detection.compute_backend, n_points=n_g
             )
             self.win._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
-            QApplication.processEvents()
+            self.win._pump()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
             g = self.win._get_group(gid)
@@ -2209,7 +2209,7 @@ class GroupsPanel:
         )
         wall_t0 = time.perf_counter()
         self.win._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
-        QApplication.processEvents()
+        self.win._pump()
         timing = self._fit_group(g, log=False)
         t_post0 = time.perf_counter()
         g = self.win._get_group(g["id"])
@@ -2252,7 +2252,7 @@ class GroupsPanel:
                 self.win.settings.detection.compute_backend, n_points=n_pts
             )
             self.win._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
-            QApplication.processEvents()
+            self.win._pump()
             wall_t0 = time.perf_counter()
             timing = self._fit_group(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
@@ -2292,7 +2292,7 @@ class GroupsPanel:
         for g in self.win.groups:
             if g["fit"] is None:
                 self.win._status(f"fitting {g['name']} ...")
-                QApplication.processEvents()
+                self.win._pump()
                 self._fit_group(g)
 
     def _check_groups_fit_cloud(self) -> None:

@@ -593,3 +593,51 @@ def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
     assert _snapshot(gdir) == before
     assert not [p for p in gdir.parent.rglob("*") if "staging" in p.name or p.suffix == ".tmp"]
     assert m.is_dirty()
+
+
+# -- one command at a time ------------------------------------------------------
+
+
+def test_command_issued_while_saving_is_refused():
+    """A click handled while save reads the cloud must not run a nested command."""
+    refused = []
+
+    class Slow(InMemoryRepository):
+        def save(self, phase, sid, groups, *, delete=()):
+            try:  # what an event loop pumped here would do
+                m.update_group(0, name="clicked meanwhile", sid="a")
+            except RuntimeError as e:
+                refused.append(str(e))
+            super().save(phase, sid, groups, delete=delete)
+
+    m = ProjectModel(Slow({(PHASE_REGISTER, "a"): (_g(0),), (PHASE_REGISTER, "b"): (_g(0),)}))
+    m.open_scan("a")
+    m.update_group(0, name="edited")
+    m.open_scan("b")
+    assert m.save("a") is True
+    assert refused and "another command" in refused[0]
+    assert m.group(0, sid="a").name == "edited" and not m.is_dirty("a")
+
+
+def test_command_issued_while_loading_is_refused():
+    class Reentrant(InMemoryRepository):
+        def load(self, phase, sid):
+            if sid == "b":
+                with pytest.raises(RuntimeError, match="another command"):
+                    m.add_group(np.arange(3), sid="a")
+            return super().load(phase, sid)
+
+    m = ProjectModel(Reentrant({(PHASE_REGISTER, "a"): (_g(0),), (PHASE_REGISTER, "b"): ()}))
+    m.open_scan("a")
+    m.open_scan("b")
+    assert m.doc("a").ids == (0,)
+
+
+def test_transaction_still_nests_commands():
+    m, _ = _model(a=[_g(0)])
+    m.open_scan("a")
+    with m.transaction():
+        m.update_group(0, name="x")
+        gid = m.add_group(np.arange(4))
+        m.select(gid)
+    assert [g.name for g in m.groups()] == ["x", f"G{gid}"]

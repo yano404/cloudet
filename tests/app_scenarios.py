@@ -338,11 +338,55 @@ def unreadable_group(tmp: Path) -> None:
     assert not win.errors and not fresh.errors, (win.errors, fresh.errors)
 
 
+def busy_input(tmp: Path) -> None:
+    """While a long step pumps the event loop, input to the window is dropped, not queued."""
+    from PySide6.QtCore import QEvent, QTimer
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QWidget
+
+    from cloudet.ui.app_common import BUSY_MESSAGE
+
+    class Probe(QWidget):
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.keys = 0
+
+        def event(self, e):
+            if e.type() == QEvent.KeyPress:
+                self.keys += 1
+                return True
+            return super().event(e)
+
+    proj, _ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(8), 5000))
+    win = _window(proj)
+    inside, dialog = Probe(win), Probe()  # a child of the window / another top-level
+
+    def key():
+        return QKeyEvent(QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier)
+
+    QApplication.postEvent(inside, key())
+    QApplication.postEvent(dialog, key())
+    ran = []
+    QTimer.singleShot(0, lambda: win._guard(lambda: ran.append(1)))
+    win._pump()
+    assert inside.keys == 0 and dialog.keys == 1 and ran == []
+    assert win.statusBar().currentMessage() == BUSY_MESSAGE
+    APP.processEvents()
+    assert inside.keys == 0  # dropped, not replayed afterwards
+
+    QApplication.postEvent(inside, key())
+    APP.processEvents()
+    assert inside.keys == 1  # outside a long step input is delivered
+    win._guard(lambda: ran.append(1))
+    assert ran == [1]
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group,
+        unreadable_group, busy_input,
     )
 }
 

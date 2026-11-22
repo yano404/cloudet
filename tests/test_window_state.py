@@ -229,3 +229,22 @@ def test_docks_named_by_the_workspace_live_on_the_window():
     names = set(_WS_RIGHT_DOCKS) | {d for info in WORKSPACE_INFO.values() for d in info.docks}
     missing = sorted(n for n in names if not hasattr(WindowState, n))
     assert not missing, f"declare these docks on WindowState: {missing}"
+
+
+def test_event_loop_is_pumped_only_through_the_input_gate():
+    """Long steps repaint with win._pump(), which drops user input meanwhile.
+
+    A bare processEvents() lets a click run another action in the middle of
+    this one (and, inside a model command, a nested command).
+    """
+    bad = []
+    for path, tree in _modules():
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if path.name == "app_common.py" and fn.name == "_pump":
+                continue
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Attribute) and node.attr == "processEvents":
+                    bad.append(f"{path.name}:{node.lineno} in {fn.name}")
+    assert not bad, "use self.win._pump():\n" + "\n".join(bad)

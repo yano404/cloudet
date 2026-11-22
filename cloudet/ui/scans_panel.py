@@ -28,7 +28,6 @@ import pyvista as pv
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication,
     QButtonGroup,
     QCheckBox,
     QDialog,
@@ -396,8 +395,8 @@ class MultiScanPanel:
         slot = self._ms_cloud_ram.peek(sid, key=cloud_cache_key(cloud))
         if slot is not None:
             return slot["points"]
-        self.win._status(f"{sid}: reading {cloud.name} to save its groups ...")
-        QApplication.processEvents()
+        # runs inside ProjectModel.save: show progress without running the event loop
+        self.win._status_now(f"{sid}: reading {cloud.name} to save its groups ...")
         return read_ply_xyz(cloud)
 
     def _ms_source_for(self, sid: str) -> SourceInfo:
@@ -1020,7 +1019,7 @@ class MultiScanPanel:
 
             def note(n):
                 self.win._status(f"{sid}: decimating {n:,} points for display (once; cached in the scan's folder) ...")
-                QApplication.processEvents()
+                self.win._pump()
 
             self._ms_overlay_cache[key] = scan_display_xyz(
                 self.win._ms_root, self.win._ms_scans.get(sid),

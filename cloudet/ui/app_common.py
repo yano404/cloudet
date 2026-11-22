@@ -5,8 +5,8 @@ from __future__ import annotations
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QFont, QHelpEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QFont, QHelpEvent, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from cloudet.core.array_backend import (
@@ -16,6 +16,50 @@ from cloudet.core.array_backend import (
 )
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.window_state import WindowState
+
+
+_USER_INPUT = frozenset({
+    QEvent.MouseButtonPress,
+    QEvent.MouseButtonRelease,
+    QEvent.MouseButtonDblClick,
+    QEvent.Wheel,
+    QEvent.KeyPress,
+    QEvent.KeyRelease,
+    QEvent.Shortcut,
+    QEvent.ShortcutOverride,
+    QEvent.ContextMenu,
+    QEvent.DragEnter,
+    QEvent.DragMove,
+    QEvent.Drop,
+    QEvent.TouchBegin,
+    QEvent.TouchUpdate,
+    QEvent.TouchEnd,
+    QEvent.Close,
+})
+BUSY_MESSAGE = "busy: wait for the current step to finish (input ignored)"
+
+
+class _InputGate(QObject):
+    """Drops user input aimed at the main window while a long step repaints."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.dropped = 0
+
+    def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
+        if event.type() not in _USER_INPUT:
+            return False
+        if isinstance(obj, QWidget):
+            mine = obj.window() is self.win
+        elif isinstance(obj, QWindow):
+            mine = obj is self.win.windowHandle()
+        else:
+            mine = False
+        if mine:
+            self.dropped += 1
+            return True
+        return False
 
 
 class AppCommonMixin(WindowState):
@@ -127,6 +171,34 @@ class AppCommonMixin(WindowState):
 
     def _status(self, msg):
         self.statusBar().showMessage(str(msg))
+
+    def _status_now(self, msg) -> None:
+        """Show ``msg`` immediately without running the event loop (safe inside model commands)."""
+        self._status(msg)
+        self.statusBar().repaint()
+
+    def _pump(self) -> None:
+        """Let the window repaint during a long step; the only place that runs the event loop.
+
+        User input to the main window is dropped meanwhile (not queued), so a
+        click can never start another action in the middle of this one. Other
+        top-level windows (dialogs) still receive input. Never call this
+        inside a model command; use :meth:`_status_now` there.
+        """
+        app = QApplication.instance()
+        if self._input_gate is None:
+            self._input_gate = _InputGate(self)
+        gate = self._input_gate
+        before = gate.dropped
+        app.installEventFilter(gate)
+        self._pumping += 1
+        try:
+            app.processEvents()
+        finally:
+            self._pumping -= 1
+            app.removeEventFilter(gate)
+        if gate.dropped != before:
+            self._status_now(BUSY_MESSAGE)
 
     def _append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
@@ -250,6 +322,11 @@ class AppCommonMixin(WindowState):
         self.group_count_label.setText(f"{len(self.groups)} groups")
 
     def _guard(self, fn, *, busy: bool = True):
+        if self._pumping:
+            # started from the event loop another action is pumping (a timer or
+            # signal); user input cannot get here (see _pump)
+            self._status_now(BUSY_MESSAGE)
+            return
         try:
             if busy:
                 QApplication.setOverrideCursor(Qt.WaitCursor)

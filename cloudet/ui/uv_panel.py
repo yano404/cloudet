@@ -9,7 +9,6 @@ import numpy as np
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
     QButtonGroup,
     QCheckBox,
     QDockWidget,
@@ -382,7 +381,7 @@ class UvPanel:
                 f"rebuilding cylinder residual display "
                 f"({label}, ±{thr*1e3:.0f} µm) ..."
             )
-            QApplication.processEvents()
+            self.win._pump()
             self._show_uv_for_selection()
             uv = self.win._aux(c).get("uv") if c else None
             self.win._status(
@@ -403,7 +402,7 @@ class UvPanel:
             f"rebuilding residual display "
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
-        QApplication.processEvents()
+        self.win._pump()
         # Rebuild base u–v cache first so selection-refit can reuse the grid.
         self._show_uv_for_selection()
         p = self._active_plane_entry()
@@ -1112,7 +1111,7 @@ class UvPanel:
             f"fitting marker on {g['name']}/{plane_label(p)} "
             f"(Φ={diam:.3f} mm, {n_sel:,} selected pts, {compute}) ..."
         )
-        QApplication.processEvents()
+        self.win._pump()
 
         t0 = time.perf_counter()
         cir_res = robust_fit_circle(
@@ -1222,7 +1221,7 @@ class UvPanel:
             f"refitting {g['name']}/p{p['plane_index']} on {n_sel:,} selected pts "
             f"({compute}) ..."
         )
-        QApplication.processEvents()
+        self.win._pump()
 
         t0 = time.perf_counter()
         res = extract_main_plane(
