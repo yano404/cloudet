@@ -55,6 +55,8 @@ from cloudet.registration.scans import (
 from cloudet.registration.stickers import (
     MATCH_MM,
     NO_HEIGHT_WARNING,
+    PLANE_CENTRE_WARNING,
+    centre_on_plane,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
     StickerMerge,
@@ -394,7 +396,8 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
             mismatch=q.get("mismatch"),
             status=str(c.get("status") or ""),
-            warnings=list(q.get("warnings") or []) + ([NO_HEIGHT_WARNING] if top is None else []) + (
+            warnings=list(q.get("warnings") or []) + ([NO_HEIGHT_WARNING] if top is None else [])
+            + ([PLANE_CENTRE_WARNING] if centre_on_plane(c) else []) + (
                 [f"replaced by the rim fit {by} (not exported)"] if by
                 else [QUICK_FIT_WARNING] if quick else []),
             used=bool(select(c)) and by is None and top is not None,

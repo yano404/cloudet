@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.array_backend import resolve_compute_backend
-from cloudet.core.circle import marker_circle_stats, rim_fit_from_seed, robust_fit_circle
+from cloudet.core.circle import Circle, marker_circle_stats, rim_fit_from_seed, robust_fit_circle
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
 from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
@@ -1207,8 +1207,18 @@ class UvPanel:
         name = self.win.feature_panel._next_feature_name()
         h = marker["normal_offset_mm"]
         csig = marker["center_sigma_mm"]
+        circle = cir_res.circle
+        on_face = {}
+        if marker["face_offset_mm"] is not None:
+            # The fit's centre is on the group plane; the sticker sits on the
+            # face around it: put the centre there, so centre + height · normal
+            # is the sticker's top surface (stickers.marker_point).
+            circle = Circle(circle.center + marker["face_offset_mm"] * circle.normal, circle.normal,
+                            circle.diameter_mm, circle.diameter_fixed)
+            on_face = {"center_on": "face"}
         circle_entry = {
-            **circle_to_json(cir_res.circle),
+            **circle_to_json(circle),
+            **on_face,
             "name": name,
             "name_auto": True,
             "n_points": int(cir_res.n_inliers),

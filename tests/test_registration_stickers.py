@@ -296,3 +296,14 @@ def test_rim_fit_from_seed_finds_the_rim_from_off_centre_seeds():
         assert np.hypot(res.circle.center[0] - 5.0, res.circle.center[1] + 3.0) < 0.05
         assert res.circle.diameter_mm == pytest.approx(2 * R) and len(sel) == len(res.inlier_mask)
     assert rim_fit_from_seed(pts[:10], plane, 2 * R, np.zeros(3), threshold=0.5) is None
+
+
+
+def test_marker_circle_stats_reports_where_the_face_is():
+    """A sticker on a face 0.25 mm above the circle's plane: height 0.3 above
+    that face, and the face's own offset."""
+    pts = _sticker_cloud(np.random.default_rng(0)) + [0.0, 0.0, 0.25]
+    c = Circle(center=np.array([5.0, -3.0, 0.0]), normal=np.array([0.0, 0.0, 1.0]), diameter_mm=2 * R)
+    st = marker_circle_stats(pts, c, np.zeros(len(pts), bool))
+    assert st["face_offset_mm"] == pytest.approx(0.25, abs=0.01)
+    assert st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)

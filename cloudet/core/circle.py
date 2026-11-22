@@ -203,6 +203,9 @@ def marker_circle_stats(
       rim, along ``circle.normal`` (a sticker on a face is positive when the
       normal points out of the face). ``None`` with fewer than ``min_points``
       on either side.
+    * ``face_offset_mm``: median height of that outer ring above the circle's
+      plane: where the face the sticker sits on is, locally, relative to the
+      fitted plane (``None`` with fewer than ``min_points`` there).
     """
     pts = np.asarray(points, dtype=np.float64)
     mask = np.asarray(inlier_mask, dtype=bool)
@@ -235,13 +238,16 @@ def marker_circle_stats(
     r = np.linalg.norm(_to_uv(hp, circle.center, u, v), axis=1)
     inside = h[r < inside_frac * R]
     outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
-    offset = None
-    if len(inside) >= min_points and len(outside) >= min_points:
-        offset = float(np.median(inside) - np.median(outside))
+    offset = face = None
+    if len(outside) >= min_points:
+        face = float(np.median(outside))
+        if len(inside) >= min_points:
+            offset = float(np.median(inside)) - face
     return {
         "center_sigma_mm": sigma,
         "n_bootstrap": len(centers),
         "normal_offset_mm": offset,
+        "face_offset_mm": face,
         "n_inside": int(len(inside)),
         "n_ring": int(len(outside)),
     }

@@ -333,6 +333,7 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
         "feature_normal",
         "feature_quality",
         "feature_params",
+        "center_on",  # "face": centre on the face around the sticker (stickers.marker_point)
     )
     circles = fit_summary.get("circles")
     if isinstance(circles, list):

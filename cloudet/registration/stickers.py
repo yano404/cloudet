@@ -41,6 +41,8 @@ __all__ = [
     "StickerMerge",
     "circles_from_docs",
     "is_quick_fit",
+    "centre_on_plane",
+    "PLANE_CENTRE_WARNING",
     "RIM_FIT_REASONS",
     "marker_point",
     "NO_HEIGHT_WARNING",
@@ -62,7 +64,9 @@ NO_HEIGHT_WARNING = "no sticker height measured: no surface centre, not exported
 def marker_point(c: dict) -> tuple[float, float, float] | None:
     """Centre of the sticker's top surface for a saved circle, or None without a height.
 
-    The circle centre lies on the supporting face; ``normal_offset_mm`` is
+    The circle centre lies on the face the sticker sits on (Detect: the local
+    datum; rim fits: ``center_on: face``; older rim fits: the group plane, see
+    :func:`centre_on_plane`); ``normal_offset_mm`` is
     the sticker height along ``feature_normal`` (Detect / click) or the
     circle's own ``normal`` (rim fit), with either sign of the normal.
     """
@@ -87,6 +91,21 @@ def height_normal(c: dict) -> tuple[float, float, float]:
 
 # Reasons of a rim fit (Fit marker on a selection, or from a click): precise.
 RIM_FIT_REASONS = frozenset({"uv_selection", "rim_click"})
+
+
+PLANE_CENTRE_WARNING = (
+    "rim fit made before centres were put on the face: its surface centre may be off along the "
+    "normal by the face's offset from the plane; refit it"
+)
+
+
+def centre_on_plane(c: dict) -> bool:
+    """A rim fit whose centre is on the group plane, not on the face around the sticker.
+
+    Rim fits made before ``center_on: face`` was stored; their marker point
+    is off along the normal by the local face's offset from the plane.
+    """
+    return bool(RIM_FIT_REASONS.intersection(c.get("reasons") or [])) and c.get("center_on") != "face"
 
 
 def is_quick_fit(c: dict) -> bool:

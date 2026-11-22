@@ -222,15 +222,22 @@ def _arm_and_click(w, xyz):
     return w.uv_panel._on_uv_click(u, v)
 
 
-def _rim_window(qapp, centers):
-    """A face with stickers whose rim is dense (as the rim fit sees real stickers)."""
+def _rim_window(qapp, centers, face_lift=0.0):
+    """A face with stickers whose rim is dense (as the rim fit sees real stickers).
+
+    ``face_lift``: the face within 2.5 R of each sticker is that much above the
+    fitted plane (a face that is not flat).
+    """
     rng = np.random.default_rng(3)
     pts = _face([(cx, cy, 0.3) for cx, cy in centers])
     rims = []
     for cx, cy in centers:
         th = rng.uniform(0, 2 * np.pi, 3000)
         rims.append(np.c_[cx + R * np.cos(th), cy + R * np.sin(th), rng.normal(0, 0.015, 3000)])
-    w = _Harness(np.vstack([pts, *rims]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    pts = np.vstack([pts, *rims])
+    for cx, cy in centers:
+        pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) < 2.5 * R, 2] += face_lift
+    w = _Harness(pts, Plane(np.array([0.0, 0.0, 1.0]), 0.0))
     w.uv_panel._show_uv_for_selection()
     return w
 
@@ -249,6 +256,20 @@ def test_click_rim_fits_the_sticker(qapp, off):
     assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
     assert ("⚠" in w.status_messages[-1]) == (np.hypot(*off) > 3.0)  # far clicks are reported
     assert not w.uv_panel.uv_fit_circle_btn.isChecked()  # one click, one fit
+
+
+def test_rim_fits_put_the_centre_on_the_face_around_the_sticker(qapp):
+    """The face around the sticker is 0.25 mm above the fitted plane: the
+    stored centre sits on that face and the marker point on the sticker top."""
+    from cloudet.registration.stickers import centre_on_plane, marker_point
+
+    w = _rim_window(qapp, [(0.0, 0.0)], face_lift=0.25)
+    assert _arm_and_click(w, [1.0, 0.0, 0.0])
+    (c,) = w.circles()
+    assert c["center"][2] == pytest.approx(0.25, abs=0.03) and c["center_on"] == "face"
+    assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
+    assert marker_point(c)[2] == pytest.approx(0.55, abs=0.05)
+    assert not centre_on_plane(c)
 
 
 def test_click_takes_the_sticker_under_it(qapp):
