@@ -217,6 +217,28 @@ def test_sticker_table_matches_by_position_and_export_keeps_cones(tmp_path):
     assert sum(1 for o in warned.markers.observations if o.kind == "sticker") == 4
 
 
+def test_sticker_table_marks_quick_fits_for_refit(tmp_path):
+    """Detect / Click circles stay exported but are flagged; rim-selection fits are not."""
+    from cloudet.registration.stickers import QUICK_FIT_WARNING
+
+    root = _root(tmp_path)
+    selection = dict(_feature(1, (300.0, 0.0, 0.0)), reasons=["ok", "circular_feature", "uv_selection"])
+    detect = dict(_feature(2, (500.0, 0.0, 0.0)), reasons=["circular_feature", "detect"])
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), selection, detect])
+    rows, merged = sticker_table(root, ["scan_5"])
+    by = {r.source: r for r in rows}
+    assert by["G0/cir0"].quick_fit and QUICK_FIT_WARNING in by["G0/cir0"].warnings  # click
+    assert by["G0/cir2"].quick_fit and QUICK_FIT_WARNING in by["G0/cir2"].warnings  # detect
+    assert not by["G0/cir1"].quick_fit and QUICK_FIT_WARNING not in by["G0/cir1"].warnings
+    assert all(r.used for r in rows)  # still exported
+    assert sum(1 for o in merged.markers.observations if o.kind == "sticker") == 3
+    assert any(w.startswith("2 exported circle(s) are quick fits") for w in merged.warnings), merged.warnings
+
+    _save_project(scan_dir(root, "scan_5"), [selection])
+    _, merged = sticker_table(root, ["scan_5"])
+    assert not any("quick fits" in w for w in merged.warnings)
+
+
 # --- GUI: scan switching ---------------------------------------------------------
 
 pytest.importorskip("PySide6")

@@ -53,9 +53,11 @@ from cloudet.registration.scans import (
     scans_path,
 )
 from cloudet.registration.stickers import (
+    QUICK_FIT_WARNING,
     STICKER_CLASS,
     StickerMerge,
     circles_from_docs,
+    is_quick_fit,
     merge_stickers,
     select_features,
 )
@@ -336,6 +338,7 @@ class StickerRow:
     status: str
     warnings: list[str]
     used: bool
+    quick_fit: bool = False  # stickers.is_quick_fit: refit on a selection
     export_name: str | None = None
     n_scans: int = 0
 
@@ -347,6 +350,7 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
         for c in (doc.get("fit") or {}).get("circles") or []:
             q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
             name = c.get("name")
+            quick = is_quick_fit(c)
             rows.append(StickerRow(
                 scan=scan,
                 source=f"{gname}/cir{int(c.get('circle_index', 0))}",
@@ -358,8 +362,9 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
                 sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
                 mismatch=q.get("mismatch"),
                 status=str(c.get("status") or ""),
-                warnings=list(q.get("warnings") or []),
+                warnings=list(q.get("warnings") or []) + ([QUICK_FIT_WARNING] if quick else []),
                 used=bool(select(c)),
+                quick_fit=quick,
             ))
     return rows
 
@@ -397,6 +402,12 @@ def sticker_table(
     name_of = {
         (o.scan, o.note): o.marker for o in merged.markers.observations if o.kind == STICKER_CLASS
     }
+    n_quick = sum(1 for r in rows if r.used and r.quick_fit)
+    if n_quick:
+        merged.warnings.append(
+            f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
+            "refit them with Fit marker on selection for precise centres"
+        )
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:
         if r.used:

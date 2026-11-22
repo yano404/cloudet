@@ -2,7 +2,7 @@
 
 Each scan has its own Cloudet project (one point cloud, ``groups/*.json``);
 sticker circles are fitted there as circular features (plane group → u–v
-map → Fit marker on selection for a rim band, or Detect / Click to fit;
+map → Fit marker on selection for a rim band, or Detect on face;
 Φ = sticker diameter). A circle's name is the marker label: the same sticker
 should get the same name in every scan.
 
@@ -29,15 +29,29 @@ from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
 __all__ = [
+    "QUICK_FIT_WARNING",
     "StickerCircle",
     "StickerMerge",
     "circles_from_docs",
+    "is_quick_fit",
     "merge_stickers",
     "select_features",
     "sticker_observations",
 ]
 
 STICKER_CLASS = "sticker"
+QUICK_FIT_WARNING = "quick fit: refit with Fit marker on selection, then delete this one"
+
+
+def is_quick_fit(c: dict) -> bool:
+    """A circular feature from the whole-face search (Detect on face, or the
+    removed Click to fit), not from a rim selection (Fit marker on selection).
+
+    Such centres are a few times less precise; they are still exported, and
+    the Markers table asks for a refit.
+    """
+    reasons = c.get("reasons") or []
+    return "circular_feature" in reasons and "uv_selection" not in reasons
 
 
 @dataclass(frozen=True)
