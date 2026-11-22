@@ -104,3 +104,21 @@ def test_sample_indices_matches_the_unique_based_reference(n, size):
         got = picking._sample_indices(n, size, np.random.default_rng(seed))
         want = _sample_indices_reference(n, size, np.random.default_rng(seed))
         assert got.dtype == want.dtype and np.array_equal(got, want)
+
+
+def test_a_refit_that_reaches_points_outside_the_pool_scans_the_whole_cloud():
+    """Corner difference between margin and 3x margin: the pool would miss a point, so a full scan runs."""
+    rng = np.random.default_rng(3)
+    floor = np.c_[rng.uniform(0, 1000, (5000, 2)), rng.normal(0, 0.05, 5000)]
+    tilt = 0.005  # the refit plane z = tilt * x: 5 mm above the first plane at x = 1000
+    far = np.array([[1000.0, 0.0, 5.0]])  # on the refit plane, 5 mm (> 1 + 3) from the first
+    points = np.vstack([floor, far])
+    first = picking.Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+    pool = picking._SlabPool(points, first, 1.0, 3.0)
+    assert len(points) - 1 not in pool.pool
+    n = np.array([-tilt, 0.0, 1.0])
+    refit = picking.Plane(n / np.linalg.norm(n), 0.0)
+    want = np.flatnonzero(refit.distances(points) <= 1.0)
+    got = pool.select(refit)
+    assert len(points) - 1 in want and np.array_equal(got, want)
+    assert pool.n_full_scans == 2
