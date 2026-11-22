@@ -110,6 +110,9 @@ class ViewSettings:
     inactive_point_size: float = 2.5
     display_voxel_size_mm: float = 0.5  # 0 = no voxel filter
     display_max_points: int = 4_000_000  # hard cap per geometry
+    # Other scans shown with the open one are context only: cap them lower,
+    # so a checked overlay does not double the first render after a switch.
+    overlay_max_points: int = 1_000_000
     # Display-only decimation: "auto" prefers CuPy, then Open3D, else numpy.
     display_downsample_backend: str = "auto"  # auto | numpy | open3d | cupy
     axis_size_mm: float = 100.0

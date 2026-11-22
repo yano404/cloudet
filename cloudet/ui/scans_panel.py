@@ -1013,18 +1013,24 @@ class MultiScanPanel:
         return np.linalg.inv(tf[self.win._ms_current]) @ tf[sid]
 
     def _ms_overlay_points(self, sid: str) -> np.ndarray:
+        """Display points of another scan, capped at ``view.overlay_max_points``."""
         v = self.win.settings.view
-        key = (sid, float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
+        cap = int(getattr(v, "overlay_max_points", v.display_max_points))
+        key = (sid, float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend), cap)
         if key not in self._ms_overlay_cache:
 
             def note(n):
                 self.win._status(f"{sid}: decimating {n:,} points for display (once; cached in the scan's folder) ...")
                 self.win._pump()
 
-            self._ms_overlay_cache[key] = scan_display_xyz(
+            xyz = scan_display_xyz(
                 self.win._ms_root, self.win._ms_scans.get(sid),
                 voxel_size=key[1], max_points=key[2], backend=key[3], on_decimate=note,
             )
+            if len(xyz) > cap:  # the scan's own display cache stays full; thin the copy shown here
+                keep = np.sort(np.random.default_rng(0).choice(len(xyz), size=cap, replace=False))
+                xyz = xyz[keep]
+            self._ms_overlay_cache[key] = xyz
         return self._ms_overlay_cache[key]
 
     def _ms_draw_overlays(self, *, render: bool = True, clouds: bool = True) -> None:

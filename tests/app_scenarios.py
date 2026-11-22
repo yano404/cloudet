@@ -259,7 +259,15 @@ def resources(tmp: Path) -> None:
             assert getattr(win, shown[ws]).isVisibleTo(win), ws
     win.workspace_panel._ws_set("mark", confirm=False)
     assert win._ms_phase == "register" and len(win.groups) == 1
+    from dataclasses import replace
+
+    win.settings.view = replace(win.settings.view, cloud_cache_max_points=1_234_567)  # not in the form
+    win.groups_panel.s_maxoverlay.setValue(10_000)
     win.groups_panel._apply_settings()
+    assert win.settings.view.cloud_cache_max_points == 1_234_567  # kept by Apply
+    assert win.settings.view.overlay_max_points == 10_000
+    overlay = win.plotter.actors.get("ms_overlay_scan_b")
+    assert overlay is not None and overlay.GetMapper().GetInput().GetNumberOfPoints() == 10_000
 
     pts_a = win.full_points
     win.scans_panel._ms_choose("scan_b")

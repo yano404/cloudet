@@ -28,7 +28,7 @@ class ApplySideEffects:
 
 
 _VIEW_DISPLAY_FIELDS = frozenset(
-    {"display_voxel_size_mm", "display_max_points", "display_downsample_backend"}
+    {"display_voxel_size_mm", "display_max_points", "display_downsample_backend", "overlay_max_points"}
 )
 _VIEW_POINT_SIZE_FIELDS = frozenset(
     {"base_point_size", "active_point_size", "inactive_point_size"}

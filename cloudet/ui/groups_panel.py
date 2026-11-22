@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from dataclasses import replace as dataclass_replace
+
 import numpy as np
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
@@ -839,6 +841,18 @@ class GroupsPanel:
                 smaller="improves interaction speed",
             ),
         )
+        self.s_maxoverlay = ispin(
+            getattr(v, "overlay_max_points", 1_000_000),
+            lo=10_000,
+            tip_text=setting_tip(
+                "Maximum points per overlay scan",
+                "Upper limit on the points drawn for each other scan shown with the open one.",
+                "3D display only",
+                "overlay_max_points",
+                larger="shows overlays denser but slows switching and interaction",
+                smaller="switches and rotates faster",
+            ),
+        )
         self.s_ds_backend = QComboBox()
         self.s_ds_backend.addItems(["auto", "cupy", "open3d", "numpy"])
         self.s_ds_backend.setCurrentText(
@@ -909,6 +923,10 @@ class GroupsPanel:
             self.s_maxdisp,
         )
         view_form.addRow(
+            labeled("Maximum points per overlay scan", self.s_maxoverlay.toolTip()),
+            self.s_maxoverlay,
+        )
+        view_form.addRow(
             labeled("Display downsampling method", self.s_ds_backend.toolTip()),
             self.s_ds_backend,
         )
@@ -969,7 +987,7 @@ class GroupsPanel:
             self.s_accthr, self.s_connect, self.s_cell, self.s_expand, self.s_maxexp,
             self.s_maxinplane, self.s_cyl_shell, self.s_cyl_axial,
             self.s_backend, self.s_compute_backend,
-            self.s_voxel, self.s_maxdisp,
+            self.s_voxel, self.s_maxdisp, self.s_maxoverlay,
             self.s_ds_backend, self.s_ptsize, self.s_active_pt, self.s_inactive_pt,
         ]
         for w in self._settings_controls:
@@ -1017,17 +1035,16 @@ class GroupsPanel:
         )
 
     def _read_form_view(self) -> ViewSettings:
-        # Preserve fields not exposed in the form (axis_*).
-        old = self.win.settings.view
-        return ViewSettings(
+        # Fields not in the form (axis_*, cloud_cache_max_points, ...) keep their values.
+        return dataclass_replace(
+            self.win.settings.view,
             base_point_size=self.s_ptsize.value(),
             active_point_size=self.s_active_pt.value(),
             inactive_point_size=self.s_inactive_pt.value(),
             display_voxel_size_mm=self.s_voxel.value(),
             display_max_points=self.s_maxdisp.value(),
+            overlay_max_points=self.s_maxoverlay.value(),
             display_downsample_backend=self.s_ds_backend.currentText(),
-            axis_size_mm=old.axis_size_mm,
-            axis_margin_mm=old.axis_margin_mm,
         )
 
     # ------------------------------------------------------------------
@@ -1159,6 +1176,7 @@ class GroupsPanel:
             self.s_backend.setCurrentIndex(idx if idx >= 0 else 0)
             self.s_voxel.setValue(v.display_voxel_size_mm)
             self.s_maxdisp.setValue(v.display_max_points)
+            self.s_maxoverlay.setValue(int(getattr(v, "overlay_max_points", 1_000_000)))
             self.s_ds_backend.setCurrentText(
                 getattr(v, "display_downsample_backend", "auto")
             )
