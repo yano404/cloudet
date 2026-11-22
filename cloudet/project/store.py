@@ -557,10 +557,12 @@ def _write_kind_inlier_files(
 def _cleanup_kind_inlier_files(
     groups_dir: Path, group_id: int, kind_token: str, written: set[str]
 ) -> None:
-    """Remove stale ``group_XXX_{kind}*_indices.npy`` not rewritten this save."""
-    prefix = f"group_{int(group_id):03d}_{kind_token}"
-    for leftover in groups_dir.glob(f"{prefix}*_indices.npy"):
-        if leftover.name not in written:
+    """Remove stale ``group_XXX_{kind}<k>_indices.npy`` not rewritten this save (cloudet's names only)."""
+    import re
+
+    own = re.compile(rf"group_{int(group_id):03d}_{kind_token}\d+_indices\.npy")
+    for leftover in groups_dir.glob(f"group_{int(group_id):03d}_{kind_token}*_indices.npy"):
+        if own.fullmatch(leftover.name) and leftover.name not in written:
             leftover.unlink()
 
 

@@ -8,11 +8,16 @@ registration, markers, the CLI) decides what a readable group is through
 - every plane / cylinder / circle of its ``fit`` can be read (a group is never
   loaded with parts of it silently dropped).
 
-Editing a group (the GUI) also needs its points:
-``group_<id>_indices.npy`` must exist with a valid integer-array header
-(``require_indices=True``). Groups written without indices (allowed by
-:func:`~cloudet.project.store.save_group`) are read by registration and the
-CLI and kept untouched, but not editable, in the GUI.
+Editing a group (the GUI, ``editable=True``) also needs everything the
+editor understands and nothing it would drop: ``group_<id>_indices.npy`` must
+exist with a valid integer-array header, and ``fit`` may hold only
+``planes`` / ``cylinders`` / ``circles`` (an older flat ``fit`` with
+``normal`` / ``d``, or unknown keys, would be lost on the next save). Such
+groups are read by registration and the CLI and kept untouched, but not
+editable, in the GUI.
+
+Only canonical names belong to cloudet: ``group_<id>`` with the id written
+as ``f"{id:03d}"`` (``group_00.json`` is somebody else's file).
 
 Any failure while reading one group makes that group unreadable, with the
 reason; it never hides the other groups.
@@ -42,6 +47,7 @@ from cloudet.project.schema import circle_from_json, cylinder_from_json, migrate
 
 __all__ = [
     "GROUP_FILE",
+    "owned_id",
     "commit_groups",
     "recover",
     "scan_group_docs",
@@ -53,8 +59,18 @@ log = logging.getLogger(__name__)
 STAGING = ".groups-new"
 RETIRED = ".groups-old"
 # Files cloudet writes for a group; anything else in groups/ is left alone.
-GROUP_FILE = re.compile(r"group_(\d+)(?:\.json|\.ply|_indices\.npy|_(?:p|cyl|cir)\d+_indices\.npy)")
-_GROUP_JSON = re.compile(r"group_(\d+)\.json")
+GROUP_FILE = re.compile(r"group_(\d{3,})(?:\.json|\.ply|_indices\.npy|_(?:p|cyl|cir)\d+_indices\.npy)")
+_GROUP_JSON = re.compile(r"group_(\d{3,})\.json")
+EDITABLE_FIT_KEYS = frozenset({"planes", "cylinders", "circles"})
+
+
+def owned_id(name: str, pattern: re.Pattern = GROUP_FILE) -> int | None:
+    """The group id of a file cloudet writes (canonical name only), else None."""
+    m = pattern.fullmatch(name)
+    if m is None:
+        return None
+    gid = int(m.group(1))
+    return gid if m.group(1) == f"{gid:03d}" else None
 _ENTITY_PARSERS = (("planes", plane_from_json), ("cylinders", cylinder_from_json), ("circles", circle_from_json))
 
 
@@ -101,7 +117,7 @@ def _check_indices(path: Path) -> None:
         raise ValueError(f"point indices file holds {dtype} {shape}, not integers")
 
 
-def _read_group_doc(gdir: Path, gid: int, path: Path, require_indices: bool) -> dict:
+def _read_group_doc(gdir: Path, gid: int, path: Path, editable: bool) -> dict:
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
     if not isinstance(raw, dict):
@@ -109,17 +125,21 @@ def _read_group_doc(gdir: Path, gid: int, path: Path, require_indices: bool) -> 
     doc = migrate_group_doc(raw)
     if int(doc["group_id"]) != gid:
         raise ValueError(f"names group {doc['group_id']!r}")
-    _check_fit(doc.get("fit"))
+    fit = doc.get("fit")
+    _check_fit(fit)
+    if editable and isinstance(fit, dict) and set(fit) - EDITABLE_FIT_KEYS:
+        extra = ", ".join(sorted(set(fit) - EDITABLE_FIT_KEYS))
+        raise ValueError(f"fit holds {extra} (an older or foreign layout): not editable here")
     indices = gdir / f"group_{gid:03d}_indices.npy"
-    if require_indices or indices.exists():
+    if editable or indices.exists():
         _check_indices(indices)
     return doc
 
 
-def scan_group_docs(d: Path, *, require_indices: bool = False) -> tuple[list[dict], dict[int, str]]:
+def scan_group_docs(d: Path, *, editable: bool = False) -> tuple[list[dict], dict[int, str]]:
     """Readable group documents of scan folder ``d`` (by id), and the others (id -> reason).
 
-    ``require_indices``: also require the point indices file (for editing).
+    ``editable``: also require what the editor needs (see the module docstring).
     """
     d = Path(d)
     recover(d)
@@ -128,12 +148,11 @@ def scan_group_docs(d: Path, *, require_indices: bool = False) -> tuple[list[dic
         return [], {}
     docs, bad = [], {}
     for path in sorted(gdir.glob("group_*.json")):
-        m = _GROUP_JSON.fullmatch(path.name)
-        if m is None:
+        gid = owned_id(path.name, _GROUP_JSON)
+        if gid is None:
             continue
-        gid = int(m.group(1))
         try:
-            docs.append(_read_group_doc(gdir, gid, path, require_indices))
+            docs.append(_read_group_doc(gdir, gid, path, editable))
         except Exception as e:  # one broken group never hides the others
             bad[gid] = f"{path.name}: {type(e).__name__}: {e}"
     docs.sort(key=lambda doc: int(doc["group_id"]))
@@ -169,8 +188,8 @@ def commit_groups(d: Path, write: Callable[[Path], None], replaced: Iterable[int
         staged.mkdir(parents=True)
         if gdir.is_dir():
             for p in gdir.iterdir():
-                m = GROUP_FILE.fullmatch(p.name)
-                if m is not None and int(m.group(1)) in replaced:
+                gid = owned_id(p.name)
+                if gid is not None and gid in replaced:
                     continue
                 if p.is_dir():
                     shutil.copytree(p, staged / p.name, copy_function=_link_or_copy)

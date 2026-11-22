@@ -824,3 +824,109 @@ def test_inlier_positions_match_the_reference_lookup(tmp_path):
         np.save(d / "groups" / "group_000_p0_indices.npy", bad)
         got = load_group_fit(d, 0, gidx)["planes"][0]
         assert reference(gidx, bad) is None and "inlier_local" not in got
+
+
+# -- re-review: lossy layouts, untouched files, foreign names, manifest -------
+
+
+def _set_fit(gdir, gid, fit):
+    import json
+
+    p = gdir / f"group_{gid:03d}.json"
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc["fit"] = fit
+    p.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_older_flat_fit_is_not_editable_and_survives_saving(tmp_path):
+    from cloudet.registration.multiscan import load_phase_docs
+
+    points, gdir = _saved_scan(tmp_path, n_groups=2)
+    _set_fit(gdir, 0, {"normal": [0, 0, 1], "d": 0.5, "status": "ok"})  # what registration still reads
+    before = (gdir / "group_000.json").read_bytes()
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    assert m.doc().ids == (1,) and "not editable" in m.doc().unreadable[0]
+    m.update_group(1, name="renamed")
+    m.save()
+    assert (gdir / "group_000.json").read_bytes() == before
+    assert 0 in [d["group_id"] for d in load_phase_docs(tmp_path, "s1", PHASE_REGISTER)]
+
+
+def test_unchanged_groups_keep_their_files(tmp_path):
+    """Saving rewrites only changed groups: the others keep the very same files (inodes)."""
+    points, gdir = _saved_scan(tmp_path)
+    inodes = {p.name: p.stat().st_ino for p in gdir.iterdir() if not p.name.startswith("group_001")}
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    m.update_group(1, name="renamed")
+    m.save()
+    assert {n: (gdir / n).stat().st_ino for n in inodes} == inodes
+
+
+def test_files_near_cloudet_names_survive_saving_a_fitted_group(tmp_path):
+    points, gdir = _saved_scan(tmp_path, n_groups=2)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    m.update_group(1, fit=_fit(1))
+    m.save()
+    keep = {"group_001_p0_backup_indices.npy": b"mine", "group_00.json": (gdir / "group_000.json").read_bytes(),
+            "group_01.json": b"{}"}
+    for name, data in keep.items():
+        (gdir / name).write_bytes(data)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")  # group_00.json is not a second group 0
+    assert m.doc().ids == (0, 1)
+    m.update_group(1, name="renamed")
+    m.delete_groups([0])
+    m.save()
+    for name, data in keep.items():
+        assert (gdir / name).read_bytes() == data, name
+
+
+def test_save_reads_the_source_before_touching_groups(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    before = _snapshot(gdir)
+
+    def moved(sid):
+        raise FileNotFoundError("the PLY was moved")
+
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points, source_for=moved,
+                               detection_for=lambda: None)
+    m = ProjectModel(repo)
+    m.open_scan("s1")
+    m.delete_groups([2])
+    with pytest.raises(FileNotFoundError):
+        m.save()
+    assert _snapshot(gdir) == before and m.is_dirty()
+
+
+def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkeypatch, caplog):
+    import cloudet.project.model as model_mod
+    from cloudet.fit.picking import PickParams
+    from cloudet.project.store import SourceInfo
+
+    points, gdir = _saved_scan(tmp_path)
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points,
+                               source_for=lambda sid: SourceInfo(path="x.ply", n_points=len(points)),
+                               detection_for=PickParams)
+
+    def broken(*a, **k):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(model_mod, "save_manifest", broken)
+    m = ProjectModel(repo)
+    m.open_scan("s1")
+    m.delete_groups([2])
+    assert m.save() is True and not m.is_dirty()
+    assert not (gdir / "group_002.json").exists()
+    assert "manifest.json could not be written" in caplog.text
+
+
+def test_marker_table_reports_groups_it_cannot_read(tmp_path):
+    from cloudet.registration.multiscan import sticker_table
+
+    points, gdir = _saved_scan(tmp_path)
+    (gdir / "group_001.json").write_text("[]", encoding="utf-8")
+    _rows, merged = sticker_table(tmp_path, ["s1"])
+    assert any("s1: group 1 not used" in w for w in merged.warnings), merged.warnings

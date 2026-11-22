@@ -40,6 +40,7 @@ from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
 from cloudet.project.store import _jsonable_fit_summary, load_group_docs, load_manifest
+from cloudet.project.group_files import scan_group_docs
 from cloudet.registration.markers import load_markers, markers_path, save_markers
 from cloudet.registration.scans import (
     Scan,
@@ -344,11 +345,17 @@ def sticker_table(
     docs = dict(docs or {})
     rows: list[StickerRow] = []
     circles = []
+    skipped: list[str] = []
     for sid in scan_ids:
-        d = docs[sid] if sid in docs else load_scan_docs(root, sid)
+        if sid in docs:
+            d = docs[sid]
+        else:
+            d, bad = scan_group_docs(scan_dir(root, sid))
+            skipped += [f"{sid}: group {gid} not used, it cannot be read ({why})" for gid, why in sorted(bad.items())]
         rows += _rows_of(sid, d, select)
         circles += circles_from_docs(d, sid, select=select)
     merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, scans=scan_ids)
+    merged.warnings[:0] = skipped  # shown with the marker table and before export
     name_of = {
         (o.scan, o.note): o.marker for o in merged.markers.observations if o.kind == STICKER_CLASS
     }

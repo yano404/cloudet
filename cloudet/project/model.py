@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -28,7 +29,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from cloudet.project.group_files import GROUP_FILE, commit_groups, scan_group_docs, warn_unreadable
+from cloudet.project.group_files import commit_groups, owned_id, scan_group_docs, warn_unreadable
 from cloudet.project.store import (
     SourceInfo,
     _jsonable_fit_summary,
@@ -58,6 +59,8 @@ __all__ = [
     "thaw",
 ]
 
+
+log = logging.getLogger(__name__)
 
 PHASES = (PHASE_REGISTER, PHASE_MEASURE)
 ENTITY_KINDS = ("plane", "cylinder", "circle")
@@ -517,7 +520,7 @@ class DiskGroupRepository:
 
     def load(self, phase: str, sid: str) -> LoadedScan:
         d = self.folder(phase, sid)
-        docs, bad = scan_group_docs(d, require_indices=True)
+        docs, bad = scan_group_docs(d, editable=True)
         out = []
         for doc in docs:
             gid = int(doc["group_id"])
@@ -545,7 +548,7 @@ class DiskGroupRepository:
         hit = self._peek_cache.get(d)
         if hit is not None and hit[0] == sig:
             return list(hit[1])
-        docs, _bad = scan_group_docs(d, require_indices=True)
+        docs, _bad = scan_group_docs(d, editable=True)
         out = [GroupSummary.from_doc(doc) for doc in docs]
         self._peek_cache[d] = (_dir_signature(d / "groups"), tuple(out))
         return out
@@ -564,6 +567,9 @@ class DiskGroupRepository:
                 if len(g.indices) and int(g.indices.max()) >= len(points):
                     raise ValueError(f"{sid}/{g.name}: indices exceed the cloud ({len(points):,} points)")
         detection = self.detection_for() if self.detection_for is not None else None
+        # Everything that may fail runs before the swap (reading the source
+        # PLY header included); nothing after it can turn a done save into an error.
+        source = self.source_for(sid) if self.source_for is not None else None
 
         def write(root: Path) -> None:
             for g in groups:
@@ -578,10 +584,12 @@ class DiskGroupRepository:
                 )
 
         commit_groups(d, write, replaced={g.id for g in groups} | delete)
-        source = self.source_for(sid) if self.source_for is not None else None
         if source is not None and detection is not None:
-            n = sum(1 for p in (d / "groups").glob("group_*.json") if GROUP_FILE.fullmatch(p.name))
-            save_manifest(d, source, detection, n_groups=n)
+            n = sum(1 for p in (d / "groups").glob("group_*.json") if owned_id(p.name) is not None)
+            try:
+                save_manifest(d, source, detection, n_groups=n)
+            except OSError as e:  # the groups are saved; the manifest is a summary of them
+                log.warning("%s: groups saved, but manifest.json could not be written (%s)", d, e)
 
 
 # ---------------------------------------------------------------------------
