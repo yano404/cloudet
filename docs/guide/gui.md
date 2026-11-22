@@ -110,7 +110,11 @@ or is new (no `manifest.json` or saved groups):
   closed scans as needed; closing or changing workspace asks if any are still
   dirty. The first visit
   of a scan that loads the PLY builds its display / pick caches; later visits
-  reuse them.
+  reuse them. `cloudet cache <project>` builds them for every scan ahead of
+  time (see the CLI guide), so even the first switch only loads them. The pick
+  index and the coloured points of large groups are prepared in the
+  background: the scan can be viewed and used while they finish (a pick waits
+  for the index if it is not ready yet).
 - Check a scan in the list to show its cloud with the open scan (view only;
   picking stays on the open scan). In Mark/Register, **markers are always drawn**
   for the open scan and for checked scans: sticker rings from groups, and cone
