@@ -310,3 +310,54 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert win.scans_panel.sc_reg_cb.isChecked() and not win.scans_panel.sc_reg_cb.isEnabled()
     assert win.registration_dock.isHidden() and win.markers_dock.isHidden()
     np.testing.assert_allclose(win.scans_panel._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
+
+
+def test_compute_edges_runs_one_at_a_time(qapp, project, monkeypatch):
+    """Pressing Compute edges again while edges are computed starts nothing
+    (the button is disabled and the action refuses); after the run ends, a
+    press starts a new run."""
+    import threading
+    import time
+
+    import cloudet.ui.registration_panel as registration_panel
+    from cloudet.registration.run import EdgeSet
+
+    release = threading.Event()
+    calls = []
+
+    def blocking_edges(root, params, *, force=False, progress=None, cancelled=None):
+        calls.append(threading.get_ident())
+        release.wait(10)
+        return EdgeSet()
+
+    monkeypatch.setattr(registration_panel, "compute_edges", blocking_edges)
+    root, _ = project
+    win = _Harness(root)
+    panel = win.registration_panel
+    btn = panel.rg_edges_btn
+    assert btn.isEnabled()
+
+    btn.click()
+    first = panel._rg_worker
+    assert first is not None and first.isRunning()
+    assert not btn.isEnabled()
+    btn.click()  # disabled: ignored
+    panel._rg_compute()  # the action itself refuses too (e.g. a shortcut)
+    panel._rg_compute(force=True)
+    assert panel._rg_worker is first
+    assert win.findChildren(registration_panel._EdgeWorker) == [first]
+
+    release.set()
+    assert first.wait(10000)
+    deadline = time.monotonic() + 10
+    while panel._rg_worker is not None and time.monotonic() < deadline:
+        qapp.processEvents()
+    assert panel._rg_worker is None and btn.isEnabled()
+    assert len(calls) == 1
+
+    btn.click()  # once finished, a new run starts
+    assert panel._rg_worker is not None and panel._rg_worker is not first
+    assert panel._rg_worker.wait(10000)
+    while panel._rg_worker is not None:
+        qapp.processEvents()
+    assert len(calls) == 2
