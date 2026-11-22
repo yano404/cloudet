@@ -1177,12 +1177,12 @@ class UvPanel:
             self.win._status(f"the fit ended on {same} (a rim fit already); click nearer the sticker centre")
             return
         moved = float(np.linalg.norm(np.cross(center - click, plane.normal)))
-        warn = (
-            f"  ⚠ centre {moved:.1f} mm from the click: check the circle (click nearer the centre)"
-            if moved > self.CLICK_MOVED_WARN_MM else ""
+        far = (
+            [f"centre {moved:.1f} mm from the click: check the circle (click nearer the centre)"]
+            if moved > self.CLICK_MOVED_WARN_MM else []
         )
         self._store_rim_fit(g, p, pts, local[sel], cir_res, "rim_click", time.perf_counter() - t0,
-                            note=f"marker from a click, moved {moved:.1f} mm", warn=warn)
+                            note=f"marker from a click, moved {moved:.1f} mm", warnings=far)
 
     def _precise_circle_near(self, g, p, plane, xyz, radius):
         """Name of a stored rim-fit circle on this face within ``radius`` (in-plane) of ``xyz``."""
@@ -1196,8 +1196,11 @@ class UvPanel:
                 return str(c.get("name") or f"cir{c.get('circle_index', 0)}")
         return None
 
-    def _store_rim_fit(self, g, p, pts, local, cir_res, how, fit_s, *, note, warn=""):
-        """Store a rim fit (``how``: uv_selection / rim_click) as the next circle of ``g``."""
+    def _store_rim_fit(self, g, p, pts, local, cir_res, how, fit_s, *, note, warnings=()):
+        """Store a rim fit (``how``: uv_selection / rim_click) as the next circle of ``g``.
+
+        ``warnings`` are kept with the circle (Markers table, status).
+        """
         subset = pts[local]
         marker = marker_circle_stats(subset, cir_res.circle, cir_res.inlier_mask, height_points=pts)
         cir_local = np.asarray(local, dtype=np.int64)[np.flatnonzero(cir_res.inlier_mask)]
@@ -1225,7 +1228,7 @@ class UvPanel:
                 "mismatch": 0.0,
                 "feature_coverage": 1.0,
                 "ring_coverage": 1.0,
-                "warnings": [],
+                "warnings": list(warnings),
             },
         }
         with self.win.model.transaction():
@@ -1253,7 +1256,8 @@ class UvPanel:
         self.win._status(
             f"{g['name']}: {name} Φ={cir_res.circle.diameter_mm:.3f}mm "
             f"radial mad≈{mad*1e3:.0f}um{extra} {cir_res.status} "
-            f"({note} / {plane_label(p)}; {n_circles} circle(s) on this group){warn}"
+            f"({note} / {plane_label(p)}; {n_circles} circle(s) on this group)"
+            + "".join(f"  ⚠ {w}" for w in warnings)
         )
 
     def _refit_uv_selection(self):

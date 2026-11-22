@@ -287,6 +287,7 @@ def test_click_fit_reports_a_far_move_and_refuses_a_stored_circle(qapp, monkeypa
     monkeypatch.setattr(uv_mod, "rim_fit_from_seed", shifted)
     assert _arm_and_click(w, [24.0, 0.0, 0.0])  # "ends" at x=29, 5 mm from the click
     assert len(w.circles()) == 2 and "5.0 mm from the click" in w.status_messages[-1]
+    assert any("5.0 mm from the click" in x for x in w.circles()[1]["feature_quality"]["warnings"])  # kept
     assert _arm_and_click(w, [-21.0, 0.0, 0.0])  # "ends" at x=-16 … not on a stored one: stored
     assert len(w.circles()) == 3
     monkeypatch.setattr(uv_mod, "rim_fit_from_seed",
