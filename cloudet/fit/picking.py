@@ -12,6 +12,7 @@ from ``PickParams``.
 from __future__ import annotations
 
 import time
+import weakref
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -34,6 +35,9 @@ __all__ = [
 ]
 
 _EXPAND_MAX_CELLS = 160
+# Refits after the first accumulation look only at points within
+# accumulate_threshold_mm + this of the first plane (see _SlabPool).
+_SLAB_POOL_MARGIN_MM = 3.0
 
 
 @dataclass(frozen=True)
@@ -225,8 +229,8 @@ def _connected_indices(
     else:
         iu_np = np.floor((uu - uu.min()) / cs).astype(np.int64)
         iv_np = np.floor((vv - vv.min()) / cs).astype(np.int64)
-        counts = np.zeros((int(iu_np.max()) + 1, int(iv_np.max()) + 1), dtype=np.int64)
-        np.add.at(counts, (iu_np, iv_np), 1)
+        shape = (int(iu_np.max()) + 1, int(iv_np.max()) + 1)
+        counts = np.bincount(iu_np * shape[1] + iv_np, minlength=shape[0] * shape[1]).reshape(shape)
         center_np = center
         umin_f = float(uu.min())
         vmin_f = float(vv.min())
@@ -295,11 +299,15 @@ def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
     if size >= n:
         return np.arange(n, dtype=np.int64)
     if size * 8 < n:
+        # The sorted distinct draws so far, as np.unique would give them, but
+        # from a mark per index instead of re-sorting every round.
+        seen = np.zeros(n, dtype=bool)
         buf = np.empty(0, dtype=np.int64)
         while len(buf) < size:
             need = size - len(buf)
             draw = rng.integers(0, n, size=max(need * 2, need + 1024), dtype=np.int64)
-            buf = np.unique(np.concatenate([buf, draw]))
+            seen[draw] = True
+            buf = np.flatnonzero(seen)
         rng.shuffle(buf)
         return buf[:size]
     return rng.choice(n, size=size, replace=False).astype(np.int64, copy=False)
@@ -431,6 +439,67 @@ def _progressive_refine_plane(
     return plane, float(R)
 
 
+_BOUNDS: dict = {}  # id(points) -> (weakref to points, lo, hi); clouds are not edited in place
+
+
+def _bounds(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Bounding box of ``points``, remembered per array (a column at a time: 7x faster than axis=0)."""
+    hit = _BOUNDS.get(id(points))
+    if hit is not None and hit[0]() is points:
+        return hit[1], hit[2]
+    lo = np.array([points[:, k].min() for k in range(3)])
+    hi = np.array([points[:, k].max() for k in range(3)])
+    try:
+        ref = weakref.ref(points)
+    except TypeError:
+        return lo, hi
+    for key in [k for k, v in _BOUNDS.items() if v[0]() is None] + list(_BOUNDS)[:-3]:
+        _BOUNDS.pop(key, None)
+    _BOUNDS[id(points)] = (ref, lo, hi)
+    return lo, hi
+
+
+class _SlabPool:
+    """Candidates for the refits of one accumulation, cut once (NumPy, no in-plane cap).
+
+    The first plane's distances are computed for every point once; the points
+    within ``threshold + margin`` form the pool. A point outside the pool can
+    be within ``threshold`` of a later plane only if the two planes' distances
+    differ by more than ``margin`` somewhere in the cloud's bounding box. That
+    difference is linear in position, so it is checked at the box's 8
+    corners; when it is too large the full cloud is scanned again. Either way
+    the selected indices are exactly those of a full scan.
+    """
+
+    def __init__(self, points: np.ndarray, plane: Plane, threshold: float, margin: float):
+        self.points = points
+        self.plane = plane
+        self.threshold = float(threshold)
+        self.margin = float(margin)
+        d = plane.distances(points)
+        self.first = np.flatnonzero(d <= self.threshold)
+        self.pool = np.flatnonzero(d <= self.threshold + self.margin)
+        lo, hi = _bounds(points)
+        self.corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        self.n_full_scans = 1
+
+    def _covers(self, plane: Plane) -> bool:
+        n0, d0 = np.asarray(self.plane.normal, dtype=np.float64), float(self.plane.d)
+        n1, d1 = np.asarray(plane.normal, dtype=np.float64), float(plane.d)
+        best = np.inf
+        for sign in (1.0, -1.0):  # (n, d) and (-n, -d) are the same plane
+            diff = self.corners @ (sign * n1 - n0) + (sign * d1 - d0)
+            best = min(best, float(np.max(np.abs(diff))))
+        scale = float(np.max(np.abs(self.corners))) + 1.0
+        return best <= self.margin - 1e-9 * scale
+
+    def select(self, plane: Plane) -> np.ndarray:
+        if self._covers(plane):
+            return self.pool[plane.distances(self.points[self.pool]) <= self.threshold]
+        self.n_full_scans += 1
+        return np.flatnonzero(plane.distances(self.points) <= self.threshold)
+
+
 def _accumulate_with_refit(
     points: np.ndarray,
     clicked: np.ndarray,
@@ -446,16 +515,21 @@ def _accumulate_with_refit(
     dist_s = lsq_s = connect_s = 0.0
 
     t0 = time.perf_counter()
-    idx = _select_candidates(
-        points,
-        plane,
-        clicked,
-        params,
-        inplane_radius_mm=cap,
-        connect=False,
-        compute_backend=compute_backend,
-        device_points=device_points,
-    )
+    pool = None
+    if cap is None and get_context(compute_backend, n_points=len(points)).name != "cupy":
+        pool = _SlabPool(points, plane, params.accumulate_threshold_mm, _SLAB_POOL_MARGIN_MM)
+        idx = pool.first
+    else:
+        idx = _select_candidates(
+            points,
+            plane,
+            clicked,
+            params,
+            inplane_radius_mm=cap,
+            connect=False,
+            compute_backend=compute_backend,
+            device_points=device_points,
+        )
     dist_s += time.perf_counter() - t0
     if len(idx) == 0:
         raise ValueError("accumulation selected no points")
@@ -469,16 +543,19 @@ def _accumulate_with_refit(
         )
         lsq_s += time.perf_counter() - t1
         t2 = time.perf_counter()
-        new_idx = _select_candidates(
-            points,
-            new_plane,
-            clicked,
-            params,
-            inplane_radius_mm=cap,
-            connect=False,
-            compute_backend=compute_backend,
-            device_points=device_points,
-        )
+        if pool is not None:
+            new_idx = pool.select(new_plane)
+        else:
+            new_idx = _select_candidates(
+                points,
+                new_plane,
+                clicked,
+                params,
+                inplane_radius_mm=cap,
+                connect=False,
+                compute_backend=compute_backend,
+                device_points=device_points,
+            )
         dist_s += time.perf_counter() - t2
         if len(new_idx) < 3:
             break
@@ -507,6 +584,8 @@ def _accumulate_with_refit(
             timings.get("accumulate_connect_s", 0.0) + connect_s
         )
         timings["n_candidates"] = int(len(idx))
+        if pool is not None:
+            timings["accumulate_full_scans"] = pool.n_full_scans
     return idx, plane
 
 
