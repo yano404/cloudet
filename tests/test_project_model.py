@@ -115,17 +115,17 @@ def test_scandoc_normalizes_view():
 
     d = ScanDoc.make(
         [_g(2), _g(5, fit=_fit(1))],
-        disk_fp="",
+        disk={},
         view=ScanView(active_group_id=9, hidden=frozenset({2, 7}), focus="plane", plane_index=3),
     )
     assert d.view.active_group_id == 2
     assert d.view.hidden == {2}
     assert d.view.focus == "group"  # group 2 has no planes
     assert d.next_group_id == 6
-    d = ScanDoc.make([_g(5, fit=_fit(2, 1))], disk_fp="", view=ScanView(focus="circle", plane_index=9))
+    d = ScanDoc.make([_g(5, fit=_fit(2, 1))], disk={}, view=ScanView(focus="circle", plane_index=9))
     assert (d.view.focus, d.view.plane_index, d.view.circle_index) == ("circle", 0, 0)
     with pytest.raises(ValueError):
-        ScanDoc.make([_g(1), _g(1)], disk_fp="")
+        ScanDoc.make([_g(1), _g(1)], disk={})
 
 
 # -- commands ----------------------------------------------------------------
@@ -537,7 +537,6 @@ def test_unreadable_group_survives_saving_the_scan(tmp_path):
 def test_corrupt_group_json_does_not_hide_the_other_groups(tmp_path):
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_007.json").write_text("{ not json", encoding="utf-8")
-    (gdir / "group_000.ply").unlink()  # the PLY is derived from the cloud; not needed to edit
     m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
     assert m.doc().ids == (0, 1, 2)
@@ -545,7 +544,6 @@ def test_corrupt_group_json_does_not_hide_the_other_groups(tmp_path):
     m.update_group(1, name="x")
     m.save()
     assert (gdir / "group_007.json").read_text(encoding="utf-8") == "{ not json"
-    assert (gdir / "group_000.ply").exists()
 
 
 def test_save_deletes_only_groups_deleted_in_the_session():
@@ -641,3 +639,156 @@ def test_transaction_still_nests_commands():
         gid = m.add_group(np.arange(4))
         m.select(gid)
     assert [g.name for g in m.groups()] == ["x", f"G{gid}"]
+
+
+# -- review 2: partial groups, foreign files, odd corruption, commit failures ---
+
+
+def test_group_with_an_entity_that_cannot_be_read_is_kept_whole(tmp_path):
+    import json
+
+    points, gdir = _saved_scan(tmp_path, n_groups=2)
+    doc = json.loads((gdir / "group_000.json").read_text(encoding="utf-8"))
+    doc["fit"] = {"planes": [], "cylinders": [{"axis": "old format"}]}
+    (gdir / "group_000.json").write_text(json.dumps(doc), encoding="utf-8")
+    before = _snapshot(gdir)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    assert m.doc().ids == (1,)
+    assert "cylinder" in m.doc().unreadable[0]
+    m.update_group(1, name="renamed")
+    m.save()
+    after = _snapshot(gdir)
+    assert {k: v for k, v in after.items() if k.startswith("group_000")} == {
+        k: v for k, v in before.items() if k.startswith("group_000")
+    }
+
+
+def test_saving_rewrites_only_the_groups_that_changed(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    before = _snapshot(gdir)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    m.update_group(1, name="renamed")
+    m.save()
+    after = _snapshot(gdir)
+    for name, data in before.items():
+        if not name.startswith("group_001"):
+            assert after[name] == data, name
+    assert after["group_001.json"] != before["group_001.json"]
+
+
+def test_files_cloudet_does_not_own_survive_saving(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    foreign = {"group_000.json.bak": b"backup", "group_001_notes.txt": b"notes", "README": b"x"}
+    for name, data in foreign.items():
+        (gdir / name).write_bytes(data)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    m.update_group(0, name="edited")
+    m.delete_groups([1])
+    m.save()
+    for name, data in foreign.items():
+        assert (gdir / name).read_bytes() == data, name
+    assert not (gdir / "group_001.json").exists()
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        lambda gdir: (gdir / "group_000.json").write_text("[]", encoding="utf-8"),
+        lambda gdir: (gdir / "group_000.json").write_text('{"group_id": "zero"}', encoding="utf-8"),
+        lambda gdir: (gdir / "group_000_indices.npy").write_bytes(b""),
+        lambda gdir: (gdir / "group_000_indices.npy").write_bytes(b"\x93NUMPY garbage"),
+    ],
+    ids=["json-list", "json-bad-id", "indices-empty", "indices-garbage"],
+)
+def test_any_broken_group_is_unreadable_not_fatal(tmp_path, corrupt):
+    points, gdir = _saved_scan(tmp_path)
+    corrupt(gdir)
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
+    m = ProjectModel(repo)
+    m.open_scan("s1")
+    assert m.doc().ids == (1, 2) and set(m.doc().unreadable) == {0}
+    assert [s.id for s in repo.peek(PHASE_REGISTER, "s1")] == [1, 2]
+
+
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_save_that_fails_while_swapping_folders_leaves_the_files(tmp_path, monkeypatch, fail_at):
+    import cloudet.project.group_files as group_files
+
+    points, gdir = _saved_scan(tmp_path)
+    before = _snapshot(gdir)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    m.update_group(0, indices=np.arange(0, 30))
+    m.delete_groups([2])
+    real = group_files.os.rename
+    n = {"calls": 0}
+
+    def flaky(a, b):
+        n["calls"] += 1
+        if n["calls"] == fail_at:
+            raise OSError("rename failed")
+        return real(a, b)
+
+    monkeypatch.setattr(group_files.os, "rename", flaky)
+    with pytest.raises(OSError):
+        m.save()
+    monkeypatch.setattr(group_files.os, "rename", real)
+    assert _snapshot(gdir) == before
+    assert sorted(p.name for p in gdir.parent.iterdir() if p.name.startswith(".groups")) == []
+    assert m.is_dirty()
+
+
+def test_save_interrupted_between_the_two_renames_is_recovered_on_read(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    before = _snapshot(gdir)
+    gdir.rename(gdir.parent / ".groups-old")  # what a crash between the renames leaves
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    assert m.doc().ids == (0, 1, 2)
+    assert _snapshot(gdir) == before
+
+
+def test_unreadable_highest_id_is_not_reused(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    (gdir / "group_002_indices.npy").unlink()
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    assert m.doc().ids == (0, 1)
+    assert m.add_group(np.arange(5)) == 3
+    m.save()
+    assert not (gdir / "group_002_indices.npy").exists()  # G2 untouched, still unreadable
+    assert (gdir / "group_003.json").exists()
+
+
+def test_scandoc_refuses_ids_of_unreadable_groups():
+    with pytest.raises(ValueError, match="unreadable"):
+        ScanDoc.make([_g(1)], disk={}, unreadable={1: "broken"})
+
+
+def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
+    """Registration and markers skip the groups the GUI cannot read (no crash on a bad one).
+
+    A group written without point indices is readable everywhere but not
+    editable in the GUI, which keeps it untouched.
+    """
+    import json
+
+    from cloudet.project.store import load_group_docs
+    from cloudet.registration.multiscan import load_phase_docs
+
+    points, gdir = _saved_scan(tmp_path)
+    (gdir / "group_000.json").write_text("[]", encoding="utf-8")
+    doc = json.loads((gdir / "group_001.json").read_text(encoding="utf-8"))
+    doc["fit"] = {"circles": [{"broken": True}]}
+    (gdir / "group_001.json").write_text(json.dumps(doc), encoding="utf-8")
+    (gdir / "group_002_indices.npy").unlink()
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    assert m.doc().ids == () and set(m.doc().unreadable) == {0, 1, 2}
+    assert "not editable" in m.doc().unreadable[2]
+    assert [d["group_id"] for d in load_phase_docs(tmp_path, "s1", PHASE_REGISTER)] == [2]
+    assert [d["group_id"] for d in load_group_docs(tmp_path / "scans" / "s1")] == [2]
+    assert "group 0" in caplog.text and "group 1" in caplog.text

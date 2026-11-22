@@ -19,10 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
-import os
-import re
-import shutil
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -32,12 +28,12 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from cloudet.project.group_files import GROUP_FILE, commit_groups, scan_group_docs, warn_unreadable
 from cloudet.project.store import (
     SourceInfo,
     _jsonable_fit_summary,
     load_group_fit,
     load_group_indices,
-    migrate_group_doc,
     save_group,
     save_manifest,
 )
@@ -62,7 +58,6 @@ __all__ = [
     "thaw",
 ]
 
-log = logging.getLogger(__name__)
 
 PHASES = (PHASE_REGISTER, PHASE_MEASURE)
 ENTITY_KINDS = ("plane", "cylinder", "circle")
@@ -351,10 +346,10 @@ class ScanDoc:
     groups: tuple[Group, ...]
     next_group_id: int
     view: ScanView
-    disk_fp: str
-    # ids of the readable groups the repository holds; saving deletes exactly
-    # the ones no longer in ``groups`` (deleted in this session)
-    disk_ids: frozenset[int] = frozenset()
+    # the readable groups the repository holds: id -> digest. Saving writes
+    # the groups whose digest differs and deletes the ids no longer in
+    # ``groups`` (deleted in this session); unchanged groups are not touched.
+    disk: Mapping[int, str] = field(default_factory=FrozenDict)
     # groups the repository has but could not read: id -> reason. They are
     # never deleted or overwritten, and their ids are never reused.
     unreadable: Mapping[int, str] = field(default_factory=FrozenDict)
@@ -364,10 +359,9 @@ class ScanDoc:
         cls,
         groups: Sequence[Group],
         *,
-        disk_fp: str,
+        disk: Mapping[int, str],
         view: ScanView = ScanView(),
         next_group_id: int = 0,
-        disk_ids=frozenset(),
         unreadable: Mapping[int, str] | None = None,
     ) -> ScanDoc:
         groups = tuple(sorted(groups, key=lambda g: g.id))
@@ -383,8 +377,7 @@ class ScanDoc:
             groups=groups,
             next_group_id=next_id,
             view=_normalize_view(view, groups),
-            disk_fp=str(disk_fp),
-            disk_ids=frozenset(int(i) for i in disk_ids),
+            disk=FrozenDict({int(k): str(v) for k, v in disk.items()}),
             unreadable=unreadable,
         )
 
@@ -393,16 +386,27 @@ class ScanDoc:
         """A doc that matches disk."""
         if not isinstance(scan, LoadedScan):
             scan = LoadedScan(tuple(scan))
-        return cls.make(
-            scan.groups,
-            disk_fp=fingerprint(scan.groups),
-            disk_ids={g.id for g in scan.groups},
-            unreadable=scan.unreadable,
-        )
+        return cls.make(scan.groups, disk={g.id: g.digest for g in scan.groups}, unreadable=scan.unreadable)
 
     @cached_property
     def fingerprint(self) -> str:
         return fingerprint(self.groups)
+
+    @cached_property
+    def disk_fp(self) -> str:
+        """:func:`fingerprint` of what the repository holds."""
+        h = hashlib.sha1()
+        for gid in sorted(self.disk):
+            h.update(self.disk[gid].encode())
+        return h.hexdigest()
+
+    def changed_groups(self) -> tuple[Group, ...]:
+        """Groups whose content differs from the repository (new or edited)."""
+        return tuple(g for g in self.groups if self.disk.get(g.id) != g.digest)
+
+    def deleted_ids(self) -> tuple[int, ...]:
+        """Ids the repository holds that this session deleted."""
+        return tuple(sorted(set(self.disk) - set(self.ids)))
 
     @property
     def dirty(self) -> bool:
@@ -421,10 +425,9 @@ class ScanDoc:
     def evolve(self, *, groups: Sequence[Group] | None = None, view: ScanView | None = None) -> ScanDoc:
         return ScanDoc.make(
             self.groups if groups is None else groups,
-            disk_fp=self.disk_fp,
+            disk=self.disk,
             view=self.view if view is None else view,
             next_group_id=self.next_group_id,
-            disk_ids=self.disk_ids,
             unreadable=self.unreadable,
         )
 
@@ -448,7 +451,7 @@ class GroupRepository(Protocol):
     def peek(self, phase: str, sid: str) -> list[GroupSummary]: ...
 
     def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
-        """Write ``groups`` and remove the groups ``delete``; leave every other group alone."""
+        """Write ``groups`` (new or changed) and remove the groups ``delete``; leave every other group alone."""
 
 
 @dataclass
@@ -473,9 +476,6 @@ class InMemoryRepository:
         self.data[(phase, sid)] = tuple(sorted([*kept, *groups], key=lambda g: g.id))
 
 
-_GROUP_JSON = re.compile(r"group_(\d+)\.json")
-
-
 def _dir_signature(groups_dir: Path) -> tuple:
     try:
         return tuple(
@@ -484,35 +484,6 @@ def _dir_signature(groups_dir: Path) -> tuple:
         )
     except OSError:
         return ()
-
-
-def _read_group_docs(d: Path) -> tuple[list[dict], dict[int, str]]:
-    """Group documents of ``d/groups`` that can be loaded, and the others (id -> reason).
-
-    One definition of "readable" for :meth:`DiskGroupRepository.load` and
-    :meth:`~DiskGroupRepository.peek`: the JSON parses, names its own id, and
-    the point indices file exists. A bad group never hides the others.
-    """
-    gdir = d / "groups"
-    docs, bad = [], {}
-    for path in sorted(gdir.glob("group_*.json")):
-        m = _GROUP_JSON.fullmatch(path.name)
-        if m is None:
-            continue
-        gid = int(m.group(1))
-        try:
-            with open(path, encoding="utf-8") as f:
-                doc = migrate_group_doc(json.load(f))
-            if int(doc["group_id"]) != gid:
-                raise ValueError(f"names group {doc['group_id']}")
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            bad[gid] = f"{path.name}: {e}"
-            continue
-        if not (gdir / f"group_{gid:03d}_indices.npy").is_file():
-            bad[gid] = f"{path.name}: point indices file is missing"
-            continue
-        docs.append(doc)
-    return docs, bad
 
 
 @dataclass
@@ -524,9 +495,10 @@ class DiskGroupRepository:
     Saving needs ``points_for(sid)`` (the scan's source cloud, to write each
     group's PLY); with ``source_for(sid)`` it also writes ``manifest.json``.
 
-    Saving is all-or-nothing per scan: every file is first written to a
-    staging folder, and ``groups/`` is touched only once that succeeded.
-    Groups that could not be read are never touched.
+    Which groups are readable, and how a save replaces ``groups/`` all at
+    once, is :mod:`cloudet.project.group_files`. Saving writes only the groups
+    it is given; groups that could not be read and files cloudet does not
+    own are never touched.
     """
 
     root: Path | None = None
@@ -545,15 +517,12 @@ class DiskGroupRepository:
 
     def load(self, phase: str, sid: str) -> LoadedScan:
         d = self.folder(phase, sid)
-        if not (d / "groups").is_dir():
-            return LoadedScan()
-        docs, bad = _read_group_docs(d)
+        docs, bad = scan_group_docs(d, require_indices=True)
         out = []
         for doc in docs:
             gid = int(doc["group_id"])
             try:
                 indices = load_group_indices(d, gid)
-                fit = load_group_fit(d, gid, indices)
                 coarse, clicked = doc.get("coarse_plane"), doc.get("clicked")
                 out.append(
                     Group(
@@ -562,34 +531,31 @@ class DiskGroupRepository:
                         indices=indices,
                         clicked=None if not clicked else np.asarray(clicked, dtype=np.float64),
                         coarse_plane=None if not coarse else np.asarray(coarse, dtype=np.float64),
-                        fit=fit,
+                        fit=load_group_fit(d, gid, indices),
                     )
                 )
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                bad[gid] = f"group_{gid:03d}: {e}"
-        for gid, why in sorted(bad.items()):
-            log.warning("%s: group %d is not loaded and will be kept as is (%s)", d, gid, why)
+            except Exception as e:  # reading one group: any failure makes it unreadable
+                bad[gid] = f"group_{gid:03d}: {type(e).__name__}: {e}"
+        warn_unreadable(d, bad)
         return LoadedScan(tuple(out), bad)
 
     def peek(self, phase: str, sid: str) -> list[GroupSummary]:
         d = self.folder(phase, sid)
-        gdir = d / "groups"
-        if not gdir.is_dir():
-            return []
-        sig = _dir_signature(gdir)
+        sig = _dir_signature(d / "groups")
         hit = self._peek_cache.get(d)
         if hit is not None and hit[0] == sig:
             return list(hit[1])
-        docs, _bad = _read_group_docs(d)
+        docs, _bad = scan_group_docs(d, require_indices=True)
         out = [GroupSummary.from_doc(doc) for doc in docs]
-        self._peek_cache[d] = (sig, tuple(out))
+        self._peek_cache[d] = (_dir_signature(d / "groups"), tuple(out))
         return out
 
     def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
         d = self.folder(phase, sid)
-        delete = sorted({int(i) for i in delete} - {g.id for g in groups})
-        gdir = d / "groups"
-        detection = None
+        delete = {int(i) for i in delete} - {g.id for g in groups}
+        if not groups and not delete:
+            return
+        points = None
         if groups:
             if self.points_for is None:
                 raise RuntimeError("DiskGroupRepository needs points_for to save")
@@ -597,16 +563,12 @@ class DiskGroupRepository:
             for g in groups:
                 if len(g.indices) and int(g.indices.max()) >= len(points):
                     raise ValueError(f"{sid}/{g.name}: indices exceed the cloud ({len(points):,} points)")
-            detection = self.detection_for() if self.detection_for is not None else None
-        elif not delete or not gdir.is_dir():
-            return
-        staging = d / ".groups-staging"
-        if staging.exists():
-            shutil.rmtree(staging)
-        try:
+        detection = self.detection_for() if self.detection_for is not None else None
+
+        def write(root: Path) -> None:
             for g in groups:
                 save_group(
-                    staging, g.id, g.name,
+                    root, g.id, g.name,
                     points=points[g.indices],
                     indices=g.indices,
                     coarse_plane=g.coarse_plane,
@@ -614,28 +576,12 @@ class DiskGroupRepository:
                     detection=detection,
                     fit_summary=None if g.fit is None else thaw(g.fit),
                 )
-            staged = sorted((staging / "groups").iterdir()) if groups else []
-            # commit: move the new files in (JSONs last, so a JSON never names a
-            # file that is not there yet), then remove what no group uses any
-            # more: the deleted groups and stale entity files of written ones.
-            gdir.mkdir(parents=True, exist_ok=True)
-            for f in sorted(staged, key=lambda p: p.suffix == ".json"):
-                os.replace(f, gdir / f.name)
-            fresh = {f.name for f in staged}
-            for gid in [*(g.id for g in groups), *delete]:
-                for old in sorted(_group_files(gdir, gid), key=lambda p: p.suffix != ".json"):
-                    if old.name not in fresh:
-                        old.unlink()
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+
+        commit_groups(d, write, replaced={g.id for g in groups} | delete)
         source = self.source_for(sid) if self.source_for is not None else None
         if source is not None and detection is not None:
-            save_manifest(d, source, detection, n_groups=len(groups))
-
-
-def _group_files(gdir: Path, gid: int) -> list[Path]:
-    stem = f"group_{int(gid):03d}"
-    return [*gdir.glob(f"{stem}.*"), *gdir.glob(f"{stem}_*")]
+            n = sum(1 for p in (d / "groups").glob("group_*.json") if GROUP_FILE.fullmatch(p.name))
+            save_manifest(d, source, detection, n_groups=n)
 
 
 # ---------------------------------------------------------------------------
@@ -864,8 +810,14 @@ class ProjectModel:
             d = self._docs.get((ph, sid))
             if d is None or not d.dirty:
                 return False
-            self._repo.save(ph, sid, d.groups, delete=sorted(d.disk_ids - set(d.ids)))
-            self._docs[(ph, sid)] = replace(d, disk_fp=d.fingerprint, disk_ids=frozenset(d.ids))
+            self._repo.save(ph, sid, d.changed_groups(), delete=d.deleted_ids())
+            self._docs[(ph, sid)] = ScanDoc.make(
+                d.groups,
+                disk={g.id: g.digest for g in d.groups},
+                view=d.view,
+                next_group_id=d.next_group_id,
+                unreadable=d.unreadable,
+            )
             self._touch("saved", sid)
             return True
 

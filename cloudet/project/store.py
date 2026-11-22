@@ -672,15 +672,20 @@ def load_group_doc(project_dir: str | Path, group_id: int) -> dict | None:
 
 
 def load_group_docs(project_dir: str | Path) -> list[dict]:
-    """Load all ``groups/group_*.json`` documents (sorted by group_id)."""
+    """Readable ``groups/group_*.json`` documents (sorted by group_id).
+
+    Readability is decided once, in :func:`cloudet.project.group_files.scan_group_docs`;
+    unreadable groups are skipped with a warning, so one broken file does not
+    stop registration, markers or the CLI.
+    """
+    from cloudet.project.group_files import recover, scan_group_docs, warn_unreadable
+
+    recover(Path(project_dir))
     groups_dir = Path(project_dir) / "groups"
     if not groups_dir.is_dir():
         raise FileNotFoundError(f"no groups/ directory in {project_dir}")
-    docs = []
-    for path in sorted(groups_dir.glob("group_*.json")):
-        with open(path, encoding="utf-8") as f:
-            docs.append(migrate_group_doc(json.load(f)))
-    docs.sort(key=lambda d: int(d["group_id"]))
+    docs, bad = scan_group_docs(Path(project_dir))
+    warn_unreadable(Path(project_dir), bad)
     return docs
 
 
@@ -692,7 +697,8 @@ def load_group_fit(
     """Restore ``fit`` (planes, cylinders, circles) from a saved group JSON.
 
     Attaches inlier arrays when ``group_*_{p|cyl|cir}*_indices.npy`` exist.
-    Returns None when the group has no usable fit entities.
+    Returns None when the group has no fit entities. An entity that cannot be
+    read raises (the caller marks the whole group unreadable).
     """
     doc = load_group_doc(project_dir, group_id)
     if not doc:
@@ -722,10 +728,7 @@ def load_group_fit(
     raw_planes = fit.get("planes")
     if isinstance(raw_planes, list):
         for p in raw_planes:
-            if not isinstance(p, dict):
-                continue
-            if "abcd" not in p and not ("normal" in p and "d" in p):
-                continue
+            plane_from_json(p)  # raises: a group is never loaded with planes dropped
             entry = dict(p)
             pi = int(entry.get("plane_index", 0))
             _attach_inliers(entry, load_plane_inlier_indices(project_dir, group_id, pi))
@@ -733,12 +736,7 @@ def load_group_fit(
 
     cylinders: list[dict] = []
     for c in fit.get("cylinders") or []:
-        if not isinstance(c, dict):
-            continue
-        try:
-            cyl = cylinder_from_json(c)
-        except (KeyError, TypeError, ValueError):
-            continue
+        cyl = cylinder_from_json(c)  # raises instead of dropping the cylinder
         entry = dict(c)
         entry.update(cylinder_to_json(cyl))
         ci = int(entry.get("cylinder_index", 0))
@@ -749,12 +747,7 @@ def load_group_fit(
 
     circles: list[dict] = []
     for c in fit.get("circles") or []:
-        if not isinstance(c, dict):
-            continue
-        try:
-            cir = circle_from_json(c)
-        except (KeyError, TypeError, ValueError):
-            continue
+        cir = circle_from_json(c)  # raises instead of dropping the circle
         entry = dict(c)
         entry.update(circle_to_json(cir))
         ci = int(entry.get("circle_index", 0))
