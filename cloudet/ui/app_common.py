@@ -5,8 +5,8 @@ from __future__ import annotations
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QFont, QHelpEvent, QKeySequence, QShortcut, QWindow
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QFont, QHelpEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from cloudet.core.array_backend import (
@@ -14,17 +14,18 @@ from cloudet.core.array_backend import (
     device_name,
     resolve_compute_backend,
 )
+from cloudet.project.model import Change
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.window_state import WindowState
 
 
+# Input that starts something. Releases pass, so a press made before a long
+# step never leaves a widget (or the VTK interactor) stuck pressed.
 _USER_INPUT = frozenset({
     QEvent.MouseButtonPress,
-    QEvent.MouseButtonRelease,
     QEvent.MouseButtonDblClick,
     QEvent.Wheel,
     QEvent.KeyPress,
-    QEvent.KeyRelease,
     QEvent.Shortcut,
     QEvent.ShortcutOverride,
     QEvent.ContextMenu,
@@ -33,30 +34,41 @@ _USER_INPUT = frozenset({
     QEvent.Drop,
     QEvent.TouchBegin,
     QEvent.TouchUpdate,
-    QEvent.TouchEnd,
     QEvent.Close,
 })
 BUSY_MESSAGE = "busy: wait for the current step to finish (input ignored)"
 
 
 class _InputGate(QObject):
-    """Drops user input aimed at the main window while a long step repaints."""
+    """Drops user input to the app's own windows while a long step repaints.
+
+    "Own" is the main window and every top-level window parented to it:
+    floating docks and non-modal dialogs. A modal dialog that is open (shown by
+    the step itself) still gets input; unrelated top-level windows do too.
+    """
 
     def __init__(self, win):
         super().__init__()
         self.win = win
         self.dropped = 0
 
-    def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
-        if event.type() not in _USER_INPUT:
+    def owns(self, obj) -> bool:
+        if not isinstance(obj, QWidget):
+            return False  # QWindow-level events reach the widget next
+        top = obj.window()
+        if top is self.win:
+            return True
+        if top is QApplication.activeModalWidget():
             return False
-        if isinstance(obj, QWidget):
-            mine = obj.window() is self.win
-        elif isinstance(obj, QWindow):
-            mine = obj is self.win.windowHandle()
-        else:
-            mine = False
-        if mine:
+        w = top.parentWidget()
+        while w is not None:
+            if w is self.win:
+                return True
+            w = w.parentWidget()
+        return False
+
+    def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
+        if event.type() in _USER_INPUT and self.owns(obj):
             self.dropped += 1
             return True
         return False
@@ -180,23 +192,27 @@ class AppCommonMixin(WindowState):
     def _pump(self) -> None:
         """Let the window repaint during a long step; the only place that runs the event loop.
 
-        User input to the main window is dropped meanwhile (not queued), so a
-        click can never start another action in the middle of this one. Other
-        top-level windows (dialogs) still receive input. Never call this
-        inside a model command; use :meth:`_status_now` there.
+        User input to the app's windows (main window, floating docks,
+        non-modal dialogs) is dropped meanwhile, not queued, so a click can
+        never start another action in the middle of this one (see
+        :class:`_InputGate`). Pumps may nest; the gate stays until the
+        outermost one ends. Never call this inside a model command; use
+        :meth:`_status_now` there.
         """
         app = QApplication.instance()
         if self._input_gate is None:
             self._input_gate = _InputGate(self)
         gate = self._input_gate
         before = gate.dropped
-        app.installEventFilter(gate)
         self._pumping += 1
+        if self._pumping == 1:
+            app.installEventFilter(gate)
         try:
             app.processEvents()
         finally:
             self._pumping -= 1
-            app.removeEventFilter(gate)
+            if self._pumping == 0:
+                app.removeEventFilter(gate)
         if gate.dropped != before:
             self._status_now(BUSY_MESSAGE)
 
@@ -321,12 +337,19 @@ class AppCommonMixin(WindowState):
         self.save_all_btn.setEnabled(has_groups and has_cloud)
         self.group_count_label.setText(f"{len(self.groups)} groups")
 
-    def _guard(self, fn, *, busy: bool = True):
+    def _guard(self, fn, *, busy: bool = True) -> bool:
+        """Run a user action; returns False if it was refused.
+
+        An action started from inside the event loop another action is pumping
+        (a timer or signal; user input cannot get there, see :meth:`_pump`) is
+        refused. Widgets that already show the refused edit (a renamed tree
+        row) are then redrawn from the model, so the screen never shows
+        something the model does not hold.
+        """
         if self._pumping:
-            # started from the event loop another action is pumping (a timer or
-            # signal); user input cannot get here (see _pump)
             self._status_now(BUSY_MESSAGE)
-            return
+            QTimer.singleShot(0, self._resync_views)
+            return False
         try:
             if busy:
                 QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -338,3 +361,11 @@ class AppCommonMixin(WindowState):
         except Exception as e:
             traceback.print_exc()
             self._status(f"error: {e}")
+        return True
+
+    def _resync_views(self) -> None:
+        """Redraw everything that shows edit state, once no step is pumping."""
+        if self._pumping:
+            QTimer.singleShot(100, self._resync_views)
+            return
+        self._render_edit_state(Change(frozenset({"groups", "view"}), frozenset()))

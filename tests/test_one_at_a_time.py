@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from cloudet.ui.one_at_a_time import OneAtATime
 
 
@@ -78,3 +80,13 @@ def test_never_more_than_one_running():
             wanted = q.wanted
             assert q.done(job) is (job == wanted)
         assert len(running) <= 1 and (q.running is None) == (not running)
+
+
+def test_a_job_that_fails_to_start_is_not_left_running():
+    def start(job):
+        raise RuntimeError("no thread")
+
+    q = OneAtATime(start)
+    with pytest.raises(RuntimeError):
+        q.request("a")
+    assert q.running is None

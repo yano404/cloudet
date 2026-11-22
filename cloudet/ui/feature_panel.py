@@ -398,8 +398,8 @@ class CircularFeaturePanel:
                 for i in range(table.rowCount())
                 if table.item(i, 0).checkState() == Qt.Checked
             ]
-            self.win._guard(lambda: self._accept_feature_candidates(keep))
-            dlg.close()
+            if self.win._guard(lambda: self._accept_feature_candidates(keep)):
+                dlg.close()  # refused (busy): keep the candidates on screen
 
         acc.clicked.connect(accept)
         rej.clicked.connect(dlg.close)

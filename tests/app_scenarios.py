@@ -377,10 +377,10 @@ def unreadable_group(tmp: Path) -> None:
 
 
 def busy_input(tmp: Path) -> None:
-    """While a long step pumps the event loop, input to the window is dropped, not queued."""
+    """While a long step pumps the event loop, input to the app's windows is dropped, not queued."""
     from PySide6.QtCore import QEvent, QTimer
     from PySide6.QtGui import QKeyEvent
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtWidgets import QDialog, QWidget
 
     from cloudet.ui.app_common import BUSY_MESSAGE
 
@@ -388,35 +388,66 @@ def busy_input(tmp: Path) -> None:
         def __init__(self, parent=None):
             super().__init__(parent)
             self.keys = 0
+            self.releases = 0
 
         def event(self, e):
             if e.type() == QEvent.KeyPress:
                 self.keys += 1
                 return True
+            if e.type() == QEvent.KeyRelease:
+                self.releases += 1
+                return True
             return super().event(e)
 
     proj, _ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(8), 5000))
     win = _window(proj)
-    inside, dialog = Probe(win), Probe()  # a child of the window / another top-level
+    win.groups_dock.setFloating(True)  # a floating dock is its own top-level window
+    dialog = QDialog(win)  # a non-modal dialog of the window
+    dialog.show()
+    probes = {
+        "window": Probe(win),
+        "floating dock": Probe(win.groups_dock),
+        "dialog": Probe(dialog),
+    }
+    other = Probe()  # an unrelated top-level window
 
-    def key():
-        return QKeyEvent(QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier)
+    def key(kind=QEvent.KeyPress):
+        return QKeyEvent(kind, Qt.Key_Delete, Qt.NoModifier)
 
-    QApplication.postEvent(inside, key())
-    QApplication.postEvent(dialog, key())
+    def post_all():
+        for p in (*probes.values(), other):
+            QApplication.postEvent(p, key())
+
+    post_all()
     ran = []
-    QTimer.singleShot(0, lambda: win._guard(lambda: ran.append(1)))
+    QTimer.singleShot(0, lambda: ran.append(win._guard(lambda: ran.append("ran"))))
     win._pump()
-    assert inside.keys == 0 and dialog.keys == 1 and ran == []
+    assert {k: p.keys for k, p in probes.items()} == dict.fromkeys(probes, 0)
+    assert other.keys == 1 and ran == [False]
     assert win.statusBar().currentMessage() == BUSY_MESSAGE
     APP.processEvents()
-    assert inside.keys == 0  # dropped, not replayed afterwards
+    assert all(p.keys == 0 for p in probes.values())  # dropped, not replayed afterwards
 
-    QApplication.postEvent(inside, key())
+    # an inner pump does not lift the gate of the outer one
+    def inner():
+        win._pump()
+        post_all()
+        QApplication.sendPostedEvents()  # delivered now, while the outer pump runs
+
+    QTimer.singleShot(0, inner)
+    win._pump()
+    assert all(p.keys == 0 for p in probes.values()), {k: p.keys for k, p in probes.items()}
+
+    # releases pass, so nothing is left pressed
+    QApplication.postEvent(probes["window"], key(QEvent.KeyRelease))
+    win._pump()
+    assert probes["window"].releases == 1
+
+    post_all()
     APP.processEvents()
-    assert inside.keys == 1  # outside a long step input is delivered
-    win._guard(lambda: ran.append(1))
-    assert ran == [1]
+    assert all(p.keys == 1 for p in probes.values())  # outside a long step input is delivered
+    assert win._guard(lambda: ran.append("ran")) is True and ran == [False, "ran"]
+    dialog.close()
     assert not win.errors, win.errors
 
 

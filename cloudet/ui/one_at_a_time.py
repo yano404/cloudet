@@ -52,4 +52,8 @@ class OneAtATime:
 
     def _start(self, job) -> None:
         self.running = job
-        self._start_fn(job)
+        try:
+            self._start_fn(job)
+        except BaseException:
+            self.running = None  # nothing runs; a later request may try again
+            raise
