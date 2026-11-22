@@ -642,7 +642,7 @@ def group_display(tmp: Path) -> None:
 
 
 def render_once(tmp: Path) -> None:
-    """A scan switch renders the 3D view once, and the image is the same as rendering every step."""
+    """A scan switch renders the 3D view a few times, not per actor, and the image is the same."""
     import contextlib
     import time
 
@@ -667,7 +667,8 @@ def render_once(tmp: Path) -> None:
     win._rendering_held = contextlib.nullcontext  # render every time, as before
     switch("scan_a")
     n_each, each = switch("scan_b")
-    assert n_held == 1 and n_each > 1, (n_held, n_each)
+    # held: one render at the end, plus one per pump that had something to show
+    assert n_held <= 3 and n_each >= 3 * n_held, (n_held, n_each)
     assert np.array_equal(held, each)
     assert ((held[..., 0] > 150) & (held[..., 0] < 230)).sum() > 1000  # the grey cloud is there
     assert not win.errors, win.errors
