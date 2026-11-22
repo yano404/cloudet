@@ -389,14 +389,10 @@ def resolve_display_backend(backend: str = "auto") -> str:
             ) from e
         return "open3d"
     if backend == "auto":
-        if cupy_available():
-            return "cupy"
-        try:
-            import open3d  # noqa: F401
-
-            return "open3d"
-        except ImportError:
-            return "numpy"
+        # NumPy voxel decimation is as fast as Open3D's here (15.7M points:
+        # 1.1 s vs 1.5 s on an M3) and needs no 1–2 s ``import open3d``
+        # (which pulls in open3d.ml and scikit-learn) on the first scan switch.
+        return "cupy" if cupy_available() else "numpy"
     raise ValueError(
         f"unknown display downsample backend {backend!r} "
         "(choose from auto, numpy, open3d, cupy)"

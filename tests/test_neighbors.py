@@ -289,3 +289,18 @@ def test_from_arrays_rejects_stale_origin():
     arrays["origin"] = arrays["origin"] + 10.0
     with pytest.raises(ValueError, match="origin"):
         VoxelHashGrid.from_arrays(pts, **arrays)
+
+
+def test_auto_display_backend_does_not_import_open3d():
+    """Resolving "auto" must not pay for ``import open3d`` (1-2 s on the first scan switch)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from cloudet.core.neighbors import resolve_display_backend\n"
+        "r = resolve_display_backend('auto')\n"
+        "assert r in ('numpy', 'cupy'), r\n"
+        "assert 'open3d' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
