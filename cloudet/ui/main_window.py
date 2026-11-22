@@ -100,6 +100,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         vlay = QVBoxLayout(central)
         vlay.setContentsMargins(0, 0, 0, 0)
         self.plotter = QtInteractor(central)
+        self._install_render_hold()
         vlay.addWidget(self.plotter)
         self.setCentralWidget(central)
         self.plotter.set_background("white")

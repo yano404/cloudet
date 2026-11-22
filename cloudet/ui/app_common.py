@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import traceback
+from contextlib import contextmanager
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
@@ -181,6 +182,35 @@ class AppCommonMixin(WindowState):
 
     def _status(self, msg):
         self.statusBar().showMessage(str(msg))
+
+    def _install_render_hold(self) -> None:
+        """Route every render of the 3D view through :meth:`_render_or_hold`.
+
+        Panels and PyVista (``add_points`` / ``add_mesh`` render by default)
+        call ``plotter.render()``; with millions of points each call costs
+        ~20 ms, and a scan switch made 40+ of them.
+        """
+        self._render_now = self.plotter.render
+        self.plotter.render = self._render_or_hold
+
+    def _render_or_hold(self, *args, **kwargs):
+        if self._render_hold:
+            self._render_pending = True
+            return None
+        return self._render_now(*args, **kwargs)
+
+    @contextmanager
+    def _rendering_held(self):
+        """Renders requested inside become one render at the end (nesting allowed)."""
+        self._render_hold += 1
+        try:
+            yield
+        finally:
+            self._render_hold -= 1
+            if self._render_hold == 0 and self._render_pending:
+                self._render_pending = False
+                if self._render_now is not None:
+                    self._render_now()
 
     def _status_now(self, msg) -> None:
         """Show ``msg`` immediately without running the event loop (safe inside model commands)."""

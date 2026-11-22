@@ -669,8 +669,12 @@ class MultiScanPanel:
 
         Edit state is the model's: opening a scan only changes which scan is
         shown. What happens here is resource handling (clouds, caches, the pick
-        index) and per-scan view state.
+        index) and per-scan view state. The 3D view is rendered once, at the end.
         """
+        with self.win._rendering_held():
+            self._ms_switch_now(sid, load_cloud=load_cloud)
+
+    def _ms_switch_now(self, sid: str, *, load_cloud: bool) -> None:
         scan = next(s for s in self.win._ms_scans.scans if s.id == sid)
         cloud = resolve_cloud_path(self.win._ms_root, scan)
         if load_cloud and not cloud.is_file():

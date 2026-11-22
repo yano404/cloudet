@@ -130,6 +130,9 @@ class WindowState:
     _unreadable_reported: Any = frozenset()
     _input_gate: Any = None
     _pumping: int = 0
+    _render_now: Any = None  # the plotter's own render (see _install_render_hold)
+    _render_hold: int = 0
+    _render_pending: bool = False
     _uv_plot: Any = None
     _uv_view: Any = None
     _n_displayed: int = 0

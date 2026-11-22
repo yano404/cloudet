@@ -255,6 +255,10 @@ class EditStateMixin(WindowState):
         self._render_edit_state(change)
 
     def _render_edit_state(self, change) -> None:
+        with self._rendering_held():  # one render of the 3D view per change
+            self._render_edit_state_now(change)
+
+    def _render_edit_state_now(self, change) -> None:
         self.render_panel._sync_group_actors()
         self.groups_panel._refresh_tree()
         self.uv_panel._show_uv_for_selection()

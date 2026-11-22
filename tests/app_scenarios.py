@@ -560,11 +560,43 @@ def group_display(tmp: Path) -> None:
     assert rp._display_thread is None or not rp._display_thread.isRunning()
 
 
+def render_once(tmp: Path) -> None:
+    """A scan switch renders the 3D view once, and the image is the same as rendering every step."""
+    import contextlib
+    import time
+
+    root = _multi_project(tmp, np.random.default_rng(1))
+    win = _window(root)
+    win.show()
+    renders = []
+    real = win._render_now
+    win._render_now = lambda *a, **k: (renders.append(1), real(*a, **k))[1]
+
+    def switch(sid):
+        n = len(renders)
+        win.scans_panel._ms_choose(sid)
+        n = len(renders) - n
+        for _ in range(10):
+            APP.processEvents()
+            time.sleep(0.02)
+        return n, win.plotter.screenshot(return_img=True)
+
+    switch("scan_a")
+    n_held, held = switch("scan_b")
+    win._rendering_held = contextlib.nullcontext  # render every time, as before
+    switch("scan_a")
+    n_each, each = switch("scan_b")
+    assert n_held == 1 and n_each > 1, (n_held, n_each)
+    assert np.array_equal(held, each)
+    assert ((held[..., 0] > 150) & (held[..., 0] < 230)).sum() > 1000  # the grey cloud is there
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, busy_input, grid_builds, group_display,
+        unreadable_group, busy_input, grid_builds, group_display, render_once,
     )
 }
 
