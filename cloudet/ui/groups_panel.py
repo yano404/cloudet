@@ -277,7 +277,7 @@ class GroupsPanel:
         self.fit_kind_cb.setToolTip(
             "Primitive for pick / Fit on the active group.\n\n"
             "• plane — planar face pick + UV QC; add markers from "
-            "Residuals → Fit marker on selection.\n\n"
+            "Residuals → select a rim band → Fit marker.\n\n"
             "• cylinder — click three non-collinear points on the circumference "
             "(same cross-section works best), then shell expand + refine. "
             "Optional Fix Φ recommended. Esc clears an in-progress seed."
@@ -297,7 +297,7 @@ class GroupsPanel:
         self.diameter_fixed_cb.setChecked(False)
         self.diameter_fixed_cb.setToolTip(
             "Lock cylinder Φ to the value below (axis only). "
-            "For markers / stickers, set Φ next to Fit marker on selection "
+            "For markers / stickers, set Φ above Fit marker "
             "in the Residuals dock."
         )
         self.diameter_fixed_cb.toggled.connect(self._sync_fit_kind_widgets)

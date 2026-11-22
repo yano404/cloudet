@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -180,10 +181,10 @@ class UvPanel:
         sel_card, sel_lay = _mini_card("SELECTION")
         sel_hint = QLabel(
             "Cmd/Ctrl+drag on the map to select; handles resize the rectangle. "
-            "Markers: select a rim band, set Φ, then Fit marker (same as a "
-            "circle fit — stored as S001, … and exportable). Detect on face is "
-            "a quick search on the whole face (step h); its circles are less "
-            "precise: refit them with Fit marker."
+            "Markers: select a rim band, set Φ, then Fit marker (the precise "
+            "fit — stored as S001, … and exportable). Without a selection, Fit "
+            "marker then a click on a sticker, or Detect on face, finds it on "
+            "the whole face (step h): a quick fit, less precise."
         )
         sel_hint.setObjectName("muted")
         sel_hint.setWordWrap(True)
@@ -227,26 +228,29 @@ class UvPanel:
         self.win.uv_diameter_mm_spin.setDecimals(3)
         self.win.uv_diameter_mm_spin.setValue(20.32)
         self.win.uv_diameter_mm_spin.setToolTip(
-            "Marker / sticker drawing diameter (mm). Fit marker on selection "
-            "and Detect on face always lock Φ to this value."
+            "Marker / sticker drawing diameter (mm). Fit marker and Detect on "
+            "face always lock Φ to this value."
         )
         cir_row.addWidget(self.win.uv_diameter_mm_spin, stretch=1)
         # Kept for older callers/tests; marker fit always locks Φ.
         self.uv_diameter_fixed_cb = QCheckBox("Fix Φ")
         self.uv_diameter_fixed_cb.setChecked(True)
         self.uv_diameter_fixed_cb.setVisible(False)
-        self.uv_fit_circle_btn = QPushButton("Fit marker on selection")
+        self.uv_fit_circle_btn = QPushButton("Fit marker")
         self.uv_fit_circle_btn.setObjectName("primaryBtn")
+        self.uv_fit_circle_btn.setCheckable(True)
         self.uv_fit_circle_btn.setEnabled(False)
         self.uv_fit_circle_btn.setToolTip(
-            "Fit a marker circle on the u–v selection only (known Φ). Select a "
-            "thin band on the inner or outer rim. Stored as S001, … with height "
-            "and centre σ; Markers export includes it. Same circle model as "
-            "Detect on face, but restricted to the selection."
+            "Fit a marker circle of known Φ.\n"
+            "With a u–v selection: a rim fit on the selection only (select a thin "
+            "band on the inner or outer rim) — the precise fit.\n"
+            "Without a selection: press, then click a sticker on the map; it is "
+            "fitted as Detect on face does (a quick fit, marked in Markers). "
+            "Press again or Esc to cancel."
         )
-        self.uv_fit_circle_btn.clicked.connect(
-            lambda: self.win._guard(self._fit_circle_uv_selection)
-        )
+        self.uv_fit_circle_btn.clicked.connect(self._on_fit_marker_pressed)
+        QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.uv_fit_circle_btn.setChecked(False),
+                  context=Qt.WidgetWithChildrenShortcut)
         sel_lay.addLayout(cir_row)
         self.win.feature_panel._build_feature_controls(sel_lay, fit_marker_btn=self.uv_fit_circle_btn)
         lay.addWidget(sel_card)
@@ -260,7 +264,7 @@ class UvPanel:
             self._uv_glw.setBackground("#f7f7f5")
             self._uv_glw.setMinimumHeight(420)
 
-            vb = _UVSelectViewBox.create(self._apply_uv_rect)
+            vb = _UVSelectViewBox.create(self._apply_uv_rect, self._on_uv_click)
             self.win._uv_plot = self._uv_glw.addPlot(
                 row=0, col=0, viewBox=vb, title="u–v map"
             )
@@ -773,9 +777,10 @@ class UvPanel:
         if self.uv_refit_btn is not None:
             self.uv_refit_btn.setEnabled(has_rect and not cyl_mode)
         if self.uv_fit_circle_btn is not None:
-            self.uv_fit_circle_btn.setEnabled(
-                has_rect and p is not None and not cyl_mode
-            )
+            can_fit = p is not None and not cyl_mode
+            self.uv_fit_circle_btn.setEnabled(can_fit)
+            if not can_fit or has_rect:  # waiting for a click only without a selection
+                self.uv_fit_circle_btn.setChecked(False)
         if self.uv_clear_rect_btn is not None:
             self.uv_clear_rect_btn.setEnabled(has_rect)
         if self.uv_clear_refit_btn is not None:
@@ -1074,6 +1079,26 @@ class UvPanel:
             self.win._status("cleared leftover selection-refit sidecar")
             return
         self.win._status("no selection-refit plane to remove")
+
+    def _on_fit_marker_pressed(self) -> None:
+        """Fit marker: a rim fit on the selection, or wait for a click on the map."""
+        btn = self.uv_fit_circle_btn
+        if self._uv_rect is not None:
+            btn.setChecked(False)
+            self.win._guard(self._fit_circle_uv_selection)
+        elif btn.isChecked():
+            self.win._status("Fit marker: click a sticker on the u–v map (Esc to cancel)")
+        else:
+            self.win._status("Fit marker cancelled")
+
+    def _on_uv_click(self, u: float, v: float) -> bool:
+        """A plain click on the map: fits a marker when Fit marker waits for one."""
+        btn = self.uv_fit_circle_btn
+        if btn is None or not btn.isChecked() or not btn.isEnabled():
+            return False
+        btn.setChecked(False)  # one click, one fit
+        self.win._guard(lambda: self.win.feature_panel._fit_marker_at(u, v))
+        return True
 
     def _fit_circle_uv_selection(self):
         """Fit a marker circle on the u–v selection only (known Φ).

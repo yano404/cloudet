@@ -173,7 +173,7 @@ def test_there_is_no_click_to_fit(qapp):
 
 
 def test_fit_marker_sits_first_next_to_detect(qapp):
-    """Fit marker on selection takes the place Click to fit had: first in the row with Detect on face."""
+    """Fit marker takes the place Click to fit had: first in the row with Detect on face."""
     w = _window(qapp, [], [0, 0, 1])
     fit, detect = w.uv_panel.uv_fit_circle_btn, w.feature_panel.feat_detect_btn
     row = next(lay for lay in w.findChildren(QHBoxLayout) if lay.indexOf(detect) >= 0)
@@ -205,3 +205,85 @@ def test_residual_map_includes_sticker_tops(qapp):
     assert uv["map_band_mm"] >= h
     # Sticker tops must appear somewhere on the map (not only fit inliers).
     assert float(np.nanmax(np.abs(uv["mean"]))) == pytest.approx(h, abs=0.08)
+
+
+# --- Fit marker: a rim selection, or a click fitted as Detect on face does ------
+
+
+def _arm_and_click(w, xyz):
+    btn = w.uv_panel.uv_fit_circle_btn
+    assert btn.isEnabled()
+    btn.click()  # no selection: waits for a click
+    assert btn.isChecked()
+    u, v = w.to_uv(xyz)
+    return w.uv_panel._on_uv_click(u, v)
+
+
+def test_click_fits_the_sticker_as_detect_does(qapp):
+    """A click just off the rim gives Detect on face's circle; a click 20 mm
+    from the centre (where the old Click to fit returned a centre 0.9 mm off,
+    marked ok) finds nothing instead of a wrong circle."""
+    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
+    w.feature_panel._detect_features()
+    (ref,) = w.feature_panel._feat_candidates
+    w.feature_panel._clear_feature_candidates()
+    assert _arm_and_click(w, [20.0, 0.0, 0.0])
+    assert w.circles() == [] and "within 15.2 mm" in w.status_messages[-1]
+    assert _arm_and_click(w, [14.0, 0.0, 0.0])
+    (c,) = w.circles()
+    assert np.hypot(c["center"][0], c["center"][1]) < 0.03
+    np.testing.assert_allclose(c["center"], ref.circle.center, atol=0.01)
+    assert c["reasons"] == ["circular_feature", "detect_click"]
+    from cloudet.registration.stickers import is_quick_fit
+
+    assert is_quick_fit(c)
+    assert not w.uv_panel.uv_fit_circle_btn.isChecked()  # one click, one fit
+    assert not w.uv_panel._on_uv_click(*w.to_uv([0.0, 0.0, 0.0]))  # not waiting any more
+    assert len(w.circles()) == 1
+
+
+def test_click_between_two_stickers_takes_the_nearest(qapp):
+    """Both stickers are within reach of the click; the nearer one is taken,
+    not the stronger one that detection lists first."""
+    w = _window(qapp, [(0.0, 0.0, 0.3), (24.0, 0.0, 0.6)], [0, 0, 1])
+    assert _arm_and_click(w, [11.0, 0.0, 0.0])
+    (c,) = w.circles()
+    assert np.hypot(c["center"][0], c["center"][1]) < 0.03
+
+
+def test_click_away_from_any_sticker_stores_nothing(qapp):
+    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
+    assert _arm_and_click(w, [-40.0, 30.0, 0.0])
+    assert w.circles() == []
+    assert "no protrusion" in w.status_messages[-1]
+    assert not w.uv_panel.uv_fit_circle_btn.isChecked()
+
+
+def test_click_on_a_stored_marker_adds_none(qapp):
+    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
+    assert _arm_and_click(w, [3.0, 0.0, 0.0])
+    assert _arm_and_click(w, [-3.0, 2.0, 0.0])
+    assert len(w.circles()) == 1
+    assert "already stored" in w.status_messages[-1]
+
+
+def test_plain_click_does_nothing_unless_fit_marker_waits(qapp):
+    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
+    assert not w.uv_panel._on_uv_click(*w.to_uv([0.0, 0.0, 0.0]))
+    assert w.circles() == []
+
+
+def test_with_a_selection_fit_marker_fits_it_at_once(qapp):
+    """A selection takes precedence: the button fits on it and never waits for a click."""
+    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
+    btn = w.uv_panel.uv_fit_circle_btn
+    btn.click()
+    assert btn.isChecked()
+    u0, v0 = w.to_uv([-13.0, -13.0, 0.0])
+    u1, v1 = w.to_uv([13.0, 13.0, 0.0])
+    w.uv_panel._apply_uv_rect(min(u0, u1), max(u0, u1), min(v0, v1), max(v0, v1))
+    assert not btn.isChecked()  # a selection cancels the wait
+    btn.click()
+    assert not btn.isChecked()
+    (c,) = w.circles()
+    assert "uv_selection" in c["reasons"]

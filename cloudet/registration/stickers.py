@@ -2,7 +2,7 @@
 
 Each scan has its own Cloudet project (one point cloud, ``groups/*.json``);
 sticker circles are fitted there as circular features (plane group → u–v
-map → Fit marker on selection for a rim band, or Detect on face;
+map → select a rim band and Fit marker, or Fit marker by a click / Detect on face;
 Φ = sticker diameter). A circle's name is the marker label: the same sticker
 should get the same name in every scan.
 
@@ -44,12 +44,13 @@ STICKER_CLASS = "sticker"
 # Circles of different scans closer than this are one sticker (merge_stickers);
 # within one scan, a rim fit this close replaces a quick fit (multiscan.sticker_table).
 MATCH_MM = 3.0
-QUICK_FIT_WARNING = "quick fit: refit with Fit marker on selection (the rim fit then replaces it)"
+QUICK_FIT_WARNING = "quick fit: refit with Fit marker on a rim selection (it then replaces this one)"
 
 
 def is_quick_fit(c: dict) -> bool:
-    """A circular feature from the whole-face search (Detect on face, or the
-    removed Click to fit), not from a rim selection (Fit marker on selection).
+    """A circular feature from the whole-face search (Detect on face, Fit marker
+    by a click, or the removed Click to fit), not from a rim selection (Fit
+    marker with a u–v selection).
 
     Such centres are a few times less precise; they are still exported, and
     the Markers table asks for a refit.
