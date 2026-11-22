@@ -36,8 +36,9 @@ Format (version 1)::
   optional, for stickers. A sticker's ``xyz`` is the centre of its top
   (printed) surface, the point photogrammetry measures; ``xyz - offset_mm *
   normal`` is the face it is stuck on. (Version 1 files held the face point;
-  they are moved to the surface on reading, and a version 1 sticker without
-  ``offset_mm`` / ``normal`` is refused: export the stickers again.)
+  they are moved to the surface on reading. A version 1 sticker without
+  ``offset_mm`` / ``normal`` has no surface point: it is read with
+  ``use = false`` and a note, until a sticker export replaces it.)
 * ``fit_sigma_mm``: optional statistical scatter of the fit that produced
   ``xyz`` (e.g. a circle center bootstrap). For spotting bad fits only; it
   is **not** a weight (shared surface errors are not in it).
@@ -261,10 +262,9 @@ def _v1_sticker_to_surface(o: Observation, path) -> Observation:
     if o.kind != "sticker":
         return o
     if o.offset_mm is None or o.normal is None:
-        raise ValueError(
-            f"{path}: sticker {o.scan}/{o.marker} was written before stickers were placed on "
-            "their surface and has no height; export the stickers again"
-        )
+        # No surface point; kept (a sticker export replaces it) but not used.
+        note = "version 1 sticker without height: not used; export the stickers again"
+        return replace(o, use=False, note=f"{note} ({o.note})" if o.note else note)
     xyz = tuple(float(x + o.offset_mm * n) for x, n in zip(o.xyz, o.normal))
     return replace(o, xyz=xyz)
 

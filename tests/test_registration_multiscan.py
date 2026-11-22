@@ -14,6 +14,7 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.project.store import SourceInfo, prune_groups, save_group, save_manifest
 from cloudet.fit.picking import PickParams
 from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
+from cloudet.registration.markers import markers_path
 from cloudet.registration.multiscan import (
     PHASE_MEASURE,
     PHASE_REGISTER,
@@ -285,6 +286,26 @@ def test_sticker_table_shows_surface_points_and_skips_circles_without_height(tmp
     assert not by["G0/cir1"].used and NO_HEIGHT_WARNING in by["G0/cir1"].warnings
     (o,) = [o for o in merged.markers.observations if o.kind == "sticker"]
     assert o.xyz == pytest.approx((100.0, 0.0, 0.3)) and o.offset_mm == 0.3
+
+
+def test_export_replaces_a_version_1_sticker_without_height(tmp_path):
+    import json as _json
+
+    root = _root(tmp_path)
+    path = markers_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_json.dumps({"version": 1, "units": "mm", "observations": [
+        {"scan": "scan_5", "marker": "T1", "xyz": [9, 9, 9]},
+        {"scan": "scan_5", "marker": "S001", "xyz": [100, 0, 0], "class": "sticker"},
+    ]}))
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
+    _rows, merged = sticker_table(root, ["scan_5"])
+    write_stickers(root, merged)
+    doc = _json.loads(path.read_text())
+    assert doc["version"] == 2
+    obs = load_markers(root).observations
+    assert [(o.kind, o.marker, o.use) for o in obs] == [("cone", "T1", True), ("sticker", "S001", True)]
+    assert obs[1].xyz == pytest.approx((100.0, 0.0, 0.3))
 
 
 # --- GUI: scan switching ---------------------------------------------------------

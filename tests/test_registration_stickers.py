@@ -275,10 +275,13 @@ def test_version_1_stickers_move_to_their_surface(tmp_path):
     assert json.loads(path.read_text())["version"] == 2
     assert load_markers(tmp_path).observations[1].xyz == pytest.approx((1.0, 2.0, 3.3))  # not moved twice
 
+    # A version 1 sticker without height has no surface point: read as unused
+    # (not refused, so a sticker export can still replace it); cones are kept.
     del v1["observations"][1]["offset_mm"]
     path.write_text(json.dumps(v1))
-    with pytest.raises(ValueError, match="export the stickers again"):
-        load_markers(tmp_path)
+    m = load_markers(tmp_path)
+    assert not m.observations[1].use and "export the stickers again" in m.observations[1].note
+    assert m.observations[0].use and m.observations[0].xyz == (1.0, 2.0, 3.0)
 
 
 

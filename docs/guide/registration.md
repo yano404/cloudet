@@ -83,8 +83,9 @@ photogrammetry measures. The circle fitted in Cloudet lies on the face the
 sticker is stuck on; the export moves it by the measured height
 (`xyz - offset_mm * normal` is the face point). A circle without a measured
 height is not exported (the Markers table says so). Files of version 1 held
-the face point; they are moved to the surface when read, and a version 1
-sticker without `offset_mm` / `normal` is refused: export the stickers again.
+the face point; they are moved to the surface when read. A version 1 sticker
+without `offset_mm` / `normal` has no surface point: it is read as `use: false`
+with a note until the next sticker export replaces it.
 
 ### Importing from CSV or a pasted table
 
