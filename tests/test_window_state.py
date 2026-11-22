@@ -291,12 +291,69 @@ def test_every_worker_thread_is_a_worker_that_can_stop():
 
 
 
-def test_close_asks_every_worker_to_stop_before_waiting():
-    """closeEvent calls stop() on all workers before any wait, so the waits overlap."""
-    tree = ast.parse((UI / "main_window.py").read_text(encoding="utf-8"))
-    close = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "closeEvent")
-    calls = [(n.lineno, n.func.attr) for n in ast.walk(close)
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-             and n.func.attr in ("stop", "_finish_background", "wait")]
-    first = {name: min(line for line, attr in calls if attr == name) for name in ("stop", "_finish_background", "wait")}
-    assert first["stop"] < first["_finish_background"] and first["stop"] < first["wait"], calls
+def _close_window(confirm: bool, n_workers: int = 3):
+    """Run CloudetAppWindow.closeEvent on a bare window with recording workers.
+
+    Returns (calls, accepted, workers): every stop / _finish_background / wait
+    in call order, and whether the close went ahead.
+    """
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from cloudet.ui.main_window import CloudetAppWindow
+    from cloudet.ui.workers import Worker
+
+    QApplication.instance() or QApplication([])
+    calls = []
+
+    class Bare(CloudetAppWindow):
+        def __init__(self):  # only the Qt window; closeEvent needs nothing else
+            QMainWindow.__init__(self)
+
+    class Recorder(Worker):
+        def stop(self):
+            calls.append(("stop", self.objectName()))
+
+        def wait(self, *args):
+            calls.append(("wait", self.objectName()))
+            return True
+
+    win = Bare()
+    win.scans_panel = SimpleNamespace(confirm_close=lambda: confirm)
+    for name in ("groups", "render"):
+        setattr(win, f"{name}_panel",
+                SimpleNamespace(_finish_background=lambda name=name: calls.append(("finish", name))))
+    workers = []
+    for k in range(n_workers):
+        w = Recorder(win)
+        w.setObjectName(f"w{k}")
+        workers.append(w)
+    event = QCloseEvent()
+    win.closeEvent(event)
+    return calls, event.isAccepted(), [w.objectName() for w in workers]
+
+
+def test_close_stops_every_worker_then_finishes_panels_then_waits_for_each():
+    """Closing asks every worker to stop before waiting for any (the waits
+    overlap), drops the panels' pending results in between, and waits for
+    every worker (a QThread destroyed while running aborts the process)."""
+    calls, accepted, names = _close_window(confirm=True)
+    assert accepted
+    kinds = [kind for kind, _ in calls]
+    n = len(names)
+    assert kinds == ["stop"] * n + ["finish", "finish"] + ["wait"] * n, calls
+    assert sorted(w for k, w in calls if k == "stop") == sorted(names)
+    assert sorted(w for k, w in calls if k == "wait") == sorted(names)
+    assert {w for k, w in calls if k == "finish"} == {"groups", "render"}
+
+
+def test_cancelled_close_touches_no_worker():
+    """When the user cancels (unsaved changes), nothing is stopped or waited for."""
+    calls, accepted, _ = _close_window(confirm=False)
+    assert not accepted
+    assert calls == []
