@@ -220,61 +220,6 @@ class CircularFeaturePanel:
         return g, p
 
     # ------------------------------------------------------------------
-    # Fit marker by a click: Detect on face around the click
-    # ------------------------------------------------------------------
-
-    # A click picks the detected sticker nearest to it within this many radii
-    # (inside the sticker or just off its rim).
-    CLICK_PICK_RADII = 1.5
-    # Detection runs on the face within this many radii of the click: the
-    # nearest candidate (≤ CLICK_PICK_RADII) then sees the same points (its
-    # template ring and refinement pool, ≤ 5.1 R around it) as on the whole face.
-    CLICK_WINDOW_RADII = 9.0
-
-    def _fit_marker_at(self, u: float, v: float) -> None:
-        """Fit marker without a selection: the sticker under the click, found
-        and fitted exactly as Detect on face does (template peak, then refine)."""
-        g, p = self._feature_target()
-        params = self._feature_params()
-        diam = self._feature_diameter()
-        R = 0.5 * diam
-        click = np.array([u, v], dtype=np.float64)
-        self.win._status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ {diam:.2f} mm) ...")
-        self.win._pump()
-        stored = []
-
-        def run(cloud):
-            existing = self._existing_feature_uv(g, p, cloud.frame)
-            near_stored = [x for x in existing if np.hypot(*(x - click)) <= self.CLICK_PICK_RADII * R]
-            if near_stored:
-                stored.append(near_stored[0])
-                return []
-            found = detect_circular_features(
-                cloud.around(click, self.CLICK_WINDOW_RADII * R), None, diam, params, exclude_uv=existing
-            )
-            near = [f for f in found if np.hypot(*(f.center_uv - click)) <= self.CLICK_PICK_RADII * R]
-            return [min(near, key=lambda f: np.hypot(*(f.center_uv - click)))] if near else []
-
-        found, side, _ = self._with_feature_side(g, p, run)
-        if not found:
-            if stored:
-                self.win._status(f"a marker is already stored there (u={stored[0][0]:.1f} v={stored[0][1]:.1f})")
-            else:
-                kind = "protrusion" if params.height_mm >= 0 else "recess"
-                self.win._status(
-                    f"no {kind} of Φ {diam:.2f} mm (step {params.height_mm:+.2f} mm) "
-                    f"within {self.CLICK_PICK_RADII * R:.1f} mm of u={u:.1f} v={v:.1f}"
-                )
-            return
-        (fit,) = found
-        entry = self._append_feature_circle(g, p, fit, side, source="detect_click")
-        self.win._status(
-            f"{g['name']}: {circle_label(entry)}  {feature_quality_text(entry)}"
-            + (f"  ⚠ {'; '.join(fit.warnings)}" if fit.warnings else "")
-            + "  (quick fit: a rim selection fits it precisely)"
-        )
-
-    # ------------------------------------------------------------------
     # detection + review
     # ------------------------------------------------------------------
 

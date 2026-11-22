@@ -82,6 +82,9 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
     def _status(self, message):
         self.status_messages.append(str(message))
 
+    def _append_fit_log(self, message):  # no project folder in these tests
+        pass
+
     def _guard(self, fn, *, busy=True):
         return fn()
 
@@ -219,52 +222,77 @@ def _arm_and_click(w, xyz):
     return w.uv_panel._on_uv_click(u, v)
 
 
-def test_click_fits_the_sticker_as_detect_does(qapp):
-    """A click just off the rim gives Detect on face's circle; a click 20 mm
-    from the centre (where the old Click to fit returned a centre 0.9 mm off,
-    marked ok) finds nothing instead of a wrong circle."""
-    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
-    w.feature_panel._detect_features()
-    (ref,) = w.feature_panel._feat_candidates
-    w.feature_panel._clear_feature_candidates()
-    assert _arm_and_click(w, [20.0, 0.0, 0.0])
-    assert w.circles() == [] and "within 15.2 mm" in w.status_messages[-1]
-    assert _arm_and_click(w, [14.0, 0.0, 0.0])
-    (c,) = w.circles()
-    assert np.hypot(c["center"][0], c["center"][1]) < 0.03
-    np.testing.assert_allclose(c["center"], ref.circle.center, atol=0.01)
-    assert c["reasons"] == ["circular_feature", "detect_click"]
+def _rim_window(qapp, centers):
+    """A face with stickers whose rim is dense (as the rim fit sees real stickers)."""
+    rng = np.random.default_rng(3)
+    pts = _face([(cx, cy, 0.3) for cx, cy in centers])
+    rims = []
+    for cx, cy in centers:
+        th = rng.uniform(0, 2 * np.pi, 3000)
+        rims.append(np.c_[cx + R * np.cos(th), cy + R * np.sin(th), rng.normal(0, 0.015, 3000)])
+    w = _Harness(np.vstack([pts, *rims]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    w.uv_panel._show_uv_for_selection()
+    return w
+
+
+@pytest.mark.parametrize("off", [(0.0, 0.0), (2.0, 0.0), (5.0, 5.0)])
+def test_click_rim_fits_the_sticker(qapp, off):
+    """Fit marker by a click: the rim fit from annuli around the click, stored
+    as a precise (rim) fit like a selection fit."""
     from cloudet.registration.stickers import is_quick_fit
 
-    assert is_quick_fit(c)
-    assert not w.uv_panel.uv_fit_circle_btn.isChecked()  # one click, one fit
-    assert not w.uv_panel._on_uv_click(*w.to_uv([0.0, 0.0, 0.0]))  # not waiting any more
-    assert len(w.circles()) == 1
-
-
-def test_click_between_two_stickers_takes_the_nearest(qapp):
-    """Both stickers are within reach of the click; the nearer one is taken,
-    not the stronger one that detection lists first."""
-    w = _window(qapp, [(0.0, 0.0, 0.3), (24.0, 0.0, 0.6)], [0, 0, 1])
-    assert _arm_and_click(w, [11.0, 0.0, 0.0])
+    w = _rim_window(qapp, [(0.0, 0.0)])
+    assert _arm_and_click(w, [off[0], off[1], 0.0])
     (c,) = w.circles()
-    assert np.hypot(c["center"][0], c["center"][1]) < 0.03
+    assert np.hypot(c["center"][0], c["center"][1]) < 0.05
+    assert c["reasons"][-2:] == ["circular_feature", "rim_click"] and not is_quick_fit(c)
+    assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
+    assert ("⚠" in w.status_messages[-1]) == (np.hypot(*off) > 3.0)  # far clicks are reported
+    assert not w.uv_panel.uv_fit_circle_btn.isChecked()  # one click, one fit
 
 
-def test_click_away_from_any_sticker_stores_nothing(qapp):
-    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
-    assert _arm_and_click(w, [-40.0, 30.0, 0.0])
-    assert w.circles() == []
-    assert "no protrusion" in w.status_messages[-1]
-    assert not w.uv_panel.uv_fit_circle_btn.isChecked()
+def test_click_takes_the_sticker_under_it(qapp):
+    w = _rim_window(qapp, [(0.0, 0.0), (30.0, 0.0)])
+    assert _arm_and_click(w, [28.0, 1.0, 0.0])
+    (c,) = w.circles()
+    assert np.hypot(c["center"][0] - 30.0, c["center"][1]) < 0.05
 
 
-def test_click_on_a_stored_marker_adds_none(qapp):
-    w = _window(qapp, [(0.0, 0.0, 0.3)], [0, 0, 1])
-    assert _arm_and_click(w, [3.0, 0.0, 0.0])
-    assert _arm_and_click(w, [-3.0, 2.0, 0.0])
-    assert len(w.circles()) == 1
-    assert "already stored" in w.status_messages[-1]
+def test_click_on_a_rim_fitted_marker_adds_none_but_refits_a_quick_one(qapp):
+    w = _rim_window(qapp, [(0.0, 0.0), (30.0, 0.0)])
+    assert _arm_and_click(w, [1.0, 0.0, 0.0])
+    assert _arm_and_click(w, [-2.0, 1.0, 0.0])
+    assert len(w.circles()) == 1 and "is already fitted there" in w.status_messages[-1]  # not even fitted
+    w._append_entity(0, "circle", {**w.circles()[0], "center": [30.0, 0.0, 0.0], "name": "S009",
+                                   "reasons": ["circular_feature", "detect"]})  # a quick fit
+    assert _arm_and_click(w, [30.5, 0.0, 0.0])
+    assert [c["reasons"][-1] for c in w.circles()] == ["rim_click", "detect", "rim_click"]
+
+
+def test_click_fit_reports_a_far_move_and_refuses_a_stored_circle(qapp, monkeypatch):
+    """A seed several mm off can end on another circle: say so; never store a second
+    circle on a rim-fitted one."""
+    import cloudet.ui.uv_panel as uv_mod
+    from cloudet.core.circle import Circle
+
+    w = _rim_window(qapp, [(0.0, 0.0), (30.0, 0.0)])
+    real = uv_mod.rim_fit_from_seed
+    assert _arm_and_click(w, [0.0, 0.0, 0.0])
+
+    def shifted(pts, plane, diam, seed, **kw):
+        res, sel = real(pts, plane, diam, seed, **kw)
+        res.circle = Circle(np.asarray(seed) + [5.0, 0.0, 0.0], res.circle.normal, diam, True)
+        return res, sel
+
+    monkeypatch.setattr(uv_mod, "rim_fit_from_seed", shifted)
+    assert _arm_and_click(w, [24.0, 0.0, 0.0])  # "ends" at x=29, 5 mm from the click
+    assert len(w.circles()) == 2 and "5.0 mm from the click" in w.status_messages[-1]
+    assert _arm_and_click(w, [-21.0, 0.0, 0.0])  # "ends" at x=-16 … not on a stored one: stored
+    assert len(w.circles()) == 3
+    monkeypatch.setattr(uv_mod, "rim_fit_from_seed",
+                        lambda pts, plane, diam, seed, **kw: (lambda r: (setattr(r[0], "circle", Circle(np.array([0.5, 0.0, 0.0]), r[0].circle.normal, diam, True)) or r))(real(pts, plane, diam, seed, **kw)))
+    assert _arm_and_click(w, [-30.0, 25.0, 0.0])  # ends on S001 at the origin
+    assert len(w.circles()) == 3 and "the fit ended on S001" in w.status_messages[-1]
 
 
 def test_plain_click_does_nothing_unless_fit_marker_waits(qapp):

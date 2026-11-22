@@ -2,7 +2,7 @@
 
 Each scan has its own Cloudet project (one point cloud, ``groups/*.json``);
 sticker circles are fitted there as circular features (plane group → u–v
-map → select a rim band and Fit marker, or Fit marker by a click / Detect on face;
+map → Fit marker on a rim selection or from a click (rim fits), or Detect on face;
 Φ = sticker diameter). A circle's name is the marker label: the same sticker
 should get the same name in every scan.
 
@@ -41,6 +41,7 @@ __all__ = [
     "StickerMerge",
     "circles_from_docs",
     "is_quick_fit",
+    "RIM_FIT_REASONS",
     "marker_point",
     "NO_HEIGHT_WARNING",
     "merge_stickers",
@@ -84,16 +85,20 @@ def height_normal(c: dict) -> tuple[float, float, float]:
     return (float(n[0]), float(n[1]), float(n[2]))
 
 
+# Reasons of a rim fit (Fit marker on a selection, or from a click): precise.
+RIM_FIT_REASONS = frozenset({"uv_selection", "rim_click"})
+
+
 def is_quick_fit(c: dict) -> bool:
-    """A circular feature from the whole-face search (Detect on face, Fit marker
-    by a click, or the removed Click to fit), not from a rim selection (Fit
-    marker with a u–v selection).
+    """A circular feature from the whole-face search (Detect on face, or the
+    removed Click to fit and click detection), not from a rim fit (Fit marker
+    on a selection or from a click: :data:`RIM_FIT_REASONS`).
 
     Such centres are a few times less precise; they are still exported, and
     the Markers table asks for a refit.
     """
     reasons = c.get("reasons") or []
-    return "circular_feature" in reasons and "uv_selection" not in reasons
+    return "circular_feature" in reasons and not RIM_FIT_REASONS.intersection(reasons)
 
 
 @dataclass(frozen=True)

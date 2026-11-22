@@ -444,7 +444,7 @@ def sticker_table(
     n_quick = sum(1 for r in rows if r.used and r.quick_fit)
     if n_quick:
         merged.warnings.append(
-            f"{n_quick} exported circle(s) are quick fits (Detect on face / a click): "
+            f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
             "refit them with Fit marker on a rim selection for precise centres"
         )
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}

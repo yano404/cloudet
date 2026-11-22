@@ -223,6 +223,9 @@ def test_sticker_table_marks_quick_fits_for_refit(tmp_path):
 
     root = _root(tmp_path)
     selection = dict(_feature(1, (300.0, 0.0, 0.0)), reasons=["ok", "circular_feature", "uv_selection"])
+    from cloudet.registration.stickers import is_quick_fit
+
+    assert not is_quick_fit(dict(selection, reasons=["circular_feature", "rim_click"]))  # a rim fit too
     detect = dict(_feature(2, (500.0, 0.0, 0.0)), reasons=["circular_feature", "detect"])
     warned_click = _feature(3, (700.0, 0.0, 0.0), status="warn")  # not exported: not counted
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), selection, detect, warned_click])

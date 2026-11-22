@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.array_backend import resolve_compute_backend
-from cloudet.core.circle import marker_circle_stats, robust_fit_circle
+from cloudet.core.circle import marker_circle_stats, rim_fit_from_seed, robust_fit_circle
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
 from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
@@ -35,6 +35,7 @@ from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
 )
+from cloudet.registration.stickers import MATCH_MM, is_quick_fit
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
@@ -181,10 +182,10 @@ class UvPanel:
         sel_card, sel_lay = _mini_card("SELECTION")
         sel_hint = QLabel(
             "Cmd/Ctrl+drag on the map to select; handles resize the rectangle. "
-            "Markers: select a rim band, set Φ, then Fit marker (the precise "
-            "fit — stored as S001, … and exportable). Without a selection, Fit "
-            "marker then a click on a sticker, or Detect on face, finds it on "
-            "the whole face (step h): a quick fit, less precise."
+            "Markers: set Φ, then Fit marker on a selected rim band, or Fit "
+            "marker without a selection and click near a sticker's centre — "
+            "both rim fits, stored as S001, … and exportable. Detect on face "
+            "searches the whole face (step h): a quick fit, less precise."
         )
         sel_hint.setObjectName("muted")
         sel_hint.setWordWrap(True)
@@ -244,9 +245,10 @@ class UvPanel:
             "Fit a marker circle of known Φ.\n"
             "With a u–v selection: a rim fit on the selection only (select a thin "
             "band on the inner or outer rim) — the precise fit.\n"
-            "Without a selection: press, then click a sticker on the map; it is "
-            "fitted as Detect on face does (a quick fit, marked in Markers). "
-            "Press again or Esc to cancel."
+            "Without a selection: press, then click near the centre of a sticker "
+            "on the map; the same rim fit runs on rings around the click (within "
+            "~2 mm of the centre it matches a selection fit; a far move is "
+            "reported). Press again or Esc to cancel."
         )
         self.uv_fit_circle_btn.clicked.connect(self._on_fit_marker_pressed)
         QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.uv_fit_circle_btn.setChecked(False),
@@ -1097,17 +1099,19 @@ class UvPanel:
         if btn is None or not btn.isChecked() or not btn.isEnabled():
             return False
         btn.setChecked(False)  # one click, one fit
-        self.win._guard(lambda: self.win.feature_panel._fit_marker_at(u, v))
+        self.win._guard(lambda: self._fit_marker_at_click(u, v))
         return True
 
-    def _fit_circle_uv_selection(self):
-        """Fit a marker circle on the u–v selection only (known Φ).
+    # A click fit whose centre lands farther than this from the click is
+    # reported: a seed several mm off can end on a different circle.
+    CLICK_MOVED_WARN_MM = 3.0
 
-        Same stored form as Detect on face (``S001``, …, exportable as
-        stickers); the geometry comes from a rim fit on the selected points.
+    def _marker_target(self):
+        """``(g, p, local, pts, plane, diam)`` for a marker fit on the active face.
+
+        ``local``: group-local indices of the u–v map points; ``pts``: the
+        group's points.
         """
-        if self._uv_rect is None:
-            raise ValueError("select a u–v rectangle first")
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
             raise ValueError("no fitted active group")
@@ -1119,41 +1123,84 @@ class UvPanel:
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
             raise ValueError("u–v samples missing; Fit the plane again first")
+        pts = self.win.full_points[g["indices"]]
+        local = np.asarray(samples["local_idx"], dtype=np.int64)
+        return g, p, local, pts, plane_from_json(p), float(self.win.uv_diameter_mm_spin.value())
+
+    def _fit_circle_uv_selection(self):
+        """Fit marker with a u–v selection: a rim fit on the selected points (known Φ)."""
+        if self._uv_rect is None:
+            raise ValueError("select a u–v rectangle first")
+        g, p, _, pts, plane, diam = self._marker_target()
         local = self._uv_rect_local_indices(p)
         n_sel = int(len(local))
         if n_sel < 20:
             raise ValueError(f"too few points in selection ({n_sel}; need ≥ 20)")
-
-        pts = self.win.full_points[g["indices"]]
-        subset = pts[local]
-        plane = plane_from_json(p)
-        diam = float(self.win.uv_diameter_mm_spin.value())
-        compute = resolve_compute_backend(
-            self.win.settings.detection.compute_backend, n_points=n_sel
-        )
         self.win._status(
-            f"fitting marker on {g['name']}/{plane_label(p)} "
-            f"(Φ={diam:.3f} mm, {n_sel:,} selected pts, {compute}) ..."
+            f"fitting marker on {g['name']}/{plane_label(p)} (Φ={diam:.3f} mm, {n_sel:,} selected pts) ..."
         )
         self.win._pump()
-
         t0 = time.perf_counter()
         cir_res = robust_fit_circle(
-            subset,
-            threshold=FIT_MAX_THRESHOLD_MM,
-            seed=0,
-            plane=plane,
-            diameter_mm=diam,
-            diameter_fixed=True,
-            ransac_iterations=800,
+            pts[local], threshold=FIT_MAX_THRESHOLD_MM, seed=0, plane=plane,
+            diameter_mm=diam, diameter_fixed=True, ransac_iterations=800,
         )
-        t_end = time.perf_counter()
-        marker = marker_circle_stats(
-            subset, cir_res.circle, cir_res.inlier_mask, height_points=pts
+        self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
+        self._store_rim_fit(g, p, pts, local, cir_res, "uv_selection", time.perf_counter() - t0,
+                            note="marker on selection")
+
+    def _fit_marker_at_click(self, u: float, v: float) -> None:
+        """Fit marker by a click: the same rim fit, on annuli re-centred from the click.
+
+        Matches a hand-selected rim fit when the click is within ~2 mm of the
+        sticker centre (real stickers); the status says how far it moved.
+        """
+        g, p, local, pts, plane, diam = self._marker_target()
+        b = self.win._aux(p)["uv_basis"]
+        click = np.asarray(b["center"], float) + u * np.asarray(b["u"], float) + v * np.asarray(b["v"], float)
+        R = 0.5 * diam
+        near = self._precise_circle_near(g, p, plane, click, 1.5 * R)
+        if near is not None:
+            self.win._status(f"{near} is already fitted there (rim fit); select its rim to refit it")
+            return
+        self.win._status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ={diam:.3f} mm) ...")
+        self.win._pump()
+        t0 = time.perf_counter()
+        out = rim_fit_from_seed(pts[local], plane, diam, click, threshold=FIT_MAX_THRESHOLD_MM)
+        if out is None:
+            self.win._status(f"no rim of Φ {diam:.2f} mm near u={u:.1f} v={v:.1f} (too few points)")
+            return
+        cir_res, sel = out
+        center = np.asarray(cir_res.circle.center, dtype=np.float64)
+        same = self._precise_circle_near(g, p, plane, center, MATCH_MM)
+        if same is not None:
+            self.win._status(f"the fit ended on {same} (a rim fit already); click nearer the sticker centre")
+            return
+        moved = float(np.linalg.norm(np.cross(center - click, plane.normal)))
+        warn = (
+            f"  ⚠ centre {moved:.1f} mm from the click: check the circle (click nearer the centre)"
+            if moved > self.CLICK_MOVED_WARN_MM else ""
         )
-        cir_local = np.asarray(local, dtype=np.int64)[
-            np.flatnonzero(cir_res.inlier_mask)
-        ]
+        self._store_rim_fit(g, p, pts, local[sel], cir_res, "rim_click", time.perf_counter() - t0,
+                            note=f"marker from a click, moved {moved:.1f} mm", warn=warn)
+
+    def _precise_circle_near(self, g, p, plane, xyz, radius):
+        """Name of a stored rim-fit circle on this face within ``radius`` (in-plane) of ``xyz``."""
+        for c in (g.get("fit") or {}).get("circles") or []:
+            if int(c.get("support_plane_index", -1)) != int(p.get("plane_index", 0)) or is_quick_fit(c):
+                continue
+            if "circular_feature" not in (c.get("reasons") or []):
+                continue
+            d = np.asarray(c["center"], dtype=np.float64) - xyz
+            if float(np.linalg.norm(np.cross(d, plane.normal))) <= radius:
+                return str(c.get("name") or f"cir{c.get('circle_index', 0)}")
+        return None
+
+    def _store_rim_fit(self, g, p, pts, local, cir_res, how, fit_s, *, note, warn=""):
+        """Store a rim fit (``how``: uv_selection / rim_click) as the next circle of ``g``."""
+        subset = pts[local]
+        marker = marker_circle_stats(subset, cir_res.circle, cir_res.inlier_mask, height_points=pts)
+        cir_local = np.asarray(local, dtype=np.int64)[np.flatnonzero(cir_res.inlier_mask)]
         name = self.win.feature_panel._next_feature_name()
         h = marker["normal_offset_mm"]
         csig = marker["center_sigma_mm"]
@@ -1163,13 +1210,13 @@ class UvPanel:
             "name_auto": True,
             "n_points": int(cir_res.n_inliers),
             "status": cir_res.status,
-            # circular_feature: Markers export; uv_selection: rim fit on the rect
-            "reasons": list(cir_res.reasons or []) + ["circular_feature", "uv_selection"],
+            # circular_feature: Markers export; how: a rim fit (stickers.RIM_FIT_REASONS)
+            "reasons": list(cir_res.reasons or []) + ["circular_feature", how],
             "mad_sigma_mm": cir_res.stats_inliers.get("mad_sigma"),
             "threshold_mm": cir_res.threshold,
             "inlier_local": cir_local.astype(np.int64),
             "support_plane_index": int(p.get("plane_index", 0)),
-            "n_selected": n_sel,
+            "n_selected": int(len(local)),
             "center_sigma_mm": csig,
             "normal_offset_mm": h,
             "feature_quality": {
@@ -1181,7 +1228,6 @@ class UvPanel:
                 "warnings": [],
             },
         }
-        self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
         with self.win.model.transaction():
             next_index = self.win._append_entity(g["id"], "circle", circle_entry)
             self.win.model.select(g["id"], "circle", next_index)
@@ -1189,15 +1235,15 @@ class UvPanel:
         n_circles = len(self.win.model.group(g["id"]).entities("circle"))
         timing = {
             "group": f"{g['name']}/{name}",
-            "n_pts": n_sel,
-            "compute": compute,
+            "n_pts": int(len(local)),
+            "compute": resolve_compute_backend(self.win.settings.detection.compute_backend, n_points=int(len(local))),
             "ransac_backend": self.win.settings.detection.ransac_backend,
             "multi": False,
             "fit_kind": "circle",
-            "fit_s": t_end - t0,
+            "fit_s": fit_s,
             "uv_s": 0.0,
-            "total_s": t_end - t0,
-            "wall_s": t_end - t0,
+            "total_s": fit_s,
+            "wall_s": fit_s,
             "circles": [circle_entry],
         }
         self.win._log_fit_timing(timing, kind="uv_circle")
@@ -1207,8 +1253,7 @@ class UvPanel:
         self.win._status(
             f"{g['name']}: {name} Φ={cir_res.circle.diameter_mm:.3f}mm "
             f"radial mad≈{mad*1e3:.0f}um{extra} {cir_res.status} "
-            f"(marker on selection / {plane_label(p)}; "
-            f"{n_circles} circle(s) on this group)"
+            f"({note} / {plane_label(p)}; {n_circles} circle(s) on this group){warn}"
         )
 
     def _refit_uv_selection(self):

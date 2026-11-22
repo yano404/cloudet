@@ -279,3 +279,17 @@ def test_version_1_stickers_move_to_their_surface(tmp_path):
     path.write_text(json.dumps(v1))
     with pytest.raises(ValueError, match="export the stickers again"):
         load_markers(tmp_path)
+
+
+
+def test_rim_fit_from_seed_finds_the_rim_from_off_centre_seeds():
+    from cloudet.core.circle import rim_fit_from_seed
+    from cloudet.core.plane import Plane
+
+    pts = _sticker_cloud(np.random.default_rng(0))
+    plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+    for du, dv in [(0, 0), (2, 0), (5, -3), (8, 0)]:
+        res, sel = rim_fit_from_seed(pts, plane, 2 * R, np.array([5.0 + du, -3.0 + dv, 0.7]), threshold=0.5)
+        assert np.hypot(res.circle.center[0] - 5.0, res.circle.center[1] + 3.0) < 0.05
+        assert res.circle.diameter_mm == pytest.approx(2 * R) and len(sel) == len(res.inlier_mask)
+    assert rim_fit_from_seed(pts[:10], plane, 2 * R, np.zeros(3), threshold=0.5) is None

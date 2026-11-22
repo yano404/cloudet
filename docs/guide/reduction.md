@@ -16,10 +16,15 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
    — appends `S001`, … (exportable to Markers). The supporting plane is
    **locked**; only the in-plane center is estimated at fixed Φ. This is the
    precise fit.  
-   Without a selection, **Fit marker** waits for a click: click a sticker on
-   the map and it is found and fitted as **Detect on face** does (the detected
-   sticker nearest the click, within 1.5 R). Both are quick fits, marked in the
-   Markers table; a rim-selection fit of the same sticker replaces them.
+   Without a selection, **Fit marker** waits for a click: click near the
+   centre of a sticker and the same rim fit runs on rings around the click
+   (half-widths 6 → 3 → 1.5 mm, each re-centred on the last fit). On real
+   stickers it matches a selection fit when the click is within ~2 mm of the
+   centre; a centre more than 3 mm from the click is reported (check the
+   circle). Clicking on a rim-fitted sticker adds nothing.  
+   **Detect on face** is a quick whole-face search; its circles are marked
+   "quick fit" in the Markers table, and a rim fit of the same sticker
+   replaces them.
 
 There is no separate Fit kind=`circle`. Recipe still binds with
 `"kind": "circle"` and optional `"circle_index"`.

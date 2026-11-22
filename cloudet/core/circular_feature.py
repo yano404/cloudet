@@ -150,16 +150,6 @@ class FaceCloud:
         self.frame = frame
         self._tree = None
 
-    @classmethod
-    def from_uvh(cls, uvh: np.ndarray, frame: FeatureFrame) -> "FaceCloud":
-        out = cls.__new__(cls)
-        out.uvh, out.frame, out._tree = np.asarray(uvh, dtype=np.float64), frame, None
-        return out
-
-    def around(self, center_uv, radius: float) -> "FaceCloud":
-        """The face points within ``radius`` (u–v mm) of ``center_uv``, same frame."""
-        return FaceCloud.from_uvh(self.near(center_uv, radius), self.frame)
-
     def near(self, center_uv, radius: float) -> np.ndarray:
         if self._tree is None:
             from scipy.spatial import cKDTree

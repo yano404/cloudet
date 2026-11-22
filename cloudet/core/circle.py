@@ -29,6 +29,7 @@ __all__ = [
     "marker_circle_stats",
     "ransac_circle",
     "robust_fit_circle",
+    "rim_fit_from_seed",
 ]
 
 
@@ -473,3 +474,51 @@ def robust_fit_circle(
         status=status,
         reasons=reasons,
     )
+
+
+# Annulus half-widths (mm) of rim_fit_from_seed, widest first: each fit
+# re-centres the next, narrower annulus.
+RIM_SEED_BANDS_MM = (6.0, 3.0, 1.5)
+
+
+def rim_fit_from_seed(
+    points: np.ndarray,
+    plane: Plane,
+    diameter_mm: float,
+    seed_center: np.ndarray,
+    *,
+    threshold: float,
+    bands_mm: tuple[float, ...] = RIM_SEED_BANDS_MM,
+    ransac_iterations: int = 800,
+    seed: int = 0,
+) -> tuple[CircleFitResult, np.ndarray] | None:
+    """Rim fit of a circle of known diameter starting near ``seed_center``.
+
+    The same fit as on a hand-selected rim band (:func:`robust_fit_circle`
+    on a locked ``plane``, fixed diameter), on the points whose in-plane
+    distance from the current centre is within ``band`` of the radius; each
+    band re-centres the next. On real stickers it reproduces hand rim fits
+    when the seed is within ~2 mm of the centre; farther seeds may end on a
+    different circle, so callers report how far the centre moved.
+
+    Returns ``(result, selected)`` (``selected``: indices into ``points`` of
+    the last band; ``result.inlier_mask`` is over them), or ``None`` when a
+    band holds fewer than 20 points.
+    """
+    pts = np.asarray(points, dtype=np.float64)
+    n = np.asarray(plane.normal, dtype=np.float64)
+    R = 0.5 * float(diameter_mm)
+    cur = np.asarray(seed_center, dtype=np.float64).reshape(3)
+    cur = cur - plane.signed_distances(cur[None, :])[0] * n
+    res = sel = None
+    for band in bands_mm:
+        d = np.linalg.norm(np.cross(pts - cur, n), axis=1)  # in-plane distance
+        sel = np.flatnonzero(np.abs(d - R) <= float(band))
+        if len(sel) < 20:
+            return None
+        res = robust_fit_circle(
+            pts[sel], threshold=threshold, seed=seed, plane=plane,
+            diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
+        )
+        cur = np.asarray(res.circle.center, dtype=np.float64)
+    return res, sel
