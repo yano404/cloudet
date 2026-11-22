@@ -1,4 +1,4 @@
-"""Circular features (SELECTION card): detect → accept, click-fit, face side, settings."""
+"""Circular features (SELECTION card): detect → accept, face side, settings."""
 
 from __future__ import annotations
 
@@ -131,19 +131,28 @@ def test_second_detection_keeps_its_candidates(qapp):
     assert w.feature_panel._feat_review is not None and w.feature_panel._feat_review.findChild(QTableWidget).rowCount() == 1
 
 
-def test_click_fit_sets_face_side_when_sticker_is_below_the_normal(qapp):
+def test_detect_sets_face_side_when_sticker_is_below_the_normal(qapp):
     w = _window(qapp, [(10.0, -5.0, -0.31)], [0, 0, 1])  # face seen from -z
     assert "feature_side" not in w.groups[0]["fit"]["planes"][0]
-    w.feature_panel.feat_click_btn.setChecked(True)
-    u, v = w.to_uv([13.0, -2.0, 0.0])
-    assert w.feature_panel._on_uv_click(u, v)
+    w.feature_panel._detect_features()
     assert w.groups[0]["fit"]["planes"][0]["feature_side"] == -1
+    w.feature_panel._accept_feature_candidates(list(w.feature_panel._feat_candidates))
     (c,) = w.circles()
     assert np.hypot(c["center"][0] - 10.0, c["center"][1] + 5.0) < 0.03
     assert c["normal_offset_mm"] > 0.2
     assert np.dot(c["feature_normal"], [0, 0, -1]) > 0.99
-    w.feature_panel.feat_click_btn.setChecked(False)
-    assert not w.feature_panel._on_uv_click(u, v)
+    assert c["reasons"] == ["circular_feature", "detect"]
+
+
+def test_there_is_no_click_to_fit(qapp):
+    """Markers are fitted on a rim selection or found by Detect; a click on the map does not fit."""
+    from PySide6.QtWidgets import QPushButton
+
+    from cloudet.ui.workspace import WORKSPACE_INFO
+
+    w = _window(qapp, [(10.0, -5.0, 0.31)], [0, 0, 1])
+    assert not [b for b in w.findChildren(QPushButton) if "click" in b.text().lower()]
+    assert not [a for info in WORKSPACE_INFO.values() for a, _ in info.toolbar if "click" in a]
 
 
 def test_sigma_below_lattice_step_is_an_upper_bound():

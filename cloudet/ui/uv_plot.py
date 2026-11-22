@@ -29,8 +29,7 @@ class _UVSelectViewBox:
     """
 
     @staticmethod
-    def create(on_rect, on_click=None):
-        """``on_click(u, v)`` returns True when it consumed a plain left click."""
+    def create(on_rect):
         import pyqtgraph as pg
         from PySide6.QtCore import Qt
 
@@ -38,18 +37,9 @@ class _UVSelectViewBox:
             def __init__(self):
                 super().__init__(enableMenu=False)
                 self._on_rect = on_rect
-                self._on_click = on_click
                 self._sel_start = None
                 self._rubber = None
                 self.setAspectLocked(True)
-
-            def mouseClickEvent(self, ev):
-                if ev.button() == Qt.LeftButton and self._on_click is not None:
-                    pt = self.mapSceneToView(ev.scenePos())
-                    if self._on_click(float(pt.x()), float(pt.y())):
-                        ev.accept()
-                        return
-                super().mouseClickEvent(ev)
 
             def mouseDragEvent(self, ev, axis=None):
                 # Cmd (Meta) on macOS; Ctrl on Windows/Linux (and macOS Control).

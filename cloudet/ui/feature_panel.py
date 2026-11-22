@@ -1,4 +1,4 @@
-"""Circular features on the residual u–v map: detect, review, click-fit.
+"""Circular features on the residual u–v map: detect and review.
 
 A circular feature is a disc of diameter Φ (the Fix Φ field) that sits above
 (protrusion, positive step height) or below (recess, negative) its face.
@@ -38,7 +38,6 @@ from cloudet.core.circular_feature import (
     FaceCloud,
     FeatureFrame,
     detect_circular_features,
-    fit_circular_feature,
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
 from cloudet.ui.plane_labels import circle_label, plane_label
@@ -88,7 +87,6 @@ class CircularFeaturePanel:
     _feat_candidates: tuple = ()
     _feat_overlay_items: tuple = ()
     _feat_side: int | None = None
-    feat_click_btn = None
     feat_detect_btn = None
     feat_height_spin = None
 
@@ -96,7 +94,7 @@ class CircularFeaturePanel:
         self.win = win  # the main window: shared state and services
 
     def _build_feature_controls(self, lay) -> None:
-        """Append step-h / Click to fit / Detect to the SELECTION card layout."""
+        """Append step-h / Detect on face to the SELECTION card layout."""
         row = QHBoxLayout()
         row.addWidget(QLabel("step h (mm)"))
         self.feat_height_spin = QDoubleSpinBox()
@@ -120,21 +118,12 @@ class CircularFeaturePanel:
         lay.addLayout(row)
 
         row2 = QHBoxLayout()
-        self.feat_click_btn = QPushButton("Click to fit")
-        self.feat_click_btn.setObjectName("secondaryBtn")
-        self.feat_click_btn.setCheckable(True)
-        self.feat_click_btn.setToolTip(
-            "Quick fit: click near a sticker on the map (step classification on "
-            "the whole face). For a more reliable rim fit, select a band and use "
-            "Fit marker on selection."
-        )
-        row2.addWidget(self.feat_click_btn)
         self.feat_detect_btn = QPushButton("Detect on face")
         self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(
             "Quick search of the active face for stickers of diameter Φ "
-            "(review accept / reject). Prefer Fit marker on selection when the "
-            "rim is clear enough to select."
+            "(review accept / reject). Its centres are less precise than Fit "
+            "marker on selection; the Markers table marks them 'quick fit'."
         )
         self.feat_detect_btn.clicked.connect(lambda: self.win._guard(self._detect_features))
         row2.addWidget(self.feat_detect_btn)
@@ -172,10 +161,8 @@ class CircularFeaturePanel:
             and not self.win.uv_panel._residual_map_prefers_cylinder(g)
             and self.win.uv_panel._active_plane_entry() is not None
         )
-        for w in (self.feat_detect_btn, self.feat_click_btn, self.feat_flip_btn):
+        for w in (self.feat_detect_btn, self.feat_flip_btn):
             w.setEnabled(ok)
-        if not ok and self.feat_click_btn.isChecked():
-            self.feat_click_btn.setChecked(False)
 
     def _feature_params(self):
         return self.win.settings.features
@@ -252,40 +239,6 @@ class CircularFeaturePanel:
         if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
             raise ValueError("no points loaded for this group")
         return g, p
-
-    # ------------------------------------------------------------------
-    # click-fit
-    # ------------------------------------------------------------------
-
-    def _on_uv_click(self, u: float, v: float) -> bool:
-        btn = self.feat_click_btn
-        if btn is None or not btn.isChecked() or not btn.isEnabled():
-            return False
-        self.win._guard(lambda: self._fit_feature_at(u, v))
-        return True
-
-    def _fit_feature_at(self, u: float, v: float) -> None:
-        g, p = self._feature_target()
-        params = self._feature_params()
-        diam = self._feature_diameter()
-        self.win._status(f"fitting circular feature near u={u:.1f} v={v:.1f} ...")
-        self.win._pump()
-        fit, side, _, note = self._with_feature_side(
-            g, p, lambda cloud: fit_circular_feature(cloud, None, (u, v), diam, params)
-        )
-        if fit is None:
-            kind = "protrusion" if params.height_mm >= 0 else "recess"
-            self.win._status(
-                f"no {kind} of Φ {diam:.2f} mm (step {params.height_mm:+.2f} mm) "
-                f"near u={u:.1f} v={v:.1f}"
-            )
-            return
-        entry = self._append_feature_circle(g, p, fit, side, source="click")
-        self.win._status(
-            f"{g['name']}: {circle_label(entry)}  {feature_quality_text(entry)}"
-            + (f"  ⚠ {'; '.join(fit.warnings)}" if fit.warnings else "")
-            + note
-        )
 
     # ------------------------------------------------------------------
     # detection + review

@@ -181,9 +181,9 @@ class UvPanel:
         sel_hint = QLabel(
             "Cmd/Ctrl+drag on the map to select; handles resize the rectangle. "
             "Markers: select a rim band, set Φ, then Fit marker (same as a "
-            "circle fit — stored as S001, … and exportable). Detect / Click to "
-            "fit are a quick search on the whole face (step h); prefer Fit "
-            "marker when the rim is clear."
+            "circle fit — stored as S001, … and exportable). Detect on face is "
+            "a quick search on the whole face (step h); its circles are less "
+            "precise: refit them with Fit marker."
         )
         sel_hint.setObjectName("muted")
         sel_hint.setWordWrap(True)
@@ -228,7 +228,7 @@ class UvPanel:
         self.win.uv_diameter_mm_spin.setValue(20.32)
         self.win.uv_diameter_mm_spin.setToolTip(
             "Marker / sticker drawing diameter (mm). Fit marker and Detect / "
-            "Click to fit always lock Φ to this value."
+            "Detect on face always lock Φ to this value."
         )
         cir_row.addWidget(self.win.uv_diameter_mm_spin, stretch=1)
         # Kept for older callers/tests; marker fit always locks Φ.
@@ -242,7 +242,7 @@ class UvPanel:
             "Fit a marker circle on the u–v selection only (known Φ). Select a "
             "thin band on the inner or outer rim. Stored as S001, … with height "
             "and centre σ; Markers export includes it. Same circle model as "
-            "Detect / Click to fit, but restricted to the selection."
+            "Detect on face, but restricted to the selection."
         )
         self.uv_fit_circle_btn.clicked.connect(
             lambda: self.win._guard(self._fit_circle_uv_selection)
@@ -261,7 +261,7 @@ class UvPanel:
             self._uv_glw.setBackground("#f7f7f5")
             self._uv_glw.setMinimumHeight(420)
 
-            vb = _UVSelectViewBox.create(self._apply_uv_rect, self.win.feature_panel._on_uv_click)
+            vb = _UVSelectViewBox.create(self._apply_uv_rect)
             self.win._uv_plot = self._uv_glw.addPlot(
                 row=0, col=0, viewBox=vb, title="u–v map"
             )
@@ -1079,7 +1079,7 @@ class UvPanel:
     def _fit_circle_uv_selection(self):
         """Fit a marker circle on the u–v selection only (known Φ).
 
-        Same stored form as Detect / Click to fit (``S001``, …, exportable as
+        Same stored form as Detect on face (``S001``, …, exportable as
         stickers); the geometry comes from a rim fit on the selected points.
         """
         if self._uv_rect is None:

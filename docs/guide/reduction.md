@@ -15,8 +15,8 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
 2. Residuals → select a rim band → set **Φ (mm)** → **Fit marker on selection**  
    — appends `S001`, … (exportable to Markers). The supporting plane is
    **locked**; only the in-plane center is estimated at fixed Φ.  
-   Detect / Click to fit are a quick whole-face search; prefer Fit marker
-   when the rim is clear.
+   Detect on face is a quick whole-face search; its circles are marked
+   "quick fit" in the Markers table: refit them with Fit marker on selection.
 
 There is no separate Fit kind=`circle`. Recipe still binds with
 `"kind": "circle"` and optional `"circle_index"`.

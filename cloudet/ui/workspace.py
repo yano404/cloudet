@@ -46,7 +46,6 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
             ("pick", "Pick"),
             ("fit", "Fit"),
             ("detect_on_face", "Detect on face"),
-            ("click_to_fit", "Click to fit"),
             ("export_markers", "Export markers"),
         ),
     ),
