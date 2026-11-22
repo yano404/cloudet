@@ -59,20 +59,24 @@ from cloudet.registration.multiscan import (
     PHASE_MEASURE,
     PHASE_REGISTER,
     add_scans,
+    check_manual_markers,
     import_single_project,
     is_multiscan,
     is_new_project,
+    manual_observations,
     phase_dir,
     ply_files_in,
     propose_scans,
     scan_dir,
     scan_display_xyz,
     sticker_table,
+    write_manual_markers,
     write_stickers,
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
 from cloudet.ui.feature_panel import sigma_text
+from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
 
 MARKER_COLUMNS = ("Scan", "Name", "Export as", "Scans", "x", "y", "z", "h µm", "σ µm", "mis %", "Status")
@@ -1226,6 +1230,15 @@ class MultiScanPanel:
         refresh.setObjectName("secondaryBtn")
         refresh.clicked.connect(lambda: self.win._guard(lambda: self._markers_refresh(reload_disk=True), busy=False))
         btns.addWidget(refresh)
+        self.mk_manual_btn = QPushButton("Enter markers…")
+        self.mk_manual_btn.setObjectName("secondaryBtn")
+        self.mk_manual_btn.setToolTip(
+            "Type, paste or read (CSV) marker observations measured outside the point clouds, "
+            "e.g. contact-probe cones, in each scan's frame. Saved to registration/markers.json "
+            "(stickers are kept; previous file → .bak)."
+        )
+        self.mk_manual_btn.clicked.connect(lambda: self.win._guard(self._markers_edit_manual, busy=False))
+        btns.addWidget(self.mk_manual_btn)
         self.mk_export_btn = QPushButton("Export to markers.json…")
         self.mk_export_btn.setObjectName("primaryBtn")
         self.mk_export_btn.setToolTip(
@@ -1348,6 +1361,37 @@ class MultiScanPanel:
         self._ms_reload_marker_set()
         self._ms_draw_overlays(render=True)
         self.win._status(f"wrote {sum(1 for r in rows if r.used)} sticker observations to {path}")
+
+    def _markers_edit_manual(self) -> None:
+        """Open the dialog for hand-entered markers (cones, …) of this project."""
+        if self.win._ms_root is None:
+            raise ValueError("not a multi-scan project")
+        all_ids = [s.id for s in self.win._ms_scans.scans] if self.win._ms_scans is not None else []
+        dlg = ManualMarkersDialog(self.win, all_ids, manual_observations(self.win._ms_root), self._markers_save_manual)
+        dlg.exec()
+
+    def _markers_save_manual(self, observations) -> bool:
+        """Check and write the hand-entered markers; False keeps the dialog open."""
+        errors, warnings = check_manual_markers(self.win._ms_root, observations)
+        if not self._markers_confirm_manual(errors, warnings):
+            return False
+        path = write_manual_markers(self.win._ms_root, observations)
+        self._markers_refresh(reload_disk=True)  # re-reads markers.json
+        self.win._status(f"wrote {len(observations)} hand-entered marker observation(s) to {path}")
+        return True
+
+    def _markers_confirm_manual(self, errors: list[str], warnings: list[str]) -> bool:
+        """Errors refuse the save; warnings ask first."""
+        if errors:
+            QMessageBox.warning(self.win, "Markers not saved", "Fix these first:\n\n" + "\n".join(errors))
+            return False
+        if warnings:
+            box = QMessageBox(self.win)
+            box.setWindowTitle("Save markers?")
+            box.setText("Warnings:\n\n" + "\n".join(warnings))
+            box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
+            return box.exec() == QMessageBox.Save
+        return True
 
     def _markers_confirm(self, merged) -> bool:
         lines = [

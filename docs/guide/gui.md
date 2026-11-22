@@ -138,6 +138,17 @@ or is new (no `manifest.json` or saved groups):
   are kept; stickers of every scan are replaced; the previous file is kept as
   `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
+  The position is the centre of the sticker's top surface (as photogrammetry
+  measures it).
+- **Enter markers…** (Markers dock) edits the observations measured outside
+  the point clouds, e.g. contact-probe cones: one row per scan and marker
+  (scan, marker, x, y, z in **that scan's point cloud frame**; optional use,
+  σ, class, note). Type rows, paste rows copied from a spreadsheet (Paste or
+  Cmd/Ctrl+V), or read a CSV / TSV file. Save checks the rows (unknown scan,
+  a scan observing one marker twice, class `sticker`: refused; scans that
+  disagree on a marker by more than 1 mm: asked) and replaces every
+  non-sticker observation of `markers.json`; stickers are kept and the
+  previous file is kept as `markers.json.bak`.
 - The **Registration** dock (tab next to Markers) registers the scans, as
   `cloudet register` does (settings and files: see
   [CLI → register](cli.md#register-the-scans-of-a-multi-scan-project)).

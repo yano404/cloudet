@@ -87,10 +87,12 @@ the face point; they are moved to the surface when read. A version 1 sticker
 without `offset_mm` / `normal` has no surface point: it is read as `use: false`
 with a note until the next sticker export replaces it.
 
-### Importing from CSV or a pasted table
+### Entering, importing from CSV or a pasted table
 
-Observations can be imported from a CSV / TSV file or from text copied out of
-a spreadsheet. Columns are `scan, marker, x, y, z` and optionally `use`,
+In the GUI, **Enter markers…** in the Markers dock edits the hand-entered
+(non-sticker) observations as a table (see the GUI guide). Observations can be
+imported there from a CSV / TSV file or from text copied out of a
+spreadsheet. Columns are `scan, marker, x, y, z` and optionally `use`,
 `sigma_mm`, `note`:
 
 ```text

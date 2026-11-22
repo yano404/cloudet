@@ -361,3 +361,30 @@ def test_compute_edges_runs_one_at_a_time(qapp, project, monkeypatch):
     while panel._rg_worker is not None:
         qapp.processEvents()
     assert len(calls) == 2
+
+
+def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkeypatch):
+    """Enter markers…: a clean list is written (stickers kept) and the overlays
+    see it; an error keeps the dialog open and writes nothing."""
+    import shutil
+
+    from cloudet.registration import MarkerSet, Observation, load_markers, save_markers
+
+    root = tmp_path / "proj"
+    shutil.copytree(project[0], root)
+    sticker = Observation("c", "S001", (5, 5, 5), kind="sticker", normal=(0, 0, 1), offset_mm=0.3)
+    save_markers(root, MarkerSet([Observation("a", "OLD", (0, 0, 0)), sticker]))
+    win = _Harness(root)
+    panel = win.scans_panel
+    assert panel.mk_manual_btn.isEnabled()
+    asked = []
+    monkeypatch.setattr(panel, "_markers_confirm_manual", lambda e, w: asked.append((e, w)) or not e)
+
+    assert not panel._markers_save_manual([Observation("zz", "T1", (0, 0, 0))])  # unknown scan
+    assert asked[-1][0] and [o.marker for o in load_markers(root).observations] == ["OLD", "S001"]
+
+    cones = [Observation("a", "T1", (1, 2, 3)), Observation("b", "T1", (1, 2, 3))]
+    assert panel._markers_save_manual(cones)
+    assert load_markers(root).observations == [*cones, sticker]
+    assert [o.marker for o in panel._ms_cone_observations("a")] == ["T1"]  # overlays re-read the file
+    assert any("hand-entered" in s for s in win.messages)

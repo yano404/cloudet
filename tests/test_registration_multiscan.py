@@ -321,6 +321,53 @@ def test_older_rim_fits_are_flagged_for_their_plane_centre(tmp_path):
     assert all(r.used for r in rows)  # still exported
 
 
+# --- hand-entered markers -------------------------------------------------------
+
+
+def _with_stickers(root):
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0), name="P1")])
+    _rows, merged = sticker_table(root, ["scan_5"])
+    write_stickers(root, merged)
+
+
+def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
+    from cloudet.registration.multiscan import manual_observations, write_manual_markers
+
+    root = _root(tmp_path)
+    _with_stickers(root)
+    write_manual_markers(root, [Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.2))])
+    assert [o.marker for o in manual_observations(root)] == ["T1", "T1"]
+    write_manual_markers(root, [Observation("scan_6", "T2", (4, 5, 6), sigma_mm=0.02, note="probe")])
+    m = load_markers(root)
+    assert [(o.kind, o.scan, o.marker) for o in m.observations] == [("cone", "scan_6", "T2"), ("sticker", "scan_5", "P1")]
+    assert m.observations[0].sigma_mm == 0.02 and m.observations[0].note == "probe"
+    assert markers_path(root).with_name("markers.json.bak").is_file()
+
+
+def test_hand_entered_markers_are_checked(tmp_path):
+    from cloudet.registration.multiscan import check_manual_markers, write_manual_markers
+
+    root = _root(tmp_path)
+    _with_stickers(root)
+    ok = [Observation("scan_5", "T1", (0, 0, 0)), Observation("scan_6", "T1", (0, 0, 0.5))]
+    assert check_manual_markers(root, ok) == ([], [])
+    bad = [
+        Observation("scan_9", "T1", (0, 0, 0)),                    # no such scan
+        Observation("scan_5", "T2", (0, 0, 0)), Observation("scan_5", "T2", (1, 0, 0)),  # twice
+        Observation("scan_5", "P1", (0, 0, 0)),                    # also a sticker of scan_5
+        Observation("scan_6", "S9", (0, 0, 0), kind="sticker"),     # stickers come from circles
+    ]
+    errors, _ = check_manual_markers(root, bad)
+    joined = " | ".join(errors)
+    for part in ("'scan_9' is not in scans.json", "marker 'T2'", "marker 'P1'", "class 'sticker'"):
+        assert part in joined, joined
+    with pytest.raises(ValueError):
+        write_manual_markers(root, bad)
+    far = [Observation("scan_5", "T1", (0, 0, 0)), Observation("scan_6", "T1", (0, 0, 2.0))]
+    errors, warnings = check_manual_markers(root, far)
+    assert not errors and len(warnings) == 1 and "'T1'" in warnings[0]
+
+
 # --- GUI: scan switching ---------------------------------------------------------
 
 pytest.importorskip("PySide6")

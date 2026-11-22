@@ -41,7 +41,7 @@ from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
 from cloudet.project.store import _jsonable_fit_summary, load_group_docs, load_manifest
 from cloudet.project.group_files import scan_group_docs
-from cloudet.registration.markers import load_markers, markers_path, save_markers
+from cloudet.registration.markers import MarkerSet, load_markers, markers_path, save_markers
 from cloudet.registration.scans import (
     Scan,
     ScanSet,
@@ -88,7 +88,11 @@ __all__ = [
     "build_scan_caches",
     "scan_display_xyz",
     "scan_dir",
+    "check_manual_markers",
+    "manual_observations",
     "sticker_table",
+    "write_manual_markers",
+    "write_markers",
     "write_stickers",
 ]
 
@@ -458,9 +462,66 @@ def sticker_table(
     return rows, merged
 
 
-def write_stickers(root: str | Path, merged: StickerMerge) -> Path:
-    """Save ``merged.markers`` as ``registration/markers.json`` (previous file kept as ``.bak``)."""
+def write_markers(root: str | Path, markers: MarkerSet) -> Path:
+    """Save ``registration/markers.json`` (the previous file kept as ``.bak``)."""
     path = markers_path(root)
     if path.is_file():
         shutil.copy2(path, path.with_name(path.name + ".bak"))
-    return save_markers(root, merged.markers)
+    return save_markers(root, markers)
+
+
+def write_stickers(root: str | Path, merged: StickerMerge) -> Path:
+    """Save ``merged.markers`` (stickers of the exported scans replaced, the rest kept)."""
+    return write_markers(root, merged.markers)
+
+
+# --- manually entered markers (contact-probe cones, …) -------------------------
+#
+# Every observation that is not a sticker is entered by hand (or pasted / read
+# from CSV): the GUI edits that whole list at once. Stickers come from the
+# fitted circles (write_stickers) and are never edited here.
+
+
+def manual_observations(root: str | Path) -> list:
+    """The hand-entered (non-sticker) observations of ``markers.json``."""
+    ms = load_markers(root)
+    return [] if ms is None else [o for o in ms.observations if o.kind != STICKER_CLASS]
+
+
+def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str], list[str]]:
+    """``(errors, warnings)`` for replacing the hand-entered observations by ``manual``.
+
+    Errors: class ``sticker`` (stickers come from the fitted circles), a scan
+    not in ``scans.json``, a scan observing one marker twice (also against
+    its stickers). Warnings: a hand-entered marker whose scans disagree by
+    more than 1 mm (check the name, scan id and coordinate frame).
+    """
+    from cloudet.registration.checks import check_markers
+
+    scans = load_scans(root)
+    known = {s.id for s in scans.scans}
+    errors, warnings = [], []
+    for o in manual:
+        if o.kind == STICKER_CLASS:
+            errors.append(f"{o.scan}/{o.marker}: class 'sticker' comes from the fitted circles; use another class")
+        if o.scan not in known:
+            errors.append(f"{o.scan}/{o.marker}: scan {o.scan!r} is not in scans.json")
+    stickers = [o for o in (load_markers(root) or MarkerSet()).observations if o.kind == STICKER_CLASS]
+    combined = MarkerSet(list(manual) + stickers)
+    names = {o.marker for o in manual}
+    for issue in check_markers(combined, scans):
+        if issue.code == "duplicate_observation" and issue.marker in names:
+            errors.append(issue.message)
+        elif issue.code == "marker_disagreement" and issue.marker in names:
+            warnings.append(issue.message)
+    return errors, warnings
+
+
+def write_manual_markers(root: str | Path, manual: Sequence) -> Path:
+    """Replace the hand-entered observations by ``manual``; stickers are kept."""
+    errors, _ = check_manual_markers(root, manual)
+    if errors:
+        raise ValueError("; ".join(errors))
+    old = load_markers(root)
+    stickers = [] if old is None else [o for o in old.observations if o.kind == STICKER_CLASS]
+    return write_markers(root, MarkerSet(list(manual) + stickers, sigma_mm=None if old is None else old.sigma_mm))
