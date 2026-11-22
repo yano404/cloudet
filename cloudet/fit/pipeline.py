@@ -46,11 +46,41 @@ def _seed_inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return u, v
 
 
+def _drop_interior(pts: np.ndarray) -> np.ndarray:
+    """Points not strictly inside the polygon of the 8 extreme points (Akl–Toussaint).
+
+    A point strictly inside a polygon whose corners are points of the set is
+    never a hull vertex, so the hull of what is left is the same; the Python
+    loop of the monotone chain then runs on a few hundred points, not 80k.
+    """
+    if len(pts) < 64:
+        return pts
+    x, y = pts[:, 0], pts[:, 1]
+    keys = (x, y, x + y, x - y)
+    corners = []
+    for k in keys:
+        corners.append(int(np.argmin(k)))
+        corners.append(int(np.argmax(k)))
+    poly = pts[np.unique(corners)]
+    c = poly.mean(axis=0)
+    ang = np.arctan2(poly[:, 1] - c[1], poly[:, 0] - c[0])
+    poly = poly[np.argsort(ang)]  # counter-clockwise
+    if len(poly) < 3:
+        return pts
+    inside = np.ones(len(pts), dtype=bool)
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+        inside &= cross > 0  # strictly left of every edge
+    return pts[~inside]
+
+
 def _convex_hull_2d(xy: np.ndarray) -> np.ndarray:
     """Andrew's monotone chain. Returns CCW hull vertices (N, 2)."""
     pts = np.asarray(xy, dtype=np.float64)
     if len(pts) == 0:
         return pts.reshape(0, 2)
+    pts = _drop_interior(pts)
     order = np.lexsort((pts[:, 1], pts[:, 0]))
     pts = pts[order]
     # Drop exact duplicates that break the chain.
