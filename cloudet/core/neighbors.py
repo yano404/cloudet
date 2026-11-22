@@ -436,8 +436,8 @@ def display_xyz(
 ) -> np.ndarray:
     """Return ``(M, 3)`` points for display (voxel + hard cap).
 
-    ``backend``: ``auto`` (CuPy if available, else Open3D if installed,
-    else numpy), ``numpy``, ``open3d``, or ``cupy``.
+    ``backend``: ``auto`` (CuPy if available, else numpy), ``numpy``,
+    ``open3d``, or ``cupy``.
     """
     points = np.asarray(points, dtype=np.float64)
     resolved = resolve_display_backend(backend)

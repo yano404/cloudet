@@ -113,7 +113,7 @@ class ViewSettings:
     # Other scans shown with the open one are context only: cap them lower,
     # so a checked overlay does not double the first render after a switch.
     overlay_max_points: int = 1_000_000
-    # Display-only decimation: "auto" prefers CuPy, then Open3D, else numpy.
+    # Display-only decimation: "auto" is CuPy when available, else numpy.
     display_downsample_backend: str = "auto"  # auto | numpy | open3d | cupy
     axis_size_mm: float = 100.0
     axis_margin_mm: float = 20.0

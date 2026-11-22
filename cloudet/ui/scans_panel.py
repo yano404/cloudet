@@ -1278,34 +1278,36 @@ class MultiScanPanel:
         header = t.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
         t.setUpdatesEnabled(False)
-        t.setSortingEnabled(False)
-        t.setRowCount(len(rows))
+        try:
+            t.setSortingEnabled(False)
+            t.setRowCount(len(rows))
 
-        def num(v, fmt):
-            return "" if v is None else fmt.format(v)
+            def num(v, fmt):
+                return "" if v is None else fmt.format(v)
 
-        for i, r in enumerate(rows):
-            status = r.status or ""
-            if r.warnings:
-                status = f"{status}: " + "; ".join(r.warnings)
-            name = (r.name or "") + (" (auto)" if r.name_auto else "")
-            cells = (
-                r.scan, name, r.export_name or ("—" if not r.used else ""),
-                str(r.n_scans) if r.used else "",
-                f"{r.center[0]:.2f}", f"{r.center[1]:.2f}", f"{r.center[2]:.2f}",
-                num(None if r.height_mm is None else r.height_mm * 1e3, "{:+.0f}"),
-                sigma_text(r.sigma_mm), num(None if r.mismatch is None else r.mismatch * 100, "{:.0f}"),
-                status,
-            )
-            for j, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setToolTip(f"{r.scan} {r.source}")
-                if not r.used:
-                    item.setForeground(QBrush(QColor(140, 140, 140)))
-                t.setItem(i, j, item)
-        t.setSortingEnabled(True)
-        header.setSectionResizeMode(QHeaderView.ResizeToContents)
-        t.setUpdatesEnabled(True)
+            for i, r in enumerate(rows):
+                status = r.status or ""
+                if r.warnings:
+                    status = f"{status}: " + "; ".join(r.warnings)
+                name = (r.name or "") + (" (auto)" if r.name_auto else "")
+                cells = (
+                    r.scan, name, r.export_name or ("—" if not r.used else ""),
+                    str(r.n_scans) if r.used else "",
+                    f"{r.center[0]:.2f}", f"{r.center[1]:.2f}", f"{r.center[2]:.2f}",
+                    num(None if r.height_mm is None else r.height_mm * 1e3, "{:+.0f}"),
+                    sigma_text(r.sigma_mm), num(None if r.mismatch is None else r.mismatch * 100, "{:.0f}"),
+                    status,
+                )
+                for j, text in enumerate(cells):
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(f"{r.scan} {r.source}")
+                    if not r.used:
+                        item.setForeground(QBrush(QColor(140, 140, 140)))
+                    t.setItem(i, j, item)
+        finally:
+            t.setSortingEnabled(True)
+            header.setSectionResizeMode(QHeaderView.ResizeToContents)
+            t.setUpdatesEnabled(True)
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
         text = (
