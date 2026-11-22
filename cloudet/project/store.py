@@ -265,7 +265,7 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
             "name",
             "inlier_indices_file",
             "inlier_n",
-            "feature_side",
+            "feature_side",  # no longer read (detection tries both sides); kept as saved
         )
         out_planes = []
         for p in planes:

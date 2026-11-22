@@ -131,17 +131,34 @@ def test_second_detection_keeps_its_candidates(qapp):
     assert w.feature_panel._feat_review is not None and w.feature_panel._feat_review.findChild(QTableWidget).rowCount() == 1
 
 
-def test_detect_sets_face_side_when_sticker_is_below_the_normal(qapp):
-    w = _window(qapp, [(10.0, -5.0, -0.31)], [0, 0, 1])  # face seen from -z
-    assert "feature_side" not in w.groups[0]["fit"]["planes"][0]
+@pytest.mark.parametrize("stale_side", [None, 1])
+def test_detect_finds_a_sticker_below_the_normal_every_time(qapp, stale_side):
+    """Detection searches both sides of the face on every run; no side is
+    stored, and a side saved by older versions (here the wrong one) is ignored."""
+    w = _window(qapp, [(10.0, -5.0, -0.31), (-20.0, 15.0, -0.31)], [0, 0, 1])  # face seen from -z
+    if stale_side is not None:
+        w._set_entity(0, "plane", 0, feature_side=stale_side)
     w.feature_panel._detect_features()
-    assert w.groups[0]["fit"]["planes"][0]["feature_side"] == -1
+    assert len(w.feature_panel._feat_candidates) == 2
+    w.feature_panel._accept_feature_candidates(w.feature_panel._feat_candidates[:1])
+    assert w.groups[0]["fit"]["planes"][0].get("feature_side") == stale_side  # not written
+    w.feature_panel._detect_features()  # the second run searches both sides again
+    assert len(w.feature_panel._feat_candidates) == 1
     w.feature_panel._accept_feature_candidates(list(w.feature_panel._feat_candidates))
-    (c,) = w.circles()
-    assert np.hypot(c["center"][0] - 10.0, c["center"][1] + 5.0) < 0.03
-    assert c["normal_offset_mm"] > 0.2
-    assert np.dot(c["feature_normal"], [0, 0, -1]) > 0.99
-    assert c["reasons"] == ["circular_feature", "detect"]
+    for c in w.circles():
+        assert c["normal_offset_mm"] > 0.2
+        assert np.dot(c["feature_normal"], [0, 0, -1]) > 0.99
+        assert c["reasons"] == ["circular_feature", "detect"]
+    assert sorted(round(c["center"][0]) for c in w.circles()) == [-20, 10]
+
+
+def test_accept_without_a_detection_is_refused(qapp):
+    w = _window(qapp, [(10.0, -5.0, 0.31)], [0, 0, 1])
+    w.feature_panel._detect_features()
+    fits = list(w.feature_panel._feat_candidates)
+    w.feature_panel._clear_feature_candidates()
+    with pytest.raises(ValueError, match="Detect on face first"):
+        w.feature_panel._accept_feature_candidates(fits)
 
 
 def test_there_is_no_click_to_fit(qapp):
@@ -151,7 +168,7 @@ def test_there_is_no_click_to_fit(qapp):
     from cloudet.ui.workspace import WORKSPACE_INFO
 
     w = _window(qapp, [(10.0, -5.0, 0.31)], [0, 0, 1])
-    assert not [b for b in w.findChildren(QPushButton) if "click" in b.text().lower()]
+    assert not [b for b in w.findChildren(QPushButton) if "click" in b.text().lower() or "flip" in b.text().lower()]
     assert not [a for info in WORKSPACE_INFO.values() for a, _ in info.toolbar if "click" in a]
 
 

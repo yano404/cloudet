@@ -5,10 +5,12 @@ A circular feature is a disc of diameter Φ (the Fix Φ field) that sits above
 Accepted features are stored as circles on the supporting plane with their
 quality metrics; ``normal_offset_mm`` holds the signed feature height.
 
-The face normal of a fitted plane has no physical orientation, so each plane
-keeps ``feature_side`` (+1 / -1): which side of the normal is "up" for step
-heights. It is set by the first successful fit or detection on that face and
-can be flipped by hand.
+The face normal of a fitted plane has no physical orientation, so every
+detection searches both sides of the face ("up" = +normal and -normal) and
+keeps the better result; nothing about the side is stored on the plane. The
+side only fixes the signs of a circle's height and ``feature_normal``, which
+flip together, so the offset used by registration is the same either way.
+(Older projects may hold a plane ``feature_side``; it is no longer read.)
 """
 
 from __future__ import annotations
@@ -72,13 +74,10 @@ def feature_quality_text(c: dict) -> str | None:
     return "  ".join(parts)
 
 
-def _result_rank(res) -> tuple:
-    """Lower is better: a single fit, or a list of detected candidates."""
-    fits = res if isinstance(res, list) else [res]
+def _result_rank(fits) -> tuple:
+    """Lower is better, for the detected candidates of one face side."""
     n_ok = sum(1 for f in fits if f.ok)
-    if isinstance(res, list):
-        return (-n_ok, -len(fits), float(np.mean([f.mismatch for f in fits])))
-    return (len(res.warnings), res.mismatch)
+    return (-n_ok, -len(fits), float(np.mean([f.mismatch for f in fits])))
 
 
 class CircularFeaturePanel:
@@ -111,14 +110,6 @@ class CircularFeaturePanel:
         )
         self.feat_height_spin.valueChanged.connect(self._on_feature_height_changed)
         row.addWidget(self.feat_height_spin, stretch=1)
-        self.feat_flip_btn = QPushButton("Flip face side")
-        self.feat_flip_btn.setObjectName("secondaryBtn")
-        self.feat_flip_btn.setToolTip(
-            "Swap which side of this face counts as 'up' for step heights. "
-            "Set automatically by the first successful fit on the face."
-        )
-        self.feat_flip_btn.clicked.connect(lambda: self.win._guard(self._flip_feature_side))
-        row.addWidget(self.feat_flip_btn)
         lay.addLayout(row)
 
         row2 = QHBoxLayout()
@@ -166,8 +157,7 @@ class CircularFeaturePanel:
             and not self.win.uv_panel._residual_map_prefers_cylinder(g)
             and self.win.uv_panel._active_plane_entry() is not None
         )
-        for w in (self.feat_detect_btn, self.feat_flip_btn):
-            w.setEnabled(ok)
+        self.feat_detect_btn.setEnabled(ok)
 
     def _feature_params(self):
         return self.win.settings.features
@@ -200,16 +190,11 @@ class CircularFeaturePanel:
         return frame, self._feat_cloud_cache[1]
 
     def _with_feature_side(self, g: dict, p: dict, run):
-        """Run ``run(cloud)`` on the stored face side, or on both if unset.
+        """Run ``run(cloud)`` with "up" on each side of the face; the better result wins.
 
-        With both sides, the result of better quality wins (a wrong side can
-        still return a poor fit, so the first non-empty result is not enough).
+        Both sides every time: a wrong side can still return poor candidates,
+        so neither the first non-empty result nor a remembered side is enough.
         """
-        stored = p.get("feature_side")
-        if stored in (1, -1):
-            frame, cloud = self._feature_face(g, p, int(stored))
-            res = run(cloud)
-            return (res or None), int(stored), frame, ""
         tried = []
         for s in (1, -1):
             frame, cloud = self._feature_face(g, p, s)
@@ -217,20 +202,9 @@ class CircularFeaturePanel:
             if res:
                 tried.append((_result_rank(res), s, frame, res))
         if not tried:
-            return None, 1, None, ""
+            return None, 1, None
         _, s, frame, res = min(tried, key=lambda t: t[0])
-        self.win._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=s)
-        return res, s, frame, f" (face side set to {'+' if s > 0 else '-'}normal)"
-
-    def _flip_feature_side(self) -> None:
-        g, p = self._feature_target()
-        side = -int(p.get("feature_side") or 1)
-        self.win._set_entity(g["id"], "plane", int(p.get("plane_index", 0)), feature_side=side)
-        self._clear_feature_candidates()
-        self.win._status(
-            f"{g['name']}/{plane_label(p)}: face side now "
-            f"{'+' if side > 0 else '-'}normal"
-        )
+        return res, s, frame
 
     def _feature_target(self) -> tuple[dict, dict]:
         g = self.win._active_group()
@@ -275,7 +249,7 @@ class CircularFeaturePanel:
                 cloud, None, diam, params, exclude_uv=self._existing_feature_uv(g, p, frame)
             )
 
-        found, side, _, note = self._with_feature_side(g, p, run)
+        found, side, _ = self._with_feature_side(g, p, run)
         if not found:
             self.win._status(f"no circular features found on {g['name']}/{plane_label(p)}")
             return
@@ -285,7 +259,7 @@ class CircularFeaturePanel:
         n_ok = sum(1 for f in found if f.ok)
         self.win._status(
             f"{len(found)} candidate(s) on {g['name']}/{plane_label(p)} "
-            f"({n_ok} without warnings){note}; review and accept"
+            f"({n_ok} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept"
         )
         self._open_feature_review()
 
@@ -380,7 +354,9 @@ class CircularFeaturePanel:
             self.win._status("no candidates accepted")
             return
         g, p = self._feature_target()
-        side = int(self._feat_side if self._feat_side is not None else (p.get("feature_side") or 1))
+        if self._feat_side is None:
+            raise ValueError("no detection to accept; run Detect on face first")
+        side = int(self._feat_side)
         with self.win.model.transaction():
             names = [
                 circle_label(self._append_feature_circle(g, p, f, side, source="detect"))
@@ -391,6 +367,7 @@ class CircularFeaturePanel:
 
     def _clear_feature_candidates(self) -> None:
         self._feat_candidates = []
+        self._feat_side = None  # the side belongs to the candidates
         self._feat_highlight = None
         self._draw_feature_overlay()
 

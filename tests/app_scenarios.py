@@ -212,8 +212,6 @@ def faces_and_features(tmp: Path) -> None:
     assert [p["plane_index"] for p in win.groups[0]["fit"]["planes"]] == [0]
     win.groups_panel._delete_circles([(gid, 0)])
     assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [1, 2]
-    win.feature_panel._flip_feature_side()
-    assert win.groups[0]["fit"]["planes"][0]["feature_side"] == -1
     win.groups_panel._delete_planes([(gid, 0)])
     assert win.groups[0]["fit"] is None and win._tree_focus == "group"
     assert not win.errors, win.errors
