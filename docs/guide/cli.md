@@ -116,6 +116,26 @@ does not stop the others (exit status 1 if any failed).
 cloudet convert scan_1.txt scan_2.txt -o ply/
 ```
 
+### Prepare scan caches
+
+```bash
+cloudet cache <project> [--scan ID ...] [--force]
+```
+
+Writes the display points and the pick index of every enabled scan of a
+multi-scan project into `scans/<id>/cache/`, where the app looks for them.
+The first switch to a scan then only loads them instead of decimating the
+cloud and building the index (seconds per scan for tens of millions of
+points). Caches that are up to date (same PLY path, size, modification time,
+point count and display / pick settings) are kept unless `--force`; changing
+`view.display_*` or `detection.local_radius_mm` in `settings.json` needs a
+new run.
+
+```bash
+cloudet cache ~/survey/project            # all scans
+cloudet cache ~/survey/project --scan scan_3
+```
+
 ### Version
 
 ```bash

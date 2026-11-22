@@ -78,6 +78,7 @@ __all__ = [
     "phase_dir",
     "ply_files_in",
     "propose_scans",
+    "build_scan_caches",
     "scan_display_xyz",
     "scan_dir",
     "sticker_table",
@@ -173,6 +174,42 @@ def scan_display_xyz(
     xyz = display_xyz(full, voxel_size, max_points, backend=backend)
     save_display_xyz(d, xyz, cloud, len(full), **kw)
     return xyz
+
+
+def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: bool = False) -> dict:
+    """Write the display points and pick index of ``scan`` where the GUI looks for them.
+
+    The first switch to a scan then only loads them (``cloudet cache``). The
+    cloud is read only if something is missing (or ``force``). Returns
+    ``{"display": "cached" | "built", "grid": "cached" | "built", "n_points": n}``.
+    """
+    from cloudet.core.neighbors import VoxelHashGrid
+    from cloudet.project.spatial_cache import load_voxel_grid, save_voxel_grid
+    from cloudet.project.store import load_settings
+
+    settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
+    v = settings.view
+    kw = dict(voxel_size=float(v.display_voxel_size_mm), max_points=int(v.display_max_points),
+              backend=v.display_downsample_backend)
+    cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
+    cloud = resolve_cloud_path(root, scan)
+    d = scan_dir(root, scan.id)
+    n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
+    out = {"display": "cached", "grid": "cached", "n_points": int(n)}
+    full = None
+    if force or load_display_xyz(d, n, cloud, **kw) is None:
+        full = read_ply_xyz(cloud)
+        save_display_xyz(d, display_xyz(full, kw["voxel_size"], kw["max_points"], backend=kw["backend"]),
+                         cloud, len(full), **kw)
+        out["display"] = "built"
+    if full is None:
+        full = read_ply_xyz(cloud)  # checking the cached index needs the points
+    if force or load_voxel_grid(d, full, cloud, cell) is None:
+        if save_voxel_grid(d, VoxelHashGrid(full, cell_size=cell), cloud) is None:
+            raise OSError(f"{scan.id}: could not write the pick index under {d}")
+        out["grid"] = "built"
+    out["n_points"] = int(len(full))
+    return out
 
 
 def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:

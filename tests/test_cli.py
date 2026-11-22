@@ -112,3 +112,36 @@ def test_reduce_parser_requires_recipe():
     assert args.project_dir == "proj"
     assert args.recipe == "r.json"
     assert args.output == "g.json"
+
+
+def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
+    """cloudet cache writes display points and the pick index where a scan switch looks."""
+    from cloudet.core.neighbors import VoxelHashGrid
+    from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+    from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid
+    from cloudet.project.store import load_settings
+    from cloudet.registration import Scan, ScanSet
+    from cloudet.registration.multiscan import resolve_cloud_path, scan_dir
+    from cloudet.registration.scans import save_scans
+
+    rng = np.random.default_rng(0)
+    (tmp_path / "ply").mkdir()
+    for sid in ("a", "b"):
+        write_ply_xyz(tmp_path / "ply" / f"{sid}.ply", rng.uniform(0, 100, (20_000, 3)))
+    save_scans(tmp_path, ScanSet([Scan("a", "ply/a.ply", fixed=True), Scan("b", "ply/b.ply")]))
+    assert main(["cache", str(tmp_path)]) == 0
+    assert "a: display built, pick index built" in capsys.readouterr().out
+    settings = load_settings(tmp_path, warn=lambda *_: None)
+    v = settings.view
+    cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
+    for sid in ("a", "b"):
+        cloud = resolve_cloud_path(tmp_path, Scan(sid, f"ply/{sid}.ply"))
+        pts = read_ply_xyz(cloud)
+        d = scan_dir(tmp_path, sid)
+        assert load_display_xyz(d, len(pts), cloud, voxel_size=float(v.display_voxel_size_mm),
+                                max_points=int(v.display_max_points),
+                                backend=v.display_downsample_backend) is not None
+        assert load_voxel_grid(d, pts, cloud, cell) is not None
+    assert main(["cache", str(tmp_path), "--scan", "b"]) == 0
+    assert "b: display cached, pick index cached" in capsys.readouterr().out
+    assert main(["cache", str(tmp_path), "--scan", "zz"]) == 1

@@ -7,6 +7,7 @@ Primary entry (GUI-first)::
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
     cloudet migrate <project> [--recipe FILE] [--geometry FILE] [--dry-run]
     cloudet convert <input> [<input> ...] [-o OUT] [--force]
+    cloudet cache <project> [--scan ID ...] [--force]
     cloudet version
 
 Interactive pick / Fit / residual QC / save all live in the app.
@@ -15,6 +16,8 @@ project (settings: ``registration`` in settings.json).
 ``reduce`` derives analysis geometry from saved fits + a recipe.
 ``migrate`` rewrites legacy recipe / geometry / group JSON keys in place.
 ``convert`` turns text point clouds (x,y,z per line) into double-precision PLY.
+``cache`` prepares the display points and pick index of every scan of a
+multi-scan project, so the first switch to a scan in the app only loads them.
 """
 
 from __future__ import annotations
@@ -304,6 +307,55 @@ def _run_migrate(argv: list[str]) -> int:
     return 0
 
 
+def build_cache_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudet cache",
+        description=(
+            "Prepare the display points and the pick index of every scan of a "
+            "multi-scan project (scans/<id>/cache), so opening a scan in the app "
+            "only loads them. Up-to-date caches are kept unless --force."
+        ),
+    )
+    p.add_argument("project", help="multi-scan project folder (with scans.json)")
+    p.add_argument("--scan", action="append", default=None, metavar="ID", help="only these scans (repeatable)")
+    p.add_argument("--force", action="store_true", help="rebuild even if the caches are up to date")
+    return p
+
+
+def _run_cache(argv: list[str]) -> int:
+    import time
+
+    from cloudet.registration.multiscan import build_scan_caches
+    from cloudet.registration.scans import load_scans
+
+    args = build_cache_parser().parse_args(argv)
+    root = Path(args.project)
+    scans = load_scans(root)
+    if scans is None:
+        print(f"error: {root} has no scans.json (cache works on multi-scan projects)", file=sys.stderr)
+        return 1
+    wanted = [s for s in scans.enabled() if args.scan is None or s.id in args.scan]
+    unknown = sorted(set(args.scan or ()) - {s.id for s in scans})
+    if unknown:
+        print(f"error: unknown scan(s): {', '.join(unknown)}", file=sys.stderr)
+        return 1
+    failed = 0
+    for scan in wanted:
+        t0 = time.perf_counter()
+        try:
+            r = build_scan_caches(root, scan, force=args.force)
+        except (OSError, ValueError) as e:
+            print(f"error: {scan.id}: {e}", file=sys.stderr)
+            failed += 1
+            continue
+        print(
+            f"{scan.id}: display {r['display']}, pick index {r['grid']} "
+            f"({r['n_points']:,} points, {time.perf_counter() - t0:.1f} s)",
+            flush=True,
+        )
+    return 1 if failed else 0
+
+
 def _convert_output_paths(inputs: list[Path], output: str | None) -> list[Path]:
     if output is None:
         return [p.with_suffix(".ply") for p in inputs]
@@ -370,6 +422,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "convert":
         return _run_convert(argv[1:])
+
+    if argv and argv[0] == "cache":
+        return _run_cache(argv[1:])
 
     args = build_app_parser().parse_args(argv)
     return _run_app(args)
