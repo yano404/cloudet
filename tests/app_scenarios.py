@@ -443,6 +443,44 @@ def busy_input(tmp: Path) -> None:
     win._pump()
     assert probes["window"].releases == 1
 
+    # a modal dialog the step opens, and the widgets inside it, still get input
+    modal_probe = []
+
+    def open_modal():
+        modal = QDialog(win)
+        modal.setModal(True)
+        modal.show()
+        modal_probe.append(Probe(modal))
+        QApplication.postEvent(modal_probe[0], key())
+        QApplication.postEvent(probes["window"], key())
+        QApplication.sendPostedEvents()
+        modal.close()
+
+    QTimer.singleShot(0, open_modal)
+    win._pump()
+    assert modal_probe and modal_probe[0].keys == 1 and probes["window"].keys == 0
+
+    # a refused action redraws the edit-state views from the model afterwards
+    redraws = []
+    render = win._render_edit_state
+    win._render_edit_state = lambda change: (redraws.append(change), render(change))
+    QTimer.singleShot(0, lambda: win._guard(lambda: None))
+    win._pump()
+    for _ in range(20):
+        APP.processEvents()
+    assert redraws, "no redraw after a refused action"
+    win._render_edit_state = render
+
+    # Accept refused while busy: the review dialog stays open with its candidates
+    review = QDialog(win)
+    review.show()
+    win._pumping += 1
+    win.feature_panel._accept_feature_review(review, [])
+    win._pumping -= 1
+    assert review.isVisible()
+    win.feature_panel._accept_feature_review(review, [])
+    assert not review.isVisible()
+
     post_all()
     APP.processEvents()
     assert all(p.keys == 1 for p in probes.values())  # outside a long step input is delivered

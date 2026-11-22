@@ -398,8 +398,7 @@ class CircularFeaturePanel:
                 for i in range(table.rowCount())
                 if table.item(i, 0).checkState() == Qt.Checked
             ]
-            if self.win._guard(lambda: self._accept_feature_candidates(keep)):
-                dlg.close()  # refused (busy): keep the candidates on screen
+            self._accept_feature_review(dlg, keep)
 
         acc.clicked.connect(accept)
         rej.clicked.connect(dlg.close)
@@ -407,6 +406,11 @@ class CircularFeaturePanel:
         dlg.resize(820, 360)
         self._feat_review = dlg
         dlg.show()
+
+    def _accept_feature_review(self, dlg, keep) -> None:
+        """Accept checked candidates; when refused (busy) the dialog stays open with them."""
+        if self.win._guard(lambda: self._accept_feature_candidates(keep)):
+            dlg.close()
 
     def _on_feature_review_closed(self, dlg) -> None:
         if self._feat_review is dlg:

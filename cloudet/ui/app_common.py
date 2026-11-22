@@ -55,13 +55,11 @@ class _InputGate(QObject):
     def owns(self, obj) -> bool:
         if not isinstance(obj, QWidget):
             return False  # QWindow-level events reach the widget next
-        top = obj.window()
-        if top is self.win:
-            return True
-        if top is QApplication.activeModalWidget():
-            return False
-        w = top.parentWidget()
-        while w is not None:
+        modal = QApplication.activeModalWidget()
+        w = obj.window()
+        while w is not None:  # up through popups and dialogs to a top-level
+            if w is modal:
+                return False  # a modal dialog (and its popups) opened by the step itself
             if w is self.win:
                 return True
             w = w.parentWidget()
