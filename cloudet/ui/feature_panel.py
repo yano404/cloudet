@@ -93,8 +93,12 @@ class CircularFeaturePanel:
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
 
-    def _build_feature_controls(self, lay) -> None:
-        """Append step-h / Detect on face to the SELECTION card layout."""
+    def _build_feature_controls(self, lay, *, fit_marker_btn) -> None:
+        """Append step-h and the marker buttons to the SELECTION card layout.
+
+        ``fit_marker_btn`` (Fit marker on selection, owned by the u–v panel)
+        sits first in the button row, next to Detect on face.
+        """
         row = QHBoxLayout()
         row.addWidget(QLabel("step h (mm)"))
         self.feat_height_spin = QDoubleSpinBox()
@@ -118,6 +122,7 @@ class CircularFeaturePanel:
         lay.addLayout(row)
 
         row2 = QHBoxLayout()
+        row2.addWidget(fit_marker_btn)
         self.feat_detect_btn = QPushButton("Detect on face")
         self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(

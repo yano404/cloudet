@@ -227,8 +227,8 @@ class UvPanel:
         self.win.uv_diameter_mm_spin.setDecimals(3)
         self.win.uv_diameter_mm_spin.setValue(20.32)
         self.win.uv_diameter_mm_spin.setToolTip(
-            "Marker / sticker drawing diameter (mm). Fit marker and Detect / "
-            "Detect on face always lock Φ to this value."
+            "Marker / sticker drawing diameter (mm). Fit marker on selection "
+            "and Detect on face always lock Φ to this value."
         )
         cir_row.addWidget(self.win.uv_diameter_mm_spin, stretch=1)
         # Kept for older callers/tests; marker fit always locks Φ.
@@ -247,9 +247,8 @@ class UvPanel:
         self.uv_fit_circle_btn.clicked.connect(
             lambda: self.win._guard(self._fit_circle_uv_selection)
         )
-        cir_row.addWidget(self.uv_fit_circle_btn)
         sel_lay.addLayout(cir_row)
-        self.win.feature_panel._build_feature_controls(sel_lay)
+        self.win.feature_panel._build_feature_controls(sel_lay, fit_marker_btn=self.uv_fit_circle_btn)
         lay.addWidget(sel_card)
 
         try:

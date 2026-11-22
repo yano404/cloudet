@@ -16,7 +16,7 @@ pytest.importorskip("pyqtgraph")
 if "pyvista" not in sys.modules:
     sys.modules["pyvista"] = MagicMock()
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QTableWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QTableWidget
 
 from cloudet.core.plane import Plane
 from cloudet.project.model import Group, InMemoryRepository
@@ -153,6 +153,14 @@ def test_there_is_no_click_to_fit(qapp):
     w = _window(qapp, [(10.0, -5.0, 0.31)], [0, 0, 1])
     assert not [b for b in w.findChildren(QPushButton) if "click" in b.text().lower()]
     assert not [a for info in WORKSPACE_INFO.values() for a, _ in info.toolbar if "click" in a]
+
+
+def test_fit_marker_sits_first_next_to_detect(qapp):
+    """Fit marker on selection takes the place Click to fit had: first in the row with Detect on face."""
+    w = _window(qapp, [], [0, 0, 1])
+    fit, detect = w.uv_panel.uv_fit_circle_btn, w.feature_panel.feat_detect_btn
+    row = next(lay for lay in w.findChildren(QHBoxLayout) if lay.indexOf(detect) >= 0)
+    assert row.indexOf(fit) == 0 and row.indexOf(detect) == 1
 
 
 def test_sigma_below_lattice_step_is_an_upper_bound():
