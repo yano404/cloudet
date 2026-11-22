@@ -792,3 +792,35 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     assert [d["group_id"] for d in load_phase_docs(tmp_path, "s1", PHASE_REGISTER)] == [2]
     assert [d["group_id"] for d in load_group_docs(tmp_path / "scans" / "s1")] == [2]
     assert "group 0" in caplog.text and "group 1" in caplog.text
+
+
+def test_inlier_positions_match_the_reference_lookup(tmp_path):
+    """load_group_fit maps saved inliers to group positions exactly as the dict lookup did."""
+    from cloudet.project.store import load_group_fit, save_group
+
+    rng = np.random.default_rng(4)
+
+    def reference(gidx, src):
+        lookup = {int(v): i for i, v in enumerate(gidx)}
+        local = np.array([lookup[int(s)] for s in src if int(s) in lookup], dtype=np.int64)
+        return local if len(local) == len(src) else None
+
+    cases = [
+        rng.permutation(5000)[:3000],  # unsorted, unique
+        np.sort(rng.choice(10**7, 4000, replace=False)),  # sorted, sparse
+        np.concatenate([np.arange(100), np.arange(50, 80)]),  # repeated values
+    ]
+    for k, gidx in enumerate(cases):
+        d = tmp_path / f"p{k}"
+        inl_ok = rng.choice(gidx, size=min(500, len(gidx)), replace=False)
+        fit = {"planes": [{"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0,
+                           "inlier_source": inl_ok}]}
+        save_group(d, 0, "g", np.zeros((len(gidx), 3)), gidx, None, None, fit_summary=fit)
+        got = load_group_fit(d, 0, gidx)["planes"][0]
+        want = reference(gidx, got["inlier_source"])
+        assert want is not None and np.array_equal(got["inlier_local"], want)
+        # an inlier outside the group: no local positions, as before
+        bad = np.concatenate([got["inlier_source"], [int(gidx.max()) + 7]])
+        np.save(d / "groups" / "group_000_p0_indices.npy", bad)
+        got = load_group_fit(d, 0, gidx)["planes"][0]
+        assert reference(gidx, bad) is None and "inlier_local" not in got

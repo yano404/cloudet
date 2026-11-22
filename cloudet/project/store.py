@@ -708,7 +708,22 @@ def load_group_fit(
         return None
 
     gidx = None if group_indices is None else np.asarray(group_indices, dtype=np.int64)
-    lookup = None if gidx is None else {int(v): i for i, v in enumerate(gidx)}
+    sorter = None  # stable argsort of gidx, made on first use
+
+    def _local_of(src: np.ndarray) -> np.ndarray | None:
+        """Positions of ``src`` in the group (the last one for repeated values); None if any is missing."""
+        nonlocal sorter
+        if sorter is None:
+            # group indices are usually ascending already (picks, merges)
+            ascending = len(gidx) < 2 or bool(np.all(gidx[1:] > gidx[:-1]))
+            sorter = slice(None) if ascending else np.argsort(gidx, kind="stable")
+        ordered = gidx[sorter]
+        pos = np.searchsorted(ordered, src, side="right") - 1
+        if len(src) and (pos.min() < 0 or not np.array_equal(ordered[np.maximum(pos, 0)], src)):
+            return None
+        if isinstance(sorter, slice):
+            return pos.astype(np.int64, copy=False)
+        return sorter[pos].astype(np.int64, copy=False)
 
     def _attach_inliers(entry: dict, src: np.ndarray | None) -> None:
         if src is None:
@@ -716,12 +731,9 @@ def load_group_fit(
         src = np.asarray(src, dtype=np.int64)
         entry["inlier_source"] = src
         entry["inlier_n"] = int(len(src))
-        if lookup is not None:
-            local = np.array(
-                [lookup[int(s)] for s in src if int(s) in lookup],
-                dtype=np.int64,
-            )
-            if len(local) == len(src):
+        if gidx is not None:
+            local = _local_of(src)
+            if local is not None:
                 entry["inlier_local"] = local
 
     planes: list[dict] = []
