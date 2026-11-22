@@ -270,6 +270,20 @@ def test_two_circles_of_one_scan_at_one_place_are_reported():
     assert any(w.startswith("A: G0/cir0 and G0/cir1 are 0.40 mm apart") for w in merged.warnings), merged.warnings
 
 
+def test_sticker_table_shows_surface_points_and_skips_circles_without_height(tmp_path):
+    from cloudet.registration.stickers import NO_HEIGHT_WARNING
+
+    root = _root(tmp_path)
+    flat = dict(_feature(1, (300.0, 0.0, 0.0)), normal_offset_mm=None)
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), flat])
+    rows, merged = sticker_table(root, ["scan_5"])
+    by = {r.source: r for r in rows}
+    assert by["G0/cir0"].center == pytest.approx((100.0, 0.0, 0.3)) and by["G0/cir0"].used
+    assert not by["G0/cir1"].used and NO_HEIGHT_WARNING in by["G0/cir1"].warnings
+    (o,) = [o for o in merged.markers.observations if o.kind == "sticker"]
+    assert o.xyz == pytest.approx((100.0, 0.0, 0.3)) and o.offset_mm == 0.3
+
+
 # --- GUI: scan switching ---------------------------------------------------------
 
 pytest.importorskip("PySide6")

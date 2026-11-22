@@ -11,6 +11,12 @@ should get the same name in every scan.
 :func:`merge_stickers` puts the records of several scans into a
 :class:`MarkerSet` (class ``sticker``), naming unnamed circles by position.
 
+A sticker's marker point is the **centre of its top (printed) surface**, the
+point photogrammetry measures (:func:`marker_point`). A fitted circle lies on
+the face the sticker is stuck on, so the point is the circle centre moved by
+the measured sticker height along the circle's normal; a circle without a
+measured height gives no marker point and is not exported.
+
 Matching by position assumes the scans' exported frames already agree to a
 few mm (true for clouds exported in the survey's world frame); circles of
 different scans closer than ``match_mm`` are the same sticker.
@@ -35,6 +41,8 @@ __all__ = [
     "StickerMerge",
     "circles_from_docs",
     "is_quick_fit",
+    "marker_point",
+    "NO_HEIGHT_WARNING",
     "merge_stickers",
     "select_features",
     "sticker_observations",
@@ -45,6 +53,35 @@ STICKER_CLASS = "sticker"
 # within one scan, a rim fit this close replaces a quick fit (multiscan.sticker_table).
 MATCH_MM = 3.0
 QUICK_FIT_WARNING = "quick fit: refit with Fit marker on a rim selection (it then replaces this one)"
+
+
+NO_HEIGHT_WARNING = "no sticker height measured: no surface centre, not exported"
+
+
+def marker_point(c: dict) -> tuple[float, float, float] | None:
+    """Centre of the sticker's top surface for a saved circle, or None without a height.
+
+    The circle centre lies on the supporting face; ``normal_offset_mm`` is
+    the sticker height along ``feature_normal`` (Detect / click) or the
+    circle's own ``normal`` (rim fit), with either sign of the normal.
+    """
+    h = c.get("normal_offset_mm")
+    if h is None:
+        return None
+    cir = circle_from_json(c)
+    p = np.asarray(cir.center, dtype=np.float64) + float(h) * np.asarray(height_normal(c))
+    return (float(p[0]), float(p[1]), float(p[2]))
+
+
+def height_normal(c: dict) -> tuple[float, float, float]:
+    """Unit normal that a saved circle's ``normal_offset_mm`` is measured along.
+
+    ``feature_normal`` when present, else the saved ``normal`` as written
+    (not :class:`Circle`'s re-oriented one).
+    """
+    n = np.asarray(c.get("feature_normal") or c["normal"], dtype=np.float64)
+    n = n / np.linalg.norm(n)
+    return (float(n[0]), float(n[1]), float(n[2]))
 
 
 def is_quick_fit(c: dict) -> bool:
@@ -104,7 +141,8 @@ def circles_from_docs(
     """:func:`sticker_observations` on group documents already in memory.
 
     ``docs`` need ``name`` (or ``group_id``) and ``fit.circles`` as saved in
-    ``groups/group_*.json``.
+    ``groups/group_*.json``. ``center`` is the :func:`marker_point`; circles
+    without one are left out.
     """
     out = []
     for doc in docs:
@@ -112,21 +150,21 @@ def circles_from_docs(
         for c in (doc.get("fit") or {}).get("circles") or []:
             if select is not None and not select(c):
                 continue
-            cir = circle_from_json(c)
+            top = marker_point(c)
+            if top is None:
+                continue
             name = c.get("name")
             name = name.strip() if isinstance(name, str) and name.strip() else None
             ci = int(c.get("circle_index", 0))
             label = f"{gname}/cir{ci}"
             if c.get("name_auto"):
                 name = None
-            # normal_offset_mm of a circular feature is along feature_normal.
-            normal = c.get("feature_normal") or cir.normal
             out.append(
                 StickerCircle(
                     scan=scan,
                     name=name,
-                    center=tuple(float(v) for v in cir.center),
-                    normal=tuple(float(v) for v in normal),
+                    center=top,
+                    normal=height_normal(c),
                     offset_mm=_opt_float(c.get("normal_offset_mm")),
                     fit_sigma_mm=_opt_float(c.get("center_sigma_mm")),
                     source=label,

@@ -23,7 +23,7 @@ produces transforms that map each scan into one common frame.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "units": "mm",
   "scans": [
     {"id": "scan_1", "cloud": "ply/scan_1.ply", "label": "Position 1", "fixed": true},
@@ -75,6 +75,16 @@ Markers measured by several scans are what tie those scans together.
 | `use` | `false` keeps the row but leaves it out (default `true`). |
 | `sigma_mm` | Measurement noise per coordinate for this row; the top-level `sigma_mm` is the default. Omitted everywhere: estimated from the data. |
 | `note` | Free text. |
+| `class` | Marker kind: `cone` (default) or `sticker` (photogrammetry target fitted in the points). Each class has its own noise level in the adjustment. |
+| `normal`, `offset_mm` | Stickers: the sticker's height `offset_mm` along `normal`. |
+
+A sticker's `xyz` is the **centre of its top (printed) surface**, the point
+photogrammetry measures. The circle fitted in Cloudet lies on the face the
+sticker is stuck on; the export moves it by the measured height
+(`xyz - offset_mm * normal` is the face point). A circle without a measured
+height is not exported (the Markers table says so). Files of version 1 held
+the face point; they are moved to the surface when read, and a version 1
+sticker without `offset_mm` / `normal` is refused: export the stickers again.
 
 ### Importing from CSV or a pasted table
 

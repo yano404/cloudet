@@ -111,8 +111,10 @@ def _cloudet_project(path, circles):
 
 
 def _cir(i, center, name=None, **extra):
+    # height 0 by default: these tests are about names and selection, so the
+    # marker point (surface centre) is the circle centre
     d = {"circle_index": i, "center": list(center), "normal": [0, 0, 1], "diameter_mm": 20.32,
-         "diameter_fixed": True, **extra}
+         "diameter_fixed": True, "normal_offset_mm": 0.0, **extra}
     if name:
         d["name"] = name
     return d
@@ -140,8 +142,10 @@ def test_merge_names_by_label_and_position(tmp_path):
     assert [o.marker for o in out.markers if o.kind == "cone"] == ["T1", "S001"]
     m1 = next(o for o in out.markers if o.marker == "M1" and o.scan == "scan_a")
     assert (m1.fit_sigma_mm, m1.offset_mm, m1.sigma_mm) == (0.01, 0.3, 0.05)
+    assert m1.xyz == pytest.approx((0.0, 0.0, 0.3))  # the sticker's surface, 0.3 mm above the face
     row = next(r for r in out.rows if r["name"] == "M1")
-    assert row["scans"] == ["scan_a", "scan_b"] and row["spread_mm"] == pytest.approx(np.hypot(1, 0.5))
+    # scan_b's M1 has height 0: its surface is the face
+    assert row["scans"] == ["scan_a", "scan_b"] and row["spread_mm"] == pytest.approx(np.sqrt(1 + 0.25 + 0.09))
     assert not out.warnings
     again = merge_stickers(circles, out.markers)  # re-export replaces, does not duplicate
     assert len(again.markers) == len(out.markers)
@@ -233,3 +237,45 @@ def test_sticker_class_gets_its_own_variance_factor():
     assert held.classes["markers:sticker"].variance_factor > 2.0
     # over-weighted stickers pull the pose; the cones absorb it
     assert held.classes["markers"].weight_scale < res.classes["markers"].weight_scale
+
+
+
+def test_marker_point_is_the_sticker_surface_centre():
+    """Photogrammetry measures the printed surface: the circle centre (on the
+    face) moved by the height along the normal, whatever the normal's sign."""
+    from cloudet.registration.stickers import marker_point
+
+    rim_out = _cir(0, (1.0, 2.0, 3.0), normal_offset_mm=0.3)                       # normal out of the face
+    rim_in = {**_cir(0, (1.0, 2.0, 3.0), normal_offset_mm=-0.3), "normal": [0, 0, -1]}  # normal into it
+    detect = {**_cir(0, (1.0, 2.0, 3.0), normal_offset_mm=0.3), "normal": [0, 0, -1], "feature_normal": [0, 0, 2]}
+    for c in (rim_out, rim_in, detect):
+        assert marker_point(c) == pytest.approx((1.0, 2.0, 3.3))
+    assert marker_point({**_cir(0, (1.0, 2.0, 3.0)), "normal_offset_mm": None}) is None
+
+
+def test_a_circle_without_height_is_not_exported(tmp_path):
+    proj = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), "M1"), {**_cir(1, (50, 0, 0), "M2"), "normal_offset_mm": None}])
+    assert [c.name for c in sticker_observations(proj, "s")] == ["M1"]
+
+
+def test_version_1_stickers_move_to_their_surface(tmp_path):
+    from cloudet.registration.markers import markers_path
+
+    path = markers_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    v1 = {"version": 1, "units": "mm", "observations": [
+        {"scan": "a", "marker": "T1", "xyz": [1, 2, 3]},
+        {"scan": "a", "marker": "S001", "xyz": [1, 2, 3], "class": "sticker", "normal": [0, 0, -1], "offset_mm": -0.3},
+    ]}
+    path.write_text(json.dumps(v1))
+    m = load_markers(tmp_path)
+    assert m.observations[0].xyz == (1.0, 2.0, 3.0)  # cones unchanged
+    assert m.observations[1].xyz == pytest.approx((1.0, 2.0, 3.3))
+    save_markers(tmp_path, m)
+    assert json.loads(path.read_text())["version"] == 2
+    assert load_markers(tmp_path).observations[1].xyz == pytest.approx((1.0, 2.0, 3.3))  # not moved twice
+
+    del v1["observations"][1]["offset_mm"]
+    path.write_text(json.dumps(v1))
+    with pytest.raises(ValueError, match="export the stickers again"):
+        load_markers(tmp_path)

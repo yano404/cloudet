@@ -33,7 +33,11 @@ Format (version 1)::
   e.g. ``"sticker"`` (photogrammetry target fitted in the laser points).
   Each class gets its own variance factor in the adjustment.
 * ``normal`` (unit vector) and ``offset_mm`` (sticker height along it):
-  optional, for stickers; not used by the adjustment yet.
+  optional, for stickers. A sticker's ``xyz`` is the centre of its top
+  (printed) surface, the point photogrammetry measures; ``xyz - offset_mm *
+  normal`` is the face it is stuck on. (Version 1 files held the face point;
+  they are moved to the surface on reading, and a version 1 sticker without
+  ``offset_mm`` / ``normal`` is refused: export the stickers again.)
 * ``fit_sigma_mm``: optional statistical scatter of the fit that produced
   ``xyz`` (e.g. a circle center bootstrap). For spotting bad fits only; it
   is **not** a weight (shared surface errors are not in it).
@@ -48,7 +52,7 @@ import csv
 import io
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable
 
@@ -70,7 +74,7 @@ __all__ = [
 
 MARKERS_DIR = "registration"
 MARKERS_FILE = "markers.json"
-MARKERS_VERSION = 1
+MARKERS_VERSION = 2  # 2: a sticker's xyz is its top-surface centre (1: the face under it)
 DEFAULT_CLASS = "cone"
 _CLASS_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
@@ -246,10 +250,23 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'observations' must be a list")
     sigma = doc.get("sigma_mm")
-    return MarkerSet(
-        [_obs_from_json(d, i) for i, d in enumerate(raw)],
-        sigma_mm=None if sigma is None else float(sigma),
-    )
+    obs = [_obs_from_json(d, i) for i, d in enumerate(raw)]
+    if version < 2:
+        obs = [_v1_sticker_to_surface(o, path) for o in obs]
+    return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
+
+
+def _v1_sticker_to_surface(o: Observation, path) -> Observation:
+    """Version 1 stored a sticker at the face under it; version 2 at its top surface."""
+    if o.kind != "sticker":
+        return o
+    if o.offset_mm is None or o.normal is None:
+        raise ValueError(
+            f"{path}: sticker {o.scan}/{o.marker} was written before stickers were placed on "
+            "their surface and has no height; export the stickers again"
+        )
+    xyz = tuple(float(x + o.offset_mm * n) for x, n in zip(o.xyz, o.normal))
+    return replace(o, xyz=xyz)
 
 
 # --- CSV / pasted text ------------------------------------------------------

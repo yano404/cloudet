@@ -54,11 +54,13 @@ from cloudet.registration.scans import (
 )
 from cloudet.registration.stickers import (
     MATCH_MM,
+    NO_HEIGHT_WARNING,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
     StickerMerge,
     circles_from_docs,
     is_quick_fit,
+    marker_point,
     merge_stickers,
     select_features,
 )
@@ -331,7 +333,7 @@ class StickerRow:
     source: str  # "<group name>/cir<index>"
     name: str | None
     name_auto: bool
-    center: tuple[float, float, float]
+    center: tuple[float, float, float]  # marker point (sticker surface centre), else the circle centre
     diameter_mm: float
     height_mm: float | None
     sigma_mm: float | None
@@ -380,21 +382,22 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
         name = c.get("name")
         quick = is_quick_fit(c)
         by = replaced.get(id(c))
+        top = marker_point(c)
         rows.append(StickerRow(
             scan=scan,
             source=source,
             name=name.strip() if isinstance(name, str) and name.strip() else None,
             name_auto=bool(c.get("name_auto")),
-            center=tuple(float(v) for v in c["center"]),
+            center=top if top is not None else tuple(float(v) for v in c["center"]),
             diameter_mm=float(c.get("diameter_mm", 0.0)),
             height_mm=q.get("feature_height_mm", c.get("normal_offset_mm")),
             sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
             mismatch=q.get("mismatch"),
             status=str(c.get("status") or ""),
-            warnings=list(q.get("warnings") or []) + (
+            warnings=list(q.get("warnings") or []) + ([NO_HEIGHT_WARNING] if top is None else []) + (
                 [f"replaced by the rim fit {by} (not exported)"] if by
                 else [QUICK_FIT_WARNING] if quick else []),
-            used=bool(select(c)) and by is None,
+            used=bool(select(c)) and by is None and top is not None,
             quick_fit=quick,
         ))
     return rows
