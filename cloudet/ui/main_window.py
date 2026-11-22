@@ -140,11 +140,14 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():
             # A QThread destroyed while running aborts the process. Stop
-            # wanting results, then wait for every worker thread of the window
-            # (workers are created as its children; test_window_state checks).
+            # wanting results, ask every worker of the window to stop, then
+            # wait (workers are its children and have stop(); test_window_state).
             self.groups_panel._finish_background()
             self.render_panel._finish_background()
-            for thread in self.findChildren(QThread):
+            workers = self.findChildren(QThread)
+            for thread in workers:
+                thread.stop()
+            for thread in workers:
                 thread.wait()
             super().closeEvent(event)
         else:

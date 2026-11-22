@@ -121,6 +121,9 @@ class _GridWorker(QThread):
         super().__init__(parent)
         self.job = job
 
+    def stop(self) -> None:
+        """A build is one call and cannot be stopped; its result is dropped."""
+
     def run(self) -> None:
         try:
             grid, error = VoxelHashGrid(self.job.points, cell_size=self.job.cell), ""
@@ -861,8 +864,8 @@ class GroupsPanel:
         self.s_ds_backend.setToolTip(
             setting_tip(
                 "Display downsampling method",
-                "Chooses how display points are thinned. auto prefers CuPy, "
-                "then Open3D when available; rendering remains in Qt / PyVista.",
+                "Chooses how display points are thinned. auto uses CuPy when "
+                "available, else NumPy; rendering remains in Qt / PyVista.",
                 "3D display preparation only",
                 "display_downsample_backend",
             )

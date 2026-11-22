@@ -78,6 +78,10 @@ class _EdgeWorker(QThread):
         self.root, self.params, self.force = root, params, force
         self.cancel = False
 
+    def stop(self) -> None:
+        """Stop after the pair being computed (finished pairs are kept)."""
+        self.cancel = True
+
     def run(self):  # noqa: D401 - QThread entry point
         try:
             edges = compute_edges(

@@ -264,6 +264,18 @@ def test_worker_threads_are_children_of_the_window():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in workers:
                 args = [ast.unparse(a) for a in node.args] + [ast.unparse(k.value) for k in node.keywords]
-                if not any(a in ("self.win", "self") for a in args):
+                if "self.win" not in args:  # a panel's self is not a QObject
                     bad.append(f"{path.name}:{node.lineno} {ast.unparse(node)}")
     assert not bad, "create workers with the window as parent:\n" + "\n".join(bad)
+
+
+
+def test_every_worker_thread_can_be_asked_to_stop():
+    """closeEvent calls stop() on every worker before waiting for it."""
+    bad = []
+    for path, tree in _modules():
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and any(ast.unparse(b) == "QThread" for b in node.bases):
+                if not any(isinstance(f, ast.FunctionDef) and f.name == "stop" for f in node.body):
+                    bad.append(f"{path.name}: {node.name}")
+    assert not bad, "give each worker a stop() (a no-op if it cannot stop):\n" + "\n".join(bad)
