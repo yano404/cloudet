@@ -184,7 +184,7 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     ``{"display": "cached" | "built", "grid": "cached" | "built", "n_points": n}``.
     """
     from cloudet.core.neighbors import VoxelHashGrid
-    from cloudet.project.spatial_cache import load_voxel_grid, save_voxel_grid
+    from cloudet.project.spatial_cache import save_voxel_grid, voxel_grid_cache_fresh
     from cloudet.project.store import load_settings
 
     settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
@@ -199,16 +199,17 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     full = None
     if force or load_display_xyz(d, n, cloud, **kw) is None:
         full = read_ply_xyz(cloud)
-        save_display_xyz(d, display_xyz(full, kw["voxel_size"], kw["max_points"], backend=kw["backend"]),
-                         cloud, len(full), **kw)
+        xyz = display_xyz(full, kw["voxel_size"], kw["max_points"], backend=kw["backend"])
+        if save_display_xyz(d, xyz, cloud, len(full), **kw) is None:
+            raise OSError(f"{scan.id}: could not write the display points under {d}")
         out["display"] = "built"
-    if full is None:
-        full = read_ply_xyz(cloud)  # checking the cached index needs the points
-    if force or load_voxel_grid(d, full, cloud, cell) is None:
+    if force or not voxel_grid_cache_fresh(d, cloud, n, cell):
+        full = read_ply_xyz(cloud) if full is None else full
         if save_voxel_grid(d, VoxelHashGrid(full, cell_size=cell), cloud) is None:
             raise OSError(f"{scan.id}: could not write the pick index under {d}")
         out["grid"] = "built"
-    out["n_points"] = int(len(full))
+    if full is not None:
+        out["n_points"] = int(len(full))
     return out
 
 

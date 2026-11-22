@@ -339,6 +339,10 @@ def _run_cache(argv: list[str]) -> int:
     if unknown:
         print(f"error: unknown scan(s): {', '.join(unknown)}", file=sys.stderr)
         return 1
+    disabled = sorted(set(args.scan or ()) - {s.id for s in scans.enabled()})
+    if disabled:
+        print(f"error: disabled scan(s): {', '.join(disabled)} (enable them in scans.json)", file=sys.stderr)
+        return 1
     failed = 0
     for scan in wanted:
         t0 = time.perf_counter()

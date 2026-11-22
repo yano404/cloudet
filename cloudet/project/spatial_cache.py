@@ -153,6 +153,20 @@ def _display_fingerprint(
     )
 
 
+def voxel_grid_cache_fresh(
+    project_dir: str | Path,
+    source_path: str | Path,
+    n_points: int,
+    cell_size: float,
+) -> bool:
+    """Whether a cached grid matches the source (fingerprint only; the arrays are not read)."""
+    try:
+        got = _read_meta(grid_cache_path(project_dir, cell_size))
+        return got is not None and _fingerprint_equal(got, source_fingerprint(source_path, n_points, cell_size))
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def load_voxel_grid(
     project_dir: str | Path,
     points: np.ndarray,

@@ -142,6 +142,24 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
                                 max_points=int(v.display_max_points),
                                 backend=v.display_downsample_backend) is not None
         assert load_voxel_grid(d, pts, cloud, cell) is not None
-    assert main(["cache", str(tmp_path), "--scan", "b"]) == 0
+    import cloudet.registration.multiscan as multiscan
+
+    real_read = multiscan.read_ply_xyz
+    multiscan.read_ply_xyz = lambda *a, **k: (_ for _ in ()).throw(AssertionError("read the PLY"))
+    try:  # up-to-date caches: the cloud is not read
+        assert main(["cache", str(tmp_path), "--scan", "b"]) == 0
+    finally:
+        multiscan.read_ply_xyz = real_read
     assert "b: display cached, pick index cached" in capsys.readouterr().out
     assert main(["cache", str(tmp_path), "--scan", "zz"]) == 1
+    save_scans(tmp_path, ScanSet([Scan("a", "ply/a.ply", fixed=True), Scan("b", "ply/b.ply", enabled=False)]))
+    assert main(["cache", str(tmp_path), "--scan", "b"]) == 1
+    assert "disabled" in capsys.readouterr().err
+
+    real_save = multiscan.save_display_xyz
+    multiscan.save_display_xyz = lambda *a, **k: None  # what a write failure returns
+    try:
+        assert main(["cache", str(tmp_path), "--scan", "a", "--force"]) == 1
+    finally:
+        multiscan.save_display_xyz = real_save
+    assert "could not write the display points" in capsys.readouterr().err
