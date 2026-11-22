@@ -291,6 +291,24 @@ def test_every_worker_thread_is_a_worker_that_can_stop():
 
 
 
+def _panels_with_background() -> list[str]:
+    """Window attributes (``self.<x>_panel = Cls(self)`` in __init__) whose class has _finish_background."""
+    import cloudet.ui.main_window as mw
+
+    init = next(n for n in ast.walk(ast.parse(Path(mw.__file__).read_text(encoding="utf-8")))
+                if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+    out = []
+    for node in ast.walk(init):
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Attribute) and node.targets[0].attr.endswith("_panel")):
+            cls = getattr(mw, node.value.func.id)
+            if hasattr(cls, "_finish_background"):
+                out.append(node.targets[0].attr)
+    assert out, "no panel with _finish_background found"
+    return out
+
+
 def _close_window(confirm: bool, n_workers: int = 3):
     """Run CloudetAppWindow.closeEvent on a bare window with recording workers.
 
@@ -325,15 +343,16 @@ def _close_window(confirm: bool, n_workers: int = 3):
 
     win = Bare()
     win.scans_panel = SimpleNamespace(confirm_close=lambda: confirm)
-    for name in ("groups", "render"):
-        setattr(win, f"{name}_panel",
-                SimpleNamespace(_finish_background=lambda name=name: calls.append(("finish", name))))
+    for attr in _panels_with_background():
+        setattr(win, attr, SimpleNamespace(_finish_background=lambda attr=attr: calls.append(("finish", attr))))
     workers = []
     for k in range(n_workers):
         w = Recorder(win)
         w.setObjectName(f"w{k}")
         workers.append(w)
     event = QCloseEvent()
+    if confirm:
+        event.ignore()  # so "accepted" is closeEvent's doing (a new event starts accepted)
     win.closeEvent(event)
     return calls, event.isAccepted(), [w.objectName() for w in workers]
 
@@ -346,10 +365,11 @@ def test_close_stops_every_worker_then_finishes_panels_then_waits_for_each():
     assert accepted
     kinds = [kind for kind, _ in calls]
     n = len(names)
-    assert kinds == ["stop"] * n + ["finish", "finish"] + ["wait"] * n, calls
+    m = len(_panels_with_background())
+    assert kinds == ["stop"] * n + ["finish"] * m + ["wait"] * n, calls
     assert sorted(w for k, w in calls if k == "stop") == sorted(names)
     assert sorted(w for k, w in calls if k == "wait") == sorted(names)
-    assert {w for k, w in calls if k == "finish"} == {"groups", "render"}
+    assert sorted(w for k, w in calls if k == "finish") == sorted(_panels_with_background())
 
 
 def test_cancelled_close_touches_no_worker():
