@@ -224,19 +224,50 @@ def test_sticker_table_marks_quick_fits_for_refit(tmp_path):
     root = _root(tmp_path)
     selection = dict(_feature(1, (300.0, 0.0, 0.0)), reasons=["ok", "circular_feature", "uv_selection"])
     detect = dict(_feature(2, (500.0, 0.0, 0.0)), reasons=["circular_feature", "detect"])
-    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), selection, detect])
+    warned_click = _feature(3, (700.0, 0.0, 0.0), status="warn")  # not exported: not counted
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), selection, detect, warned_click])
     rows, merged = sticker_table(root, ["scan_5"])
     by = {r.source: r for r in rows}
     assert by["G0/cir0"].quick_fit and QUICK_FIT_WARNING in by["G0/cir0"].warnings  # click
     assert by["G0/cir2"].quick_fit and QUICK_FIT_WARNING in by["G0/cir2"].warnings  # detect
     assert not by["G0/cir1"].quick_fit and QUICK_FIT_WARNING not in by["G0/cir1"].warnings
-    assert all(r.used for r in rows)  # still exported
+    assert not by["G0/cir3"].used and by["G0/cir3"].quick_fit
+    assert all(r.used for r in rows if r.source != "G0/cir3")  # still exported
     assert sum(1 for o in merged.markers.observations if o.kind == "sticker") == 3
     assert any(w.startswith("2 exported circle(s) are quick fits") for w in merged.warnings), merged.warnings
 
     _save_project(scan_dir(root, "scan_5"), [selection])
     _, merged = sticker_table(root, ["scan_5"])
     assert not any("quick fits" in w for w in merged.warnings)
+
+
+@pytest.mark.parametrize("order", [("scan_5", "scan_6"), ("scan_6", "scan_5")])
+def test_rim_fit_replaces_the_quick_fit_it_refits(tmp_path, order):
+    """A rim fit next to a quick fit in the same scan is exported in its place,
+    whatever the scan order, so the other scans link to the precise circle."""
+    root = _root(tmp_path)
+    quick = _feature(0, (100.0, 0.0, 0.0))  # click, auto name
+    rim = dict(_feature(1, (100.03, 0.0, 0.0)), reasons=["ok", "circular_feature", "uv_selection"])
+    _save_project(scan_dir(root, "scan_5"), [quick, rim])
+    _save_project(scan_dir(root, "scan_6"), [dict(_feature(0, (100.5, 0.0, 0.0)), reasons=["ok", "circular_feature", "uv_selection"])])
+    rows, merged = sticker_table(root, list(order))
+    by = {(r.scan, r.source): r for r in rows}
+    q, r5, r6 = by[("scan_5", "G0/cir0")], by[("scan_5", "G0/cir1")], by[("scan_6", "G0/cir0")]
+    assert not q.used and any("replaced by the rim fit G0/cir1" in w for w in q.warnings)
+    assert r5.used and r6.used and r5.export_name == r6.export_name and r5.n_scans == 2
+    st = [o for o in merged.markers.observations if o.kind == "sticker"]
+    assert sorted(o.note for o in st if o.scan == "scan_5") == ["G0/cir1"]
+    assert not any("more than once" in w or "fitted twice" in w for w in merged.warnings), merged.warnings
+
+
+def test_two_circles_of_one_scan_at_one_place_are_reported():
+    from cloudet.registration.stickers import merge_stickers, StickerCircle
+
+    def circ(scan, x, src):
+        return StickerCircle(scan, None, (x, 0.0, 0.0), (0.0, 0.0, 1.0), None, None, src)
+
+    merged = merge_stickers([circ("A", 0.0, "G0/cir0"), circ("A", 0.4, "G0/cir1"), circ("B", 0.2, "G0/cir0")])
+    assert any(w.startswith("A: G0/cir0 and G0/cir1 are 0.40 mm apart") for w in merged.warnings), merged.warnings
 
 
 # --- GUI: scan switching ---------------------------------------------------------

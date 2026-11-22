@@ -194,6 +194,10 @@ def faces_and_features(tmp: Path) -> None:
     win.uv_panel._apply_uv_rect(-37, -13, -32, -8)
     win.uv_panel._fit_circle_uv_selection()
     assert len(win.groups[0]["fit"]["circles"]) == 3
+    from cloudet.registration.stickers import is_quick_fit
+
+    rim = win.groups[0]["fit"]["circles"][-1]
+    assert "circular_feature" in rim["reasons"] and not is_quick_fit(rim)  # exported as a precise fit
 
     for item in _rows(win):
         for j in range(item.childCount()):

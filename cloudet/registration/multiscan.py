@@ -53,6 +53,7 @@ from cloudet.registration.scans import (
     scans_path,
 )
 from cloudet.registration.stickers import (
+    MATCH_MM,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
     StickerMerge,
@@ -343,29 +344,59 @@ class StickerRow:
     n_scans: int = 0
 
 
-def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
-    rows = []
+def _circles_of(docs: list[dict]):
+    """(group name/cir<index>, circle json) of every circle in ``docs``."""
     for doc in docs:
         gname = str(doc.get("name", f"G{doc.get('group_id')}"))
         for c in (doc.get("fit") or {}).get("circles") or []:
-            q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
-            name = c.get("name")
-            quick = is_quick_fit(c)
-            rows.append(StickerRow(
-                scan=scan,
-                source=f"{gname}/cir{int(c.get('circle_index', 0))}",
-                name=name.strip() if isinstance(name, str) and name.strip() else None,
-                name_auto=bool(c.get("name_auto")),
-                center=tuple(float(v) for v in c["center"]),
-                diameter_mm=float(c.get("diameter_mm", 0.0)),
-                height_mm=q.get("feature_height_mm", c.get("normal_offset_mm")),
-                sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
-                mismatch=q.get("mismatch"),
-                status=str(c.get("status") or ""),
-                warnings=list(q.get("warnings") or []) + ([QUICK_FIT_WARNING] if quick else []),
-                used=bool(select(c)),
-                quick_fit=quick,
-            ))
+            yield f"{gname}/cir{int(c.get('circle_index', 0))}", c
+
+
+def _replaced_quick_fits(docs: list[dict], select) -> dict[int, str]:
+    """Exported quick fits of one scan that a rim fit within MATCH_MM replaces.
+
+    Returns ``id(circle json) -> source of the rim fit``. A refit on a rim
+    selection is the precise version of the same sticker; the quick fit is
+    kept in the project but no longer exported.
+    """
+    rim = [(src, np.asarray(c["center"], dtype=np.float64))
+           for src, c in _circles_of(docs) if select(c) and not is_quick_fit(c)]
+    out = {}
+    if not rim:
+        return out
+    for _src, c in _circles_of(docs):
+        if select(c) and is_quick_fit(c):
+            x = np.asarray(c["center"], dtype=np.float64)
+            d, src = min((float(np.linalg.norm(x - y)), s) for s, y in rim)
+            if d <= MATCH_MM:
+                out[id(c)] = src
+    return out
+
+
+def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -> list[StickerRow]:
+    rows = []
+    for source, c in _circles_of(docs):
+        q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
+        name = c.get("name")
+        quick = is_quick_fit(c)
+        by = replaced.get(id(c))
+        rows.append(StickerRow(
+            scan=scan,
+            source=source,
+            name=name.strip() if isinstance(name, str) and name.strip() else None,
+            name_auto=bool(c.get("name_auto")),
+            center=tuple(float(v) for v in c["center"]),
+            diameter_mm=float(c.get("diameter_mm", 0.0)),
+            height_mm=q.get("feature_height_mm", c.get("normal_offset_mm")),
+            sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
+            mismatch=q.get("mismatch"),
+            status=str(c.get("status") or ""),
+            warnings=list(q.get("warnings") or []) + (
+                [f"replaced by the rim fit {by} (not exported)"] if by
+                else [QUICK_FIT_WARNING] if quick else []),
+            used=bool(select(c)) and by is None,
+            quick_fit=quick,
+        ))
     return rows
 
 
@@ -395,8 +426,13 @@ def sticker_table(
         else:
             d, bad = scan_group_docs(scan_dir(root, sid))
             skipped += [f"{sid}: group {gid} not used, it cannot be read ({why})" for gid, why in sorted(bad.items())]
-        rows += _rows_of(sid, d, select)
-        circles += circles_from_docs(d, sid, select=select)
+        replaced = _replaced_quick_fits(d, select)
+
+        def keep(c, replaced=replaced):
+            return select(c) and id(c) not in replaced
+
+        rows += _rows_of(sid, d, select, replaced)
+        circles += circles_from_docs(d, sid, select=keep)
     merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, scans=scan_ids)
     merged.warnings[:0] = skipped  # shown with the marker table and before export
     name_of = {

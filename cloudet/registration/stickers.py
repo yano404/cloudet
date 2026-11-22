@@ -29,6 +29,7 @@ from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
 __all__ = [
+    "MATCH_MM",
     "QUICK_FIT_WARNING",
     "StickerCircle",
     "StickerMerge",
@@ -40,7 +41,10 @@ __all__ = [
 ]
 
 STICKER_CLASS = "sticker"
-QUICK_FIT_WARNING = "quick fit: refit with Fit marker on selection, then delete this one"
+# Circles of different scans closer than this are one sticker (merge_stickers);
+# within one scan, a rim fit this close replaces a quick fit (multiscan.sticker_table).
+MATCH_MM = 3.0
+QUICK_FIT_WARNING = "quick fit: refit with Fit marker on selection (the rim fit then replaces it)"
 
 
 def is_quick_fit(c: dict) -> bool:
@@ -162,7 +166,7 @@ def merge_stickers(
     existing: MarkerSet | None = None,
     *,
     sigma_mm: float = 0.05,
-    match_mm: float = 3.0,
+    match_mm: float = MATCH_MM,
     warn_mm: float = 15.0,
     prefix: str = "S",
     scans: Iterable[str] | None = None,
@@ -187,6 +191,7 @@ def merge_stickers(
 
     ``rows`` lists every sticker (scans that see it, largest distance
     between its centers); ``warnings`` flags a name used twice in one scan,
+    two circles of one scan within ``match_mm`` (one sticker fitted twice),
     a name whose centers are more than ``match_mm`` apart, an unnamed circle
     near two different names, and the ``warn_mm`` case above.
     """
@@ -241,6 +246,14 @@ def merge_stickers(
                 f"{circles[j].scan} {circles[j].source} is {np.linalg.norm(P[j] - P[i]):.1f} mm away; "
                 "if it is the same sticker, give both the same name"
             )
+
+    for i in range(len(circles)):
+        for j in range(i + 1, len(circles)):
+            if circles[i].scan == circles[j].scan and np.linalg.norm(P[j] - P[i]) <= match_mm:
+                warnings.append(
+                    f"{circles[i].scan}: {circles[i].source} and {circles[j].source} are "
+                    f"{np.linalg.norm(P[j] - P[i]):.2f} mm apart (one sticker fitted twice? delete one)"
+                )
 
     new = []
     by_name: dict[str, list[int]] = {}

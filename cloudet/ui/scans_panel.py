@@ -1310,9 +1310,11 @@ class MultiScanPanel:
             t.setUpdatesEnabled(True)
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
+        quick = sum(1 for r in used if r.quick_fit)
         text = (
             f"{len(rows)} circles in {len(self._ms_scan_ids())} scans; {len(used)} exported "
             f"as {len(merged.rows)} stickers, {multi} seen in 2+ scans."
+            + (f"  {quick} quick fit(s) to refit." if quick else "")
         )
         if merged.warnings:
             text += f"  {len(merged.warnings)} warning(s): " + " | ".join(merged.warnings[:3])
