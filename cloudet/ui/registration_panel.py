@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.project.store import RegistrationParams, save_settings
+from cloudet.ui.workers import Worker
 from cloudet.registration.run import (
     EDGE_KEYS,
     EdgeSet,
@@ -68,7 +69,7 @@ CHECK_FIELDS = (
 )
 
 
-class _EdgeWorker(QThread):
+class _EdgeWorker(Worker):
     progress = Signal(str, float)
     finished_ok = Signal(object)
     failed = Signal(str)
@@ -388,7 +389,7 @@ class RegistrationPanel:
 
     def _rg_cancel(self) -> None:
         if self._rg_worker is not None:
-            self._rg_worker.cancel = True
+            self._rg_worker.stop()
             self.rg_progress.setFormat("cancelling after this pair …")
 
     def _rg_on_progress(self, msg: str, frac: float) -> None:

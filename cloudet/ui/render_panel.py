@@ -12,6 +12,7 @@ from cloudet.core.neighbors import display_xyz
 from cloudet.core.plane import Plane
 from cloudet.project.schema import plane_from_json
 from cloudet.ui.one_at_a_time import OneAtATime
+from cloudet.ui.workers import Worker
 from cloudet.ui.widgets import _line_tube_mesh
 
 # Groups up to this many points are decimated on the UI thread (~15 ms);
@@ -47,10 +48,10 @@ def _group_display_xyz(points, indices, settings) -> np.ndarray:
     return display_xyz(points[indices], voxel, max_points, backend=backend)
 
 
-class _GroupDisplayWorker(QThread):
+class _GroupDisplayWorker(Worker):
     """Decimate group points for display off the UI thread; always reports once."""
 
-    built = Signal(object, object, str)  # job, {gid: xyz}, error text
+    built = Signal(object, object, str)  # job, {gid: xyz or error text}, job error text
 
     def __init__(self, job: _GroupDisplayJob, parent=None):
         super().__init__(parent)
@@ -60,12 +61,13 @@ class _GroupDisplayWorker(QThread):
         """Decimation cannot be stopped; its result is dropped."""
 
     def run(self) -> None:
-        try:
-            out = {gid: _group_display_xyz(self.job.points, idx, self.job.settings) for gid, idx in self.job.items}
-            error = ""
-        except Exception as e:  # reported on the UI thread
-            out, error = {}, f"{type(e).__name__}: {e}"
-        self.built.emit(self.job, out, error)
+        out = {}
+        for gid, idx in self.job.items:  # one group's failure does not fail the others
+            try:
+                out[gid] = _group_display_xyz(self.job.points, idx, self.job.settings)
+            except Exception as e:  # reported on the UI thread
+                out[gid] = f"{type(e).__name__}: {e}"
+        self.built.emit(self.job, out, "")
 
 
 class RenderPanel:
@@ -75,12 +77,12 @@ class RenderPanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
-        # Decimated display points: (id(cloud), gid) -> (weakref to cloud, indices,
-        # settings, xyz). Valid only for that very cloud and indices object; a
-        # cloud that comes back from the RAM cache finds its groups' points again.
+        # Display points per group: (id(cloud), gid) -> (weakref to cloud, indices,
+        # settings, xyz, or the error text if decimating failed). Valid only for
+        # that very cloud, indices object and settings, so a failure is retried
+        # when any of them changes; a cloud that comes back from the RAM cache
+        # finds its groups' points again.
         self._group_xyz: dict = {}
-        # Groups whose decimation failed: (id(cloud), gid) -> indices (no retry loop).
-        self._group_xyz_failed: dict = {}
         self._display_jobs = OneAtATime(self._start_display_thread)
         self._display_thread = None
 
@@ -322,7 +324,6 @@ class RenderPanel:
 
     def _prune_group_xyz(self) -> None:
         """Drop entries of freed clouds, and of the open cloud's groups that changed or went away."""
-        cur = id(self.win.full_points)
         keep = {}
         for (cid, gid), e in self._group_xyz.items():
             cloud = e[0]()
@@ -332,10 +333,6 @@ class RenderPanel:
                 continue
             keep[(cid, gid)] = e
         self._group_xyz = keep
-        self._group_xyz_failed = {
-            k: idx for k, idx in self._group_xyz_failed.items()
-            if k[0] == cur and self._is_current(k[1], idx, self.win.full_points)
-        }
 
     def _is_current(self, gid, indices, points) -> bool:
         """Whether ``(gid, indices, points)`` is a group of the open scan as shown now."""
@@ -385,10 +382,9 @@ class RenderPanel:
         settings = self._group_display_settings()
         current = [(gid, idx) for gid, idx in job.items
                    if job.settings == settings and self._is_current(gid, idx, job.points)]
-        if error:
-            self.win._status(f"group display failed: {error}")
-            for gid, idx in current:  # shown without colour; not retried until they change
-                self._group_xyz_failed[(id(job.points), gid)] = idx
+        failed = [out[gid] for gid, _ in current if isinstance(out.get(gid), str)]
+        if error or failed:  # those groups are shown without colour until they or the settings change
+            self.win._status(f"group display failed: {error or failed[0]}")
         for gid, idx in current:  # keep only results for groups shown as they are now
             if gid in out:
                 self._remember_group_xyz(gid, idx, job.points, job.settings, out[gid])
@@ -406,10 +402,10 @@ class RenderPanel:
             self.win.plotter.remove_actor(name, render=False)
             return True
         xyz = self._cached_group_xyz(g)
+        if isinstance(xyz, str):  # decimating failed for these points and settings (reported)
+            self.win.plotter.remove_actor(name, render=False)
+            return True
         if xyz is None:
-            if self._group_xyz_failed.get((id(self.win.full_points), g["id"])) is g["indices"]:
-                self.win.plotter.remove_actor(name, render=False)
-                return True  # its decimation failed (reported); no actor, no retry
             if len(g["indices"]) > SYNC_GROUP_DISPLAY_POINTS:
                 self.win.plotter.remove_actor(name, render=False)  # it is not tracked while pending
                 return False

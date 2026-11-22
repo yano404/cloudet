@@ -256,7 +256,7 @@ def test_worker_threads_are_children_of_the_window():
     workers = set()
     for path, tree in _modules():
         for node in tree.body:
-            if isinstance(node, ast.ClassDef) and any(ast.unparse(b) == "QThread" for b in node.bases):
+            if isinstance(node, ast.ClassDef) and any(ast.unparse(b) in ("QThread", "Worker") for b in node.bases):
                 workers.add(node.name)
     assert workers, "no QThread subclasses found"
     bad = []
@@ -270,12 +270,21 @@ def test_worker_threads_are_children_of_the_window():
 
 
 
-def test_every_worker_thread_can_be_asked_to_stop():
-    """closeEvent calls stop() on every worker before waiting for it."""
+def test_every_worker_thread_is_a_worker_that_can_stop():
+    """closeEvent stops and waits for findChildren(Worker); a bare QThread would be missed."""
+    from PySide6.QtCore import QThread
+
+    import cloudet.ui as ui_pkg
+    from cloudet.ui.workers import Worker
+
+    import importlib
+    import pkgutil
+
     bad = []
-    for path, tree in _modules():
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef) and any(ast.unparse(b) == "QThread" for b in node.bases):
-                if not any(isinstance(f, ast.FunctionDef) and f.name == "stop" for f in node.body):
-                    bad.append(f"{path.name}: {node.name}")
-    assert not bad, "give each worker a stop() (a no-op if it cannot stop):\n" + "\n".join(bad)
+    for info in pkgutil.iter_modules(ui_pkg.__path__):
+        mod = importlib.import_module(f"cloudet.ui.{info.name}")
+        for obj in vars(mod).values():
+            if isinstance(obj, type) and issubclass(obj, QThread) and obj.__module__ == mod.__name__:
+                if not issubclass(obj, Worker) or obj is not Worker and obj.stop is Worker.stop:
+                    bad.append(f"{mod.__name__}.{obj.__name__}")
+    assert not bad, "derive workers from cloudet.ui.workers.Worker and define stop():\n" + "\n".join(bad)

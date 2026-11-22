@@ -30,7 +30,6 @@ from __future__ import annotations
 from pathlib import Path
 
 
-from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget
 
 from pyvistaqt import QtInteractor
@@ -40,6 +39,7 @@ from cloudet.reduction.frame import RigidFrame
 from cloudet.project import load_manifest, load_settings
 from cloudet.reduction import ReductionSession
 from cloudet.ui.app_common import AppCommonMixin
+from cloudet.ui.workers import Worker
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.frame_panel import FramePanel
@@ -142,11 +142,11 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
             # A QThread destroyed while running aborts the process. Stop
             # wanting results, ask every worker of the window to stop, then
             # wait (workers are its children and have stop(); test_window_state).
+            workers = self.findChildren(Worker)
+            for thread in workers:  # all of them first, so the waits overlap
+                thread.stop()
             self.groups_panel._finish_background()
             self.render_panel._finish_background()
-            workers = self.findChildren(QThread)
-            for thread in workers:
-                thread.stop()
             for thread in workers:
                 thread.wait()
             super().closeEvent(event)

@@ -89,6 +89,7 @@ from cloudet.ui.constants import (
 )
 from cloudet.ui.feature_panel import feature_quality_text
 from cloudet.ui.one_at_a_time import OneAtATime
+from cloudet.ui.workers import Worker
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
 
@@ -112,7 +113,7 @@ class _GridJob:
         return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
 
 
-class _GridWorker(QThread):
+class _GridWorker(Worker):
     """Build a :class:`VoxelHashGrid` off the UI thread; always reports once."""
 
     built = Signal(object, object, str)  # job, grid (None on error), error text

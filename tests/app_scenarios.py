@@ -841,6 +841,31 @@ def group_display_error(tmp: Path) -> None:
     assert any("group display failed" in m for m in messages)  # ... and the failure is shown
     assert rp._display_jobs.running is None  # no retry loop
 
+    # changing the display settings retries it
+    from dataclasses import replace
+
+    win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.6)
+    rp._refresh_group_actors()
+    deadline = time.monotonic() + 30
+    while rp._display_jobs.running is not None and time.monotonic() < deadline:
+        win._pump()
+        time.sleep(0.01)
+    APP.processEvents()
+    assert f"group_{g0:03d}" in win.plotter.actors
+    _check_group_actors(win)
+
+    # a group deleted while its new points are pending leaves no actor behind
+    win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.7)
+    rp._refresh_group_actors()  # both groups pending again
+    win.model.delete_groups([g0])
+    deadline = time.monotonic() + 30
+    while rp._display_jobs.running is not None and time.monotonic() < deadline:
+        win._pump()
+        time.sleep(0.01)
+    APP.processEvents()
+    assert {n for n in win.plotter.actors if n.startswith("group_")} == {f"group_{g1:03d}"}
+    _check_group_actors(win)
+
 
 SCENARIOS = {
     f.__name__: f
