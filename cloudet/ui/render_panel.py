@@ -6,7 +6,7 @@ from types import MappingProxyType
 
 import numpy as np
 import pyvista as pv
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
 
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plane import Plane
@@ -51,7 +51,7 @@ def _group_display_xyz(points, indices, settings) -> np.ndarray:
 class _GroupDisplayWorker(Worker):
     """Decimate group points for display off the UI thread; always reports once."""
 
-    built = Signal(object, object, str)  # job, {gid: xyz or error text}, job error text
+    built = Signal(object, object)  # job, {gid: xyz or error text}
 
     def __init__(self, job: _GroupDisplayJob, parent=None):
         super().__init__(parent)
@@ -67,7 +67,7 @@ class _GroupDisplayWorker(Worker):
                 out[gid] = _group_display_xyz(self.job.points, idx, self.job.settings)
             except Exception as e:  # reported on the UI thread
                 out[gid] = f"{type(e).__name__}: {e}"
-        self.built.emit(self.job, out, "")
+        self.built.emit(self.job, out)
 
 
 class RenderPanel:
@@ -373,7 +373,7 @@ class RenderPanel:
         self._display_thread = worker
         worker.start()
 
-    def _on_group_display_built(self, job: _GroupDisplayJob, out: dict, error: str) -> None:
+    def _on_group_display_built(self, job: _GroupDisplayJob, out: dict) -> None:
         self._display_thread = None
         # The next job is decided by the sync below from what is missing now,
         # not by the request that waited (it may be partly done by this one).
@@ -383,8 +383,8 @@ class RenderPanel:
         current = [(gid, idx) for gid, idx in job.items
                    if job.settings == settings and self._is_current(gid, idx, job.points)]
         failed = [out[gid] for gid, _ in current if isinstance(out.get(gid), str)]
-        if error or failed:  # those groups are shown without colour until they or the settings change
-            self.win._status(f"group display failed: {error or failed[0]}")
+        if failed:  # those groups are shown without colour until they or the settings change
+            self.win._status(f"group display failed: {failed[0]}")
         for gid, idx in current:  # keep only results for groups shown as they are now
             if gid in out:
                 self._remember_group_xyz(gid, idx, job.points, job.settings, out[gid])

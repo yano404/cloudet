@@ -744,7 +744,7 @@ def render_hold(tmp: Path) -> None:
     rp._group_actor_state = {}
     rp._display_jobs.running = job
     renders.clear()
-    rp._on_group_display_built(job, out, "")
+    rp._on_group_display_built(job, out)
     assert len(renders) == 1, renders
     assert not win.errors, win.errors
 
@@ -809,13 +809,13 @@ def group_display_error(tmp: Path) -> None:
     import cloudet.ui.render_panel as render_panel
 
     real = render_panel._group_display_xyz
-    n = {"calls": 0}
+    n = {"calls": 0, "fail": None}
 
     def flaky(points, indices, settings):
         n["calls"] += 1
         time.sleep(0.4)
-        if n["calls"] == 1:
-            raise MemoryError("first one fails")
+        if n["calls"] == 1 or indices is n["fail"]:
+            raise MemoryError("this one fails")
         return real(points, indices, settings)
 
     render_panel._group_display_xyz = flaky
@@ -853,6 +853,18 @@ def group_display_error(tmp: Path) -> None:
     APP.processEvents()
     assert f"group_{g0:03d}" in win.plotter.actors
     _check_group_actors(win)
+
+    # one job with both groups, one of them failing: the other one is still drawn
+    n["fail"] = win.model.group(g0).indices
+    win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.65)
+    rp._refresh_group_actors()
+    deadline = time.monotonic() + 30
+    while rp._display_jobs.running is not None and time.monotonic() < deadline:
+        win._pump()
+        time.sleep(0.01)
+    APP.processEvents()
+    assert f"group_{g1:03d}" in win.plotter.actors and f"group_{g0:03d}" not in win.plotter.actors
+    n["fail"] = None
 
     # a group deleted while its new points are pending leaves no actor behind
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.7)

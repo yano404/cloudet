@@ -288,3 +288,15 @@ def test_every_worker_thread_is_a_worker_that_can_stop():
                 if not issubclass(obj, Worker) or obj is not Worker and obj.stop is Worker.stop:
                     bad.append(f"{mod.__name__}.{obj.__name__}")
     assert not bad, "derive workers from cloudet.ui.workers.Worker and define stop():\n" + "\n".join(bad)
+
+
+
+def test_close_asks_every_worker_to_stop_before_waiting():
+    """closeEvent calls stop() on all workers before any wait, so the waits overlap."""
+    tree = ast.parse((UI / "main_window.py").read_text(encoding="utf-8"))
+    close = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "closeEvent")
+    calls = [(n.lineno, n.func.attr) for n in ast.walk(close)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr in ("stop", "_finish_background", "wait")]
+    first = {name: min(line for line, attr in calls if attr == name) for name in ("stop", "_finish_background", "wait")}
+    assert first["stop"] < first["_finish_background"] and first["stop"] < first["wait"], calls
