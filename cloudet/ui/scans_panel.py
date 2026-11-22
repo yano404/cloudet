@@ -1262,6 +1262,12 @@ class MultiScanPanel:
             return
         rows, merged = self._markers_table()
         t = self.mk_table
+        # Columns fit their contents, but measuring every row after every
+        # setItem made a refill quadratic (seconds for ~100 markers): measure
+        # once, after the fill.
+        header = t.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        t.setUpdatesEnabled(False)
         t.setSortingEnabled(False)
         t.setRowCount(len(rows))
 
@@ -1288,6 +1294,8 @@ class MultiScanPanel:
                     item.setForeground(QBrush(QColor(140, 140, 140)))
                 t.setItem(i, j, item)
         t.setSortingEnabled(True)
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        t.setUpdatesEnabled(True)
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
         text = (
