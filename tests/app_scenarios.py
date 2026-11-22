@@ -451,11 +451,66 @@ def busy_input(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def group_display(tmp: Path) -> None:
+    """Large groups are decimated in the background: one job at a time, stale results unused."""
+    import time
+
+    import cloudet.ui.render_panel as render_panel
+
+    real = render_panel._group_display_xyz
+
+    def slow(points, indices, settings):
+        time.sleep(0.4)
+        return real(points, indices, settings)
+
+    render_panel._group_display_xyz = slow
+    render_panel.SYNC_GROUP_DISPLAY_POINTS = 0  # every group goes to the background
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(11)))
+    win = _window(proj, ply)
+    win.groups_panel._load_cloud()
+    win.groups_panel.autofit_cb.setChecked(False)
+    rp = win.render_panel
+    starts = []
+    start = rp._display_jobs._start_fn
+
+    def spy(job):
+        assert rp._display_thread is None, "a display job is still running"
+        starts.append(job)
+        start(job)
+
+    rp._display_jobs._start_fn = spy
+
+    def wait():
+        deadline = time.monotonic() + 30
+        while rp._display_jobs.running is not None and time.monotonic() < deadline:
+            win._pump()
+            time.sleep(0.01)
+        APP.processEvents()
+
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    g0 = win.groups[0]["id"]
+    assert f"group_{g0:03d}" not in win.plotter.actors  # not drawn yet: the UI did not wait
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # while G0 is decimated
+    g1 = win.groups[1]["id"]
+    wait()
+    assert {f"group_{g0:03d}", f"group_{g1:03d}"} <= set(win.plotter.actors)
+    assert 1 <= len(starts) <= 3, starts  # one at a time (spy), only the latest request waits
+
+    # a group deleted while its points are decimated never gets an actor
+    rp._group_xyz.clear()
+    rp._refresh_group_actors()
+    win.groups_panel._delete_groups([g1])
+    wait()
+    assert f"group_{g1:03d}" not in win.plotter.actors
+    assert f"group_{g0:03d}" in win.plotter.actors
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, busy_input, grid_builds,
+        unreadable_group, busy_input, grid_builds, group_display,
     )
 }
 

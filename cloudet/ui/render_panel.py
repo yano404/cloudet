@@ -5,11 +5,63 @@ from types import MappingProxyType
 
 import numpy as np
 import pyvista as pv
+from PySide6.QtCore import QThread, Signal
 
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plane import Plane
 from cloudet.project.schema import plane_from_json
+from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.widgets import _line_tube_mesh
+
+# Groups up to this many points are decimated on the UI thread (~15 ms);
+# larger ones in the background, so a switch or a pick never waits for them.
+SYNC_GROUP_DISPLAY_POINTS = 250_000
+
+
+class _GroupDisplayJob:
+    """Display points wanted for some groups of one cloud (compared by identity)."""
+
+    __slots__ = ("points", "items", "settings")
+
+    def __init__(self, points, items, settings):
+        self.points = points
+        self.items = tuple(items)  # (gid, indices)
+        self.settings = settings
+
+    def __eq__(self, other):
+        return (
+            isinstance(other, _GroupDisplayJob)
+            and other.points is self.points
+            and other.settings == self.settings
+            and len(other.items) == len(self.items)
+            and all(a[0] == b[0] and a[1] is b[1] for a, b in zip(other.items, self.items))
+        )
+
+    def __hash__(self):
+        return hash((id(self.points), self.settings, tuple(g for g, _ in self.items)))
+
+
+def _group_display_xyz(points, indices, settings) -> np.ndarray:
+    voxel, max_points, backend = settings
+    return display_xyz(points[indices], voxel, max_points, backend=backend)
+
+
+class _GroupDisplayWorker(QThread):
+    """Decimate group points for display off the UI thread; always reports once."""
+
+    built = Signal(object, object, str)  # job, {gid: xyz}, error text
+
+    def __init__(self, job: _GroupDisplayJob, parent=None):
+        super().__init__(parent)
+        self.job = job
+
+    def run(self) -> None:
+        try:
+            out = {gid: _group_display_xyz(self.job.points, idx, self.job.settings) for gid, idx in self.job.items}
+            error = ""
+        except Exception as e:  # reported on the UI thread
+            out, error = {}, f"{type(e).__name__}: {e}"
+        self.built.emit(self.job, out, error)
 
 
 class RenderPanel:
@@ -19,6 +71,11 @@ class RenderPanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
+        # Decimated display points per group: gid -> (indices, cloud, settings, xyz).
+        # Valid only while the group's indices and the cloud are the same objects.
+        self._group_xyz: dict = {}
+        self._display_jobs = OneAtATime(self._start_display_thread)
+        self._display_thread = None
 
     def _refresh_base_actor(self):
         self.win.plotter.remove_actor("base", render=False)
@@ -215,9 +272,14 @@ class RenderPanel:
         """Add, remove or redraw group actors so they match the open scan's groups.
 
         Only groups whose points, visibility or active state changed are redrawn.
+        A large group whose display points are not ready is decimated in the
+        background; its actor appears when they arrive (and is redrawn then).
         """
         state = self._group_actor_state
         new_state = {}
+        missing = []
+        live = {g["id"] for g in self.win.groups}
+        self._group_xyz = {gid: e for gid, e in self._group_xyz.items() if gid in live}
         for g in self.win.groups:
             key = (
                 g["indices"],
@@ -226,35 +288,79 @@ class RenderPanel:
                 self.win._view_frame,
                 self.win.full_points,
             )
-            new_state[g["id"]] = key
             old = state.get(g["id"])
             if old is not None and old[1:3] == key[1:3] and all(
                 old[i] is key[i] for i in (0, 3, 4)
             ):
+                new_state[g["id"]] = key
                 continue
-            self._refresh_group_actor(g)
-        for gid in set(state) - set(new_state):
+            if self._refresh_group_actor(g):
+                new_state[g["id"]] = key
+            else:
+                missing.append((g["id"], g["indices"]))
+        for gid in set(state) - set(new_state) - {gid for gid, _ in missing}:
             self.win.plotter.remove_actor(f"group_{gid:03d}", render=False)
         self._group_actor_state = new_state
+        if missing:
+            self._display_jobs.request(
+                _GroupDisplayJob(self.win.full_points, missing, self._group_display_settings())
+            )
+        else:
+            self._display_jobs.cancel()
         self.win.plotter.render()
+
+    def _group_display_settings(self) -> tuple:
+        v = self.win.settings.view
+        return (float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
+
+    def _cached_group_xyz(self, g):
+        e = self._group_xyz.get(g["id"])
+        if e is not None and e[0] is g["indices"] and e[1] is self.win.full_points and e[2] == self._group_display_settings():
+            return e[3]
+        return None
+
+    def _start_display_thread(self, job: _GroupDisplayJob) -> None:
+        worker = _GroupDisplayWorker(job, parent=self.win)
+        worker.built.connect(self._on_group_display_built)
+        worker.finished.connect(worker.deleteLater)
+        self._display_thread = worker
+        worker.start()
+
+    def _on_group_display_built(self, job: _GroupDisplayJob, out: dict, error: str) -> None:
+        self._display_thread = None
+        wanted = self._display_jobs.done(job)  # may start the job that waited
+        if error:
+            if wanted:
+                self.win._status(f"group display failed: {error}")
+            return
+        # Keep every result: lookups check that the group and cloud are the same.
+        for gid, idx in job.items:
+            if gid in out:
+                self._group_xyz[gid] = (idx, job.points, job.settings, out[gid])
+        if job.points is self.win.full_points:
+            self._sync_group_actors()
 
     def _group_actor_visible(self, g) -> bool:
         solo = self.win.solo_cb is not None and self.win.solo_cb.isChecked()
         return bool(g["visible"]) and not (solo and g["id"] != self.win.active_group_id)
 
-    def _refresh_group_actor(self, g):
+    def _refresh_group_actor(self, g) -> bool:
+        """Redraw one group's actor; False if its display points are not ready yet."""
         name = f"group_{g['id']:03d}"
-        self.win.plotter.remove_actor(name, render=False)
         if not self._group_actor_visible(g) or len(self.win.full_points) == 0:
-            return
+            self.win.plotter.remove_actor(name, render=False)
+            return True
+        xyz = self._cached_group_xyz(g)
+        if xyz is None:
+            if len(g["indices"]) > SYNC_GROUP_DISPLAY_POINTS:
+                if self._group_actor_state.get(g["id"], (None,))[0] is not g["indices"]:
+                    self.win.plotter.remove_actor(name, render=False)  # stale points
+                return False
+            settings = self._group_display_settings()
+            xyz = _group_display_xyz(self.win.full_points, g["indices"], settings)
+            self._group_xyz[g["id"]] = (g["indices"], self.win.full_points, settings, xyz)
+        self.win.plotter.remove_actor(name, render=False)
         v = self.win.settings.view
-        pts = self.win.full_points[g["indices"]]
-        xyz = display_xyz(
-            pts,
-            v.display_voxel_size_mm,
-            int(v.display_max_points),
-            backend=v.display_downsample_backend,
-        )
         xyz = self.win.frame_panel._to_view_points(xyz)
         active = g["id"] == self.win.active_group_id
         color = tuple(float(c) for c in g["color"])
@@ -267,6 +373,7 @@ class RenderPanel:
             reset_camera=False,
             pickable=False,  # always pick on the base cloud (depth layers)
         )
+        return True
 
     def _set_actor_point_sizes_only(self):
         """Update point sizes via VTK properties (no point re-upload)."""
