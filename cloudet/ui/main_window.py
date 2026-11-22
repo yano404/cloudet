@@ -30,6 +30,7 @@ from __future__ import annotations
 from pathlib import Path
 
 
+from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget
 
 from pyvistaqt import QtInteractor
@@ -138,10 +139,13 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():
-            # A QThread destroyed while running aborts the process: let the
-            # background jobs finish (their results are dropped) first.
+            # A QThread destroyed while running aborts the process. Stop
+            # wanting results, then wait for every worker thread of the window
+            # (workers are created as its children; test_window_state checks).
             self.groups_panel._finish_background()
             self.render_panel._finish_background()
+            for thread in self.findChildren(QThread):
+                thread.wait()
             super().closeEvent(event)
         else:
             event.ignore()

@@ -248,3 +248,22 @@ def test_event_loop_is_pumped_only_through_the_input_gate():
                 if isinstance(node, ast.Attribute) and node.attr == "processEvents":
                     bad.append(f"{path.name}:{node.lineno} in {fn.name}")
     assert not bad, "use self.win._pump():\n" + "\n".join(bad)
+
+
+def test_worker_threads_are_children_of_the_window():
+    """closeEvent waits for the window's child QThreads; a worker made without
+    the window as parent would be destroyed while running and abort the app."""
+    workers = set()
+    for path, tree in _modules():
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and any(ast.unparse(b) == "QThread" for b in node.bases):
+                workers.add(node.name)
+    assert workers, "no QThread subclasses found"
+    bad = []
+    for path, tree in _modules():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in workers:
+                args = [ast.unparse(a) for a in node.args] + [ast.unparse(k.value) for k in node.keywords]
+                if not any(a in ("self.win", "self") for a in args):
+                    bad.append(f"{path.name}:{node.lineno} {ast.unparse(node)}")
+    assert not bad, "create workers with the window as parent:\n" + "\n".join(bad)
