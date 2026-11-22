@@ -19,6 +19,8 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 
 import numpy as np
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QMessageBox
 
 from cloudet.project.model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
 from cloudet.ui.widgets import group_color
@@ -85,6 +87,7 @@ class EditStateMixin(WindowState):
         self._model_unsub = self.model.subscribe(self._on_model_changed)
         self._group_views = (None, ())
         self._entity_aux = EntityAux()
+        self._unreadable_reported = set()
 
     # ------------------------------------------------------------------
     # read-only views
@@ -259,6 +262,29 @@ class EditStateMixin(WindowState):
         self._sync_action_states()
         if self._ms_root is not None:
             self.scans_panel._ms_on_edit_state_changed(change)
+        self._report_unreadable_groups()
+
+    def _report_unreadable_groups(self) -> None:
+        """Tell the user once about groups on disk that could not be read.
+
+        They stay on disk untouched (saving never deletes them). The dialog
+        opens after the current command, outside the change notification.
+        """
+        doc = self.model.doc()
+        if doc is None or not doc.unreadable:
+            return
+        key = (self.model.phase, self.model.open_sid, tuple(sorted(doc.unreadable)))
+        if key in self._unreadable_reported:
+            return
+        self._unreadable_reported.add(key)
+        lines = "\n".join(f"  G{gid}: {why}" for gid, why in sorted(doc.unreadable.items()))
+        msg = (
+            f"{len(doc.unreadable)} group(s) of scan {self.model.open_sid} could not be read "
+            f"and are not shown. Their files are kept as they are; saving does not "
+            f"delete or reuse them.\n\n{lines}"
+        )
+        self._status(f"{len(doc.unreadable)} unreadable group(s) kept on disk")
+        QTimer.singleShot(0, lambda: QMessageBox.warning(self, "Unreadable groups", msg))
 
 
 def groups_from_dicts(dicts) -> list:

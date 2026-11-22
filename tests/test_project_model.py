@@ -238,7 +238,7 @@ def test_save_marks_clean_and_writes_repository():
 
 def test_save_failure_leaves_state_dirty():
     class Failing(InMemoryRepository):
-        def save(self, phase, sid, groups):
+        def save(self, phase, sid, groups, *, delete=()):
             raise OSError("disk full")
 
     m = ProjectModel(Failing({(PHASE_REGISTER, "a"): (_g(0),)}))
@@ -473,18 +473,18 @@ def test_random_sequences_keep_invariants(seed):
 def test_disk_repository_roundtrip(tmp_path):
     points = np.random.default_rng(0).normal(size=(50, 3))
     repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
-    assert repo.load(PHASE_REGISTER, "s1") == []
+    assert repo.load(PHASE_REGISTER, "s1").groups == ()
     m = ProjectModel(repo)
     m.open_scan("s1")
     g0 = m.add_group(np.arange(10), coarse_plane=[0, 0, 1, 0], clicked=[0, 0, 0])
     m.add_group(np.arange(10, 30), name="wall")
     m.save()
-    loaded = repo.load(PHASE_REGISTER, "s1")
+    loaded = repo.load(PHASE_REGISTER, "s1").groups
     assert [g.name for g in loaded] == ["G0", "wall"]
     assert fingerprint(loaded) == m.doc().disk_fp
     m.delete_groups([g0])
     m.save()
-    assert [g.name for g in repo.load(PHASE_REGISTER, "s1")] == ["wall"]
+    assert [g.name for g in repo.load(PHASE_REGISTER, "s1").groups] == ["wall"]
     assert not list((tmp_path / "scans" / "s1" / "groups").glob("group_000*"))
 
 
@@ -493,3 +493,103 @@ def test_disk_repository_rejects_out_of_range_indices(tmp_path):
     with pytest.raises(ValueError):
         repo.save(PHASE_REGISTER, "s1", [_g(0, n=10)])
     assert not (tmp_path / "scans" / "s1" / "groups").exists()
+
+
+# -- groups the repository cannot read ----------------------------------------
+
+
+def _saved_scan(tmp_path, n_groups=3):
+    points = np.random.default_rng(0).normal(size=(60, 3))
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
+    m = ProjectModel(repo)
+    m.open_scan("s1")
+    for k in range(n_groups):
+        m.add_group(np.arange(10 * k, 10 * k + 10))
+    m.save()
+    return points, tmp_path / "scans" / "s1" / "groups"
+
+
+def _snapshot(gdir):
+    return {p.name: p.read_bytes() for p in sorted(gdir.iterdir())}
+
+
+def test_unreadable_group_survives_saving_the_scan(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    (gdir / "group_001_indices.npy").unlink()  # old format / interrupted write
+    repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
+    m = ProjectModel(repo)
+    m.open_scan("s1")
+    assert m.doc().ids == (0, 2)
+    assert set(m.doc().unreadable) == {1} and "indices" in m.doc().unreadable[1]
+    assert [s.id for s in m.summaries("s1")] == [0, 2]  # previews agree with load
+
+    m.update_group(0, name="edited")
+    m.save()
+    assert (gdir / "group_001.json").exists() and (gdir / "group_001.ply").exists()
+
+    assert m.add_group(np.arange(5)) == 3  # the unreadable id is not reused
+    m.delete_groups([2])
+    m.save()
+    assert not list(gdir.glob("group_002*"))
+    assert (gdir / "group_001.json").exists()
+
+
+def test_corrupt_group_json_does_not_hide_the_other_groups(tmp_path):
+    points, gdir = _saved_scan(tmp_path)
+    (gdir / "group_007.json").write_text("{ not json", encoding="utf-8")
+    (gdir / "group_000.ply").unlink()  # the PLY is derived from the cloud; not needed to edit
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    assert m.doc().ids == (0, 1, 2)
+    assert set(m.doc().unreadable) == {7}
+    m.update_group(1, name="x")
+    m.save()
+    assert (gdir / "group_007.json").read_text(encoding="utf-8") == "{ not json"
+    assert (gdir / "group_000.ply").exists()
+
+
+def test_save_deletes_only_groups_deleted_in_the_session():
+    calls = []
+
+    class Recording(InMemoryRepository):
+        def save(self, phase, sid, groups, *, delete=()):
+            calls.append(sorted(delete))
+            super().save(phase, sid, groups, delete=delete)
+
+    m = ProjectModel(Recording({(PHASE_REGISTER, "a"): (_g(0), _g(1), _g(2))}))
+    m.open_scan("a")
+    m.delete_groups([1])
+    new = m.add_group(np.arange(3))
+    m.delete_groups([new])  # never on disk: nothing to delete
+    m.save()
+    m.delete_groups([2])
+    m.save()
+    assert calls == [[1], [2]]
+
+
+def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
+    points, gdir = _saved_scan(tmp_path)
+    before = _snapshot(gdir)
+    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
+    m.open_scan("s1")
+    for gid in (0, 1, 2):
+        m.update_group(gid, indices=np.arange(gid, gid + 20))
+    m.delete_groups([2])
+
+    import cloudet.project.store as store
+
+    real = store.write_ply_xyz
+    n = {"calls": 0}
+
+    def flaky(path, pts, *a, **k):
+        n["calls"] += 1
+        if n["calls"] == 2:
+            raise OSError("disk full")
+        return real(path, pts, *a, **k)
+
+    monkeypatch.setattr(store, "write_ply_xyz", flaky)
+    with pytest.raises(OSError):
+        m.save()
+    assert _snapshot(gdir) == before
+    assert not [p for p in gdir.parent.rglob("*") if "staging" in p.name or p.suffix == ".tmp"]
+    assert m.is_dirty()
