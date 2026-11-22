@@ -1,0 +1,80 @@
+"""OneAtATime: at most one background build; stale results are dropped (no Qt)."""
+
+from __future__ import annotations
+
+import random
+
+from cloudet.ui.one_at_a_time import OneAtATime
+
+
+def _queue():
+    started = []
+    q = OneAtATime(started.append)
+    return q, started
+
+
+def test_idle_request_starts_and_its_result_is_delivered():
+    q, started = _queue()
+    q.request("a")
+    assert started == ["a"] and q.running == "a"
+    assert q.done("a") is True
+    assert q.running is None and q.wanted is None
+
+
+def test_cancel_does_not_start_another_build_while_one_runs():
+    q, started = _queue()
+    q.request("a")
+    q.cancel()  # e.g. switched scans: the build cannot be stopped
+    q.request("b")
+    q.request("c")
+    assert started == ["a"]  # still only one running
+    assert q.done("a") is False  # stale: dropped
+    assert started == ["a", "c"]  # only the latest request runs next
+    assert q.done("c") is True
+    assert started == ["a", "c"]
+
+
+def test_cancelled_result_is_dropped_and_nothing_follows():
+    q, started = _queue()
+    q.request("a")
+    q.cancel()
+    assert q.done("a") is False
+    assert started == ["a"] and q.running is None
+
+
+def test_rerequesting_the_running_job_waits_for_it():
+    q, started = _queue()
+    q.request("a")
+    q.cancel()
+    q.request("a")
+    assert q.done("a") is True and started == ["a"]
+
+
+def test_failure_counts_as_done():
+    q, started = _queue()
+    q.request("a")
+    q.request("b")
+    assert q.done("a") is False and started == ["a", "b"]
+    assert q.done("b") is True
+
+
+def test_never_more_than_one_running():
+    rng = random.Random(3)
+    running = set()
+
+    def start(job):
+        assert not running, (running, job)
+        running.add(job)
+
+    q = OneAtATime(start)
+    for step in range(2000):
+        op = rng.choice(["request", "cancel", "done"])
+        if op == "request":
+            q.request(rng.choice("abcd"))
+        elif op == "cancel":
+            q.cancel()
+        elif running:
+            job = running.pop()
+            wanted = q.wanted
+            assert q.done(job) is (job == wanted)
+        assert len(running) <= 1 and (q.running is None) == (not running)

@@ -273,13 +273,51 @@ def resources(tmp: Path) -> None:
     win.scans_panel._ms_choose("scan_a")
     grid_a = win.grid
 
-    class _Done:
-        token = win.groups_panel._grid_worker_token
-        points = pts_b
+    from cloudet.ui.groups_panel import _GridJob
 
-    win.groups_panel._grid_worker = _Done()
-    win.groups_panel._on_grid_worker_ok(object())
+    late = _GridJob(pts_b, win.grid.cell_size)
+    jobs = win.groups_panel._grid_jobs
+    jobs.running = jobs.wanted = late  # even if the queue still wanted it
+    win.groups_panel._on_grid_built(late, object(), "")
     assert win.grid is grid_a
+    assert not win.errors, win.errors
+
+
+def grid_builds(tmp: Path) -> None:
+    """Switching scans quickly never runs two spatial index builds at once."""
+    import time
+
+    import cloudet.ui.groups_panel as groups_panel
+
+    class SlowGrid(groups_panel.VoxelHashGrid):  # a build that outlasts the switches
+        def __init__(self, *a, **k):
+            time.sleep(1.5)
+            super().__init__(*a, **k)
+
+    groups_panel.VoxelHashGrid = SlowGrid
+    root = _multi_project(tmp, np.random.default_rng(9))
+    win = _window(root)
+    gp = win.groups_panel
+    starts = []
+    start = gp._grid_jobs._start_fn
+
+    def spy(job):
+        assert gp._grid_thread is None, "a build is still running"
+        starts.append(job)
+        start(job)
+
+    gp._grid_jobs._start_fn = spy
+    for sid in ("scan_a", "scan_b", "scan_a", "scan_b"):
+        win.scans_panel._ms_choose(sid)
+        APP.processEvents()  # the deferred _schedule_grid_build runs
+    deadline = time.monotonic() + 120
+    while gp._grid_jobs.running is not None and time.monotonic() < deadline:
+        win._pump()
+        time.sleep(0.02)
+    assert gp._grid_jobs.running is None
+    assert 1 <= len(starts) <= 2, starts  # the first build, then only the latest wanted one
+    assert win._ms_current == "scan_b" and win.grid is not None
+    assert gp._ensure_grid() is win.grid
     assert not win.errors, win.errors
 
 
@@ -386,7 +424,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, busy_input,
+        unreadable_group, busy_input, grid_builds,
     )
 }
 

@@ -46,7 +46,7 @@ class GroupsStandIn(StandIn):
     def _check_groups_fit_cloud(self):
         pass
 
-    def _cancel_grid_worker(self):
+    def _cancel_grid_build(self):
         pass
 
     def _schedule_grid_build(self):

@@ -86,41 +86,53 @@ from cloudet.ui.constants import (
     SETTINGS_HELP_DEFAULT,
 )
 from cloudet.ui.feature_panel import feature_quality_text
+from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
 
 
-class _GridWorker(QThread):
-    """Build a :class:`VoxelHashGrid` off the UI thread."""
+class _GridJob:
+    """A spatial index wanted for one cloud array at one cell size."""
 
-    finished_ok = Signal(object)
-    failed = Signal(str)
+    __slots__ = ("points", "cell")
 
-    def __init__(self, points: np.ndarray, cell_size: float, token: int, parent=None):
-        super().__init__(parent)
+    def __init__(self, points: np.ndarray, cell: float):
         self.points = points
-        self.cell_size = float(cell_size)
-        self.token = int(token)
-        self.cancel = False
+        self.cell = float(cell)
+
+    def __eq__(self, other):
+        return isinstance(other, _GridJob) and other.points is self.points and other.cell == self.cell
+
+    def __hash__(self):
+        return hash((id(self.points), self.cell))
+
+    def __repr__(self):
+        return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
+
+
+class _GridWorker(QThread):
+    """Build a :class:`VoxelHashGrid` off the UI thread; always reports once."""
+
+    built = Signal(object, object, str)  # job, grid (None on error), error text
+
+    def __init__(self, job: _GridJob, parent=None):
+        super().__init__(parent)
+        self.job = job
 
     def run(self) -> None:
         try:
-            grid = VoxelHashGrid(self.points, cell_size=self.cell_size)
+            grid, error = VoxelHashGrid(self.job.points, cell_size=self.job.cell), ""
         except Exception as e:  # reported on the UI thread
-            if not self.cancel:
-                self.failed.emit(f"{type(e).__name__}: {e}")
-            return
-        if self.cancel:
-            return
-        self.finished_ok.emit(grid)
+            grid, error = None, f"{type(e).__name__}: {e}"
+        self.built.emit(self.job, grid, error)
 
 
 class GroupsPanel:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
     _cyl_seed_points: tuple = ()
-    _grid_worker: Any = None
-    _grid_worker_token: int = 0
+    _grid_thread: Any = None  # the one running _GridWorker, if any
+    _grid_error: str = ""
     _pick_raw_hit: Any = None
     _settings_controls: tuple = ()
     project_label = None
@@ -132,6 +144,8 @@ class GroupsPanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
+        # Spatial index builds cannot be stopped: run at most one at a time.
+        self._grid_jobs = OneAtATime(self._start_grid_thread)
         # Depth-layer candidates for the last screen pick (front → back).
         self._pick_layers: list[dict] = []
         self._pick_layer_i: int = 0
@@ -1261,129 +1275,94 @@ class GroupsPanel:
             self.win.cloud_path or self.win.cloud_edit_path or ""
         ).strip()
 
-    def _cancel_grid_worker(self) -> None:
-        """Ignore / stop any in-flight background spatial-index build."""
-        worker = self._grid_worker
-        if worker is None:
-            return
-        worker.cancel = True
-        try:
-            worker.finished_ok.disconnect(self._on_grid_worker_ok)
-        except (RuntimeError, TypeError):
-            pass
-        try:
-            worker.failed.disconnect(self._on_grid_worker_failed)
-        except (RuntimeError, TypeError):
-            pass
-        self._grid_worker = None
-        self._grid_worker_token = int(self._grid_worker_token) + 1
+    def _cancel_grid_build(self) -> None:
+        """Stop wanting a spatial index (the cloud is going away).
+
+        A running build cannot be stopped: it finishes, its result is dropped,
+        and no other build starts before it ends.
+        """
+        self._grid_jobs.cancel()
+
+    def _grid_job(self) -> _GridJob:
+        cell = VoxelHashGrid.cell_size_for_radius(self.win.settings.detection.local_radius_mm)
+        return _GridJob(self.win.full_points, cell)
+
+    def _grid_ready(self, job: _GridJob) -> bool:
+        return self.win.grid is not None and self.win.grid.cell_size == job.cell
+
+    def _grid_from_cache(self, job: _GridJob) -> bool:
+        source = self._source_cloud_path()
+        if not source:
+            return False
+        cached = load_voxel_grid(self.win.scans_panel._ms_cache_dir(), job.points, source, job.cell)
+        if cached is None:
+            return False
+        self.win._attach_to_cloud(job.points, grid=cached)
+        self.win._status("spatial index ready (cached)")
+        return True
 
     def _schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
         if len(self.win.full_points) == 0:
             return
-        if self.win.grid is not None:
+        job = self._grid_job()
+        if self._grid_ready(job) or self._grid_from_cache(job):
             return
-        # Disk cache hit is cheap — do it on the UI thread and skip the worker.
-        cell = VoxelHashGrid.cell_size_for_radius(
-            self.win.settings.detection.local_radius_mm
-        )
-        source = self._source_cloud_path()
-        cache_dir = self.win.scans_panel._ms_cache_dir()
-        if source:
-            cached = load_voxel_grid(
-                cache_dir, self.win.full_points, source, cell
-            )
-            if cached is not None:
-                self.win._attach_to_cloud(self.win.full_points, grid=cached)
-                self.win._status("spatial index ready (cached)")
-                return
-        worker = self._grid_worker
-        if worker is not None and worker.isRunning():
-            return
-        self._cancel_grid_worker()
-        token = int(self._grid_worker_token) + 1
-        self._grid_worker_token = token
         self.win._status(
             f"building spatial index in background "
-            f"({len(self.win.full_points):,} pts, cell={cell:.1f} mm) ..."
+            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ..."
         )
-        worker = _GridWorker(self.win.full_points, cell, token, parent=self.win)
-        worker.finished_ok.connect(self._on_grid_worker_ok)
-        worker.failed.connect(self._on_grid_worker_failed)
-        self._grid_worker = worker
+        self._grid_jobs.request(job)
+
+    def _start_grid_thread(self, job: _GridJob) -> None:
+        worker = _GridWorker(job, parent=self.win)
+        worker.built.connect(self._on_grid_built)
+        worker.finished.connect(worker.deleteLater)
+        self._grid_thread = worker
         worker.start()
 
-    def _on_grid_worker_ok(self, grid: VoxelHashGrid) -> None:
-        worker = self._grid_worker
-        if worker is None or worker.token != self._grid_worker_token:
+    def _on_grid_built(self, job: _GridJob, grid, error: str) -> None:
+        self._grid_thread = None
+        if not self._grid_jobs.done(job):  # may start the build that waited
             return
-        self._grid_worker = None
-        if not self.win._attach_to_cloud(worker.points, grid=grid):
+        if error:
+            self._grid_error = error
+            self.win._status(f"spatial index failed: {error}")
+            return
+        if not self.win._attach_to_cloud(job.points, grid=grid):
             return  # built for a cloud that is no longer open
         source = self._source_cloud_path()
         if source:
-            cache_dir = self.win.scans_panel._ms_cache_dir()
             try:
-                save_voxel_grid(cache_dir, self.win.grid, source)
+                save_voxel_grid(self.win.scans_panel._ms_cache_dir(), grid, source)
             except Exception:
                 traceback.print_exc()
         self.win._status("spatial index ready")
 
-    def _on_grid_worker_failed(self, msg: str) -> None:
-        worker = self._grid_worker
-        if worker is None or worker.token != self._grid_worker_token:
-            return
-        self._grid_worker = None
-        self.win._status(f"spatial index failed: {msg}")
-
     def _ensure_grid(self) -> VoxelHashGrid:
+        """The spatial index of the open cloud, waiting for (or starting) its build."""
         if len(self.win.full_points) == 0:
             raise ValueError("no cloud loaded")
-        cell = VoxelHashGrid.cell_size_for_radius(
-            self.win.settings.detection.local_radius_mm
-        )
-        if self.win.grid is not None and self.win.grid.cell_size == cell:
+        job = self._grid_job()
+        if self._grid_ready(job) or self._grid_from_cache(job):
             return self.win.grid
-        # Wait for an in-flight background build (first Pick while building).
-        worker = self._grid_worker
-        if worker is not None and worker.isRunning():
-            self.win._status(
-                f"building spatial index ({len(self.win.full_points):,} pts, "
-                f"cell={cell:.1f} mm) — please wait ..."
-            )
-            QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
-            try:
-                while worker.isRunning():
-                    self.win._pump()
-                    worker.wait(50)
-            finally:
-                QApplication.restoreOverrideCursor()
-            if self.win.grid is not None and self.win.grid.cell_size == cell:
-                return self.win.grid
-        source = self._source_cloud_path()
-        cache_dir = self.win.scans_panel._ms_cache_dir()
-        if source:
-            cached = load_voxel_grid(
-                cache_dir, self.win.full_points, source, cell
-            )
-            if cached is not None:
-                self.win._attach_to_cloud(self.win.full_points, grid=cached)
-                self.win._status("spatial index ready (cached)")
-                return self.win.grid
+        self._grid_error = ""
+        self._grid_jobs.request(job)
         self.win._status(
-            f"building spatial index ({len(self.win.full_points):,} pts, "
-            f"cell={cell:.1f} mm) ..."
+            f"building spatial index ({len(job.points):,} pts, "
+            f"cell={job.cell:.1f} mm) — please wait ..."
         )
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
-        self.win._pump()
         try:
-            self.win._attach_to_cloud(self.win.full_points, grid=VoxelHashGrid(self.win.full_points, cell_size=cell))
+            while not self._grid_ready(job) and self._grid_jobs.running is not None:
+                self.win._pump()  # delivers the worker's result
+                thread = self._grid_thread
+                if thread is not None:
+                    thread.wait(50)
         finally:
             QApplication.restoreOverrideCursor()
-        if source:
-            save_voxel_grid(cache_dir, self.win.grid, source)
-        self.win._status("spatial index ready")
+        if not self._grid_ready(job):
+            raise RuntimeError(f"spatial index failed: {self._grid_error or 'cancelled'}")
         return self.win.grid
 
     # ------------------------------------------------------------------

@@ -686,7 +686,7 @@ class MultiScanPanel:
             if prev is not None and prev != sid and len(self.win.full_points):
                 self._ms_cloud_cache_put(prev)
         if not keep_cloud:
-            self.win.groups_panel._cancel_grid_worker()
+            self.win.groups_panel._cancel_grid_build()
             self.win._set_cloud(None)
         self.win.groups_panel._reset_scan_view()
         d = self._ms_phase_dir(sid)
