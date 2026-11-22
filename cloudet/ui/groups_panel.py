@@ -1013,7 +1013,9 @@ class GroupsPanel:
 
     def _read_form_detection(self) -> PickParams:
         max_in = self.s_maxinplane.value()
-        return PickParams(
+        # Fields not in the form (seed, refit rounds, ...) keep their values.
+        return dataclass_replace(
+            self.win.settings.detection,
             local_radius_mm=self.s_radius.value(),
             local_distance_threshold_mm=self.s_locthr.value(),
             local_ransac_iterations=self.s_lociter.value(),
@@ -1024,12 +1026,9 @@ class GroupsPanel:
             cell_size_mm=self.s_cell.value(),
             ransac_backend=self.s_backend.currentData() or "seeded",
             compute_backend=self.s_compute_backend.currentText(),
-            seed=self.win.settings.detection.seed,
-            min_points_per_cell=self.win.settings.detection.min_points_per_cell,
             expand_step_mm=self.s_expand.value(),
             max_expand_rounds=self.s_maxexp.value(),
             max_inplane_radius_mm=None if max_in <= 0 else max_in,
-            refine_max_points=self.win.settings.detection.refine_max_points,
             cylinder_shell_half_width_mm=float(self.s_cyl_shell.value()),
             cylinder_axial_half_length_mm=float(self.s_cyl_axial.value()),
         )
