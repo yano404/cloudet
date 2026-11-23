@@ -881,12 +881,292 @@ def group_display_error(tmp: Path) -> None:
     _check_group_actors(win)
 
 
+# ---------------------------------------------------------------- every button
+
+# Pressed last in a stage, in this order: they remove what the other buttons work on.
+_PRESS_LAST = ("Clear refit", "Clear selection", "Merge", "Delete", "Clear session")
+
+
+# A dialog's buttons that close it: not pressed (the dialog is cancelled instead).
+_DIALOG_CLOSERS = ("OK", "Ok", "Save", "Cancel", "Close", "Apply")
+
+
+class _AutoAnswer:
+    """Answers every modal dialog the buttons open, so none waits for a user:
+    a confirmation (QMessageBox) with its default button (else its first
+    accept / yes button); any other dialog gets its own buttons pressed and is
+    then cancelled. File and item choosers never open (see :func:`_no_choosers`)."""
+
+    def __init__(self):
+        from PySide6.QtCore import QTimer
+
+        self.answered: list[str] = []
+        self.busy: set[int] = set()
+        self.timer = QTimer()
+        self.timer.timeout.connect(self._answer)
+        self.timer.start(20)
+
+    def _answer(self) -> None:
+        from PySide6.QtWidgets import QDialog, QMessageBox
+
+        w = QApplication.activeModalWidget()
+        if w is None:
+            return
+        if isinstance(w, QMessageBox):
+            b = w.defaultButton() or next(
+                (b for b in w.buttons() if w.buttonRole(b) in (QMessageBox.AcceptRole, QMessageBox.YesRole)),
+                None,
+            )
+            self.answered.append(f"{w.windowTitle()}: {b.text() if b else 'Esc'}")
+            if b is not None:
+                b.click()
+            else:
+                w.reject()
+        elif isinstance(w, QDialog) and id(w) not in self.busy:
+            # its own buttons first (Add row, Paste, …), then cancel it; each
+            # from the event loop, so a confirmation they open is answered too
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QPushButton
+
+            self.busy.add(id(w))
+            own = [x for x in w.findChildren(QPushButton)
+                   if x.isVisible() and x.isEnabled() and x.text().replace("&", "") not in _DIALOG_CLOSERS]
+            for k, x in enumerate(own):
+                QTimer.singleShot(40 * k, x.click)
+            self.answered.append(f"{w.windowTitle()}: pressed {[x.text() for x in own]}, cancelled")
+            QTimer.singleShot(40 * len(own) + 40, w.reject)
+
+
+def _no_choosers(tmp: Path) -> list[str]:
+    """File / folder / item choosers return at once: opening is cancelled,
+    saving goes to ``tmp`` (nothing outside the temporary folder is chosen)."""
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    asked: list[str] = []
+
+    def cancel(kind):
+        def f(*a, **k):
+            asked.append(kind)
+            return ("", "") if kind in ("open", "save-") else ([], "") if kind == "opens" else ""
+        return f
+
+    def save(*a, **k):
+        asked.append("save")
+        out = tmp / "saved"
+        out.mkdir(exist_ok=True)
+        return str(out / f"file_{len(asked)}.json"), ""
+
+    QFileDialog.getOpenFileName = staticmethod(cancel("open"))
+    QFileDialog.getOpenFileNames = staticmethod(cancel("opens"))
+    QFileDialog.getExistingDirectory = staticmethod(cancel("dir"))
+    QFileDialog.getSaveFileName = staticmethod(save)
+    QInputDialog.getItem = staticmethod(lambda *a, **k: (asked.append("item"), ("", False))[1])
+    QInputDialog.getText = staticmethod(lambda *a, **k: (asked.append("text"), ("", False))[1])
+    return asked
+
+
+def _sticker_world(rng, n=30000):
+    """Floor and wall, and a shelf at z=50 with two raised Φ20.32 stickers."""
+    m = 100 * 100 * 10
+    xy = rng.uniform(-50, 50, (m, 2))
+    z = rng.normal(0, 0.015, m)
+    for cx, cy in ((-20, -15), (20, 15)):
+        z[np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) < 10.16] += 0.31
+    shelf = np.c_[xy + [100.0, 150.0], z + 50.0]
+    return np.vstack([_floor_and_wall(rng, n), shelf])
+
+
+def _wait_idle(win, seconds=60.0) -> None:
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        APP.processEvents()
+        if win.registration_panel._rg_worker is None and not win._pumping:
+            return
+        time.sleep(0.02)
+    raise AssertionError("still busy")
+
+
+def _buttons(win):
+    from PySide6.QtWidgets import QAbstractButton, QPushButton, QToolButton
+
+    out = [b for b in win.findChildren(QAbstractButton)
+           if isinstance(b, (QPushButton, QToolButton)) and b.isVisibleTo(win)]
+    return sorted(out, key=lambda b: _PRESS_LAST.index(b.text()) + 1 if b.text() in _PRESS_LAST else 0)
+
+
+def _label(b) -> str:
+    return b.text() or b.toolTip()[:30] or b.objectName() or type(b).__name__
+
+
+def _press_all(win, workspace: str, setup) -> tuple[set[str], set[str]]:
+    """Press every enabled button of ``workspace`` once; ``setup()`` before
+    each pass makes the state that enables more of them. Returns (pressed,
+    never enabled)."""
+    from shiboken6 import isValid
+
+    pressed_ids: set[int] = set()
+    pressed: set[str] = set()
+    for n in range(4):
+        if win._ws_current != workspace:
+            win.workspace_panel._ws_set(workspace, confirm=False)
+        setup(n)
+        APP.processEvents()
+        for b in _buttons(win):
+            if id(b) in pressed_ids or not isValid(b) or not b.isVisibleTo(win) or not b.isEnabled():
+                continue
+            if win._ws_current != workspace:  # a button switched the workspace
+                break
+            pressed_ids.add(id(b))
+            pressed.add(_label(b))
+            was = b.isChecked()
+            if b.menu() is not None:  # a button that opens a menu: each of its entries
+                for act in b.menu().actions():
+                    if not act.isSeparator() and act.isEnabled():
+                        pressed.add(f"{_label(b)} > {act.text()}")
+                        act.trigger()
+                        _wait_idle(win)
+            else:
+                b.click()
+            _wait_idle(win)
+            if isValid(b) and b.isCheckable() and b.isChecked() != was:
+                b.click()  # a mode or a section: back as it was, for the next buttons
+                _wait_idle(win)
+    left = {_label(b) for b in _buttons(win) if id(b) not in pressed_ids}
+    return pressed, left
+
+
+def every_button(tmp: Path) -> None:
+    """Press every button of every workspace (Mark, Register, Measure, Reduce)
+    on a small project in a temporary folder; dialogs are answered, choosers
+    cancelled. Nothing outside ``tmp`` is opened or written."""
+    import cloudet.ui.workspace_panel as workspace_panel
+    from PySide6.QtCore import QCoreApplication, QSettings
+    from PySide6.QtWidgets import QMenu
+
+    from cloudet.ui.workspace import WORKSPACES
+
+    QCoreApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
+    layout = tmp / "layout.ini"  # the dock layouts, not the user's preferences
+    workspace_panel.QSettings = lambda *_a: QSettings(str(layout), QSettings.IniFormat)
+    asked = _no_choosers(tmp)
+    auto = _AutoAnswer()
+
+    rng = np.random.default_rng(21)
+    root = tmp / "proj"
+    (root / "ply").mkdir(parents=True)
+    for sid in ("scan_a", "scan_b"):
+        write_ply_xyz(root / "ply" / f"{sid}.ply", _sticker_world(rng))
+    save_scans(root, ScanSet([Scan("scan_a", "ply/scan_a.ply", fixed=True), Scan("scan_b", "ply/scan_b.ply")]))
+    win = _window(root)
+    win.scans_panel._ms_choose("scan_a")
+
+    def groups(n=0):
+        """Floor, wall and the shelf, each fitted; the shelf selected with a
+        u–v box (later passes: also two groups selected, for Merge)."""
+        if len(win.full_points) == 0:
+            return
+        if len(win.groups) < 3:
+            if win.groups:
+                win.groups_panel._delete_groups([g["id"] for g in win.groups])
+            for seed in ((100.0, 100.0, 0.0), (100.0, 300.0, 100.0), (100.0, 150.0, 50.0)):
+                win.groups_panel._handle_pick(np.array(seed))
+        for g in win.groups:  # Merge leaves a group unfitted
+            if not (g["fit"] or {}).get("planes"):
+                win.model.select(g["id"])
+                win.groups_panel._fit_active()
+        shelf = win.groups[-1]["id"]
+        if win.active_group_id != shelf or win._tree_focus != "plane":
+            win.model.select(shelf, "plane", 0)
+        if win.uv_panel._active_plane_entry() is not None:
+            win.uv_panel._apply_uv_rect(-35, -5, -30, 0)
+            if n == 1:  # a refit plane, for Selection refit / Clear refit
+                win.uv_panel._refit_uv_selection()
+        if n >= 2:
+            rows = _rows(win)
+            for row in rows[:2]:
+                row.setSelected(True)
+            APP.processEvents()
+
+    def choose(combo, k=0):
+        """The k-th real entry of a reduction combo (entry 0 may be '—')."""
+        real = [i for i in range(combo.count()) if combo.itemData(i)]
+        if len(real) > k and combo.currentIndex() != real[k]:
+            combo.setCurrentIndex(real[k])
+
+    def first_working(combos, button) -> None:
+        """Try the entries of ``combos`` until ``button`` is enabled."""
+        import itertools
+
+        options = [[i for i in range(c.count()) if c.itemData(i)] for c in combos]
+        for pick in itertools.product(*options):
+            if button.isEnabled():
+                return
+            for c, i in zip(combos, pick):
+                c.setCurrentIndex(i)
+            APP.processEvents()
+
+    def reduction(n=0):
+        """Floor, wall and a sticker centre bound; a measurement and a frame
+        chosen; an entity and a measurement selected."""
+        groups(n)
+        rp, fp = win.reduction_panel, win.feature_panel
+        shelf = win.groups[-1]
+        if not (shelf["fit"] or {}).get("circles"):
+            win.model.select(shelf["id"], "plane", 0)
+            fp._detect_features()
+            fp._accept_feature_candidates(list(fp._feat_candidates))
+        if len(win._reduction.bound_faces) < 3:
+            keys = [rp.rd_bind_combo.itemData(i) for i in range(rp.rd_bind_combo.count())]
+            for key in [k for k in keys if k and k.startswith("plane:")][:2] + [k for k in keys if k and k.startswith("circle:")][:1]:
+                rp.rd_bind_combo.setCurrentIndex(keys.index(key))
+                rp._reduction_bind_active()
+        first_working([rp.rd_measure_op, rp.rd_measure_a, rp.rd_measure_b], rp.rd_measure_add_btn)
+        first_working([win.rd_frame_axis, win.rd_frame_origin], win.rd_frame_align_btn)
+        for tree in (win.rd_tree, win.rd_measure_tree):
+            if tree.topLevelItemCount() and not tree.selectedItems():
+                tree.topLevelItem(0).setSelected(True)
+        APP.processEvents()
+
+    def measure(n=0):
+        groups(n)
+        reduction(n)
+
+    setups = {"mark": groups, "register": groups, "measure": measure, "reduce": reduction}
+    menus = []
+    for menu in win.menuBar().findChildren(QMenu):  # the menu bar's entries, once
+        for act in menu.actions():
+            if not act.isSeparator() and act.menu() is None and act.isEnabled():
+                menus.append(f"{menu.title()} > {act.text()}")
+                act.trigger()
+                _wait_idle(win)
+    report = {}
+    for ws in WORKSPACES:
+        report[ws] = _press_all(win, ws, setups[ws])
+    auto.timer.stop()
+    for ws, (pressed, left) in report.items():
+        print(f"{ws}: pressed {len(pressed)}: {sorted(pressed)}; never enabled: {sorted(left)}")
+    print("menu bar:", menus)
+    print("dialogs:", auto.answered, "choosers:", asked)
+    # Buttons this project cannot enable, and why. Everything else was pressed.
+    cannot = {
+        "Selection refit": "nothing sets a selection-refit preview on a plane any more",
+        "Align Z": "needs an axis line, built by a reduction step",
+        "Survey": "follows Align Z",
+        "<": "needs a nearer surface on the view ray than the picked one",
+    }
+    for ws, (_pressed, left) in report.items():
+        assert left <= cannot.keys(), (ws, left - cannot.keys())
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, busy_input, grid_builds, group_display, group_display_switch, render_once,
-        close_during_edges, render_hold, group_display_scans, group_display_error,
+        close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
     )
 }
 
