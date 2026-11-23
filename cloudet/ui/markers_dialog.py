@@ -107,7 +107,7 @@ class ManualMarkersDialog(QDialog):
         self.table.setItemDelegateForColumn(_CLASS, _ListDelegate(self.table, self._classes, editable=True))
         self.table.itemChanged.connect(self._mark_scan)
         lay.addWidget(self.table, stretch=1)
-        QShortcut(QKeySequence.Paste, self.table, self._paste_clipboard, context=Qt.WidgetShortcut)
+        QShortcut(QKeySequence.Paste, self.table, self._action(self._paste_clipboard), context=Qt.WidgetShortcut)
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
@@ -123,7 +123,7 @@ class ManualMarkersDialog(QDialog):
         ):
             b = QPushButton(text)
             b.setObjectName("secondaryBtn")
-            b.clicked.connect(slot)
+            b.clicked.connect(self._action(slot))
             row.addWidget(b)
         row.addStretch(1)
         cancel = QPushButton("Cancel")
@@ -132,7 +132,7 @@ class ManualMarkersDialog(QDialog):
         row.addWidget(cancel)
         save = QPushButton("Save")
         save.setObjectName("primaryBtn")
-        save.clicked.connect(self.save)
+        save.clicked.connect(self._action(self.save))
         row.addWidget(save)
         lay.addLayout(row)
 
@@ -140,9 +140,28 @@ class ManualMarkersDialog(QDialog):
 
     # --- rows ------------------------------------------------------------
 
-    def add_row(self, obs: Observation | None = None) -> None:
-        """Append ``obs`` as a row, or an empty one (the scan of the row above if it is
-        one of the project's, class cone)."""
+    def _action(self, fn: Callable[[], object]) -> Callable[..., None]:
+        """A slot for a button / shortcut: ``fn()`` with no arguments (``clicked``
+        passes ``checked``), its error shown in the dialog. The dialog runs its
+        own event loop, so an error would otherwise reach no ``_guard`` and the
+        button would just seem to do nothing."""
+
+        def run(*_signal_args) -> None:
+            try:
+                fn()
+            except Exception as e:
+                traceback.print_exc()
+                self.error_label.setText(f"error: {e}")
+
+        return run
+
+    def add_row(self) -> None:
+        """Append an empty row (the scan of the row above if it is one of the
+        project's, class cone)."""
+        self._append_row(None)
+
+    def _append_row(self, obs: Observation | None) -> None:
+        """Append ``obs`` as a row (``None``: an empty one, see :meth:`add_row`)."""
         r = self.table.rowCount()
         above = self.table.item(r - 1, _SCAN).text().strip() if r and self.table.item(r - 1, _SCAN) else ""
         above = above if above in self._scan_ids else ""
@@ -180,7 +199,7 @@ class ManualMarkersDialog(QDialog):
 
     def append_observations(self, observations: Sequence[Observation]) -> None:
         for o in observations:
-            self.add_row(o)
+            self._append_row(o)
         self.table.resizeColumnsToContents()
 
     def delete_selected_rows(self) -> None:

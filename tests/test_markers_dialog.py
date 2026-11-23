@@ -129,3 +129,33 @@ def test_a_scan_the_project_does_not_have_shows_in_red():
     d.paste_text("scan_9,T2,1,2,3\n")
     d.add_row()  # an unknown scan is not carried into a new row
     assert d.table.item(3, _SCAN).text() == ""
+
+
+def _button(d, text):
+    from PySide6.QtWidgets import QPushButton
+
+    (b,) = [b for b in d.findChildren(QPushButton) if b.text() == text]
+    return b
+
+
+def test_the_buttons_work_when_clicked():
+    """clicked passes checked=False: every button must still do its job."""
+    d = _dialog([Observation("scan_1", "T1", (0, 0, 0))])
+    _button(d, "Add row").click()
+    assert d.table.rowCount() == 2 and d.table.item(1, _SCAN).text() == "scan_1"
+    assert d.error_label.text() == ""
+    d.table.selectRow(1)
+    _button(d, "Delete rows").click()
+    assert d.table.rowCount() == 1
+    QApplication.clipboard().setText("scan_2,T2,1,2,3\n")
+    _button(d, "Paste").click()
+    assert d.table.rowCount() == 2 and d.table.item(1, _MARKER).text() == "T2"
+    _button(d, "Save").click()
+    assert d.result() == QDialog.Accepted
+
+
+def test_an_error_in_a_button_is_shown_not_swallowed(monkeypatch):
+    d = _dialog()
+    monkeypatch.setattr(QApplication, "clipboard", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    _button(d, "Paste").click()
+    assert d.error_label.text() == "error: boom"
