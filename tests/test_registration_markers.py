@@ -31,7 +31,7 @@ def test_roundtrip_and_file_location(tmp_path):
     path = save_markers(tmp_path, ms)
     assert path == markers_path(tmp_path) == tmp_path / "registration" / "markers.json"
     doc = json.loads(path.read_text(encoding="utf-8"))
-    assert doc["version"] == MARKERS_VERSION == 2 and doc["units"] == "mm" and doc["sigma_mm"] == 0.03
+    assert doc["version"] == MARKERS_VERSION == 3 and doc["units"] == "mm" and doc["sigma_mm"] == 0.03
     assert doc["observations"][0] == {
         "scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871]
     }

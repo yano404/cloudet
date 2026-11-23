@@ -42,6 +42,7 @@ from cloudet.core.circular_feature import (
     detect_circular_features,
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
+from cloudet.registration.stickers import measure_marker_point
 from cloudet.ui.plane_labels import circle_label, plane_label
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
 
@@ -407,6 +408,8 @@ class CircularFeaturePanel:
                 "feature_side": int(side),
             },
         }
+        # The marker point: the silver dot on the local face (stickers.marker_point).
+        entry["dot"] = measure_marker_point(entry, self.win.full_points[g["indices"]])
         with self.win.model.transaction():
             index = self.win._append_entity(g["id"], "circle", entry)
             self.win.model.select(g["id"], "circle", index)

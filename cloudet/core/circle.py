@@ -28,7 +28,6 @@ __all__ = [
     "fit_circle_2d_lsq",
     "marker_circle_stats",
     "marker_dot",
-    "on_face",
     "ransac_circle",
     "robust_fit_circle",
     "rim_fit_from_seed",
@@ -175,14 +174,6 @@ class CircleFitResult:
         return int(np.count_nonzero(self.inlier_mask))
 
 
-# Band just inside a sticker's rim that gives its height when its print
-# returned no points (sticker_height): from HOLE_MARGIN (× R) outside the
-# innermost point (the hole's edge, where points read shallow: scan_2 S010)
-# to RIM_BAND_OUTER × R, at least from inside_frac.
-RIM_BAND_OUTER = 0.93
-HOLE_MARGIN = 0.10
-
-
 def marker_circle_stats(
     points: np.ndarray,
     circle: Circle,
@@ -213,12 +204,8 @@ def marker_circle_stats(
       ``inside_frac × R`` minus that of the ring ``ring × R`` outside the
       rim, along ``circle.normal`` (a sticker on a face is positive when the
       normal points out of the face). ``None`` with fewer than ``min_points``
-      on either side.
-      Without points inside, the band just inside the rim is used
-      (``height_from``, see :func:`sticker_height`).
-    * ``face_offset_mm``: median height of that outer ring above the circle's
-      plane: where the face the sticker sits on is, locally, relative to the
-      fitted plane (``None`` with fewer than ``min_points`` there).
+      on either side. Mostly the black print, which reads high: a quality
+      value; the marker point uses the silver dot (:func:`marker_dot`).
     """
     pts = np.asarray(points, dtype=np.float64)
     mask = np.asarray(inlier_mask, dtype=bool)
@@ -257,23 +244,12 @@ def sticker_height(
     ring: tuple[float, float] = (1.1, 1.5),
     min_points: int = 5,
     slab_mm: float = 2.0,
-    band_outer: float = RIM_BAND_OUTER,
-    hole_margin: float = HOLE_MARGIN,
 ) -> dict:
-    """Sticker height and local face of a marker circle from the points around it.
+    """Height of a sticker's print (mostly the black part) above the ring around it.
 
-    ``normal_offset_mm``, ``face_offset_mm``, ``n_inside``, ``n_ring`` as in
+    ``normal_offset_mm``, ``n_inside``, ``n_ring`` as in
     :func:`marker_circle_stats` (which calls this with its ``height_points``).
-    When fewer than ``min_points`` are inside ``inside_frac × R`` (a sticker
-    whose print returned no points), the height is taken from the band just
-    inside the rim instead: from ``hole_margin × R`` outside the hole's edge
-    (the ``min_points``-th innermost point; points at the edge read shallow)
-    to ``band_outer × R``. ``height_from`` says which (``"inside"`` /
-    ``"rim_band"``, ``None`` without a height); ``n_inside`` / ``n_band``
-    count the points of each. On the survey stickers with points inside,
-    the band 0.70–0.93 R agrees with the inside to 0.03 mm for 90 %, 0.17 mm
-    at worst; only one sticker with a hole (scan_2 S010) was there to check
-    the margin on.
+    A quality value: the marker point uses the silver dot (:func:`marker_dot`).
     """
     hp = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     u, v = _uv_basis(circle.normal)
@@ -283,36 +259,11 @@ def sticker_height(
     hp, h = hp[near], h[near]
     r = np.linalg.norm(_to_uv(hp, circle.center, u, v), axis=1)
     inside = h[r < inside_frac * R]
-    used, source, n_band = inside, "inside", 0
-    if len(inside) < min_points:
-        within = np.sort(r[r < band_outer * R])
-        band = np.zeros(0)
-        if len(within) >= min_points:
-            lo = max(inside_frac * R, within[min_points - 1] + hole_margin * R)
-            band = h[(r >= lo) & (r < band_outer * R)]
-        used, source, n_band = band, "rim_band", len(band)
     outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
-    offset = face = None
-    if len(outside) >= min_points:
-        face = float(np.median(outside))
-        if len(used) >= min_points:
-            offset = float(np.median(used)) - face
-    return {
-        "normal_offset_mm": offset,
-        "face_offset_mm": face,
-        "height_from": source if offset is not None else None,
-        "n_inside": int(len(inside)),
-        "n_band": int(n_band),
-        "n_ring": int(len(outside)),
-    }
-
-
-def on_face(circle: Circle, face_offset_mm: float) -> Circle:
-    """``circle`` moved along its normal onto the local face (``face_offset_mm``
-    from :func:`sticker_height`), so centre + height · normal is the sticker's
-    top surface."""
-    return Circle(circle.center + float(face_offset_mm) * circle.normal, circle.normal,
-                  circle.diameter_mm, circle.diameter_fixed)
+    offset = None
+    if len(outside) >= min_points and len(inside) >= min_points:
+        offset = float(np.median(inside)) - float(np.median(outside))
+    return {"normal_offset_mm": offset, "n_inside": int(len(inside)), "n_ring": int(len(outside))}
 
 
 def ransac_circle(

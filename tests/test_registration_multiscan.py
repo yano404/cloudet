@@ -54,7 +54,16 @@ def _feature(i, center, *, name=None, status="ok", diameter=20.32):
         "feature_normal": [0.0, 0.0, 1.0],
         "feature_quality": {"feature_height_mm": 0.3, "center_sigma_mm": 0.02, "mismatch": 0.03,
                             "warnings": [] if status == "ok" else ["feature only partly covered"]},
+        "dot": _dot(center, 0.3),
     }
+
+
+def _dot(face_xyz, h, n_dot=500, **extra):
+    """A circle's ``dot`` record (core.circle.marker_dot): marker point = face_xyz + h · z."""
+    return {"face_xyz": [float(x) for x in face_xyz], "normal": [0.0, 0.0, 1.0], "height_mm": h,
+            "n_dot": n_dot, "height_sigma_mm": None if h is None else 0.002, "n_ring": 400,
+            "ring_rms_mm": 0.03, "ring_coverage": 1.0,
+            "params": {"ring": [1.3, 2.1], "dot_radius_mm": 3.0, "slab_mm": 2.0}, **extra}
 
 
 def _plane():
@@ -274,75 +283,64 @@ def test_two_circles_of_one_scan_at_one_place_are_reported():
     assert any(w.startswith("A: G0/cir0 and G0/cir1 are 0.40 mm apart") for w in merged.warnings), merged.warnings
 
 
-def test_sticker_table_shows_surface_points_and_skips_circles_without_height(tmp_path):
-    from cloudet.registration.stickers import NO_HEIGHT_WARNING
+def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
+    from cloudet.registration.stickers import FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING
 
     root = _root(tmp_path)
-    flat = dict(_feature(1, (300.0, 0.0, 0.0)), normal_offset_mm=None)
-    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), flat])
+    ok = dict(_feature(0, (100.0, 0.0, 0.0)), dot=_dot((100.0, 0.0, 0.25), 0.2, n_dot=640))
+    old = {k: v for k, v in _feature(1, (200.0, 0.0, 0.0)).items() if k != "dot"}   # made before the dot
+    no_dot = dict(_feature(2, (300.0, 0.0, 0.0)), dot=_dot((300.0, 0.0, 0.0), None, n_dot=0))
+    few = dict(_feature(3, (400.0, 0.0, 0.0)), dot=_dot((400.0, 0.0, 0.0), 0.2, n_dot=FEW_DOT_POINTS - 1))
+    _save_project(scan_dir(root, "scan_5"), [ok, old, no_dot, few])
     rows, merged = sticker_table(root, ["scan_5"])
     by = {r.source: r for r in rows}
-    assert by["G0/cir0"].center == pytest.approx((100.0, 0.0, 0.3)) and by["G0/cir0"].used
-    assert not by["G0/cir1"].used and NO_HEIGHT_WARNING in by["G0/cir1"].warnings
-    (o,) = [o for o in merged.markers.observations if o.kind == "sticker"]
-    assert o.xyz == pytest.approx((100.0, 0.0, 0.3)) and o.offset_mm == 0.3
+    r = by["G0/cir0"]
+    assert r.used and r.center == pytest.approx((100.0, 0.0, 0.45))
+    assert (r.dot_height_mm, r.dot_n, r.height_mm) == (0.2, 640, 0.3)   # black-print height: shown only
+    assert not by["G0/cir1"].used and NOT_MEASURED_WARNING in by["G0/cir1"].warnings
+    assert by["G0/cir1"].center == (200.0, 0.0, 0.0)                     # the circle centre, for the list
+    assert not by["G0/cir2"].used and NO_DOT_WARNING in by["G0/cir2"].warnings
+    assert by["G0/cir3"].used and any("points on the silver dot" in w for w in by["G0/cir3"].warnings)
+    o = next(o for o in merged.markers.observations if o.note == "G0/cir0")
+    assert o.xyz == pytest.approx((100.0, 0.0, 0.45)) and o.face_xyz == (100.0, 0.0, 0.25)
+    assert (o.offset_mm, o.offset_n, o.offset_sigma_mm) == (0.2, 640, 0.002)
+    (w,) = [w for w in merged.warnings if "not measured" in w]           # said before export
+    assert w.startswith("1 circle(s) not measured") and w.endswith(": scan_5 G0/cir1 S002")
 
 
-def test_export_replaces_a_version_1_sticker_without_height(tmp_path):
+def test_only_a_rim_fit_with_a_marker_point_replaces_a_quick_fit(tmp_path):
+    """A rim fit not measured yet cannot be exported: the quick fit next to it
+    stays exported until the rim fit has its marker point."""
+    root = _root(tmp_path)
+    quick = _feature(0, (100.0, 0.0, 0.0))                                   # Detect / click
+    rim = {k: v for k, v in dict(_feature(1, (100.5, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"]).items()
+           if k != "dot"}
+    _save_project(scan_dir(root, "scan_5"), [quick, rim])
+    rows, _ = sticker_table(root, ["scan_5"])
+    assert [r.used for r in rows] == [True, False]
+    _save_project(scan_dir(root, "scan_5"), [quick, dict(rim, dot=_dot((100.5, 0.0, 0.0), 0.2))])
+    rows, _ = sticker_table(root, ["scan_5"])
+    assert [r.used for r in rows] == [False, True] and "replaced by the rim fit" in rows[0].warnings[-1]
+
+
+def test_export_replaces_the_stickers_of_an_older_file(tmp_path):
     import json as _json
 
     root = _root(tmp_path)
     path = markers_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_json.dumps({"version": 1, "units": "mm", "observations": [
+    path.write_text(_json.dumps({"version": 2, "units": "mm", "observations": [
         {"scan": "scan_5", "marker": "T1", "xyz": [9, 9, 9]},
-        {"scan": "scan_5", "marker": "S001", "xyz": [100, 0, 0], "class": "sticker"},
+        {"scan": "scan_5", "marker": "S001", "xyz": [100, 0, 0.3], "class": "sticker",
+         "normal": [0, 0, 1], "offset_mm": 0.3},
     ]}))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
     _rows, merged = sticker_table(root, ["scan_5"])
     write_stickers(root, merged)
-    doc = _json.loads(path.read_text())
-    assert doc["version"] == 2
+    assert _json.loads(path.read_text())["version"] == 3
     obs = load_markers(root).observations
     assert [(o.kind, o.marker, o.use) for o in obs] == [("cone", "T1", True), ("sticker", "S001", True)]
-    assert obs[1].xyz == pytest.approx((100.0, 0.0, 0.3))
-
-
-def test_older_rim_fits_are_flagged_for_their_plane_centre(tmp_path):
-    from cloudet.registration.stickers import PLANE_CENTRE_WARNING
-
-    root = _root(tmp_path)
-    old = dict(_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"])
-    new = dict(_feature(1, (200.0, 0.0, 0.0)), reasons=["circular_feature", "rim_click"], center_on="face")
-    no_face = dict(_feature(3, (400.0, 0.0, 0.0)), reasons=["circular_feature", "rim_click"], center_on="plane")
-    _save_project(scan_dir(root, "scan_5"), [old, new, _feature(2, (300.0, 0.0, 0.0)), no_face])
-    rows, merged = sticker_table(root, ["scan_5"])
-    flagged = {r.source for r in rows if PLANE_CENTRE_WARNING in r.warnings}
-    assert flagged == {"G0/cir0"}  # not the new rim fits, not the Detect / click one
-    assert all(r.used for r in rows)  # still exported, but said before export:
-    (w,) = [w for w in merged.warnings if "centre on the plane" in w]
-    assert w.startswith("1 exported rim fit(s)") and w.endswith(": scan_5 G0/cir0 S001")
-
-
-def test_heights_from_the_rim_band_are_exported_and_said(tmp_path):
-    from cloudet.registration.stickers import BAND_HEIGHT_WARNING
-
-    root = _root(tmp_path)
-    band = dict(_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
-                center_on="face", height_from="rim_band")
-    none = dict(_feature(1, (200.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
-                center_on="face", height_from=None, normal_offset_mm=None)
-    none["feature_quality"] = {**none.get("feature_quality", {}), "feature_height_mm": None}
-    inside = dict(_feature(2, (300.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
-                  center_on="face", height_from="inside")
-    _save_project(scan_dir(root, "scan_5"), [band, none, inside])
-    rows, merged = sticker_table(root, ["scan_5"])
-    by = {r.source: r for r in rows}
-    assert BAND_HEIGHT_WARNING in by["G0/cir0"].warnings and by["G0/cir0"].used
-    assert BAND_HEIGHT_WARNING not in by["G0/cir1"].warnings and not by["G0/cir1"].used  # no height at all
-    assert BAND_HEIGHT_WARNING not in by["G0/cir2"].warnings
-    (w,) = [w for w in merged.warnings if "band just inside the rim" in w]
-    assert w.startswith("1 exported circle(s)") and w.endswith(": scan_5 G0/cir0 S001")
+    assert obs[1].xyz == pytest.approx((100.0, 0.0, 0.3)) and obs[1].face_xyz == (100.0, 0.0, 0.0)
 
 
 # --- hand-entered markers -------------------------------------------------------

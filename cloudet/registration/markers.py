@@ -32,13 +32,16 @@ Format (version 1)::
 * ``class``: kind of marker, ``"cone"`` (default; contact probe in a cone) or
   e.g. ``"sticker"`` (photogrammetry target fitted in the laser points).
   Each class gets its own variance factor in the adjustment.
-* ``normal`` (unit vector) and ``offset_mm`` (sticker height along it):
-  optional, for stickers. A sticker's ``xyz`` is the centre of its top
-  (printed) surface, the point photogrammetry measures; ``xyz - offset_mm *
-  normal`` is the face it is stuck on. (Version 1 files held the face point;
-  they are moved to the surface on reading. A version 1 sticker without
-  ``offset_mm`` / ``normal`` has no surface point: it is read with
-  ``use = false`` and a note, until a sticker export replaces it.)
+* Stickers (version 3): ``xyz`` is the top of the sticker's silver dot, the
+  point photogrammetry measures (it does not correct for the target's
+  thickness). ``face_xyz`` is the dot's centre on the local face around the
+  sticker, ``normal`` that face's unit normal and ``offset_mm`` (h_dot) the
+  dot's height above it: ``xyz = face_xyz + offset_mm * normal``, checked
+  on reading. ``offset_n`` is the number of dot points the height is the
+  median of, ``offset_sigma_mm`` its bootstrap scatter. Stickers of older
+  versions (their height was the black print's, or none) and stickers
+  without these fields have no silver-dot point: they are read with
+  ``use = false`` and a note, until a sticker export replaces them.
 * ``fit_sigma_mm``: optional statistical scatter of the fit that produced
   ``xyz`` (e.g. a circle center bootstrap). For spotting bad fits only; it
   is **not** a weight (shared surface errors are not in it).
@@ -76,7 +79,7 @@ __all__ = [
 
 MARKERS_DIR = "registration"
 MARKERS_FILE = "markers.json"
-MARKERS_VERSION = 2  # 2: a sticker's xyz is its top-surface centre (1: the face under it)
+MARKERS_VERSION = 3  # 3: a sticker's xyz is the top of its silver dot (2: of its black print; 1: the face)
 DEFAULT_CLASS = "cone"
 _CLASS_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
@@ -98,6 +101,9 @@ class Observation:
     normal: tuple[float, float, float] | None = None
     offset_mm: float | None = None
     fit_sigma_mm: float | None = None
+    face_xyz: tuple[float, float, float] | None = None
+    offset_n: int | None = None
+    offset_sigma_mm: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.scan, str) or not self.scan.strip():
@@ -130,6 +136,27 @@ class Observation:
             math.isfinite(self.fit_sigma_mm) and self.fit_sigma_mm >= 0
         ):
             raise ValueError(f"{where}: fit_sigma_mm must be >= 0")
+        if self.face_xyz is not None:
+            f = tuple(float(v) for v in self.face_xyz)
+            if len(f) != 3 or not all(math.isfinite(v) for v in f):
+                raise ValueError(f"{where}: face_xyz must be 3 finite values")
+            object.__setattr__(self, "face_xyz", f)
+            if self.normal is not None and self.offset_mm is not None:
+                top = [fi + self.offset_mm * ni for fi, ni in zip(f, self.normal)]
+                if max(abs(a - b) for a, b in zip(top, xyz)) > 1e-6:
+                    raise ValueError(f"{where}: xyz {xyz} is not face_xyz + offset_mm * normal {tuple(top)}")
+        if self.offset_n is not None:
+            if int(self.offset_n) != self.offset_n or self.offset_n < 0:
+                raise ValueError(f"{where}: offset_n must be a count >= 0")
+            object.__setattr__(self, "offset_n", int(self.offset_n))
+        if self.offset_sigma_mm is not None and not (
+            math.isfinite(self.offset_sigma_mm) and self.offset_sigma_mm >= 0
+        ):
+            raise ValueError(f"{where}: offset_sigma_mm must be >= 0")
+
+    def has_dot_point(self) -> bool:
+        """A sticker whose xyz is its silver-dot point (version 3 fields present)."""
+        return self.face_xyz is not None and self.normal is not None and self.offset_mm is not None
 
 
 @dataclass
@@ -192,6 +219,12 @@ def _obs_to_json(o: Observation) -> dict:
         d["offset_mm"] = float(o.offset_mm)
     if o.fit_sigma_mm is not None:
         d["fit_sigma_mm"] = float(o.fit_sigma_mm)
+    if o.face_xyz is not None:
+        d["face_xyz"] = [float(v) for v in o.face_xyz]
+    if o.offset_n is not None:
+        d["offset_n"] = int(o.offset_n)
+    if o.offset_sigma_mm is not None:
+        d["offset_sigma_mm"] = float(o.offset_sigma_mm)
     return d
 
 
@@ -205,6 +238,9 @@ def _obs_from_json(d: dict, index: int) -> Observation:
     normal = d.get("normal")
     offset = d.get("offset_mm")
     fit_sigma = d.get("fit_sigma_mm")
+    face = d.get("face_xyz")
+    n_dot = d.get("offset_n")
+    h_sigma = d.get("offset_sigma_mm")
     try:
         return Observation(
             scan=str(d["scan"]),
@@ -217,6 +253,9 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             normal=None if normal is None else tuple(normal),
             offset_mm=None if offset is None else float(offset),
             fit_sigma_mm=None if fit_sigma is None else float(fit_sigma),
+            face_xyz=None if face is None else tuple(face),
+            offset_n=None if n_dot is None else n_dot,
+            offset_sigma_mm=None if h_sigma is None else float(h_sigma),
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"observations[{index}]: {e}") from e
@@ -252,33 +291,26 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'observations' must be a list")
     sigma = doc.get("sigma_mm")
-    obs = [_obs_from_json(d, i) for i, d in enumerate(raw)]
-    if version < 2:
-        obs = [_v1_sticker_to_surface(o) for o in obs]
-    obs = [_heightless_sticker_unused(o) for o in obs]
+    obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i), version) for i, d in enumerate(raw)]
     return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
 
 
-HEIGHTLESS_NOTE = "sticker without height: not used; export the stickers again"
+_UNUSED_STICKER_NOTE = "not used, export the stickers again"
 
 
-def _v1_sticker_to_surface(o: Observation) -> Observation:
-    """Version 1 stored a sticker at the face under it; version 2 at its top surface."""
-    if o.kind != "sticker" or o.offset_mm is None or o.normal is None:
-        return o  # no surface point: _heightless_sticker_unused
-    xyz = tuple(float(x + o.offset_mm * n) for x, n in zip(o.xyz, o.normal))
-    return replace(o, xyz=xyz)
-
-
-def _heightless_sticker_unused(o: Observation) -> Observation:
-    """A sticker without height has no surface point (its xyz is on the face):
-    whatever the file says, it is read as not used. It is kept until a sticker
-    export replaces it."""
-    if o.kind != "sticker" or (o.offset_mm is not None and o.normal is not None):
+def _sticker_without_dot_point_unused(o: Observation, version: int) -> Observation:
+    """A sticker of an older version (its xyz is the black print's top or the
+    face) or without its silver-dot fields has no silver-dot point: whatever
+    the file says, it is read as not used. It is kept until a sticker export
+    replaces it; the note is added once."""
+    if o.kind != "sticker" or o.has_dot_point():  # older versions never have the fields
         return o
-    note = o.note if o.note.startswith(HEIGHTLESS_NOTE) else (
-        f"{HEIGHTLESS_NOTE} ({o.note})" if o.note else HEIGHTLESS_NOTE)
-    return replace(o, use=False, note=note)
+    why = (f"version {version} sticker: not at its silver dot" if version < 3
+           else "sticker without its silver-dot point")
+    if _UNUSED_STICKER_NOTE in o.note:  # noted when it was first read
+        return replace(o, use=False)
+    note = f"{why}; {_UNUSED_STICKER_NOTE}"
+    return replace(o, use=False, note=f"{note} ({o.note})" if o.note else note)
 
 
 # --- CSV / pasted text ------------------------------------------------------

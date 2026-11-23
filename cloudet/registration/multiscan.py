@@ -54,11 +54,8 @@ from cloudet.registration.scans import (
 )
 from cloudet.registration.stickers import (
     MATCH_MM,
-    NO_HEIGHT_WARNING,
-    BAND_HEIGHT_WARNING,
-    PLANE_CENTRE_WARNING,
-    height_from_band,
-    centre_on_plane,
+    NOT_MEASURED_WARNING,
+    dot_warnings,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
     StickerMerge,
@@ -341,9 +338,9 @@ class StickerRow:
     source: str  # "<group name>/cir<index>"
     name: str | None
     name_auto: bool
-    center: tuple[float, float, float]  # marker point (sticker surface centre), else the circle centre
+    center: tuple[float, float, float]  # marker point (top of the silver dot), else the circle centre
     diameter_mm: float
-    height_mm: float | None
+    height_mm: float | None  # black-print height (normal_offset_mm): a quality value
     sigma_mm: float | None
     mismatch: float | None
     status: str
@@ -352,6 +349,9 @@ class StickerRow:
     quick_fit: bool = False  # stickers.is_quick_fit: refit on a selection
     export_name: str | None = None
     n_scans: int = 0
+    dot_height_mm: float | None = None  # h_dot: the silver dot above the local face
+    dot_n: int | None = None
+    selected: bool = False  # passes the export selection (Φ, status) and is not replaced
 
 
 def _circles_of(docs: list[dict]):
@@ -367,10 +367,11 @@ def _replaced_quick_fits(docs: list[dict], select) -> dict[int, str]:
 
     Returns ``id(circle json) -> source of the rim fit``. A refit on a rim
     selection is the precise version of the same sticker; the quick fit is
-    kept in the project but no longer exported.
+    kept in the project but no longer exported. Only a rim fit with a marker
+    point replaces (one that cannot be exported leaves the quick fit).
     """
     rim = [(src, np.asarray(c["center"], dtype=np.float64))
-           for src, c in _circles_of(docs) if select(c) and not is_quick_fit(c)]
+           for src, c in _circles_of(docs) if select(c) and not is_quick_fit(c) and marker_point(c) is not None]
     out = {}
     if not rim:
         return out
@@ -402,13 +403,14 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
             mismatch=q.get("mismatch"),
             status=str(c.get("status") or ""),
-            warnings=list(q.get("warnings") or []) + ([NO_HEIGHT_WARNING] if top is None else [])
-            + ([PLANE_CENTRE_WARNING] if centre_on_plane(c) else [])
-            + ([BAND_HEIGHT_WARNING] if height_from_band(c) else []) + (
+            dot_height_mm=(c.get("dot") or {}).get("height_mm"),
+            dot_n=(c.get("dot") or {}).get("n_dot"),
+            warnings=list(q.get("warnings") or []) + dot_warnings(c) + (
                 [f"replaced by the rim fit {by} (not exported)"] if by
                 else [QUICK_FIT_WARNING] if quick else []),
             used=bool(select(c)) and by is None and top is not None,
             quick_fit=quick,
+            selected=bool(select(c)) and by is None,
         ))
     return rows
 
@@ -457,18 +459,12 @@ def sticker_table(
             f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
             "refit them with Fit marker on a rim selection for precise centres"
         )
-    on_plane = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "") for r in rows if r.used and PLANE_CENTRE_WARNING in r.warnings]
-    if on_plane:
+    unmeasured = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
+                  for r in rows if r.selected and NOT_MEASURED_WARNING in r.warnings]
+    if unmeasured:
         merged.warnings.append(
-            f"{len(on_plane)} exported rim fit(s) have their centre on the plane, so their surface "
-            "centre may be off along the normal (Move centres to face in each scan, then save): "
-            + ", ".join(on_plane)
-        )
-    band = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "") for r in rows if r.used and BAND_HEIGHT_WARNING in r.warnings]
-    if band:
-        merged.warnings.append(
-            f"{len(band)} exported circle(s) have their height from the band just inside the rim "
-            "(less certain): " + ", ".join(band)
+            f"{len(unmeasured)} circle(s) not measured on the local face (made before that) are not "
+            "exported: Measure marker points in each scan, then save: " + ", ".join(unmeasured)
         )
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:

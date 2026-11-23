@@ -52,7 +52,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.model import PHASES, DiskGroupRepository, thaw
-from cloudet.registration.stickers import centre_on_plane, centre_to_face
+from cloudet.registration.stickers import marker_point, measure_marker_point
 from cloudet.project.session import CloudRamCache, cloud_cache_key
 from cloudet.project.store import SourceInfo
 from cloudet.registration.markers import load_markers
@@ -80,7 +80,10 @@ from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
 
-MARKER_COLUMNS = ("Scan", "Name", "Export as", "Scans", "x", "y", "z", "h µm", "σ µm", "mis %", "Status")
+# dot h: the silver dot above the local face (the marker point); print h: the
+# black print above the ring (reads high; a quality value).
+MARKER_COLUMNS = ("Scan", "Name", "Export as", "Scans", "x", "y", "z", "dot h µm", "dot n", "print h µm",
+                  "σ µm", "mis %", "Status")
 OVERLAY_COLORS = ("#e07b39", "#3a8fd6", "#4f9e4f", "#a85aa8", "#c9a227", "#d65a7a", "#3fa8a0", "#8a6d3b")
 OPEN_SCAN_COLOR = "#d1d1d1"  # the base cloud's grey
 SINGLE_SCAN_ID = "."  # model key of the one scan of a single-scan project
@@ -1240,15 +1243,15 @@ class MultiScanPanel:
         )
         self.mk_manual_btn.clicked.connect(lambda: self.win._guard(self._markers_edit_manual, busy=False))
         btns.addWidget(self.mk_manual_btn)
-        self.mk_to_face_btn = QPushButton("Move centres to face")
-        self.mk_to_face_btn.setObjectName("secondaryBtn")
-        self.mk_to_face_btn.setToolTip(
-            "Open scan: put the centre of each rim fit made before centres were put on the face "
-            "onto the face around its sticker (measured from the scan's points, as a refit does), "
-            "so its surface centre is right. Save the scan to keep it."
+        self.mk_measure_btn = QPushButton("Measure marker points")
+        self.mk_measure_btn.setObjectName("secondaryBtn")
+        self.mk_measure_btn.setToolTip(
+            "Open scan: measure every sticker's marker point from the scan's points: the local face "
+            "around it (ring 1.3–2.1 R) and the height of its silver dot above it (within 3 mm). "
+            "Circles made before that have none and are not exported. Save the scan to keep it."
         )
-        self.mk_to_face_btn.clicked.connect(lambda: self.win._guard(self._markers_centres_to_face))
-        btns.addWidget(self.mk_to_face_btn)
+        self.mk_measure_btn.clicked.connect(lambda: self.win._guard(self._markers_measure_points))
+        btns.addWidget(self.mk_measure_btn)
         self.mk_export_btn = QPushButton("Export to markers.json…")
         self.mk_export_btn.setObjectName("primaryBtn")
         self.mk_export_btn.setToolTip(
@@ -1317,6 +1320,8 @@ class MultiScanPanel:
                     r.scan, name, r.export_name or ("—" if not r.used else ""),
                     str(r.n_scans) if r.used else "",
                     f"{r.center[0]:.2f}", f"{r.center[1]:.2f}", f"{r.center[2]:.2f}",
+                    num(None if r.dot_height_mm is None else r.dot_height_mm * 1e3, "{:+.0f}"),
+                    num(r.dot_n, "{:d}"),
                     num(None if r.height_mm is None else r.height_mm * 1e3, "{:+.0f}"),
                     sigma_text(r.sigma_mm), num(None if r.mismatch is None else r.mismatch * 100, "{:.0f}"),
                     status,
@@ -1372,36 +1377,40 @@ class MultiScanPanel:
         self._ms_draw_overlays(render=True)
         self.win._status(f"wrote {sum(1 for r in rows if r.used)} sticker observations to {path}")
 
-    def _markers_centres_to_face(self) -> None:
-        """Move the old rim fits of the open scan onto the face (one model command)."""
+    def _markers_measure_points(self) -> None:
+        """Measure the marker point (``dot``) of every circular feature of the open scan.
+
+        One model command (all or nothing); circles whose record would not
+        change are left alone, so measuring again on the same points edits
+        nothing.
+        """
         win = self.win
         sid = win._ms_current
         if sid is None or len(win.full_points) == 0:
             raise ValueError("open a scan (with its cloud) first")
-        edits, no_face = [], []
+        edits, unmeasurable = [], []
         for g in win.model.groups():
-            old = [(k, c) for k, c in enumerate(g.entities("circle")) if centre_on_plane(thaw(c))]
-            if not old:
+            feats = [(k, thaw(c)) for k, c in enumerate(g.entities("circle"))
+                     if "circular_feature" in (c.get("reasons") or ())]
+            if not feats:
                 continue
             pts = win.full_points[g.indices]
-            for k, c in old:
-                changes = centre_to_face(thaw(c), pts)
-                label = f"{g.name}/{c.get('name', k)}"
-                if changes is None:
-                    no_face.append(label)
-                else:
-                    edits.append((g.id, int(c.get("circle_index", k)), changes))
-        if not edits and not no_face:
-            win._status(f"{sid}: no rim fit with its centre on the plane")
-            return
+            for k, c in feats:
+                dot = measure_marker_point(c, pts)
+                if marker_point({"dot": dot}) is None:
+                    unmeasurable.append(f"{g.name}/{c.get('name', k)}")
+                if dot != c.get("dot"):
+                    edits.append((g.id, int(c.get("circle_index", k)), dot))
         if edits:
             with win.model.transaction():
-                for gid, index, changes in edits:
-                    win._set_entity(gid, "circle", index, **changes)
+                for gid, index, dot in edits:
+                    win._set_entity(gid, "circle", index, dot=dot)
             self._markers_refresh(clouds=False)
-        msg = f"{sid}: moved {len(edits)} rim fit centre(s) onto the face (save the scan to keep them)"
-        if no_face:
-            msg += f"; too few points around or inside {', '.join(no_face)}: refit by hand"
+        n = sum(1 for g in win.model.groups() for c in g.entities("circle")
+                if "circular_feature" in (c.get("reasons") or ()))
+        msg = f"{sid}: measured {n} marker point(s), {len(edits)} changed (save the scan to keep them)"
+        if unmeasurable:
+            msg += f"; no marker point for {', '.join(unmeasurable)} (see the Markers table)"
         win._status(msg)
 
     def _markers_edit_manual(self) -> None:

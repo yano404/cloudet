@@ -117,6 +117,7 @@ def test_detect_review_accept_stores_named_circles(qapp):
     for c in cs:
         assert c["name_auto"] and "circular_feature" in c["reasons"]
         assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.03)
+        assert c["dot"]["height_mm"] == pytest.approx(0.305, abs=0.01)  # Detect fits get the marker point too (0.31 / 0.3)
         assert c["feature_params"]["diameter_mm"] == pytest.approx(20.32)
         assert min(np.hypot(c["center"][0] - x, c["center"][1] - y) for x, y, _ in feats) < 0.03
     w.feature_panel._detect_features()  # stored ones are skipped
@@ -227,7 +228,7 @@ def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False, print_hole=False)
 
     ``face_lift``: the face within 2.5 R of each sticker is that much above the
     fitted plane (a face that is not flat). ``ring_hole``: no face points just
-    outside the rims (where the rim fit measures the face). ``print_hole``: no
+    outside the rims (where the face is measured). ``print_hole``: no
     points within 0.72 R (a print that returned nothing).
     """
     rng = np.random.default_rng(3)
@@ -241,7 +242,7 @@ def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False, print_hole=False)
         pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) < 2.5 * R, 2] += face_lift
         if ring_hole:
             r = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
-            pts = pts[(r < 1.05 * R) | (r > 1.6 * R)]
+            pts = pts[(r < 1.05 * R) | (r > 2.3 * R)]
         if print_hole:
             pts = pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) >= 0.72 * R]
     w = _Harness(pts, Plane(np.array([0.0, 0.0, 1.0]), 0.0))
@@ -265,43 +266,33 @@ def test_click_rim_fits_the_sticker(qapp, off):
     assert not w.uv_panel.uv_fit_circle_btn.isChecked()  # one click, one fit
 
 
-def test_rim_fits_put_the_centre_on_the_face_around_the_sticker(qapp):
+def test_rim_fits_measure_the_silver_dot_on_the_local_face(qapp):
     """The face around the sticker is 0.25 mm above the fitted plane: the
-    stored centre sits on that face and the marker point on the sticker top."""
-    from cloudet.registration.stickers import centre_on_plane, marker_point
+    marker point is on the local face plus the dot height, the circle stays
+    where it was fitted."""
+    from cloudet.registration.stickers import marker_point
 
     w = _rim_window(qapp, [(0.0, 0.0)], face_lift=0.25)
     assert _arm_and_click(w, [1.0, 0.0, 0.0])
     (c,) = w.circles()
-    assert c["center"][2] == pytest.approx(0.25, abs=0.03) and c["center_on"] == "face"
-    assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
-    assert marker_point(c)[2] == pytest.approx(0.55, abs=0.05)
-    assert not centre_on_plane(c)
+    assert c["center"][2] == pytest.approx(0.0, abs=1e-6)
+    assert c["dot"]["face_xyz"][2] == pytest.approx(0.25, abs=0.02)
+    assert c["dot"]["height_mm"] == pytest.approx(0.3, abs=0.02) and c["dot"]["n_dot"] > 30
+    assert marker_point(c)[2] == pytest.approx(0.55, abs=0.03)
+    assert "center_on" not in c and "height_from" not in c
 
 
-def test_a_rim_fit_without_face_points_says_its_centre_is_on_the_plane(qapp):
-    """No face around the sticker: no height, centre left on the plane, and
-    the circle says so (it is not an old rim fit to move)."""
-    from cloudet.registration.stickers import centre_on_plane
+def test_a_rim_fit_without_face_or_dot_points_has_no_marker_point(qapp):
+    from cloudet.registration.stickers import marker_point
 
     w = _rim_window(qapp, [(0.0, 0.0)], ring_hole=True)
     assert _arm_and_click(w, [1.0, 0.0, 0.0])
     (c,) = w.circles()
-    assert c["center_on"] == "plane" and c["center"][2] == pytest.approx(0.0, abs=1e-9)
-    assert c["normal_offset_mm"] is None and not centre_on_plane(c)
-
-
-def test_a_rim_fit_over_a_print_hole_takes_its_height_from_the_band(qapp):
-    from cloudet.registration.stickers import height_from_band, marker_point
-
+    assert c["dot"]["face_xyz"] is None and marker_point(c) is None
     w = _rim_window(qapp, [(0.0, 0.0)], print_hole=True)
     assert _arm_and_click(w, [1.0, 0.0, 0.0])
     (c,) = w.circles()
-    assert height_from_band(c) and c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
-    assert marker_point(c)[2] == pytest.approx(0.3, abs=0.05)
-    w = _rim_window(qapp, [(0.0, 0.0)])
-    assert _arm_and_click(w, [1.0, 0.0, 0.0])
-    assert w.circles()[0]["height_from"] == "inside"
+    assert c["dot"]["face_xyz"] is not None and c["dot"]["n_dot"] == 0 and marker_point(c) is None
 
 
 def test_click_takes_the_sticker_under_it(qapp):

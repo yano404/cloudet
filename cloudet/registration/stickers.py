@@ -11,11 +11,12 @@ should get the same name in every scan.
 :func:`merge_stickers` puts the records of several scans into a
 :class:`MarkerSet` (class ``sticker``), naming unnamed circles by position.
 
-A sticker's marker point is the **centre of its top (printed) surface**, the
-point photogrammetry measures (:func:`marker_point`). A fitted circle lies on
-the face the sticker is stuck on, so the point is the circle centre moved by
-the measured sticker height along the circle's normal; a circle without a
-measured height gives no marker point and is not exported.
+A sticker's marker point is the **top of its silver dot**, the point
+photogrammetry measures (it does not correct for the target's thickness):
+the fitted centre on the local face around the sticker plus the dot's
+measured height above that face (:func:`marker_point`, measured by
+:func:`measure_marker_point` into the circle's ``dot`` record). A circle
+without it is not exported (:func:`dot_warnings` says why).
 
 Matching by position assumes the scans' exported frames already agree to a
 few mm (true for clouds exported in the survey's world frame); circles of
@@ -30,26 +31,30 @@ from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
-from cloudet.core.circle import on_face, sticker_height
-from cloudet.project.schema import circle_from_json, circle_to_json
+from cloudet.core.circle import marker_dot
+from cloudet.project.schema import circle_from_json
 from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
 __all__ = [
+    "FEW_DOT_POINTS",
+    "FEW_DOT_WARNING",
     "MATCH_MM",
+    "NO_DOT_WARNING",
+    "NO_FACE_WARNING",
+    "NOT_MEASURED_WARNING",
+    "PARTIAL_RING_WARNING",
     "QUICK_FIT_WARNING",
+    "RIM_FIT_REASONS",
+    "ROUGH_FACE_WARNING",
     "StickerCircle",
     "StickerMerge",
     "circles_from_docs",
+    "dot_warnings",
+    "height_normal",
     "is_quick_fit",
-    "centre_on_plane",
-    "centre_to_face",
-    "BAND_HEIGHT_WARNING",
-    "height_from_band",
-    "PLANE_CENTRE_WARNING",
-    "RIM_FIT_REASONS",
     "marker_point",
-    "NO_HEIGHT_WARNING",
+    "measure_marker_point",
     "merge_stickers",
     "select_features",
     "sticker_observations",
@@ -62,31 +67,71 @@ MATCH_MM = 3.0
 QUICK_FIT_WARNING = "quick fit: refit with Fit marker on a rim selection (it then replaces this one)"
 
 
-NO_HEIGHT_WARNING = "no sticker height measured: no surface centre, not exported"
+# Fewer silver-dot points than this: the dot height is less certain (warned).
+FEW_DOT_POINTS = 30
+NOT_MEASURED_WARNING = (
+    "marker point not measured on the local face (made before that): Measure marker points "
+    "in the open scan; not exported"
+)
+NO_FACE_WARNING = "too few points around the sticker to fit its local face: no marker point, not exported"
+NO_DOT_WARNING = "no points on the silver dot: no marker point, not exported"
+FEW_DOT_WARNING = "only {n} points on the silver dot: its height is less certain"
+PARTIAL_RING_WARNING = "points around the sticker cover less than half of it: local face less certain"
+ROUGH_FACE_WARNING = "face around the sticker not flat (rms {rms:.2f} mm): local face less certain"
 
 
-def marker_point(c: dict) -> tuple[float, float, float] | None:
-    """Centre of the sticker's top surface for a saved circle, or None without a height.
+def marker_point(c: Mapping) -> tuple[float, float, float] | None:
+    """The point photogrammetry measures on a saved circle: the top of its silver dot.
 
-    The circle centre lies on the face the sticker sits on (Detect: the local
-    datum; rim fits: ``center_on: face``; older rim fits: the group plane, see
-    :func:`centre_on_plane`); ``normal_offset_mm`` is
-    the sticker height along ``feature_normal`` (Detect / click) or the
-    circle's own ``normal`` (rim fit), with either sign of the normal.
+    ``face_xyz + height_mm · normal`` of the circle's ``dot`` record
+    (:func:`cloudet.core.circle.marker_dot`). ``None`` when the circle has no
+    record (made before it) or the face or the dot could not be measured:
+    nothing else stands in for it. The black-print height
+    (``normal_offset_mm``) is a quality value only.
     """
-    h = c.get("normal_offset_mm")
-    if h is None:
+    dot = c.get("dot")
+    if not dot or dot.get("face_xyz") is None or dot.get("height_mm") is None:
         return None
-    cir = circle_from_json(c)
-    p = np.asarray(cir.center, dtype=np.float64) + float(h) * np.asarray(height_normal(c))
+    p = np.asarray(dot["face_xyz"], dtype=np.float64) + float(dot["height_mm"]) * np.asarray(dot["normal"])
     return (float(p[0]), float(p[1]), float(p[2]))
 
 
-def height_normal(c: dict) -> tuple[float, float, float]:
-    """Unit normal that a saved circle's ``normal_offset_mm`` is measured along.
+def dot_warnings(c: Mapping) -> list[str]:
+    """Why a circle has no marker point, or why its point is less certain."""
+    dot = c.get("dot")
+    if not dot:
+        return [NOT_MEASURED_WARNING]
+    if dot.get("face_xyz") is None:
+        return [NO_FACE_WARNING]
+    if dot.get("height_mm") is None:
+        return [NO_DOT_WARNING]
+    out = []
+    if int(dot.get("n_dot") or 0) < FEW_DOT_POINTS:
+        out.append(FEW_DOT_WARNING.format(n=int(dot.get("n_dot") or 0)))
+    if float(dot.get("ring_coverage") or 0.0) < 0.5:
+        out.append(PARTIAL_RING_WARNING)
+    rms = dot.get("ring_rms_mm")
+    if rms is not None and float(rms) > 0.2:
+        out.append(ROUGH_FACE_WARNING.format(rms=float(rms)))
+    return out
 
-    ``feature_normal`` when present, else the saved ``normal`` as written
-    (not :class:`Circle`'s re-oriented one).
+
+def measure_marker_point(c: Mapping, group_points: np.ndarray, **settings) -> dict:
+    """The ``dot`` record of a saved circle measured on its group's points.
+
+    The circle's fit is kept as it is; the local face's normal is turned to
+    the side of :func:`height_normal`. ``settings`` go to
+    :func:`cloudet.core.circle.marker_dot` (``ring``, ``dot_radius_mm``, …).
+    """
+    return marker_dot(group_points, circle_from_json(dict(c)), up=np.asarray(height_normal(c)), **settings)
+
+
+def height_normal(c: Mapping) -> tuple[float, float, float]:
+    """Unit normal a saved circle's heights are measured along (the side of its sticker).
+
+    ``feature_normal`` when present (Detect: the side it found the sticker
+    on), else the saved ``normal`` as written (not :class:`Circle`'s
+    re-oriented one).
     """
     n = np.asarray(c.get("feature_normal") or c["normal"], dtype=np.float64)
     n = n / np.linalg.norm(n)
@@ -95,67 +140,6 @@ def height_normal(c: dict) -> tuple[float, float, float]:
 
 # Reasons of a rim fit (Fit marker on a selection, or from a click): precise.
 RIM_FIT_REASONS = frozenset({"uv_selection", "rim_click"})
-
-
-PLANE_CENTRE_WARNING = (
-    "rim fit made before centres were put on the face: its surface centre may be off along the "
-    "normal by the face's offset from the plane; refit it, or Move centres to face (open scan)"
-)
-
-
-BAND_HEIGHT_WARNING = (
-    "height from the band just inside the rim (the print returned no points): less certain "
-    "than a height from the inside (the band agrees with the inside to 0.03 mm for 90 % of "
-    "the survey stickers, 0.17 mm at worst; only one sticker with a hole to check on)"
-)
-
-
-def height_from_band(c: Mapping) -> bool:
-    """The sticker height was measured just inside the rim (core.circle.sticker_height)."""
-    return c.get("height_from") == "rim_band"
-
-
-def centre_on_plane(c: dict) -> bool:
-    """A rim fit made before rim fits put their centre on the face around the sticker.
-
-    Their marker point is off along the normal by the local face's offset
-    from the plane. A rim fit made since always says where its centre is
-    (``center_on``: ``face``, or ``plane`` when no face points were around
-    it; it then has no height either and is not exported).
-    """
-    return bool(RIM_FIT_REASONS.intersection(c.get("reasons") or [])) and "center_on" not in c
-
-
-def centre_to_face(c: Mapping, group_points: np.ndarray) -> dict | None:
-    """Field changes that put an old rim fit's centre on the face.
-
-    ``None`` when the face or the sticker cannot be measured from
-    ``group_points`` (too few points around or inside it): the circle is
-    left as it is, height included.
-
-    For a circle :func:`centre_on_plane` is true for; ``group_points`` are the
-    points of its group (what the rim fit measured the height on). The height
-    and the face are measured as a rim fit does now
-    (:func:`cloudet.core.circle.sticker_height` around the centre on the
-    plane), and the centre moved onto the face, so the circle is what a refit
-    on the same rim gives.
-    """
-    if not centre_on_plane(dict(c)):
-        raise ValueError(f"circle {c.get('name')!r} is not a rim fit with its centre on the plane")
-    circle = circle_from_json(dict(c))
-    height = sticker_height(group_points, circle)
-    if height["face_offset_mm"] is None or height["normal_offset_mm"] is None:
-        return None
-    h = height["normal_offset_mm"]
-    quality = dict(c.get("feature_quality") or {})
-    quality["feature_height_mm"] = h
-    return {
-        **circle_to_json(on_face(circle, height["face_offset_mm"])),
-        "center_on": "face",
-        "normal_offset_mm": h,
-        "height_from": height["height_from"],
-        "feature_quality": quality,
-    }
 
 
 def is_quick_fit(c: dict) -> bool:
@@ -178,9 +162,12 @@ class StickerCircle:
     name: str | None
     center: tuple[float, float, float]
     normal: tuple[float, float, float]
-    offset_mm: float | None
+    offset_mm: float | None  # h_dot
     fit_sigma_mm: float | None
     source: str  # "<group name>/cir<index>"
+    face_xyz: tuple[float, float, float] | None = None
+    offset_n: int | None = None
+    offset_sigma_mm: float | None = None
 
 
 @dataclass
@@ -233,15 +220,19 @@ def circles_from_docs(
             label = f"{gname}/cir{ci}"
             if c.get("name_auto"):
                 name = None
+            dot = c["dot"]
             out.append(
                 StickerCircle(
                     scan=scan,
                     name=name,
                     center=top,
-                    normal=height_normal(c),
-                    offset_mm=_opt_float(c.get("normal_offset_mm")),
+                    normal=tuple(float(x) for x in dot["normal"]),
+                    offset_mm=float(dot["height_mm"]),
                     fit_sigma_mm=_opt_float(c.get("center_sigma_mm")),
                     source=label,
+                    face_xyz=tuple(float(x) for x in dot["face_xyz"]),
+                    offset_n=int(dot["n_dot"]),
+                    offset_sigma_mm=_opt_float(dot.get("height_sigma_mm")),
                 )
             )
     return out
@@ -383,6 +374,9 @@ def merge_stickers(
                 normal=c.normal,
                 offset_mm=c.offset_mm,
                 fit_sigma_mm=c.fit_sigma_mm,
+                face_xyz=c.face_xyz,
+                offset_n=c.offset_n,
+                offset_sigma_mm=c.offset_sigma_mm,
             )
         )
 
