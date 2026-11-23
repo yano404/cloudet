@@ -490,6 +490,8 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
         assert marker_point(dict(got[k]))[2] == pytest.approx(0.45, abs=0.01)
         assert got[k]["center"] == circles[k]["center"]                 # the fit itself is kept
     assert got[1]["dot"]["face_xyz"] is None and marker_point(dict(got[1])) is None
+    assert "rim_check" in got[0] and "rim_check" not in got[2]           # rim fits only
+    assert got[0]["feature_quality"]["mismatch"] == got[0]["rim_check"]["detect"]["mismatch"]
     assert dot_warnings(dict(got[1])) and "dot" not in got[3]
     assert "measured 3" in win.messages[-1] and "face/M1" in win.messages[-1]
     assert win.model.is_dirty("a")

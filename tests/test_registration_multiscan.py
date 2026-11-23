@@ -309,6 +309,22 @@ def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
     assert "scan_5 G0/cir1 S002 (marker point not measured" in w and "scan_5 G0/cir2 S003 (no points on the silver dot" in w
 
 
+def test_exported_circles_with_quality_warnings_are_listed_before_export(tmp_path):
+    from cloudet.registration.stickers import DETECT_DISAGREE_WARNING
+
+    root = _root(tmp_path)
+    rim = dict(_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
+               rim_check={"detect_offset_mm": 0.45, "detect": {"mismatch": 0.05}, "line_gap_mm": 0.2})
+    fine = dict(_feature(1, (200.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
+                rim_check={"detect_offset_mm": 0.1, "detect": {"mismatch": 0.05}, "line_gap_mm": 0.2})
+    _save_project(scan_dir(root, "scan_5"), [rim, fine])
+    rows, merged = sticker_table(root, ["scan_5"])
+    assert all(r.used for r in rows)                                   # exported all the same
+    assert DETECT_DISAGREE_WARNING.format(d=0.45) in rows[0].warnings and not rows[1].warnings
+    (w,) = [w for w in merged.warnings if "exported with warnings" in w]
+    assert w.startswith("1 circle(s) exported with warnings") and "scan_5 G0/cir0 S001 (rim centre 0.45 mm" in w
+
+
 def test_only_a_rim_fit_with_a_marker_point_replaces_a_quick_fit(tmp_path):
     """A rim fit not measured yet cannot be exported: the quick fit next to it
     stays exported until the rim fit has its marker point."""

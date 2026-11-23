@@ -95,7 +95,8 @@ does not correct for the target's thickness):
 xyz = face_xyz + h_dot * normal
 ```
 
-* **Local face**: a plane fitted (outliers beyond 3 MAD dropped) to the
+* **Local face**: a plane fitted (from the median height, outliers beyond
+  3 MAD dropped) to the
   points of the ring 1.3–2.1 R around the sticker, not the group's plane:
   the group's plane can be tilted against the face at the sticker, which
   moved centres along the normal by up to 0.26 mm on the survey scans.
@@ -123,6 +124,22 @@ covers less than half of the sticker or a face around it that is not flat
 are parameters of the measurement (`cloudet.core.circle.marker_dot`) and are
 saved with each circle. The scatter of single observations is handled in the
 adjustment as the observation σ; a sticker seen by several scans is averaged.
+
+Rim fits also carry checks beyond their own residuals (`rim_check`), shown
+as warnings in the Markers table and listed before export (the export is not
+stopped):
+
+* an independent centre, Detect's step classification started at the rim
+  centre on the same points: more than 0.3 mm from the rim centre is warned
+  (the in-face position of a sticker shifts 0.2–0.4 mm between scans with
+  how the laser sees its step edge, so less is no sign of a bad fit); its
+  mismatch and coverages are the rim fit's quality values;
+* the scan lines over the sticker, from the points' order in the cloud file:
+  line step, line spacing, and the widest gap across the lines within R of
+  the centre (over 0.8 mm is warned: the position across the lines is poorly
+  measured);
+* the share of the ring dropped from the local face (over 10 % is warned: a
+  step or another part next to the sticker).
 
 Circles fitted before this was measured have no marker point and are not
 exported until **Measure marker points** (Markers dock) has measured them in

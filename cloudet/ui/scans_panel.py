@@ -52,7 +52,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.model import PHASES, DiskGroupRepository, thaw
-from cloudet.registration.stickers import marker_point, measure_marker_point
+from cloudet.registration.stickers import is_quick_fit, marker_point, measure_marker_point, rim_check, with_rim_quality
 from cloudet.project.session import CloudRamCache, cloud_cache_key
 from cloudet.project.store import SourceInfo
 from cloudet.registration.markers import load_markers
@@ -1380,7 +1380,8 @@ class MultiScanPanel:
         self.win._status(f"wrote {sum(1 for r in rows if r.used)} sticker observations to {path}")
 
     def _markers_measure_points(self) -> None:
-        """Measure the marker point (``dot``) of every circular feature of the open scan.
+        """Measure the marker point (``dot``) of every circular feature of the open scan,
+        and the rim fits' checks (``rim_check``: scan lines, an independent centre).
 
         One model command (all or nothing); circles whose record would not
         change are left alone, so measuring again on the same points edits
@@ -1398,15 +1399,19 @@ class MultiScanPanel:
                 continue
             pts = win.full_points[g.indices]
             for k, c in feats:
-                dot = measure_marker_point(c, pts)
-                if marker_point({"dot": dot}) is None:
+                new = {"dot": measure_marker_point(c, pts)}
+                if marker_point(new) is None:
                     unmeasurable.append(f"{g.name}/{c.get('name', k)}")
-                if dot != c.get("dot"):
-                    edits.append((g.id, int(c.get("circle_index", k)), dot))
+                if not is_quick_fit(c):  # rim fits: scan lines and an independent centre too
+                    new["rim_check"] = rim_check(c, pts, g.indices, features=win.settings.features)
+                    new["feature_quality"] = with_rim_quality(c.get("feature_quality"), new["rim_check"])
+                changes = {key: val for key, val in new.items() if val != c.get(key)}
+                if changes:
+                    edits.append((g.id, int(c.get("circle_index", k)), changes))
         if edits:
             with win.model.transaction():
-                for gid, index, dot in edits:
-                    win._set_entity(gid, "circle", index, dot=dot)
+                for gid, index, changes in edits:
+                    win._set_entity(gid, "circle", index, **changes)
             self._markers_refresh(clouds=False)
         n = sum(1 for g in win.model.groups() for c in g.entities("circle")
                 if "circular_feature" in (c.get("reasons") or ()))

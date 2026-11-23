@@ -28,6 +28,7 @@ __all__ = [
     "fit_circle_2d_lsq",
     "marker_circle_stats",
     "marker_dot",
+    "scan_line_coverage",
     "ransac_circle",
     "robust_fit_circle",
     "rim_fit_from_seed",
@@ -549,16 +550,27 @@ FACE_RING = (1.3, 2.1)
 DOT_RADIUS_MM = 3.0
 
 
-def _fit_plane(p: np.ndarray, *, iterations: int = 3) -> tuple[np.ndarray, float, np.ndarray]:
-    """Least-squares plane ``n · x = d`` with points beyond 3 MAD dropped and
-    refitted; returns ``(n, d, kept mask)``."""
-    keep = np.ones(len(p), dtype=bool)
+def _fit_plane(p: np.ndarray, start_normal: np.ndarray, *, iterations: int = 5) -> tuple[np.ndarray, float, np.ndarray]:
+    """Plane ``n · x = d`` through ``p`` with outliers beyond 3 MAD dropped.
+
+    Starts from the median height along ``start_normal`` (robust to up to
+    about half of the points off the face, e.g. a step through part of the
+    ring), then refits least squares on the kept points; returns
+    ``(n, d, kept mask)``.
+    """
+
+    def kept(res):
+        med = float(np.median(res))
+        mad = 1.4826 * float(np.median(np.abs(res - med)))
+        return np.abs(res - med) <= max(3.0 * mad, 1e-6)
+
+    keep = kept(p @ start_normal)
+    if keep.sum() < 3:
+        keep = np.ones(len(p), dtype=bool)
     for _ in range(iterations):
         c = p[keep].mean(axis=0)
         n = np.linalg.svd(p[keep] - c, full_matrices=False)[2][-1]
-        res = (p - c) @ n
-        mad = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
-        new = np.abs(res) <= max(3.0 * mad, 1e-6)
+        new = kept((p - c) @ n)
         if new.sum() < 3 or np.array_equal(new, keep):
             break
         keep = new
@@ -586,12 +598,14 @@ def marker_dot(
     dot and rim are taken as concentric), ``points`` the points around it
     (the group). Only points within ``slab_mm`` of the circle's plane count.
 
-    * The **local face** is a plane fitted (3 MAD outliers dropped) to the
+    * The **local face** is a plane fitted (from the median height, 3 MAD
+      outliers dropped) to the
       ring ``ring × R`` around the sticker, not the group's plane: the face
       can be tilted against that at the sticker. ``normal`` is its normal,
-      turned to the side of ``up``; ``ring_rms_mm`` / ``n_ring`` /
-      ``ring_coverage`` (share of 12 sectors around the centre with points)
-      describe the fit.
+      turned to the side of ``up``; ``ring_rms_mm`` (of the kept points) /
+      ``ring_outlier_frac`` (share dropped: a step or another part nearby) /
+      ``n_ring`` / ``ring_coverage`` (share of 12 sectors around the centre
+      with points) describe the fit.
     * ``face_xyz``: the circle's centre carried along the circle's normal onto
       the local face.
     * ``height_mm`` (h_dot): median height above the local face, along
@@ -611,7 +625,7 @@ def marker_dot(
     R = circle.radius_mm
     out = {
         "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,
-        "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0, "reason": None,
+        "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0, "ring_outlier_frac": None, "reason": None,
         "params": {"ring": [float(ring[0]), float(ring[1])], "dot_radius_mm": float(dot_radius_mm),
                    "slab_mm": float(slab_mm)},
     }
@@ -627,7 +641,7 @@ def marker_dot(
         return out
     sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12
     out["ring_coverage"] = len(np.unique(sectors)) / 12.0
-    n, d, keep = _fit_plane(near[in_ring])
+    n, d, keep = _fit_plane(near[in_ring], cn)
     if float(n @ np.asarray(up, dtype=np.float64)) < 0:
         n, d = -n, -d
     if abs(float(n @ cn)) < 0.5:  # more than 60° off the circle: not the sticker's face
@@ -635,6 +649,7 @@ def marker_dot(
         return out
     res = near[in_ring][keep] @ n - d
     out["ring_rms_mm"] = float(np.sqrt(np.mean(res**2)))
+    out["ring_outlier_frac"] = float(1.0 - keep.mean())
     face = c0 + (d - float(n @ c0)) / float(n @ cn) * cn
     out["face_xyz"] = [float(x) for x in face]
     out["normal"] = [float(x) for x in n]
@@ -649,4 +664,79 @@ def marker_dot(
     rng = np.random.default_rng(int(seed))
     meds = np.median(dot[rng.integers(0, len(dot), (int(n_bootstrap), len(dot)))], axis=1)
     out["height_sigma_mm"] = float(np.std(meds))
+    return out
+
+
+def scan_line_coverage(
+    points: np.ndarray,
+    order: np.ndarray,
+    circle: Circle,
+    *,
+    radius_ratio: float = 1.5,
+    slab_mm: float = 2.0,
+    min_points: int = 50,
+    min_run: int = 5,
+    parallel_deg: float = 15.0,
+) -> dict:
+    """How densely scan lines cover a sticker, from the points' file order.
+
+    ``order`` are the points' indices in the cloud file: a laser line probe
+    writes a scan line as consecutive indices. Points within ``slab_mm`` of
+    the circle's plane and ``radius_ratio × R`` of its centre are split into
+    runs (consecutive indices, no jump over 5 point steps); the direction
+    most runs share is the main pass.
+
+    * ``line_step_mm``: median distance between consecutive points of a line;
+    * ``line_spacing_mm``: median distance between neighbouring lines of the
+      main pass, across them;
+    * ``line_gap_mm``: the widest gap across the main pass direction between
+      any points within R of the centre: where the position across the lines
+      is not measured (sparse lines, or lines missing);
+    * ``line_direction``: the main pass direction (unit, world), ``n_lines``.
+
+    ``None`` values with fewer than ``min_points`` points or no runs.
+    """
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    order = np.asarray(order, dtype=np.int64).reshape(-1)
+    R = circle.radius_mm
+    out = {"line_step_mm": None, "line_spacing_mm": None, "line_gap_mm": None, "line_direction": None,
+           "n_lines": 0}
+    u, v = _uv_basis(circle.normal)
+    h = (pts - circle.center) @ circle.normal
+    xy = _to_uv(pts, circle.center, u, v)
+    sel = (np.abs(h) <= slab_mm) & (np.linalg.norm(xy, axis=1) < radius_ratio * R)
+    if sel.sum() < min_points:
+        return out
+    o = np.argsort(order[sel], kind="stable")
+    q, gi = xy[sel][o], order[sel][o]
+    di = np.diff(gi)
+    step = np.linalg.norm(np.diff(q, axis=0), axis=1)
+    unit = int(di[di > 0].min()) if (di > 0).any() else 1
+    along = di == unit
+    if not along.any():
+        return out
+    med = float(np.median(step[along]))
+    breaks = np.flatnonzero(~along | (step > 5.0 * med))
+    runs = [q[r] for r in np.split(np.arange(len(q)), breaks + 1) if len(r) >= min_run]
+    if not runs:
+        return out
+    dirs = np.array([np.linalg.svd(p - p.mean(axis=0), full_matrices=False)[2][0] for p in runs])
+    cos = np.cos(np.radians(parallel_deg))
+    counts = [(np.abs(dirs @ d0) > cos).sum() for d0 in dirs]
+    main = np.abs(dirs @ dirs[int(np.argmax(counts))]) > cos
+    # the pass direction: the length-weighted mean of its runs (one short run's is noisy)
+    ref = dirs[int(np.argmax(counts))]
+    D = sum(np.sign(d @ ref) * d * len(p) for d, p, m in zip(dirs, runs, main) if m)
+    D = D / np.linalg.norm(D)
+    P = np.array([-D[1], D[0]])
+    pos = np.sort([float(np.median(p @ P)) for p, m in zip(runs, main) if m])
+    gaps = np.diff(pos)
+    gaps = gaps[gaps > 0.5 * med]                       # pieces of one line are not two lines
+    out["line_step_mm"] = med
+    out["line_spacing_mm"] = float(np.median(gaps)) if len(gaps) else None
+    a, b = q @ D, q @ P
+    inner = np.sort(b[(np.abs(a) < R) & (np.abs(b) < R)])
+    out["line_gap_mm"] = float(np.max(np.diff(inner))) if len(inner) >= 2 else None
+    out["line_direction"] = [float(x) for x in (D[0] * u + D[1] * v)]
+    out["n_lines"] = int(main.sum())
     return out

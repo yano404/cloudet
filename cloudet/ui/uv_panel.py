@@ -35,7 +35,7 @@ from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
 )
-from cloudet.registration.stickers import MATCH_MM, is_quick_fit, measure_marker_point
+from cloudet.registration.stickers import MATCH_MM, is_quick_fit, measure_marker_point, rim_check, with_rim_quality
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
@@ -1225,14 +1225,15 @@ class UvPanel:
             "feature_quality": {
                 "feature_height_mm": h,
                 "center_sigma_mm": csig,
-                "mismatch": 0.0,
-                "feature_coverage": 1.0,
-                "ring_coverage": 1.0,
                 "warnings": list(warnings),
             },
         }
         # The marker point: the silver dot on the local face (stickers.marker_point).
         circle_entry["dot"] = measure_marker_point(circle_entry, pts)
+        # Quality beyond the rim's own residuals: scan lines, an independent centre.
+        chk = rim_check(circle_entry, pts, np.asarray(g["indices"]), features=self.win.settings.features)
+        circle_entry["rim_check"] = chk
+        circle_entry["feature_quality"] = with_rim_quality(circle_entry["feature_quality"], chk)
         with self.win.model.transaction():
             next_index = self.win._append_entity(g["id"], "circle", circle_entry)
             self.win.model.select(g["id"], "circle", next_index)

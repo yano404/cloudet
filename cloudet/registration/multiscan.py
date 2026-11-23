@@ -55,6 +55,7 @@ from cloudet.registration.scans import (
 from cloudet.registration.stickers import (
     MATCH_MM,
     dot_warnings,
+    rim_check_warnings,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
     StickerMerge,
@@ -404,7 +405,7 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             status=str(c.get("status") or ""),
             dot_height_mm=(c.get("dot") or {}).get("height_mm"),
             dot_n=(c.get("dot") or {}).get("n_dot"),
-            warnings=list(q.get("warnings") or []) + dot_warnings(c) + (
+            warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c) + (
                 [f"replaced by the rim fit {by} (not exported)"] if by
                 else [QUICK_FIT_WARNING] if quick else []),
             used=bool(select(c)) and by is None and top is not None,
@@ -470,6 +471,11 @@ def sticker_table(
             f"{len(dropped)} selected circle(s) are not exported (an earlier export of them is "
             "removed): " + "; ".join(dropped)
         )
+    warned = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
+              + " (" + "; ".join(w for w in r.warnings if w != QUICK_FIT_WARNING) + ")"
+              for r in rows if r.used and any(w != QUICK_FIT_WARNING for w in r.warnings)]
+    if warned:
+        merged.warnings.append(f"{len(warned)} circle(s) exported with warnings: " + "; ".join(warned))
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:
         if r.used:

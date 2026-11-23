@@ -472,3 +472,84 @@ def test_marker_dot_drops_what_is_not_the_face_or_the_dot():
     wall = np.array([5.0, -3.0, 0.0]) + uv[:, :1] * a + uv[:, 1:2] * np.array([0.0, 1.0, 0.0])
     steep = marker_dot(wall, c, up=c.normal, slab_mm=50.0)
     assert steep["face_xyz"] is None and steep["reason"] == "face_tilted"
+
+
+# --- rim fit checks: scan lines, ring outliers, an independent centre ------------
+
+def _lined_sticker(spacing=0.3, step=0.1, center=(0.0, 0.0), h=0.2, noise=0.005, seed=0, half=30.0):
+    """A face z=0 scanned in lines along x, ``spacing`` apart (points ``step``
+    apart, in file order line by line), with a raised sticker (disc of R)."""
+    rng = np.random.default_rng(seed)
+    ys = np.arange(-half, half, spacing)
+    xs = np.arange(-half, half, step)
+    X, Y = np.meshgrid(xs, ys)                       # row = one scan line, in order
+    pts = np.c_[X.ravel(), Y.ravel(), np.zeros(X.size)]
+    r = np.hypot(pts[:, 0] - center[0], pts[:, 1] - center[1])
+    pts[r < R - 0.05, 2] = h
+    pts += rng.normal(scale=noise, size=pts.shape)
+    order = np.arange(len(pts)) * 3 + 1000           # global indices, increasing along the lines
+    return pts, order
+
+
+def test_scan_line_coverage_measures_the_line_spacing():
+    from cloudet.core.circle import scan_line_coverage
+
+    c = Circle(np.zeros(3), np.array([0.0, 0.0, 1.0]), 2 * R, True)
+    for spacing in (0.3, 1.5):
+        pts, order = _lined_sticker(spacing=spacing)
+        cov = scan_line_coverage(pts, order, c)
+        assert cov["line_step_mm"] == pytest.approx(0.1, abs=0.01)
+        assert cov["line_spacing_mm"] == pytest.approx(spacing, rel=0.05)
+        assert cov["line_gap_mm"] == pytest.approx(spacing, rel=0.1)
+        assert abs(cov["line_direction"][0]) == pytest.approx(1.0, abs=1e-3)
+    pts, order = _lined_sticker(spacing=0.3)
+    ys = np.arange(-30.0, 30.0, 0.3)
+    hole = (ys > 1.0) & (ys < 2.5)
+    gap = ys[np.flatnonzero(hole)[-1] + 1] - ys[np.flatnonzero(hole)[0] - 1]   # lines missing over 1.0-2.5 mm
+    keep = ~((pts[:, 1] > 1.0) & (pts[:, 1] < 2.5))
+    assert scan_line_coverage(pts[keep], order[keep], c)["line_gap_mm"] == pytest.approx(gap, abs=0.05)
+    assert scan_line_coverage(pts[:3], order[:3], c)["line_gap_mm"] is None  # too few points
+    # lines broken into pieces (dropped points): the pieces of one line are one line
+    broken = np.arange(len(pts)) % 40 != 0
+    assert scan_line_coverage(pts[broken], order[broken], c)["line_spacing_mm"] == pytest.approx(0.3, rel=0.05)
+    # whole lines inside the region, so one line's last index runs on into the next line's first
+    whole, wo = _lined_sticker(spacing=0.3, half=10.0)                      # all within 1.5 R
+    assert scan_line_coverage(whole, wo, c)["line_spacing_mm"] == pytest.approx(0.3, rel=0.05)
+
+
+def test_rim_check_compares_the_rim_centre_with_an_independent_one():
+    from cloudet.registration.stickers import (
+        DETECT_DISAGREE_MM, DETECT_DISAGREE_WARNING, SPARSE_LINES_WARNING, rim_check, rim_check_warnings,
+    )
+
+    assert DETECT_DISAGREE_MM == 0.3
+    pts, order = _lined_sticker(spacing=0.2)
+    rim = _cir(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * R)
+    chk = rim_check(rim, pts, order)
+    assert chk["detect_offset_mm"] < 0.05 and chk["detect"]["mismatch"] < 0.15
+    assert rim_check_warnings({**rim, "rim_check": chk}) == []
+    lifted = rim_check({**rim, "center": [0.0, 0.0, 0.5]}, pts, order)        # off along the normal only
+    assert lifted["detect_offset_mm"] < 0.05
+    off = {**rim, "center": [0.4, 0.0, 0.0]}                                  # the rim fit 0.4 mm off
+    chk = rim_check(off, pts, order)
+    assert chk["detect_offset_mm"] == pytest.approx(0.4, abs=0.05)
+    assert rim_check_warnings({**off, "rim_check": chk}) == [DETECT_DISAGREE_WARNING.format(d=chk["detect_offset_mm"])]
+    sparse, so = _lined_sticker(spacing=1.2)
+    w = rim_check_warnings({**rim, "rim_check": rim_check(rim, sparse, so)})
+    assert SPARSE_LINES_WARNING.format(gap=1.2)[:30] in " ".join(w)
+    assert rim_check_warnings(rim) == []                                      # not checked: nothing to say
+
+
+def test_marker_dot_reports_the_ring_outlier_share():
+    from cloudet.core.circle import marker_dot
+    from cloudet.registration.stickers import RING_OUTLIERS_WARNING, dot_warnings
+
+    pts, _, _ = _dot_cloud(np.random.default_rng(0), tilt_deg=0.0)
+    c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
+    assert marker_dot(pts, c, up=c.normal)["ring_outlier_frac"] < 0.02
+    r = np.hypot(pts[:, 0] - 5.0, pts[:, 1] + 3.0)
+    step = (r > 1.3 * R) & (r < 2.1 * R) & (pts[:, 0] > 5.0 + 1.2 * R)
+    pts[step, 2] += 0.5                                                        # a step in the ring
+    d = marker_dot(pts, c, up=c.normal)
+    assert 0.1 < d["ring_outlier_frac"] < 0.3
+    assert RING_OUTLIERS_WARNING.format(f=d["ring_outlier_frac"]) in dot_warnings(_cir(0, (5, -3, 0), dot=d))

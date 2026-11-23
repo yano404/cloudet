@@ -280,6 +280,11 @@ def test_rim_fits_measure_the_silver_dot_on_the_local_face(qapp):
     assert c["dot"]["height_mm"] == pytest.approx(0.3, abs=0.02) and c["dot"]["n_dot"] > 30
     assert marker_point(c)[2] == pytest.approx(0.55, abs=0.03)
     assert "center_on" not in c and "height_from" not in c
+    # its own quality, not placeholders: an independent centre and the scan lines
+    chk = c["rim_check"]
+    assert chk["detect_offset_mm"] < 0.3 and chk["detect"] is not None and "line_gap_mm" in chk
+    q = c["feature_quality"]
+    assert q["mismatch"] == chk["detect"]["mismatch"] and q["feature_coverage"] == chk["detect"]["feature_coverage"]
 
 
 def test_a_rim_fit_without_face_or_dot_points_has_no_marker_point(qapp):

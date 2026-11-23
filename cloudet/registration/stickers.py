@@ -31,12 +31,21 @@ from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
-from cloudet.core.circle import marker_dot
+from cloudet.core.circle import _uv_basis, marker_dot, scan_line_coverage
+from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
 from cloudet.project.schema import circle_from_json
 from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
 __all__ = [
+    "with_rim_quality",
+    "rim_check_warnings",
+    "rim_check",
+    "SPARSE_LINES_WARNING",
+    "RING_OUTLIERS_WARNING",
+    "NO_DETECT_WARNING",
+    "DETECT_DISAGREE_WARNING",
+    "DETECT_DISAGREE_MM",
     "FEW_DOT_POINTS",
     "FEW_DOT_WARNING",
     "MATCH_MM",
@@ -82,6 +91,23 @@ NO_DOT_WARNING = "no points on the silver dot: no marker point, not exported"
 FEW_DOT_WARNING = "only {n} points on the silver dot: its height is less certain"
 PARTIAL_RING_WARNING = "points around the sticker cover less than half of it: local face less certain"
 ROUGH_FACE_WARNING = "face around the sticker not flat (rms {rms:.2f} mm): local face less certain"
+# More of the ring off its plane than this: a step or another part next to the sticker.
+RING_OUTLIER_FRAC = 0.1
+RING_OUTLIERS_WARNING = (
+    "{f:.0%} of the ring around the sticker is off its plane (a step or another part nearby): "
+    "local face less certain"
+)
+# Rim fits: the rim centre and an independent one (Detect's step classification
+# on the same points) further apart than this are warned. The in-face position
+# of a sticker shifts by 0.2-0.4 mm between scans (how the laser sees the step
+# edge), so less is not a sign of a bad fit.
+DETECT_DISAGREE_MM = 0.3
+DETECT_DISAGREE_WARNING = "rim centre {d:.2f} mm from the step-classification centre: check the fit"
+NO_DETECT_WARNING = "no step-classification centre for this rim fit (no clear raised disc): check the fit"
+# A gap between scan lines wider than this within R of the centre: the
+# position across the lines is poorly measured.
+SPARSE_LINES_MM = 0.8
+SPARSE_LINES_WARNING = "scan lines up to {gap:.1f} mm apart over the sticker: centre across them less certain"
 
 
 def marker_point(c: Mapping) -> tuple[float, float, float] | None:
@@ -118,6 +144,62 @@ def dot_warnings(c: Mapping) -> list[str]:
     rms = dot.get("ring_rms_mm")
     if rms is not None and float(rms) > 0.2:
         out.append(ROUGH_FACE_WARNING.format(rms=float(rms)))
+    frac = dot.get("ring_outlier_frac")
+    if frac is not None and float(frac) > RING_OUTLIER_FRAC:
+        out.append(RING_OUTLIERS_WARNING.format(f=float(frac)))
+    return out
+
+
+def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, features=None) -> dict:
+    """Quality of a rim fit beyond its own residuals, from its group's points.
+
+    ``group_order``: the points' indices in the cloud file (scan lines).
+    Scan-line coverage (:func:`cloudet.core.circle.scan_line_coverage`) and an
+    independent centre: Detect's step classification
+    (:func:`cloudet.core.circular_feature.fit_circular_feature`, settings
+    ``features``) started at the rim centre, on either side of the face;
+    ``detect_offset_mm`` is its in-face distance from the rim centre and
+    ``detect`` its metrics (mismatch, coverage, …), ``None`` when it finds
+    no raised disc.
+    """
+    circle = circle_from_json(dict(c))
+    out = scan_line_coverage(group_points, group_order, circle)
+    p = features or CircularFeatureParams()
+    u, v = _uv_basis(circle.normal)
+    best = None
+    for side in (1.0, -1.0):
+        frame = FeatureFrame.from_axes(circle.center, u, side * v, side * circle.normal)
+        fit = fit_circular_feature(group_points, frame, (0.0, 0.0), circle.diameter_mm, p, from_click=False)
+        if fit is not None and (best is None or len(fit.warnings) < len(best.warnings)):
+            best = fit
+    out["detect"] = None if best is None else best.metrics()
+    out["detect_offset_mm"] = None
+    if best is not None:
+        d = np.asarray(best.circle.center) - circle.center
+        out["detect_offset_mm"] = float(np.linalg.norm(d - (d @ circle.normal) * circle.normal))
+    return out
+
+
+def with_rim_quality(quality: Mapping | None, chk: Mapping) -> dict:
+    """A rim fit's ``feature_quality`` with the independent fit's mismatch and
+    coverages (``None`` without one), not placeholders."""
+    det = chk.get("detect") or {}
+    return {**dict(quality or {}), **{k: det.get(k) for k in ("mismatch", "feature_coverage", "ring_coverage")}}
+
+
+def rim_check_warnings(c: Mapping) -> list[str]:
+    """Warnings from a rim fit's :func:`rim_check` record (none without one)."""
+    chk = c.get("rim_check")
+    if not chk:
+        return []
+    out = []
+    if chk.get("detect") is None:
+        out.append(NO_DETECT_WARNING)
+    elif chk["detect_offset_mm"] >= DETECT_DISAGREE_MM:
+        out.append(DETECT_DISAGREE_WARNING.format(d=chk["detect_offset_mm"]))
+    gap = chk.get("line_gap_mm")
+    if gap is not None and gap > SPARSE_LINES_MM:
+        out.append(SPARSE_LINES_WARNING.format(gap=gap))
     return out
 
 
