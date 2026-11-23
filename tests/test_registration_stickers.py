@@ -188,6 +188,47 @@ def test_merge_names_by_label_and_position(tmp_path):
     assert len(again.markers) == len(out.markers)
 
 
+def test_a_sticker_set_not_used_stays_so_while_its_measurement_is_unchanged(tmp_path):
+    """Setting a sticker observation not used (with why, in its note) is a
+    decision about that measurement: a re-export keeps it while the circle
+    gives the same point, and says when it drops it."""
+    from dataclasses import replace
+
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), dot=_dot((0, 0, 0), 0.3)),
+                                          _cir(1, (500, 0, 0), dot=_dot((500, 0, 0), 0.3))])
+    circles = sticker_observations(a, "scan_a")
+    out = merge_stickers(circles)
+    first = next(o for o in out.markers if o.note == "face/cir0")
+    why = "face/cir0; not used: normalized residual 3.4 after the adjustment of 2026-11-23"
+    save_markers(tmp_path, MarkerSet([replace(o, use=False, note=why) if o is first else o
+                                      for o in out.markers.observations]))
+    existing = load_markers(tmp_path)  # through the file, as the GUI does
+
+    again = merge_stickers(circles, existing)
+    o = next(o for o in again.markers if o.xyz == first.xyz)
+    assert (o.use, o.note, o.marker) == (False, why, first.marker)
+    assert again.names[("scan_a", "face/cir0")] == first.marker
+    assert any("kept not used" in w and first.marker in w for w in again.warnings)
+    assert all(o.use for o in again.markers if o.xyz != first.xyz)
+
+    moved = [replace(c, center=(0.0, 0.2, 0.3), face_xyz=(0.0, 0.2, 0.0)) if c.source == "face/cir0" else c
+             for c in circles]  # measured again: a new measurement
+    third = merge_stickers(moved, existing)
+    o = next(o for o in third.markers if o.xyz == (0.0, 0.2, 0.3))
+    assert o.use and o.note == "face/cir0"
+    assert any("no longer" in w and first.marker in w for w in third.warnings)
+
+
+def test_a_sticker_of_an_older_file_is_not_kept_unused_by_the_export(tmp_path):
+    """Read as not used only because its file is older: the export replaces it."""
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0))])
+    circles = sticker_observations(a, "scan_a")
+    old = MarkerSet([Observation("scan_a", "S001", (0, 0, 0), use=False, kind="sticker",
+                                 note="sticker without its silver-dot point")])
+    o, = merge_stickers(circles, old).markers.observations
+    assert o.use
+
+
 def test_names_win_over_positions_and_near_misses_are_reported(tmp_path):
     a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), "M1"), _cir(1, (300, 0, 0))])
     b = _cloudet_project(tmp_path / "b", [_cir(0, (6, 0, 0), "M1"), _cir(1, (308, 0, 0))])

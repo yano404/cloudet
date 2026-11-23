@@ -295,6 +295,18 @@ class StickerMerge:
     markers: MarkerSet
     rows: list[dict] = field(default_factory=list)  # one per sticker: name, scans, spread_mm, auto
     warnings: list[str] = field(default_factory=list)
+    names: dict[tuple[str, str], str] = field(default_factory=dict)  # (scan, source) -> sticker name
+
+
+# A sticker observation set not used is kept so by a re-export while its
+# circle gives the same point (to this distance, mm; markers.json keeps 1e-9).
+SAME_POINT_MM = 1e-6
+
+
+def _kept_unused(o: Observation) -> bool:
+    """Set not used by a decision about this measurement, not because its file
+    is older or its fields disagree (those are replaced by the export)."""
+    return o.kind == STICKER_CLASS and not o.use and o.has_dot_point() and o.dot_point_error() is None
 
 
 def sticker_observations(
@@ -415,8 +427,14 @@ def merge_stickers(
     an unnamed circle that gets a new name although another scan has a
     circle within ``warn_mm`` is reported: name both to match them.
 
+    A sticker observation of ``existing`` set not used (``use: false``,
+    why in its note) stays so, with its note, while a circle of the same scan
+    gives the same point; otherwise that decision is dropped, with a warning.
+    Stickers read as not used only because they are older are replaced.
+
     ``rows`` lists every sticker (scans that see it, largest distance
-    between its centers); ``warnings`` flags a name used twice in one scan,
+    between its centers); ``names`` gives each circle's sticker name by
+    ``(scan, source)``; ``warnings`` flags a name used twice in one scan,
     two circles of one scan within ``match_mm`` (one sticker fitted twice),
     a name whose centers are more than ``match_mm`` apart, an unnamed circle
     near two different names, and the ``warn_mm`` case above.
@@ -424,6 +442,9 @@ def merge_stickers(
     replaced = {c.scan for c in circles} | set(scans or ())
     kept = [] if existing is None else [
         o for o in existing.observations if not (o.kind == STICKER_CLASS and o.scan in replaced)
+    ]
+    unused = [] if existing is None else [
+        o for o in existing.observations if o.scan in replaced and _kept_unused(o)
     ]
     used_names = {o.marker for o in kept} | {c.name for c in circles if c.name}
     warnings: list[str] = []
@@ -483,15 +504,22 @@ def merge_stickers(
 
     new = []
     by_name: dict[str, list[int]] = {}
+    still_unused: set[int] = set()
     for i, c in enumerate(circles):
         by_name.setdefault(names[i], []).append(i)
+        was = next((k for k, o in enumerate(unused) if o.scan == c.scan
+                    and max(abs(a - b) for a, b in zip(o.xyz, c.center)) <= SAME_POINT_MM), None)
+        if was is not None:
+            still_unused.add(was)
+            warnings.append(f"{c.scan} {c.source} {names[i]}: kept not used ({unused[was].note})")
         new.append(
             Observation(
                 scan=c.scan,
                 marker=names[i],
                 xyz=c.center,
+                use=was is None,
                 sigma_mm=sigma_mm,
-                note=c.source,
+                note=c.source if was is None else unused[was].note,
                 kind=STICKER_CLASS,
                 normal=c.normal,
                 offset_mm=c.offset_mm,
@@ -517,4 +545,11 @@ def merge_stickers(
         )
     rows.sort(key=lambda r: r["name"])
     sigma_default = None if existing is None else existing.sigma_mm
-    return StickerMerge(MarkerSet(kept + new, sigma_mm=sigma_default), rows, warnings)
+    for k, o in enumerate(unused):
+        if k not in still_unused:
+            warnings.append(
+                f"{o.scan} {o.marker}: was not used ({o.note}); no circle of this export gives the "
+                "same point any more (measured again or removed), so it is no longer set not used"
+            )
+    return StickerMerge(MarkerSet(kept + new, sigma_mm=sigma_default), rows, warnings,
+                        {(c.scan, c.source): names[i] for i, c in enumerate(circles)})

@@ -450,9 +450,6 @@ def sticker_table(
         circles += circles_from_docs(d, sid, select=keep)
     merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, scans=scan_ids)
     merged.warnings[:0] = skipped  # shown with the marker table and before export
-    name_of = {
-        (o.scan, o.note): o.marker for o in merged.markers.observations if o.kind == STICKER_CLASS
-    }
     n_quick = sum(1 for r in rows if r.used and r.quick_fit)
     if n_quick:
         merged.warnings.append(
@@ -476,7 +473,7 @@ def sticker_table(
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:
         if r.used:
-            r.export_name = name_of.get((r.scan, r.source))
+            r.export_name = merged.names.get((r.scan, r.source))
             r.n_scans = seen.get(r.export_name, 0)
     return rows, merged
 

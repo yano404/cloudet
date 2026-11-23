@@ -137,7 +137,10 @@ or is new (no `manifest.json` or saved groups):
   observations with the given σ, after showing the stickers and warnings
   (same name used twice in a scan, same name more than 3 mm apart, …). Cones
   are kept; stickers of every scan are replaced; the previous file is kept as
-  `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
+  `markers.json.bak`. A sticker observation set not used in `markers.json`
+  (`"use": false`, why in its note) stays not used while its circle gives the
+  same point; once the circle is measured again or removed, that is dropped
+  and said. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
   The position is the top of the sticker's silver dot, as photogrammetry
   measures it: the local face around the sticker plus the dot's height (see
