@@ -3,7 +3,7 @@
 Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
-    cloudet register <project> [--force] [--adjust-only]
+    cloudet register <project> [--force] [--adjust-only] [--[no-]hold-sticker-normal] …
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
     cloudet migrate <project> [--recipe FILE] [--geometry FILE] [--dry-run]
     cloudet convert <input> [<input> ...] [-o OUT] [--force]
@@ -85,6 +85,24 @@ def build_register_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="adjust with the cached edges (no ICP)",
     )
+    g = p.add_argument_group(
+        "sticker noise",
+        "override the settings for this run (recorded in transforms.json, settings.json unchanged)",
+    )
+    for part, where in (("normal", "along the face normal"), ("tangent", "in the face")):
+        g.add_argument(
+            f"--hold-sticker-{part}",
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help=f"variance components leave the sticker noise {where} as given (or estimate it)",
+        )
+        g.add_argument(
+            f"--sticker-sigma-{part}",
+            type=float,
+            metavar="MM",
+            default=None,
+            help=f"a-priori sticker noise {where} (mm)",
+        )
     return p
 
 
@@ -247,9 +265,26 @@ def _run_register(argv: list[str]) -> int:
     from cloudet.project.store import load_settings
     from cloudet.registration.run import adjust_project, compute_edges, transforms_path
 
+    from dataclasses import replace
+
     args = build_register_parser().parse_args(argv)
     project = Path(args.project_dir)
     params = load_settings(project).registration
+    overrides = {
+        key: value
+        for key, value in (
+            ("hold_sticker_normal", args.hold_sticker_normal),
+            ("hold_sticker_tangent", args.hold_sticker_tangent),
+            ("sticker_sigma_normal_mm", args.sticker_sigma_normal),
+            ("sticker_sigma_tangent_mm", args.sticker_sigma_tangent),
+        )
+        if value is not None
+    }
+    for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"):
+        if key in overrides and not overrides[key] > 0:
+            print(f"error: {key} must be positive", file=sys.stderr)
+            return 1
+    params = replace(params, **overrides)
     try:
         if args.adjust_only:
             edges = None

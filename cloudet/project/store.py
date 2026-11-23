@@ -131,12 +131,14 @@ class RegistrationParams:
     tried, ``block_mm`` block size of the correlated-residual information,
     ``max_iterations``. Applied at adjustment time: ``long_sigma_mm`` (δ,
     error shared by a whole overlap; 0 = none), edge acceptance
-    (``min_blocks``, ``min_inliers``), variance component estimation and
-    whether stickers keep their exported σ (``hold_sticker_sigma``; holds
-    both parts of anisotropic stickers). Written with the stickers when they
-    are exported (Markers dock; export again to apply): sticker noise along
-    the face normal ``sticker_sigma_normal_mm`` and in the face
-    ``sticker_sigma_tangent_mm``.
+    (``min_blocks``, ``min_inliers``), variance component estimation, the
+    a-priori sticker noise along the face normal ``sticker_sigma_normal_mm``
+    and in the face ``sticker_sigma_tangent_mm`` (for stickers without
+    values of their own in markers.json; the starting point of variance
+    component estimation), and whether estimation leaves either part as
+    given (``hold_sticker_normal``, ``hold_sticker_tangent``; with both, also
+    stickers without a normal). The defaults were estimated from 27 stickers
+    seen by several scans with cones and edges (2026-11).
     """
 
     voxel_mm: float = 2.0
@@ -148,9 +150,10 @@ class RegistrationParams:
     min_blocks: int = 10
     min_inliers: int = 3000
     variance_components: bool = True
-    hold_sticker_sigma: bool = True
-    sticker_sigma_normal_mm: float = 0.03
-    sticker_sigma_tangent_mm: float = 0.3
+    sticker_sigma_normal_mm: float = 0.10
+    sticker_sigma_tangent_mm: float = 0.21
+    hold_sticker_normal: bool = False
+    hold_sticker_tangent: bool = False
 
 
 @dataclass
@@ -210,11 +213,18 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     if detection.ransac_backend == "numpy":
         detection = replace(detection, ransac_backend="seeded")
 
+    reg_raw = dict(doc.get("registration", {}))
+    # Legacy: one switch held both parts of the sticker noise (ignored once
+    # either new key is there: a file written since has both).
+    old_hold = reg_raw.pop("hold_sticker_sigma", None)
+    if old_hold is not None and not {"hold_sticker_normal", "hold_sticker_tangent"} & reg_raw.keys():
+        reg_raw["hold_sticker_normal"] = reg_raw["hold_sticker_tangent"] = bool(old_hold)
+
     return CloudetSettings(
         detection=detection,
         view=build(ViewSettings, "view", view_raw),
         features=build(CircularFeatureParams, "features"),
-        registration=build(RegistrationParams, "registration"),
+        registration=build(RegistrationParams, "registration", reg_raw),
     )
 
 

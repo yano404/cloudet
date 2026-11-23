@@ -164,12 +164,13 @@ or is new (no `manifest.json` or saved groups):
   background (minutes; **Cancel** keeps the finished pairs; unchanged pairs
   are reused). **Adjust** solves the scan poses from `markers.json` and the
   used edges. Settings marked `*` change the ICP edges; the others (δ,
-  acceptance, variance components, *Hold sticker σ*) only the adjustment, and
+  acceptance, variance components, sticker σn / σt, *Hold sticker σn / σt*) only the adjustment, and
   the edge table's *Used* column follows them immediately. Settings are saved
   to `settings.json` when either runs. The scan table shows the last
   adjustment: links from the fixed scan, displacement, and 1σ of translation
-  and rotation at the scan's center. Keep *Hold sticker σ* on while there are
-  few stickers (their exported σ is used); turn it off to estimate it.
+  and rotation at the scan's center. Sticker σn / σt are the a-priori sticker
+  noise along the face normal and in the face, from which variance components
+  start; hold a part while few stickers are seen by several scans.
 - **Registered** (scan list) draws the checked scans where the last
   registration puts them relative to the open scan; off, as exported.
 

@@ -39,14 +39,19 @@ first five change the ICP result; the rest only the adjustment.
 | `long_sigma_mm` | 0.05 | δ: error shared by a whole overlap (0 = none) |
 | `min_blocks`, `min_inliers` | 10, 3000 | Edges with fewer are not used |
 | `variance_components` | true | Re-weight markers / edges by variance component estimation |
-| `hold_sticker_sigma` | true | Stickers keep their exported σ under VCE (both parts of anisotropic stickers) |
-| `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.03, 0.3 | Sticker noise along the face normal and in the face, written with the stickers at export (export again to apply) |
+| `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.10, 0.21 | A-priori sticker noise along the face normal and in the face (stickers without values of their own in `markers.json`); VCE starts from them |
+| `hold_sticker_normal`, `hold_sticker_tangent` | false, false | VCE leaves that part of the sticker noise as given (both: also stickers without a normal). An older `hold_sticker_sigma` is read as both |
 
 | Argument | Description |
 |----------|-------------|
 | `project_dir` | Multi-scan project directory (`scans.json`) |
 | `--force` | Recompute every ICP edge |
 | `--adjust-only` | Adjust with the cached edges only |
+| `--[no-]hold-sticker-normal`, `--[no-]hold-sticker-tangent` | Hold (or estimate) that part of the sticker noise for this run |
+| `--sticker-sigma-normal MM`, `--sticker-sigma-tangent MM` | A-priori sticker noise for this run |
+
+The sticker options override `settings.json` for one run only; the values used
+are recorded under `params` in `transforms.json`.
 
 ### Batch reduction
 

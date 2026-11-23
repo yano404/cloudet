@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import itertools
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -34,8 +34,9 @@ from cloudet.project.store import RegistrationParams
 from cloudet.registration._jsonio import read_json, write_json_atomic
 from cloudet.registration.adjust import Adjustment, adjust
 from cloudet.registration.icp import IcpResult, pair_icp
-from cloudet.registration.markers import load_markers
+from cloudet.registration.markers import MarkerSet, load_markers
 from cloudet.registration.scans import Scan, ScanSet, load_scans, resolve_cloud_path
+from cloudet.registration.stickers import STICKER_CLASS
 
 __all__ = [
     "EdgeRecord",
@@ -45,12 +46,14 @@ __all__ = [
     "compute_edges",
     "edges_dir",
     "estimate_overlap",
+    "held_classes",
     "load_edges",
     "load_registration",
     "load_transforms",
     "registration_dir",
     "transforms_path",
     "voxel_downsample",
+    "with_sticker_sigmas",
 ]
 
 EDGES_VERSION = 1
@@ -430,21 +433,42 @@ def adjust_project(
             info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
             use.append(r.to_edge(rec.source, rec.target, information=info))
 
-    fixed_var: tuple[str, ...] = ()
-    if params.variance_components and params.hold_sticker_sigma:
-        fixed_var = (STICKER_CLASS_KEY,)
     result = adjust(
         scans,
-        markers,
+        with_sticker_sigmas(markers, params),
         use,
         centers=edges.centers or None,
         variance_components=params.variance_components,
-        fixed_variance=fixed_var,
+        fixed_variance=held_classes(params),
     )
     out = RegistrationResult(result, params, status)
     if save:
         save_registration(root, out)
     return out
+
+
+def with_sticker_sigmas(markers: MarkerSet | None, params: RegistrationParams) -> MarkerSet | None:
+    """``markers`` with the settings' sticker noise (along the normal, in the
+    face) on every sticker that has a normal and no values of its own."""
+    if markers is None:
+        return None
+    sn, st = float(params.sticker_sigma_normal_mm), float(params.sticker_sigma_tangent_mm)
+    return replace(markers, observations=[
+        replace(o, sigma_n_mm=sn, sigma_t_mm=st)
+        if o.kind == STICKER_CLASS and o.normal is not None and o.sigma_n_mm is None else o
+        for o in markers.observations
+    ])
+
+
+def held_classes(params: RegistrationParams) -> tuple[str, ...]:
+    """Variance classes that estimation leaves as given (both parts held:
+    the whole sticker class, stickers without a normal too)."""
+    if not params.variance_components:
+        return ()
+    if params.hold_sticker_normal and params.hold_sticker_tangent:
+        return (STICKER_CLASS_KEY,)
+    return tuple(f"{STICKER_CLASS_KEY}:{part}" for part, held in
+                 (("normal", params.hold_sticker_normal), ("tangent", params.hold_sticker_tangent)) if held)
 
 
 def _vec(v, nd: int = 6) -> list[float]:

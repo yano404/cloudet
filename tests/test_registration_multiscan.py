@@ -340,16 +340,15 @@ def test_only_a_rim_fit_with_a_marker_point_replaces_a_quick_fit(tmp_path):
     assert [r.used for r in rows] == [False, True] and "replaced by the rim fit" in rows[0].warnings[-1]
 
 
-def test_stickers_are_exported_with_their_normal_and_face_sigmas(tmp_path):
+def test_stickers_are_exported_with_their_normal_and_no_sigmas_of_their_own(tmp_path):
+    """The sticker noise along the normal and in the face is a setting of the
+    adjustment (it applies at Adjust); the export writes only the normal."""
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
-    _rows, merged = sticker_table(root, ["scan_5"], sigma_mm=0.1, sigma_n_mm=0.03, sigma_t_mm=0.2)
+    _rows, merged = sticker_table(root, ["scan_5"], sigma_mm=0.1)
     write_stickers(root, merged)
     (o,) = [o for o in load_markers(root).observations if o.kind == "sticker"]
-    assert (o.sigma_mm, o.sigma_n_mm, o.sigma_t_mm, o.normal) == (0.1, 0.03, 0.2, (0.0, 0.0, 1.0))
-    _rows, merged = sticker_table(root, ["scan_5"], sigma_mm=0.1)            # isotropic only
-    (o,) = [o for o in merged.markers.observations if o.kind == "sticker"]
-    assert (o.sigma_n_mm, o.sigma_t_mm) == (None, None)
+    assert (o.sigma_mm, o.sigma_n_mm, o.sigma_t_mm, o.normal) == (0.1, None, None, (0.0, 0.0, 1.0))
 
 
 def test_export_replaces_the_stickers_of_an_older_file(tmp_path):

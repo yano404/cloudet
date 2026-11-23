@@ -59,19 +59,23 @@ NUMBER_FIELDS = (
     ("min_blocks", "Min blocks", None, 0, 10**6, "Edges with fewer blocks are not used."),
     ("min_inliers", "Min inliers", None, 0, 10**8, "Edges with fewer inlier correspondences are not used."),
     ("sticker_sigma_normal_mm", "Sticker σn mm", 3, 0.001, 10.0,
-     "Sticker noise along its face normal, written with the stickers at export (Markers dock): export again to apply."),
+     "A-priori sticker noise along its face normal (stickers without a value of their own in "
+     "markers.json); variance components start from it."),
     ("sticker_sigma_tangent_mm", "Sticker σt mm", 3, 0.001, 10.0,
-     "Sticker noise in its face, written with the stickers at export (Markers dock): export again to apply."),
+     "A-priori sticker noise in its face; variance components start from it."),
 )
-# Written with the stickers at export (Markers dock), not used by Adjust itself.
-EXPORT_FIELDS = frozenset({"sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"})
 CHECK_FIELDS = (
     ("variance_components", "Variance components", "Re-weight markers and edges by variance component estimation."),
     (
-        "hold_sticker_sigma",
-        "Hold sticker σ",
-        "Stickers keep the σ they were exported with (Markers dock) under variance component "
-        "estimation. Turn off to estimate it once there are about 10 stickers.",
+        "hold_sticker_normal",
+        "Hold sticker σn",
+        "Variance components leave the sticker noise along the normal at Sticker σn "
+        "(with few stickers seen by several scans it cannot be estimated).",
+    ),
+    (
+        "hold_sticker_tangent",
+        "Hold sticker σt",
+        "Variance components leave the sticker noise in the face at Sticker σt.",
     ),
 )
 
@@ -165,11 +169,10 @@ class RegistrationPanel:
             cb = QCheckBox(label)
             cb.setToolTip(tip)
             cb.toggled.connect(lambda _=None: self._rg_on_form_changed())
-            grid.addWidget(cb, row, 2 * k, 1, 2)
+            grid.addWidget(cb, row + k // 2, 2 * (k % 2), 1, 2)
             self.rg_inputs[name] = cb
         lay.addLayout(grid)
-        note = QLabel("* recomputes the ICP edges; sticker σn/σt apply at sticker export (Markers dock); "
-                      "the others at Adjust.")
+        note = QLabel("* recomputes the ICP edges; the others apply at Adjust.")
         note.setObjectName("muted")
         lay.addWidget(note)
 
@@ -259,11 +262,10 @@ class RegistrationPanel:
         return RegistrationParams(**vals)
 
     def _rg_changed_since(self, used: dict) -> bool:
-        """Settings that apply at Adjust differ from those of the adjustment
-        ``used`` (keys it did not have, and the sticker sigmas that apply at
-        export, do not count)."""
+        """Settings differ from those of the adjustment ``used`` (keys only
+        one of them has do not count)."""
         now = asdict(self._rg_params())
-        return any(used[k] != now[k] for k in used.keys() & now.keys() if k not in EXPORT_FIELDS)
+        return any(used[k] != now[k] for k in used.keys() & now.keys())
 
     def _rg_save_params(self, params: RegistrationParams) -> None:
         if params != self.win.settings.registration:
@@ -271,8 +273,7 @@ class RegistrationPanel:
             save_settings(self.win._ms_root, self.win.settings)
 
     def _rg_on_form_changed(self) -> None:
-        # The settings live in one place: the form commits them as they change
-        # (the Markers dock's export reads the sticker sigmas from there).
+        # The settings live in one place: the form commits them as they change.
         self._rg_save_params(self._rg_params())
         self._rg_fill_edges()
 
