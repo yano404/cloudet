@@ -114,6 +114,27 @@ xyz = face_xyz + h_dot * normal
   its points are dense and its height is accurate; scan-line banding moves
   in-plane centres, hardly the median height.
 
+**One method for every centre: the rim fit.** The in-face centre is always
+the rim fit's (a circle of the known diameter, on the locked face plane,
+fitted to the sticker's edge points), however the sticker was found:
+
+* **Fit marker** on a selection of the rim, or from a click near the centre
+  (rings around the click, 6 → 3 → 1.5 mm half-width, each re-centred);
+* **Detect on face** only finds the stickers: each accepted candidate is
+  refitted on its rim starting at Detect's centre (reason `rim_detect`;
+  Detect's side of the face is kept for the heights). A rim fit that moves
+  more than `rim_max_move_mm` (`markers` in `settings.json`, 1 mm) from
+  Detect's centre has not held to that sticker's edge: the sticker is not
+  stored and the status says to fit it by hand.
+
+Detect's step classification and the rim fit differ by 0.1–0.3 mm on the
+same sticker (as much as a sticker's noise, and neither agrees better
+across scans on the survey project), and photogrammetry must see one
+definition of the point, so the two are not mixed: a circle whose centre is
+Detect's alone (made before) is not exported, and **Measure marker points**
+refits it on its rim the same way (`rim_refit` records how far it moved, or
+why it failed).
+
 The height of the black print (`normal_offset_mm` in the group files, shown
 as *print h* in the Markers table) reads high (median about 0.3 mm against
 an estimated 0.2 mm mechanical thickness): it is kept as a quality value and
@@ -151,6 +172,24 @@ the black print's top: there is no silver-dot point to convert them to, so
 their stickers are read as `use: false` with a note (cones are read as they
 are) until the next sticker export replaces them; so is a version 3 sticker
 without `face_xyz` / `normal` / `offset_mm`.
+
+### Sticker noise and variance components
+
+A sticker is weighted anisotropically: along its face normal and in its
+face, by the covariance σn² n nᵀ + σt² (I − n nᵀ). σn and σt are the settings
+`sticker_sigma_normal_mm` / `sticker_sigma_tangent_mm` (default 0.10 / 0.21
+mm), applied at Adjust to every sticker (markers.json does not keep them for
+stickers). They are the starting point of variance component estimation:
+the two parts are variance classes of their own (`markers:sticker:normal`,
+`markers:sticker:tangent`), estimated by default; `hold_sticker_normal` /
+`hold_sticker_tangent` (Registration dock, or `cloudet register
+--hold-sticker-normal`) keep either as given. On the survey project
+(206 sticker observations, 25 stickers seen by several scans, with cones and
+ICP edges) they come out at 0.10 mm and 0.20 mm. The in-face noise is the
+larger: how the laser sees the sticker's step edge shifts its in-face
+position by 0.2–0.4 mm between scans. Each observation's residual (along
+the normal and in the face) is in `transforms.json`; `cloudet register
+--report` summarises them, with leave-one-out residuals.
 
 ### Entering, importing from CSV or a pasted table
 
@@ -230,6 +269,29 @@ axes, scale) and its point names have nothing in common with the scans'.
 `units` may be `mm`, `cm`, `m`, `um` or `in` (coordinates are read in mm);
 sigmas and covariances are mm / mm². A point without either gets the file's
 `sigma_mm`, else `photogrammetry_sigma_mm` of the settings.
+
+Import the points from a CSV / TSV (`name, x, y, z`, optionally `sigma_mm`
+or `sx, sy, sz`, `use`, `note`): **Import CSV…** in the Registration dock or
+`cloudet photogrammetry <project> import points.csv --units m`.
+
+**Matching.** The stickers are taken in the common frame of the last
+adjustment (one point per sticker: its observations moved by their scans'
+transforms and averaged), so Adjust first. Distances between points do not
+change with rotation and translation and change uniformly with scale, so
+triangles of near points (each point with pairs of its 7 nearest) whose
+side ratios agree, within what 0.2 mm per point on each side allows, give
+similarity hypotheses; the one that brings most points within
+`photogrammetry_match_mm` (2 mm) wins (RANSAC), is refitted on all of them,
+and every point is paired one-to-one with the nearest sticker within that
+distance. **Match** (dock) or `cloudet photogrammetry <project> match` does
+this; **Match from pairs…** or `match --pair S012=P7 S040=P19 S101=P3`
+starts from 3 or more pairs given by hand (not in a line) and matches the
+rest from their similarity. Points on both sides with no partner (coded
+targets, scale bars, stickers photogrammetry did not see) are listed, and
+warned are: pairs near the limit, points just beyond it, and a second
+overlay nearly as good as the best (a symmetric layout, e.g. a grid: check
+the pairs or give pairs by hand). With the scale held
+(`photogrammetry_fixed_scale`) only triangles of equal size match.
 
 `registration/photogrammetry_matches.json` (written by Match) holds the
 similarity photogrammetry → common frame, the pairs (`photo`, `marker`,
