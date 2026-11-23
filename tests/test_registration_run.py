@@ -388,3 +388,49 @@ def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkey
     assert load_markers(root).observations == [*cones, sticker]
     assert [o.marker for o in panel._ms_cone_observations("a")] == ["T1"]  # overlays re-read the file
     assert any("hand-entered" in s for s in win.messages)
+
+
+def test_markers_dock_moves_old_rim_fit_centres_onto_the_face(qapp, project, tmp_path):
+    """Move centres to face: the open scan's old rim fits get their centre on
+    the face in one edit (saved with the scan); one without face points is
+    named and left as it was; other circles are not touched."""
+    import shutil
+
+    from cloudet.registration.stickers import centre_on_plane, marker_point
+
+    root = tmp_path / "proj"
+    shutil.copytree(project[0], root)
+    win = _Harness(root)
+    win.model.open_scan("a")
+    rng = np.random.default_rng(0)
+    n0 = 8000  # not in the group: a lower face, denser than the group
+    face = np.c_[rng.uniform(-15, 15, (4000, 2)), np.full(4000, 0.25)]   # face 0.25 above the plane z=0
+    face = face[np.hypot(face[:, 0], face[:, 1]) > 10.5]
+    top = np.c_[rng.uniform(-7, 7, (800, 2)), np.full(800, 0.55)]        # sticker top 0.3 above the face
+    lone = np.array([[300.0, 0.0, 0.0]])
+    other = np.c_[rng.uniform(-15, 15, (n0, 2)), np.full(n0, -0.5)]
+    win._set_cloud(np.vstack([other, face, top, lone]))
+    idx = np.arange(n0, len(win.full_points))
+
+    def rim(i, x, **extra):
+        return {"circle_index": i + 5, "name": f"M{i}", "center": [x, 0.0, 0.0], "normal": [0, 0, 1],
+                "diameter_mm": 20.0, "diameter_fixed": True, "normal_offset_mm": 0.3,
+                "reasons": ["circular_feature", "uv_selection"], "support_plane_index": 0, **extra}
+
+    circles = [rim(0, 0.0), rim(1, 300.0), rim(2, 0.0, center_on="face"),
+               {**rim(3, 0.0), "reasons": ["circular_feature"]}]
+    fit = {"planes": [{"plane_index": 0, "normal": [0, 0, 1], "d": 0.0}], "circles": circles}
+    gid = win.model.add_group(idx, name="face", fit=fit)
+
+    win.scans_panel._markers_centres_to_face()
+    got = {c["circle_index"] - 5: c for c in win.model.group(gid).entities("circle")}
+    assert got[0]["center"][2] == pytest.approx(0.25, abs=0.01) and not centre_on_plane(dict(got[0]))
+    assert marker_point(dict(got[0]))[2] == pytest.approx(0.55, abs=0.01)
+    assert list(got[1]["center"]) == [300.0, 0.0, 0.0] and centre_on_plane(dict(got[1]))  # no face points
+    assert list(got[2]["center"]) == [0.0, 0.0, 0.0] and list(got[3]["center"]) == [0.0, 0.0, 0.0]
+    assert "moved 1 rim fit" in win.messages[-1] and "face/M1" in win.messages[-1]
+    assert win.model.is_dirty("a")
+
+    win.scans_panel._markers_centres_to_face()               # nothing more to move
+    assert list(win.model.group(gid).entities("circle")) == list(got.values())
+    assert "moved 0" in win.messages[-1] and "face/M1" in win.messages[-1]

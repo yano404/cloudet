@@ -139,7 +139,11 @@ or is new (no `manifest.json` or saved groups):
   `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
   The position is the centre of the sticker's top surface (as photogrammetry
-  measures it).
+  measures it). Rim fits made before their centre was put on the face around
+  the sticker are warned (their surface centre can be off along the normal by
+  a few tenths of a mm); **Move centres to face** fixes those of the open
+  scan from its points, as a refit on the same rim would (save the scan to
+  keep it).
 - **Enter markers…** (Markers dock) edits the observations measured outside
   the point clouds, e.g. contact-probe cones: one row per scan and marker
   (scan, marker, x, y, z in **that scan's point cloud frame**; optional use,

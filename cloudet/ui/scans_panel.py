@@ -51,7 +51,8 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
-from cloudet.project.model import PHASES, DiskGroupRepository
+from cloudet.project.model import PHASES, DiskGroupRepository, thaw
+from cloudet.registration.stickers import centre_on_plane, centre_to_face
 from cloudet.project.session import CloudRamCache, cloud_cache_key
 from cloudet.project.store import SourceInfo
 from cloudet.registration.markers import load_markers
@@ -1239,6 +1240,15 @@ class MultiScanPanel:
         )
         self.mk_manual_btn.clicked.connect(lambda: self.win._guard(self._markers_edit_manual, busy=False))
         btns.addWidget(self.mk_manual_btn)
+        self.mk_to_face_btn = QPushButton("Move centres to face")
+        self.mk_to_face_btn.setObjectName("secondaryBtn")
+        self.mk_to_face_btn.setToolTip(
+            "Open scan: put the centre of each rim fit made before centres were put on the face "
+            "onto the face around its sticker (measured from the scan's points, as a refit does), "
+            "so its surface centre is right. Save the scan to keep it."
+        )
+        self.mk_to_face_btn.clicked.connect(lambda: self.win._guard(self._markers_centres_to_face))
+        btns.addWidget(self.mk_to_face_btn)
         self.mk_export_btn = QPushButton("Export to markers.json…")
         self.mk_export_btn.setObjectName("primaryBtn")
         self.mk_export_btn.setToolTip(
@@ -1361,6 +1371,38 @@ class MultiScanPanel:
         self._ms_reload_marker_set()
         self._ms_draw_overlays(render=True)
         self.win._status(f"wrote {sum(1 for r in rows if r.used)} sticker observations to {path}")
+
+    def _markers_centres_to_face(self) -> None:
+        """Move the old rim fits of the open scan onto the face (one model command)."""
+        win = self.win
+        sid = win._ms_current
+        if sid is None or len(win.full_points) == 0:
+            raise ValueError("open a scan (with its cloud) first")
+        edits, no_face = [], []
+        for g in win.model.groups():
+            old = [(k, c) for k, c in enumerate(g.entities("circle")) if centre_on_plane(thaw(c))]
+            if not old:
+                continue
+            pts = win.full_points[g.indices]
+            for k, c in old:
+                changes = centre_to_face(thaw(c), pts)
+                label = f"{g.name}/{c.get('name', k)}"
+                if changes is None:
+                    no_face.append(label)
+                else:
+                    edits.append((g.id, int(c.get("circle_index", k)), changes))
+        if not edits and not no_face:
+            win._status(f"{sid}: no rim fit with its centre on the plane")
+            return
+        if edits:
+            with win.model.transaction():
+                for gid, index, changes in edits:
+                    win._set_entity(gid, "circle", index, **changes)
+            self._markers_refresh(clouds=False)
+        msg = f"{sid}: moved {len(edits)} rim fit centre(s) onto the face (save the scan to keep them)"
+        if no_face:
+            msg += f"; no face points around {', '.join(no_face)}: refit by hand"
+        win._status(msg)
 
     def _markers_edit_manual(self) -> None:
         """Open the dialog for hand-entered markers (cones, …) of this project."""

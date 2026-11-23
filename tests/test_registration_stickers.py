@@ -21,6 +21,7 @@ from cloudet.registration import (
     sticker_observations,
 )
 from cloudet.registration.markers import parse_markers_text
+from cloudet.registration.stickers import centre_on_plane
 from cloudet.registration.se3 import apply, make_transform, so3_exp
 
 R = 10.16
@@ -307,3 +308,45 @@ def test_marker_circle_stats_reports_where_the_face_is():
     st = marker_circle_stats(pts, c, np.zeros(len(pts), bool))
     assert st["face_offset_mm"] == pytest.approx(0.25, abs=0.01)
     assert st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+
+
+def test_centre_to_face_moves_an_old_rim_fit_as_a_refit_would():
+    """An old rim fit (centre on the group plane, the face 0.25 mm above it):
+    the centre goes onto the face, the height stays 0.3 above the face, and
+    the marker point is the sticker's top surface."""
+    from cloudet.core.circle import on_face
+    from cloudet.registration.stickers import centre_to_face, marker_point
+
+    pts = _sticker_cloud(np.random.default_rng(0)) + [0.0, 0.0, 0.25]
+    old = _cir(3, (5.0, -3.0, 0.0), "M1", diameter_mm=2 * R, normal_offset_mm=0.3,
+               reasons=["circular_feature", "uv_selection"],
+               feature_quality={"feature_height_mm": 0.3, "warnings": ["kept"]})
+    assert centre_on_plane(old)
+    assert marker_point(old)[2] == pytest.approx(0.3)  # 0.25 low: the bug being fixed
+
+    ch = centre_to_face(old, pts)
+    new = {**old, **ch}
+    assert not centre_on_plane(new) and new["center_on"] == "face"
+    assert new["center"][2] == pytest.approx(0.25, abs=0.01)
+    assert new["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+    assert marker_point(new)[2] == pytest.approx(0.55, abs=0.01)
+    assert new["feature_quality"] == {"feature_height_mm": new["normal_offset_mm"], "warnings": ["kept"]}
+    assert old["feature_quality"]["feature_height_mm"] == 0.3  # input untouched
+
+    # the same numbers a new rim fit stores (marker_circle_stats + on_face)
+    c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
+    st = marker_circle_stats(pts, c, np.zeros(len(pts), bool))
+    assert new["normal_offset_mm"] == st["normal_offset_mm"]
+    np.testing.assert_array_equal(new["center"], on_face(c, st["face_offset_mm"]).center)
+
+
+def test_centre_to_face_without_a_face_ring_or_on_a_wrong_circle():
+    from cloudet.registration.stickers import centre_to_face
+
+    rim = _cir(0, (5.0, -3.0, 0.0), diameter_mm=2 * R, reasons=["circular_feature", "rim_click"])
+    far = _sticker_cloud(np.random.default_rng(0)) + [500.0, 0.0, 0.0]
+    assert centre_to_face(rim, far) is None
+    for c in (_cir(0, (0, 0, 0), reasons=["circular_feature"]),             # quick fit
+              {**rim, "center_on": "face"}):                                # already moved
+        with pytest.raises(ValueError, match="not a rim fit"):
+            centre_to_face(c, far)

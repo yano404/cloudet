@@ -30,7 +30,8 @@ from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
-from cloudet.project.schema import circle_from_json
+from cloudet.core.circle import on_face, sticker_height
+from cloudet.project.schema import circle_from_json, circle_to_json
 from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
@@ -42,6 +43,7 @@ __all__ = [
     "circles_from_docs",
     "is_quick_fit",
     "centre_on_plane",
+    "centre_to_face",
     "PLANE_CENTRE_WARNING",
     "RIM_FIT_REASONS",
     "marker_point",
@@ -95,7 +97,7 @@ RIM_FIT_REASONS = frozenset({"uv_selection", "rim_click"})
 
 PLANE_CENTRE_WARNING = (
     "rim fit made before centres were put on the face: its surface centre may be off along the "
-    "normal by the face's offset from the plane; refit it"
+    "normal by the face's offset from the plane; refit it, or Move centres to face (open scan)"
 )
 
 
@@ -106,6 +108,33 @@ def centre_on_plane(c: dict) -> bool:
     is off along the normal by the local face's offset from the plane.
     """
     return bool(RIM_FIT_REASONS.intersection(c.get("reasons") or [])) and c.get("center_on") != "face"
+
+
+def centre_to_face(c: Mapping, group_points: np.ndarray) -> dict | None:
+    """Field changes that put an old rim fit's centre on the face (``None``: no face ring).
+
+    For a circle :func:`centre_on_plane` is true for; ``group_points`` are the
+    points of its group (what the rim fit measured the height on). The height
+    and the face are measured as a rim fit does now
+    (:func:`cloudet.core.circle.sticker_height` around the centre on the
+    plane), and the centre moved onto the face, so the circle is what a refit
+    on the same rim gives.
+    """
+    if not centre_on_plane(dict(c)):
+        raise ValueError(f"circle {c.get('name')!r} is not a rim fit with its centre on the plane")
+    circle = circle_from_json(dict(c))
+    height = sticker_height(group_points, circle)
+    if height["face_offset_mm"] is None:
+        return None
+    h = height["normal_offset_mm"]
+    quality = dict(c.get("feature_quality") or {})
+    quality["feature_height_mm"] = h
+    return {
+        **circle_to_json(on_face(circle, height["face_offset_mm"])),
+        "center_on": "face",
+        "normal_offset_mm": h,
+        "feature_quality": quality,
+    }
 
 
 def is_quick_fit(c: dict) -> bool:
