@@ -222,11 +222,12 @@ def _arm_and_click(w, xyz):
     return w.uv_panel._on_uv_click(u, v)
 
 
-def _rim_window(qapp, centers, face_lift=0.0):
+def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False):
     """A face with stickers whose rim is dense (as the rim fit sees real stickers).
 
     ``face_lift``: the face within 2.5 R of each sticker is that much above the
-    fitted plane (a face that is not flat).
+    fitted plane (a face that is not flat). ``ring_hole``: no face points just
+    outside the rims (where the rim fit measures the face).
     """
     rng = np.random.default_rng(3)
     pts = _face([(cx, cy, 0.3) for cx, cy in centers])
@@ -237,6 +238,9 @@ def _rim_window(qapp, centers, face_lift=0.0):
     pts = np.vstack([pts, *rims])
     for cx, cy in centers:
         pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) < 2.5 * R, 2] += face_lift
+        if ring_hole:
+            r = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
+            pts = pts[(r < 1.05 * R) | (r > 1.6 * R)]
     w = _Harness(pts, Plane(np.array([0.0, 0.0, 1.0]), 0.0))
     w.uv_panel._show_uv_for_selection()
     return w
@@ -270,6 +274,18 @@ def test_rim_fits_put_the_centre_on_the_face_around_the_sticker(qapp):
     assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
     assert marker_point(c)[2] == pytest.approx(0.55, abs=0.05)
     assert not centre_on_plane(c)
+
+
+def test_a_rim_fit_without_face_points_says_its_centre_is_on_the_plane(qapp):
+    """No face around the sticker: no height, centre left on the plane, and
+    the circle says so (it is not an old rim fit to move)."""
+    from cloudet.registration.stickers import centre_on_plane
+
+    w = _rim_window(qapp, [(0.0, 0.0)], ring_hole=True)
+    assert _arm_and_click(w, [1.0, 0.0, 0.0])
+    (c,) = w.circles()
+    assert c["center_on"] == "plane" and c["center"][2] == pytest.approx(0.0, abs=1e-9)
+    assert c["normal_offset_mm"] is None and not centre_on_plane(c)
 
 
 def test_click_takes_the_sticker_under_it(qapp):

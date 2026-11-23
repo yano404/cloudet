@@ -102,16 +102,22 @@ PLANE_CENTRE_WARNING = (
 
 
 def centre_on_plane(c: dict) -> bool:
-    """A rim fit whose centre is on the group plane, not on the face around the sticker.
+    """A rim fit made before rim fits put their centre on the face around the sticker.
 
-    Rim fits made before ``center_on: face`` was stored; their marker point
-    is off along the normal by the local face's offset from the plane.
+    Their marker point is off along the normal by the local face's offset
+    from the plane. A rim fit made since always says where its centre is
+    (``center_on``: ``face``, or ``plane`` when no face points were around
+    it; it then has no height either and is not exported).
     """
-    return bool(RIM_FIT_REASONS.intersection(c.get("reasons") or [])) and c.get("center_on") != "face"
+    return bool(RIM_FIT_REASONS.intersection(c.get("reasons") or [])) and "center_on" not in c
 
 
 def centre_to_face(c: Mapping, group_points: np.ndarray) -> dict | None:
-    """Field changes that put an old rim fit's centre on the face (``None``: no face ring).
+    """Field changes that put an old rim fit's centre on the face.
+
+    ``None`` when the face or the sticker cannot be measured from
+    ``group_points`` (too few points around or inside it): the circle is
+    left as it is, height included.
 
     For a circle :func:`centre_on_plane` is true for; ``group_points`` are the
     points of its group (what the rim fit measured the height on). The height
@@ -124,7 +130,7 @@ def centre_to_face(c: Mapping, group_points: np.ndarray) -> dict | None:
         raise ValueError(f"circle {c.get('name')!r} is not a rim fit with its centre on the plane")
     circle = circle_from_json(dict(c))
     height = sticker_height(group_points, circle)
-    if height["face_offset_mm"] is None:
+    if height["face_offset_mm"] is None or height["normal_offset_mm"] is None:
         return None
     h = height["normal_offset_mm"]
     quality = dict(c.get("feature_quality") or {})

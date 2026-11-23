@@ -454,6 +454,13 @@ def sticker_table(
             f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
             "refit them with Fit marker on a rim selection for precise centres"
         )
+    on_plane = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "") for r in rows if r.used and PLANE_CENTRE_WARNING in r.warnings]
+    if on_plane:
+        merged.warnings.append(
+            f"{len(on_plane)} exported rim fit(s) have their centre on the plane, so their surface "
+            "centre may be off along the normal (Move centres to face in each scan, then save): "
+            + ", ".join(on_plane)
+        )
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:
         if r.used:

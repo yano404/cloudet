@@ -1208,7 +1208,7 @@ class UvPanel:
         h = marker["normal_offset_mm"]
         csig = marker["center_sigma_mm"]
         circle = cir_res.circle
-        centre_on = {}
+        centre_on = {"center_on": "plane"}  # no face points around: no height either
         if marker["face_offset_mm"] is not None:
             # The fit's centre is on the group plane; the sticker sits on the
             # face around it: put the centre there, so centre + height · normal

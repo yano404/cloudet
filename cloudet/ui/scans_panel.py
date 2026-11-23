@@ -1401,7 +1401,7 @@ class MultiScanPanel:
             self._markers_refresh(clouds=False)
         msg = f"{sid}: moved {len(edits)} rim fit centre(s) onto the face (save the scan to keep them)"
         if no_face:
-            msg += f"; no face points around {', '.join(no_face)}: refit by hand"
+            msg += f"; too few points around or inside {', '.join(no_face)}: refit by hand"
         win._status(msg)
 
     def _markers_edit_manual(self) -> None:

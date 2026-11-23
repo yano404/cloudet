@@ -355,6 +355,9 @@ def test_centre_to_face_without_a_face_ring_or_on_a_wrong_circle():
     rim = _cir(0, (5.0, -3.0, 0.0), diameter_mm=2 * R, reasons=["circular_feature", "rim_click"])
     far = _sticker_cloud(np.random.default_rng(0)) + [500.0, 0.0, 0.0]
     assert centre_to_face(rim, far) is None
+    ring_only = _sticker_cloud(np.random.default_rng(0))
+    ring_only = ring_only[np.hypot(ring_only[:, 0] - 5.0, ring_only[:, 1] + 3.0) > R]
+    assert centre_to_face(rim, ring_only) is None  # a face but no sticker: the old height stays
     for c in (_cir(0, (0, 0, 0), reasons=["circular_feature"]),             # quick fit
               {**rim, "center_on": "face"}):                                # already moved
         with pytest.raises(ValueError, match="not a rim fit"):

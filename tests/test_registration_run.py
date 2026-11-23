@@ -442,9 +442,24 @@ def test_markers_dock_moves_old_rim_fit_centres_onto_the_face(qapp, project, tmp
                 "reasons": ["circular_feature", "uv_selection"], "support_plane_index": 0, **extra}
 
     circles = [rim(0, 0.0), rim(1, 300.0), rim(2, 0.0, center_on="face"),
-               {**rim(3, 0.0), "reasons": ["circular_feature"]}]
+               {**rim(3, 0.0), "reasons": ["circular_feature"]}, rim(4, 0.0)]
     fit = {"planes": [{"plane_index": 0, "normal": [0, 0, 1], "d": 0.0}], "circles": circles}
     gid = win.model.add_group(idx, name="face", fit=fit)
+    before = win.model.doc("a")
+
+    real_set, calls = win._set_entity, []
+
+    def second_fails(*a, **k):  # all or nothing: a failure part way leaves every circle as it was
+        calls.append(a)
+        if len(calls) == 2:
+            raise KeyError("boom")
+        real_set(*a, **k)
+
+    win._set_entity = second_fails
+    with pytest.raises(KeyError):
+        win.scans_panel._markers_centres_to_face()
+    assert len(calls) == 2 and win.model.doc("a") is before
+    win._set_entity = real_set
 
     win.scans_panel._markers_centres_to_face()
     got = {c["circle_index"] - 5: c for c in win.model.group(gid).entities("circle")}
@@ -452,7 +467,8 @@ def test_markers_dock_moves_old_rim_fit_centres_onto_the_face(qapp, project, tmp
     assert marker_point(dict(got[0]))[2] == pytest.approx(0.55, abs=0.01)
     assert list(got[1]["center"]) == [300.0, 0.0, 0.0] and centre_on_plane(dict(got[1]))  # no face points
     assert list(got[2]["center"]) == [0.0, 0.0, 0.0] and list(got[3]["center"]) == [0.0, 0.0, 0.0]
-    assert "moved 1 rim fit" in win.messages[-1] and "face/M1" in win.messages[-1]
+    assert got[4]["center"] == got[0]["center"]
+    assert "moved 2 rim fit" in win.messages[-1] and "face/M1" in win.messages[-1]
     assert win.model.is_dirty("a")
 
     win.scans_panel._markers_centres_to_face()               # nothing more to move

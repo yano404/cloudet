@@ -314,11 +314,14 @@ def test_older_rim_fits_are_flagged_for_their_plane_centre(tmp_path):
     root = _root(tmp_path)
     old = dict(_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"])
     new = dict(_feature(1, (200.0, 0.0, 0.0)), reasons=["circular_feature", "rim_click"], center_on="face")
-    _save_project(scan_dir(root, "scan_5"), [old, new, _feature(2, (300.0, 0.0, 0.0))])
-    rows, _ = sticker_table(root, ["scan_5"])
+    no_face = dict(_feature(3, (400.0, 0.0, 0.0)), reasons=["circular_feature", "rim_click"], center_on="plane")
+    _save_project(scan_dir(root, "scan_5"), [old, new, _feature(2, (300.0, 0.0, 0.0)), no_face])
+    rows, merged = sticker_table(root, ["scan_5"])
     flagged = {r.source for r in rows if PLANE_CENTRE_WARNING in r.warnings}
-    assert flagged == {"G0/cir0"}  # not the new rim fit, not the Detect / click one
-    assert all(r.used for r in rows)  # still exported
+    assert flagged == {"G0/cir0"}  # not the new rim fits, not the Detect / click one
+    assert all(r.used for r in rows)  # still exported, but said before export:
+    (w,) = [w for w in merged.warnings if "centre on the plane" in w]
+    assert w.startswith("1 exported rim fit(s)") and w.endswith(": scan_5 G0/cir0 S001")
 
 
 # --- hand-entered markers -------------------------------------------------------
