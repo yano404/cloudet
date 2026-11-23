@@ -39,12 +39,22 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 __all__ = [
     "PHOTOGRAMMETRY_VERSION",
     "UNITS",
+    "MatchPair",
+    "MatchResult",
     "PhotoPoint",
     "PhotoSet",
+    "Similarity",
+    "fit_similarity",
+    "llp_sticker_points",
+    "load_matches",
     "load_photogrammetry",
+    "match_auto",
+    "match_from_pairs",
+    "matches_path",
     "parse_photogrammetry_text",
     "photogrammetry_path",
     "read_photogrammetry_csv",
+    "save_matches",
     "save_photogrammetry",
 ]
 
@@ -286,3 +296,419 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
 def read_photogrammetry_csv(path: str | Path, *, units: str = "mm") -> list[PhotoPoint]:
     """:func:`parse_photogrammetry_text` of a CSV / TSV file."""
     return parse_photogrammetry_text(Path(path).read_text(encoding="utf-8-sig"), units=units)
+
+
+# --- the LLP stickers in the common frame ------------------------------------
+
+
+def llp_sticker_points(markers, transforms: dict) -> dict[str, np.ndarray]:
+    """``{sticker name: xyz}`` in the common frame: each used sticker
+    observation moved by its scan's transform (``x_common = T @ x``), the
+    observations of one sticker averaged. Scans without a transform are left out."""
+    acc: dict[str, list[np.ndarray]] = {}
+    for o in markers.observations:
+        if o.kind != "sticker" or not o.use or o.scan not in transforms:
+            continue
+        T = np.asarray(transforms[o.scan], dtype=np.float64)
+        acc.setdefault(o.marker, []).append(T[:3, :3] @ np.asarray(o.xyz, dtype=np.float64) + T[:3, 3])
+    return {m: np.mean(v, axis=0) for m, v in acc.items()}
+
+
+# --- similarity transforms ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Similarity:
+    """``x_common = scale * rotation @ x_photo + translation``."""
+
+    rotation: np.ndarray
+    translation: np.ndarray
+    scale: float = 1.0
+
+    def apply(self, x) -> np.ndarray:
+        x = np.asarray(x, dtype=np.float64)
+        return self.scale * x @ self.rotation.T + self.translation
+
+    def inverse(self) -> "Similarity":
+        Rt = self.rotation.T
+        return Similarity(Rt, -(Rt @ self.translation) / self.scale, 1.0 / self.scale)
+
+    def __eq__(self, other) -> bool:  # arrays: compare by value
+        return (isinstance(other, Similarity) and np.array_equal(self.rotation, other.rotation)
+                and np.array_equal(self.translation, other.translation) and self.scale == other.scale)
+
+
+def fit_similarity(src: np.ndarray, dst: np.ndarray, *, fixed_scale: bool = False) -> Similarity:
+    """Least-squares ``dst ≈ s R src + t`` (Umeyama); ``fixed_scale``: s = 1."""
+    src = np.asarray(src, dtype=np.float64).reshape(-1, 3)
+    dst = np.asarray(dst, dtype=np.float64).reshape(-1, 3)
+    if len(src) < 3:
+        raise ValueError("a similarity needs at least 3 point pairs")
+    ms, md = src.mean(axis=0), dst.mean(axis=0)
+    a, b = src - ms, dst - md
+    U, S, Vt = np.linalg.svd(b.T @ a)
+    D = np.eye(3)
+    if np.linalg.det(U @ Vt) < 0:
+        D[2, 2] = -1.0
+    R = U @ D @ Vt
+    var = float(np.sum(a * a))
+    s = 1.0 if fixed_scale or var <= 0 else float(np.sum(S * np.diag(D)) / var)
+    return Similarity(R, md - s * R @ ms, s)
+
+
+# --- matching ----------------------------------------------------------------
+
+MATCHES_VERSION = 1
+MATCHES_FILE = "photogrammetry_matches.json"
+# a pair this close to the limit (share of it), or a point left out this close, is warned
+NEAR_LIMIT = 0.7
+# a second overlay with this share of the best one's matches: the layout may be symmetric
+SYMMETRY_SHARE = 0.8
+STATES = ("auto", "fixed", "excluded")
+
+
+@dataclass(frozen=True)
+class MatchPair:
+    """Photogrammetry point ``photo`` is LLP sticker ``marker``. ``state``:
+    ``auto`` (found), ``fixed`` (kept by every matching), ``excluded`` (not
+    used; its point and sticker stay unmatched)."""
+
+    photo: str
+    marker: str
+    distance_mm: float | None = None
+    state: str = "auto"
+
+    def __post_init__(self) -> None:
+        if self.state not in STATES:
+            raise ValueError(f"pair {self.photo}–{self.marker}: state must be one of {', '.join(STATES)}")
+
+
+@dataclass
+class MatchResult:
+    """Which photogrammetry point is which sticker, and the similarity
+    (photogrammetry frame → common frame) of the used pairs."""
+
+    similarity: Similarity
+    pairs: list[MatchPair]
+    tolerance_mm: float
+    fixed_scale: bool = False
+    unmatched_photo: list[str] = field(default_factory=list)
+    unmatched_markers: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    best_matches: int = 0
+    second_matches: int = 0
+
+    def used_pairs(self) -> list[MatchPair]:
+        return [p for p in self.pairs if p.state != "excluded"]
+
+    @property
+    def rms_mm(self) -> float:
+        d = [p.distance_mm for p in self.used_pairs() if p.distance_mm is not None]
+        return float(np.sqrt(np.mean(np.square(d)))) if d else float("nan")
+
+    @property
+    def max_mm(self) -> float:
+        d = [p.distance_mm for p in self.used_pairs() if p.distance_mm is not None]
+        return float(max(d)) if d else float("nan")
+
+
+def _triangles(P: np.ndarray, k: int):
+    """Triangles of each point with pairs of its ``k`` nearest neighbours:
+    ``(i, j, l)`` index triples, the vertices ordered by the length of the
+    side opposite them (shortest first), and the sorted side lengths."""
+    from scipy.spatial import cKDTree
+
+    if len(P) < 3:
+        return np.zeros((0, 3), dtype=np.int64), np.zeros((0, 3))
+    _, nn = cKDTree(P).query(P, k=min(k + 1, len(P)))
+    tris = set()
+    for i, row in enumerate(nn):
+        nb = [int(j) for j in row[1:]]
+        for a in range(len(nb)):
+            for b in range(a + 1, len(nb)):
+                tris.add(tuple(sorted((i, nb[a], nb[b]))))
+    T = np.array(sorted(tris), dtype=np.int64).reshape(-1, 3)
+    # side opposite each vertex
+    opp = np.stack([np.linalg.norm(P[T[:, 1]] - P[T[:, 2]], axis=1),
+                    np.linalg.norm(P[T[:, 0]] - P[T[:, 2]], axis=1),
+                    np.linalg.norm(P[T[:, 0]] - P[T[:, 1]], axis=1)], axis=1)
+    order = np.argsort(opp, axis=1)
+    return np.take_along_axis(T, order, axis=1), np.take_along_axis(opp, order, axis=1)
+
+
+def _assign(A: np.ndarray, B: np.ndarray, S: Similarity, tol: float, free_a, free_b) -> list[tuple[int, int, float]]:
+    """One-to-one ``(a, b, distance)`` of B (moved by S) to A within ``tol``,
+    nearest first, among the free indices."""
+    from scipy.spatial import cKDTree
+
+    fa, fb = np.asarray(sorted(free_a), dtype=np.int64), np.asarray(sorted(free_b), dtype=np.int64)
+    if not len(fa) or not len(fb):
+        return []
+    tree = cKDTree(A[fa])
+    moved = S.apply(B[fb])
+    cand = []
+    for jb, nbrs in enumerate(tree.query_ball_point(moved, tol)):
+        for ia in nbrs:
+            cand.append((float(np.linalg.norm(A[fa[ia]] - moved[jb])), int(fa[ia]), int(fb[jb])))
+    cand.sort()
+    used_a, used_b, out = set(), set(), []
+    for d, a, b in cand:
+        if a not in used_a and b not in used_b:
+            used_a.add(a)
+            used_b.add(b)
+            out.append((a, b, d))
+    return out
+
+
+def _refine(A, B, S, tol, free_a, free_b, fixed, fixed_scale, rounds=10):
+    """Alternate one-to-one matching and the similarity of the matched (and fixed) pairs."""
+    pairs = []
+    for _ in range(rounds):
+        pairs = _assign(A, B, S, tol, free_a, free_b)
+        both = [(a, b) for a, b, _ in pairs] + list(fixed)
+        if len(both) < 3:
+            break
+        new = fit_similarity(B[[b for _, b in both]], A[[a for a, _ in both]], fixed_scale=fixed_scale)
+        if (np.allclose(new.rotation, S.rotation, atol=1e-12) and np.allclose(new.translation, S.translation, atol=1e-9)
+                and abs(new.scale - S.scale) < 1e-12):
+            S = new
+            break
+        S = new
+    return S, _assign(A, B, S, tol, free_a, free_b)
+
+
+def _hypotheses(A, B, tol_side, fixed_scale, k, max_hypotheses, seed):
+    """Similarities from triangles of A and B whose side ratios (and, with a
+    fixed scale, lengths) agree."""
+    from scipy.spatial import cKDTree
+
+    ta, la = _triangles(A, k)
+    tb, lb = _triangles(B, k)
+    if not len(ta) or not len(tb):
+        return []
+
+    def usable(L, scale_tol):
+        c = L[:, 2]
+        return ((L[:, 0] / c > 0.25) & ((L[:, 1] - L[:, 0]) > 2 * scale_tol)
+                & ((L[:, 2] - L[:, 1]) > 2 * scale_tol))
+
+    ka = usable(la, tol_side)
+    # B's lengths are in its own units: its side tolerance in those units is
+    # unknown before the scale is; use the same share of its longest side.
+    rel = tol_side / np.median(la[:, 2])
+    kb = usable(lb, rel * np.median(lb[:, 2]))
+    ta, la, tb, lb = ta[ka], la[ka], tb[kb], lb[kb]
+    if not len(ta) or not len(tb):
+        return []
+    da = la[:, :2] / la[:, 2:]
+    db = lb[:, :2] / lb[:, 2:]
+    radius = 3.0 * tol_side / la[:, 2]  # ratio error from the sides' error
+    tree = cKDTree(db)
+    cand = []
+    for i, js in enumerate(tree.query_ball_point(da, radius)):
+        for j in js:
+            if fixed_scale and abs(la[i, 2] - lb[j, 2]) > 3.0 * tol_side:
+                continue
+            cand.append((i, j))
+    rng = np.random.default_rng(seed)
+    if len(cand) > max_hypotheses:
+        cand = [cand[k] for k in rng.choice(len(cand), max_hypotheses, replace=False)]
+    out = []
+    for i, j in cand:
+        S = fit_similarity(B[tb[j]], A[ta[i]], fixed_scale=fixed_scale)
+        if S.scale > 0 and np.all(np.linalg.norm(S.apply(B[tb[j]]) - A[ta[i]], axis=1) < 3.0 * tol_side):
+            out.append(S)
+    return out
+
+
+def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, excluded, fixed_scale, best, second) -> MatchResult:
+    """The result of a matching, with its warnings."""
+    from scipy.spatial import cKDTree
+
+    out_pairs = [MatchPair(names_b[b], names_a[a], round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6), "fixed")
+                 for a, b in fixed_pairs]
+    out_pairs += [MatchPair(names_b[b], names_a[a], round(d, 6)) for a, b, d in sorted(pairs, key=lambda t: names_b[t[1]])]
+    out_pairs += [MatchPair(p.photo, p.marker, p.distance_mm, "excluded") for p in excluded]
+    matched_a = {a for a, _, _ in pairs} | {a for a, _ in fixed_pairs}
+    matched_b = {b for _, b, _ in pairs} | {b for _, b in fixed_pairs}
+    left_a = [i for i in range(len(A)) if i not in matched_a]
+    left_b = [j for j in range(len(B)) if j not in matched_b]
+    warnings = []
+    for p in out_pairs:
+        if p.state != "excluded" and p.distance_mm is not None and p.distance_mm > NEAR_LIMIT * tol:
+            warnings.append(f"{p.photo}–{p.marker}: {p.distance_mm:.2f} mm apart, near the limit {tol:g} mm")
+    if left_a and left_b:
+        tree = cKDTree(A[left_a])
+        d, ia = tree.query(S.apply(B[left_b]))
+        for jb, (dist, i) in enumerate(zip(d, ia)):
+            if dist <= tol / NEAR_LIMIT:
+                warnings.append(f"{names_b[left_b[jb]]} (not matched): {names_a[left_a[i]]} is {dist:.2f} mm away, "
+                                f"just beyond the limit {tol:g} mm")
+    if second >= SYMMETRY_SHARE * best and best > 0:
+        warnings.append(f"the layout may be symmetric: another overlay matches {second} points against {best} "
+                        "(check the pairs, or give 3 pairs by hand)")
+    excl_b = {p.photo for p in excluded}
+    excl_a = {p.marker for p in excluded}
+    return MatchResult(
+        similarity=S, pairs=out_pairs, tolerance_mm=tol, fixed_scale=fixed_scale,
+        unmatched_photo=sorted(names_b[j] for j in left_b if names_b[j] not in excl_b) + sorted(excl_b),
+        unmatched_markers=sorted(names_a[i] for i in left_a if names_a[i] not in excl_a) + sorted(excl_a),
+        warnings=warnings, best_matches=best, second_matches=second,
+    )
+
+
+def _split_previous(previous: MatchResult | None, llp, photo):
+    fixed = [p for p in (previous.pairs if previous else []) if p.state == "fixed" and p.marker in llp and p.photo in photo]
+    excluded = [p for p in (previous.pairs if previous else []) if p.state == "excluded"]
+    return fixed, excluded
+
+
+def match_auto(
+    llp: dict,
+    photo: dict,
+    *,
+    tolerance_mm: float = 2.0,
+    sigma_mm: float = 0.3,
+    fixed_scale: bool = False,
+    previous: MatchResult | None = None,
+    neighbours: int = 7,
+    max_hypotheses: int = 4000,
+    seed: int = 0,
+) -> MatchResult:
+    """Match photogrammetry points to LLP stickers by their layout alone.
+
+    ``llp``: ``{sticker: xyz}`` in the common frame (mm, see
+    :func:`llp_sticker_points`); ``photo``: ``{point: xyz}`` in the
+    photogrammetry frame. Triangles of near points whose side ratios agree
+    (within what ``sigma_mm`` per point on both sides allows) give
+    similarity hypotheses; the one that brings most points within
+    ``tolerance_mm`` wins (RANSAC), is refitted on all of them, and every
+    point is paired one-to-one with the nearest sticker within
+    ``tolerance_mm``. ``fixed_scale``: scale 1 (the same units on both
+    sides). ``previous``: its ``fixed`` pairs are kept and its ``excluded``
+    ones stay out. A second overlay nearly as good is warned (symmetry).
+    """
+    names_a, names_b = list(llp), list(photo)
+    A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
+    B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
+    ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
+    fixed, excluded = _split_previous(previous, llp, photo)
+    fixed_idx = [(ia[p.marker], ib[p.photo]) for p in fixed]
+    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in excluded if p.marker in ia}
+    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in excluded if p.photo in ib}
+    tol_side = float(np.sqrt(2.0) * sigma_mm)
+
+    scored = []
+    for S in _hypotheses(A, B, tol_side, fixed_scale, neighbours, max_hypotheses, seed):
+        hits = _assign(A, B, S, tolerance_mm, free_a, free_b)
+        scored.append((len(hits), S, frozenset((a, b) for a, b, _ in hits)))
+    if not scored:
+        raise ValueError("no layout match found (too few points, or triangles too regular); give 3 pairs by hand")
+    scored.sort(key=lambda t: -t[0])
+    best_n, best_S, best_set = scored[0]
+    second = 0
+    for n, _S, hit in scored[1:]:
+        if len(hit & best_set) < 0.5 * max(len(best_set), 1):  # another overlay, not the same one again
+            second = n
+            break
+    if best_n < 3:
+        raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
+    S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
+    return _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, excluded, fixed_scale,
+                   len(pairs) + len(fixed_idx), second)
+
+
+def match_from_pairs(
+    llp: dict,
+    photo: dict,
+    pairs,
+    *,
+    tolerance_mm: float = 2.0,
+    fixed_scale: bool = False,
+    previous: MatchResult | None = None,
+) -> MatchResult:
+    """Match from ``pairs`` given by hand (``(sticker, point)``, at least 3):
+    their similarity, then every other point paired as in :func:`match_auto`.
+    The given pairs are ``fixed``."""
+    pairs = list(dict.fromkeys(tuple(p) for p in pairs))
+    if len(pairs) < 3:
+        raise ValueError("give at least 3 pairs (sticker, photogrammetry point)")
+    for m, p in pairs:
+        if m not in llp:
+            raise ValueError(f"no sticker {m!r} in the registered stickers")
+        if p not in photo:
+            raise ValueError(f"no photogrammetry point {p!r}")
+    names_a, names_b = list(llp), list(photo)
+    A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
+    B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
+    ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
+    _, excluded = _split_previous(previous, llp, photo)
+    excluded = [p for p in excluded if (p.marker, p.photo) not in pairs]
+    fixed_idx = [(ia[m], ib[p]) for m, p in pairs]
+    S = fit_similarity(B[[b for _, b in fixed_idx]], A[[a for a, _ in fixed_idx]], fixed_scale=fixed_scale)
+    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in excluded if p.marker in ia}
+    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in excluded if p.photo in ib}
+    S, found = _refine(A, B, S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
+    return _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, excluded, fixed_scale,
+                   len(found) + len(fixed_idx), 0)
+
+
+def matches_path(root: str | Path) -> Path:
+    """``<root>/registration/photogrammetry_matches.json``."""
+    return Path(root) / "registration" / MATCHES_FILE
+
+
+def save_matches(root: str | Path, res: MatchResult) -> Path:
+    """Write ``registration/photogrammetry_matches.json`` (atomic). Edit a
+    pair's ``state`` by hand (``fixed`` / ``excluded``); matching again keeps it."""
+    S = res.similarity
+    doc = {
+        "version": MATCHES_VERSION,
+        "units": "mm",
+        "tolerance_mm": float(res.tolerance_mm),
+        "fixed_scale": bool(res.fixed_scale),
+        "similarity": {"rotation": [[float(v) for v in row] for row in S.rotation],
+                       "translation": [float(v) for v in S.translation], "scale": float(S.scale)},
+        "matches": {"best": int(res.best_matches), "second": int(res.second_matches),
+                    "rms_mm": None if not np.isfinite(res.rms_mm) else round(res.rms_mm, 6),
+                    "max_mm": None if not np.isfinite(res.max_mm) else round(res.max_mm, 6)},
+        "pairs": [{"photo": p.photo, "marker": p.marker, "state": p.state,
+                   **({"distance_mm": p.distance_mm} if p.distance_mm is not None else {})} for p in res.pairs],
+        "unmatched_photo": list(res.unmatched_photo),
+        "unmatched_markers": list(res.unmatched_markers),
+        "warnings": list(res.warnings),
+    }
+    return write_json_atomic(matches_path(root), doc)
+
+
+def load_matches(root: str | Path) -> MatchResult | None:
+    """Read ``registration/photogrammetry_matches.json``; ``None`` if absent."""
+    path = matches_path(root)
+    if not path.is_file():
+        return None
+    doc = read_json(path)
+    try:
+        if int(doc.get("version", 1)) > MATCHES_VERSION:
+            raise ValueError(f"unsupported version {doc.get('version')}")
+        sim = doc["similarity"]
+        S = Similarity(np.asarray(sim["rotation"], dtype=np.float64), np.asarray(sim["translation"], dtype=np.float64),
+                       float(sim.get("scale", 1.0)))
+        pairs = [MatchPair(str(d["photo"]), str(d["marker"]), d.get("distance_mm"), str(d.get("state", "auto")))
+                 for d in doc.get("pairs", [])]
+        seen_p, seen_m = set(), set()
+        for p in pairs:
+            if p.state == "excluded":
+                continue
+            if p.photo in seen_p or p.marker in seen_m:
+                raise ValueError(f"pair {p.photo}–{p.marker}: point or sticker used twice")
+            seen_p.add(p.photo)
+            seen_m.add(p.marker)
+        m = doc.get("matches", {})
+        return MatchResult(
+            similarity=S, pairs=pairs, tolerance_mm=float(doc.get("tolerance_mm", 2.0)),
+            fixed_scale=bool(doc.get("fixed_scale", False)),
+            unmatched_photo=list(doc.get("unmatched_photo", [])), unmatched_markers=list(doc.get("unmatched_markers", [])),
+            warnings=list(doc.get("warnings", [])), best_matches=int(m.get("best", 0)), second_matches=int(m.get("second", 0)),
+        )
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"{path}: {e}") from None
