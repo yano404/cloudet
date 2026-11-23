@@ -51,8 +51,8 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
-from cloudet.project.model import PHASES, DiskGroupRepository, thaw
-from cloudet.registration.stickers import is_quick_fit, marker_point, measure_marker_point, rim_check, with_rim_quality
+from cloudet.project.model import PHASES, DiskGroupRepository
+from cloudet.registration.stickers import measure_scan_markers
 from cloudet.project.session import CloudRamCache, cloud_cache_key
 from cloudet.project.store import SourceInfo
 from cloudet.registration.markers import load_markers
@@ -1391,23 +1391,7 @@ class MultiScanPanel:
         sid = win._ms_current
         if sid is None or len(win.full_points) == 0:
             raise ValueError("open a scan (with its cloud) first")
-        edits, unmeasurable = [], []
-        for g in win.model.groups():
-            feats = [(k, thaw(c)) for k, c in enumerate(g.entities("circle"))
-                     if "circular_feature" in (c.get("reasons") or ())]
-            if not feats:
-                continue
-            pts = win.full_points[g.indices]
-            for k, c in feats:
-                new = {"dot": measure_marker_point(c, pts)}
-                if marker_point(new) is None:
-                    unmeasurable.append(f"{g.name}/{c.get('name', k)}")
-                if not is_quick_fit(c):  # rim fits: scan lines and an independent centre too
-                    new["rim_check"] = rim_check(c, pts, g.indices, features=win.settings.features)
-                    new["feature_quality"] = with_rim_quality(c.get("feature_quality"), new["rim_check"])
-                changes = {key: val for key, val in new.items() if val != c.get(key)}
-                if changes:
-                    edits.append((g.id, int(c.get("circle_index", k)), changes))
+        edits, unmeasurable = measure_scan_markers(win.model.groups(), win.full_points, win.settings.features)
         if edits:
             with win.model.transaction():
                 for gid, index, changes in edits:

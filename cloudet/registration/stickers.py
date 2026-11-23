@@ -38,6 +38,7 @@ from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
 __all__ = [
+    "measure_scan_markers",
     "with_rim_quality",
     "rim_check_warnings",
     "rim_check",
@@ -185,6 +186,38 @@ def with_rim_quality(quality: Mapping | None, chk: Mapping) -> dict:
     coverages (``None`` without one), not placeholders."""
     det = chk.get("detect") or {}
     return {**dict(quality or {}), **{k: det.get(k) for k in ("mismatch", "feature_coverage", "ring_coverage")}}
+
+
+def measure_scan_markers(groups, points: np.ndarray, features=None) -> tuple[list, list[str]]:
+    """What Measure marker points changes in one scan (its cloud ``points``).
+
+    ``groups``: model groups (``id``, ``name``, ``indices``, ``entities``).
+    Every circular feature gets its ``dot``; rim fits also their
+    ``rim_check`` and the ``feature_quality`` it gives. Returns ``(edits,
+    unmeasurable)``: ``(group id, circle index, changed fields)`` for the
+    circles whose record would change, and ``group/name`` of those left
+    without a marker point.
+    """
+    from cloudet.project.model import thaw
+
+    edits, unmeasurable = [], []
+    for g in groups:
+        feats = [(k, thaw(c)) for k, c in enumerate(g.entities("circle"))
+                 if "circular_feature" in (c.get("reasons") or ())]
+        if not feats:
+            continue
+        pts = points[g.indices]
+        for k, c in feats:
+            new = {"dot": measure_marker_point(c, pts)}
+            if marker_point(new) is None:
+                unmeasurable.append(f"{g.name}/{c.get('name', k)}")
+            if not is_quick_fit(c):
+                new["rim_check"] = rim_check(c, pts, g.indices, features=features)
+                new["feature_quality"] = with_rim_quality(c.get("feature_quality"), new["rim_check"])
+            changes = {key: val for key, val in new.items() if val != c.get(key)}
+            if changes:
+                edits.append((g.id, int(c.get("circle_index", k)), changes))
+    return edits, unmeasurable
 
 
 def rim_check_warnings(c: Mapping) -> list[str]:
