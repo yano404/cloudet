@@ -779,3 +779,22 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
     assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
     assert len(load_phase_docs(root, "scan_5", PHASE_MEASURE)) == 1
     assert win.markers_dock.isVisibleTo(win)
+
+
+def test_the_report_says_which_circles_fitting_by_hand_can_fix(tmp_path):
+    """A rim fit whose Detect start or finish failed: fit it by hand; one
+    without silver-dot points: fitting does not help."""
+    from cloudet.registration import Scan, ScanSet
+    from cloudet.registration.report import _not_exported
+
+    root = _root(tmp_path)
+    finish = dict(_feature(0, (100.0, 0.0, 0.0)), rim_finish={"failed": "the narrow-band rim fit moved 1.04 mm",
+                                                              "moved_mm": 1.04})
+    refit = dict(_feature(1, (300.0, 0.0, 0.0)), reasons=["circular_feature", "detect"],
+                 rim_refit={"failed": "the rim fit moved 2.79 mm", "moved_mm": 2.79})
+    no_dot = dict(_feature(2, (500.0, 0.0, 0.0)), dot=_dot((500.0, 0.0, 0.0), None, n_dot=0))
+    _save_project(scan_dir(root, "scan_5"), [finish, refit, no_dot])
+    by = {x["circle"]: x for x in _not_exported(root, load_scans(root))}
+    assert by["G0/cir0"]["fix"].startswith("fit it by hand") and by["G0/cir0"]["moved_mm"] == 1.04
+    assert by["G0/cir1"]["fix"].startswith("fit it by hand") and by["G0/cir1"]["moved_mm"] == 2.79
+    assert by["G0/cir2"]["fix"].startswith("fitting cannot")

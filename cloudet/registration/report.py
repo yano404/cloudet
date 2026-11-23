@@ -44,13 +44,15 @@ def _not_exported(root: Path, scans) -> list[dict]:
     for r in rows:
         if not (r.selected and not r.used):
             continue
-        refit = circles.get((r.scan, r.source), {}).get("rim_refit") or {}
+        c = circles.get((r.scan, r.source), {})
+        failed = next((rec for rec in (c.get("rim_refit") or {}, c.get("rim_finish") or {}) if rec.get("failed")), {})
+        by_hand = bool(failed) or r.quick_fit
         out.append({
             "scan": r.scan, "circle": r.source, "name": r.name,
             "reason": next((w for w in r.warnings if "not exported" in w), "not exported"),
-            "moved_mm": refit.get("moved_mm"),
-            "fix": ("fit it by hand (Fit marker on a rim selection)" if refit.get("failed") or r.quick_fit
-                    else "fitting cannot fix it (no marker point)"),
+            "moved_mm": failed.get("moved_mm"),
+            "fix": "fit it by hand (Fit marker on a rim selection)" if by_hand
+                   else "fitting cannot fix it (no marker point)",
         })
     return out
 
