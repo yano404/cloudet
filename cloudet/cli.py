@@ -4,6 +4,7 @@ Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
     cloudet register <project> [--force] [--adjust-only] [--[no-]hold-sticker-normal] …
+    cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
     cloudet migrate <project> [--recipe FILE] [--geometry FILE] [--dry-run]
     cloudet convert <input> [<input> ...] [-o OUT] [--force]
@@ -104,6 +105,73 @@ def build_register_parser() -> argparse.ArgumentParser:
             help=f"a-priori sticker noise {where} (mm)",
         )
     return p
+
+
+def build_photogrammetry_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudet photogrammetry",
+        description=(
+            "Photogrammetry points of the stickers: import them into "
+            "registration/photogrammetry.json, and match them to the registered "
+            "stickers (registration/photogrammetry_matches.json). cloudet register "
+            "then adjusts with them."
+        ),
+    )
+    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    sub = p.add_subparsers(dest="action", required=True)
+    imp = sub.add_parser("import", help="read a CSV / TSV (name, x, y, z[, sigma_mm | sx, sy, sz][, use][, note])")
+    imp.add_argument("file", help="CSV / TSV file")
+    imp.add_argument("--units", default=None, help="units of its coordinates (default: settings photogrammetry_units)")
+    m = sub.add_parser("match", help="match the points to the stickers of the last registration")
+    m.add_argument("--pair", nargs="+", metavar="STICKER=POINT", default=None,
+                   help="3 or more pairs given by hand; the rest is matched from them (default: automatic)")
+    return p
+
+
+def _run_photogrammetry(argv: list[str]) -> int:
+    from cloudet.project.store import load_settings
+    from cloudet.registration.photogrammetry import (
+        PhotoSet,
+        load_photogrammetry,
+        match_project,
+        photogrammetry_path,
+        read_photogrammetry_csv,
+        save_photogrammetry,
+    )
+
+    args = build_photogrammetry_parser().parse_args(argv)
+    project = Path(args.project_dir)
+    params = load_settings(project).registration
+    try:
+        if args.action == "import":
+            units = args.units or params.photogrammetry_units
+            points = read_photogrammetry_csv(args.file, units=units)
+            old = load_photogrammetry(project)
+            path = save_photogrammetry(project, PhotoSet(points))
+            print(f"read {len(points)} points ({units}) into {path}"
+                  + (f" (replaced {len(old.points)})" if old is not None else ""))
+            if (project / "registration" / "photogrammetry_matches.json").is_file():
+                print("note: match again: pairs of points that changed stop the adjustment until then")
+            return 0
+        pairs = None
+        if args.pair:
+            pairs = []
+            for item in args.pair:
+                if "=" not in item:
+                    raise ValueError(f"{item!r}: give STICKER=POINT")
+                m, pt = item.split("=", 1)
+                pairs.append((m.strip(), pt.strip()))
+        res = match_project(project, params, pairs=pairs)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    S = res.similarity
+    print(f"{len(res.used_pairs())} matched (RMS {res.rms_mm * 1e3:.0f} um, max {res.max_mm * 1e3:.0f} um); "
+          f"scale {S.scale:.6f}; {len(res.unmatched_photo)} points and {len(res.unmatched_markers)} stickers not matched")
+    for w in res.warnings:
+        print(f"  warning: {w}")
+    print(f"wrote {photogrammetry_path(project).with_name('photogrammetry_matches.json')}")
+    return 0
 
 
 def build_reduce_parser() -> argparse.ArgumentParser:
@@ -312,6 +380,13 @@ def _run_register(argv: list[str]) -> int:
             f"std<={d.translation_std_max_mm * 1e3:.1f} um, {d.rotation_std_max_rad * 1e6:.1f} urad"
         )
         print(f"  {sid:10s} {tag}")
+    ph = adj.photogrammetry
+    if ph is not None and ph.covariance.size:
+        sd = "held" if ph.scale_std is None else f"±{ph.scale_std * 1e6:.0f} ppm"
+        print(f"  photogrammetry: {len(ph.residuals)} points, scale {ph.similarity.scale:.6f} ({sd}), "
+              f"rotation ±{ph.rotation_std_rad * 1e6:.0f} urad, translation ±{ph.translation_std_mm * 1e3:.0f} um")
+    elif ph is not None:
+        print(f"  photogrammetry: none of its {len(ph.unused)} matched points is on a sticker a scan observes")
     print(f"wrote {transforms_path(project)}")
     return 0
 
@@ -457,6 +532,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "reduce":
         return _run_reduce(argv[1:])
+
+    if argv and argv[0] == "photogrammetry":
+        return _run_photogrammetry(argv[1:])
 
     if argv and argv[0] == "migrate":
         return _run_migrate(argv[1:])

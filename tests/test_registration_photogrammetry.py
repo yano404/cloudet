@@ -513,3 +513,33 @@ def load_markers_(root):
 
     return load_markers(root)
 
+
+
+def test_cli_imports_matches_and_adjusts_with_photogrammetry(tmp_path, capsys):
+    """cloudet photogrammetry <project> import <csv> [--units] / match [--pair STICKER=POINT …],
+    then cloudet register --adjust-only uses it."""
+    from cloudet.cli import main
+
+    root, truth = _project(tmp_path / "p")
+    points = load_photogrammetry(root).points
+    photogrammetry_path(root).unlink()
+    csv = tmp_path / "photo.csv"
+    csv.write_text("name,x,y,z,sigma_mm\n" + "".join(
+        f"{q.name},{q.xyz[0] / 1000},{q.xyz[1] / 1000},{q.xyz[2] / 1000},0.1\n" for q in points))
+    assert main(["register", str(root), "--adjust-only"]) == 0
+    capsys.readouterr()
+    assert main(["photogrammetry", str(root), "import", str(csv), "--units", "m"]) == 0
+    assert "30 points" in capsys.readouterr().out
+    assert load_photogrammetry(root).points[0].xyz[0] == pytest.approx(points[0].xyz[0])
+    assert main(["photogrammetry", str(root), "match"]) == 0
+    out = capsys.readouterr().out
+    assert "30 matched" in out
+    assert {p.photo: p.marker for p in load_matches(root).pairs} == truth
+    assert main(["register", str(root), "--adjust-only"]) == 0
+    out = capsys.readouterr().out
+    assert "photogrammetry" in out and "scale" in out
+    hand = [f"{m}={p}" for p, m in list(truth.items())[:3]]
+    assert main(["photogrammetry", str(root), "match", "--pair", *hand]) == 0
+    assert {(p.marker, p.photo) for p in load_matches(root).pairs if p.fixed} == {tuple(h.split("=")) for h in hand}
+    assert main(["photogrammetry", str(root), "match", "--pair", "nope=P00", "a=b", "c=d"]) == 1
+    assert "nope" in capsys.readouterr().err

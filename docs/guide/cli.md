@@ -65,6 +65,22 @@ first five change the ICP result; the rest only the adjustment.
 The sticker options override `settings.json` for one run only; the values used
 are recorded under `params` in `transforms.json`.
 
+### Photogrammetry
+
+```bash
+cloudet photogrammetry <project_dir> import points.csv [--units m]
+cloudet photogrammetry <project_dir> match [--pair S012=P7 S040=P19 S101=P3]
+```
+
+`import` reads a CSV / TSV (`name, x, y, z`, optionally `sigma_mm` or
+`sx, sy, sz`, `use`, `note`; coordinates in `--units`, default the setting
+`photogrammetry_units`) into `registration/photogrammetry.json`. `match`
+pairs the points with the stickers of the last registration (Adjust first)
+from their layout alone, or from 3 or more pairs given by hand, and writes
+`registration/photogrammetry_matches.json`; it prints the pairs' RMS and
+maximum, the scale and the warnings. `cloudet register` then adjusts with
+the matched points (see [Registration → Photogrammetry](registration.md#photogrammetry)).
+
 ### Batch reduction
 
 ```bash
