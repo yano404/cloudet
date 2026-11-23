@@ -13,12 +13,18 @@ from __future__ import annotations
 
 from dataclasses import asdict, fields
 
+import numpy as np
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QDockWidget,
+    QFileDialog,
+    QMessageBox,
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
@@ -44,7 +50,17 @@ from cloudet.registration.run import (
     load_edges,
     load_registration,
 )
-from cloudet.registration.photogrammetry import UNITS
+from cloudet.registration.photogrammetry import (
+    UNITS,
+    MatchPair,
+    PhotoSet,
+    load_matches,
+    load_photogrammetry,
+    match_project,
+    read_photogrammetry_csv,
+    save_matches,
+    save_photogrammetry,
+)
 from cloudet.ui.widgets import UI_STYLE
 
 EDGE_COLUMNS = ("Source", "Target", "Used", "Overlap", "Inliers", "Blocks", "RMS µm", "χ²/dof", "Note")
@@ -79,6 +95,51 @@ PHOTO_CHECK_FIELDS = (
      "Hold the photogrammetry scale at 1 (same units as the scans); otherwise it is estimated."),
     ("hold_photogrammetry", "Hold photo σ", "Variance components leave the photogrammetry noise as given."),
 )
+PHOTO_COLUMNS = ("Photo", "Sticker", "State", "Dist µm", "res n µm", "res t µm", "|res| µm")
+
+
+class _PairsDialog(QDialog):
+    """Three or more (sticker, photogrammetry point) pairs typed by hand."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Match from pairs")
+        lay = QVBoxLayout(self)
+        info = QLabel("At least 3 pairs, far apart and not in a line: the sticker name (S012) and "
+                      "the photogrammetry point name. The rest is matched from their similarity.")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        self.table = QTableWidget(3, 2, self)
+        self.table.setHorizontalHeaderLabels(["Sticker", "Photogrammetry point"])
+        for r in range(3):
+            for c in range(2):
+                self.table.setItem(r, c, QTableWidgetItem(""))
+        lay.addWidget(self.table)
+        add = QPushButton("Add row")
+        add.clicked.connect(lambda *_: self._add_row())
+        lay.addWidget(add)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _add_row(self) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        for c in range(2):
+            self.table.setItem(r, c, QTableWidgetItem(""))
+
+    def pairs(self) -> list[tuple[str, str]]:
+        out = []
+        for r in range(self.table.rowCount()):
+            m, p = (self.table.item(r, c).text().strip() if self.table.item(r, c) else "" for c in range(2))
+            if m or p:
+                if not (m and p):
+                    raise UserError(f"row {r + 1}: give both the sticker and the point")
+                out.append((m, p))
+        return out
+
+
 # Apply when matching / importing, not at Adjust.
 NOT_AT_ADJUST = frozenset({"photogrammetry_match_mm", "photogrammetry_units"})
 CHECK_FIELDS = (
@@ -145,6 +206,7 @@ class RegistrationPanel:
     _rg_worker: _EdgeWorker | None = None
     _rg_edges: EdgeSet | None = None
     _rg_doc: dict | None = None
+    rg_photo_table = None
 
     def _build_registration_dock(self) -> None:
         dock = QDockWidget("Registration", self.win)
@@ -295,6 +357,149 @@ class RegistrationPanel:
             grid.addWidget(cb, 2 + k // 2, 2 * (k % 2), 1, 2)
             self.rg_inputs[name] = cb
         lay.addLayout(grid)
+        btns = QHBoxLayout()
+        imp = QPushButton("Import CSV…")
+        imp.setObjectName("secondaryBtn")
+        imp.setToolTip("Read the photogrammetry points (name, x, y, z[, sigma_mm | sx, sy, sz][, use][, note]) "
+                       "into registration/photogrammetry.json.")
+        imp.clicked.connect(lambda: self.win._guard(lambda: self._rg_photo_import()))
+        match = QPushButton("Match")
+        match.setObjectName("secondaryBtn")
+        match.setToolTip("Find which point is which sticker from the layout alone (the frames share nothing), "
+                         "in the last adjustment's frame. Fixed and excluded pairs are kept.")
+        match.clicked.connect(lambda: self.win._guard(lambda: self._rg_photo_match()))
+        hand = QPushButton("Match from pairs…")
+        hand.setObjectName("secondaryBtn")
+        hand.setToolTip("Give 3 or more pairs by hand; the rest is matched from them.")
+        hand.clicked.connect(lambda: self.win._guard(self._rg_photo_match_by_hand))
+        for b in (imp, match, hand):
+            btns.addWidget(b)
+        btns.addStretch(1)
+        lay.addLayout(btns)
+        self.rg_photo_summary = QLabel("")
+        self.rg_photo_summary.setObjectName("muted")
+        self.rg_photo_summary.setWordWrap(True)
+        lay.addWidget(self.rg_photo_summary)
+        self.rg_photo_table = self._rg_table(PHOTO_COLUMNS)
+        self.rg_photo_table.setToolTip("Double-click a pair to exclude it (or use it again).")
+        self.rg_photo_table.cellDoubleClicked.connect(
+            lambda r, _c: self.win._guard(lambda: self._rg_photo_toggle(r)))
+        lay.addWidget(self.rg_photo_table, stretch=1)
+
+    # ------------------------------------------------------------------
+    # photogrammetry
+    # ------------------------------------------------------------------
+
+    def _rg_run_dialog(self, dlg) -> int:
+        return dlg.exec()
+
+    def _rg_photo_import(self, path=None) -> None:
+        root = self.win._ms_root
+        if root is None:
+            raise UserError("not a multi-scan project")
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self.win, "Photogrammetry points", str(root),
+                                                  "CSV / TSV (*.csv *.tsv *.txt);;All files (*)")
+            if not path:
+                return
+        params = self._rg_params()
+        self._rg_save_params(params)
+        points = read_photogrammetry_csv(path, units=params.photogrammetry_units)
+        old = load_photogrammetry(root)
+        if old is not None and old.points:
+            ans = QMessageBox.question(self.win, "Photogrammetry points",
+                                       f"Replace the {len(old.points)} photogrammetry points with {len(points)}?")
+            if ans != QMessageBox.Yes:
+                return
+        save_photogrammetry(root, PhotoSet(points, sigma_mm=None if old is None else old.sigma_mm))
+        self._rg_fill_photo()
+        self.win._status(f"photogrammetry: {len(points)} points read ({params.photogrammetry_units}); press Match")
+
+    def _rg_photo_match(self, pairs=None) -> None:
+        root = self.win._ms_root
+        if root is None:
+            raise UserError("not a multi-scan project")
+        params = self._rg_params()
+        self._rg_save_params(params)
+        try:
+            res = match_project(root, params, pairs=pairs)
+        except ValueError as e:
+            raise UserError(f"photogrammetry not matched: {e}") from e
+        self._rg_fill_photo()
+        self.win._status(f"photogrammetry: {len(res.used_pairs())} matched, RMS {res.rms_mm * 1e3:.0f} µm"
+                         + (f"; {len(res.warnings)} warning(s)" if res.warnings else "") + " — press Adjust")
+
+    def _rg_photo_match_by_hand(self) -> None:
+        dlg = _PairsDialog(self.win)
+        if self._rg_run_dialog(dlg) != QDialog.Accepted:
+            return
+        self._rg_photo_match(pairs=dlg.pairs())
+
+    def _rg_photo_toggle(self, row: int) -> None:
+        """Exclude a pair, or use an excluded one again (saved at once)."""
+        item = self.rg_photo_table.item(row, 0)
+        res = load_matches(self.win._ms_root) if self.win._ms_root is not None else None
+        if item is None or res is None:
+            return
+        photo = item.text()
+        pairs = [MatchPair(p.photo, p.marker, p.distance_mm, "auto" if p.state == "excluded" else "excluded")
+                 if p.photo == photo else p for p in res.pairs]
+        res.pairs = pairs
+        save_matches(self.win._ms_root, res)
+        self._rg_fill_photo()
+        self.win._status(f"photogrammetry {photo}: "
+                         f"{next(p.state for p in pairs if p.photo == photo)} — press Adjust")
+
+    def _rg_fill_photo(self) -> None:
+        if self.rg_photo_table is None:
+            return
+        root = self.win._ms_root
+        points = res = None
+        if root is not None:
+            try:
+                points, res = load_photogrammetry(root), load_matches(root)
+            except (OSError, ValueError) as e:
+                self.rg_photo_summary.setText(f"photogrammetry: {e}")
+                return
+        doc = (self.win._rg_doc or {}).get("photogrammetry") or {}
+        resid = {d["name"]: d for d in doc.get("points", [])}
+        parts = []
+        if points is None:
+            parts.append("No photogrammetry points (Import CSV…).")
+        else:
+            parts.append(f"{len(points.points)} points.")
+        if res is not None:
+            used = res.used_pairs()
+            parts.append(f"{len(used)} matched (RMS {res.rms_mm * 1e3:.0f} µm, max {res.max_mm * 1e3:.0f} µm; "
+                         f"{len(res.unmatched_photo)} points and {len(res.unmatched_markers)} stickers not matched).")
+            parts += [f"⚠ {w}" for w in res.warnings[:4]]
+            if len(res.warnings) > 4:
+                parts.append(f"… {len(res.warnings) - 4} more warning(s)")
+        if doc:
+            std = doc.get("std", {})
+            sim = doc.get("similarity", {})
+            parts.append(f"Adjusted: scale {sim.get('scale', 1.0):.6f}"
+                         + (f" ±{std['scale_ppm']:.0f} ppm" if std.get("scale_ppm") is not None else " (held)")
+                         + f", rotation ±{std.get('rotation_urad', 0):.0f} µrad, translation ±{std.get('translation_mm', 0) * 1e3:.0f} µm.")
+        self.rg_photo_summary.setText("  ".join(parts))
+        pairs = [] if res is None else res.pairs
+        t = self.rg_photo_table
+        t.setSortingEnabled(False)
+        t.setRowCount(len(pairs))
+
+        def um(v, fmt):
+            return "" if v is None else fmt.format(v * 1e3)
+
+        for i, p in enumerate(pairs):
+            d = resid.get(p.photo) if p.state != "excluded" else None
+            r3 = None if d is None else float(np.linalg.norm(d.get("residual_mm") or [0, 0, 0]))
+            cells = (p.photo, p.marker, p.state, um(p.distance_mm, "{:.0f}"),
+                     um(None if d is None else d.get("residual_normal_mm"), "{:+.0f}"),
+                     um(None if d is None else d.get("residual_tangent_mm"), "{:.0f}"), um(r3, "{:.0f}"))
+            for j, text in enumerate(cells):
+                it = _item(text, grey=p.state == "excluded", align_right=j >= 3)
+                t.setItem(i, j, it)
+        t.setSortingEnabled(True)
 
     def _rg_write_form(self, params: RegistrationParams) -> None:
         for name, box in self.rg_inputs.items():
@@ -367,6 +572,7 @@ class RegistrationPanel:
                 self.win._status(f"registration: {e}")
         self._rg_fill_edges()
         self._rg_fill_scans()
+        self._rg_fill_photo()
         self._rg_sync_buttons()
         self.win.scans_panel._ms_on_transforms_changed()
 

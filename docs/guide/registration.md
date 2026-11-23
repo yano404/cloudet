@@ -14,6 +14,8 @@ and for the occasional hand edit.
     markers.json              # marker observations (input)
     transforms.json           # per-scan transforms (output)
     transforms_<name>.json    # an adjustment kept for comparison (optional)
+    photogrammetry.json       # photogrammetry points of the stickers (optional input)
+    photogrammetry_matches.json  # which point is which sticker, the similarity (from Match)
 ```
 
 Coordinates are millimetres everywhere. Every scan keeps the coordinates of the
@@ -202,3 +204,46 @@ from cloudet.registration import load_markers, load_scans, check_scans, check_ma
 scans, markers = load_scans("proj"), load_markers("proj")
 issues = check_scans(scans, "proj") + check_markers(markers, scans)
 ```
+
+## Photogrammetry
+
+Photogrammetry measures the centre of each sticker's silver dot (no target
+thickness correction), the point a sticker's `xyz` is. Its frame (origin,
+axes, scale) and its point names have nothing in common with the scans'.
+
+`registration/photogrammetry.json`:
+
+```json
+{
+  "version": 1,
+  "units": "mm",
+  "sigma_mm": 0.2,
+  "points": [
+    {"name": "P7", "xyz": [1203.551, -88.120, 455.902]},
+    {"name": "P8", "xyz": [1190.003, 12.871, 455.611], "sigma_mm": 0.15},
+    {"name": "CODE3", "xyz": [0.0, 0.0, 0.0], "covariance": [[0.04, 0, 0], [0, 0.04, 0], [0, 0, 0.09]],
+     "use": false, "note": "coded target"}
+  ]
+}
+```
+
+`units` may be `mm`, `cm`, `m`, `um` or `in` (coordinates are read in mm);
+sigmas and covariances are mm / mm². A point without either gets the file's
+`sigma_mm`, else `photogrammetry_sigma_mm` of the settings.
+
+`registration/photogrammetry_matches.json` (written by Match) holds the
+similarity photogrammetry → common frame, the pairs (`photo`, `marker`,
+`distance_mm`, `state`: `auto`, `fixed` or `excluded`), the points and
+stickers left unmatched and the warnings. Edit a pair's `state` by hand:
+matching again keeps `fixed` pairs and leaves `excluded` ones out.
+
+In the adjustment each matched point is an observation `s R p + t = X_m` of
+its sticker's position; the similarity (7 unknowns, 6 with the scale held)
+is estimated with the scans and the stickers, and the photogrammetry is a
+variance class of its own (`photogrammetry`). The points are weighted by the
+inverse of one covariance matrix over all of them: independent points now,
+correlated photogrammetry errors (a smooth component with a correlation
+length) can be added to that matrix later. `transforms.json` gets the
+similarity, its 1σ (rotation, translation at the photogrammetry centroid,
+scale) and each point's residual along the sticker's normal and in its face.
+

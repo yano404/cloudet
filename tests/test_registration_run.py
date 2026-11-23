@@ -351,7 +351,7 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
 
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
@@ -752,3 +752,80 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
     win.scans_panel._markers_measure_points()               # the same points: no edit at all
     assert calls == [] and list(win.model.group(gid).entities("circle")) == list(got.values())
     assert "0 changed" in win.messages[-1]
+
+
+# ---------------------------------------------------------------- photogrammetry in the Registration dock
+
+
+def _photo_dock(tmp_path):
+    """The photogrammetry network project, its points as a CSV in metres
+    (not yet imported), and the dock on it."""
+    import test_registration_photogrammetry as tp
+
+    from cloudet.registration.photogrammetry import load_photogrammetry, photogrammetry_path
+
+    root, truth = tp._project(tmp_path / "photo")
+    points = load_photogrammetry(root).points
+    photogrammetry_path(root).unlink()
+    csv = tmp_path / "photo.csv"
+    csv.write_text("name,x,y,z\n" + "".join(f"{q.name},{q.xyz[0] / 1000},{q.xyz[1] / 1000},{q.xyz[2] / 1000}\n"
+                                             for q in points))
+    return root, truth, _Harness(root), csv
+
+
+def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp, tmp_path):
+    from cloudet.registration.photogrammetry import load_matches, load_photogrammetry
+
+    root, truth, win, csv = _photo_dock(tmp_path)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel.rg_inputs["variance_components"].setChecked(False)
+    panel._rg_photo_import(csv)
+    pts = load_photogrammetry(root)
+    assert len(pts.points) == 30 and pts.points[0].xyz[0] == pytest.approx(
+        float(csv.read_text().splitlines()[1].split(",")[1]) * 1000)
+    panel._rg_adjust()                      # the stickers' registration first
+    panel._rg_photo_match()
+    assert {p.photo: p.marker for p in load_matches(root).pairs} == truth
+    assert "30 matched" in panel.rg_photo_summary.text()
+    t = panel.rg_photo_table
+    assert t.rowCount() == 30
+    panel._rg_adjust()
+    assert win._rg_doc.get("photogrammetry") is not None
+    cols = [t.horizontalHeaderItem(j).text() for j in range(t.columnCount())]
+    row = {c: t.item(0, j).text() for j, c in enumerate(cols)}
+    assert row["res n µm"] != "" and row["State"] == "auto"
+    assert "scale" in panel.rg_photo_summary.text()
+
+    photo = t.item(0, 0).text()
+    t.cellDoubleClicked.emit(0, 0)          # exclude it
+    assert next(p for p in load_matches(root).pairs if p.photo == photo).state == "excluded"
+    panel._rg_adjust()
+    assert photo not in {d["name"] for d in win._rg_doc["photogrammetry"]["points"]}
+    i = next(k for k in range(t.rowCount()) if t.item(k, 0).text() == photo)
+    t.cellDoubleClicked.emit(i, 0)          # and back
+    assert next(p for p in load_matches(root).pairs if p.photo == photo).state == "auto"
+
+
+def test_registration_dock_matches_from_three_pairs_given_by_hand(qapp, tmp_path):
+    from cloudet.registration.photogrammetry import load_matches
+
+    root, truth, win, csv = _photo_dock(tmp_path)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel.rg_inputs["variance_components"].setChecked(False)
+    panel._rg_photo_import(csv)
+    panel._rg_adjust()
+    hand = [(m, p) for p, m in list(truth.items())[:3]]
+
+    def run(dlg):
+        for r, (m, p) in enumerate(hand):
+            dlg.table.item(r, 0).setText(m)
+            dlg.table.item(r, 1).setText(p)
+        return QDialog.Accepted
+
+    panel._rg_run_dialog = run
+    panel._rg_photo_match_by_hand()
+    res = load_matches(root)
+    assert {p.photo: p.marker for p in res.pairs} == truth
+    assert {(p.marker, p.photo) for p in res.pairs if p.state == "fixed"} == set(hand)

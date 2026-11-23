@@ -184,6 +184,25 @@ or is new (no `manifest.json` or saved groups):
   and rotation at the scan's center. Sticker σn / σt are the a-priori sticker
   noise along the face normal and in the face, from which variance components
   start; hold a part while few stickers are seen by several scans.
+- **PHOTOGRAMMETRY** (Registration dock) brings photogrammetry of the
+  stickers into the adjustment. **Import CSV…** reads the points (name, x,
+  y, z, optionally sigma_mm or sx, sy, sz, use, note; coordinates in *CSV
+  units*) into `registration/photogrammetry.json`. Its frame and names have
+  nothing in common with the scans', so **Match** finds which point is which
+  sticker from the layout alone, in the last adjustment's frame (Adjust
+  first): triangles of near points with matching side ratios, the
+  similarity that brings most points within *Match within* (RANSAC), then
+  one-to-one pairs. **Match from pairs…** starts from 3 or more pairs typed
+  by hand. The summary gives the pairs' RMS and maximum, the points and
+  stickers left unmatched, pairs near the limit and a second overlay nearly
+  as good (a symmetric layout). The table lists the pairs (double-click:
+  exclude / use again; saved in `registration/photogrammetry_matches.json`,
+  where `"state": "fixed"` keeps a pair through every matching). **Adjust**
+  then uses them (*Use photogrammetry*), with the similarity of the
+  photogrammetry frame unknown (*Hold photo scale* holds its scale at 1)
+  and the photogrammetry as a variance class of its own (*Photo σ*, *Hold
+  photo σ*); the table shows each point's residual along the sticker's
+  normal and in its face.
 - **Registered** (scan list) draws the checked scans where the last
   registration puts them relative to the open scan; off, as exported.
 
