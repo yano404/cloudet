@@ -1218,6 +1218,7 @@ class UvPanel:
         circle_entry = {
             **circle_to_json(circle),
             **centre_on,
+            "height_from": marker["height_from"],
             "name": name,
             "name_auto": True,
             "n_points": int(cir_res.n_inliers),

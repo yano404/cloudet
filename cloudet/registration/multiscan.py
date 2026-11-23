@@ -55,7 +55,9 @@ from cloudet.registration.scans import (
 from cloudet.registration.stickers import (
     MATCH_MM,
     NO_HEIGHT_WARNING,
+    BAND_HEIGHT_WARNING,
     PLANE_CENTRE_WARNING,
+    height_from_band,
     centre_on_plane,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
@@ -401,7 +403,8 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             mismatch=q.get("mismatch"),
             status=str(c.get("status") or ""),
             warnings=list(q.get("warnings") or []) + ([NO_HEIGHT_WARNING] if top is None else [])
-            + ([PLANE_CENTRE_WARNING] if centre_on_plane(c) else []) + (
+            + ([PLANE_CENTRE_WARNING] if centre_on_plane(c) else [])
+            + ([BAND_HEIGHT_WARNING] if height_from_band(c) else []) + (
                 [f"replaced by the rim fit {by} (not exported)"] if by
                 else [QUICK_FIT_WARNING] if quick else []),
             used=bool(select(c)) and by is None and top is not None,
@@ -460,6 +463,12 @@ def sticker_table(
             f"{len(on_plane)} exported rim fit(s) have their centre on the plane, so their surface "
             "centre may be off along the normal (Move centres to face in each scan, then save): "
             + ", ".join(on_plane)
+        )
+    band = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "") for r in rows if r.used and BAND_HEIGHT_WARNING in r.warnings]
+    if band:
+        merged.warnings.append(
+            f"{len(band)} exported circle(s) have their height from the band just inside the rim "
+            "(less certain): " + ", ".join(band)
         )
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:

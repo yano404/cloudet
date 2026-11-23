@@ -222,12 +222,13 @@ def _arm_and_click(w, xyz):
     return w.uv_panel._on_uv_click(u, v)
 
 
-def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False):
+def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False, print_hole=False):
     """A face with stickers whose rim is dense (as the rim fit sees real stickers).
 
     ``face_lift``: the face within 2.5 R of each sticker is that much above the
     fitted plane (a face that is not flat). ``ring_hole``: no face points just
-    outside the rims (where the rim fit measures the face).
+    outside the rims (where the rim fit measures the face). ``print_hole``: no
+    points within 0.72 R (a print that returned nothing).
     """
     rng = np.random.default_rng(3)
     pts = _face([(cx, cy, 0.3) for cx, cy in centers])
@@ -241,6 +242,8 @@ def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False):
         if ring_hole:
             r = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
             pts = pts[(r < 1.05 * R) | (r > 1.6 * R)]
+        if print_hole:
+            pts = pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) >= 0.72 * R]
     w = _Harness(pts, Plane(np.array([0.0, 0.0, 1.0]), 0.0))
     w.uv_panel._show_uv_for_selection()
     return w
@@ -286,6 +289,19 @@ def test_a_rim_fit_without_face_points_says_its_centre_is_on_the_plane(qapp):
     (c,) = w.circles()
     assert c["center_on"] == "plane" and c["center"][2] == pytest.approx(0.0, abs=1e-9)
     assert c["normal_offset_mm"] is None and not centre_on_plane(c)
+
+
+def test_a_rim_fit_over_a_print_hole_takes_its_height_from_the_band(qapp):
+    from cloudet.registration.stickers import height_from_band, marker_point
+
+    w = _rim_window(qapp, [(0.0, 0.0)], print_hole=True)
+    assert _arm_and_click(w, [1.0, 0.0, 0.0])
+    (c,) = w.circles()
+    assert height_from_band(c) and c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
+    assert marker_point(c)[2] == pytest.approx(0.3, abs=0.05)
+    w = _rim_window(qapp, [(0.0, 0.0)])
+    assert _arm_and_click(w, [1.0, 0.0, 0.0])
+    assert w.circles()[0]["height_from"] == "inside"
 
 
 def test_click_takes_the_sticker_under_it(qapp):

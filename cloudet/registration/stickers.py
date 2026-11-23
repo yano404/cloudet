@@ -44,6 +44,8 @@ __all__ = [
     "is_quick_fit",
     "centre_on_plane",
     "centre_to_face",
+    "BAND_HEIGHT_WARNING",
+    "height_from_band",
     "PLANE_CENTRE_WARNING",
     "RIM_FIT_REASONS",
     "marker_point",
@@ -101,6 +103,17 @@ PLANE_CENTRE_WARNING = (
 )
 
 
+BAND_HEIGHT_WARNING = (
+    "height from the band just inside the rim (no points further in): less certain than "
+    "a height from the inside (on the survey scans within 0.03 mm for 90 %, 0.2 mm at worst)"
+)
+
+
+def height_from_band(c: Mapping) -> bool:
+    """The sticker height was measured just inside the rim (core.circle.sticker_height)."""
+    return c.get("height_from") == "rim_band"
+
+
 def centre_on_plane(c: dict) -> bool:
     """A rim fit made before rim fits put their centre on the face around the sticker.
 
@@ -139,6 +152,7 @@ def centre_to_face(c: Mapping, group_points: np.ndarray) -> dict | None:
         **circle_to_json(on_face(circle, height["face_offset_mm"])),
         "center_on": "face",
         "normal_offset_mm": h,
+        "height_from": height["height_from"],
         "feature_quality": quality,
     }
 

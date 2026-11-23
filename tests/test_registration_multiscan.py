@@ -324,6 +324,27 @@ def test_older_rim_fits_are_flagged_for_their_plane_centre(tmp_path):
     assert w.startswith("1 exported rim fit(s)") and w.endswith(": scan_5 G0/cir0 S001")
 
 
+def test_heights_from_the_rim_band_are_exported_and_said(tmp_path):
+    from cloudet.registration.stickers import BAND_HEIGHT_WARNING
+
+    root = _root(tmp_path)
+    band = dict(_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
+                center_on="face", height_from="rim_band")
+    none = dict(_feature(1, (200.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
+                center_on="face", height_from=None, normal_offset_mm=None)
+    none["feature_quality"] = {**none.get("feature_quality", {}), "feature_height_mm": None}
+    inside = dict(_feature(2, (300.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
+                  center_on="face", height_from="inside")
+    _save_project(scan_dir(root, "scan_5"), [band, none, inside])
+    rows, merged = sticker_table(root, ["scan_5"])
+    by = {r.source: r for r in rows}
+    assert BAND_HEIGHT_WARNING in by["G0/cir0"].warnings and by["G0/cir0"].used
+    assert BAND_HEIGHT_WARNING not in by["G0/cir1"].warnings and not by["G0/cir1"].used  # no height at all
+    assert BAND_HEIGHT_WARNING not in by["G0/cir2"].warnings
+    (w,) = [w for w in merged.warnings if "band just inside the rim" in w]
+    assert w.startswith("1 exported circle(s)") and w.endswith(": scan_5 G0/cir0 S001")
+
+
 # --- hand-entered markers -------------------------------------------------------
 
 

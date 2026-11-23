@@ -362,3 +362,39 @@ def test_centre_to_face_without_a_face_ring_or_on_a_wrong_circle():
               {**rim, "center_on": "face"}):                                # already moved
         with pytest.raises(ValueError, match="not a rim fit"):
             centre_to_face(c, far)
+
+
+def _print_hole(pts, center=(5.0, -3.0), frac=0.72):
+    """The sticker's print returned no points: nothing within ``frac`` R."""
+    return pts[np.hypot(pts[:, 0] - center[0], pts[:, 1] - center[1]) >= frac * R]
+
+
+def test_sticker_height_falls_back_to_the_band_inside_the_rim():
+    from cloudet.core.circle import RIM_BAND, sticker_height
+
+    c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
+    full = _sticker_cloud(np.random.default_rng(0))
+    st = sticker_height(full, c)
+    assert st["height_from"] == "inside" and st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+
+    holed = _print_hole(full)
+    st = sticker_height(holed, c)
+    assert st["height_from"] == "rim_band" and st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+    assert st["n_inside"] == int(np.sum((np.hypot(holed[:, 0] - 5, holed[:, 1] + 3) >= RIM_BAND[0] * R)
+                                        & (np.hypot(holed[:, 0] - 5, holed[:, 1] + 3) < RIM_BAND[1] * R)))
+
+    st = sticker_height(_print_hole(full, frac=RIM_BAND[1] + 0.01), c)  # the band is empty too
+    assert st["normal_offset_mm"] is None and st["height_from"] is None
+
+
+def test_centre_to_face_gives_a_print_hole_sticker_its_height_from_the_band():
+    """As scan_2 S010: an old rim fit without height, no points inside the print."""
+    from cloudet.registration.stickers import centre_to_face, height_from_band, marker_point
+
+    pts = _print_hole(_sticker_cloud(np.random.default_rng(0)) + [0.0, 0.0, 0.25])
+    old = _cir(0, (5.0, -3.0, 0.0), "S010", diameter_mm=2 * R, normal_offset_mm=None,
+               reasons=["circular_feature", "uv_selection"])
+    assert marker_point(old) is None
+    new = {**old, **centre_to_face(old, pts)}
+    assert height_from_band(new) and new["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+    assert marker_point(new)[2] == pytest.approx(0.55, abs=0.01)
