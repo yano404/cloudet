@@ -128,6 +128,7 @@ or is new (no `manifest.json` or saved groups):
   single-scan project (groups, manifest, cache) into `scans/<scan_id>/`. The
   project must have been made on the same cloud (same point count) and the
   scan must not have groups yet.
+- Above the **Markers** table a line gives the counts (circles, exported stickers, cones, …, warnings); **Warnings (n)…** shows the export's warnings in full (each row's *Status* has its own).
 - The **Markers** dock lists every marker in one table (to look at; values
   are not edited there), with its class (*Class* shows one class or all):
   the marker circles of all scans (Fit marker, Detect; other circles are not

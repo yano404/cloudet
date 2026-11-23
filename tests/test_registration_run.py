@@ -351,7 +351,7 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPlainTextEdit, QVBoxLayout, QWidget  # noqa: E402
 
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
@@ -658,6 +658,29 @@ def test_markers_dock_lists_hand_entered_markers_with_the_stickers(qapp, project
     _t, rows = _marker_table(win)
     assert {r["Class"] for r in rows} == {"sticker"}
     combo.setCurrentText("All")
+
+
+def test_markers_summary_is_counts_only_and_warnings_open_on_demand(qapp, project, tmp_path):
+    """The line above the table is short (counts); the warnings, which can
+    list hundreds of circles, open from their button."""
+    root, win = _dock_with_markers(project, tmp_path)
+    sp = win.scans_panel
+    rows, merged = sp._mk_rows
+    assert merged.warnings  # M0 has no marker point: not exported, said
+    text = sp.mk_summary.text()
+    assert len(text) < 200 and "not exported" not in text
+    assert "1 circle" in text and "4 cones" in text and f"{len(merged.warnings)} warning" in text
+    assert sp.mk_warn_btn.isEnabled() and sp.mk_warn_btn.text() == f"Warnings ({len(merged.warnings)})…"
+    seen = {}
+
+    def run(dlg):
+        seen["text"] = dlg.findChild(QPlainTextEdit).toPlainText()
+        seen["read_only"] = dlg.findChild(QPlainTextEdit).isReadOnly()
+        return 0
+
+    sp._markers_run_dialog = run
+    sp.mk_warn_btn.click()
+    assert all(w in seen["text"] for w in merged.warnings) and seen["read_only"]
 
 
 def test_double_clicking_a_marker_row_opens_what_it_comes_from(qapp, project, tmp_path):

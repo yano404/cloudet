@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -1205,7 +1206,16 @@ class MultiScanPanel:
         self.mk_summary = QLabel("")
         self.mk_summary.setObjectName("muted")
         self.mk_summary.setWordWrap(True)
-        lay.addWidget(self.mk_summary)
+        self.mk_warn_btn = QPushButton("Warnings…")
+        self.mk_warn_btn.setObjectName("secondaryBtn")
+        self.mk_warn_btn.setEnabled(False)
+        self.mk_warn_btn.setToolTip("The export's warnings (stickers fitted twice, names that disagree, circles not "
+                                    "exported or exported with warnings). Each row's Status has its own.")
+        self.mk_warn_btn.clicked.connect(lambda: self.win._guard(self._markers_show_warnings, busy=False))
+        summary_row = QHBoxLayout()
+        summary_row.addWidget(self.mk_summary, stretch=1)
+        summary_row.addWidget(self.mk_warn_btn)
+        lay.addLayout(summary_row)
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Φ (mm)"))
@@ -1325,23 +1335,46 @@ class MultiScanPanel:
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
         quick = sum(1 for r in used if r.quick_fit)
-        text = (
-            f"{len(rows)} circles in {len(self._ms_scan_ids())} scans; {len(used)} exported "
-            f"as {len(merged.rows)} stickers, {multi} seen in 2+ scans."
-            + (f"  {quick} quick fit(s) to refit." if quick else "")
-        )
-        if merged.warnings:
-            text += f"  {len(merged.warnings)} warning(s): " + " | ".join(merged.warnings[:3])
-            if len(merged.warnings) > 3:
-                text += " …"
-        n_other = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
-        if n_other:
-            text += f"  {n_other} other observation(s) (cones, …) from markers.json."
-        self.mk_summary.setText(text)
+        # Counts only: the warnings can list hundreds of circles (each row's
+        # Status has its own); they open from the Warnings button.
+        others: dict[str, int] = {}
+        for o in merged.markers.observations:
+            if o.kind != STICKER_CLASS:
+                others[o.kind] = others.get(o.kind, 0) + 1
+        parts = [
+            f"{len(rows)} circles in {len(self._ms_scan_ids())} scans",
+            f"{len(used)} exported as {len(merged.rows)} stickers ({multi} in 2+ scans)",
+        ]
+        if quick:
+            parts.append(f"{quick} quick fit(s) to refit")
+        parts += [f"{n} {kind}s" for kind, n in sorted(others.items())]
+        n_warn = len(merged.warnings)
+        if n_warn:
+            parts.append(f"{n_warn} warning(s)")
+        self.mk_summary.setText("; ".join(parts) + ".")
+        self._mk_warnings = list(merged.warnings)
+        self.mk_warn_btn.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
+        self.mk_warn_btn.setEnabled(bool(n_warn))
         self._ms_fill_scan_list()
         self._ms_draw_overlays(render=True, clouds=clouds)
 
     _mk_rows: tuple | None = None  # (sticker rows, merge) of the last refresh
+    _mk_warnings: list = []
+    mk_warn_btn = None
+
+    def _markers_show_warnings(self) -> None:
+        """The export's warnings in full, one per paragraph (read only)."""
+        dlg = QDialog(self.win)
+        dlg.setWindowTitle(f"Marker warnings ({len(self._mk_warnings)})")
+        lay = QVBoxLayout(dlg)
+        text = QPlainTextEdit("\n\n".join(self._mk_warnings))  # as written; long ones wrap
+        text.setReadOnly(True)
+        lay.addWidget(text)
+        box = QDialogButtonBox(QDialogButtonBox.Close)
+        box.rejected.connect(dlg.reject)
+        lay.addWidget(box)
+        dlg.resize(760, 480)
+        self._markers_run_dialog(dlg)
 
     def _markers_fill(self) -> None:
         """Fill the table from the last refresh's rows, the last adjustment's

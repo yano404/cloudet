@@ -883,6 +883,8 @@ def group_display_error(tmp: Path) -> None:
 
 # ---------------------------------------------------------------- every button
 
+# Pressed first: they show what the others change (Fit clears a face's circles).
+_PRESS_FIRST = ("Warnings",)
 # Pressed last in a stage, in this order: they remove what the other buttons work on.
 _PRESS_LAST = ("Clear refit", "Clear selection", "Merge", "Delete", "Clear session")
 
@@ -993,7 +995,12 @@ def _buttons(win):
 
     out = [b for b in win.findChildren(QAbstractButton)
            if isinstance(b, (QPushButton, QToolButton)) and b.isVisibleTo(win)]
-    return sorted(out, key=lambda b: _PRESS_LAST.index(b.text()) + 1 if b.text() in _PRESS_LAST else 0)
+    def order(b):
+        if b.text().startswith(_PRESS_FIRST):
+            return -1
+        return _PRESS_LAST.index(b.text()) + 1 if b.text() in _PRESS_LAST else 0
+
+    return sorted(out, key=order)
 
 
 def _label(b) -> str:
@@ -1080,6 +1087,12 @@ def every_button(tmp: Path) -> None:
             win.uv_panel._apply_uv_rect(-35, -5, -30, 0)
             if n == 1:  # a refit plane, for Clear refit
                 win.uv_panel._refit_uv_selection()
+        if n == 1 and not (win.groups[-1]["fit"] or {}).get("circles"):
+            # quick fits on the shelf: the markers then have warnings (Warnings… is enabled)
+            fp = win.feature_panel
+            fp._detect_features()
+            fp._accept_feature_candidates(list(fp._feat_candidates))
+            win.scans_panel._markers_refresh()
         if n >= 2:
             rows = _rows(win)
             for row in rows[:2]:
