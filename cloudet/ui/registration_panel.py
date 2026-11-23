@@ -62,6 +62,8 @@ NUMBER_FIELDS = (
     ("sticker_sigma_tangent_mm", "Sticker σt mm", 3, 0.001, 10.0,
      "Sticker noise in its face, written with the stickers at export (Markers dock): export again to apply."),
 )
+# Written with the stickers at export (Markers dock), not used by Adjust itself.
+EXPORT_FIELDS = frozenset({"sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"})
 CHECK_FIELDS = (
     ("variance_components", "Variance components", "Re-weight markers and edges by variance component estimation."),
     (
@@ -164,7 +166,8 @@ class RegistrationPanel:
             grid.addWidget(cb, row, 2 * k, 1, 2)
             self.rg_inputs[name] = cb
         lay.addLayout(grid)
-        note = QLabel("* recomputes the ICP edges; the others apply at Adjust.")
+        note = QLabel("* recomputes the ICP edges; sticker σn/σt apply at sticker export (Markers dock); "
+                      "the others at Adjust.")
         note.setObjectName("muted")
         lay.addWidget(note)
 
@@ -253,12 +256,22 @@ class RegistrationPanel:
             vals[f.name] = box.isChecked() if isinstance(box, QCheckBox) else box.value()
         return RegistrationParams(**vals)
 
+    def _rg_changed_since(self, used: dict) -> bool:
+        """Settings that apply at Adjust differ from those of the adjustment
+        ``used`` (keys it did not have, and the sticker sigmas that apply at
+        export, do not count)."""
+        now = asdict(self._rg_params())
+        return any(used[k] != now[k] for k in used.keys() & now.keys() if k not in EXPORT_FIELDS)
+
     def _rg_save_params(self, params: RegistrationParams) -> None:
         if params != self.win.settings.registration:
             self.win.settings.registration = params
             save_settings(self.win._ms_root, self.win.settings)
 
     def _rg_on_form_changed(self) -> None:
+        # The settings live in one place: the form commits them as they change
+        # (the Markers dock's export reads the sticker sigmas from there).
+        self._rg_save_params(self._rg_params())
         self._rg_fill_edges()
 
     # ------------------------------------------------------------------
@@ -366,7 +379,7 @@ class RegistrationPanel:
             when = doc.get("created", "").replace("T", " ")[:16]
             conv = "" if doc.get("converged", True) else "  NOT CONVERGED"
             parts.append(f"Last adjustment {when}: {cls}{conv}")
-            if doc.get("params") and doc["params"] != asdict(self._rg_params()):
+            if doc.get("params") and self._rg_changed_since(doc["params"]):
                 parts.append("(settings changed since; Adjust again)")
         self.rg_summary.setText("  ".join(parts))
 

@@ -68,10 +68,13 @@ def feature_quality_text(c: dict) -> str | None:
     s = q.get("center_sigma_mm")
     if s is not None:
         parts.append(f"σ {sigma_text(s)}um")
-    parts.append(f"mis {100*float(q.get('mismatch', 0.0)):.0f}%")
-    parts.append(
-        f"cov {float(q.get('feature_coverage', 0.0)):.2f}/{float(q.get('ring_coverage', 0.0)):.2f}"
-    )
+    # A value that could not be measured is None (stickers.with_rim_quality): shown as —.
+    def num(key, fmt):
+        v = q.get(key)
+        return "—" if v is None else fmt.format(float(v))
+
+    parts.append(f"mis {num('mismatch', '{:.0%}')}")
+    parts.append(f"cov {num('feature_coverage', '{:.2f}')}/{num('ring_coverage', '{:.2f}')}")
     return "  ".join(parts)
 
 

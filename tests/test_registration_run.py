@@ -383,6 +383,40 @@ def test_markers_dock_exports_the_sticker_sigmas_of_the_settings(qapp, project, 
     assert (seen["sigma_n_mm"], seen["sigma_t_mm"]) == (0.04, 0.25)
 
 
+def test_sticker_sigmas_typed_in_the_registration_dock_reach_the_export(qapp, project, tmp_path, monkeypatch):
+    """One place for the settings: the form commits them as they change, the
+    export reads them from there; they are not 'changed since the adjustment'."""
+    import shutil
+
+    import cloudet.ui.scans_panel as sp
+
+    root = tmp_path / "proj"
+    shutil.copytree(project[0], root)
+    win = _Harness(root)
+    win.registration_panel.rg_inputs["sticker_sigma_normal_mm"].setValue(0.05)
+    assert win.settings.registration.sticker_sigma_normal_mm == 0.05
+    assert load_settings(root).registration.sticker_sigma_normal_mm == 0.05
+    seen = {}
+    real = sp.sticker_table
+    monkeypatch.setattr(sp, "sticker_table", lambda *a, **k: seen.update(k) or real(*a, **k))
+    win.scans_panel._markers_table()
+    assert seen["sigma_n_mm"] == 0.05
+    from dataclasses import asdict
+
+    params = asdict(win.registration_panel._rg_params())
+    old = {k: v for k, v in params.items() if not k.startswith("sticker_sigma")}   # an older transforms.json
+    win._rg_doc = {"params": {**old}, "classes": {}, "created": ""}
+    win.registration_panel._rg_fill_summary()
+    assert "settings changed since" not in win.registration_panel.rg_summary.text()
+    win._rg_doc = {"params": {**params, "sticker_sigma_normal_mm": 0.9, "a_removed_setting": 1},
+                   "classes": {}, "created": ""}                      # export-only keys and unknown keys
+    win.registration_panel._rg_fill_summary()
+    assert "settings changed since" not in win.registration_panel.rg_summary.text()
+    win._rg_doc = {"params": {**old, "min_blocks": old["min_blocks"] + 1}, "classes": {}, "created": ""}
+    win.registration_panel._rg_fill_summary()
+    assert "settings changed since" in win.registration_panel.rg_summary.text()
+
+
 def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkeypatch):
     """Enter markers…: a clean list is written (stickers kept) and the overlays
     see it; an error keeps the dialog open and writes nothing."""

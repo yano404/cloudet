@@ -553,3 +553,20 @@ def test_marker_dot_reports_the_ring_outlier_share():
     d = marker_dot(pts, c, up=c.normal)
     assert 0.1 < d["ring_outlier_frac"] < 0.3
     assert RING_OUTLIERS_WARNING.format(f=d["ring_outlier_frac"]) in dot_warnings(_cir(0, (5, -3, 0), dot=d))
+
+
+
+def test_a_rim_fit_without_an_independent_centre_is_said_and_shown():
+    """Detect finds no raised disc (a flat face): the rim check says so, the
+    quality values are None (not 0) and the tree text shows them as such."""
+    from cloudet.registration.stickers import NO_DETECT_WARNING, rim_check, rim_check_warnings, with_rim_quality
+    from cloudet.ui.feature_panel import feature_quality_text
+
+    pts, order = _lined_sticker(spacing=0.2, h=0.0)                            # nothing raised
+    rim = _cir(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * R)
+    chk = rim_check(rim, pts, order)
+    assert chk["detect"] is None and chk["detect_offset_mm"] is None
+    c = {**rim, "rim_check": chk, "feature_quality": with_rim_quality({"feature_height_mm": 0.3}, chk)}
+    assert rim_check_warnings(c) == [NO_DETECT_WARNING]
+    assert c["feature_quality"]["mismatch"] is None
+    assert "mis —" in feature_quality_text(c) and "cov —/—" in feature_quality_text(c)
