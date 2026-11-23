@@ -351,7 +351,7 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPlainTextEdit, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QPlainTextEdit, QVBoxLayout, QWidget  # noqa: E402
 
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
@@ -681,6 +681,31 @@ def test_markers_summary_is_counts_only_and_warnings_open_on_demand(qapp, projec
     sp._markers_run_dialog = run
     sp.mk_warn_btn.click()
     assert all(w in seen["text"] for w in merged.warnings) and seen["read_only"]
+
+
+def test_export_confirmation_fits_the_screen_and_lists_everything(qapp, project, tmp_path):
+    """The export asks with a short summary; the warnings and the stickers
+    scroll below it (a message box with them all did not fit the screen)."""
+    from cloudet.ui.long_message import LongMessage
+
+    root, win = _dock_with_markers(project, tmp_path)
+    sp = win.scans_panel
+    win.model.save()
+    _rows, merged = sp._markers_table()
+    seen = {}
+
+    def run(dlg):
+        assert isinstance(dlg, LongMessage)
+        seen["summary"] = dlg.findChild(QLabel).text()
+        seen["details"] = dlg.findChild(QPlainTextEdit).toPlainText()
+        return QDialog.Rejected  # cancelled: nothing written
+
+    sp._markers_run_dialog = run
+    before = (root / "registration" / "markers.json").read_text()
+    sp._markers_export()
+    assert len(seen["summary"]) < 200 and f"{len(merged.warnings)} warning" in seen["summary"]
+    assert all(w in seen["details"] for w in merged.warnings)
+    assert (root / "registration" / "markers.json").read_text() == before
 
 
 def test_double_clicking_a_marker_row_opens_what_it_comes_from(qapp, project, tmp_path):

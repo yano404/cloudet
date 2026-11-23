@@ -1,0 +1,39 @@
+"""A message with long details fits the screen: a short summary, the details scroll."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit  # noqa: E402
+
+from cloudet.ui.long_message import LongMessage  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def test_long_details_scroll_inside_a_window_that_fits_the_screen(qapp):
+    details = "\n".join(f"scan_{k % 13} G{k}/cir0 S{k:03d} (10% of the ring is off its plane)" for k in range(3000))
+    dlg = LongMessage(None, "Export stickers", "189 stickers (27 in 2+ scans); 4 warning(s)", details, ok="Save")
+    screen = qapp.primaryScreen().availableGeometry()
+    hint = dlg.sizeHint()
+    assert hint.height() <= screen.height() and hint.width() <= screen.width()
+    assert dlg.findChild(QLabel).text().startswith("189 stickers")
+    text = dlg.findChild(QPlainTextEdit)
+    assert text.isReadOnly() and text.toPlainText() == details
+    buttons = dlg.findChild(QDialogButtonBox)
+    assert sorted(b.text() for b in buttons.buttons()) == ["Cancel", "Save"]
+
+
+def test_without_an_ok_button_it_only_informs(qapp):
+    dlg = LongMessage(None, "Markers not saved", "Fix these first", "a\nb")
+    assert [b.text() for b in dlg.findChild(QDialogButtonBox).buttons()] == ["Close"]
+    dlg.findChild(QDialogButtonBox).buttons()[0].click()
+    assert dlg.result() == QDialog.Rejected

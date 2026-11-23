@@ -82,6 +82,7 @@ from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
 from cloudet.registration.stickers import STICKER_CLASS
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
+from cloudet.ui.long_message import LongMessage
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
 
@@ -1546,30 +1547,31 @@ class MultiScanPanel:
         return True
 
     def _markers_confirm_manual(self, errors: list[str], warnings: list[str]) -> bool:
-        """Errors refuse the save; warnings ask first."""
+        """Errors refuse the save; warnings ask first (the lists scroll: see LongMessage)."""
         if errors:
-            QMessageBox.warning(self.win, "Markers not saved", "Fix these first:\n\n" + "\n".join(errors))
+            self._markers_run_dialog(LongMessage(self.win, "Markers not saved",
+                                                 f"{len(errors)} problem(s) to fix first:", "\n\n".join(errors)))
             return False
         if warnings:
-            box = QMessageBox(self.win)
-            box.setWindowTitle("Save markers?")
-            box.setText("Warnings:\n\n" + "\n".join(warnings))
-            box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
-            return box.exec() == QMessageBox.Save
+            dlg = LongMessage(self.win, "Save markers?", f"{len(warnings)} warning(s). Save anyway?",
+                              "\n\n".join(warnings), ok="Save")
+            return self._markers_run_dialog(dlg) == QDialog.Accepted
         return True
 
     def _markers_confirm(self, merged) -> bool:
+        """Ask before the export: a short summary, then the warnings and every
+        sticker in a scrolling list (it can be hundreds of lines)."""
         lines = [
             f"{r['name']:8s} {', '.join(r['scans'])}" + (f"   spread {r['spread_mm']:.2f} mm" if len(r["scans"]) > 1 else "")
             for r in merged.rows
         ]
-        box = QMessageBox(self.win)
-        box.setWindowTitle("Export stickers")
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
-        text = f"{len(merged.rows)} stickers ({multi} in 2+ scans) → registration/markers.json"
+        summary = f"{len(merged.rows)} stickers ({multi} in 2+ scans) → registration/markers.json"
         if merged.warnings:
-            text += "\n\nWarnings:\n" + "\n".join(merged.warnings)
-        box.setText(text)
-        box.setDetailedText("\n".join(lines))
-        box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
-        return box.exec() == QMessageBox.Save
+            summary += f"; {len(merged.warnings)} warning(s)"
+        details = ""
+        if merged.warnings:
+            details += f"Warnings ({len(merged.warnings)}):\n\n" + "\n\n".join(merged.warnings) + "\n\n"
+        details += f"Stickers ({len(lines)}):\n" + "\n".join(lines)
+        dlg = LongMessage(self.win, "Export stickers", summary + ". Save?", details, ok="Save")
+        return self._markers_run_dialog(dlg) == QDialog.Accepted
