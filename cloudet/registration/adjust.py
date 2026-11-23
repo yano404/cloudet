@@ -151,9 +151,9 @@ class EdgeResidual:
 
 @dataclass(frozen=True)
 class ObservationResidual:
-    """``sigma_mm``: the isotropic sigma; for an anisotropic sticker the one it
-    was given, else the rms per coordinate of ``sigma_normal_mm`` /
-    ``sigma_tangent_mm``. ``normal``: the sticker's normal, registered."""
+    """``sigma_mm``: the isotropic sigma; for an anisotropic sticker the rms per
+    coordinate of ``sigma_normal_mm`` / ``sigma_tangent_mm`` it was weighted
+    with. ``normal``: the sticker's normal, registered."""
 
     scan: str
     marker: str
@@ -295,7 +295,7 @@ def adjust(
     variance component estimation leaves as given; useful when a class has
     too few observations for its factor to be estimated. A key holds its
     sub-classes too (``"markers:sticker"`` holds ``…:normal`` and
-    ``…:tangent``; either can be held alone).
+    ``…:tangent``; either can be held alone; ``"markers"`` holds the cones only).
 
     Disabled scans, and observations / edges touching them, are left out.
     Raises ``ValueError`` when no enabled scan is fixed, a scan is not linked
@@ -323,7 +323,7 @@ def adjust(
             sigma = markers.sigma_of(o)
             if sigma is None:
                 sigma = default_sigma_mm
-            if sigma is None and aniso:
+            if aniso:  # the sigma it is weighted with, per coordinate (sigma_mm is not used)
                 sigma = float(np.sqrt((o.sigma_n_mm**2 + 2 * o.sigma_t_mm**2) / 3))
             if sigma is None:
                 raise ValueError(
@@ -341,6 +341,9 @@ def adjust(
     ]
     obs_cls = [c for parts in obs_parts for c, _ in parts]
     class_keys = [MARKERS] + sorted(set(obs_cls) - {MARKERS}) + [EDGES]
+    # a sub-class and the class it splits (markers:sticker:normal -> markers:sticker)
+    parent = {f"{marker_class_key(k)}:{part}": marker_class_key(k)
+              for k, d in zip(obs_kind, obs_dir) if d is not None for part in ("normal", "tangent")}
 
     pairs = []
     for e in edges:
@@ -434,7 +437,7 @@ def adjust(
             break
         done = True
         for c, vf in factors.items():
-            if any(c == f or c.startswith(f + ":") for f in fixed_variance):
+            if c in fixed_variance or parent.get(c) in fixed_variance:
                 continue
             if np.isfinite(vf) and vf > 0 and stats[c].redundancy > 0.5:
                 if abs(vf - 1.0) > 1e-3:

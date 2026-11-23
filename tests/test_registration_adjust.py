@@ -404,3 +404,22 @@ def test_sticker_normals_turn_with_their_scan_and_the_parts_add_up():
     noisy = adjust(_scanset(ids), _sticker_markers(truth, world, 0.05, 0.2, sigma_n=0.05, sigma_t=0.2, seed=9))
     t = noisy.classes["markers:sticker:tangent"]   # the normal share stays out of the face's chi²
     assert t.chi2 == pytest.approx(sum(o.residual_tangent_mm**2 for o in noisy.observations) / 0.2**2, rel=1e-6)
+
+
+
+def test_holding_the_cones_does_not_hold_the_stickers():
+    ids, centers, truth, world = _chain(n_scans=5, markers_per_link=25, seed=11)
+    st = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.06, sigma_t=0.1, seed=12)
+    cones = _markers(truth, {k: v for k, v in list(world.items())[:20]}, sigma=0.05, noise=0.03)
+    res = adjust(_scanset(ids), MarkerSet(st.observations + cones.observations, sigma_mm=0.05),
+                 variance_components=True, fixed_variance=("markers",))
+    assert res.classes["markers"].weight_scale == 1.0
+    assert res.classes["markers:sticker:normal"].weight_scale != 1.0
+    assert res.classes["markers:sticker:tangent"].weight_scale != 1.0
+
+
+def test_an_anisotropic_residual_reports_the_sigma_it_was_weighted_with():
+    ids, centers, truth, world = _chain(n_scans=3, markers_per_link=6, seed=4)
+    ms = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.03, sigma_t=0.3, sigma=0.1, seed=5)
+    for o in adjust(_scanset(ids), ms).observations:
+        assert o.sigma_mm == pytest.approx(np.sqrt((0.03**2 + 2 * 0.3**2) / 3))  # not the unused 0.1
