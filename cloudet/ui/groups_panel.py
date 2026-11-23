@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -114,13 +115,20 @@ class _GridJob:
         return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
 
 
+# What cloudet.fit.picking says when the clicked spot cannot seed a region
+# (too few points around it, no inliers, nothing accumulated). Any other
+# ValueError there (a LinAlgError, a shape error) is a bug and stays one.
+_PICK_REFUSALS = re.compile(r"^(cylinder pick: )?too few |^accumulation selected no points")
+
+
 @contextmanager
 def _pick_refusal():
-    """The pick functions raise ValueError when the clicked spot cannot seed a
-    region (too few points around it, no inliers): a refusal for the user."""
+    """A pick on a spot that cannot seed a region is a refusal for the user."""
     try:
         yield
     except ValueError as e:
+        if isinstance(e, np.linalg.LinAlgError) or not _PICK_REFUSALS.search(str(e)):
+            raise
         raise UserError(f"nothing picked here: {e}") from e
 
 
@@ -2106,8 +2114,8 @@ class GroupsPanel:
             try:
                 mask = res.inlier_mask
                 self.win.uv_panel._cache_uv_for_cylinder(pts, entry, mask)
-            except Exception:
-                pass
+            except Exception as e:  # the fit is kept without its residual map
+                report_exception(e, "cylinder residual map")
             with self.win.model.transaction():
                 extras = self.win.model.group(g["id"]).extras
                 self.win.model.update_group(

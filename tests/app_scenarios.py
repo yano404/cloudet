@@ -1041,15 +1041,12 @@ def every_button(tmp: Path) -> None:
     """Press every button of every workspace (Mark, Register, Measure, Reduce)
     on a small project in a temporary folder; dialogs are answered, choosers
     cancelled. Nothing outside ``tmp`` is opened or written."""
-    import cloudet.ui.workspace_panel as workspace_panel
-    from PySide6.QtCore import QCoreApplication, QSettings
+    from PySide6.QtCore import QCoreApplication
     from PySide6.QtWidgets import QMenu
 
     from cloudet.ui.workspace import WORKSPACES
 
     QCoreApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
-    layout = tmp / "layout.ini"  # the dock layouts, not the user's preferences
-    workspace_panel.QSettings = lambda *_a: QSettings(str(layout), QSettings.IniFormat)
     asked = _no_choosers(tmp)
     auto = _AutoAnswer()
 
@@ -1160,24 +1157,37 @@ def every_button(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def unguarded_slot(tmp: Path) -> None:
+    """Fails on purpose (tests/test_app_window_e2e.py checks that it does): a
+    button whose slot is not run by _guard raises."""
+    from PySide6.QtWidgets import QPushButton
+
+    b = QPushButton("x")
+    b.clicked.connect(lambda: [][1])
+    b.click()
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
+        unguarded_slot,
     )
 }
 
 
 if __name__ == "__main__":
-    from cloudet.ui.errors import add_listener
+    from ui_test_hooks import catch_gui_exceptions, isolate_user_state
 
-    # An exception the window caught (_guard, workers) fails the scenario, as
-    # tests/conftest.py does for the in-process tests.
+    # As tests/conftest.py does for the in-process tests: an exception the
+    # window caught, or one in a slot outside _guard or a thread, fails the
+    # scenario; the user's preferences, clipboard and CLOUDET_* stay out.
     caught: list[str] = []
-    add_listener(lambda where, exc: caught.append(f"{where}: {type(exc).__name__}: {exc}"))
+    catch_gui_exceptions(lambda where, exc: caught.append(f"{where or 'excepthook'}: {type(exc).__name__}: {exc}"))
     with tempfile.TemporaryDirectory() as d:
+        isolate_user_state(Path(d))
         SCENARIOS[sys.argv[1]](Path(d).resolve())
     if caught:
         sys.exit("the window caught an exception: " + "; ".join(caught))

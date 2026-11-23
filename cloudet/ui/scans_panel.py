@@ -76,7 +76,7 @@ from cloudet.registration.multiscan import (
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
-from cloudet.ui.errors import UserError
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
@@ -902,6 +902,7 @@ class MultiScanPanel:
                     for ph in PHASES:
                         self.win.model.save_all(phase=ph)
                 except Exception as e:
+                    report_exception(e, "saving before closing")  # OSError: shown only
                     QMessageBox.warning(self.win, "Save failed", f"Nothing was closed: {e}")
                     return False
         return True
@@ -926,6 +927,7 @@ class MultiScanPanel:
             try:
                 self.win.reduction_panel._reduction_save_unsaved()
             except Exception as e:
+                report_exception(e, "saving reduction steps")  # OSError: shown only
                 QMessageBox.warning(self.win, "Save failed", f"Nothing was closed: {e}")
                 return False
         return ans in (QMessageBox.Save, QMessageBox.Discard)

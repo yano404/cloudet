@@ -13,6 +13,7 @@ CONFTEST = (Path(__file__).with_name("conftest.py")).read_text(encoding="utf-8")
 
 def _run(pytester, ui_errors, body: str):
     pytester.makeconftest(CONFTEST)
+    pytester.syspathinsert(Path(__file__).parent)  # tests/ui_test_hooks.py
     pytester.makepyfile(test_inner=body)
     res = pytester.runpytest_inprocess("-q", "-p", "no:cacheprovider")
     ui_errors.seen.clear()  # the inner test's reports reached this test's listener too
@@ -126,6 +127,17 @@ def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
     with pytest.raises(UserError, match="nothing picked here: too few neighbor points"):
         with _pick_refusal():
             raise ValueError("too few neighbor points: 185 < 200")
+    with pytest.raises(UserError, match="cylinder pick: too few points in seed ball"):
+        with _pick_refusal():
+            raise ValueError("cylinder pick: too few points in seed ball (12)")
+    import numpy as np
+
+    with pytest.raises(np.linalg.LinAlgError):  # a ValueError, but a bug: still reported
+        with _pick_refusal():
+            np.linalg.inv(np.zeros((3, 3)))
+    with pytest.raises(ValueError, match="shape"):
+        with _pick_refusal():
+            raise ValueError("points must have shape (N, 3)")
     with pytest.raises(TypeError):  # anything else is still a bug
         with _pick_refusal():
             raise TypeError("bad call")

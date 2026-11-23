@@ -7,6 +7,9 @@ would only print a traceback and the test would pass. Those sites call
 ``sys.excepthook`` / ``threading.excepthook`` (an exception in a Qt slot
 outside ``_guard``, or in a thread), and fails the test that caused it.
 
+The hooks, and keeping tests off the user's preferences and clipboard, are
+in ``tests/ui_test_hooks.py`` (the real-window scenarios install the same).
+
 A test that provokes an error on purpose declares it::
 
     def test_x(ui_errors):
@@ -15,9 +18,6 @@ A test that provokes an error on purpose declares it::
 """
 
 from __future__ import annotations
-
-import sys
-import threading
 
 import pytest
 
@@ -46,28 +46,16 @@ class UiErrors:
 
 
 @pytest.fixture(autouse=True)
-def ui_errors(monkeypatch):
+def ui_errors(tmp_path):
+    from ui_test_hooks import catch_gui_exceptions, isolate_user_state
+
     errors = UiErrors()
-    try:
-        from cloudet.ui import errors as ui_err
-    except ImportError:  # GUI extras not installed
-        ui_err = None
-    remove = ui_err.add_listener(errors.add) if ui_err is not None else (lambda: None)
-
-    def excepthook(kind, exc, tb):
-        sys.__excepthook__(kind, exc, tb)
-        errors.add("", exc)
-
-    def thread_hook(args):
-        threading.__excepthook__(args)
-        if args.exc_value is not None:
-            errors.add(f"thread {args.thread.name if args.thread else ''}", args.exc_value)
-
-    monkeypatch.setattr(sys, "excepthook", excepthook)
-    monkeypatch.setattr(threading, "excepthook", thread_hook)
+    uncatch = catch_gui_exceptions(errors.add)
+    restore = isolate_user_state(tmp_path)
     try:
         yield errors
     finally:
-        remove()
+        restore()
+        uncatch()
     if errors.seen:
         pytest.fail(f"the GUI caught an exception during this test: {errors._text()}", pytrace=False)
