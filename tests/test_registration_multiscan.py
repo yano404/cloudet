@@ -33,7 +33,7 @@ from cloudet.registration.multiscan import (
     scan_dir,
     scan_display_xyz,
     sticker_table,
-    write_stickers,
+    export_markers,
 )
 from cloudet.registration.scans import load_scans, save_scans
 from cloudet.registration.stickers import merge_stickers, StickerCircle
@@ -217,7 +217,7 @@ def test_sticker_table_matches_by_position_and_export_keeps_cones(tmp_path):
     assert not by[("scan_5", "G0/cir2")].used  # other diameter
     assert by[("scan_6", "G0/cir1")].export_name == "P_B"
 
-    path = write_stickers(root, merged)
+    path = export_markers(root, merged)
     m = load_markers(root)
     assert {o.marker for o in m.observations if o.kind == "cone"} == {"T1"}
     st = [o for o in m.observations if o.kind == "sticker"]
@@ -350,7 +350,7 @@ def test_stickers_are_exported_with_their_normal_and_no_sigmas_of_their_own(tmp_
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
     _rows, merged = sticker_table(root, ["scan_5"], sigma_mm=0.1)
-    write_stickers(root, merged)
+    export_markers(root, merged)
     (o,) = [o for o in load_markers(root).observations if o.kind == "sticker"]
     assert (o.sigma_mm, o.sigma_n_mm, o.sigma_t_mm, o.normal) == (0.1, None, None, (0.0, 0.0, 1.0))
 
@@ -433,7 +433,7 @@ def test_export_replaces_the_stickers_of_an_older_file(tmp_path):
     ]}))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
     _rows, merged = sticker_table(root, ["scan_5"])
-    write_stickers(root, merged)
+    export_markers(root, merged)
     assert _json.loads(path.read_text())["version"] == 3
     obs = load_markers(root).observations
     assert [(o.kind, o.marker, o.use) for o in obs] == [("cone", "T1", True), ("sticker", "S001", True)]
@@ -446,7 +446,7 @@ def test_export_replaces_the_stickers_of_an_older_file(tmp_path):
 def _with_stickers(root):
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0), name="P1")])
     _rows, merged = sticker_table(root, ["scan_5"])
-    write_stickers(root, merged)
+    export_markers(root, merged)
 
 
 def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):

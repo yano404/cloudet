@@ -143,12 +143,13 @@ or is new (no `manifest.json` or saved groups):
   and in the face, for every marker the 3-D one (the residual of an
   isotropic class such as cones). Double-click a sticker to open its scan
   with the circle selected, another marker to open **Enter markers…** at
-  its row. **Export to markers.json…** writes the circular features
+  its row. **Export markers…** writes the circular features
   of diameter Φ (without warnings unless *include warned*) as class `sticker`
-  observations with the given σ, after showing the stickers and warnings
-  (same name used twice in a scan, same name more than 3 mm apart, …). Cones
-  are kept; stickers of every scan are replaced; the previous file is kept as
-  `markers.json.bak`. A sticker observation set not used in `markers.json`
+  observations with the given σ, together with the hand-entered markers
+  (cones, …) as the table has them, after a short confirmation (counts; the
+  warnings that change the export, e.g. same name used twice in a scan, same
+  name more than 3 mm apart, circles not exported). Stickers of every scan
+  are replaced; the previous file is kept as `markers.json.bak`. A sticker observation set not used in `markers.json`
   (`"use": false`, why in its note) stays not used while its circle gives the
   same point; once the circle is measured again or removed, that is dropped
   and said. Automatic names (S001, …) are per scan and are matched
@@ -166,11 +167,13 @@ or is new (no `manifest.json` or saved groups):
   project's scans (a new row takes the scan of the row above) and the class
   from the classes in use (`cone` by default; a new one can be typed); a
   pasted scan the project does not have shows in red. Type rows, paste rows copied from a spreadsheet (Paste or
-  Cmd/Ctrl+V), or read a CSV / TSV file. Save checks the rows (unknown scan,
+  Cmd/Ctrl+V), or read a CSV / TSV file. OK checks the rows (unknown scan,
   a scan observing one marker twice, class `sticker`: refused; scans that
-  disagree on a marker by more than 1 mm: asked) and replaces every
-  non-sticker observation of `markers.json`; stickers are kept and the
-  previous file is kept as `markers.json.bak`.
+  disagree on a marker by more than 1 mm: asked) and puts them in the
+  Markers table (and the 3D view); **Export markers…** writes them to
+  `markers.json` with the stickers. Until then they are "not exported yet"
+  (said above the table): Adjust does not use them, and closing the project
+  asks to export or discard them.
 - The **Registration** dock (tab next to Markers) registers the scans, as
   `cloudet register` does (settings and files: see
   [CLI → register](cli.md#register-the-scans-of-a-multi-scan-project)).

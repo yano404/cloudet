@@ -150,7 +150,7 @@ def test_the_buttons_work_when_clicked():
     QApplication.clipboard().setText("scan_2,T2,1,2,3\n")
     _button(d, "Paste").click()
     assert d.table.rowCount() == 2 and d.table.item(1, _MARKER).text() == "T2"
-    _button(d, "Save").click()
+    _button(d, "OK").click()
     assert d.result() == QDialog.Accepted
 
 

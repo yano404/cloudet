@@ -543,56 +543,85 @@ def test_sticker_sigmas_and_holds_are_adjustment_settings(qapp, project, tmp_pat
     assert "settings changed since" not in panel.rg_summary.text()
 
 
-def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkeypatch):
-    """Enter markers…: a clean list is written (stickers kept) and the overlays
-    see it; an error keeps the dialog open and writes nothing."""
+def _cones_project(project, tmp_path):
     import shutil
 
-    from cloudet.registration import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.registration import MarkerSet, Observation, save_markers
 
     root = tmp_path / "proj"
     shutil.copytree(project[0], root)
     sticker = Observation("c", "S001", (5, 5, 5.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.3,
                           face_xyz=(5, 5, 5), offset_n=500, offset_sigma_mm=0.002)
-    save_markers(root, MarkerSet([Observation("a", "OLD", (0, 0, 0)), sticker]))
+    save_markers(root, MarkerSet([Observation("a", "OLD", (0, 0, 0)), sticker], sigma_mm=0.03))
+    return root, sticker
+
+
+def test_entered_markers_go_into_the_table_and_export_writes_them_with_the_stickers(qapp, project, tmp_path,
+                                                                                       monkeypatch):
+    """Enter markers… puts the rows in the table (not yet in markers.json);
+    Export markers… writes stickers and cones together; an error at Enter
+    keeps the dialog open and changes nothing."""
+    from cloudet.registration import Observation, load_markers
+
+    root, sticker = _cones_project(project, tmp_path)
+    before = (root / "registration" / "markers.json").read_text()
     win = _Harness(root)
     panel = win.scans_panel
-    assert panel.mk_manual_btn.isEnabled()
     asked = []
     monkeypatch.setattr(panel, "_markers_confirm_manual", lambda e, w: asked.append((e, w)) or not e)
-
     assert not panel._markers_save_manual([Observation("zz", "T1", (0, 0, 0))])  # unknown scan
-    assert asked[-1][0] and [o.marker for o in load_markers(root).observations] == ["OLD", "S001"]
+    assert asked[-1][0] and panel._mk_manual_pending is None
 
     cones = [Observation("a", "T1", (1, 2, 3)), Observation("b", "T1", (1, 2, 3))]
-    shown = []
 
-    def run(dlg):  # the user replaces the rows and presses Save
+    def run(dlg):  # the user replaces the rows and presses OK
         dlg.table.setRowCount(0)
         dlg.append_observations(cones)
         dlg.save()
-        shown.append(dlg.error_label.text())
         return dlg.result()
 
     monkeypatch.setattr(panel, "_markers_run_dialog", run)
-    import cloudet.ui.scans_panel as sp
-
-    def disk_full(*a):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(sp, "write_manual_markers", disk_full)
-    panel._markers_edit_manual()                      # a failed write is shown; the dialog stays open
-    assert shown[-1] == "Not saved: disk full"
-    assert [o.marker for o in load_markers(root).observations] == ["OLD", "S001"]
-    assert [o.marker for o in panel._ms_cone_observations("a")] == ["OLD"]
-    monkeypatch.undo()
-    monkeypatch.setattr(panel, "_markers_confirm_manual", lambda e, w: not e)
-    monkeypatch.setattr(panel, "_markers_run_dialog", run)
     panel._markers_edit_manual()
-    assert shown[-1] == ""
-    assert load_markers(root).observations == [*cones, sticker]
-    assert [o.marker for o in panel._ms_cone_observations("a")] == ["T1"]  # overlays re-read the file
-    assert any("hand-entered" in s for s in win.messages)
+    assert (root / "registration" / "markers.json").read_text() == before          # not written yet
+    _t, rows = _marker_table(win)
+    assert {(r["Class"], r["Scan"], r["Name"]) for r in rows if r["Class"] == "cone"} == {("cone", "a", "T1"),
+                                                                                        ("cone", "b", "T1")}
+    assert "not exported" in panel.mk_summary.text()
+    assert [o.marker for o in panel._ms_cone_observations("a")] == ["T1"]         # the 3D view shows them too
+    panel._markers_refresh(reload_disk=True)                                      # Refresh keeps them
+    assert panel._mk_manual_pending == cones
+
+    seen = {}
+
+    def confirm(dlg):
+        seen["summary"] = dlg.findChild(QLabel).text()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(panel, "_markers_run_dialog", confirm)
+    panel._markers_export()
+    assert "2 added" in seen["summary"] and "1 removed" in seen["summary"]       # T1 ×2 in, OLD out
+    ms = load_markers(root)
+    assert [o for o in ms.observations if o.kind != "sticker"] == cones
+    assert [o.marker for o in ms.observations if o.kind == "sticker"] == []      # no circle in this project
+    assert panel._mk_manual_pending is None and "not exported" not in panel.mk_summary.text()
+
+
+def test_unexported_markers_are_not_lost_and_adjust_says_they_are_not_used(qapp, project, tmp_path, monkeypatch):
+    from cloudet.registration import Observation
+
+    root, _ = _cones_project(project, tmp_path)
+    win = _Harness(root)
+    panel = win.scans_panel
+    monkeypatch.setattr(panel, "_markers_confirm_manual", lambda e, w: not e)
+    assert panel._markers_save_manual([Observation("a", "OLD", (0, 0, 0)), Observation("b", "T9", (1, 1, 1))])
+    answers = iter(["cancel", "discard"])
+    monkeypatch.setattr(panel, "_markers_ask_unexported", lambda action: next(answers))
+    assert not panel.confirm_close() and panel._mk_manual_pending is not None   # cancel: kept
+    assert panel.confirm_close() and panel._mk_manual_pending is None           # discard
+    assert panel._markers_save_manual([Observation("b", "T9", (1, 1, 1))])
+    win.registration_panel.rg_inputs["min_blocks"].setValue(PARAMS.min_blocks)
+    win.registration_panel._rg_adjust()
+    assert any("not exported" in m for m in win.messages), win.messages[-3:]
 
 
 def _dock_with_markers(project, tmp_path):

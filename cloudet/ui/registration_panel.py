@@ -737,4 +737,7 @@ class RegistrationPanel:
         self._rg_reload()
         n_used = sum(1 for ok, _ in res.edge_status.values() if ok)
         n_obs = len(res.adjustment.observations)
-        self.win._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations and {n_used} edges")
+        note = ("; hand-entered markers not exported yet are not used (Export markers…)"
+                if self.win.scans_panel.markers_unexported() else "")
+        self.win._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations "
+                         f"and {n_used} edges{note}")

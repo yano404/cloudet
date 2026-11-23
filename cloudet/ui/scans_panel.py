@@ -74,8 +74,8 @@ from cloudet.registration.multiscan import (
     scan_dir,
     scan_display_xyz,
     sticker_table,
-    write_manual_markers,
-    write_stickers,
+    export_markers,
+    manual_changes,
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
@@ -456,6 +456,8 @@ class MultiScanPanel:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
         if self._ms_is_measure() or self.win._ms_root is None:
             return []
+        if self._mk_manual_pending is not None:  # entered, not exported yet: shown as the table shows them
+            return [o for o in self._mk_manual_pending if o.scan == sid and o.kind == "cone"]
         if self._ms_marker_set is None:
             self._ms_reload_marker_set()
         ms = self._ms_marker_set
@@ -902,6 +904,8 @@ class MultiScanPanel:
         """Ask about unsaved groups / reduction steps before the window closes; False = keep it open."""
         if not self._confirm_drop_reduction("Save the reduction steps before closing?"):
             return False
+        if not self._confirm_drop_markers("Export them before closing?"):
+            return False
         unsaved = self.win._unsaved_scans()
         if unsaved:
             ans = self._ms_ask_unsaved("Save before closing?", unsaved)
@@ -1286,11 +1290,12 @@ class MultiScanPanel:
         )
         self.mk_measure_btn.clicked.connect(lambda: self.win._guard(self._markers_measure_points))
         btns.addWidget(self.mk_measure_btn)
-        self.mk_export_btn = QPushButton("Export to markers.json…")
+        self.mk_export_btn = QPushButton("Export markers…")
         self.mk_export_btn.setObjectName("primaryBtn")
         self.mk_export_btn.setToolTip(
-            "Write the exported circles of all scans as class 'sticker' observations to "
-            "registration/markers.json (cones and other observations are kept; previous file → .bak)."
+            "Write the markers to registration/markers.json: the exported circles of all scans as "
+            "stickers, and the hand-entered markers (Enter markers…) as they are in the table "
+            "(previous file → .bak)."
         )
         self.mk_export_btn.clicked.connect(lambda: self.win._guard(self._markers_export))
         btns.addWidget(self.mk_export_btn)
@@ -1315,6 +1320,7 @@ class MultiScanPanel:
             diameter_mm=d if d > 0 else None,
             include_warned=self.mk_warned_cb.isChecked(),
             sigma_mm=float(self.mk_sigma_spin.value()),
+            manual=self._mk_manual_pending,
         )
 
     def _markers_refresh(self, *, reload_disk: bool = False, clouds: bool = True) -> None:
@@ -1349,6 +1355,8 @@ class MultiScanPanel:
         if quick:
             parts.append(f"{quick} quick fit(s) to refit")
         parts += [f"{n} {kind}s" for kind, n in sorted(others.items())]
+        if self._mk_manual_pending is not None:
+            parts.append("hand-entered markers not exported yet")
         n_warn = len(merged.warnings) + len(merged.notes)
         if n_warn:
             parts.append(f"{n_warn} warning(s)")
@@ -1488,10 +1496,12 @@ class MultiScanPanel:
         rows, merged = self._markers_table()
         if not self._markers_confirm(rows, merged):
             return
-        path = write_stickers(self.win._ms_root, merged)
-        self._ms_reload_marker_set()
-        self._ms_draw_overlays(render=True)
-        self.win._status(f"wrote {sum(1 for r in rows if r.used)} sticker observations to {path}")
+        path = export_markers(self.win._ms_root, merged)
+        self._mk_manual_pending = None  # written
+        self._markers_refresh(reload_disk=True)
+        n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
+        self.win._status(f"wrote {sum(1 for r in rows if r.used)} sticker and {n_manual} hand-entered "
+                         f"observation(s) to {path}")
 
     def _markers_measure_points(self) -> None:
         """Measure the marker point (``dot``) of every circular feature of the open scan,
@@ -1524,26 +1534,69 @@ class MultiScanPanel:
         if self.win._ms_root is None:
             raise UserError("not a multi-scan project")
         all_ids = [s.id for s in self.win._ms_scans.scans] if self.win._ms_scans is not None else []
-        dlg = ManualMarkersDialog(self.win, all_ids, manual_observations(self.win._ms_root), self._markers_save_manual)
+        dlg = ManualMarkersDialog(self.win, all_ids, self._markers_manual(), self._markers_save_manual)
         if select is not None:
             dlg.select_observation(*select)
         if self._markers_run_dialog(dlg) == QDialog.Accepted:
-            self._markers_refresh(reload_disk=True)  # re-reads markers.json
+            self._markers_refresh()
+
+    # Hand-entered markers entered but not exported yet (None: as in markers.json).
+    # They are the table's and the 3D view's until Export markers… writes them.
+    _mk_manual_pending: list | None = None
+
+    def _markers_manual(self) -> list:
+        """The hand-entered observations as the table shows them."""
+        if self._mk_manual_pending is not None:
+            return list(self._mk_manual_pending)
+        return [] if self.win._ms_root is None else manual_observations(self.win._ms_root)
+
+    def _markers_ask_unexported(self, action: str) -> str:
+        """"export" / "discard" / "cancel" for hand-entered markers not exported."""
+        box = QMessageBox(self.win)
+        box.setWindowTitle("Markers not exported")
+        box.setText(f"Hand-entered markers are not in markers.json yet.\n\n{action}")
+        export = box.addButton("Export…", QMessageBox.AcceptRole)
+        discard = box.addButton(QMessageBox.Discard)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(export)
+        box.exec()
+        return {export: "export", discard: "discard"}.get(box.clickedButton(), "cancel")
+
+    def _confirm_drop_markers(self, action: str) -> bool:
+        """Ask before hand-entered markers not exported are lost; False = cancel."""
+        if self._mk_manual_pending is None:
+            return True
+        ans = self._markers_ask_unexported(action)
+        if ans == "export":
+            self._markers_export()
+            return self._mk_manual_pending is None  # cancelled in the export: keep everything
+        if ans == "discard":
+            self._mk_manual_pending = None
+            if self.mk_table is not None:
+                self._markers_refresh()
+            return True
+        return False
+
+    def markers_unexported(self) -> bool:
+        return self._mk_manual_pending is not None
 
     def _markers_run_dialog(self, dlg) -> int:
         return dlg.exec()
 
     def _markers_save_manual(self, observations) -> bool:
-        """Check and write the hand-entered markers; False keeps the dialog open.
+        """Check the hand-entered markers and put them in the table (written
+        by Export markers…); False keeps the dialog open.
 
-        Only checks and writes (see :mod:`cloudet.ui.markers_dialog`): the
+        Only checks and keeps (see :mod:`cloudet.ui.markers_dialog`): the
         caller redraws once the dialog has closed.
         """
         errors, warnings = check_manual_markers(self.win._ms_root, observations)
         if not self._markers_confirm_manual(errors, warnings):
             return False
-        path = write_manual_markers(self.win._ms_root, observations)
-        self.win._status(f"wrote {len(observations)} hand-entered marker observation(s) to {path}")
+        saved = manual_observations(self.win._ms_root)
+        self._mk_manual_pending = None if list(observations) == saved else list(observations)
+        self.win._status(f"{len(observations)} hand-entered marker observation(s) in the table"
+                         + ("; Export markers… writes them" if self._mk_manual_pending is not None else ""))
         return True
 
     def _markers_confirm_manual(self, errors: list[str], warnings: list[str]) -> bool:
@@ -1567,10 +1620,15 @@ class MultiScanPanel:
         used = [r for r in rows if r.used]
         quick = sum(1 for r in used if r.quick_fit)
         warned = sum(1 for r in used if any(w != QUICK_FIT_WARNING for w in r.warnings))
-        summary = f"{len(merged.rows)} stickers ({multi} in 2+ scans) → registration/markers.json (sticker rows replaced; cones kept)."
+        n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
+        summary = (f"{len(merged.rows)} stickers ({multi} in 2+ scans) and {n_manual} hand-entered "
+                   "observation(s) → registration/markers.json.")
         counted = [f"{n} {what}" for n, what in ((quick, "quick fit(s)"), (warned, "with quality warnings")) if n]
         if counted:
             summary += f" Exported: {', '.join(counted)} (Status in the table)."
+        if self._mk_manual_pending is not None:
+            added, changed, removed = manual_changes(manual_observations(self.win._ms_root), self._mk_manual_pending)
+            summary += f" Hand-entered markers: {added} added, {changed} changed, {removed} removed."
         if merged.warnings:
             summary += f" {len(merged.warnings)} warning(s) below."
         dlg = LongMessage(self.win, "Export stickers", summary + " Save?", "\n\n".join(merged.warnings), ok="Save")

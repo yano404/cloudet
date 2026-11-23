@@ -95,7 +95,8 @@ __all__ = [
     "marker_rows",
     "write_manual_markers",
     "write_markers",
-    "write_stickers",
+    "export_markers",
+    "manual_changes",
 ]
 
 SCANS_SUBDIR = "scans"
@@ -433,12 +434,15 @@ def sticker_table(
     diameter_mm: float | None = 20.32,
     include_warned: bool = False,
     sigma_mm: float = 0.1,
+    manual: Sequence | None = None,
 ) -> tuple[list[StickerRow], StickerMerge]:
-    """Circles of all scans, and the merge that :func:`write_stickers` would write.
+    """Circles of all scans, and the markers :func:`export_markers` would write.
 
     ``docs`` overrides the saved group documents of some scans (the open
     scan's unsaved state). Circles passing :func:`select_features` are
     exported; the stickers of every scan in ``scan_ids`` are replaced.
+    ``manual``: the hand-entered (non-sticker) observations to write with
+    them (entered but not exported yet); None: those of markers.json.
     """
     select = select_features(diameter_mm, include_warned=include_warned)
     docs = dict(docs or {})
@@ -458,7 +462,11 @@ def sticker_table(
 
         rows += _rows_of(sid, d, select, replaced)
         circles += circles_from_docs(d, sid, select=keep)
-    merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, scans=scan_ids)
+    existing = load_markers(root)
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=scan_ids)
+    if manual is not None:
+        stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
+        merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
     merged.warnings[:0] = skipped  # shown with the marker table and before export
     n_quick = sum(1 for r in rows if r.used and r.quick_fit)
     if n_quick:  # each row's Status says so: a note
@@ -553,16 +561,26 @@ def write_markers(root: str | Path, markers: MarkerSet) -> Path:
     return save_markers(root, markers)
 
 
-def write_stickers(root: str | Path, merged: StickerMerge) -> Path:
-    """Save ``merged.markers`` (stickers of the exported scans replaced, the rest kept)."""
+def export_markers(root: str | Path, merged: StickerMerge) -> Path:
+    """Save ``merged.markers`` of :func:`sticker_table`: the stickers of the
+    exported scans replaced, with the hand-entered markers it was given."""
     return write_markers(root, merged.markers)
+
+
+def manual_changes(old: Sequence, new: Sequence) -> tuple[int, int, int]:
+    """``(added, changed, removed)`` hand-entered observations from ``old`` to
+    ``new``, by (scan, marker, class)."""
+    a = {(o.scan, o.marker, o.kind): o for o in old}
+    b = {(o.scan, o.marker, o.kind): o for o in new}
+    return (len(b.keys() - a.keys()), sum(1 for k in a.keys() & b.keys() if a[k] != b[k]), len(a.keys() - b.keys()))
 
 
 # --- manually entered markers (contact-probe cones, …) -------------------------
 #
 # Every observation that is not a sticker is entered by hand (or pasted / read
-# from CSV): the GUI edits that whole list at once. Stickers come from the
-# fitted circles (write_stickers) and are never edited here.
+# from CSV): the GUI edits that whole list at once and writes it with the
+# stickers (sticker_table(manual=...) → export_markers). Stickers come from
+# the fitted circles and are never edited here.
 
 
 def manual_observations(root: str | Path) -> list:

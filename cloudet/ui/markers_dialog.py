@@ -5,11 +5,11 @@ sticker (stickers come from the fitted circles) as one table: type rows,
 paste rows copied from a spreadsheet, or read a CSV / TSV file. Coordinates
 are in the frame of that scan's point cloud file, as for every observation.
 
-Save hands the rows to ``on_save(observations) -> bool``; the dialog closes
-only when it returns True (the caller checks and writes, see
-:func:`cloudet.registration.multiscan.write_manual_markers`). ``on_save``
-only checks and writes: anything after a write (redrawing) belongs after
-the dialog closes, so a failure there cannot leave a saved dialog open.
+OK hands the rows to ``on_save(observations) -> bool``; the dialog closes
+only when it returns True. The Markers dock checks them and puts them in its
+table; Export markers… writes them to markers.json with the stickers.
+``on_save`` only checks and keeps: anything after (redrawing) belongs after
+the dialog closes, so a failure there cannot leave a closed dialog half done.
 """
 
 from __future__ import annotations
@@ -130,8 +130,9 @@ class ManualMarkersDialog(QDialog):
         cancel.setObjectName("secondaryBtn")
         cancel.clicked.connect(self.reject)
         row.addWidget(cancel)
-        save = QPushButton("Save")
+        save = QPushButton("OK")
         save.setObjectName("primaryBtn")
+        save.setToolTip("Check the rows and put them in the Markers table; Export markers… writes them.")
         save.clicked.connect(self._action(self.save))
         row.addWidget(save)
         lay.addLayout(row)
@@ -201,7 +202,7 @@ class ManualMarkersDialog(QDialog):
         return [DEFAULT_CLASS, *sorted(used - {DEFAULT_CLASS, ""})]
 
     def _mark_scan(self, item) -> None:
-        """A scan this project does not have (pasted or read) shows in red; Save refuses it."""
+        """A scan this project does not have (pasted or read) shows in red; OK refuses it."""
         if item.column() != _SCAN:
             return
         unknown = bool(item.text().strip()) and item.text().strip() not in self._scan_ids

@@ -1245,6 +1245,8 @@ class GroupsPanel:
                 return
         if not self.win.scans_panel._confirm_drop_reduction(f"Save them before switching to {path}?"):
             return
+        if not self.win.scans_panel._confirm_drop_markers(f"Export them before switching to {path}?"):
+            return
 
         path.mkdir(parents=True, exist_ok=True)
         self._reset_scan_view()
