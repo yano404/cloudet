@@ -184,6 +184,17 @@ class ManualMarkersDialog(QDialog):
                 item.setData(Qt.UserRole, obs)
             self.table.setItem(r, j, item)
 
+    def select_observation(self, scan: str, marker: str, kind: str) -> bool:
+        """Select the row of that observation (False: no such row)."""
+        for r in range(self.table.rowCount()):
+            texts = [self.table.item(r, j).text().strip() if self.table.item(r, j) else "" for j in (_SCAN, _MARKER, _CLASS)]
+            if texts == [scan, marker, kind]:
+                self.table.selectRow(r)
+                self.table.setCurrentCell(r, _MARKER)
+                self.table.scrollToItem(self.table.item(r, _MARKER))
+                return True
+        return False
+
     def _classes(self) -> list[str]:
         used = {self.table.item(r, _CLASS).text().strip() for r in range(self.table.rowCount())
                 if self.table.item(r, _CLASS)}

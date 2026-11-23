@@ -30,6 +30,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDockWidget,
@@ -65,6 +66,7 @@ from cloudet.registration.multiscan import (
     is_multiscan,
     is_new_project,
     manual_observations,
+    marker_rows,
     phase_dir,
     ply_files_in,
     propose_scans,
@@ -76,15 +78,20 @@ from cloudet.registration.multiscan import (
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
+from cloudet.registration.stickers import STICKER_CLASS
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
 
-# dot h: the silver dot above the local face (the marker point); print h: the
-# black print above the ring (reads high; a quality value).
-MARKER_COLUMNS = ("Scan", "Name", "Export as", "Scans", "x", "y", "z", "dot h µm", "dot n", "print h µm",
-                  "σ µm", "mis %", "Status")
+# Stickers (circles of the scans) and the other classes of markers.json (cones,
+# …) in one table. dot h: the silver dot above the local face (the marker
+# point); print h: the black print above the ring (reads high; a quality
+# value). res: the last adjustment's residual (stickers along the normal and
+# in the face; |res| 3-D, the one for isotropic classes).
+MARKER_COLUMNS = ("Class", "Scan", "Name", "Export as", "Scans", "Use", "x", "y", "z", "dot h µm", "dot n",
+                  "print h µm", "σ µm", "mis %", "res n µm", "res t µm", "|res| µm", "Status", "Note")
+ALL_CLASSES = "All"
 OVERLAY_COLORS = ("#e07b39", "#3a8fd6", "#4f9e4f", "#a85aa8", "#c9a227", "#d65a7a", "#3fa8a0", "#8a6d3b")
 OPEN_SCAN_COLOR = "#d1d1d1"  # the base cloud's grey
 SINGLE_SCAN_ID = "."  # model key of the one scan of a single-scan project
@@ -152,6 +159,7 @@ class MultiScanPanel:
     _ms_overlay_ids: frozenset = frozenset()
     _ms_transforms: MappingProxyType = MappingProxyType({})
     mk_table = None
+    mk_class_combo = None
     ms_import_act = None
     ms_open_btn = None
     ms_register_btn = None
@@ -1013,6 +1021,7 @@ class MultiScanPanel:
         )
         self._ms_sync_phase_ui()
         self._ms_draw_overlays()
+        self._markers_fill()  # the residual columns
 
     def _ms_overlay_matrix(self, sid: str) -> np.ndarray | None:
         """Exported coordinates of ``sid`` → the open scan's, from the registration (None: as exported)."""
@@ -1218,6 +1227,13 @@ class MultiScanPanel:
         self.mk_warned_cb.setToolTip("Also export circles whose fit has quality warnings.")
         row.addWidget(self.mk_warned_cb)
         row.addStretch()
+        row.addWidget(QLabel("Class"))
+        self.mk_class_combo = QComboBox()
+        self.mk_class_combo.addItem(ALL_CLASSES)
+        self.mk_class_combo.setToolTip("Show the markers of one class (sticker, cone, …) or all.")
+        self.mk_class_combo.currentIndexChanged.connect(
+            lambda _=None: self.win._guard(self._markers_fill, busy=False))
+        row.addWidget(self.mk_class_combo)
         lay.addLayout(row)
         for wdg in (self.mk_diam_spin, self.mk_sigma_spin):
             wdg.valueChanged.connect(lambda _=None: self.win._guard(lambda: self._markers_refresh(), busy=False))
@@ -1230,6 +1246,10 @@ class MultiScanPanel:
         self.mk_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.mk_table.setSortingEnabled(True)
         self.mk_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.mk_table.setToolTip("Double-click: a sticker opens its scan and circle; "
+                                 "another class opens Enter markers… at that row.")
+        self.mk_table.cellDoubleClicked.connect(
+            lambda r, _c: self.win._guard(lambda: self._markers_open_row(r)))
         lay.addWidget(self.mk_table, stretch=1)
 
         btns = QHBoxLayout()
@@ -1300,6 +1320,46 @@ class MultiScanPanel:
             self._ms_draw_overlays(render=True, clouds=clouds)
             return
         rows, merged = self._markers_table()
+        self._mk_rows = (rows, merged)
+        self._markers_fill()
+        used = [r for r in rows if r.used]
+        multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
+        quick = sum(1 for r in used if r.quick_fit)
+        text = (
+            f"{len(rows)} circles in {len(self._ms_scan_ids())} scans; {len(used)} exported "
+            f"as {len(merged.rows)} stickers, {multi} seen in 2+ scans."
+            + (f"  {quick} quick fit(s) to refit." if quick else "")
+        )
+        if merged.warnings:
+            text += f"  {len(merged.warnings)} warning(s): " + " | ".join(merged.warnings[:3])
+            if len(merged.warnings) > 3:
+                text += " …"
+        n_other = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
+        if n_other:
+            text += f"  {n_other} other observation(s) (cones, …) from markers.json."
+        self.mk_summary.setText(text)
+        self._ms_fill_scan_list()
+        self._ms_draw_overlays(render=True, clouds=clouds)
+
+    _mk_rows: tuple | None = None  # (sticker rows, merge) of the last refresh
+
+    def _markers_fill(self) -> None:
+        """Fill the table from the last refresh's rows, the last adjustment's
+        residuals and the class filter. A table to look at: nothing is edited."""
+        if self.mk_table is None or self._mk_rows is None:
+            return
+        rows = marker_rows(*self._mk_rows, self.win._rg_doc)
+        combo = self.mk_class_combo
+        want = combo.currentText() or ALL_CLASSES
+        kinds = [ALL_CLASSES] + sorted({r.kind for r in rows})
+        if [combo.itemText(i) for i in range(combo.count())] != kinds:
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(kinds)
+            combo.setCurrentText(want if want in kinds else ALL_CLASSES)
+            combo.blockSignals(False)
+        show = combo.currentText()
+        rows = [r for r in rows if show == ALL_CLASSES or r.kind == show]
         t = self.mk_table
         # Columns fit their contents, but measuring every row after every
         # setItem made a refill quadratic (seconds for ~100 markers): measure
@@ -1314,46 +1374,64 @@ class MultiScanPanel:
             def num(v, fmt):
                 return "" if v is None else fmt.format(v)
 
-            for i, r in enumerate(rows):
-                status = r.status or ""
-                if r.warnings:
-                    status = f"{status}: " + "; ".join(r.warnings)
-                name = (r.name or "") + (" (auto)" if r.name_auto else "")
+            def um(v, fmt):
+                return "" if v is None else fmt.format(v * 1e3)
+
+            for i, m in enumerate(rows):
+                r = m.sticker
+                if r is not None:
+                    status = r.status or ""
+                    if r.warnings:
+                        status = f"{status}: " + "; ".join(r.warnings)
+                    name = (r.name or "") + (" (auto)" if r.name_auto else "")
+                    sticker_cells = (
+                        um(r.dot_height_mm, "{:+.0f}"), num(r.dot_n, "{:d}"), um(r.height_mm, "{:+.0f}"),
+                        sigma_text(r.sigma_mm), num(None if r.mismatch is None else r.mismatch * 100, "{:.0f}"),
+                    )
+                    export = r.export_name or ("—" if not r.used else "")
+                    scans = str(m.n_scans) if r.used else ""
+                    tip = f"{r.scan} {r.source}"
+                else:
+                    status, name, sticker_cells, export, scans = "", m.name, ("",) * 5, "", str(m.n_scans)
+                    tip = f"{m.scan} {m.name} ({m.kind}, markers.json)"
                 cells = (
-                    r.scan, name, r.export_name or ("—" if not r.used else ""),
-                    str(r.n_scans) if r.used else "",
-                    f"{r.center[0]:.2f}", f"{r.center[1]:.2f}", f"{r.center[2]:.2f}",
-                    num(None if r.dot_height_mm is None else r.dot_height_mm * 1e3, "{:+.0f}"),
-                    num(r.dot_n, "{:d}"),
-                    num(None if r.height_mm is None else r.height_mm * 1e3, "{:+.0f}"),
-                    sigma_text(r.sigma_mm), num(None if r.mismatch is None else r.mismatch * 100, "{:.0f}"),
-                    status,
+                    m.kind, m.scan, name, export, scans, "yes" if m.use else "no",
+                    f"{m.xyz[0]:.2f}", f"{m.xyz[1]:.2f}", f"{m.xyz[2]:.2f}", *sticker_cells,
+                    um(m.residual_normal_mm, "{:+.0f}"), um(m.residual_tangent_mm, "{:.0f}"),
+                    um(m.residual_mm, "{:.0f}"), status, m.note,
                 )
                 for j, text in enumerate(cells):
                     item = QTableWidgetItem(text)
-                    item.setToolTip(f"{r.scan} {r.source}")
-                    if not r.used:
+                    item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                    item.setToolTip(tip)
+                    if j == 0:
+                        item.setData(Qt.UserRole, m)
+                    if not m.use:
                         item.setForeground(QBrush(QColor(140, 140, 140)))
                     t.setItem(i, j, item)
         finally:
             t.setSortingEnabled(True)
             header.setSectionResizeMode(QHeaderView.ResizeToContents)
             t.setUpdatesEnabled(True)
-        used = [r for r in rows if r.used]
-        multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
-        quick = sum(1 for r in used if r.quick_fit)
-        text = (
-            f"{len(rows)} circles in {len(self._ms_scan_ids())} scans; {len(used)} exported "
-            f"as {len(merged.rows)} stickers, {multi} seen in 2+ scans."
-            + (f"  {quick} quick fit(s) to refit." if quick else "")
-        )
-        if merged.warnings:
-            text += f"  {len(merged.warnings)} warning(s): " + " | ".join(merged.warnings[:3])
-            if len(merged.warnings) > 3:
-                text += " …"
-        self.mk_summary.setText(text)
-        self._ms_fill_scan_list()
-        self._ms_draw_overlays(render=True, clouds=clouds)
+
+    def _markers_open_row(self, row: int) -> None:
+        """Open what a row comes from: a sticker's scan with its circle
+        selected, or Enter markers… with that observation's row selected."""
+        item = self.mk_table.item(row, 0) if self.mk_table is not None else None
+        m = None if item is None else item.data(Qt.UserRole)
+        if m is None:
+            return
+        if m.sticker is None:
+            self._markers_edit_manual(select=(m.scan, m.name, m.kind))
+            return
+        r = m.sticker
+        if r.group_id is None or r.circle_index is None:
+            raise UserError(f"{r.scan} {r.source}: not found in the scan's groups")
+        if self.win._ms_current != r.scan:
+            self._ms_choose(r.scan)
+        if self.win._get_group(r.group_id) is None:
+            raise UserError(f"{r.scan} {r.source}: the circle is gone (Refresh)")
+        self.win.model.select(r.group_id, "circle", r.circle_index)
 
     def _markers_export(self) -> None:
         if self.win._ms_root is None:
@@ -1405,12 +1483,15 @@ class MultiScanPanel:
             msg += f"; no marker point for {', '.join(unmeasurable)} (see the Markers table)"
         win._status(msg)
 
-    def _markers_edit_manual(self) -> None:
-        """Open the dialog for hand-entered markers (cones, …) of this project."""
+    def _markers_edit_manual(self, select: tuple[str, str, str] | None = None) -> None:
+        """Open the dialog for hand-entered markers (cones, …) of this project
+        (``select``: the (scan, marker, class) row to select)."""
         if self.win._ms_root is None:
             raise UserError("not a multi-scan project")
         all_ids = [s.id for s in self.win._ms_scans.scans] if self.win._ms_scans is not None else []
         dlg = ManualMarkersDialog(self.win, all_ids, manual_observations(self.win._ms_root), self._markers_save_manual)
+        if select is not None:
+            dlg.select_observation(*select)
         if self._markers_run_dialog(dlg) == QDialog.Accepted:
             self._markers_refresh(reload_disk=True)  # re-reads markers.json
 

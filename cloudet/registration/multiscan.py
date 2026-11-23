@@ -71,6 +71,7 @@ __all__ = [
     "PHASE_MEASURE",
     "PHASE_REGISTER",
     "SCANS_SUBDIR",
+    "MarkerRow",
     "StickerRow",
     "add_scans",
     "groups_fingerprint",
@@ -90,6 +91,7 @@ __all__ = [
     "check_manual_markers",
     "manual_observations",
     "sticker_table",
+    "marker_rows",
     "write_manual_markers",
     "write_markers",
     "write_stickers",
@@ -352,6 +354,8 @@ class StickerRow:
     dot_height_mm: float | None = None  # h_dot: the silver dot above the local face
     dot_n: int | None = None
     selected: bool = False  # passes the export selection (Φ, status) and is not replaced
+    group_id: int | None = None  # where the circle is (the Markers panel opens it)
+    circle_index: int | None = None
 
 
 def _circles_of(docs: list[dict]):
@@ -386,6 +390,7 @@ def _replaced_quick_fits(docs: list[dict], select) -> dict[int, str]:
 
 def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -> list[StickerRow]:
     rows = []
+    gid_of = {id(c): doc.get("group_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
     for source, c in _circles_of(docs):
         q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
         name = c.get("name")
@@ -411,6 +416,8 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             used=bool(select(c)) and by is None and top is not None,
             quick_fit=quick,
             selected=bool(select(c)) and by is None,
+            group_id=None if gid_of.get(id(c)) is None else int(gid_of[id(c)]),
+            circle_index=int(c.get("circle_index", 0)),
         ))
     return rows
 
@@ -476,6 +483,63 @@ def sticker_table(
             r.export_name = merged.names.get((r.scan, r.source))
             r.n_scans = seen.get(r.export_name, 0)
     return rows, merged
+
+
+@dataclass
+class MarkerRow:
+    """One row of the Markers panel: a sticker circle of a scan, or an
+    observation of another class (cones, …) from markers.json."""
+
+    kind: str  # the class: "sticker", "cone", …
+    scan: str
+    name: str
+    xyz: tuple[float, float, float]
+    use: bool  # stickers: exported and not set unused; others: markers.json "use"
+    note: str
+    n_scans: int  # scans whose used observations have this name
+    sticker: StickerRow | None = None  # the circle, for stickers
+    residual_mm: float | None = None  # 3-D, from the last adjustment (transforms.json)
+    residual_normal_mm: float | None = None  # stickers: along the face normal
+    residual_tangent_mm: float | None = None  # stickers: in the face
+
+
+def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict | None = None) -> list[MarkerRow]:
+    """The Markers panel's rows: ``rows`` / ``merged`` of :func:`sticker_table`
+    (stickers as they would be exported, the other classes as markers.json
+    has them) with the residuals of the adjustment ``transforms`` (the
+    transforms.json document) where it has the observation."""
+    obs = merged.markers.observations
+    scans_of: dict[str, set[str]] = {}
+    for o in obs:
+        if o.use:
+            scans_of.setdefault(o.marker, set()).add(o.scan)
+    stickers = {(o.scan, o.marker): o for o in obs if o.kind == STICKER_CLASS}
+    residual = {(d.get("scan"), d.get("marker"), d.get("kind")): d
+                for d in (transforms or {}).get("observations") or []}
+
+    def with_residual(row: MarkerRow) -> MarkerRow:
+        d = residual.get((row.scan, row.name, row.kind))
+        if d is not None:
+            row.residual_mm = float(np.linalg.norm(d.get("residual_mm") or [0.0, 0.0, 0.0]))
+            row.residual_normal_mm = d.get("residual_normal_mm")
+            row.residual_tangent_mm = d.get("residual_tangent_mm")
+        return row
+
+    out = []
+    for r in rows:
+        o = stickers.get((r.scan, r.export_name)) if r.used else None
+        out.append(with_residual(MarkerRow(
+            kind=STICKER_CLASS, scan=r.scan, name=r.export_name or r.name or "", xyz=tuple(r.center),
+            use=o is not None and o.use, note="" if o is None else o.note,
+            n_scans=len(scans_of.get(r.export_name, ())) if r.used else 0, sticker=r,
+        )))
+    for o in obs:
+        if o.kind != STICKER_CLASS:
+            out.append(with_residual(MarkerRow(
+                kind=o.kind, scan=o.scan, name=o.marker, xyz=tuple(o.xyz), use=o.use, note=o.note,
+                n_scans=len(scans_of.get(o.marker, ())),
+            )))
+    return out
 
 
 def write_markers(root: str | Path, markers: MarkerSet) -> Path:

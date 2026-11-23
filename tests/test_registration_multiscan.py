@@ -25,6 +25,7 @@ from cloudet.registration.multiscan import (
     is_new_project,
     load_phase_docs,
     load_scan_docs,
+    marker_rows,
     measure_dir,
     phase_dir,
     ply_files_in,
@@ -349,6 +350,55 @@ def test_stickers_are_exported_with_their_normal_and_no_sigmas_of_their_own(tmp_
     write_stickers(root, merged)
     (o,) = [o for o in load_markers(root).observations if o.kind == "sticker"]
     assert (o.sigma_mm, o.sigma_n_mm, o.sigma_t_mm, o.normal) == (0.1, None, None, (0.0, 0.0, 1.0))
+
+
+def _cones(root):
+    save_markers(root, MarkerSet([
+        Observation("scan_5", "T1", (1.0, 2.0, 3.0), note="probe"),
+        Observation("scan_6", "T1", (1.5, 2.0, 3.0)),
+        Observation("scan_6", "T2", (9.0, 9.0, 9.0), use=False, note="cone not seated"),
+        Observation("scan_5", "T2", (8.0, 9.0, 9.0)),
+    ], sigma_mm=0.03))
+
+
+def test_marker_rows_list_the_stickers_and_the_hand_entered_markers(tmp_path):
+    """One table: stickers (from the circles) and every other class from
+    markers.json, each with its class, scan, name, position, use, note and
+    the number of scans that use the name."""
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
+    _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.2, 0.0, 0.0))])
+    _cones(root)
+    rows = marker_rows(*sticker_table(root, ["scan_5", "scan_6"]))
+    by = {(r.kind, r.scan, r.name): r for r in rows}
+    s5 = by[("sticker", "scan_5", "S001")]
+    assert s5.use and s5.n_scans == 2 and s5.sticker is not None and s5.note == "G0/cir0"
+    assert s5.xyz == pytest.approx((100.0, 0.0, 0.3))
+    t1 = by[("cone", "scan_5", "T1")]
+    assert (t1.xyz, t1.use, t1.note, t1.n_scans, t1.sticker) == ((1.0, 2.0, 3.0), True, "probe", 2, None)
+    t2 = by[("cone", "scan_6", "T2")]
+    assert (t2.use, t2.note, t2.n_scans) == (False, "cone not seated", 1)  # its unused row is not counted
+    assert [r.kind for r in rows].count("cone") == 4
+
+
+def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
+    """Stickers: along the normal and in the face; cones (isotropic): 3-D."""
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
+    _cones(root)
+    doc = {"observations": [
+        {"scan": "scan_5", "marker": "S001", "kind": "sticker", "residual_mm": [0.0, 0.03, 0.04],
+         "residual_normal_mm": 0.04, "residual_tangent_mm": 0.03},
+        {"scan": "scan_5", "marker": "T1", "kind": "cone", "residual_mm": [0.0, 0.003, 0.004]},
+    ]}
+    rows = marker_rows(*sticker_table(root, ["scan_5", "scan_6"]), doc)
+    by = {(r.kind, r.scan, r.name): r for r in rows}
+    s = by[("sticker", "scan_5", "S001")]
+    assert (s.residual_normal_mm, s.residual_tangent_mm) == (0.04, 0.03)
+    c = by[("cone", "scan_5", "T1")]
+    assert c.residual_mm == pytest.approx(0.005) and c.residual_normal_mm is None
+    assert by[("cone", "scan_5", "T2")].residual_mm is None   # not in that adjustment
+    assert marker_rows(*sticker_table(root, ["scan_5"]))[0].residual_mm is None  # no adjustment
 
 
 def test_export_replaces_the_stickers_of_an_older_file(tmp_path):

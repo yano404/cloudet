@@ -128,11 +128,19 @@ or is new (no `manifest.json` or saved groups):
   single-scan project (groups, manifest, cache) into `scans/<scan_id>/`. The
   project must have been made on the same cloud (same point count) and the
   scan must not have groups yet.
-- The **Markers** dock lists the circles of all scans (from the saved group
-  files; the open scan from memory): name, marker point, silver-dot height
-  and point count, print height, centre σ,
-  warnings, and the sticker name it would be exported as with the number of
-  scans that see it. **Export to markers.json…** writes the circular features
+- The **Markers** dock lists every marker in one table (to look at; values
+  are not edited there), with its class (*Class* shows one class or all):
+  the circles of all scans as stickers (from the saved group files; the open
+  scan from memory: name, marker point, silver-dot height and point count,
+  print height, centre σ, warnings, the sticker name it would be exported
+  as), and the other observations of `markers.json` (cones, …: scan, name,
+  position, use, note; the sticker columns stay empty). *Scans* is the
+  number of scans whose used observations have that name. With a saved
+  adjustment, its residuals are shown: for stickers along the face normal
+  and in the face, for every marker the 3-D one (the residual of an
+  isotropic class such as cones). Double-click a sticker to open its scan
+  with the circle selected, another marker to open **Enter markers…** at
+  its row. **Export to markers.json…** writes the circular features
   of diameter Φ (without warnings unless *include warned*) as class `sticker`
   observations with the given σ, after showing the stickers and warnings
   (same name used twice in a scan, same name more than 3 mm apart, …). Cones

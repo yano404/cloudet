@@ -350,6 +350,7 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
 
 from cloudet.project.store import CloudetSettings  # noqa: E402
@@ -592,6 +593,96 @@ def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkey
     assert load_markers(root).observations == [*cones, sticker]
     assert [o.marker for o in panel._ms_cone_observations("a")] == ["T1"]  # overlays re-read the file
     assert any("hand-entered" in s for s in win.messages)
+
+
+def _dock_with_markers(project, tmp_path):
+    """A copy of ``project``: cones T1 (scans a, b) and T2 (a, b unused) in
+    markers.json, a sticker circle M0 in scan a's group 'face', and a saved
+    adjustment with residuals for both."""
+    import shutil
+
+    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+
+    root = tmp_path / "proj"
+    shutil.copytree(project[0], root)
+    save_markers(root, MarkerSet([
+        Observation("a", "T1", (1.0, 2.0, 3.0), note="probe"),
+        Observation("b", "T1", (1.5, 2.0, 3.0)),
+        Observation("a", "T2", (5.0, 5.0, 5.0)),
+        Observation("b", "T2", (6.0, 5.0, 5.0), use=False, note="not seated"),
+    ], sigma_mm=0.03))
+    (root / "registration" / "transforms.json").write_text(json.dumps({
+        "version": 1, "transforms": {}, "params": {}, "classes": {}, "created": "",
+        "observations": [{"scan": "b", "marker": "T1", "kind": "cone", "residual_mm": [0.0, 0.03, 0.04]}],
+    }))
+    win = _Harness(root)
+    win.model.open_scan("a")
+    circle = {"circle_index": 3, "name": "M0", "center": [10.0, 0.0, 0.0], "normal": [0, 0, 1],
+              "diameter_mm": 20.32, "diameter_fixed": True, "normal_offset_mm": 0.3,
+              "reasons": ["circular_feature", "uv_selection"], "support_plane_index": 0}
+    fit = {"planes": [{"plane_index": 0, "normal": [0, 0, 1], "d": 0.0}], "circles": [circle]}
+    win.model.add_group(np.arange(10), name="face", fit=fit)
+    win.scans_panel._markers_refresh(reload_disk=True)
+    return root, win
+
+
+def _marker_table(win):
+    t = win.scans_panel.mk_table
+    cols = [t.horizontalHeaderItem(j).text() for j in range(t.columnCount())]
+    return t, [{c: (t.item(i, j).text() if t.item(i, j) else "") for j, c in enumerate(cols)}
+               for i in range(t.rowCount())]
+
+
+def test_markers_dock_lists_hand_entered_markers_with_the_stickers(qapp, project, tmp_path):
+    root, win = _dock_with_markers(project, tmp_path)
+    t, rows = _marker_table(win)
+    by = {(r["Class"], r["Scan"], r["Name"].split(" ")[0]): r for r in rows}
+    assert {k[0] for k in by} == {"sticker", "cone"}
+    t1 = by[("cone", "b", "T1")]
+    assert (t1["Use"], t1["Scans"], t1["Note"], t1["x"]) == ("yes", "2", "", "1.50")
+    assert t1["|res| µm"] == "50" and t1["res n µm"] == ""       # isotropic: 3-D only
+    t2 = by[("cone", "b", "T2")]
+    assert (t2["Use"], t2["Scans"], t2["Note"]) == ("no", "1", "not seated")
+    assert t2["dot h µm"] == "" and t2["σ µm"] == ""            # sticker columns blank
+    assert ("sticker", "a", "M0") in by
+    for j in range(t.columnCount()):  # a table to look at
+        assert not (t.item(0, j).flags() & Qt.ItemIsEditable)
+
+    combo = win.scans_panel.mk_class_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == ["All", "cone", "sticker"]
+    combo.setCurrentText("cone")
+    _t, rows = _marker_table(win)
+    assert {r["Class"] for r in rows} == {"cone"} and len(rows) == 4
+    combo.setCurrentText("sticker")
+    _t, rows = _marker_table(win)
+    assert {r["Class"] for r in rows} == {"sticker"}
+    combo.setCurrentText("All")
+
+
+def test_double_clicking_a_marker_row_opens_what_it_comes_from(qapp, project, tmp_path):
+    """A sticker: its scan opens and its circle is selected. A cone: Enter
+    markers… opens with that row selected."""
+    root, win = _dock_with_markers(project, tmp_path)
+    t, rows = _marker_table(win)
+    win.model.open_scan("b")
+    i = next(k for k, r in enumerate(rows) if r["Class"] == "sticker")
+    t.cellDoubleClicked.emit(i, 2)
+    gid = next(g["id"] for g in win.groups if g["name"] == "face")
+    assert win._ms_current == "a"
+    assert (win.active_group_id, win._tree_focus, win._active_circle_index) == (gid, "circle", 3)
+
+    seen = {}
+
+    def run(dlg):
+        o = dlg.observations()[dlg.table.currentRow()]
+        seen["row"] = (o.scan, o.marker)
+        return 0
+
+    win.scans_panel._markers_run_dialog = run
+    t, rows = _marker_table(win)
+    i = next(k for k, r in enumerate(rows) if (r["Class"], r["Scan"], r["Name"]) == ("cone", "b", "T2"))
+    t.cellDoubleClicked.emit(i, 0)
+    assert seen["row"] == ("b", "T2")
 
 
 def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project, tmp_path):
