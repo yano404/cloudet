@@ -99,11 +99,24 @@ def test_observation_schema_roundtrip(tmp_path):
     assert back.observations == obs and back.classes() == ["cone", "sticker"]
 
 
-def test_a_sticker_xyz_must_be_its_face_point_plus_the_dot_height():
-    """face_xyz, normal and offset_mm rebuild xyz; a file where they disagree is refused."""
-    with pytest.raises(ValueError, match="xyz.*face_xyz"):
-        Observation("scan_1", "S001", (4.0, 5.0, 6.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.2,
-                    face_xyz=(4.0, 5.0, 6.0))
+def test_a_sticker_xyz_must_be_its_face_point_plus_the_dot_height(tmp_path):
+    """face_xyz, normal and offset_mm rebuild xyz. Writing a sticker where they
+    disagree is refused; reading one keeps the rest of the file usable and
+    reads that sticker as not used, with a note."""
+    from cloudet.registration import markers_path
+
+    bad = Observation("scan_1", "S001", (4.0, 5.0, 6.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.2,
+                      face_xyz=(4.0, 5.0, 6.0))
+    with pytest.raises(ValueError, match="S001.*xyz.*face_xyz"):
+        save_markers(tmp_path, MarkerSet([bad]))
+    assert not markers_path(tmp_path).exists()
+    save_markers(tmp_path, MarkerSet([_sticker(), _sticker(marker="S002", face=(9.0, 9.0, 9.0))]))
+    doc = json.loads(markers_path(tmp_path).read_text())
+    doc["observations"][1]["xyz"][2] += 0.1                       # edited by hand
+    markers_path(tmp_path).write_text(json.dumps(doc))
+    ok, edited = load_markers(tmp_path).observations
+    assert ok.use and ok == _sticker()
+    assert not edited.use and "xyz is not face_xyz + offset_mm * normal" in edited.note
     with pytest.raises(ValueError, match="offset_n"):
         _sticker(offset_n=-1)
     with pytest.raises(ValueError, match="offset_sigma_mm"):

@@ -36,8 +36,8 @@ Format (version 3)::
   point photogrammetry measures (it does not correct for the target's
   thickness). ``face_xyz`` is the dot's centre on the local face around the
   sticker, ``normal`` that face's unit normal and ``offset_mm`` (h_dot) the
-  dot's height above it: ``xyz = face_xyz + offset_mm * normal``, checked
-  on reading. ``offset_n`` is the number of dot points the height is the
+  dot's height above it: ``xyz = face_xyz + offset_mm * normal`` (writing
+  refuses a sticker where it does not hold; reading marks it not used). ``offset_n`` is the number of dot points the height is the
   median of, ``offset_sigma_mm`` its bootstrap scatter. Stickers of older
   versions (their height was the black print's, or none) and stickers
   without these fields have no silver-dot point: they are read with
@@ -141,10 +141,6 @@ class Observation:
             if len(f) != 3 or not all(math.isfinite(v) for v in f):
                 raise ValueError(f"{where}: face_xyz must be 3 finite values")
             object.__setattr__(self, "face_xyz", f)
-            if self.normal is not None and self.offset_mm is not None:
-                top = [fi + self.offset_mm * ni for fi, ni in zip(f, self.normal)]
-                if max(abs(a - b) for a, b in zip(top, xyz)) > 1e-6:
-                    raise ValueError(f"{where}: xyz {xyz} is not face_xyz + offset_mm * normal {tuple(top)}")
         if self.offset_n is not None:
             if int(self.offset_n) != self.offset_n or self.offset_n < 0:
                 raise ValueError(f"{where}: offset_n must be a count >= 0")
@@ -157,6 +153,16 @@ class Observation:
     def has_dot_point(self) -> bool:
         """A sticker whose xyz is its silver-dot point (version 3 fields present)."""
         return self.face_xyz is not None and self.normal is not None and self.offset_mm is not None
+
+    def dot_point_error(self) -> str | None:
+        """Why ``xyz`` is not ``face_xyz + offset_mm * normal``, or None (also
+        without those fields). Writing refuses such a row; reading marks it unused."""
+        if not self.has_dot_point():
+            return None
+        top = tuple(f + self.offset_mm * n for f, n in zip(self.face_xyz, self.normal))
+        if max(abs(a - b) for a, b in zip(top, self.xyz)) <= 1e-6:
+            return None
+        return f"xyz is not face_xyz + offset_mm * normal ({tuple(round(v, 6) for v in top)})"
 
 
 @dataclass
@@ -263,6 +269,10 @@ def _obs_from_json(d: dict, index: int) -> Observation:
 
 def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
     """Write ``<project>/registration/markers.json`` (atomic); return its path."""
+    for o in markers.observations:
+        err = o.dot_point_error()
+        if err:
+            raise ValueError(f"{o.scan}/{o.marker}: {err}")
     doc: dict = {"version": MARKERS_VERSION, "units": "mm"}
     if markers.sigma_mm is not None:
         doc["sigma_mm"] = float(markers.sigma_mm)
@@ -303,10 +313,11 @@ def _sticker_without_dot_point_unused(o: Observation, version: int) -> Observati
     face) or without its silver-dot fields has no silver-dot point: whatever
     the file says, it is read as not used. It is kept until a sticker export
     replaces it; the note is added once."""
-    if o.kind != "sticker" or o.has_dot_point():  # older versions never have the fields
+    err = o.dot_point_error()
+    if o.kind != "sticker" or (o.has_dot_point() and not err):  # older versions never have the fields
         return o
     why = (f"version {version} sticker: not at its silver dot" if version < 3
-           else "sticker without its silver-dot point")
+           else f"sticker: {err}" if err else "sticker without its silver-dot point")
     if _UNUSED_STICKER_NOTE in o.note:  # noted when it was first read
         return replace(o, use=False)
     note = f"{why}; {_UNUSED_STICKER_NOTE}"

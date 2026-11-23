@@ -80,7 +80,7 @@ Markers measured by several scans are what tie those scans together.
 | `sigma_mm` | Measurement noise per coordinate for this row; the top-level `sigma_mm` is the default. Omitted everywhere: estimated from the data. |
 | `note` | Free text. |
 | `class` | Marker kind: `cone` (default) or `sticker` (photogrammetry target fitted in the points). Each class has its own noise level in the adjustment. |
-| `face_xyz`, `normal`, `offset_mm` | Stickers: the silver dot's centre on the local face, that face's unit normal and the dot's height above it (h_dot). `xyz = face_xyz + offset_mm * normal`, checked on reading. |
+| `face_xyz`, `normal`, `offset_mm` | Stickers: the silver dot's centre on the local face, that face's unit normal and the dot's height above it (h_dot). `xyz = face_xyz + offset_mm * normal`: a sticker where it does not hold is refused on writing and read as `use: false` with a note. |
 | `offset_n`, `offset_sigma_mm` | Stickers: the number of dot points h_dot is the median of, and its bootstrap scatter. |
 | `fit_sigma_mm` | Stickers: statistical scatter of the circle centre (for spotting bad fits; not a weight). |
 
