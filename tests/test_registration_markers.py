@@ -129,9 +129,21 @@ def test_parse_use_sigma_columns_comments_blank_lines_crlf_bom():
     assert c.use is True
 
 
-def test_parse_extra_columns_ignored():
-    (o,) = parse_markers_text("s1,T1,1,2,3,ignored,also\n")
-    assert o.marker == "T1"
+def test_parse_without_header_reads_every_column_in_order():
+    (o,) = parse_markers_text("scan_1\tT1\t1\t2\t3\tno\t0.02\tnot seated\tprobe\n")
+    assert (o.use, o.sigma_mm, o.note, o.kind) == (False, 0.02, "not seated", "probe")
+    (o,) = parse_markers_text("scan_1,T1,1,2,3,,,,\n")  # empty optional cells: defaults
+    assert (o.use, o.sigma_mm, o.note, o.kind) == (True, None, "", "cone")
+
+
+@pytest.mark.parametrize("text,msg", [
+    ("s1,T1,1,2,3,yes,0.1,n,cone,extra\n", r"row 1: value\(s\) 'extra' in no known column.*without a header"),
+    ("scan,marker,x,y,z,residual\ns,m,1,2,3,0.1\n", "header column.*not understood: residual"),
+    ("scan,marker,x,y,z\ns,m,1,2,3,0.1\n", r"row 2: value\(s\) '0.1' in no known column.*header"),
+])
+def test_parse_never_drops_a_value_silently(text, msg):
+    with pytest.raises(ValueError, match=msg):
+        parse_markers_text(text)
 
 
 @pytest.mark.parametrize(

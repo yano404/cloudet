@@ -1410,15 +1410,22 @@ class MultiScanPanel:
             raise ValueError("not a multi-scan project")
         all_ids = [s.id for s in self.win._ms_scans.scans] if self.win._ms_scans is not None else []
         dlg = ManualMarkersDialog(self.win, all_ids, manual_observations(self.win._ms_root), self._markers_save_manual)
-        dlg.exec()
+        if self._markers_run_dialog(dlg) == QDialog.Accepted:
+            self._markers_refresh(reload_disk=True)  # re-reads markers.json
+
+    def _markers_run_dialog(self, dlg) -> int:
+        return dlg.exec()
 
     def _markers_save_manual(self, observations) -> bool:
-        """Check and write the hand-entered markers; False keeps the dialog open."""
+        """Check and write the hand-entered markers; False keeps the dialog open.
+
+        Only checks and writes (see :mod:`cloudet.ui.markers_dialog`): the
+        caller redraws once the dialog has closed.
+        """
         errors, warnings = check_manual_markers(self.win._ms_root, observations)
         if not self._markers_confirm_manual(errors, warnings):
             return False
         path = write_manual_markers(self.win._ms_root, observations)
-        self._markers_refresh(reload_disk=True)  # re-reads markers.json
         self.win._status(f"wrote {len(observations)} hand-entered marker observation(s) to {path}")
         return True
 

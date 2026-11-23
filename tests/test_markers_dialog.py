@@ -25,7 +25,13 @@ def _dialog(obs=(), on_save=lambda o: True):
 def test_existing_rows_come_back_unchanged():
     obs = [Observation("scan_1", "T1", (-1107.102, 102.288, 76.871), sigma_mm=0.03, note="n"),
            Observation("scan_2", "T1", (1.0, 2.0, 3.0), use=False, kind="probe")]
-    assert _dialog(obs).observations() == obs
+    obs.append(Observation("scan_1", "T2", (4.0, 5.0, 6.0), kind="probe", normal=(0.0, 0.0, 1.0),
+                           offset_mm=0.5, fit_sigma_mm=0.01))  # fields the table does not show
+    d = _dialog(obs)
+    assert d.observations() == obs
+    d.table.item(2, 2).setText("7")  # an edited row keeps them too
+    assert d.observations()[2] == Observation("scan_1", "T2", (7.0, 5.0, 6.0), kind="probe",
+                                              normal=(0.0, 0.0, 1.0), offset_mm=0.5, fit_sigma_mm=0.01)
 
 
 def test_paste_appends_spreadsheet_rows_and_empty_rows_are_skipped():
@@ -59,3 +65,19 @@ def test_save_closes_only_when_the_caller_saved():
     d = _dialog([Observation("scan_1", "T1", (0, 0, 0))], on_save=lambda o: True)
     d.save()
     assert d.result() == QDialog.Accepted
+
+
+def test_a_failing_save_is_shown_and_keeps_the_dialog_open():
+    def fail(_):
+        raise OSError("disk full")
+
+    d = _dialog([Observation("scan_1", "T1", (0, 0, 0))], on_save=fail)
+    d.save()
+    assert d.error_label.text() == "Not saved: disk full" and d.result() != QDialog.Accepted
+
+
+def test_pasted_use_sigma_note_class_are_kept():
+    d = _dialog()
+    d.paste_text("scan_1\tT1\t1\t2\t3\tno\t0.02\tnot seated\tprobe\n")
+    (o,) = d.observations()
+    assert (o.use, o.sigma_mm, o.note, o.kind) == (False, 0.02, "not seated", "probe")

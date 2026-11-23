@@ -384,7 +384,31 @@ def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkey
     assert asked[-1][0] and [o.marker for o in load_markers(root).observations] == ["OLD", "S001"]
 
     cones = [Observation("a", "T1", (1, 2, 3)), Observation("b", "T1", (1, 2, 3))]
-    assert panel._markers_save_manual(cones)
+    shown = []
+
+    def run(dlg):  # the user replaces the rows and presses Save
+        dlg.table.setRowCount(0)
+        dlg.append_observations(cones)
+        dlg.save()
+        shown.append(dlg.error_label.text())
+        return dlg.result()
+
+    monkeypatch.setattr(panel, "_markers_run_dialog", run)
+    import cloudet.ui.scans_panel as sp
+
+    def disk_full(*a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sp, "write_manual_markers", disk_full)
+    panel._markers_edit_manual()                      # a failed write is shown; the dialog stays open
+    assert shown[-1] == "Not saved: disk full"
+    assert [o.marker for o in load_markers(root).observations] == ["OLD", "S001"]
+    assert [o.marker for o in panel._ms_cone_observations("a")] == ["OLD"]
+    monkeypatch.undo()
+    monkeypatch.setattr(panel, "_markers_confirm_manual", lambda e, w: not e)
+    monkeypatch.setattr(panel, "_markers_run_dialog", run)
+    panel._markers_edit_manual()
+    assert shown[-1] == ""
     assert load_markers(root).observations == [*cones, sticker]
     assert [o.marker for o in panel._ms_cone_observations("a")] == ["T1"]  # overlays re-read the file
     assert any("hand-entered" in s for s in win.messages)

@@ -68,6 +68,7 @@ __all__ = [
     "Observation",
     "load_markers",
     "markers_path",
+    "COLUMN_ORDER",
     "parse_markers_text",
     "read_markers_csv",
     "save_markers",
@@ -283,6 +284,8 @@ _ALIASES = {
     "class": ("class", "kind", "type"),
 }
 _DEFAULT_ORDER = ("scan", "marker", "x", "y", "z")
+# Columns of a row without a header, in this order (the first five required).
+COLUMN_ORDER = (*_DEFAULT_ORDER, "use", "sigma_mm", "note", "class")
 
 
 def _split_rows(text: str) -> list[list[str]]:
@@ -312,11 +315,14 @@ def parse_markers_text(text: str) -> list[Observation]:
     """Parse CSV / tab / semicolon / whitespace separated observations.
 
     Columns are ``scan, marker, x, y, z`` (optionally ``use``, ``sigma_mm``,
-    ``note``). A header row is one that names at least three known columns;
-    with a header, columns are found by name (case-insensitive; common aliases such as
-    ``target`` for ``marker`` work) and may be in any order. Without a header
-    the first five columns are taken as ``scan, marker, x, y, z``. Blank lines
-    and ``#`` comments are skipped. Raises ``ValueError`` naming the bad row.
+    ``note``, ``class``). A header row is one that names at least three known
+    columns; with a header, columns are found by name (case-insensitive;
+    common aliases such as ``target`` for ``marker`` work) and may be in any
+    order. Without a header the columns are taken in :data:`COLUMN_ORDER`.
+    No value is dropped silently: a value in a column the header does not
+    name (or past the last column of :data:`COLUMN_ORDER`) is an error. Blank
+    lines and ``#`` comments are skipped. Raises ``ValueError`` naming the
+    bad row.
     """
     text = text.lstrip("﻿")
     rows = _split_rows(text)
@@ -341,10 +347,16 @@ def parse_markers_text(text: str) -> list[Observation]:
                 f"header is missing column(s): {', '.join(missing)} "
                 f"(found: {', '.join(first)})"
             )
+        unknown = [c for i, c in enumerate(first) if c.strip() and i not in index.values()]
+        if unknown:
+            raise ValueError(
+                f"header column(s) not understood: {', '.join(unknown)} "
+                f"(known: {', '.join(COLUMN_ORDER)})"
+            )
         body = rows[1:]
         first_line = 2
     else:
-        index = {k: i for i, k in enumerate(_DEFAULT_ORDER)}
+        index = {k: i for i, k in enumerate(COLUMN_ORDER)}
         body = rows
         first_line = 1
 
@@ -354,6 +366,13 @@ def parse_markers_text(text: str) -> list[Observation]:
         need = max(index[k] for k in _DEFAULT_ORDER) + 1
         if len(row) < need:
             raise ValueError(f"{where}: expected at least {need} columns, got {len(row)}")
+        extra = [c for i, c in enumerate(row) if c.strip() and i not in index.values()]
+        if extra:
+            raise ValueError(
+                f"{where}: value(s) {', '.join(map(repr, extra))} in no known column "
+                + ("(columns are named by the header)" if has_header
+                   else f"(without a header the columns are {', '.join(COLUMN_ORDER)})")
+            )
 
         def cell(key: str) -> str | None:
             i = index.get(key)
@@ -371,7 +390,7 @@ def parse_markers_text(text: str) -> list[Observation]:
                     scan=cell("scan") or "",
                     marker=cell("marker") or "",
                     xyz=xyz,  # type: ignore[arg-type]
-                    use=True if use_s is None else _parse_bool(use_s, where),
+                    use=True if not use_s else _parse_bool(use_s, where),
                     sigma_mm=float(sigma_s) if sigma_s else None,
                     note=cell("note") or "",
                     kind=(cell("class") or DEFAULT_CLASS).lower(),

@@ -93,7 +93,7 @@ In the GUI, **Enter markers…** in the Markers dock edits the hand-entered
 (non-sticker) observations as a table (see the GUI guide). Observations can be
 imported there from a CSV / TSV file or from text copied out of a
 spreadsheet. Columns are `scan, marker, x, y, z` and optionally `use`,
-`sigma_mm`, `note`:
+`sigma_mm`, `note`, `class`:
 
 ```text
 scan,marker,x,y,z
@@ -106,7 +106,11 @@ scan_2,T4,-1107.086,102.274,76.874
 * A header row (at least three known column names such as `scan`, `marker`,
   `x`, `y`, `z`) lets the columns come in any order; `target`, `cone`,
   `position` and `station` are accepted for `marker` / `scan`. Without a
-  header the first five columns are used in that order.
+  header the columns are `scan, marker, x, y, z, use, sigma_mm, note, class`
+  in that order (the first five required; an empty cell takes the default).
+* No value is dropped silently: a header column with an unknown name, or a
+  value in a column no header names (or past `class` without a header), is
+  an error.
 * An error names the offending row.
 
 ## Checks
