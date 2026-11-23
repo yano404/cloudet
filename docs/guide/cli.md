@@ -81,6 +81,24 @@ from their layout alone, or from 3 or more pairs given by hand, and writes
 maximum, the scale and the warnings. `cloudet register` then adjusts with
 the matched points (see [Registration → Photogrammetry](registration.md#photogrammetry)).
 
+### Evaluate pairs of faces
+
+```bash
+cloudet evaluate-faces <project_dir> [--phase measure|register] [--limit-um 100] [--json faces.json]
+```
+
+Every pair of fitted faces (the planes of the Measure groups, or of the
+Register groups with `--phase register`): the signed distance of a point of
+face A to face B along B's normal and its 1σ from the saved registration,
+evaluated at A's centre and four corners (the largest is reported). The 1σ
+is split into the **scan connection** (the pose covariance with its cross
+blocks; zero for two faces of one scan), the **plane fit** (per face
+`long_sigma_mm`², a surface error that does not shrink with the number of
+points, plus σ_point²/N) and, when the registration uses photogrammetry,
+the **photogrammetry**'s share (what a perfect photogrammetry would remove
+from the scan connection). The worst pairs are printed with the term that
+dominates; `--json` writes every face and pair. Read only.
+
 ### Batch reduction
 
 ```bash

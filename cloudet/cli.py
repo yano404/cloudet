@@ -5,6 +5,7 @@ Primary entry (GUI-first)::
     cloudet [project_dir] [--cloud <file>]
     cloudet register <project> [--force] [--adjust-only] [--[no-]hold-sticker-normal] …
     cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …]
+    cloudet evaluate-faces <project> [--phase measure] [--limit-um 100] [--json FILE]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
     cloudet migrate <project> [--recipe FILE] [--geometry FILE] [--dry-run]
     cloudet convert <input> [<input> ...] [-o OUT] [--force]
@@ -171,6 +172,51 @@ def _run_photogrammetry(argv: list[str]) -> int:
     for w in res.warnings:
         print(f"  warning: {w}")
     print(f"wrote {photogrammetry_path(project).with_name('photogrammetry_matches.json')}")
+    return 0
+
+
+def build_evaluate_faces_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudet evaluate-faces",
+        description=(
+            "Every pair of fitted faces (planes of the Measure groups): the 1σ of "
+            "their relative position along the normal, from the saved registration, "
+            "split into scan connection, plane fit (δ = long_sigma_mm, not reduced "
+            "by the number of points) and the photogrammetry's share. Read only."
+        ),
+    )
+    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    p.add_argument("--phase", default="measure", choices=("measure", "register"),
+                   help="whose groups are the faces (default: measure)")
+    p.add_argument("--limit-um", type=float, default=100.0, help="pairs above this are listed (default 100)")
+    p.add_argument("--delta-mm", type=float, default=None, help="surface error per face (default: long_sigma_mm)")
+    p.add_argument("--json", metavar="FILE", default=None, help="write every face and pair to FILE")
+    p.add_argument("--top", type=int, default=20, help="pairs listed (worst first; default 20)")
+    return p
+
+
+def _run_evaluate_faces(argv: list[str]) -> int:
+    from cloudet.registration.faces import evaluate_faces
+
+    args = build_evaluate_faces_parser().parse_args(argv)
+    try:
+        res = evaluate_faces(args.project_dir, phase=args.phase, limit_um=args.limit_um, delta_mm=args.delta_mm)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    over = res.over_limit()
+    print(f"{len(res.planes)} faces ({args.phase}), {len(res.pairs)} pairs; δ {res.delta_mm:g} mm; "
+          f"photogrammetry {'split out' if res.photogrammetry else 'not used'}; "
+          f"{len(over)} pair(s) above {res.limit_um:g} um")
+    print(f"  {'face A':28s} {'face B':28s} {'1σ um':>7s} {'scans':>7s} {'fit':>6s} {'photo':>6s}  dominant")
+    for p in sorted(res.pairs, key=lambda p: -p.sigma_um)[: args.top]:
+        photo = "" if p.photo_um is None else f"{p.photo_um:6.0f}"
+        print(f"  {p.a:28s} {p.b:28s} {p.sigma_um:7.0f} {p.pose_um:7.0f} {p.fit_um:6.0f} {photo:>6s}  {p.dominant}")
+    for n in res.notes:
+        print(f"  note: {n}")
+    if args.json:
+        Path(args.json).write_text(json.dumps(res.to_json(), indent=1))
+        print(f"wrote {args.json}")
     return 0
 
 
@@ -535,6 +581,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "photogrammetry":
         return _run_photogrammetry(argv[1:])
+
+    if argv and argv[0] == "evaluate-faces":
+        return _run_evaluate_faces(argv[1:])
 
     if argv and argv[0] == "migrate":
         return _run_migrate(argv[1:])
