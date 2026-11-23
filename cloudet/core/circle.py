@@ -27,6 +27,7 @@ __all__ = [
     "CircleFitResult",
     "fit_circle_2d_lsq",
     "marker_circle_stats",
+    "marker_dot",
     "on_face",
     "ransac_circle",
     "robust_fit_circle",
@@ -589,3 +590,107 @@ def rim_fit_from_seed(
         )
         cur = np.asarray(res.circle.center, dtype=np.float64)
     return res, sel
+
+
+# Where a sticker's marker point is measured (marker_dot): the face ring
+# around it (× R) and the radius of its silver dot.
+FACE_RING = (1.3, 2.1)
+DOT_RADIUS_MM = 3.0
+
+
+def _fit_plane(p: np.ndarray, *, iterations: int = 3) -> tuple[np.ndarray, float, np.ndarray]:
+    """Least-squares plane ``n · x = d`` with points beyond 3 MAD dropped and
+    refitted; returns ``(n, d, kept mask)``."""
+    keep = np.ones(len(p), dtype=bool)
+    for _ in range(iterations):
+        c = p[keep].mean(axis=0)
+        n = np.linalg.svd(p[keep] - c, full_matrices=False)[2][-1]
+        res = (p - c) @ n
+        mad = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
+        new = np.abs(res) <= max(3.0 * mad, 1e-6)
+        if new.sum() < 3 or np.array_equal(new, keep):
+            break
+        keep = new
+    c = p[keep].mean(axis=0)
+    n = np.linalg.svd(p[keep] - c, full_matrices=False)[2][-1]
+    return n, float(n @ c), keep
+
+
+def marker_dot(
+    points: np.ndarray,
+    circle: Circle,
+    *,
+    up: np.ndarray,
+    ring: tuple[float, float] = FACE_RING,
+    dot_radius_mm: float = DOT_RADIUS_MM,
+    slab_mm: float = 2.0,
+    min_ring: int = 20,
+    min_dot: int = 5,
+    n_bootstrap: int = 200,
+    seed: int = 0,
+) -> dict:
+    """The point photogrammetry measures on a sticker: the top of its silver dot.
+
+    ``circle`` is a fitted sticker (its in-plane centre is the dot's centre:
+    dot and rim are taken as concentric), ``points`` the points around it
+    (the group). Only points within ``slab_mm`` of the circle's plane count.
+
+    * The **local face** is a plane fitted (3 MAD outliers dropped) to the
+      ring ``ring × R`` around the sticker, not the group's plane: the face
+      can be tilted against that at the sticker. ``normal`` is its normal,
+      turned to the side of ``up``; ``ring_rms_mm`` / ``n_ring`` /
+      ``ring_coverage`` (share of 12 sectors around the centre with points)
+      describe the fit.
+    * ``face_xyz``: the circle's centre carried along the circle's normal onto
+      the local face.
+    * ``height_mm`` (h_dot): median height above the local face, along
+      ``normal``, of the points within ``dot_radius_mm`` of ``face_xyz``;
+      ``n_dot`` of them, ``height_sigma_mm`` the bootstrap scatter of the
+      median.
+
+    The marker point is ``face_xyz + height_mm · normal``. What cannot be
+    measured is ``None`` (fewer than ``min_ring`` ring points: no face;
+    fewer than ``min_dot`` dot points: no height) and never filled in.
+    """
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    cn = np.asarray(circle.normal, dtype=np.float64)
+    c0 = np.asarray(circle.center, dtype=np.float64)
+    R = circle.radius_mm
+    out = {
+        "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,
+        "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0,
+        "params": {"ring": [float(ring[0]), float(ring[1])], "dot_radius_mm": float(dot_radius_mm),
+                   "slab_mm": float(slab_mm)},
+    }
+    h0 = (pts - c0) @ cn
+    near = pts[np.abs(h0) <= slab_mm]
+    u, v = _uv_basis(cn)
+    xy = _to_uv(near, c0, u, v)
+    r = np.linalg.norm(xy, axis=1)
+    in_ring = (r >= ring[0] * R) & (r <= ring[1] * R)
+    out["n_ring"] = int(in_ring.sum())
+    if out["n_ring"] < min_ring:
+        return out
+    sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12
+    out["ring_coverage"] = len(np.unique(sectors)) / 12.0
+    n, d, keep = _fit_plane(near[in_ring])
+    if float(n @ np.asarray(up, dtype=np.float64)) < 0:
+        n, d = -n, -d
+    if abs(float(n @ cn)) < 0.5:  # more than 60° off the circle: not the sticker's face
+        return out
+    res = near[in_ring][keep] @ n - d
+    out["ring_rms_mm"] = float(np.sqrt(np.mean(res**2)))
+    face = c0 + (d - float(n @ c0)) / float(n @ cn) * cn
+    out["face_xyz"] = [float(x) for x in face]
+    out["normal"] = [float(x) for x in n]
+    h = (pts - face) @ n
+    radial = np.linalg.norm((pts - face) - h[:, None] * n, axis=1)
+    dot = h[(np.abs(h) <= slab_mm) & (radial < dot_radius_mm)]
+    out["n_dot"] = int(len(dot))
+    if len(dot) < min_dot:
+        return out
+    out["height_mm"] = float(np.median(dot))
+    rng = np.random.default_rng(int(seed))
+    meds = np.median(dot[rng.integers(0, len(dot), (int(n_bootstrap), len(dot)))], axis=1)
+    out["height_sigma_mm"] = float(np.std(meds))
+    return out
