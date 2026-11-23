@@ -23,18 +23,17 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.array_backend import resolve_compute_backend
-from cloudet.core.circle import marker_circle_stats, rim_fit_from_seed, robust_fit_circle
+from cloudet.core.circle import rim_fit_from_seed, robust_fit_circle
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
 from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
 from cloudet.core.plane import Plane, mad_sigma
 from cloudet.project.schema import (
-    circle_to_json,
     cylinder_from_json,
     plane_from_json,
     plane_to_json,
 )
-from cloudet.registration.stickers import MATCH_MM, is_quick_fit, measure_marker_point, rim_check, with_rim_quality
+from cloudet.registration.stickers import MATCH_MM, is_quick_fit, rim_circle_entry
 from cloudet.ui.errors import UserError
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
@@ -1050,36 +1049,10 @@ class UvPanel:
         ``warnings`` are kept with the circle (Markers table, status). False:
         nothing stored (the user kept the circle already there).
         """
-        subset = pts[local]
-        marker = marker_circle_stats(subset, cir_res.circle, cir_res.inlier_mask, height_points=pts)
-        cir_local = np.asarray(local, dtype=np.int64)[np.flatnonzero(cir_res.inlier_mask)]
-        h = marker["normal_offset_mm"]
-        csig = marker["center_sigma_mm"]
-        circle_entry = {
-            **circle_to_json(cir_res.circle),
-            "n_points": int(cir_res.n_inliers),
-            "status": cir_res.status,
-            # circular_feature: Markers export; how: a rim fit (stickers.RIM_FIT_REASONS)
-            "reasons": list(cir_res.reasons or []) + ["circular_feature", how],
-            "mad_sigma_mm": cir_res.stats_inliers.get("mad_sigma"),
-            "threshold_mm": cir_res.threshold,
-            "inlier_local": cir_local.astype(np.int64),
-            "support_plane_index": int(p.get("plane_index", 0)),
-            "n_selected": int(len(local)),
-            "center_sigma_mm": csig,
-            "normal_offset_mm": h,
-            "feature_quality": {
-                "feature_height_mm": h,
-                "center_sigma_mm": csig,
-                "warnings": list(warnings),
-            },
-        }
-        # The marker point: the silver dot on the local face (stickers.marker_point).
-        circle_entry["dot"] = measure_marker_point(circle_entry, pts)
-        # Quality beyond the rim's own residuals: scan lines, an independent centre.
-        chk = rim_check(circle_entry, pts, np.asarray(g["indices"]), features=self.win.settings.features)
-        circle_entry["rim_check"] = chk
-        circle_entry["feature_quality"] = with_rim_quality(circle_entry["feature_quality"], chk)
+        circle_entry = rim_circle_entry(cir_res, pts, local, plane_index=int(p.get("plane_index", 0)), how=how,
+                                        group_indices=g["indices"], features=self.win.settings.features,
+                                        warnings=warnings)
+        h, csig = circle_entry["normal_offset_mm"], circle_entry["center_sigma_mm"]
         stored = self.win.feature_panel._store_marker_circles(g, [circle_entry])
         if stored is None:
             return False

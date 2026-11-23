@@ -22,9 +22,15 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
    stickers it matches a selection fit when the click is within ~2 mm of the
    centre; a centre more than 3 mm from the click is reported (check the
    circle). Clicking on a rim-fitted sticker adds nothing.  
-   **Detect on face** is a quick whole-face search; its circles are marked
-   "quick fit" in the Markers table, and a rim fit of the same sticker
-   (with a marker point) replaces them.  
+   **Detect on face** searches the whole face for stickers; each accepted
+   one gets its centre from the same rim fit, started at Detect's centre
+   (one method for every exported centre: the two methods differ by
+   0.1–0.3 mm, as much as a sticker's noise, and photogrammetry must see one
+   definition of the point). A rim fit that moves more than
+   `rim_max_move_mm` (`markers` in `settings.json`, 1 mm) from Detect's
+   centre has landed on another edge: that sticker is not stored — fit it by
+   hand. Circles whose centre is Detect's only (made before) are not
+   exported; **Measure marker points** refits them the same way.  
    Both store the sticker's marker point with the circle: the local face
    around it and the height of its silver dot (see
    [Registration](registration.md#where-a-sticker-is-version-3)).

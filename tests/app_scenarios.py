@@ -52,6 +52,12 @@ def _floor_and_wall(rng, n=40000):
     return np.vstack([floor, wall])
 
 
+def _sticker_edge(rng, cx, cy, z, n=1500):
+    """A sticker's edge as the scanner sees it: a dense ring (Φ 20.32) on the face z."""
+    th = rng.uniform(0, 2 * np.pi, n)
+    return np.c_[cx + 10.16 * np.cos(th), cy + 10.16 * np.sin(th), z + rng.normal(0, 0.015, n)]
+
+
 def _single_project(tmp: Path, pts: np.ndarray) -> tuple[Path, Path]:
     ply = tmp / "scan.ply"
     write_ply_xyz(ply, pts)
@@ -166,11 +172,13 @@ def faces_and_features(tmp: Path) -> None:
     xy = rng.uniform(-60, 60, (n, 2))
     z = rng.normal(0, 0.015, n)
     keep = np.ones(n, bool)
+    edges = []
     for cx, cy in ((-25, -20), (25, 18)):
         inside = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) < 10.16
         z[inside] += 0.31
         keep &= ~inside | (rng.random(n) < 0.3)
-    proj, ply = _single_project(tmp, np.c_[xy[keep], z[keep]])
+        edges.append(_sticker_edge(rng, cx, cy, 0.0))
+    proj, ply = _single_project(tmp, np.vstack([np.c_[xy[keep], z[keep]], *edges]))
     win = _window(proj, ply)
     win.groups_panel._load_cloud()
     win.groups_panel._handle_pick(np.array([0.0, 0.0, 0.0]))
@@ -192,12 +200,16 @@ def faces_and_features(tmp: Path) -> None:
 
     win.model.select(gid, "plane", 0)
     win.uv_panel._apply_uv_rect(-37, -13, -32, -8)
-    win.uv_panel._fit_circle_uv_selection()
-    assert len(win.groups[0]["fit"]["circles"]) == 3
+    asked = []
+    win.feature_panel._ask_replace_marker = lambda text: asked.append(text) or True
+    win.uv_panel._fit_circle_uv_selection()  # S002 again, by hand: the same sticker, replaced
     from cloudet.registration.stickers import is_quick_fit
 
+    assert len(asked) == 1 and len(win.groups[0]["fit"]["circles"]) == 2
     rim = win.groups[0]["fit"]["circles"][-1]
-    assert "circular_feature" in rim["reasons"] and not is_quick_fit(rim)  # exported as a precise fit
+    assert rim["name"] == "S002" and "uv_selection" in rim["reasons"] and not is_quick_fit(rim), (
+        [(c["name"], c["reasons"], c["circle_index"]) for c in win.groups[0]["fit"]["circles"]])
+    assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [0, 1]
 
     for item in _rows(win):
         for j in range(item.childCount()):
@@ -211,7 +223,7 @@ def faces_and_features(tmp: Path) -> None:
     win.uv_panel._clear_uv_refit()
     assert [p["plane_index"] for p in win.groups[0]["fit"]["planes"]] == [0]
     win.groups_panel._delete_circles([(gid, 0)])
-    assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [1, 2]
+    assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [1]
     win.groups_panel._delete_planes([(gid, 0)])
     assert win.groups[0]["fit"] is None and win._tree_focus == "group"
     assert not win.errors, win.errors
@@ -972,10 +984,12 @@ def _sticker_world(rng, n=30000):
     m = 100 * 100 * 10
     xy = rng.uniform(-50, 50, (m, 2))
     z = rng.normal(0, 0.015, m)
+    edges = []
     for cx, cy in ((-20, -15), (20, 15)):
         z[np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) < 10.16] += 0.31
+        edges.append(_sticker_edge(rng, cx + 100.0, cy + 150.0, 50.0))
     shelf = np.c_[xy + [100.0, 150.0], z + 50.0]
-    return np.vstack([_floor_and_wall(rng, n), shelf])
+    return np.vstack([_floor_and_wall(rng, n), shelf, *edges])
 
 
 def _wait_idle(win, seconds=60.0) -> None:
@@ -1088,10 +1102,17 @@ def every_button(tmp: Path) -> None:
             if n == 1:  # a refit plane, for Clear refit
                 win.uv_panel._refit_uv_selection()
         if n == 1 and not (win.groups[-1]["fit"] or {}).get("circles"):
-            # quick fits on the shelf: the markers then have warnings (Warnings… is enabled)
+            # stickers on the shelf, and an older circle whose centre is Detect's only (not
+            # exported): the markers then have a warning (Warnings… is enabled)
             fp = win.feature_panel
             fp._detect_features()
             fp._accept_feature_candidates(list(fp._feat_candidates))
+            shelf = win.groups[-1]
+            old = dict(shelf["fit"]["circles"][0])
+            old.update(center=[float(old["center"][0]) + 300.0, *old["center"][1:]],
+                       reasons=["circular_feature", "detect"], name="OLD", name_auto=False)
+            old.pop("circle_index", None)
+            win._append_entity(shelf["id"], "circle", old)
             win.scans_panel._markers_refresh()
         if n >= 2:
             rows = _rows(win)

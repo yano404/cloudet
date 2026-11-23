@@ -812,8 +812,10 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
     face = np.c_[rng.uniform(-30, 30, (16000, 2)), np.full(16000, 0.25)]   # face 0.25 above the plane z=0
     face = face[np.hypot(face[:, 0], face[:, 1]) > 10.5]
     top = np.c_[rng.uniform(-7, 7, (800, 2)), np.full(800, 0.45)]        # silver dot 0.2 above the face
+    th = rng.uniform(0, 2 * np.pi, 1500)                                   # the sticker's edge (Φ 20) on the face
+    edge = np.c_[10.0 * np.cos(th), 10.0 * np.sin(th), np.full(1500, 0.25)]
     lone = np.array([[300.0, 0.0, 0.0]])
-    win._set_cloud(np.vstack([other, face, top, lone]))
+    win._set_cloud(np.vstack([other, face, top, edge, lone]))
     idx = np.arange(n0, len(win.full_points))
 
     def circ(i, x, **extra):
@@ -847,9 +849,12 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
         assert got[k]["dot"]["face_xyz"][2] == pytest.approx(0.25, abs=0.01)
         assert got[k]["dot"]["height_mm"] == pytest.approx(0.2, abs=0.01)
         assert marker_point(dict(got[k]))[2] == pytest.approx(0.45, abs=0.01)
-        assert got[k]["center"] == circles[k]["center"]                 # the fit itself is kept
+    assert got[0]["center"] == circles[0]["center"]                     # a rim fit is kept as it is
+    # Detect's circle is refitted on its rim, started at its centre: one method for every centre
+    assert "rim_detect" in got[2]["reasons"] and got[2]["rim_refit"]["moved_mm"] < 1.0
+    assert got[2]["name"] == "M2" and got[2]["circle_index"] == circles[2]["circle_index"]
     assert got[1]["dot"]["face_xyz"] is None and marker_point(dict(got[1])) is None
-    assert "rim_check" in got[0] and "rim_check" not in got[2]           # rim fits only
+    assert "rim_check" in got[0] and "rim_check" in got[2]               # rim fits, now both
     assert got[0]["feature_quality"]["mismatch"] == got[0]["rim_check"]["detect"]["mismatch"]
     assert dot_warnings(dict(got[1])) and "dot" not in got[3]
     assert "measured 3" in win.messages[-1] and "face/M1" in win.messages[-1]

@@ -50,7 +50,12 @@ def _face(features, *, normal_sign=1.0, seed=0):
         inside = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) < R
         z[inside] += dh
         keep &= ~inside | (rng.random(n) < 0.3)
-    return np.c_[xy[keep], z[keep]]
+    pts = [np.c_[xy[keep], z[keep]]]
+    for cx, cy, _dh in features:  # the sticker's edge: a dense ring on the face, as the scanner sees it
+        th = rng.uniform(0, 2 * np.pi, 1500)
+        ring = np.c_[cx + R * np.cos(th), cy + R * np.sin(th)]
+        pts.append(np.c_[ring, 0.0003 * ring[:, 0] + rng.normal(0, 0.015, len(ring))])
+    return np.vstack(pts)
 
 
 class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
@@ -119,7 +124,7 @@ def test_detect_review_accept_stores_named_circles(qapp):
         assert c["name_auto"] and "circular_feature" in c["reasons"]
         assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.03)
         assert c["dot"]["height_mm"] == pytest.approx(0.305, abs=0.01)  # Detect fits get the marker point too (0.31 / 0.3)
-        assert c["feature_params"]["diameter_mm"] == pytest.approx(20.32)
+        assert c["diameter_mm"] == pytest.approx(20.32) and "rim_detect" in c["reasons"]
         assert min(np.hypot(c["center"][0] - x, c["center"][1] - y) for x, y, _ in feats) < 0.03
     w.feature_panel._detect_features()  # stored ones are skipped
     assert not w.feature_panel._feat_candidates
@@ -153,7 +158,7 @@ def test_detect_finds_a_sticker_below_the_normal_every_time(qapp, stale_side):
     for c in w.circles():
         assert c["normal_offset_mm"] > 0.2
         assert np.dot(c["feature_normal"], [0, 0, -1]) > 0.99
-        assert c["reasons"] == ["circular_feature", "detect"]
+        assert c["reasons"][-2:] == ["circular_feature", "rim_detect"]  # centre: the rim fit from Detect's
     assert sorted(round(c["center"][0]) for c in w.circles()) == [-20, 10]
 
 
@@ -468,7 +473,7 @@ def test_detect_does_not_add_a_circle_where_one_is_already(qapp):
     w.feature_panel._ask_replace_marker = lambda text: True
     w.feature_panel._accept_feature_candidates(list(w.feature_panel._feat_candidates))
     cs = w.circles()
-    assert len(cs) == 2 and sum("detect" in c["reasons"] for c in cs) == 2   # the old circle was replaced
+    assert len(cs) == 2 and sum("rim_detect" in c["reasons"] for c in cs) == 2   # the old circle was replaced
     assert rim_name == "M3" and "M3" in {c["name"] for c in cs}               # and its name kept
 
 
@@ -502,3 +507,33 @@ def test_a_click_on_fit_marker_while_it_fits_is_dropped(qapp, monkeypatch):
     assert len(w.circles()) == 1
     assert not btn.isChecked()  # the late click did not even arm the click fit
     assert btn.isEnabled()
+
+
+def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_not_stored(qapp, monkeypatch):
+    """Detect finds the stickers; their centres come from the same rim fit as
+    Fit marker, started at Detect's centre. One that moves more than the
+    limit (it landed on another edge) is not stored: fit it by hand."""
+    from cloudet.registration import stickers
+    from cloudet.registration.stickers import is_quick_fit
+
+    w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
+    w.feature_panel._detect_features()
+    first, second = w.feature_panel._feat_candidates
+    real = stickers.rim_fit_from_seed
+
+    def wander(points, plane, diam, seed, **kw):  # the second one lands 3 mm off
+        res, sel = real(points, plane, diam, seed, **kw)
+        if np.linalg.norm(np.asarray(seed)[:2] - np.asarray(second.circle.center)[:2]) < 1.0:
+            from cloudet.core.circle import Circle
+
+            res.circle = Circle(np.asarray(res.circle.center) + [3.0, 0.0, 0.0], res.circle.normal, diam, True)
+        return res, sel
+
+    monkeypatch.setattr(stickers, "rim_fit_from_seed", wander)
+    w.feature_panel._accept_feature_candidates([first, second])
+    (c,) = w.circles()
+    assert not is_quick_fit(c) and "rim_detect" in c["reasons"]
+    moved = np.linalg.norm(np.asarray(c["center"])[:2] - np.asarray(first.circle.center)[:2])
+    assert moved < 1.0 and c["dot"]["height_mm"] is not None and c.get("rim_check") is not None
+    assert any("by hand" in m and "moved 2.9" in m or "moved 3.0" in m for m in w.status_messages), w.status_messages[-2:]
+

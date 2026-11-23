@@ -43,7 +43,7 @@ from cloudet.core.circular_feature import (
     detect_circular_features,
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
-from cloudet.registration.stickers import is_marker_circle, measure_marker_point
+from cloudet.registration.stickers import is_marker_circle, rim_fit_from_detect
 from cloudet.ui.errors import UserError
 from cloudet.ui.plane_labels import circle_label, plane_label
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
@@ -376,12 +376,29 @@ class CircularFeaturePanel:
         if self._feat_side is None or self._feat_target is None:
             raise UserError("no detection to accept; run Detect on face first")
         g, p = self._candidates_target()
-        side = int(self._feat_side)
-        stored = self._store_marker_circles(g, [self._feature_circle_entry(g, p, f, side, source="detect") for f in fits])
+        # Detect finds the stickers; their centres come from the one method,
+        # the rim fit (as Fit marker), started at Detect's centre.
+        pts = self.win.full_points[g["indices"]]
+        plane = plane_from_json(p)
+        entries, missed = [], []
+        for k, f in enumerate(fits, start=1):
+            refit = rim_fit_from_detect(
+                pts, plane, f.circle.center, float(f.circle.diameter_mm), plane_index=int(p.get("plane_index", 0)),
+                group_indices=g["indices"], features=self.win.settings.features,
+                max_move_mm=float(self.win.settings.markers.rim_max_move_mm), up_normal=f.up_normal)
+            if refit.entry is None:
+                missed.append(f"candidate {k} at u={f.center_uv[0]:.1f} v={f.center_uv[1]:.1f}: {refit.failed}")
+            else:
+                entries.append(refit.entry)
+        stored = self._store_marker_circles(g, entries) if entries else []
         if stored is None:
             return  # cancelled: the candidates stay for another try
         self._clear_feature_candidates()
-        self.win._status(f"{g['name']}: stored {len(stored)} circle(s): {', '.join(circle_label(c) for c in stored)}")
+        msg = f"{g['name']}: stored {len(stored)} circle(s)" + (
+            f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
+        if missed:
+            msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({'; '.join(missed)})"
+        self.win._status(msg)
 
     def _clear_feature_candidates(self) -> None:
         self._close_feature_review()
@@ -403,31 +420,6 @@ class CircularFeaturePanel:
                 if m:
                     used = max(used, int(m.group(1)))
         return f"S{used + 1:03d}"
-
-    def _feature_circle_entry(
-        self, g: dict, p: dict, fit: CircularFeatureFit, side: int, *, source: str
-    ) -> dict:
-        """A detected feature as a circle entry of ``g`` (named when stored)."""
-        params = self._feature_params()
-        entry = {
-            **circle_to_json(fit.circle),
-            "n_points": int(fit.n_band),
-            "status": "ok" if fit.ok else "warn",
-            "reasons": ["circular_feature", source],
-            "support_plane_index": int(p.get("plane_index", 0)),
-            "center_sigma_mm": fit.center_sigma_mm,
-            "normal_offset_mm": fit.feature_height_mm,
-            "feature_normal": [float(x) for x in fit.up_normal],
-            "feature_quality": fit.metrics(),
-            "feature_params": {
-                **asdict(params),
-                "diameter_mm": float(fit.circle.diameter_mm),
-                "feature_side": int(side),
-            },
-        }
-        # The marker point: the silver dot on the local face (stickers.marker_point).
-        entry["dot"] = measure_marker_point(entry, self.win.full_points[g["indices"]])
-        return entry
 
     def _same_marker_circles(self, center) -> list[tuple[dict, dict, float]]:
         """``(group, circle, distance)`` of the open scan's marker circles whose

@@ -57,6 +57,7 @@ from cloudet.registration.stickers import (
     dot_warnings,
     rim_check_warnings,
     QUICK_FIT_WARNING,
+    RIM_REFIT_FAILED_WARNING,
     STICKER_CLASS,
     StickerMerge,
     circles_from_docs,
@@ -355,7 +356,7 @@ class StickerRow:
     n_scans: int = 0
     dot_height_mm: float | None = None  # h_dot: the silver dot above the local face
     dot_n: int | None = None
-    selected: bool = False  # passes the export selection (Φ, status) and is not replaced
+    selected: bool = False  # passes the export selection (Φ, status)
     group_id: int | None = None  # where the circle is (the Markers panel opens it)
     circle_index: int | None = None
 
@@ -368,29 +369,13 @@ def _circles_of(docs: list[dict]):
             yield f"{gname}/cir{int(c.get('circle_index', 0))}", c
 
 
-def _replaced_quick_fits(docs: list[dict], select) -> dict[int, str]:
-    """Exported quick fits of one scan that a rim fit within MATCH_MM replaces.
-
-    Returns ``id(circle json) -> source of the rim fit``. A refit on a rim
-    selection is the precise version of the same sticker; the quick fit is
-    kept in the project but no longer exported. Only a rim fit with a marker
-    point replaces (one that cannot be exported leaves the quick fit).
-    """
-    rim = [(src, np.asarray(c["center"], dtype=np.float64))
-           for src, c in _circles_of(docs) if select(c) and not is_quick_fit(c) and marker_point(c) is not None]
-    out = {}
-    if not rim:
-        return out
-    for _src, c in _circles_of(docs):
-        if select(c) and is_quick_fit(c):
-            x = np.asarray(c["center"], dtype=np.float64)
-            d, src = min((float(np.linalg.norm(x - y)), s) for s, y in rim)
-            if d <= MATCH_MM:
-                out[id(c)] = src
-    return out
+def _exported(c: dict, select) -> bool:
+    """Exported: selected (Φ, status), its centre from the rim fit (not
+    Detect's alone: one method for every centre) and with a marker point."""
+    return bool(select(c)) and not is_quick_fit(c) and marker_point(c) is not None
 
 
-def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -> list[StickerRow]:
+def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
     rows = []
     gid_of = {id(c): doc.get("group_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
     for source, c in _circles_of(docs):
@@ -399,8 +384,8 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
         q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
         name = c.get("name")
         quick = is_quick_fit(c)
-        by = replaced.get(id(c))
         top = marker_point(c)
+        failed = (c.get("rim_refit") or {}).get("failed") if quick else None
         rows.append(StickerRow(
             scan=scan,
             source=source,
@@ -415,11 +400,11 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             dot_height_mm=(c.get("dot") or {}).get("height_mm"),
             dot_n=(c.get("dot") or {}).get("n_dot"),
             warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c) + (
-                [f"replaced by the rim fit {by} (not exported)"] if by
+                [RIM_REFIT_FAILED_WARNING.format(why=failed)] if failed
                 else [QUICK_FIT_WARNING] if quick else []),
-            used=bool(select(c)) and by is None and top is not None,
+            used=_exported(c, select),
             quick_fit=quick,
-            selected=bool(select(c)) and by is None,
+            selected=bool(select(c)),
             group_id=None if gid_of.get(id(c)) is None else int(gid_of[id(c)]),
             circle_index=int(c.get("circle_index", 0)),
         ))
@@ -455,25 +440,14 @@ def sticker_table(
         else:
             d, bad = scan_group_docs(scan_dir(root, sid))
             skipped += [f"{sid}: group {gid} not used, it cannot be read ({why})" for gid, why in sorted(bad.items())]
-        replaced = _replaced_quick_fits(d, select)
-
-        def keep(c, replaced=replaced):
-            return select(c) and id(c) not in replaced
-
-        rows += _rows_of(sid, d, select, replaced)
-        circles += circles_from_docs(d, sid, select=keep)
+        rows += _rows_of(sid, d, select)
+        circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))
     existing = load_markers(root)
     merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=scan_ids)
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
         merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
     merged.warnings[:0] = skipped  # shown with the marker table and before export
-    n_quick = sum(1 for r in rows if r.used and r.quick_fit)
-    if n_quick:  # each row's Status says so: a note
-        merged.notes.append(
-            f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
-            "refit them with Fit marker on a rim selection for precise centres"
-        )
     # Every selected circle that is not exported is said before export, with why.
     dropped = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
                + f" ({next((w for w in r.warnings if 'not exported' in w), 'no marker point')})"

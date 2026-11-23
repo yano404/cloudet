@@ -170,9 +170,12 @@ class RegistrationParams:
 class MarkerSettings:
     """Storing marker circles (Fit marker, Detect): a new circle whose centre
     is within ``duplicate_mm`` of a marker circle of the same scan is the
-    same sticker (asked: replace it, or add nothing)."""
+    same sticker (asked: replace it, or add nothing). Detect's circles get
+    their centre from the rim fit started there; one that moves more than
+    ``rim_max_move_mm`` has landed on another edge and is not stored."""
 
     duplicate_mm: float = 1.0
+    rim_max_move_mm: float = 1.0
 
 
 @dataclass
@@ -373,6 +376,7 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
         "feature_params",
         "dot",  # marker point record: local face + silver-dot height (core.circle.marker_dot)
         "rim_check",  # rim fits: scan lines and an independent centre (stickers.rim_check)
+        "rim_refit",  # Detect's circles: the rim fit started at its centre (moved, or why it failed)
     )
     circles = fit_summary.get("circles")
     if isinstance(circles, list):
