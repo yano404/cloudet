@@ -47,6 +47,12 @@ first five change the ICP result; the rest only the adjustment.
 | `variance_components` | true | Re-weight markers / edges by variance component estimation |
 | `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.10, 0.21 | A-priori sticker noise along the face normal and in the face (the one source of it; `markers.json` does not keep it for stickers); VCE starts from them |
 | `hold_sticker_normal`, `hold_sticker_tangent` | false, false | VCE leaves that part of the sticker noise as given (both: also stickers without a normal). An older `hold_sticker_sigma` is read as both |
+| `use_photogrammetry` | true | Adjust with the matched photogrammetry points (`registration/photogrammetry.json` + `photogrammetry_matches.json`) |
+| `photogrammetry_sigma_mm` | 0.2 | Photogrammetry noise per coordinate for points without a sigma of their own |
+| `photogrammetry_fixed_scale` | false | Hold the photogrammetry scale at 1 (otherwise estimated) |
+| `hold_photogrammetry` | false | VCE leaves the photogrammetry noise as given |
+| `photogrammetry_match_mm` | 2.0 | Matching: a point and a sticker farther apart are not paired |
+| `photogrammetry_units` | mm | Units of an imported CSV's coordinates (mm, cm, m, um, in) |
 
 | Argument | Description |
 |----------|-------------|

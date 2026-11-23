@@ -138,7 +138,8 @@ class RegistrationParams:
     markers.json does not keep it for stickers; the starting point of
     variance component estimation), and whether estimation leaves either part as
     given (``hold_sticker_normal``, ``hold_sticker_tangent``; with both, also
-    stickers without a normal). The defaults were estimated from 27 stickers
+    stickers without a normal), and the photogrammetry settings below. The
+    sticker defaults were estimated from 27 stickers
     seen by several scans with cones and edges (2026-11).
     """
 
@@ -155,6 +156,14 @@ class RegistrationParams:
     sticker_sigma_tangent_mm: float = 0.21
     hold_sticker_normal: bool = False
     hold_sticker_tangent: bool = False
+    # Photogrammetry (registration/photogrammetry.json, matched in
+    # photogrammetry_matches.json): used when both files are there.
+    use_photogrammetry: bool = True
+    photogrammetry_sigma_mm: float = 0.2  # per coordinate, for points without a sigma of their own
+    photogrammetry_fixed_scale: bool = False  # hold its scale at 1 (same units as the scans)
+    hold_photogrammetry: bool = False  # variance components leave its noise as given
+    photogrammetry_match_mm: float = 2.0  # a point and a sticker farther apart are not paired
+    photogrammetry_units: str = "mm"  # of the coordinates in an imported CSV
 
 
 @dataclass(frozen=True)

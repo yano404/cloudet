@@ -441,6 +441,8 @@ def adjust_project(
             info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
             use.append(r.to_edge(rec.source, rec.target, information=info))
 
+    from cloudet.registration.photogrammetry import photogrammetry_observations
+
     result = adjust(
         scans,
         with_sticker_sigmas(markers, params),
@@ -448,6 +450,7 @@ def adjust_project(
         centers=edges.centers or None,
         variance_components=params.variance_components,
         fixed_variance=held_classes(params),
+        photogrammetry=photogrammetry_observations(root, params, markers),
     )
     out = RegistrationResult(result, params, status)
     if save:
@@ -474,10 +477,11 @@ def held_classes(params: RegistrationParams) -> tuple[str, ...]:
     the whole sticker class, stickers without a normal too)."""
     if not params.variance_components:
         return ()
+    photo = ("photogrammetry",) if params.hold_photogrammetry else ()
     if params.hold_sticker_normal and params.hold_sticker_tangent:
-        return (STICKER_CLASS_KEY,)
+        return (STICKER_CLASS_KEY,) + photo
     return tuple(f"{STICKER_CLASS_KEY}:{part}" for part, held in
-                 (("normal", params.hold_sticker_normal), ("tangent", params.hold_sticker_tangent)) if held)
+                 (("normal", params.hold_sticker_normal), ("tangent", params.hold_sticker_tangent)) if held) + photo
 
 
 def _vec(v, nd: int = 6) -> list[float]:
@@ -502,6 +506,26 @@ def _observation(o) -> dict:
             residual_tangent_mm=round(float(o.residual_tangent_mm), 5),
         )
     return d
+
+
+def _photogrammetry(ph) -> dict:
+    S = ph.similarity
+    return {
+        "similarity": {"rotation": [_vec(row, 12) for row in S.rotation], "translation": _vec(S.translation, 6),
+                       "scale": round(float(S.scale), 12)},
+        "centroid": _vec(ph.centroid, 6),
+        "std": {"rotation_urad": round(ph.rotation_std_rad * 1e6, 3),
+                "translation_mm": round(ph.translation_std_mm, 6),
+                "scale_ppm": None if ph.scale_std is None else round(ph.scale_std * 1e6, 3)},
+        "unused": list(ph.unused),
+        "points": [
+            {"name": r.name, "marker": r.marker, "residual_mm": _vec(r.residual_mm, 5),
+             "residual_normal_mm": None if r.normal is None else round(r.residual_normal_mm, 5),
+             "residual_tangent_mm": None if r.normal is None else round(r.residual_tangent_mm, 5),
+             "normalized": round(r.normalized, 3)}
+            for r in ph.residuals
+        ],
+    }
 
 
 def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
@@ -549,6 +573,8 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         ],
         "observations": [_observation(o) for o in a.observations],
     }
+    if a.photogrammetry is not None and a.photogrammetry.covariance.size:
+        doc["photogrammetry"] = _photogrammetry(a.photogrammetry)
     path = write_json_atomic(transforms_path(root, name), doc)
     cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")

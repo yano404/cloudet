@@ -16,6 +16,7 @@ from dataclasses import asdict, fields
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
+    QComboBox,
     QCheckBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -43,6 +44,7 @@ from cloudet.registration.run import (
     load_edges,
     load_registration,
 )
+from cloudet.registration.photogrammetry import UNITS
 from cloudet.ui.widgets import UI_STYLE
 
 EDGE_COLUMNS = ("Source", "Target", "Used", "Overlap", "Inliers", "Blocks", "RMS µm", "χ²/dof", "Note")
@@ -63,6 +65,22 @@ NUMBER_FIELDS = (
     ("sticker_sigma_tangent_mm", "Sticker σt mm", 3, 0.001, 10.0,
      "A-priori sticker noise in its face; variance components start from it."),
 )
+# Photogrammetry (registration/photogrammetry.json and its matches).
+PHOTO_NUMBER_FIELDS = (
+    ("photogrammetry_sigma_mm", "Photo σ mm", 3, 0.001, 100.0,
+     "Photogrammetry noise per coordinate for points without a sigma of their own; "
+     "variance components start from it."),
+    ("photogrammetry_match_mm", "Match within mm", 2, 0.01, 1000.0,
+     "A photogrammetry point and a sticker farther apart than this (after the similarity) are not paired."),
+)
+PHOTO_CHECK_FIELDS = (
+    ("use_photogrammetry", "Use photogrammetry", "Adjust with the matched photogrammetry points (when there are any)."),
+    ("photogrammetry_fixed_scale", "Hold photo scale",
+     "Hold the photogrammetry scale at 1 (same units as the scans); otherwise it is estimated."),
+    ("hold_photogrammetry", "Hold photo σ", "Variance components leave the photogrammetry noise as given."),
+)
+# Apply when matching / importing, not at Adjust.
+NOT_AT_ADJUST = frozenset({"photogrammetry_match_mm", "photogrammetry_units"})
 CHECK_FIELDS = (
     ("variance_components", "Variance components", "Re-weight markers and edges by variance component estimation."),
     (
@@ -174,6 +192,7 @@ class RegistrationPanel:
         note = QLabel("* recomputes the ICP edges; the others apply at Adjust.")
         note.setObjectName("muted")
         lay.addWidget(note)
+        self._rg_build_photo_form(lay)
 
         btns = QHBoxLayout()
         self.rg_edges_btn = QPushButton("Compute edges")
@@ -243,12 +262,48 @@ class RegistrationPanel:
     # settings form
     # ------------------------------------------------------------------
 
+    def _rg_build_photo_form(self, lay) -> None:
+        title = QLabel("PHOTOGRAMMETRY")
+        title.setObjectName("sectionTitle")
+        lay.addWidget(title)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
+        for k, (name, label, dec, lo, hi, tip) in enumerate(PHOTO_NUMBER_FIELDS):
+            box = QDoubleSpinBox()
+            box.setDecimals(dec)
+            box.setRange(lo, hi)
+            box.setSingleStep(10 ** -dec)
+            box.setToolTip(tip)
+            lab = QLabel(label)
+            lab.setToolTip(tip)
+            grid.addWidget(lab, 0, 2 * k)
+            grid.addWidget(box, 0, 2 * k + 1)
+            box.valueChanged.connect(lambda _=None: self._rg_on_form_changed())
+            self.rg_inputs[name] = box
+        units = QComboBox()
+        units.addItems(list(UNITS))
+        units.setToolTip("Units of the coordinates in an imported CSV (read in mm).")
+        units.currentIndexChanged.connect(lambda _=None: self._rg_on_form_changed())
+        grid.addWidget(QLabel("CSV units"), 1, 0)
+        grid.addWidget(units, 1, 1)
+        self.rg_inputs["photogrammetry_units"] = units
+        for k, (name, label, tip) in enumerate(PHOTO_CHECK_FIELDS):
+            cb = QCheckBox(label)
+            cb.setToolTip(tip)
+            cb.toggled.connect(lambda _=None: self._rg_on_form_changed())
+            grid.addWidget(cb, 2 + k // 2, 2 * (k % 2), 1, 2)
+            self.rg_inputs[name] = cb
+        lay.addLayout(grid)
+
     def _rg_write_form(self, params: RegistrationParams) -> None:
         for name, box in self.rg_inputs.items():
             box.blockSignals(True)
             v = getattr(params, name)
             if isinstance(box, QCheckBox):
                 box.setChecked(bool(v))
+            elif isinstance(box, QComboBox):
+                box.setCurrentText(str(v))
             else:
                 box.setValue(v)
             box.blockSignals(False)
@@ -258,14 +313,19 @@ class RegistrationPanel:
         vals = {}
         for f in fields(RegistrationParams):
             box = self.rg_inputs[f.name]
-            vals[f.name] = box.isChecked() if isinstance(box, QCheckBox) else box.value()
+            if isinstance(box, QCheckBox):
+                vals[f.name] = box.isChecked()
+            elif isinstance(box, QComboBox):
+                vals[f.name] = box.currentText()
+            else:
+                vals[f.name] = box.value()
         return RegistrationParams(**vals)
 
     def _rg_changed_since(self, used: dict) -> bool:
-        """Settings differ from those of the adjustment ``used`` (keys only
-        one of them has do not count)."""
+        """Settings that apply at Adjust differ from those of the adjustment
+        ``used`` (keys only one of them has do not count)."""
         now = asdict(self._rg_params())
-        return any(used[k] != now[k] for k in used.keys() & now.keys())
+        return any(used[k] != now[k] for k in used.keys() & now.keys() if k not in NOT_AT_ADJUST)
 
     def _rg_save_params(self, params: RegistrationParams) -> None:
         if params != self.win.settings.registration:
@@ -282,7 +342,7 @@ class RegistrationPanel:
         """Holding a part of the sticker noise means something only under
         variance component estimation."""
         on = self.rg_inputs["variance_components"].isChecked()
-        for name in ("hold_sticker_normal", "hold_sticker_tangent"):
+        for name in ("hold_sticker_normal", "hold_sticker_tangent", "hold_photogrammetry"):
             self.rg_inputs[name].setEnabled(on)
 
     # ------------------------------------------------------------------

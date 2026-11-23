@@ -50,7 +50,9 @@ __all__ = [
     "load_photogrammetry",
     "match_auto",
     "match_from_pairs",
+    "match_project",
     "matches_path",
+    "photogrammetry_observations",
     "parse_photogrammetry_text",
     "photogrammetry_path",
     "read_photogrammetry_csv",
@@ -712,3 +714,66 @@ def load_matches(root: str | Path) -> MatchResult | None:
         )
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"{path}: {e}") from None
+
+
+# --- a project ---------------------------------------------------------------
+
+
+def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
+    """Match the project's photogrammetry points to its stickers and save
+    ``photogrammetry_matches.json``.
+
+    The stickers are taken in the common frame of the last adjustment
+    (``transforms.json``). ``pairs``: at least 3 ``(sticker, point)`` given
+    by hand (:func:`match_from_pairs`), else automatic. Pairs fixed or
+    excluded in the previous matches are kept. ``params``:
+    :class:`cloudet.project.store.RegistrationParams`.
+    """
+    from cloudet.registration.markers import load_markers
+    from cloudet.registration.run import load_transforms
+
+    points = load_photogrammetry(root)
+    if points is None or not points.used():
+        raise ValueError("no photogrammetry points (import them first)")
+    transforms = load_transforms(root)
+    if not transforms:
+        raise ValueError("no registration yet: Adjust first (the stickers are matched in its common frame)")
+    markers = load_markers(root)
+    llp = {} if markers is None else llp_sticker_points(markers, transforms)
+    if len(llp) < 3:
+        raise ValueError(f"only {len(llp)} registered sticker(s); at least 3 are needed")
+    photo = {p.name: np.asarray(p.xyz) for p in points.used()}
+    previous = load_matches(root)
+    kw = dict(tolerance_mm=float(params.photogrammetry_match_mm), fixed_scale=bool(params.photogrammetry_fixed_scale),
+              previous=previous)
+    res = match_from_pairs(llp, photo, pairs, **kw) if pairs else match_auto(llp, photo, **kw)
+    save_matches(root, res)
+    return res
+
+
+def photogrammetry_observations(root: str | Path, params, markers):
+    """The adjustment's photogrammetry observations
+    (:class:`cloudet.registration.adjust.PhotoObservations`) from the
+    project's points and matches, or None (not used, or no files yet).
+    Pairs of points not used, or of stickers no longer in ``markers``, are
+    left out; points without a sigma get ``params.photogrammetry_sigma_mm``."""
+    from cloudet.registration.adjust import PhotoObservations
+
+    if not params.use_photogrammetry:
+        return None
+    points, matches = load_photogrammetry(root), load_matches(root)
+    if points is None or matches is None:
+        return None
+    stickers = set() if markers is None else {o.marker for o in markers.used() if o.kind == "sticker"}
+    rows = [(points.get(p.photo), p.marker, p.photo) for p in matches.used_pairs()]
+    rows = [(pt, m, n) for pt, m, n in rows if pt is not None and pt.use and m in stickers]
+    if not rows:
+        return None
+    C = np.zeros((3 * len(rows), 3 * len(rows)))
+    for i, (pt, _m, _n) in enumerate(rows):
+        C[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] = points.covariance_of(pt, params.photogrammetry_sigma_mm)
+    return PhotoObservations(
+        names=tuple(n for _, _, n in rows), markers=tuple(m for _, m, _ in rows),
+        xyz=np.array([pt.xyz for pt, _, _ in rows]), covariance=C,
+        initial=matches.similarity, fixed_scale=bool(params.photogrammetry_fixed_scale),
+    )

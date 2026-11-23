@@ -344,3 +344,70 @@ def test_photogrammetry_points_of_unknown_stickers_are_left_out():
                               covariance=np.kron(np.eye(len(names) + 1), 0.01 * np.eye(3)), initial=photo.initial)
     res = adjust(scans, markers, photogrammetry=photo)
     assert res.photogrammetry.unused == ["PX"] and len(res.photogrammetry.residuals) == len(names)
+
+
+# ---------------------------------------------------------------- in a project
+
+from dataclasses import replace  # noqa: E402
+
+from cloudet.project.store import RegistrationParams  # noqa: E402
+from cloudet.registration import save_markers  # noqa: E402
+from cloudet.registration.photogrammetry import match_project  # noqa: E402
+from cloudet.registration.run import EdgeSet, adjust_project, load_registration  # noqa: E402
+from cloudet.registration.scans import save_scans  # noqa: E402
+
+PARAMS = RegistrationParams(variance_components=False)
+
+
+def _project(tmp_path):
+    scans, markers, names, xyz = _network()
+    save_scans(tmp_path, scans)
+    save_markers(tmp_path, markers)
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p)) for k, p in enumerate(xyz)], sigma_mm=0.1))
+    truth = {f"P{k:02d}": m for k, m in enumerate(names)}
+    return tmp_path, truth
+
+
+def test_a_project_matches_its_photogrammetry_and_adjusts_with_it(tmp_path):
+    root, truth = _project(tmp_path)
+    with pytest.raises(ValueError, match="Adjust"):
+        match_project(root, PARAMS)  # the stickers need a registration first
+    first = adjust_project(root, PARAMS, EdgeSet())
+    assert first.adjustment.photogrammetry is None
+    res = match_project(root, PARAMS)
+    assert {p.photo: p.marker for p in res.pairs} == truth
+    assert load_matches(root).pairs == res.pairs
+    second = adjust_project(root, PARAMS, EdgeSet())
+    assert second.adjustment.photogrammetry is not None
+    for s in ("b", "c"):
+        assert second.adjustment.scans[s].translation_std_max_mm < first.adjustment.scans[s].translation_std_max_mm
+    doc = load_registration(root)
+    ph = doc["photogrammetry"]
+    assert len(ph["points"]) == 30 and {"residual_normal_mm", "residual_tangent_mm", "normalized"} <= set(ph["points"][0])
+    assert ph["similarity"]["scale"] == pytest.approx(TRUE_PHOTO.scale, abs=3e-4)
+    assert {"rotation_urad", "translation_mm", "scale_ppm"} <= set(ph["std"])
+    assert "photogrammetry" in doc["classes"]
+
+
+def test_photogrammetry_settings_reach_the_adjustment(tmp_path):
+    root, _ = _project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    match_project(root, PARAMS)
+    off = adjust_project(root, replace(PARAMS, use_photogrammetry=False), EdgeSet(), save=False)
+    assert off.adjustment.photogrammetry is None
+    held = adjust_project(root, replace(PARAMS, photogrammetry_fixed_scale=True), EdgeSet(), save=False)
+    assert held.adjustment.photogrammetry.similarity.scale == 1.0
+    vc = replace(PARAMS, variance_components=True, hold_photogrammetry=True)
+    assert adjust_project(root, vc, EdgeSet(), save=False).adjustment.classes["photogrammetry"].weight_scale == 1.0
+    loose = replace(PARAMS, photogrammetry_sigma_mm=0.5)  # used where the file gives none
+    save_photogrammetry(root, replace(load_photogrammetry(root), sigma_mm=None))
+    r = adjust_project(root, loose, EdgeSet(), save=False).adjustment.photogrammetry.residuals[0]
+    np.testing.assert_allclose(r.covariance, 0.25 * np.eye(3))
+
+
+def test_three_pairs_by_hand_in_a_project(tmp_path):
+    root, truth = _project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    hand = [(m, p) for p, m in list(truth.items())[:3]]
+    res = match_project(root, PARAMS, pairs=hand)
+    assert {p.photo: p.marker for p in res.pairs} == truth
