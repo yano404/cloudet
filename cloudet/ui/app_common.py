@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import traceback
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -16,6 +15,7 @@ from cloudet.core.array_backend import (
     resolve_compute_backend,
 )
 from cloudet.project.model import Change
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.window_state import WindowState
 
@@ -391,8 +391,10 @@ class AppCommonMixin(WindowState):
             finally:
                 if busy:
                     QApplication.restoreOverrideCursor()
-        except Exception as e:
-            traceback.print_exc()
+        except UserError as e:
+            self._status(str(e))
+        except Exception as e:  # OSError: shown only (report_exception skips it)
+            report_exception(e, "action")
             self._status(f"error: {e}")
         return True
 

@@ -11,6 +11,7 @@ from PySide6.QtCore import Signal
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plane import Plane
 from cloudet.project.schema import plane_from_json
+from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
 from cloudet.ui.widgets import _line_tube_mesh
@@ -66,6 +67,7 @@ class _GroupDisplayWorker(Worker):
             try:
                 out[gid] = _group_display_xyz(self.job.points, idx, self.job.settings)
             except Exception as e:  # reported on the UI thread
+                report_exception(e, f"display points of group {gid}")
                 out[gid] = f"{type(e).__name__}: {e}"
         self.built.emit(self.job, out)
 

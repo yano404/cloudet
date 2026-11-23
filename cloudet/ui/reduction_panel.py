@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -87,6 +86,7 @@ from cloudet.reduction.ops import (
     build_construct_step,
     form_values_from_step,
 )
+from cloudet.ui.errors import report_exception
 from cloudet.ui.constants import (
     RD_ALIGNED,
     RD_AXIS,
@@ -1175,8 +1175,8 @@ class ReductionPanel:
             self._reduction_draw_preview(preview)
         except (ValueError, KeyError, TypeError) as e:
             self.win._status(f"preview: {e}")
-        except Exception:
-            traceback.print_exc()
+        except Exception as e:
+            report_exception(e, "reduction preview")
         self.win.plotter.render()
 
     def _reduction_draw_preview(self, preview) -> None:
@@ -1817,7 +1817,7 @@ class ReductionPanel:
                 n_ent = self._reduction_load_recipe_path(recipe, confirm=False)
                 note = f", recipe.json ({n_ent} entities)"
             except Exception as e:
-                traceback.print_exc()
+                report_exception(e, "reading recipe.json")
                 note = f", recipe.json skipped ({e})"
         self._reduction_refresh_view()
         self._reduction_saved_fp = self._reduction_fingerprint()
@@ -2522,8 +2522,8 @@ class ReductionPanel:
                     self._add_aligned_plane_overlay(eid, selected=selected)
                 else:
                     self._add_aligned_origin_overlay(eid, selected=selected)
-            except Exception:
-                traceback.print_exc()
+            except Exception as e:
+                report_exception(e, "aligned overlay")
             return
         kind = self.win._reduction.kind_of(eid)
         name = self._reduction_actor_name(eid)
@@ -2646,8 +2646,8 @@ class ReductionPanel:
                         render=False,
                     )
                     self._reduction_actor_names.append(rname)
-        except Exception:
-            traceback.print_exc()
+        except Exception as e:
+            report_exception(e, "reduction overlay")
 
     def _refresh_reduction_entity_overlays(
         self, eids: list[str], *, render: bool = True
@@ -2679,8 +2679,8 @@ class ReductionPanel:
             try:
                 label_pts.append(self._reduction_label_position(eid))
                 label_text.append(ALIGNED_LABELS.get(eid, eid))
-            except Exception:
-                traceback.print_exc()
+            except Exception as e:
+                report_exception(e, "reduction label")
         if label_pts:
             pts = self.win.frame_panel._to_view_points(np.stack(label_pts, axis=0))
             self.win.plotter.add_point_labels(

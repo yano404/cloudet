@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.project.store import RegistrationParams, save_settings
+from cloudet.ui.errors import report_exception
 from cloudet.ui.workers import Worker
 from cloudet.registration.run import (
     EDGE_KEYS,
@@ -97,6 +98,7 @@ class _EdgeWorker(Worker):
                 cancelled=lambda: self.cancel,
             )
         except Exception as e:  # reported in the dock
+            report_exception(e, "compute edges")
             self.failed.emit(f"{type(e).__name__}: {e}")
             return
         self.finished_ok.emit(edges)

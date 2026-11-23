@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 import time
-import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -81,6 +80,7 @@ from cloudet.project import (
 )
 from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
 from cloudet.project.settings_apply import classify_settings_apply
+from cloudet.ui.errors import report_exception
 from cloudet.ui.constants import (
     CYLINDER_RANSAC_THRESHOLD_MM,
     DEPTH_TIP,
@@ -129,6 +129,7 @@ class _GridWorker(Worker):
         try:
             grid, error = VoxelHashGrid(self.job.points, cell_size=self.job.cell), ""
         except Exception as e:  # reported on the UI thread
+            report_exception(e, "spatial index")
             grid, error = None, f"{type(e).__name__}: {e}"
         self.built.emit(self.job, grid, error)
 
@@ -1363,8 +1364,8 @@ class GroupsPanel:
         if source:
             try:
                 save_voxel_grid(self.win.scans_panel._ms_cache_dir(), grid, source)
-            except Exception:
-                traceback.print_exc()
+            except Exception as e:
+                report_exception(e, "saving the spatial index")
         self.win._status("spatial index ready")
 
     def _ensure_grid(self) -> VoxelHashGrid:

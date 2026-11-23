@@ -154,8 +154,9 @@ def test_the_buttons_work_when_clicked():
     assert d.result() == QDialog.Accepted
 
 
-def test_an_error_in_a_button_is_shown_not_swallowed(monkeypatch):
+def test_an_error_in_a_button_is_shown_not_swallowed(monkeypatch, ui_errors):
     d = _dialog()
     monkeypatch.setattr(QApplication, "clipboard", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
     _button(d, "Paste").click()
     assert d.error_label.text() == "error: boom"
+    ui_errors.expect("markers dialog", RuntimeError)  # a bug: reported, so a test sees it

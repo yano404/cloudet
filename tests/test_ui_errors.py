@@ -1,0 +1,119 @@
+"""The test suite fails a test when the GUI swallowed an exception (tests/conftest.py)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+CONFTEST = (Path(__file__).with_name("conftest.py")).read_text(encoding="utf-8")
+
+
+def _run(pytester, ui_errors, body: str):
+    pytester.makeconftest(CONFTEST)
+    pytester.makepyfile(test_inner=body)
+    res = pytester.runpytest_inprocess("-q", "-p", "no:cacheprovider")
+    ui_errors.seen.clear()  # the inner test's reports reached this test's listener too
+    return res
+
+
+def test_an_exception_caught_by_the_window_fails_the_test(pytester, ui_errors):
+    res = _run(pytester, ui_errors, """
+from cloudet.ui.errors import report_exception
+
+def test_x():
+    try:
+        1 / 0
+    except Exception as e:  # what _guard does
+        report_exception(e, "action")
+""")
+    res.assert_outcomes(passed=1, errors=1)
+    res.stdout.fnmatch_lines(["*caught an exception*action: ZeroDivisionError*"])
+
+
+def test_a_refusal_and_a_disk_error_are_not_reported(pytester, ui_errors):
+    res = _run(pytester, ui_errors, """
+from cloudet.ui.errors import UserError, report_exception
+
+def test_x():
+    report_exception(UserError("select a group first"), "action")
+    report_exception(OSError("disk full"), "action")
+    report_exception(MemoryError(), "action")
+""")
+    res.assert_outcomes(passed=1)
+
+
+def test_an_expected_error_is_consumed(pytester, ui_errors):
+    res = _run(pytester, ui_errors, """
+from cloudet.ui.errors import report_exception
+
+def test_x(ui_errors):
+    report_exception(KeyError("k"), "worker")
+    ui_errors.expect("worker", KeyError)
+""")
+    res.assert_outcomes(passed=1)
+
+
+def test_an_exception_in_a_qt_slot_fails_the_test(pytester, ui_errors):
+    res = _run(pytester, ui_errors, """
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication, QPushButton
+
+def test_x():
+    app = QApplication.instance() or QApplication([])
+    b = QPushButton()
+    b.clicked.connect(lambda: [][1])  # a slot outside _guard
+    b.click()
+""")
+    res.assert_outcomes(passed=1, errors=1)
+    res.stdout.fnmatch_lines(["*caught an exception*IndexError*"])
+
+
+def test_an_exception_in_a_thread_fails_the_test(pytester, ui_errors):
+    res = _run(pytester, ui_errors, """
+import threading
+
+def test_x():
+    t = threading.Thread(target=lambda: {}["missing"])
+    t.start(); t.join()
+""")
+    res.assert_outcomes(passed=1, errors=1)
+    res.stdout.fnmatch_lines(["*caught an exception*KeyError*"])
+
+
+def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
+    """_guard: a bug is reported (and shown), a UserError only shown."""
+    from contextlib import nullcontext
+
+    from cloudet.ui.app_common import AppCommonMixin
+    from cloudet.ui.errors import UserError, add_listener
+
+    class W:
+        _pumping = False
+
+        def __init__(self):
+            self.messages = []
+
+        def _status(self, msg):
+            self.messages.append(msg)
+
+        def _rendering_held(self):
+            return nullcontext()
+
+    def refuse():
+        raise UserError("select a group first")
+
+    w = W()
+    seen = []
+    remove = add_listener(lambda where, e: seen.append((where, type(e))))
+    try:
+        AppCommonMixin._guard(w, refuse, busy=False)
+        AppCommonMixin._guard(w, lambda: 1 / 0, busy=False)
+    finally:
+        remove()
+    assert w.messages == ["select a group first", "error: division by zero"]
+    assert seen == [("action", ZeroDivisionError)]
+    ui_errors.expect("action", ZeroDivisionError)

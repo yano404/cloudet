@@ -14,7 +14,6 @@ the dialog closes, so a failure there cannot leave a saved dialog open.
 
 from __future__ import annotations
 
-import traceback
 from dataclasses import replace
 from collections.abc import Callable, Sequence
 
@@ -36,6 +35,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.registration.markers import COLUMN_ORDER, DEFAULT_CLASS, Observation, parse_markers_text, read_markers_csv
 
 COLUMNS = ("Use", "Scan", "Marker", "x", "y", "z", "σ mm", "Class", "Note")
@@ -149,8 +149,10 @@ class ManualMarkersDialog(QDialog):
         def run(*_signal_args) -> None:
             try:
                 fn()
+            except UserError as e:
+                self.error_label.setText(str(e))
             except Exception as e:
-                traceback.print_exc()
+                report_exception(e, "markers dialog")
                 self.error_label.setText(f"error: {e}")
 
         return run
@@ -263,7 +265,7 @@ class ManualMarkersDialog(QDialog):
         try:
             saved = self._on_save(obs)
         except Exception as e:
-            traceback.print_exc()
+            report_exception(e, "markers dialog save")
             self.error_label.setText(f"Not saved: {e}")
             return
         if saved:

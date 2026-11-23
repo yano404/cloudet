@@ -687,7 +687,7 @@ def close_during_edges(tmp: Path) -> None:
             if cancelled is not None and cancelled():
                 break
             time.sleep(0.1)
-        raise RuntimeError("stopped")  # a fake; the dock reports it (no edges file is written)
+        return registration_panel.EdgeSet()  # as compute_edges does when cancelled (no pair finished)
 
     registration_panel.compute_edges = slow_edges
     root = _multi_project(tmp, np.random.default_rng(13))
@@ -892,6 +892,14 @@ SCENARIOS = {
 
 
 if __name__ == "__main__":
+    from cloudet.ui.errors import add_listener
+
+    # An exception the window caught (_guard, workers) fails the scenario, as
+    # tests/conftest.py does for the in-process tests.
+    caught: list[str] = []
+    add_listener(lambda where, exc: caught.append(f"{where}: {type(exc).__name__}: {exc}"))
     with tempfile.TemporaryDirectory() as d:
         SCENARIOS[sys.argv[1]](Path(d).resolve())
+    if caught:
+        sys.exit("the window caught an exception: " + "; ".join(caught))
     print("ok")
