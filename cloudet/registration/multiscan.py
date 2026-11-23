@@ -461,8 +461,8 @@ def sticker_table(
     merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, scans=scan_ids)
     merged.warnings[:0] = skipped  # shown with the marker table and before export
     n_quick = sum(1 for r in rows if r.used and r.quick_fit)
-    if n_quick:
-        merged.warnings.append(
+    if n_quick:  # each row's Status says so: a note
+        merged.notes.append(
             f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
             "refit them with Fit marker on a rim selection for precise centres"
         )
@@ -478,8 +478,8 @@ def sticker_table(
     warned = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
               + " (" + "; ".join(w for w in r.warnings if w != QUICK_FIT_WARNING) + ")"
               for r in rows if r.used and any(w != QUICK_FIT_WARNING for w in r.warnings)]
-    if warned:
-        merged.warnings.append(f"{len(warned)} circle(s) exported with warnings: " + "; ".join(warned))
+    if warned:  # each row's Status gives its warnings: a note
+        merged.notes.append(f"{len(warned)} circle(s) exported with warnings: " + "; ".join(warned))
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:
         if r.used:

@@ -79,7 +79,7 @@ from cloudet.registration.multiscan import (
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
-from cloudet.registration.stickers import STICKER_CLASS
+from cloudet.registration.stickers import QUICK_FIT_WARNING, STICKER_CLASS
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.long_message import LongMessage
@@ -1349,11 +1349,11 @@ class MultiScanPanel:
         if quick:
             parts.append(f"{quick} quick fit(s) to refit")
         parts += [f"{n} {kind}s" for kind, n in sorted(others.items())]
-        n_warn = len(merged.warnings)
+        n_warn = len(merged.warnings) + len(merged.notes)
         if n_warn:
             parts.append(f"{n_warn} warning(s)")
         self.mk_summary.setText("; ".join(parts) + ".")
-        self._mk_warnings = list(merged.warnings)
+        self._mk_warnings = list(merged.warnings) + list(merged.notes)
         self.mk_warn_btn.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
         self.mk_warn_btn.setEnabled(bool(n_warn))
         self._ms_fill_scan_list()
@@ -1486,7 +1486,7 @@ class MultiScanPanel:
             self._ms_save_all_scans()
         self._markers_refresh(reload_disk=True)
         rows, merged = self._markers_table()
-        if not self._markers_confirm(merged):
+        if not self._markers_confirm(rows, merged):
             return
         path = write_stickers(self.win._ms_root, merged)
         self._ms_reload_marker_set()
@@ -1558,20 +1558,20 @@ class MultiScanPanel:
             return self._markers_run_dialog(dlg) == QDialog.Accepted
         return True
 
-    def _markers_confirm(self, merged) -> bool:
-        """Ask before the export: a short summary, then the warnings and every
-        sticker in a scrolling list (it can be hundreds of lines)."""
-        lines = [
-            f"{r['name']:8s} {', '.join(r['scans'])}" + (f"   spread {r['spread_mm']:.2f} mm" if len(r["scans"]) > 1 else "")
-            for r in merged.rows
-        ]
+    def _markers_confirm(self, rows, merged) -> bool:
+        """Ask before the export. Only what changes it or can break the
+        adjustment is listed (circles not exported, names fitted twice or far
+        apart); what the table already shows (quick fits, quality warnings,
+        the stickers themselves) is counted in the summary."""
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
-        summary = f"{len(merged.rows)} stickers ({multi} in 2+ scans) → registration/markers.json"
+        used = [r for r in rows if r.used]
+        quick = sum(1 for r in used if r.quick_fit)
+        warned = sum(1 for r in used if any(w != QUICK_FIT_WARNING for w in r.warnings))
+        summary = f"{len(merged.rows)} stickers ({multi} in 2+ scans) → registration/markers.json (sticker rows replaced; cones kept)."
+        counted = [f"{n} {what}" for n, what in ((quick, "quick fit(s)"), (warned, "with quality warnings")) if n]
+        if counted:
+            summary += f" Exported: {', '.join(counted)} (Status in the table)."
         if merged.warnings:
-            summary += f"; {len(merged.warnings)} warning(s)"
-        details = ""
-        if merged.warnings:
-            details += f"Warnings ({len(merged.warnings)}):\n\n" + "\n\n".join(merged.warnings) + "\n\n"
-        details += f"Stickers ({len(lines)}):\n" + "\n".join(lines)
-        dlg = LongMessage(self.win, "Export stickers", summary + ". Save?", details, ok="Save")
+            summary += f" {len(merged.warnings)} warning(s) below."
+        dlg = LongMessage(self.win, "Export stickers", summary + " Save?", "\n\n".join(merged.warnings), ok="Save")
         return self._markers_run_dialog(dlg) == QDialog.Accepted

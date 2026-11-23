@@ -295,8 +295,11 @@ class StickerCircle:
 class StickerMerge:
     markers: MarkerSet
     rows: list[dict] = field(default_factory=list)  # one per sticker: name, scans, spread_mm, auto
+    # what changes the export or can break the adjustment (asked before export)
     warnings: list[str] = field(default_factory=list)
     names: dict[tuple[str, str], str] = field(default_factory=dict)  # (scan, source) -> sticker name
+    # what each row's Status says too (quick fits, quality warnings): counted, not asked about
+    notes: list[str] = field(default_factory=list)
 
 
 # A sticker observation set not used is kept so by a re-export while its

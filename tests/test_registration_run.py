@@ -703,9 +703,40 @@ def test_export_confirmation_fits_the_screen_and_lists_everything(qapp, project,
     sp._markers_run_dialog = run
     before = (root / "registration" / "markers.json").read_text()
     sp._markers_export()
-    assert len(seen["summary"]) < 200 and f"{len(merged.warnings)} warning" in seen["summary"]
-    assert all(w in seen["details"] for w in merged.warnings)
+    assert len(seen["summary"]) < 300 and f"{len(merged.warnings)} warning" in seen["summary"]
+    assert all(w in seen["details"] for w in merged.warnings)  # what changes the export: in full
+    assert "M0" in seen["details"] and "not exported" in seen["details"]
+    assert "Stickers (" not in seen["details"]                  # the table lists them
     assert (root / "registration" / "markers.json").read_text() == before
+
+
+def test_export_confirmation_counts_what_the_table_says(qapp, project, tmp_path):
+    """Quick fits and circles with quality warnings are counted in the
+    summary, not listed; with nothing that changes the export there are no
+    details at all."""
+    root, win = _dock_with_markers(project, tmp_path)
+    sp = win.scans_panel
+    win.model.save()
+    seen = {}
+
+    def run(dlg):
+        seen["summary"] = dlg.findChild(QLabel).text()
+        seen["details_shown"] = not dlg.findChild(QPlainTextEdit).isHidden()
+        return QDialog.Rejected
+
+    sp._markers_run_dialog = run
+    from cloudet.registration.multiscan import StickerMerge
+
+    real = sp._markers_table
+
+    def quiet():  # the same circles, with nothing that asks: two notes only
+        rows, merged = real()
+        return rows, StickerMerge(merged.markers, merged.rows, [], merged.names,
+                                  ["2 exported circle(s) are quick fits …", "1 circle(s) exported with warnings: …"])
+
+    sp._markers_table = quiet
+    sp._markers_export()
+    assert "warning" not in seen["summary"] and not seen["details_shown"]
 
 
 def test_double_clicking_a_marker_row_opens_what_it_comes_from(qapp, project, tmp_path):

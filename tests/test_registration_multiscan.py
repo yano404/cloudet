@@ -248,11 +248,13 @@ def test_sticker_table_marks_quick_fits_for_refit(tmp_path):
     assert not by["G0/cir3"].used and by["G0/cir3"].quick_fit
     assert all(r.used for r in rows if r.source != "G0/cir3")  # still exported
     assert sum(1 for o in merged.markers.observations if o.kind == "sticker") == 3
-    assert any(w.startswith("2 exported circle(s) are quick fits") for w in merged.warnings), merged.warnings
+    # a note (each row's Status says it too), not a warning that asks before export
+    assert any(w.startswith("2 exported circle(s) are quick fits") for w in merged.notes), merged.notes
+    assert not any("quick fits" in w for w in merged.warnings)
 
     _save_project(scan_dir(root, "scan_5"), [selection])
     _, merged = sticker_table(root, ["scan_5"])
-    assert not any("quick fits" in w for w in merged.warnings)
+    assert not any("quick fits" in w for w in merged.notes + merged.warnings)
 
 
 @pytest.mark.parametrize("order", [("scan_5", "scan_6"), ("scan_6", "scan_5")])
@@ -322,7 +324,8 @@ def test_exported_circles_with_quality_warnings_are_listed_before_export(tmp_pat
     rows, merged = sticker_table(root, ["scan_5"])
     assert all(r.used for r in rows)                                   # exported all the same
     assert DETECT_DISAGREE_WARNING.format(d=0.45) in rows[0].warnings and not rows[1].warnings
-    (w,) = [w for w in merged.warnings if "exported with warnings" in w]
+    assert not any("exported with warnings" in w for w in merged.warnings)
+    (w,) = [w for w in merged.notes if "exported with warnings" in w]
     assert w.startswith("1 circle(s) exported with warnings") and "scan_5 G0/cir0 S001 (rim centre 0.45 mm" in w
 
 

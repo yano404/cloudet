@@ -29,6 +29,7 @@ class LongMessage(QDialog):
         text = QPlainTextEdit(details)
         text.setReadOnly(True)
         text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        text.setHidden(not details)  # nothing more to say: the summary and the buttons only
         lay.addWidget(text, stretch=1)
         if ok is None:
             box = QDialogButtonBox(QDialogButtonBox.Close)
@@ -39,7 +40,8 @@ class LongMessage(QDialog):
         box.rejected.connect(self.reject)
         lay.addWidget(box)
         screen = (parent.screen() if parent is not None else QGuiApplication.primaryScreen()).availableGeometry()
-        self._fit = QSize(min(860, int(0.9 * screen.width())), min(560, int(0.8 * screen.height())))
+        tall = 560 if details else 160
+        self._fit = QSize(min(860 if details else 520, int(0.9 * screen.width())), min(tall, int(0.8 * screen.height())))
         self.setMaximumSize(screen.size())
         self.resize(self._fit)
 
