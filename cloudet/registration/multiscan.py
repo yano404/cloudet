@@ -54,7 +54,6 @@ from cloudet.registration.scans import (
 )
 from cloudet.registration.stickers import (
     MATCH_MM,
-    NOT_MEASURED_WARNING,
     dot_warnings,
     QUICK_FIT_WARNING,
     STICKER_CLASS,
@@ -459,12 +458,14 @@ def sticker_table(
             f"{n_quick} exported circle(s) are quick fits (Detect on face / Click to fit): "
             "refit them with Fit marker on a rim selection for precise centres"
         )
-    unmeasured = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
-                  for r in rows if r.selected and NOT_MEASURED_WARNING in r.warnings]
-    if unmeasured:
+    # Every selected circle that is not exported is said before export, with why.
+    dropped = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
+               + f" ({next((w for w in r.warnings if 'not exported' in w), 'no marker point')})"
+               for r in rows if r.selected and not r.used]
+    if dropped:
         merged.warnings.append(
-            f"{len(unmeasured)} circle(s) not measured on the local face (made before that) are not "
-            "exported: Measure marker points in each scan, then save: " + ", ".join(unmeasured)
+            f"{len(dropped)} selected circle(s) are not exported (an earlier export of them is "
+            "removed): " + "; ".join(dropped)
         )
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:

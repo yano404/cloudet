@@ -600,8 +600,10 @@ def marker_dot(
       median.
 
     The marker point is ``face_xyz + height_mm · normal``. What cannot be
-    measured is ``None`` (fewer than ``min_ring`` ring points: no face;
-    fewer than ``min_dot`` dot points: no height) and never filled in.
+    measured is ``None`` and never filled in; ``reason`` says why
+    (``few_ring_points``: fewer than ``min_ring``; ``face_tilted``: the ring's
+    plane more than 60° off the circle; ``few_dot_points``: fewer than
+    ``min_dot`` dot points), ``None`` when all was measured.
     """
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     cn = np.asarray(circle.normal, dtype=np.float64)
@@ -609,7 +611,7 @@ def marker_dot(
     R = circle.radius_mm
     out = {
         "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,
-        "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0,
+        "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0, "reason": None,
         "params": {"ring": [float(ring[0]), float(ring[1])], "dot_radius_mm": float(dot_radius_mm),
                    "slab_mm": float(slab_mm)},
     }
@@ -621,6 +623,7 @@ def marker_dot(
     in_ring = (r >= ring[0] * R) & (r <= ring[1] * R)
     out["n_ring"] = int(in_ring.sum())
     if out["n_ring"] < min_ring:
+        out["reason"] = "few_ring_points"
         return out
     sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12
     out["ring_coverage"] = len(np.unique(sectors)) / 12.0
@@ -628,6 +631,7 @@ def marker_dot(
     if float(n @ np.asarray(up, dtype=np.float64)) < 0:
         n, d = -n, -d
     if abs(float(n @ cn)) < 0.5:  # more than 60° off the circle: not the sticker's face
+        out["reason"] = "face_tilted"
         return out
     res = near[in_ring][keep] @ n - d
     out["ring_rms_mm"] = float(np.sqrt(np.mean(res**2)))
@@ -639,6 +643,7 @@ def marker_dot(
     dot = h[(np.abs(h) <= slab_mm) & (radial < dot_radius_mm)]
     out["n_dot"] = int(len(dot))
     if len(dot) < min_dot:
+        out["reason"] = "few_dot_points"
         return out
     out["height_mm"] = float(np.median(dot))
     rng = np.random.default_rng(int(seed))

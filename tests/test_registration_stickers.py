@@ -304,13 +304,15 @@ def test_marker_point_is_the_top_of_the_silver_dot():
 def test_dot_warnings_say_why_a_sticker_is_not_exported_or_less_certain():
     from cloudet.registration.stickers import (
         FEW_DOT_POINTS, dot_warnings, FEW_DOT_WARNING, NO_DOT_WARNING, NO_FACE_WARNING,
-        NOT_MEASURED_WARNING, PARTIAL_RING_WARNING, ROUGH_FACE_WARNING,
+        NOT_MEASURED_WARNING, PARTIAL_RING_WARNING, ROUGH_FACE_WARNING, TILTED_FACE_WARNING,
     )
 
     assert dot_warnings(_cir(0, (0, 0, 0))) == []
     assert dot_warnings({k: v for k, v in _cir(0, (0, 0, 0)).items() if k != "dot"}) == [NOT_MEASURED_WARNING]
-    assert dot_warnings(_cir(0, (0, 0, 0), dot={**_dot((0, 0, 0), None), "face_xyz": None, "normal": None})) == [NO_FACE_WARNING]
-    assert dot_warnings(_cir(0, (0, 0, 0), dot=_dot((0, 0, 0), None, n_dot=2))) == [NO_DOT_WARNING]
+    no_face = {**_dot((0, 0, 0), None), "face_xyz": None, "normal": None}
+    assert dot_warnings(_cir(0, (0, 0, 0), dot={**no_face, "reason": "few_ring_points"})) == [NO_FACE_WARNING]
+    assert dot_warnings(_cir(0, (0, 0, 0), dot={**no_face, "reason": "face_tilted"})) == [TILTED_FACE_WARNING]
+    assert dot_warnings(_cir(0, (0, 0, 0), dot=_dot((0, 0, 0), None, n_dot=2, reason="few_dot_points"))) == [NO_DOT_WARNING]
     few = dot_warnings(_cir(0, (0, 0, 0), dot=_dot((0, 0, 0), 0.2, n_dot=FEW_DOT_POINTS - 1)))
     assert few == [FEW_DOT_WARNING.format(n=FEW_DOT_POINTS - 1)]
     assert dot_warnings(_cir(0, (0, 0, 0), dot=_dot((0, 0, 0), 0.2, ring_coverage=0.4))) == [PARTIAL_RING_WARNING]
@@ -425,9 +427,11 @@ def test_marker_dot_says_what_it_could_not_measure():
     r = np.hypot(pts[:, 0] - 5.0, pts[:, 1] + 3.0)
     no_dot = marker_dot(pts[r >= 3.5], c, up=c.normal)          # the dot returned no points
     assert no_dot["face_xyz"] is not None and no_dot["height_mm"] is None and no_dot["n_dot"] == 0
-    assert no_dot["height_sigma_mm"] is None
+    assert no_dot["height_sigma_mm"] is None and no_dot["reason"] == "few_dot_points"
     no_face = marker_dot(pts[(r < 1.2 * R) | (r > 2.2 * R)], c, up=c.normal)  # nothing in the ring
     assert no_face["face_xyz"] is None and no_face["normal"] is None and no_face["height_mm"] is None
+    assert no_face["reason"] == "few_ring_points"
+    assert marker_dot(pts, c, up=c.normal)["reason"] is None
     ring = (r >= 1.3 * R) & (r <= 2.1 * R)
     sparse = pts[~ring | (np.cumsum(ring) <= 19)]                  # 19 ring points: fewer than min_ring
     assert marker_dot(sparse, c, up=c.normal)["face_xyz"] is None
@@ -438,3 +442,33 @@ def test_marker_dot_says_what_it_could_not_measure():
     assert marker_dot(five, c, up=c.normal)["n_dot"] == 5 and marker_dot(five, c, up=c.normal)["height_mm"] is not None
     half = marker_dot(pts[~((r > 1.2 * R) & (pts[:, 0] < 5.0))], c, up=c.normal)  # one side of the ring
     assert half["ring_coverage"] == pytest.approx(0.5, abs=0.09) and half["height_mm"] == pytest.approx(0.2, abs=0.005)
+
+
+def test_marker_dot_drops_what_is_not_the_face_or_the_dot():
+    """A neighbouring sticker (0.3 mm high) in part of the ring is dropped from
+    the face fit (3 MAD); points more than 2 mm off the face (other structure)
+    are not dot points; a ring tilted more than 60° from the circle is not
+    the sticker's face."""
+    from cloudet.core.circle import marker_dot
+
+    rng = np.random.default_rng(0)
+    pts, p0, _ = _dot_cloud(rng, tilt_deg=0.0)
+    c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
+    r = np.hypot(pts[:, 0] - 5.0, pts[:, 1] + 3.0)
+    neighbour = (r > 1.3 * R) & (r < 2.1 * R) & (pts[:, 0] > 5.0 + 1.6 * R)
+    pts[neighbour, 2] += 0.3
+    assert 0.05 < neighbour.sum() / ((r > 1.3 * R) & (r < 2.1 * R)).sum() < 0.2
+    d = marker_dot(pts, c, up=c.normal)
+    assert d["face_xyz"][2] == pytest.approx(p0[2], abs=0.003)
+    assert d["height_mm"] == pytest.approx(0.2, abs=0.003)
+    far = np.c_[rng.uniform(3.5, 6.5, (2000, 2)) - [0, 6.0], np.full(2000, p0[2] + 2.5)]  # 2.5 mm over the dot
+    assert marker_dot(np.vstack([pts, far]), c, up=c.normal)["n_dot"] == d["n_dot"]
+
+    # a steep ring: a wall 70° from the circle's plane, passing through the ring
+    th = np.radians(70)
+    wall_n = np.array([np.sin(th), 0.0, np.cos(th)])
+    uv = rng.uniform(-30, 30, (20000, 2))
+    a = np.cross(wall_n, [0.0, 1.0, 0.0]); a /= np.linalg.norm(a)
+    wall = np.array([5.0, -3.0, 0.0]) + uv[:, :1] * a + uv[:, 1:2] * np.array([0.0, 1.0, 0.0])
+    steep = marker_dot(wall, c, up=c.normal, slab_mm=50.0)
+    assert steep["face_xyz"] is None and steep["reason"] == "face_tilted"

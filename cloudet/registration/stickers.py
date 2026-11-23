@@ -48,6 +48,7 @@ __all__ = [
     "RIM_FIT_REASONS",
     "ROUGH_FACE_WARNING",
     "StickerCircle",
+    "TILTED_FACE_WARNING",
     "StickerMerge",
     "circles_from_docs",
     "dot_warnings",
@@ -74,6 +75,9 @@ NOT_MEASURED_WARNING = (
     "in the open scan; not exported"
 )
 NO_FACE_WARNING = "too few points around the sticker to fit its local face: no marker point, not exported"
+TILTED_FACE_WARNING = (
+    "the face around the sticker is more than 60° off the circle (not its face): no marker point, not exported"
+)
 NO_DOT_WARNING = "no points on the silver dot: no marker point, not exported"
 FEW_DOT_WARNING = "only {n} points on the silver dot: its height is less certain"
 PARTIAL_RING_WARNING = "points around the sticker cover less than half of it: local face less certain"
@@ -101,8 +105,9 @@ def dot_warnings(c: Mapping) -> list[str]:
     dot = c.get("dot")
     if not dot:
         return [NOT_MEASURED_WARNING]
+    # The measurement says why it could not measure (core.circle.marker_dot "reason").
     if dot.get("face_xyz") is None:
-        return [NO_FACE_WARNING]
+        return [TILTED_FACE_WARNING if dot.get("reason") == "face_tilted" else NO_FACE_WARNING]
     if dot.get("height_mm") is None:
         return [NO_DOT_WARNING]
     out = []

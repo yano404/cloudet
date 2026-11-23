@@ -304,8 +304,9 @@ def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
     o = next(o for o in merged.markers.observations if o.note == "G0/cir0")
     assert o.xyz == pytest.approx((100.0, 0.0, 0.45)) and o.face_xyz == (100.0, 0.0, 0.25)
     assert (o.offset_mm, o.offset_n, o.offset_sigma_mm) == (0.2, 640, 0.002)
-    (w,) = [w for w in merged.warnings if "not measured" in w]           # said before export
-    assert w.startswith("1 circle(s) not measured") and w.endswith(": scan_5 G0/cir1 S002")
+    (w,) = [w for w in merged.warnings if "not exported" in w]           # every one said before export
+    assert w.startswith("2 selected circle(s) are not exported")
+    assert "scan_5 G0/cir1 S002 (marker point not measured" in w and "scan_5 G0/cir2 S003 (no points on the silver dot" in w
 
 
 def test_only_a_rim_fit_with_a_marker_point_replaces_a_quick_fit(tmp_path):
