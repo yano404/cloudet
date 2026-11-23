@@ -10,7 +10,6 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QCheckBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -52,8 +51,6 @@ class UvPanel:
     uv_clear_rect_btn = None
     uv_clear_refit_btn = None
     uv_fit_circle_btn = None
-    uv_map_base_btn = None
-    uv_map_refit_btn = None
     uv_meta_label = None
     uv_range_spin = None
     uv_refit_btn = None
@@ -70,7 +67,6 @@ class UvPanel:
         self._hist_lines: list = []
         self._uv_rect = None  # (u0, u1, v0, v1) in mm, or None = whole face
         self._uv_roi_block = False
-        self._uv_map_mode = "base"  # "base" | "refit"
 
     def _build_uv_dock(self):
         dock = QDockWidget("Face", self.win)
@@ -143,40 +139,14 @@ class UvPanel:
         disp_btn_row.addStretch(1)
         disp_lay.addLayout(disp_btn_row)
 
-        map_card, map_lay = _mini_card("MAP VIEW")
-        map_hint = QLabel("Wheel zoom / drag pan.")
+        map_hint = QLabel("u–v map: wheel zoom / drag pan.")
         map_hint.setObjectName("muted")
         map_hint.setWordWrap(True)
-        map_lay.addWidget(map_hint)
-        map_row = QHBoxLayout()
-        self.uv_map_base_btn = QPushButton("Base fit")
-        self.uv_map_base_btn.setObjectName("secondaryBtn")
-        self.uv_map_base_btn.setCheckable(True)
-        self.uv_map_base_btn.setChecked(True)
-        self.uv_map_base_btn.setToolTip("Show residual u–v map for the base fit.")
-        self.uv_map_refit_btn = QPushButton("Selection refit")
-        self.uv_map_refit_btn.setObjectName("secondaryBtn")
-        self.uv_map_refit_btn.setCheckable(True)
-        self.uv_map_refit_btn.setEnabled(False)
-        self.uv_map_refit_btn.setToolTip(
-            "Show residual u–v map for the selection refit (same u–v frame; "
-            "outside the rectangle is empty)."
-        )
-        self.uv_map_mode_group = QButtonGroup(self.win)
-        self.uv_map_mode_group.setExclusive(True)
-        self.uv_map_mode_group.addButton(self.uv_map_base_btn)
-        self.uv_map_mode_group.addButton(self.uv_map_refit_btn)
-        self.uv_map_base_btn.clicked.connect(lambda: self._set_uv_map_mode("base"))
-        self.uv_map_refit_btn.clicked.connect(lambda: self._set_uv_map_mode("refit"))
-        map_row.addWidget(self.uv_map_base_btn)
-        map_row.addWidget(self.uv_map_refit_btn)
-        map_lay.addLayout(map_row)
-        map_lay.addStretch(1)
+        disp_lay.addWidget(map_hint)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
         top_row.addWidget(disp_card, 1)
-        top_row.addWidget(map_card, 1)
         lay.addLayout(top_row)
 
         # ---- Selection + circular features (one card: shared Φ) ----------
@@ -399,39 +369,14 @@ class UvPanel:
             raise UserError("no active plane or cylinder")
         for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
             self.win._aux(p).pop(key, None)
-        rf = self.win._aux(p).get("selection_refit")
-        if rf is not None:
-            rf.pop("uv", None)
-            rf.pop("residual_hist", None)
         thr = self._uv_vlim_mm()
         self.win._status(
             f"rebuilding residual display "
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
         self.win._pump()
-        # Rebuild base u–v cache first so selection-refit can reuse the grid.
         self._show_uv_for_selection()
         p = self._active_plane_entry()
-        if p is not None and self.win._aux(p).get("selection_refit") is not None and self._uv_rect:
-            samples = self._ensure_uv_samples(g, p)
-            rf = self.win._aux(p)["selection_refit"]
-            if samples is not None and self.win.full_points.size and len(g.get("indices", [])):
-                u0, u1, v0, v1 = self._uv_rect
-                sel = (
-                    (samples["u"] >= u0)
-                    & (samples["u"] <= u1)
-                    & (samples["v"] >= v0)
-                    & (samples["v"] <= v1)
-                )
-                local = np.asarray(samples["local_idx"][sel], dtype=np.int64)
-                pts = self.win.full_points[g["indices"]][local]
-                plane = plane_from_json(rf)
-                r_sel = plane.signed_distances(pts)
-                rf["residual_hist"] = self._residual_hist_from_r(
-                    r_sel, threshold_mm=thr, mad_mm=float(rf["mad_sigma_mm"])
-                )
-                self._rebuild_selection_refit_uv(p)
-                self._show_uv_for_selection()
         uv = None if p is None else self.win._aux(p).get("uv")
         self.win._status(
             f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
@@ -654,11 +599,6 @@ class UvPanel:
 
     def _hist_for_current_uv_rect(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
-        refit = self.win._aux(plane_entry).get("selection_refit")
-        if refit is not None and self._uv_rect is not None:
-            hist = refit.get("residual_hist")
-            if hist is not None:
-                return hist
         if self._uv_rect is None:
             hist = self.win._aux(plane_entry).get("residual_hist")
             if hist is not None:
@@ -679,8 +619,6 @@ class UvPanel:
         return self._residual_hist_from_r(r[sel], threshold_mm=thr)
 
     def _uv_hist_scope(self, plane_entry: dict | None) -> str:
-        if plane_entry is not None and self.win._aux(plane_entry).get("selection_refit") is not None:
-            return "selection refit"
         if self._uv_rect is not None:
             return "selection"
         return "full face"
@@ -776,7 +714,6 @@ class UvPanel:
                 for x in (g["fit"].get("planes") or [])
             )
         )
-        has_refit = bool(p is not None and self.win._aux(p).get("selection_refit") is not None)
         if self.uv_refit_btn is not None:
             self.uv_refit_btn.setEnabled(has_rect and not cyl_mode)
         if self.uv_fit_circle_btn is not None:
@@ -787,19 +724,7 @@ class UvPanel:
         if self.uv_clear_rect_btn is not None:
             self.uv_clear_rect_btn.setEnabled(has_rect)
         if self.uv_clear_refit_btn is not None:
-            self.uv_clear_refit_btn.setEnabled(
-                (has_promoted or has_refit) and not cyl_mode
-            )
-        if self.uv_map_base_btn is not None:
-            self.uv_map_base_btn.setEnabled(True)
-            self.uv_map_base_btn.setChecked(self._uv_map_mode == "base" or not has_refit)
-        if self.uv_map_refit_btn is not None:
-            self.uv_map_refit_btn.setEnabled(has_refit and not cyl_mode)
-            self.uv_map_refit_btn.setChecked(
-                has_refit and self._uv_map_mode == "refit" and not cyl_mode
-            )
-        if not has_refit and self._uv_map_mode == "refit":
-            self._uv_map_mode = "base"
+            self.uv_clear_refit_btn.setEnabled(has_promoted and not cyl_mode)
         self.win.feature_panel._sync_feature_buttons()
 
     def _binned_uv_mean(
@@ -830,78 +755,10 @@ class UvPanel:
 
     def _active_uv_map(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
-        rf = self.win._aux(plane_entry).get("selection_refit")
-        if self._uv_map_mode == "refit" and rf is not None:
-            if rf.get("uv") is None:
-                self._rebuild_selection_refit_uv(plane_entry)
-            uv = rf.get("uv")
-            if uv is not None:
-                uv["vlim_mm"] = thr
-                return uv
         uv = self.win._aux(plane_entry).get("uv")
         if uv is not None:
             uv["vlim_mm"] = thr
         return uv
-
-    def _rebuild_selection_refit_uv(self, plane_entry: dict) -> None:
-        """Rebuild selection-refit u–v map on the current base grid."""
-        rf = self.win._aux(plane_entry).get("selection_refit")
-        base_uv = self.win._aux(plane_entry).get("uv")
-        rect = self.win._aux(plane_entry).get("uv_rect") or self._uv_rect
-        g = self.win._active_group()
-        if rf is None or base_uv is None or rect is None or g is None:
-            return
-        samples = self._ensure_uv_samples(g, plane_entry)
-        if samples is None:
-            return
-        u0, u1, v0, v1 = rect
-        sel = (
-            (samples["u"] >= u0)
-            & (samples["u"] <= u1)
-            & (samples["v"] >= v0)
-            & (samples["v"] <= v1)
-        )
-        if not np.any(sel):
-            return
-        local = np.asarray(samples["local_idx"][sel], dtype=np.int64)
-        if len(g.get("indices", [])) == 0:
-            return
-        pts = self.win.full_points[g["indices"]][local]
-        plane = plane_from_json(rf)
-        r = plane.signed_distances(pts)
-        rf["uv"] = self._binned_uv_mean(
-            samples["u"][sel],
-            samples["v"][sel],
-            r,
-            base_uv["u_edges"],
-            base_uv["v_edges"],
-            vlim_mm=float(self._uv_vlim_mm()),
-        )
-
-    def _set_uv_map_mode(self, mode: str):
-        if mode not in ("base", "refit"):
-            return
-        p = self._active_plane_entry()
-        if mode == "refit" and (p is None or self.win._aux(p).get("selection_refit") is None):
-            mode = "base"
-        self._uv_map_mode = mode
-        self._sync_uv_action_buttons()
-        if self.win._uv_view is None or p is None:
-            return
-        uv = self._active_uv_map(p)
-        if uv is None:
-            return
-        self.win._uv_view["uv"] = uv
-        if mode == "refit":
-            rf = self.win._aux(p)["selection_refit"]
-            self.win._uv_view["mad_um"] = float(rf["mad_sigma_mm"]) * 1e3
-            self.win._uv_view["status"] = str(rf.get("status", ""))
-        else:
-            self.win._uv_view["mad_um"] = float(p["mad_sigma_mm"]) * 1e3
-            self.win._uv_view["status"] = str(p.get("status", ""))
-        self.win._uv_view["hist"] = self._hist_for_current_uv_rect(p)
-        self.win._uv_view["plane_entry"] = p
-        self._redraw_uv_view()
 
     def _set_uv_rect_buttons(self, enabled: bool):
         # Backward-compatible helper used by clear-plot paths.
@@ -950,16 +807,9 @@ class UvPanel:
                     f"  |  rect u[{u0:.1f},{u1:.1f}] v[{v0:.1f},{v1:.1f}] mm"
                     f"  |  {n_hist:,} sel pts"
                 )
-        refit_note = ""
-        if plane_entry is not None and self.win._aux(plane_entry).get("selection_refit") is not None:
-            rf = self.win._aux(plane_entry)["selection_refit"]
-            refit_note = (
-                f"  |  refit mad {float(rf['mad_sigma_mm'])*1e3:.0f} µm"
-                f"  {rf.get('status', '')}"
-            )
         return (
             f"{title}  |  {uv['n_used']:,} pts  |  "
-            f"base mad {mad_um:.0f} µm  |  {status}{rect_note}{refit_note}"
+            f"base mad {mad_um:.0f} µm  |  {status}{rect_note}"
         )
 
     def _remove_uv_roi(self):
@@ -1062,7 +912,6 @@ class UvPanel:
             removed = refits[-1]
             i = planes.index(removed)
             rest = [p for p in planes if p is not removed]
-            self._uv_map_mode = "base"
             with self.win.model.transaction():
                 self.win._remove_entities(g["id"], "plane", [int(removed.get("plane_index", 0))])
                 if rest:
@@ -1072,14 +921,6 @@ class UvPanel:
                 f"removed {g['name']}/{plane_label(removed)} "
                 "(selection refit); earlier planes kept"
             )
-            return
-        p = self._active_plane_entry()
-        if p is not None and self.win._aux(p).get("selection_refit") is not None:
-            self.win._aux(p).pop("selection_refit", None)
-            self._uv_map_mode = "base"
-            self._sync_uv_action_buttons()
-            self._show_uv_for_selection()
-            self.win._status("cleared leftover selection-refit sidecar")
             return
         self.win._status("no selection-refit plane to remove")
 
@@ -1365,7 +1206,6 @@ class UvPanel:
             }],
         }
         self.win._log_fit_timing(timing, kind="selection_refit")
-        self._uv_map_mode = "base"
         fit = self.win._group_fit(g["id"])
         fit["planes"] = [*fit.get("planes", []), entry]
         with self.win.model.transaction():
@@ -1419,7 +1259,6 @@ class UvPanel:
             self.uv_meta_label.setText(msg)
         self.win._uv_view = None
         self._uv_rect = None
-        self._uv_map_mode = "base"
         self._remove_uv_roi()
         self._set_uv_rect_buttons(False)
         if self.win._uv_plot is not None:
@@ -1536,12 +1375,6 @@ class UvPanel:
         if self._uv_cbar is not None:
             self._uv_cbar.setLevels((-vlim_um, vlim_um))
 
-        map_note = "base fit"
-        if p is not None and self.win._aux(p).get("selection_refit") is not None:
-            if self._uv_map_mode == "refit":
-                map_note = "selection refit"
-            else:
-                map_note = "base fit (refit available)"
         kind = str(uv.get("kind") or view.get("kind") or "plane")
         if kind == "cylinder":
             map_title = f"{title}  ·  s–z map (radial)"
@@ -1549,7 +1382,7 @@ class UvPanel:
                 self.win._uv_plot.setLabel("bottom", "s = r·θ (mm)")
                 self.win._uv_plot.setLabel("left", "z axial (mm)")
         else:
-            map_title = f"{title}  ·  u–v map ({map_note})"
+            map_title = f"{title}  ·  u–v map"
             if self.win._uv_plot is not None:
                 self.win._uv_plot.setLabel("bottom", "u (mm)")
                 self.win._uv_plot.setLabel("left", "v (mm)")
@@ -1633,9 +1466,6 @@ class UvPanel:
         mask = self._plane_residual_map_mask(pts, plane_entry)
         if not np.any(mask):
             return None
-        # Drop stale selection-refit UV that was binned on the old grid.
-        if self.win._aux(plane_entry).get("selection_refit") is not None:
-            self.win._aux(plane_entry)["selection_refit"].pop("uv", None)
         self._cache_uv_for_plane(pts, plane_entry, mask)
         return self.win._aux(plane_entry).get("uv")
 
@@ -1649,7 +1479,6 @@ class UvPanel:
             if c is None:
                 self._clear_uv_plot("No cylinders in fit.")
                 return
-            self._uv_map_mode = "base"
             self._uv_rect = None
             self._remove_uv_roi()
             title = f"{g['name']} / cyl{int(c.get('cylinder_index', 0))}"
@@ -1676,23 +1505,15 @@ class UvPanel:
             self._clear_uv_plot("No planes in fit.")
             return
         title = f"{g['name']} / {plane_label(p)}"
-        # Restore this plane's rectangle (and keep any selection refit).
         self._restore_uv_rect_from_plane(p)
-        if self.win._aux(p).get("selection_refit") is None and self._uv_map_mode == "refit":
-            self._uv_map_mode = "base"
         base_uv = self._ensure_plane_uv(g, p)
         if base_uv is None:
             self._clear_uv_plot("Not enough inliers for residual plots.")
             return
         uv = self._active_uv_map(p) or base_uv
         hist = self._hist_for_current_uv_rect(p)
-        if self._uv_map_mode == "refit" and self.win._aux(p).get("selection_refit") is not None:
-            rf = self.win._aux(p)["selection_refit"]
-            mad_um = float(rf["mad_sigma_mm"]) * 1e3
-            status = str(rf.get("status", ""))
-        else:
-            mad_um = float(p["mad_sigma_mm"]) * 1e3
-            status = str(p.get("status", ""))
+        mad_um = float(p["mad_sigma_mm"]) * 1e3
+        status = str(p.get("status", ""))
         self._draw_uv(
             uv,
             hist,

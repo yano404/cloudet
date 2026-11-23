@@ -1081,7 +1081,7 @@ def every_button(tmp: Path) -> None:
             win.model.select(shelf, "plane", 0)
         if win.uv_panel._active_plane_entry() is not None:
             win.uv_panel._apply_uv_rect(-35, -5, -30, 0)
-            if n == 1:  # a refit plane, for Selection refit / Clear refit
+            if n == 1:  # a refit plane, for Clear refit
                 win.uv_panel._refit_uv_selection()
         if n >= 2:
             rows = _rows(win)
@@ -1151,7 +1151,6 @@ def every_button(tmp: Path) -> None:
     print("dialogs:", auto.answered, "choosers:", asked)
     # Buttons this project cannot enable, and why. Everything else was pressed.
     cannot = {
-        "Selection refit": "nothing sets a selection-refit preview on a plane any more",
         "Align Z": "needs an axis line, built by a reduction step",
         "Survey": "follows Align Z",
         "<": "needs a nearer surface on the view ray than the picked one",
