@@ -597,17 +597,30 @@ def test_marker_dot_reports_the_ring_outlier_share():
 
 
 
-def test_a_rim_fit_without_an_independent_centre_is_said_and_shown():
-    """Detect finds no raised disc (a flat face): the rim check says so, the
-    quality values are None (not 0) and the tree text shows them as such."""
-    from cloudet.registration.stickers import NO_DETECT_WARNING, rim_check, rim_check_warnings, with_rim_quality
-    from cloudet.ui.feature_panel import feature_quality_text
+def _rim_fit_without_an_independent_centre():
+    from cloudet.registration.stickers import rim_check, with_rim_quality
 
     pts, order = _lined_sticker(spacing=0.2, h=0.0)                            # nothing raised
     rim = _cir(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * R)
     chk = rim_check(rim, pts, order)
-    assert chk["detect"] is None and chk["detect_offset_mm"] is None
-    c = {**rim, "rim_check": chk, "feature_quality": with_rim_quality({"feature_height_mm": 0.3}, chk)}
+    return {**rim, "rim_check": chk, "feature_quality": with_rim_quality({"feature_height_mm": 0.3}, chk)}
+
+
+def test_a_rim_fit_without_an_independent_centre_is_said():
+    """Detect finds no raised disc (a flat face): the rim check says so and
+    the quality values are None (not 0)."""
+    from cloudet.registration.stickers import NO_DETECT_WARNING, rim_check_warnings
+
+    c = _rim_fit_without_an_independent_centre()
+    assert c["rim_check"]["detect"] is None and c["rim_check"]["detect_offset_mm"] is None
     assert rim_check_warnings(c) == [NO_DETECT_WARNING]
     assert c["feature_quality"]["mismatch"] is None
+
+
+def test_a_rim_fit_without_an_independent_centre_is_shown_as_such():
+    """The tree text shows the missing values as —."""
+    pytest.importorskip("PySide6")
+    from cloudet.ui.feature_panel import feature_quality_text
+
+    c = _rim_fit_without_an_independent_centre()
     assert "mis —" in feature_quality_text(c) and "cov —/—" in feature_quality_text(c)
