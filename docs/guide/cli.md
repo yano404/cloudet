@@ -45,7 +45,7 @@ first five change the ICP result; the rest only the adjustment.
 | `long_sigma_mm` | 0.05 | δ: error shared by a whole overlap (0 = none) |
 | `min_blocks`, `min_inliers` | 10, 3000 | Edges with fewer are not used |
 | `variance_components` | true | Re-weight markers / edges by variance component estimation |
-| `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.10, 0.21 | A-priori sticker noise along the face normal and in the face (stickers without values of their own in `markers.json`); VCE starts from them |
+| `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.10, 0.21 | A-priori sticker noise along the face normal and in the face (the one source of it; `markers.json` does not keep it for stickers); VCE starts from them |
 | `hold_sticker_normal`, `hold_sticker_tangent` | false, false | VCE leaves that part of the sticker noise as given (both: also stickers without a normal). An older `hold_sticker_sigma` is read as both |
 
 | Argument | Description |

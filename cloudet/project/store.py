@@ -133,9 +133,9 @@ class RegistrationParams:
     error shared by a whole overlap; 0 = none), edge acceptance
     (``min_blocks``, ``min_inliers``), variance component estimation, the
     a-priori sticker noise along the face normal ``sticker_sigma_normal_mm``
-    and in the face ``sticker_sigma_tangent_mm`` (for stickers without
-    values of their own in markers.json; the starting point of variance
-    component estimation), and whether estimation leaves either part as
+    and in the face ``sticker_sigma_tangent_mm`` (the one source of it:
+    markers.json does not keep it for stickers; the starting point of
+    variance component estimation), and whether estimation leaves either part as
     given (``hold_sticker_normal``, ``hold_sticker_tangent``; with both, also
     stickers without a normal). The defaults were estimated from 27 stickers
     seen by several scans with cones and edges (2026-11).

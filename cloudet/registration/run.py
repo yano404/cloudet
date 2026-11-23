@@ -457,13 +457,14 @@ def adjust_project(
 
 def with_sticker_sigmas(markers: MarkerSet | None, params: RegistrationParams) -> MarkerSet | None:
     """``markers`` with the settings' sticker noise (along the normal, in the
-    face) on every sticker that has a normal and no values of its own."""
+    face) on every sticker that has a normal: the settings are the one source
+    of it (markers.json does not keep it for stickers)."""
     if markers is None:
         return None
     sn, st = float(params.sticker_sigma_normal_mm), float(params.sticker_sigma_tangent_mm)
     return replace(markers, observations=[
         replace(o, sigma_n_mm=sn, sigma_t_mm=st)
-        if o.kind == STICKER_CLASS and o.normal is not None and o.sigma_n_mm is None else o
+        if o.kind == STICKER_CLASS and o.normal is not None else o
         for o in markers.observations
     ])
 

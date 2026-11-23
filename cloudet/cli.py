@@ -285,6 +285,8 @@ def _run_register(argv: list[str]) -> int:
             print(f"error: {key} must be positive", file=sys.stderr)
             return 1
     params = replace(params, **overrides)
+    if not params.variance_components and {"hold_sticker_normal", "hold_sticker_tangent"} & overrides.keys():
+        print("warning: variance components are off; holding the sticker noise changes nothing", file=sys.stderr)
     try:
         if args.adjust_only:
             edges = None

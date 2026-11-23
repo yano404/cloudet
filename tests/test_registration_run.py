@@ -209,10 +209,9 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
 # ---------------------------------------------------------------- sticker weights
 
 
-def _with_stickers(project, tmp_path, *, own=None):
+def _with_stickers(project, tmp_path):
     """A copy of ``project`` with 15 stickers seen by every scan: noise 0.05 mm
-    along each sticker's normal and 0.4 mm in its face. ``own``: sigma_n/t
-    given to the first sticker of scan ``a`` in markers.json."""
+    along each sticker's normal and 0.4 mm in its face."""
     import shutil
 
     from cloudet.registration.markers import MarkerSet, Observation, save_markers
@@ -231,11 +230,9 @@ def _with_stickers(project, tmp_path, *, own=None):
             R = T[:3, :3]
             x = apply(np.linalg.inv(T), (m + e)[None])[0]
             ns = R.T @ n
-            sig = own if (own and sid == "a" and k == 0) else (None, None)
             obs.append(Observation(
                 sid, f"S{k:03d}", tuple(x), kind="sticker", normal=tuple(ns), offset_mm=0.3,
                 face_xyz=tuple(x - 0.3 * ns), offset_n=40, offset_sigma_mm=0.01,
-                sigma_n_mm=sig[0], sigma_t_mm=sig[1],
             ))
     save_markers(root, MarkerSet(obs, sigma_mm=0.05))
     return root
@@ -244,12 +241,31 @@ def _with_stickers(project, tmp_path, *, own=None):
 def test_stickers_are_weighted_with_the_sigmas_of_the_settings(project, tmp_path):
     from dataclasses import replace
 
-    root = _with_stickers(project, tmp_path, own=(0.05, 0.5))
+    root = _with_stickers(project, tmp_path)
     p = replace(PARAMS, variance_components=False, sticker_sigma_normal_mm=0.12, sticker_sigma_tangent_mm=0.33)
     res = adjust_project(root, p, project[1], save=False)
     got = {(o.scan, o.marker): (o.sigma_normal_mm, o.sigma_tangent_mm) for o in res.adjustment.observations}
-    assert got.pop(("a", "S000")) == (0.05, 0.5)  # its own, from markers.json
     assert set(got.values()) == {(0.12, 0.33)}
+
+
+def test_sticker_sigmas_written_by_an_older_export_do_not_override_the_settings(project, tmp_path):
+    """An earlier export wrote the then-settings (0.03 / 0.3) into every
+    sticker; stickers come only from the export, so the settings are the one
+    source of their noise: those values are dropped on reading."""
+    from dataclasses import replace
+
+    from cloudet.registration.markers import load_markers
+
+    root = _with_stickers(project, tmp_path)
+    path = root / "registration" / "markers.json"
+    doc = json.loads(path.read_text())
+    for o in doc["observations"]:
+        o["sigma_n_mm"], o["sigma_t_mm"] = 0.03, 0.3
+    path.write_text(json.dumps(doc))
+    assert all(o.sigma_n_mm is None for o in load_markers(root).observations)
+    p = replace(PARAMS, variance_components=False)
+    res = adjust_project(root, p, project[1], save=False)
+    assert {(o.sigma_normal_mm, o.sigma_tangent_mm) for o in res.adjustment.observations} == {(0.10, 0.21)}
 
 
 @pytest.mark.parametrize("hold_n, hold_t", [(False, False), (True, False), (False, True), (True, True)])
@@ -286,6 +302,11 @@ def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, ca
     assert doc["params"]["sticker_sigma_tangent_mm"] == 0.4
     assert doc["classes"]["markers:sticker:tangent"]["weight_scale"] == 1.0
     capsys.readouterr()
+    from dataclasses import replace
+
+    save_settings(root, CloudetSettings(registration=replace(PARAMS, variance_components=False)))
+    assert main(["register", str(root), "--adjust-only", "--hold-sticker-normal"]) == 0
+    assert "variance components are off" in capsys.readouterr().err
 
 
 def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path):
@@ -508,6 +529,13 @@ def test_sticker_sigmas_and_holds_are_adjustment_settings(qapp, project, tmp_pat
         win._rg_doc = {"params": {**params, key: other}, "classes": {}, "created": ""}
         panel._rg_fill_summary()
         assert "settings changed since" in panel.rg_summary.text(), key
+    vc = panel.rg_inputs["variance_components"]
+    vc.setChecked(True)
+    assert panel.rg_inputs["hold_sticker_normal"].isEnabled()
+    vc.setChecked(False)  # holding means nothing without variance components
+    assert not panel.rg_inputs["hold_sticker_normal"].isEnabled()
+    assert not panel.rg_inputs["hold_sticker_tangent"].isEnabled()
+    vc.setChecked(True)
     old = {k: v for k, v in params.items() if not k.startswith(("sticker_", "hold_sticker"))}
     win._rg_doc = {"params": {**old, "hold_sticker_sigma": True, "a_removed_setting": 1}, "classes": {}, "created": ""}
     panel._rg_fill_summary()  # keys an older transforms.json has, or lacks, do not count

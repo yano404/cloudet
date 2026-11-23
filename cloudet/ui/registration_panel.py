@@ -59,8 +59,7 @@ NUMBER_FIELDS = (
     ("min_blocks", "Min blocks", None, 0, 10**6, "Edges with fewer blocks are not used."),
     ("min_inliers", "Min inliers", None, 0, 10**8, "Edges with fewer inlier correspondences are not used."),
     ("sticker_sigma_normal_mm", "Sticker σn mm", 3, 0.001, 10.0,
-     "A-priori sticker noise along its face normal (stickers without a value of their own in "
-     "markers.json); variance components start from it."),
+     "A-priori sticker noise along its face normal (every sticker); variance components start from it."),
     ("sticker_sigma_tangent_mm", "Sticker σt mm", 3, 0.001, 10.0,
      "A-priori sticker noise in its face; variance components start from it."),
 )
@@ -253,6 +252,7 @@ class RegistrationPanel:
             else:
                 box.setValue(v)
             box.blockSignals(False)
+        self._rg_sync_holds()
 
     def _rg_params(self) -> RegistrationParams:
         vals = {}
@@ -274,8 +274,16 @@ class RegistrationPanel:
 
     def _rg_on_form_changed(self) -> None:
         # The settings live in one place: the form commits them as they change.
+        self._rg_sync_holds()
         self._rg_save_params(self._rg_params())
         self._rg_fill_edges()
+
+    def _rg_sync_holds(self) -> None:
+        """Holding a part of the sticker noise means something only under
+        variance component estimation."""
+        on = self.rg_inputs["variance_components"].isChecked()
+        for name in ("hold_sticker_normal", "hold_sticker_tangent"):
+            self.rg_inputs[name].setEnabled(on)
 
     # ------------------------------------------------------------------
     # state

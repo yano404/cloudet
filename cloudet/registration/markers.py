@@ -247,7 +247,7 @@ def _obs_to_json(o: Observation) -> dict:
         d["offset_n"] = int(o.offset_n)
     if o.offset_sigma_mm is not None:
         d["offset_sigma_mm"] = float(o.offset_sigma_mm)
-    if o.sigma_n_mm is not None:
+    if o.sigma_n_mm is not None and o.kind != "sticker":  # stickers: the settings (see _obs_from_json)
         d["sigma_n_mm"] = float(o.sigma_n_mm)
         d["sigma_t_mm"] = float(o.sigma_t_mm)
     return d
@@ -267,6 +267,11 @@ def _obs_from_json(d: dict, index: int) -> Observation:
     n_dot = d.get("offset_n")
     h_sigma = d.get("offset_sigma_mm")
     sn, st = d.get("sigma_n_mm"), d.get("sigma_t_mm")
+    if d.get("class") == "sticker":
+        # Stickers come only from the export, whose noise is a setting of the
+        # adjustment; values here were written by an older export (its then
+        # settings) and would silently override the current ones.
+        sn = st = None
     try:
         return Observation(
             scan=str(d["scan"]),
