@@ -87,6 +87,13 @@ def build_register_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="adjust with the cached edges (no ICP)",
     )
+    p.add_argument(
+        "--report",
+        metavar="FILE",
+        default=None,
+        help=("write a report of the saved registration to FILE (text) and FILE with .json "
+              "(alone: nothing is recomputed; with --adjust-only / --force: after it)"),
+    )
     g = p.add_argument_group(
         "sticker noise",
         "override the settings for this run (recorded in transforms.json, settings.json unchanged)",
@@ -401,6 +408,8 @@ def _run_register(argv: list[str]) -> int:
     params = replace(params, **overrides)
     if not params.variance_components and {"hold_sticker_normal", "hold_sticker_tangent"} & overrides.keys():
         print("warning: variance components are off; holding the sticker noise changes nothing", file=sys.stderr)
+    if args.report and not (args.adjust_only or args.force):
+        return _write_register_report(project, params, args.report)
     try:
         if args.adjust_only:
             edges = None
@@ -434,6 +443,23 @@ def _run_register(argv: list[str]) -> int:
     elif ph is not None:
         print(f"  photogrammetry: none of its {len(ph.unused)} matched points is on a sticker a scan observes")
     print(f"wrote {transforms_path(project)}")
+    if args.report:
+        return _write_register_report(project, params, args.report)
+    return 0
+
+
+def _write_register_report(project: Path, params, path: str) -> int:
+    from cloudet.registration.report import format_report, registration_report
+
+    try:
+        rep = registration_report(project, params)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    out = Path(path)
+    out.write_text(format_report(rep), encoding="utf-8")
+    out.with_suffix(".json").write_text(json.dumps(rep, indent=1, default=float), encoding="utf-8")
+    print(f"wrote {out} and {out.with_suffix('.json')}")
     return 0
 
 

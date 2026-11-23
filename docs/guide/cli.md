@@ -59,6 +59,7 @@ first five change the ICP result; the rest only the adjustment.
 | `project_dir` | Multi-scan project directory (`scans.json`) |
 | `--force` | Recompute every ICP edge |
 | `--adjust-only` | Adjust with the cached edges only |
+| `--report FILE` | Write a report of the saved registration to `FILE` (text, every list in full) and `FILE` with `.json`: circles not exported (why, how far a rim fit moved, whether fitting by hand fixes it), variance factors and sticker σ, scan pose 1σ, edges' χ²/dof, residuals of stickers seen by 2+ scans, leave one sticker out, sticker-only pair poses against cones + edges. Alone it recomputes nothing; with `--adjust-only` / `--force`, after the run |
 | `--[no-]hold-sticker-normal`, `--[no-]hold-sticker-tangent` | Hold (or estimate) that part of the sticker noise for this run |
 | `--sticker-sigma-normal MM`, `--sticker-sigma-tangent MM` | A-priori sticker noise for this run |
 
