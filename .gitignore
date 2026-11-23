@@ -21,3 +21,6 @@ site/
 
 # Local working notes, logs and scripts (never committed)
 local-notes/
+
+# Local development settings
+.local-settings/
