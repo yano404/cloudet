@@ -154,6 +154,20 @@ def test_stickers_are_matched_by_their_layout_alone(scale, fixed_scale):
     assert set(res.unmatched_markers) == (set(stickers) | set(extra_llp)) - set(got.values())
 
 
+def test_pairs_by_hand_must_be_one_to_one_and_not_in_a_line():
+    rng = np.random.default_rng(5)
+    llp = _layout(rng)
+    photo, truth = _photo_of(rng, llp)
+    stickers = _llp_dict(llp, rng)
+    (p0, m0), (p1, m1), (p2, m2) = list(truth.items())[:3]
+    with pytest.raises(ValueError, match="twice"):
+        match_from_pairs(stickers, photo, [(m0, p0), (m0, p1), (m2, p2)])
+    a = np.array([0.0, 0.0, 0.0])
+    line = {"L0": a, "L1": a + [100.0, 0.0, 0.0], "L2": a + [200.0, 0.0, 0.0001]}
+    with pytest.raises(ValueError, match="line"):
+        match_from_pairs({**stickers, **line}, {**photo, **line}, [("L0", "L0"), ("L1", "L1"), ("L2", "L2")])
+
+
 def test_three_pairs_given_by_hand_match_the_rest():
     rng = np.random.default_rng(5)
     llp = _layout(rng)
@@ -162,7 +176,7 @@ def test_three_pairs_given_by_hand_match_the_rest():
     hand = [(m, p) for p, m in list(truth.items())[:3]]
     res = match_from_pairs(stickers, photo, hand)
     assert {p.photo: p.marker for p in res.pairs} == {k: v for k, v in truth.items() if v in stickers}
-    assert {(p.marker, p.photo) for p in res.pairs if p.state == "fixed"} == set(hand)
+    assert {(p.marker, p.photo) for p in res.pairs if p.fixed} == set(hand)
     with pytest.raises(ValueError, match="3 pairs"):
         match_from_pairs(stickers, photo, hand[:2])
 
@@ -188,17 +202,23 @@ def test_fixed_and_excluded_pairs_are_kept_when_matching_again(tmp_path):
     path = save_matches(tmp_path, res)
     assert path.name == "photogrammetry_matches.json"
     doc = json.loads(path.read_text())
-    for d in doc["pairs"]:  # by hand: one excluded, a wrong one fixed
+    wrong = next(m for m in stickers if m not in {first.marker, second.marker} and m in {q.marker for q in res.pairs})
+    for d in doc["pairs"]:  # by hand: one excluded, one fixed to a sticker it is not
         if d["photo"] == first.photo:
-            d["state"] = "excluded"
+            d["excluded"] = True
+        elif d["photo"] == second.photo:
+            d["marker"], d["fixed"] = wrong, True
+        elif d["marker"] == wrong:
+            d["marker"] = second.marker  # (keep the file one-to-one)
     path.write_text(json.dumps(doc))
     edited = load_matches(tmp_path)
-    assert next(p for p in edited.pairs if p.photo == first.photo).state == "excluded"
+    assert next(p for p in edited.pairs if p.photo == first.photo).excluded
     again = match_auto(stickers, photo, previous=edited)
     by = {p.photo: p for p in again.pairs}
-    assert by[first.photo].state == "excluded" and by[second.photo].state == "auto"
+    assert by[first.photo].excluded and not by[first.photo].fixed
+    assert (by[second.photo].marker, by[second.photo].fixed) == (wrong, True)  # kept as given
     assert [p for p in again.used_pairs() if p.photo == first.photo] == []
-    np.testing.assert_allclose(load_matches(tmp_path).similarity.rotation, res.similarity.rotation, atol=1e-9)
+    assert sum(p.marker == wrong for p in again.used_pairs()) == 1
 
 
 def test_near_limit_pairs_and_points_are_warned():
@@ -338,6 +358,29 @@ def test_the_photogrammetry_variance_class_is_estimated_or_held():
     assert held.classes["photogrammetry"].weight_scale == 1.0
 
 
+def test_photogrammetry_alone_ties_a_scan_to_the_others():
+    """Scan c without cones: only the photogrammetry of its stickers ties it."""
+    scans, markers, names, xyz = _network()
+    markers = MarkerSet([o for o in markers.observations if not (o.scan == "c" and o.kind == "cone")])
+    with pytest.raises(ValueError, match="not linked"):
+        adjust(scans, markers)
+    res = adjust(scans, markers, photogrammetry=_photo(names, xyz))
+    assert res.scans["c"].hops == 1 and res.scans["c"].translation_std_max_mm < 0.5
+
+
+def test_the_scale_uncertainty_matches_its_scatter():
+    """The reported 1σ of the scale against the scatter of its estimate over
+    repeated surveys (all noise drawn again: the scans' and the
+    photogrammetry's), so the covariance is checked, not only the solution."""
+    scales, stds = [], []
+    for seed in range(40):
+        scans, markers, names, xyz = _network(seed=100 + seed)
+        ph = adjust(scans, markers, photogrammetry=_photo(names, xyz)).photogrammetry
+        scales.append(np.log(ph.similarity.scale))
+        stds.append(ph.scale_std)
+    assert 0.7 < np.std(scales) / np.mean(stds) < 1.4
+
+
 def test_photogrammetry_points_of_unknown_stickers_are_left_out():
     scans, markers, names, xyz = _network()
     photo = _photo(names, xyz)
@@ -413,3 +456,60 @@ def test_three_pairs_by_hand_in_a_project(tmp_path):
     hand = [(m, p) for p, m in list(truth.items())[:3]]
     res = match_project(root, PARAMS, pairs=hand)
     assert {p.photo: p.marker for p in res.pairs} == truth
+
+
+def test_matches_that_no_longer_fit_the_points_stop_the_adjustment(tmp_path):
+    """Pairs refer to points by name and position: re-imported points that
+    were renumbered (or a point removed) make Adjust refuse, saying which,
+    instead of adjusting with pairs that mean other points."""
+    root, truth = _project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    match_project(root, PARAMS)
+    adjust_project(root, PARAMS, EdgeSet())
+    before = (root / "registration" / "transforms.json").read_text()
+    pts = load_photogrammetry(root).points
+    names = [p.name for p in pts]
+    renumbered = [replace(p, name=names[(k + 1) % len(names)]) for k, p in enumerate(pts)][1:]
+    save_photogrammetry(root, PhotoSet(renumbered, sigma_mm=0.1))
+    with pytest.raises(ValueError, match="Match again") as e:
+        adjust_project(root, PARAMS, EdgeSet())
+    assert names[0] in str(e.value)  # its point is gone
+    assert (root / "registration" / "transforms.json").read_text() == before
+    res = match_project(root, PARAMS)    # matching again fits the new points
+    assert len(res.used_pairs()) == 29
+    adjust_project(root, PARAMS, EdgeSet())
+
+
+def test_a_fixed_pair_whose_sticker_is_gone_is_kept_and_stops_the_adjustment(tmp_path):
+    root, truth = _project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    photo, marker = next(iter(truth.items()))
+    match_project(root, PARAMS, pairs=[(m, p) for p, m in list(truth.items())[:3]])
+    ms = load_markers_(root)
+    save_markers(root, MarkerSet([replace(o, marker="RENAMED") if o.marker == marker else o
+                                  for o in ms.observations], sigma_mm=ms.sigma_mm))
+    res = match_project(root, PARAMS)
+    kept = next(p for p in res.pairs if p.photo == photo)
+    assert (kept.marker, kept.fixed) == (marker, True)       # not dropped
+    assert any(photo in w and "not found" in w for w in res.warnings)
+    with pytest.raises(ValueError, match=photo):
+        adjust_project(root, PARAMS, EdgeSet())
+
+
+def test_photogrammetry_with_no_point_on_an_observed_sticker_is_said(tmp_path):
+    root, truth = _project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    match_project(root, PARAMS)
+    ms = load_markers_(root)
+    save_markers(root, MarkerSet([o for o in ms.observations if o.kind != "sticker"]
+                                 + [replace(o, use=False) for o in ms.observations if o.kind == "sticker"],
+                                 sigma_mm=ms.sigma_mm))
+    with pytest.raises(ValueError, match="Match again"):
+        adjust_project(root, PARAMS, EdgeSet())  # every pair's sticker is no longer used
+
+
+def load_markers_(root):
+    from cloudet.registration.markers import load_markers
+
+    return load_markers(root)
+

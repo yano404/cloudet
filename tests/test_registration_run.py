@@ -782,6 +782,7 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     panel.rg_inputs["variance_components"].setChecked(False)
     panel._rg_photo_import(csv)
     pts = load_photogrammetry(root)
+    assert pts.sigma_mm is None  # the settings' Photo σ applies to points without one
     assert len(pts.points) == 30 and pts.points[0].xyz[0] == pytest.approx(
         float(csv.read_text().splitlines()[1].split(",")[1]) * 1000)
     panel._rg_adjust()                      # the stickers' registration first
@@ -799,12 +800,12 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
 
     photo = t.item(0, 0).text()
     t.cellDoubleClicked.emit(0, 0)          # exclude it
-    assert next(p for p in load_matches(root).pairs if p.photo == photo).state == "excluded"
+    assert next(p for p in load_matches(root).pairs if p.photo == photo).excluded
     panel._rg_adjust()
     assert photo not in {d["name"] for d in win._rg_doc["photogrammetry"]["points"]}
     i = next(k for k in range(t.rowCount()) if t.item(k, 0).text() == photo)
     t.cellDoubleClicked.emit(i, 0)          # and back
-    assert next(p for p in load_matches(root).pairs if p.photo == photo).state == "auto"
+    assert not next(p for p in load_matches(root).pairs if p.photo == photo).excluded
 
 
 def test_registration_dock_matches_from_three_pairs_given_by_hand(qapp, tmp_path):
@@ -828,4 +829,9 @@ def test_registration_dock_matches_from_three_pairs_given_by_hand(qapp, tmp_path
     panel._rg_photo_match_by_hand()
     res = load_matches(root)
     assert {p.photo: p.marker for p in res.pairs} == truth
-    assert {(p.marker, p.photo) for p in res.pairs if p.state == "fixed"} == set(hand)
+    assert {(p.marker, p.photo) for p in res.pairs if p.fixed} == set(hand)
+    i = next(k for k in range(panel.rg_photo_table.rowCount()) if panel.rg_photo_table.item(k, 0).text() == hand[0][1])
+    panel.rg_photo_table.cellDoubleClicked.emit(i, 0)   # exclude a fixed pair ...
+    panel.rg_photo_table.cellDoubleClicked.emit(i, 0)   # ... and use it again: still fixed
+    p = next(q for q in load_matches(root).pairs if q.photo == hand[0][1])
+    assert p.fixed and not p.excluded

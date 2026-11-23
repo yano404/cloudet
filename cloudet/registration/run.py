@@ -573,8 +573,9 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         ],
         "observations": [_observation(o) for o in a.observations],
     }
-    if a.photogrammetry is not None and a.photogrammetry.covariance.size:
-        doc["photogrammetry"] = _photogrammetry(a.photogrammetry)
+    if a.photogrammetry is not None:
+        doc["photogrammetry"] = (_photogrammetry(a.photogrammetry) if a.photogrammetry.covariance.size
+                                 else {"unused": list(a.photogrammetry.unused), "points": []})
     path = write_json_atomic(transforms_path(root, name), doc)
     cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")

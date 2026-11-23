@@ -52,7 +52,6 @@ from cloudet.registration.run import (
 )
 from cloudet.registration.photogrammetry import (
     UNITS,
-    MatchPair,
     PhotoSet,
     load_matches,
     load_photogrammetry,
@@ -411,9 +410,12 @@ class RegistrationPanel:
                                        f"Replace the {len(old.points)} photogrammetry points with {len(points)}?")
             if ans != QMessageBox.Yes:
                 return
-        save_photogrammetry(root, PhotoSet(points, sigma_mm=None if old is None else old.sigma_mm))
+        # no file-wide sigma: points without one take the dock's Photo σ
+        save_photogrammetry(root, PhotoSet(points))
         self._rg_fill_photo()
-        self.win._status(f"photogrammetry: {len(points)} points read ({params.photogrammetry_units}); press Match")
+        stale = load_matches(root) is not None
+        self.win._status(f"photogrammetry: {len(points)} points read ({params.photogrammetry_units}); press Match"
+                         + (" (pairs of points that changed stop Adjust until then)" if stale else ""))
 
     def _rg_photo_match(self, pairs=None) -> None:
         root = self.win._ms_root
@@ -442,9 +444,13 @@ class RegistrationPanel:
         if item is None or res is None:
             return
         photo = item.text()
-        pairs = [MatchPair(p.photo, p.marker, p.distance_mm, "auto" if p.state == "excluded" else "excluded")
-                 if p.photo == photo else p for p in res.pairs]
-        res.pairs = pairs
+        from dataclasses import replace as dc_replace
+
+        pairs = [dc_replace(p, excluded=not p.excluded) if p.photo == photo else p for p in res.pairs]
+        try:  # one point, one sticker: a pair whose point or sticker is paired again is refused
+            res = dc_replace(res, pairs=pairs)
+        except ValueError as e:
+            raise UserError(f"{photo}: not used again: {e}") from e
         save_matches(self.win._ms_root, res)
         self._rg_fill_photo()
         self.win._status(f"photogrammetry {photo}: "
@@ -475,7 +481,10 @@ class RegistrationPanel:
             parts += [f"⚠ {w}" for w in res.warnings[:4]]
             if len(res.warnings) > 4:
                 parts.append(f"… {len(res.warnings) - 4} more warning(s)")
-        if doc:
+        if doc.get("unused") and not doc.get("points"):
+            parts.append(f"Adjusted without photogrammetry: none of its {len(doc['unused'])} matched points is on "
+                         "a sticker a scan observes.")
+        elif doc:
             std = doc.get("std", {})
             sim = doc.get("similarity", {})
             parts.append(f"Adjusted: scale {sim.get('scale', 1.0):.6f}"

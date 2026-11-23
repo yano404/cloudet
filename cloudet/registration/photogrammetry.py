@@ -39,6 +39,7 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 __all__ = [
     "PHOTOGRAMMETRY_VERSION",
     "UNITS",
+    "LLP_POINT_SIGMA_MM",
     "MatchPair",
     "MatchResult",
     "PhotoPoint",
@@ -348,6 +349,9 @@ def fit_similarity(src: np.ndarray, dst: np.ndarray, *, fixed_scale: bool = Fals
         raise ValueError("a similarity needs at least 3 point pairs")
     ms, md = src.mean(axis=0), dst.mean(axis=0)
     a, b = src - ms, dst - md
+    spread = np.linalg.svd(a, compute_uv=False)
+    if spread[0] <= 0 or spread[1] < 1e-3 * spread[0]:
+        raise ValueError("the points are (nearly) in a line: their rotation is not determined")
     U, S, Vt = np.linalg.svd(b.T @ a)
     D = np.eye(3)
     if np.linalg.det(U @ Vt) < 0:
@@ -366,23 +370,28 @@ MATCHES_FILE = "photogrammetry_matches.json"
 NEAR_LIMIT = 0.7
 # a second overlay with this share of the best one's matches: the layout may be symmetric
 SYMMETRY_SHARE = 0.8
-STATES = ("auto", "fixed", "excluded")
+# a point whose coordinates moved by more than this (mm) is not the point a pair was made for
+SAME_POINT_MM = 1e-6
 
 
 @dataclass(frozen=True)
 class MatchPair:
-    """Photogrammetry point ``photo`` is LLP sticker ``marker``. ``state``:
-    ``auto`` (found), ``fixed`` (kept by every matching), ``excluded`` (not
-    used; its point and sticker stay unmatched)."""
+    """Photogrammetry point ``photo`` (at ``photo_xyz`` when matched: a pair
+    is for that point, not for whatever later carries its name) is LLP
+    sticker ``marker``. ``fixed``: given by hand, kept by every matching;
+    ``excluded``: not used (its point and sticker stay unmatched); both
+    independent, so a fixed pair excluded and used again is still fixed."""
 
     photo: str
     marker: str
+    photo_xyz: tuple[float, float, float] | None = None
     distance_mm: float | None = None
-    state: str = "auto"
+    fixed: bool = False
+    excluded: bool = False
 
-    def __post_init__(self) -> None:
-        if self.state not in STATES:
-            raise ValueError(f"pair {self.photo}–{self.marker}: state must be one of {', '.join(STATES)}")
+    @property
+    def state(self) -> str:
+        return "excluded" if self.excluded else "fixed" if self.fixed else "auto"
 
 
 @dataclass
@@ -400,8 +409,20 @@ class MatchResult:
     best_matches: int = 0
     second_matches: int = 0
 
+    def __post_init__(self) -> None:
+        """One point, one sticker: a result that breaks it is never made (nor written)."""
+        seen_p: set[str] = set()
+        seen_m: set[str] = set()
+        for p in self.used_pairs():
+            if p.photo in seen_p:
+                raise ValueError(f"point {p.photo} is paired twice")
+            if p.marker in seen_m:
+                raise ValueError(f"sticker {p.marker} is paired twice")
+            seen_p.add(p.photo)
+            seen_m.add(p.marker)
+
     def used_pairs(self) -> list[MatchPair]:
-        return [p for p in self.pairs if p.state != "excluded"]
+        return [p for p in self.pairs if not p.excluded]
 
     @property
     def rms_mm(self) -> float:
@@ -517,27 +538,43 @@ def _hypotheses(A, B, tol_side, fixed_scale, k, max_hypotheses, seed):
         cand = [cand[k] for k in rng.choice(len(cand), max_hypotheses, replace=False)]
     out = []
     for i, j in cand:
-        S = fit_similarity(B[tb[j]], A[ta[i]], fixed_scale=fixed_scale)
+        try:
+            S = fit_similarity(B[tb[j]], A[ta[i]], fixed_scale=fixed_scale)
+        except ValueError:  # a flat triangle (a + b ≈ c) fixes no rotation
+            continue
         if S.scale > 0 and np.all(np.linalg.norm(S.apply(B[tb[j]]) - A[ta[i]], axis=1) < 3.0 * tol_side):
             out.append(S)
     return out
 
 
-def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, excluded, fixed_scale, best, second) -> MatchResult:
-    """The result of a matching, with its warnings."""
+def _xyz(v) -> tuple[float, float, float]:
+    return tuple(float(x) for x in v)
+
+
+def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scale, best, second) -> MatchResult:
+    """The result of a matching, with its warnings. ``kept``: pairs of the
+    previous matches carried over as they are (excluded ones, and fixed
+    ones that no longer resolve)."""
     from scipy.spatial import cKDTree
 
-    out_pairs = [MatchPair(names_b[b], names_a[a], round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6), "fixed")
-                 for a, b in fixed_pairs]
-    out_pairs += [MatchPair(names_b[b], names_a[a], round(d, 6)) for a, b, d in sorted(pairs, key=lambda t: names_b[t[1]])]
-    out_pairs += [MatchPair(p.photo, p.marker, p.distance_mm, "excluded") for p in excluded]
+    out_pairs = [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6),
+                           fixed=True) for a, b in fixed_pairs]
+    out_pairs += [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(d, 6))
+                  for a, b, d in sorted(pairs, key=lambda t: names_b[t[1]])]
+    out_pairs += list(kept)
     matched_a = {a for a, _, _ in pairs} | {a for a, _ in fixed_pairs}
     matched_b = {b for _, b, _ in pairs} | {b for _, b in fixed_pairs}
-    left_a = [i for i in range(len(A)) if i not in matched_a]
-    left_b = [j for j in range(len(B)) if j not in matched_b]
+    held_a = {p.marker for p in kept}
+    held_b = {p.photo for p in kept}
+    left_a = [i for i in range(len(A)) if i not in matched_a and names_a[i] not in held_a]
+    left_b = [j for j in range(len(B)) if j not in matched_b and names_b[j] not in held_b]
     warnings = []
+    for p in kept:
+        if not p.excluded:
+            warnings.append(f"{p.photo}–{p.marker} (fixed): {_unresolved_why(p, names_a, names_b, B)}; "
+                            "exclude it or fix it to another sticker")
     for p in out_pairs:
-        if p.state != "excluded" and p.distance_mm is not None and p.distance_mm > NEAR_LIMIT * tol:
+        if not p.excluded and p.distance_mm is not None and p.distance_mm > NEAR_LIMIT * tol:
             warnings.append(f"{p.photo}–{p.marker}: {p.distance_mm:.2f} mm apart, near the limit {tol:g} mm")
     if left_a and left_b:
         tree = cKDTree(A[left_a])
@@ -549,20 +586,40 @@ def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, excluded, fixed_
     if second >= SYMMETRY_SHARE * best and best > 0:
         warnings.append(f"the layout may be symmetric: another overlay matches {second} points against {best} "
                         "(check the pairs, or give 3 pairs by hand)")
-    excl_b = {p.photo for p in excluded}
-    excl_a = {p.marker for p in excluded}
     return MatchResult(
         similarity=S, pairs=out_pairs, tolerance_mm=tol, fixed_scale=fixed_scale,
-        unmatched_photo=sorted(names_b[j] for j in left_b if names_b[j] not in excl_b) + sorted(excl_b),
-        unmatched_markers=sorted(names_a[i] for i in left_a if names_a[i] not in excl_a) + sorted(excl_a),
+        unmatched_photo=sorted(names_b[j] for j in left_b), unmatched_markers=sorted(names_a[i] for i in left_a),
         warnings=warnings, best_matches=best, second_matches=second,
     )
 
 
+def _unresolved_why(p: MatchPair, names_a, names_b, B) -> str:
+    if p.photo not in names_b:
+        return f"point {p.photo} not found"
+    if p.marker not in names_a:
+        return f"sticker {p.marker} not found"
+    xyz = B[names_b.index(p.photo)]
+    return f"point {p.photo} is not where it was ({np.linalg.norm(xyz - np.asarray(p.photo_xyz)):.3f} mm off)"
+
+
+def _resolves(p: MatchPair, llp: dict, photo: dict) -> bool:
+    """The pair's point and sticker are there, and the point is the one it was made for."""
+    if p.marker not in llp or p.photo not in photo:
+        return False
+    return p.photo_xyz is None or np.max(np.abs(np.asarray(photo[p.photo]) - p.photo_xyz)) <= SAME_POINT_MM
+
+
 def _split_previous(previous: MatchResult | None, llp, photo):
-    fixed = [p for p in (previous.pairs if previous else []) if p.state == "fixed" and p.marker in llp and p.photo in photo]
-    excluded = [p for p in (previous.pairs if previous else []) if p.state == "excluded"]
-    return fixed, excluded
+    """``(fixed pairs to use, pairs carried over as they are)`` of the previous
+    matches: excluded pairs, and fixed ones that no longer resolve (shown,
+    never dropped)."""
+    fixed, kept = [], []
+    for p in previous.pairs if previous else []:
+        if p.excluded:
+            kept.append(p)
+        elif p.fixed:
+            (fixed if _resolves(p, llp, photo) else kept).append(p)
+    return fixed, kept
 
 
 def match_auto(
@@ -594,10 +651,10 @@ def match_auto(
     A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
     B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
     ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
-    fixed, excluded = _split_previous(previous, llp, photo)
+    fixed, kept = _split_previous(previous, llp, photo)
     fixed_idx = [(ia[p.marker], ib[p.photo]) for p in fixed]
-    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in excluded if p.marker in ia}
-    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in excluded if p.photo in ib}
+    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
+    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
     tol_side = float(np.sqrt(2.0) * sigma_mm)
 
     scored = []
@@ -623,7 +680,7 @@ def match_auto(
     if best_n < 3:
         raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
     S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
-    return _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, excluded, fixed_scale,
+    return _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, kept, fixed_scale,
                    len(pairs) + len(fixed_idx), second)
 
 
@@ -642,6 +699,11 @@ def match_from_pairs(
     pairs = list(dict.fromkeys(tuple(p) for p in pairs))
     if len(pairs) < 3:
         raise ValueError("give at least 3 pairs (sticker, photogrammetry point)")
+    for k in (0, 1):
+        names = [p[k] for p in pairs]
+        twice = sorted({n for n in names if names.count(n) > 1})
+        if twice:
+            raise ValueError(f"{'sticker' if k == 0 else 'point'} {', '.join(twice)} given twice")
     for m, p in pairs:
         if m not in llp:
             raise ValueError(f"no sticker {m!r} in the registered stickers")
@@ -651,14 +713,16 @@ def match_from_pairs(
     A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
     B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
     ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
-    _, excluded = _split_previous(previous, llp, photo)
-    excluded = [p for p in excluded if (p.marker, p.photo) not in pairs]
+    given_p, given_m = {p for _, p in pairs}, {m for m, _ in pairs}
+    _, kept = _split_previous(previous, llp, photo)
+    # the hand-given pairs replace what the previous matches said about their points and stickers
+    kept = [p for p in kept if p.photo not in given_p and p.marker not in given_m]
     fixed_idx = [(ia[m], ib[p]) for m, p in pairs]
     S = fit_similarity(B[[b for _, b in fixed_idx]], A[[a for a, _ in fixed_idx]], fixed_scale=fixed_scale)
-    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in excluded if p.marker in ia}
-    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in excluded if p.photo in ib}
+    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
+    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
     S, found = _refine(A, B, S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
-    return _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, excluded, fixed_scale,
+    return _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, kept, fixed_scale,
                    len(found) + len(fixed_idx), 0)
 
 
@@ -681,8 +745,11 @@ def save_matches(root: str | Path, res: MatchResult) -> Path:
         "matches": {"best": int(res.best_matches), "second": int(res.second_matches),
                     "rms_mm": None if not np.isfinite(res.rms_mm) else round(res.rms_mm, 6),
                     "max_mm": None if not np.isfinite(res.max_mm) else round(res.max_mm, 6)},
-        "pairs": [{"photo": p.photo, "marker": p.marker, "state": p.state,
-                   **({"distance_mm": p.distance_mm} if p.distance_mm is not None else {})} for p in res.pairs],
+        "pairs": [{"photo": p.photo, "marker": p.marker,
+                   **({"photo_xyz": list(p.photo_xyz)} if p.photo_xyz is not None else {}),
+                   **({"distance_mm": p.distance_mm} if p.distance_mm is not None else {}),
+                   **({"fixed": True} if p.fixed else {}), **({"excluded": True} if p.excluded else {})}
+                  for p in res.pairs],
         "unmatched_photo": list(res.unmatched_photo),
         "unmatched_markers": list(res.unmatched_markers),
         "warnings": list(res.warnings),
@@ -702,16 +769,10 @@ def load_matches(root: str | Path) -> MatchResult | None:
         sim = doc["similarity"]
         S = Similarity(np.asarray(sim["rotation"], dtype=np.float64), np.asarray(sim["translation"], dtype=np.float64),
                        float(sim.get("scale", 1.0)))
-        pairs = [MatchPair(str(d["photo"]), str(d["marker"]), d.get("distance_mm"), str(d.get("state", "auto")))
+        pairs = [MatchPair(str(d["photo"]), str(d["marker"]),
+                           None if d.get("photo_xyz") is None else _xyz(d["photo_xyz"]), d.get("distance_mm"),
+                           fixed=bool(d.get("fixed", False)), excluded=bool(d.get("excluded", False)))
                  for d in doc.get("pairs", [])]
-        seen_p, seen_m = set(), set()
-        for p in pairs:
-            if p.state == "excluded":
-                continue
-            if p.photo in seen_p or p.marker in seen_m:
-                raise ValueError(f"pair {p.photo}–{p.marker}: point or sticker used twice")
-            seen_p.add(p.photo)
-            seen_m.add(p.marker)
         m = doc.get("matches", {})
         return MatchResult(
             similarity=S, pairs=pairs, tolerance_mm=float(doc.get("tolerance_mm", 2.0)),
@@ -724,6 +785,10 @@ def load_matches(root: str | Path) -> MatchResult | None:
 
 
 # --- a project ---------------------------------------------------------------
+
+
+# Noise of a registered sticker position (one point per sticker), for the matching's triangles.
+LLP_POINT_SIGMA_MM = 0.2
 
 
 def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
@@ -753,7 +818,10 @@ def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
     previous = load_matches(root)
     kw = dict(tolerance_mm=float(params.photogrammetry_match_mm), fixed_scale=bool(params.photogrammetry_fixed_scale),
               previous=previous)
-    res = match_from_pairs(llp, photo, pairs, **kw) if pairs else match_auto(llp, photo, **kw)
+    if pairs:
+        res = match_from_pairs(llp, photo, pairs, **kw)
+    else:  # triangles' sides: the photogrammetry noise and the stickers' (≈ 0.2 mm per point)
+        res = match_auto(llp, photo, sigma_mm=float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM)), **kw)
     save_matches(root, res)
     return res
 
@@ -761,9 +829,11 @@ def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
 def photogrammetry_observations(root: str | Path, params, markers):
     """The adjustment's photogrammetry observations
     (:class:`cloudet.registration.adjust.PhotoObservations`) from the
-    project's points and matches, or None (not used, or no files yet).
-    Pairs of points not used, or of stickers no longer in ``markers``, are
-    left out; points without a sigma get ``params.photogrammetry_sigma_mm``."""
+    project's points and matches, or None (not used, no files, or every pair
+    excluded). A used pair whose point is gone, not used or not where it was
+    matched (re-imported, renumbered), or whose sticker is no longer a used
+    sticker, is not silently dropped: ValueError, Match again. Points
+    without a sigma get the file's, else ``params.photogrammetry_sigma_mm``."""
     from cloudet.registration.adjust import PhotoObservations
 
     if not params.use_photogrammetry:
@@ -772,8 +842,25 @@ def photogrammetry_observations(root: str | Path, params, markers):
     if points is None or matches is None:
         return None
     stickers = set() if markers is None else {o.marker for o in markers.used() if o.kind == "sticker"}
-    rows = [(points.get(p.photo), p.marker, p.photo) for p in matches.used_pairs()]
-    rows = [(pt, m, n) for pt, m, n in rows if pt is not None and pt.use and m in stickers]
+    rows, problems = [], []
+    for p in matches.used_pairs():
+        pt = points.get(p.photo)
+        if pt is None:
+            problems.append(f"{p.photo}–{p.marker}: point {p.photo} is not in photogrammetry.json")
+        elif not pt.use:
+            problems.append(f"{p.photo}–{p.marker}: point {p.photo} is not used")
+        elif p.photo_xyz is not None and np.max(np.abs(np.asarray(pt.xyz) - p.photo_xyz)) > SAME_POINT_MM:
+            problems.append(f"{p.photo}–{p.marker}: point {p.photo} is not the point it was matched for")
+        elif p.marker not in stickers:
+            problems.append(f"{p.photo}–{p.marker}: sticker {p.marker} is not a used sticker of markers.json")
+        else:
+            rows.append((pt, p.marker, p.photo))
+    if problems:
+        raise ValueError(
+            f"the photogrammetry matches no longer fit the points or the stickers ({len(problems)} pair(s): "
+            + "; ".join(problems[:5]) + (" …" if len(problems) > 5 else "")
+            + "). Match again (or exclude those pairs, or turn Use photogrammetry off)"
+        )
     if not rows:
         return None
     C = np.zeros((3 * len(rows), 3 * len(rows)))

@@ -196,8 +196,10 @@ or is new (no `manifest.json` or saved groups):
   by hand. The summary gives the pairs' RMS and maximum, the points and
   stickers left unmatched, pairs near the limit and a second overlay nearly
   as good (a symmetric layout). The table lists the pairs (double-click:
-  exclude / use again; saved in `registration/photogrammetry_matches.json`,
-  where `"state": "fixed"` keeps a pair through every matching). **Adjust**
+  exclude / use again; saved in `registration/photogrammetry_matches.json`;
+  pairs given by hand are fixed: kept through every matching). Import
+  clears no matches, but pairs whose point changed stop Adjust until you
+  Match again. **Adjust**
   then uses them (*Use photogrammetry*), with the similarity of the
   photogrammetry frame unknown (*Hold photo scale* holds its scale at 1)
   and the photogrammetry as a variance class of its own (*Photo σ*, *Hold

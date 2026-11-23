@@ -233,9 +233,15 @@ sigmas and covariances are mm / mm². A point without either gets the file's
 
 `registration/photogrammetry_matches.json` (written by Match) holds the
 similarity photogrammetry → common frame, the pairs (`photo`, `marker`,
-`distance_mm`, `state`: `auto`, `fixed` or `excluded`), the points and
-stickers left unmatched and the warnings. Edit a pair's `state` by hand:
-matching again keeps `fixed` pairs and leaves `excluded` ones out.
+`photo_xyz`: where the point was when matched, `distance_mm`, and `fixed` /
+`excluded`), the points and stickers left unmatched and the warnings. Set
+`"fixed": true` or `"excluded": true` by hand: matching again keeps fixed
+pairs (a fixed pair whose point or sticker is gone is kept and warned, not
+dropped) and leaves excluded ones out; excluding a fixed pair and using it
+again leaves it fixed. A file that pairs a point or a sticker twice is
+never written. A pair refers to its point by name *and* position: after a
+re-import that renumbered or moved points, or a sticker renamed or no
+longer used, Adjust refuses and lists those pairs — Match again.
 
 In the adjustment each matched point is an observation `s R p + t = X_m` of
 its sticker's position; the similarity (7 unknowns, 6 with the scale held)
