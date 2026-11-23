@@ -9,6 +9,7 @@ Settings: :class:`cloudet.project.store.RegistrationParams`. Files::
       edges/<a>__<b>.npz     ICP result of a pair (information without δ)
       transforms.json        per-scan transforms and the adjustment report
       covariance.npz         posterior covariance of that adjustment
+      transforms_<name>.json, covariance_<name>.npz   an adjustment kept for comparison
     <root>/scans/<id>/cache/register_*.npy   thinned cloud used by ICP
 
 :func:`compute_edges` reuses a cached pair while both clouds (path, size,
@@ -77,12 +78,19 @@ def edges_dir(root: str | Path) -> Path:
     return registration_dir(root) / "edges"
 
 
-def transforms_path(root: str | Path) -> Path:
-    return registration_dir(root) / "transforms.json"
+def _suffix(name: str) -> str:
+    if name and not name.replace("_", "").replace("-", "").isalnum():
+        raise ValueError(f"adjustment name {name!r}: use letters, digits, - and _")
+    return f"_{name}" if name else ""
 
 
-def covariance_path(root: str | Path) -> Path:
-    return registration_dir(root) / "covariance.npz"
+def transforms_path(root: str | Path, name: str = "") -> Path:
+    """``transforms.json``, or ``transforms_<name>.json`` of a kept adjustment."""
+    return registration_dir(root) / f"transforms{_suffix(name)}.json"
+
+
+def covariance_path(root: str | Path, name: str = "") -> Path:
+    return registration_dir(root) / f"covariance{_suffix(name)}.npz"
 
 
 # ---------------------------------------------------------------- edges
@@ -475,8 +483,29 @@ def _vec(v, nd: int = 6) -> list[float]:
     return [round(float(x), nd) for x in np.asarray(v).ravel()]
 
 
-def save_registration(root: str | Path, res: RegistrationResult) -> Path:
-    """Write ``transforms.json`` and ``covariance.npz``."""
+def _observation(o) -> dict:
+    d = {
+        "scan": o.scan,
+        "marker": o.marker,
+        "kind": o.kind,
+        "residual_mm": _vec(o.residual_mm, 5),
+        "sigma_mm": float(o.sigma_mm),
+        "normalized": round(o.normalized, 3),
+    }
+    if o.sigma_normal_mm is not None:
+        d.update(
+            normal=_vec(o.normal, 6),
+            sigma_normal_mm=float(o.sigma_normal_mm),
+            sigma_tangent_mm=float(o.sigma_tangent_mm),
+            residual_normal_mm=round(float(o.residual_normal_mm), 5),
+            residual_tangent_mm=round(float(o.residual_tangent_mm), 5),
+        )
+    return d
+
+
+def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
+    """Write ``transforms.json`` and ``covariance.npz`` (``name``: the
+    ``_<name>`` pair kept for comparison; the registration in use is unchanged)."""
     root = Path(root)
     a = res.adjustment
     used = {(e.source, e.target): e for e in a.edges}
@@ -517,20 +546,10 @@ def save_registration(root: str | Path, res: RegistrationResult) -> Path:
             }
             for p, (ok, why) in res.edge_status.items()
         ],
-        "observations": [
-            {
-                "scan": o.scan,
-                "marker": o.marker,
-                "kind": o.kind,
-                "residual_mm": _vec(o.residual_mm, 5),
-                "sigma_mm": float(o.sigma_mm),
-                "normalized": round(o.normalized, 3),
-            }
-            for o in a.observations
-        ],
+        "observations": [_observation(o) for o in a.observations],
     }
-    path = write_json_atomic(transforms_path(root), doc)
-    cov = covariance_path(root)
+    path = write_json_atomic(transforms_path(root, name), doc)
+    cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")
     np.savez(
         tmp,
@@ -545,9 +564,9 @@ def save_registration(root: str | Path, res: RegistrationResult) -> Path:
     return path
 
 
-def load_registration(root: str | Path) -> dict | None:
-    """The saved ``transforms.json`` document, or ``None``."""
-    path = transforms_path(root)
+def load_registration(root: str | Path, name: str = "") -> dict | None:
+    """The saved ``transforms.json`` (or ``transforms_<name>.json``) document, or ``None``."""
+    path = transforms_path(root, name)
     if not path.is_file():
         return None
     doc = read_json(path)

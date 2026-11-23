@@ -288,6 +288,31 @@ def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, ca
     capsys.readouterr()
 
 
+def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path):
+    root = _with_stickers(project, tmp_path)
+    res = adjust_project(root, PARAMS, project[1])
+    doc = json.loads(transforms_path(root).read_text())
+    o = next(o for o in res.adjustment.observations if (o.scan, o.marker) == ("b", "S003"))
+    d = next(d for d in doc["observations"] if (d["scan"], d["marker"]) == ("b", "S003"))
+    assert d["residual_normal_mm"] == pytest.approx(o.residual_normal_mm, abs=1e-5)
+    assert d["residual_tangent_mm"] == pytest.approx(o.residual_tangent_mm, abs=1e-5)
+    assert (d["sigma_normal_mm"], d["sigma_tangent_mm"]) == (0.10, 0.21)
+    assert d["normalized"] == pytest.approx(o.normalized, abs=1e-3)
+
+
+def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
+    from cloudet.registration.run import load_registration, save_registration
+
+    root = _with_stickers(project, tmp_path)
+    main_res = adjust_project(root, PARAMS, project[1])
+    other = adjust_project(root, PARAMS, project[1], save=False)
+    path = save_registration(root, other, name="cones_edges")
+    assert path.name == "transforms_cones_edges.json"
+    assert (root / "registration" / "covariance_cones_edges.npz").is_file()
+    assert load_registration(root)["sigma0_sq"] == pytest.approx(main_res.adjustment.sigma0_sq, rel=1e-6)
+    assert load_registration(root, name="cones_edges")["transforms"].keys() == {"a", "b", "c"}
+
+
 def test_no_overlap_pairs_are_recorded(tmp_path):
     rng = np.random.default_rng(2)
     w = _world(rng, 20000)

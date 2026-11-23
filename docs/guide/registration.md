@@ -12,7 +12,8 @@ and for the occasional hand edit.
   scans.json                  # the point clouds (input)
   registration/
     markers.json              # marker observations (input)
-    transforms.json           # per-scan transforms (output, planned)
+    transforms.json           # per-scan transforms (output)
+    transforms_<name>.json    # an adjustment kept for comparison (optional)
 ```
 
 Coordinates are millimetres everywhere. Every scan keeps the coordinates of the

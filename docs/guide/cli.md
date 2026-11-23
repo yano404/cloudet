@@ -24,7 +24,13 @@ adjustment with the markers in `registration/markers.json`. ICP results are
 cached in `registration/edges/` and reused while the clouds and the ICP
 settings are unchanged; the thinned clouds are cached in `scans/<id>/cache/`.
 Writes `registration/transforms.json` (per-scan 4×4 transforms, edges used,
-residuals, per-scan uncertainty) and `registration/covariance.npz`.
+residuals, per-scan uncertainty) and `registration/covariance.npz`. A sticker's
+residual is also split along its normal and in its face (`residual_normal_mm`,
+`residual_tangent_mm`, with the σ it was weighted with); `normalized` is the
+residual over those σ. An adjustment kept for comparison sits next to it as
+`transforms_<name>.json` / `covariance_<name>.npz`
+(`run.save_registration(root, result, name=...)`); only `transforms.json`
+places the scans.
 
 Settings come from `registration` in `settings.json` (defaults below). The
 first five change the ICP result; the rest only the adjustment.
