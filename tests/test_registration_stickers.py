@@ -370,7 +370,7 @@ def _print_hole(pts, center=(5.0, -3.0), frac=0.72):
 
 
 def test_sticker_height_falls_back_to_the_band_inside_the_rim():
-    from cloudet.core.circle import RIM_BAND, sticker_height
+    from cloudet.core.circle import RIM_BAND_OUTER, sticker_height
 
     c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
     full = _sticker_cloud(np.random.default_rng(0))
@@ -380,11 +380,23 @@ def test_sticker_height_falls_back_to_the_band_inside_the_rim():
     holed = _print_hole(full)
     st = sticker_height(holed, c)
     assert st["height_from"] == "rim_band" and st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
-    assert st["n_inside"] == int(np.sum((np.hypot(holed[:, 0] - 5, holed[:, 1] + 3) >= RIM_BAND[0] * R)
-                                        & (np.hypot(holed[:, 0] - 5, holed[:, 1] + 3) < RIM_BAND[1] * R)))
+    assert st["n_inside"] == 0 and st["n_band"] > 0
 
-    st = sticker_height(_print_hole(full, frac=RIM_BAND[1] + 0.01), c)  # the band is empty too
+    st = sticker_height(_print_hole(full, frac=RIM_BAND_OUTER - 0.02), c)  # no band left
     assert st["normal_offset_mm"] is None and st["height_from"] is None
+
+
+def test_the_band_keeps_off_the_hole_edge():
+    """As scan_2 S010: points within 0.1 R of the hole's edge read shallow
+    (here 0.05 mm toward the face); the band starts past them."""
+    from cloudet.core.circle import sticker_height
+
+    c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
+    pts = _print_hole(_sticker_cloud(np.random.default_rng(0), noise=0.005), frac=0.75)
+    r = np.hypot(pts[:, 0] - 5.0, pts[:, 1] + 3.0)
+    pts[(r < 0.85 * R), 2] -= 0.05
+    st = sticker_height(pts, c)
+    assert st["height_from"] == "rim_band" and st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
 
 
 def test_centre_to_face_gives_a_print_hole_sticker_its_height_from_the_band():

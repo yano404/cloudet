@@ -104,8 +104,9 @@ PLANE_CENTRE_WARNING = (
 
 
 BAND_HEIGHT_WARNING = (
-    "height from the band just inside the rim (no points further in): less certain than "
-    "a height from the inside (on the survey scans within 0.03 mm for 90 %, 0.2 mm at worst)"
+    "height from the band just inside the rim (the print returned no points): less certain "
+    "than a height from the inside (the band agrees with the inside to 0.03 mm for 90 % of "
+    "the survey stickers, 0.17 mm at worst; only one sticker with a hole to check on)"
 )
 
 

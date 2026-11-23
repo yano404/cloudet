@@ -174,9 +174,12 @@ class CircleFitResult:
         return int(np.count_nonzero(self.inlier_mask))
 
 
-# Band just inside a sticker's rim (× R) that gives its height when no points
-# are further in (sticker_height).
-RIM_BAND = (0.70, 0.85)
+# Band just inside a sticker's rim that gives its height when its print
+# returned no points (sticker_height): from HOLE_MARGIN (× R) outside the
+# innermost point (the hole's edge, where points read shallow: scan_2 S010)
+# to RIM_BAND_OUTER × R, at least from inside_frac.
+RIM_BAND_OUTER = 0.93
+HOLE_MARGIN = 0.10
 
 
 def marker_circle_stats(
@@ -253,18 +256,23 @@ def sticker_height(
     ring: tuple[float, float] = (1.1, 1.5),
     min_points: int = 5,
     slab_mm: float = 2.0,
-    band: tuple[float, float] = RIM_BAND,
+    band_outer: float = RIM_BAND_OUTER,
+    hole_margin: float = HOLE_MARGIN,
 ) -> dict:
     """Sticker height and local face of a marker circle from the points around it.
 
     ``normal_offset_mm``, ``face_offset_mm``, ``n_inside``, ``n_ring`` as in
     :func:`marker_circle_stats` (which calls this with its ``height_points``).
     When fewer than ``min_points`` are inside ``inside_frac × R`` (a sticker
-    whose print returned no points), the height is taken from the band
-    ``band × R`` just inside the rim instead; ``height_from`` says which
-    (``"inside"`` / ``"rim_band"``, ``None`` without a height). On the survey
-    scans the band agrees with the inside to 0.03 mm for 90 % of the stickers,
-    0.2 mm at worst.
+    whose print returned no points), the height is taken from the band just
+    inside the rim instead: from ``hole_margin × R`` outside the hole's edge
+    (the ``min_points``-th innermost point; points at the edge read shallow)
+    to ``band_outer × R``. ``height_from`` says which (``"inside"`` /
+    ``"rim_band"``, ``None`` without a height); ``n_inside`` / ``n_band``
+    count the points of each. On the survey stickers with points inside,
+    the band 0.70–0.93 R agrees with the inside to 0.03 mm for 90 %, 0.17 mm
+    at worst; only one sticker with a hole (scan_2 S010) was there to check
+    the margin on.
     """
     hp = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     u, v = _uv_basis(circle.normal)
@@ -273,20 +281,27 @@ def sticker_height(
     near = np.abs(h) <= slab_mm
     hp, h = hp[near], h[near]
     r = np.linalg.norm(_to_uv(hp, circle.center, u, v), axis=1)
-    inside, source = h[r < inside_frac * R], "inside"
+    inside = h[r < inside_frac * R]
+    used, source, n_band = inside, "inside", 0
     if len(inside) < min_points:
-        inside, source = h[(r >= band[0] * R) & (r < band[1] * R)], "rim_band"
+        within = np.sort(r[r < band_outer * R])
+        band = np.zeros(0)
+        if len(within) >= min_points:
+            lo = max(inside_frac * R, within[min_points - 1] + hole_margin * R)
+            band = h[(r >= lo) & (r < band_outer * R)]
+        used, source, n_band = band, "rim_band", len(band)
     outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
     offset = face = None
     if len(outside) >= min_points:
         face = float(np.median(outside))
-        if len(inside) >= min_points:
-            offset = float(np.median(inside)) - face
+        if len(used) >= min_points:
+            offset = float(np.median(used)) - face
     return {
         "normal_offset_mm": offset,
         "face_offset_mm": face,
         "height_from": source if offset is not None else None,
         "n_inside": int(len(inside)),
+        "n_band": int(n_band),
         "n_ring": int(len(outside)),
     }
 

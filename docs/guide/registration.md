@@ -83,10 +83,12 @@ photogrammetry measures. The circle fitted in Cloudet lies on the face the
 sticker is stuck on; the export moves it by the measured height
 (`xyz - offset_mm * normal` is the face point). The height is the median of
 the points inside 0.7 R minus that of the face ring at 1.1–1.5 R; when the
-print returned no points inside, the band at 0.70–0.85 R just inside the rim
-is used instead (the Markers table and the export warn: on the survey scans
-it agrees with the inside to 0.03 mm for 90 % of the stickers, 0.2 mm at
-worst). A circle without a measured height is not exported (the Markers
+print returned no points inside, the band just inside the rim is used
+instead, from 0.1 R outside the hole's edge (points at the edge read
+shallow) to 0.93 R. The Markers table and the export warn about such
+heights: on the survey stickers with points inside, the band agrees with
+the inside to 0.03 mm for 90 %, 0.17 mm at worst (only one sticker with a
+hole was there to check the margin on). A circle without a measured height is not exported (the Markers
 table says so). Files of version 1 held
 the face point; they are moved to the surface when read. A sticker without
 `offset_mm` / `normal` (of any version) has no surface point: it is always read
