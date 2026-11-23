@@ -227,3 +227,120 @@ def test_llp_points_are_the_stickers_in_the_common_frame_one_per_name():
     pts = llp_sticker_points(ms, T)
     assert set(pts) == {"S1"}
     np.testing.assert_allclose(pts["S1"], [1.0, 2.0, 3.1], atol=1e-9)
+
+
+# ---------------------------------------------------------------- the joint adjustment
+
+from cloudet.registration import Scan, ScanSet, adjust  # noqa: E402
+from cloudet.registration.adjust import PhotoObservations  # noqa: E402
+from cloudet.registration.markers import MarkerSet, Observation  # noqa: E402
+from cloudet.registration.se3 import apply, make_transform  # noqa: E402
+
+TRUE_POSES = {
+    "a": np.eye(4),
+    "b": make_transform(so3_exp([3e-4, -2e-4, 4e-4]), [0.3, -0.2, 0.4]),
+    "c": make_transform(so3_exp([-2e-4, 4e-4, 1e-4]), [-0.5, 0.2, 0.3]),
+}
+TRUE_PHOTO = Similarity(so3_exp([0.4, -1.1, 2.0]), np.array([3000.0, -800.0, 1200.0]), 1.0002)
+
+
+def _network(seed=0, photo_sigma=0.1):
+    """Three scans tied only by four cones each sees (σ 0.5 mm), and ten
+    stickers per scan that no other scan sees (σn 0.1, σt 0.2); the
+    photogrammetry of all the stickers (σ ``photo_sigma``)."""
+    rng = np.random.default_rng(seed)
+    obs = []
+    cones = rng.uniform(0, 2000, (4, 3))
+    for sid, T in TRUE_POSES.items():
+        Ti = np.linalg.inv(T)
+        for k, m in enumerate(cones):
+            obs.append(Observation(sid, f"T{k}", tuple(apply(Ti, (m + rng.normal(scale=0.5, size=3))[None])[0]),
+                                   sigma_mm=0.5))
+    stickers = {}
+    base = {"a": 0.0, "b": 700.0, "c": 1400.0}
+    for sid, T in TRUE_POSES.items():
+        Ti = np.linalg.inv(T)
+        for k in range(10):
+            m = np.array([base[sid] + rng.uniform(0, 600), rng.uniform(0, 2000), rng.uniform(0, 1500)])
+            n = rng.normal(size=3)
+            n /= np.linalg.norm(n)
+            name = f"S{sid}{k}"
+            stickers[name] = m
+            e = n * 0.1 * rng.normal() + 0.2 * (lambda v: v - n * (v @ n))(rng.normal(size=3))
+            x = apply(Ti, (m + e)[None])[0]
+            ns = Ti[:3, :3] @ n
+            obs.append(Observation(sid, name, tuple(x), kind="sticker", normal=tuple(ns), offset_mm=0.3,
+                                   face_xyz=tuple(x - 0.3 * ns), sigma_n_mm=0.1, sigma_t_mm=0.2))
+    inv = TRUE_PHOTO.inverse()
+    names = sorted(stickers)
+    xyz = np.array([inv.apply(stickers[m]) + rng.normal(scale=photo_sigma, size=3) for m in names])
+    scans = ScanSet([Scan(s, f"{s}.ply", fixed=(s == "a")) for s in TRUE_POSES])
+    return scans, MarkerSet(obs), names, xyz
+
+
+def _photo(names, xyz, *, sigma=0.1, fixed_scale=False, initial=None):
+    rng = np.random.default_rng(1)
+    if initial is None:  # roughly known, from the matching
+        initial = Similarity(so3_exp(rng.normal(size=3) * 1e-3) @ TRUE_PHOTO.rotation,
+                             TRUE_PHOTO.translation + rng.normal(size=3), 1.0 if fixed_scale else 1.0)
+    return PhotoObservations(
+        names=tuple(f"P{m}" for m in names), markers=tuple(names), xyz=xyz,
+        covariance=np.kron(np.eye(len(names)), sigma**2 * np.eye(3)), initial=initial, fixed_scale=fixed_scale,
+    )
+
+
+def test_photogrammetry_ties_scans_whose_stickers_no_other_scan_sees():
+    scans, markers, names, xyz = _network()
+    without = adjust(scans, markers)
+    with_p = adjust(scans, markers, photogrammetry=_photo(names, xyz))
+    for s in ("b", "c"):
+        assert with_p.scans[s].translation_std_max_mm < 0.5 * without.scans[s].translation_std_max_mm, s
+        probe = np.array([[300.0, 1000.0, 700.0], [1700.0, 200.0, 100.0]])
+        err = np.linalg.norm(apply(with_p.transforms[s], probe) - apply(TRUE_POSES[s], probe), axis=1)
+        sd = [np.sqrt(np.linalg.eigvalsh(with_p.point_covariance(s, x))[-1]) for x in probe]
+        assert np.all(err < 3.5 * np.asarray(sd)), (s, err, sd)
+    ph = with_p.photogrammetry
+    assert abs(ph.similarity.scale - TRUE_PHOTO.scale) < 3.5 * TRUE_PHOTO.scale * ph.scale_std
+    from cloudet.registration.se3 import so3_log
+
+    angle = np.linalg.norm(so3_log(ph.similarity.rotation @ TRUE_PHOTO.rotation.T))
+    assert angle < 3.5 * ph.rotation_std_rad
+    c = ph.centroid  # translation: at the photogrammetry centroid
+    assert np.linalg.norm(ph.similarity.apply(c) - TRUE_PHOTO.apply(c)) < 3.5 * ph.translation_std_mm
+    assert ph.scale_std is not None and 0 < ph.scale_std < 1e-4
+    assert 0 < ph.rotation_std_rad < 1e-3 and 0 < ph.translation_std_mm < 0.2
+    assert "photogrammetry" in with_p.classes and with_p.classes["photogrammetry"].count == 30
+    r = ph.residuals[0]
+    assert r.residual_normal_mm is not None and r.residual_tangent_mm >= 0
+    assert abs(r.residual_normal_mm) <= np.linalg.norm(r.residual_mm) + 1e-12
+
+
+def test_the_photogrammetry_scale_can_be_held():
+    scans, markers, names, xyz = _network()
+    xyz = xyz * TRUE_PHOTO.scale  # same units as the scans: scale 1
+    res = adjust(scans, markers, photogrammetry=_photo(names, xyz, fixed_scale=True))
+    ph = res.photogrammetry
+    assert ph.similarity.scale == 1.0 and ph.scale_std is None
+    assert ph.covariance.shape == (6, 6)
+    np.testing.assert_allclose(ph.similarity.rotation, TRUE_PHOTO.rotation, atol=1e-4)
+
+
+def test_the_photogrammetry_variance_class_is_estimated_or_held():
+    scans, markers, names, xyz = _network(photo_sigma=0.3)
+    est = adjust(scans, markers, photogrammetry=_photo(names, xyz, sigma=0.1), variance_components=True,
+                 fixed_variance=("markers:sticker",))  # the stickers' noise as given: the classes separate
+    c = est.classes["photogrammetry"]
+    assert 0.2 < 0.1 / np.sqrt(c.weight_scale) < 0.4  # stated 0.1, really 0.3
+    held = adjust(scans, markers, photogrammetry=_photo(names, xyz, sigma=0.1), variance_components=True,
+                  fixed_variance=("markers:sticker", "photogrammetry"))
+    assert held.classes["photogrammetry"].weight_scale == 1.0
+
+
+def test_photogrammetry_points_of_unknown_stickers_are_left_out():
+    scans, markers, names, xyz = _network()
+    photo = _photo(names, xyz)
+    photo = PhotoObservations(names=photo.names + ("PX",), markers=photo.markers + ("NOPE",),
+                              xyz=np.vstack([photo.xyz, [0.0, 0.0, 0.0]]),
+                              covariance=np.kron(np.eye(len(names) + 1), 0.01 * np.eye(3)), initial=photo.initial)
+    res = adjust(scans, markers, photogrammetry=photo)
+    assert res.photogrammetry.unused == ["PX"] and len(res.photogrammetry.residuals) == len(names)
