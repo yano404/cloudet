@@ -10,10 +10,10 @@ Layout::
       registration/
         markers.json
 
-Format (version 1)::
+Format (version 3)::
 
     {
-      "version": 1,
+      "version": 3,
       "units": "mm",
       "sigma_mm": 0.03,
       "observations": [

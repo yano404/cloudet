@@ -51,14 +51,18 @@ first scan is marked `fixed`.
 
 ```json
 {
-  "version": 1,
+  "version": 3,
   "units": "mm",
   "sigma_mm": 0.03,
   "observations": [
     {"scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871]},
     {"scan": "scan_2", "marker": "T4", "xyz": [-1107.086, 102.274, 76.874]},
     {"scan": "scan_2", "marker": "T13", "xyz": [-1797.047, 130.511, -202.805],
-     "use": false, "note": "cone not seated"}
+     "use": false, "note": "cone not seated"},
+    {"scan": "scan_2", "marker": "S001", "xyz": [-1650.2, 98.4, 12.41], "class": "sticker",
+     "sigma_mm": 0.1, "note": "G0/cir0", "face_xyz": [-1650.2, 98.4, 12.2],
+     "normal": [0.0, 0.0, 1.0], "offset_mm": 0.21, "offset_n": 812, "offset_sigma_mm": 0.002,
+     "fit_sigma_mm": 0.004}
   ]
 }
 ```
@@ -76,24 +80,56 @@ Markers measured by several scans are what tie those scans together.
 | `sigma_mm` | Measurement noise per coordinate for this row; the top-level `sigma_mm` is the default. Omitted everywhere: estimated from the data. |
 | `note` | Free text. |
 | `class` | Marker kind: `cone` (default) or `sticker` (photogrammetry target fitted in the points). Each class has its own noise level in the adjustment. |
-| `normal`, `offset_mm` | Stickers: the sticker's height `offset_mm` along `normal`. |
+| `face_xyz`, `normal`, `offset_mm` | Stickers: the silver dot's centre on the local face, that face's unit normal and the dot's height above it (h_dot). `xyz = face_xyz + offset_mm * normal`, checked on reading. |
+| `offset_n`, `offset_sigma_mm` | Stickers: the number of dot points h_dot is the median of, and its bootstrap scatter. |
+| `fit_sigma_mm` | Stickers: statistical scatter of the circle centre (for spotting bad fits; not a weight). |
 
-A sticker's `xyz` is the **centre of its top (printed) surface**, the point
-photogrammetry measures. The circle fitted in Cloudet lies on the face the
-sticker is stuck on; the export moves it by the measured height
-(`xyz - offset_mm * normal` is the face point). The height is the median of
-the points inside 0.7 R minus that of the face ring at 1.1–1.5 R; when the
-print returned no points inside, the band just inside the rim is used
-instead, from 0.1 R outside the hole's edge (points at the edge read
-shallow) to 0.93 R. The Markers table and the export warn about such
-heights: on the survey stickers with points inside, the band agrees with
-the inside to 0.03 mm for 90 %, 0.17 mm at worst (only one sticker with a
-hole was there to check the margin on). A circle without a measured height is not exported (the Markers
-table says so). Files of version 1 held
-the face point; they are moved to the surface when read. A sticker without
-`offset_mm` / `normal` (of any version) has no surface point: it is always read
-as `use: false`, whatever the file says, with a note, until the next sticker
-export replaces it.
+### Where a sticker is (version 3)
+
+A sticker's `xyz` is the point photogrammetry measures: the **centre of the
+silver dot in the middle of the sticker, on its top surface** (photogrammetry
+does not correct for the target's thickness):
+
+```text
+xyz = face_xyz + h_dot * normal
+```
+
+* **Local face**: a plane fitted (outliers beyond 3 MAD dropped) to the
+  points of the ring 1.3–2.1 R around the sticker, not the group's plane:
+  the group's plane can be tilted against the face at the sticker, which
+  moved centres along the normal by up to 0.26 mm on the survey scans.
+  `normal` is its normal.
+* **`face_xyz`**: the centre fitted from the rim, carried along the circle's
+  normal onto the local face. The silver dot and the rim are taken as
+  concentric; the residuals against photogrammetry coordinates check that.
+* **h_dot** (`offset_mm`): the median height above the local face of the
+  points within 3 mm of `face_xyz` (the silver dot), measured for each
+  observation: stickers can lift, curl or sit on a bent face, and
+  photogrammetry sees the actual dot. The silver dot reflects strongly, so
+  its points are dense and its height is accurate; scan-line banding moves
+  in-plane centres, hardly the median height.
+
+The height of the black print (`normal_offset_mm` in the group files, shown
+as *print h* in the Markers table) reads high (median about 0.3 mm against
+an estimated 0.2 mm mechanical thickness): it is kept as a quality value and
+not used for `xyz`.
+
+Nothing stands in for a point that cannot be measured: a sticker without
+points in the ring or on the dot gives no `xyz` and is not exported (the
+Markers table and the export say why). Fewer than 30 dot points, a ring that
+covers less than half of the sticker or a face around it that is not flat
+(rms over 0.2 mm) are warned. The ring (1.3–2.1 R) and the dot radius (3 mm)
+are parameters of the measurement (`cloudet.core.circle.marker_dot`) and are
+saved with each circle. The scatter of single observations is handled in the
+adjustment as the observation σ; a sticker seen by several scans is averaged.
+
+Circles fitted before this was measured have no marker point and are not
+exported until **Measure marker points** (Markers dock) has measured them in
+their scan and the scan is saved. Files of versions 1 and 2 held the face or
+the black print's top: there is no silver-dot point to convert them to, so
+their stickers are read as `use: false` with a note (cones are read as they
+are) until the next sticker export replaces them; so is a version 3 sticker
+without `face_xyz` / `normal` / `offset_mm`.
 
 ### Entering, importing from CSV or a pasted table
 

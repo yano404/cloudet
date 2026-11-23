@@ -24,7 +24,10 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
    circle). Clicking on a rim-fitted sticker adds nothing.  
    **Detect on face** is a quick whole-face search; its circles are marked
    "quick fit" in the Markers table, and a rim fit of the same sticker
-   replaces them.
+   (with a marker point) replaces them.  
+   Both store the sticker's marker point with the circle: the local face
+   around it and the height of its silver dot (see
+   [Registration](registration.md#where-a-sticker-is-version-3)).
 
 There is no separate Fit kind=`circle`. Recipe still binds with
 `"kind": "circle"` and optional `"circle_index"`.

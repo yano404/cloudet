@@ -129,7 +129,8 @@ or is new (no `manifest.json` or saved groups):
   project must have been made on the same cloud (same point count) and the
   scan must not have groups yet.
 - The **Markers** dock lists the circles of all scans (from the saved group
-  files; the open scan from memory): name, position, height, centre σ,
+  files; the open scan from memory): name, marker point, silver-dot height
+  and point count, print height, centre σ,
   warnings, and the sticker name it would be exported as with the number of
   scans that see it. **Export to markers.json…** writes the circular features
   of diameter Φ (without warnings unless *include warned*) as class `sticker`
@@ -138,12 +139,12 @@ or is new (no `manifest.json` or saved groups):
   are kept; stickers of every scan are replaced; the previous file is kept as
   `markers.json.bak`. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
-  The position is the centre of the sticker's top surface (as photogrammetry
-  measures it). Rim fits made before their centre was put on the face around
-  the sticker are warned (their surface centre can be off along the normal by
-  a few tenths of a mm); **Move centres to face** fixes those of the open
-  scan from its points, as a refit on the same rim would (save the scan to
-  keep it).
+  The position is the top of the sticker's silver dot, as photogrammetry
+  measures it: the local face around the sticker plus the dot's height (see
+  [Registration → Where a sticker is](registration.md#where-a-sticker-is-version-3)).
+  Rim fits and Detect measure it when they store a circle; **Measure marker
+  points** measures it for every sticker of the open scan (circles made
+  before it have none and are not exported; save the scan to keep it).
 - **Enter markers…** (Markers dock) edits the observations measured outside
   the point clouds, e.g. contact-probe cones: one row per scan and marker
   (use, scan, marker, x, y, z in **that scan's point cloud frame**; optional
