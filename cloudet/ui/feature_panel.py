@@ -91,6 +91,8 @@ class CircularFeaturePanel:
     _feat_candidates: tuple = ()
     _feat_overlay_items: tuple = ()
     _feat_side: int | None = None
+    # (scan, group id, plane index) the candidates were found on
+    _feat_target: tuple | None = None
     feat_detect_btn = None
     feat_height_spin = None
 
@@ -241,10 +243,7 @@ class CircularFeaturePanel:
         g, p = self._feature_target()
         params = self._feature_params()
         diam = self._feature_diameter()
-        old, self._feat_review = self._feat_review, None
-        if old is not None:
-            old.close()
-        self._clear_feature_candidates()
+        self._clear_feature_candidates()  # closes the review of the previous ones
         self.win._status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
         self.win._pump()
 
@@ -260,6 +259,7 @@ class CircularFeaturePanel:
             return
         self._feat_candidates = list(found)
         self._feat_side = side
+        self._feat_target = (self.win._ms_current, g["id"], int(p.get("plane_index", 0)))
         self._draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
         self.win._status(
@@ -269,9 +269,10 @@ class CircularFeaturePanel:
         self._open_feature_review()
 
     def _open_feature_review(self) -> None:
-        old, self._feat_review = self._feat_review, None
-        if old is not None:
-            old.close()
+        """A review of the current candidates; it lives as long as they do
+        (:meth:`_clear_feature_candidates` closes it)."""
+        self._close_feature_review()
+        candidates = list(self._feat_candidates)
         dlg = QDialog(self.win)
         dlg.setWindowTitle("Circular feature candidates")
         dlg.setAttribute(Qt.WA_DeleteOnClose, True)
@@ -330,11 +331,7 @@ class CircularFeaturePanel:
         lay.addLayout(btns)
 
         def accept():
-            keep = [
-                self._feat_candidates[i]
-                for i in range(table.rowCount())
-                if table.item(i, 0).checkState() == Qt.Checked
-            ]
+            keep = [candidates[i] for i in range(table.rowCount()) if table.item(i, 0).checkState() == Qt.Checked]
             self._accept_feature_review(dlg, keep)
 
         acc.clicked.connect(accept)
@@ -354,13 +351,30 @@ class CircularFeaturePanel:
             self._feat_review = None
             self._clear_feature_candidates()
 
+    def _close_feature_review(self) -> None:
+        dlg, self._feat_review = self._feat_review, None
+        if dlg is not None:
+            dlg.close()
+
+    def _candidates_target(self) -> tuple[dict, dict]:
+        """The group and plane the candidates were found on (not the active
+        ones: the user may have selected another face meanwhile)."""
+        sid, gid, plane_index = self._feat_target
+        g = self.win._get_group(gid) if sid == self.win._ms_current else None
+        p = None if g is None else next(
+            (x for x in (g.get("fit") or {}).get("planes") or [] if int(x.get("plane_index", 0)) == plane_index), None
+        )
+        if p is None or len(g.get("indices", [])) == 0 or self.win.full_points.size == 0:
+            raise UserError("the face these candidates were found on has changed; detect again")
+        return g, p
+
     def _accept_feature_candidates(self, fits: list[CircularFeatureFit]) -> None:
         if not fits:
             self.win._status("no candidates accepted")
             return
-        g, p = self._feature_target()
-        if self._feat_side is None:
+        if self._feat_side is None or self._feat_target is None:
             raise UserError("no detection to accept; run Detect on face first")
+        g, p = self._candidates_target()
         side = int(self._feat_side)
         with self.win.model.transaction():
             names = [
@@ -371,8 +385,10 @@ class CircularFeaturePanel:
         self.win._status(f"{g['name']}: stored {len(names)} circle(s): {', '.join(names)}")
 
     def _clear_feature_candidates(self) -> None:
+        self._close_feature_review()
         self._feat_candidates = []
-        self._feat_side = None  # the side belongs to the candidates
+        self._feat_side = None  # the side and the face belong to the candidates
+        self._feat_target = None
         self._feat_highlight = None
         self._draw_feature_overlay()
 

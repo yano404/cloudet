@@ -156,6 +156,48 @@ def test_detect_finds_a_sticker_below_the_normal_every_time(qapp, stale_side):
     assert sorted(round(c["center"][0]) for c in w.circles()) == [-20, 10]
 
 
+def _review_button(w, text):
+    from PySide6.QtWidgets import QPushButton
+
+    return next(b for b in w.feature_panel._feat_review.findChildren(QPushButton) if b.text() == text)
+
+
+def test_candidates_are_stored_on_the_face_they_were_found_on(qapp):
+    """The review stays open while the user selects another face: Accept
+    stores the candidates on the face they were found on."""
+    w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
+    w.feature_panel._detect_features()
+    p0 = dict(w.groups[0]["fit"]["planes"][0])
+    w._append_entity(0, "plane", {**p0, "plane_index": 1})
+    w.model.select(0, "plane", 1)
+    _review_button(w, "Accept checked").click()
+    assert len(w.circles()) == 2
+    assert {c["support_plane_index"] for c in w.circles()} == {0}
+
+
+def test_the_review_closes_with_its_candidates(qapp):
+    """Candidates accepted (or cleared) elsewhere: the review showing them
+    closes, so its Accept cannot reach candidates that are gone."""
+    w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
+    w.feature_panel._detect_features()
+    dlg = w.feature_panel._feat_review
+    w.feature_panel._accept_feature_candidates(w.feature_panel._feat_candidates[:1])
+    assert w.feature_panel._feat_review is None and not dlg.isVisible()
+    assert len(w.circles()) == 1
+
+
+def test_candidates_of_a_face_that_is_gone_are_refused(qapp):
+    w = _window(qapp, [(-25.0, -20.0, 0.31)], [0, 0, 1])
+    w.feature_panel._detect_features()
+    fits = list(w.feature_panel._feat_candidates)
+    p0 = dict(w.groups[0]["fit"]["planes"][0])
+    w._append_entity(0, "plane", {**p0, "plane_index": 1})
+    w._remove_entities(0, "plane", [0])
+    with pytest.raises(ValueError, match="detect again"):
+        w.feature_panel._accept_feature_candidates(fits)
+    assert not w.circles()
+
+
 def test_accept_without_a_detection_is_refused(qapp):
     w = _window(qapp, [(10.0, -5.0, 0.31)], [0, 0, 1])
     w.feature_panel._detect_features()
