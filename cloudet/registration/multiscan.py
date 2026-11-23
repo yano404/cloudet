@@ -422,6 +422,8 @@ def sticker_table(
     diameter_mm: float | None = 20.32,
     include_warned: bool = False,
     sigma_mm: float = 0.1,
+    sigma_n_mm: float | None = None,
+    sigma_t_mm: float | None = None,
 ) -> tuple[list[StickerRow], StickerMerge]:
     """Circles of all scans, and the merge that :func:`write_stickers` would write.
 
@@ -447,7 +449,8 @@ def sticker_table(
 
         rows += _rows_of(sid, d, select, replaced)
         circles += circles_from_docs(d, sid, select=keep)
-    merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, scans=scan_ids)
+    merged = merge_stickers(circles, load_markers(root), sigma_mm=sigma_mm, sigma_n_mm=sigma_n_mm,
+                            sigma_t_mm=sigma_t_mm, scans=scan_ids)
     merged.warnings[:0] = skipped  # shown with the marker table and before export
     name_of = {
         (o.scan, o.note): o.marker for o in merged.markers.observations if o.kind == STICKER_CLASS

@@ -132,7 +132,11 @@ class RegistrationParams:
     ``max_iterations``. Applied at adjustment time: ``long_sigma_mm`` (δ,
     error shared by a whole overlap; 0 = none), edge acceptance
     (``min_blocks``, ``min_inliers``), variance component estimation and
-    whether stickers keep their exported σ (``hold_sticker_sigma``).
+    whether stickers keep their exported σ (``hold_sticker_sigma``; holds
+    both parts of anisotropic stickers). Written with the stickers when they
+    are exported (Markers dock; export again to apply): sticker noise along
+    the face normal ``sticker_sigma_normal_mm`` and in the face
+    ``sticker_sigma_tangent_mm``.
     """
 
     voxel_mm: float = 2.0
@@ -145,6 +149,8 @@ class RegistrationParams:
     min_inliers: int = 3000
     variance_components: bool = True
     hold_sticker_sigma: bool = True
+    sticker_sigma_normal_mm: float = 0.03
+    sticker_sigma_tangent_mm: float = 0.3
 
 
 @dataclass

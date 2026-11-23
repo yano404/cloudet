@@ -33,6 +33,7 @@ def test_registration_settings_round_trip(tmp_path):
     s = load_settings(tmp_path)
     assert s.registration == RegistrationParams()
     assert (s.registration.voxel_mm, s.registration.block_mm, s.registration.long_sigma_mm) == (2.0, 100.0, 0.05)
+    assert (s.registration.sticker_sigma_normal_mm, s.registration.sticker_sigma_tangent_mm) == (0.03, 0.3)
     from dataclasses import replace
 
     s.registration = replace(s.registration, block_mm=50.0, long_sigma_mm=0.02)
@@ -361,6 +362,25 @@ def test_compute_edges_runs_one_at_a_time(qapp, project, monkeypatch):
     while panel._rg_worker is not None:
         qapp.processEvents()
     assert len(calls) == 2
+
+
+def test_markers_dock_exports_the_sticker_sigmas_of_the_settings(qapp, project, tmp_path, monkeypatch):
+    import shutil
+    from dataclasses import replace
+
+    import cloudet.ui.scans_panel as sp
+
+    root = tmp_path / "proj"
+    shutil.copytree(project[0], root)
+    s = load_settings(root)
+    s.registration = replace(s.registration, sticker_sigma_normal_mm=0.04, sticker_sigma_tangent_mm=0.25)
+    save_settings(root, s)
+    win = _Harness(root)
+    seen = {}
+    real = sp.sticker_table
+    monkeypatch.setattr(sp, "sticker_table", lambda *a, **k: seen.update(k) or real(*a, **k))
+    win.scans_panel._markers_table()
+    assert (seen["sigma_n_mm"], seen["sigma_t_mm"]) == (0.04, 0.25)
 
 
 def test_markers_dock_saves_hand_entered_markers(qapp, project, tmp_path, monkeypatch):

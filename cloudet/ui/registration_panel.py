@@ -57,6 +57,10 @@ NUMBER_FIELDS = (
     ("long_sigma_mm", "δ mm", 3, 0.0, 10.0, "Error shared by a whole overlap, added to every edge (0 = none)."),
     ("min_blocks", "Min blocks", None, 0, 10**6, "Edges with fewer blocks are not used."),
     ("min_inliers", "Min inliers", None, 0, 10**8, "Edges with fewer inlier correspondences are not used."),
+    ("sticker_sigma_normal_mm", "Sticker σn mm", 3, 0.001, 10.0,
+     "Sticker noise along its face normal, written with the stickers at export (Markers dock): export again to apply."),
+    ("sticker_sigma_tangent_mm", "Sticker σt mm", 3, 0.001, 10.0,
+     "Sticker noise in its face, written with the stickers at export (Markers dock): export again to apply."),
 )
 CHECK_FIELDS = (
     ("variance_components", "Variance components", "Re-weight markers and edges by variance component estimation."),

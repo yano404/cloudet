@@ -39,7 +39,8 @@ first five change the ICP result; the rest only the adjustment.
 | `long_sigma_mm` | 0.05 | δ: error shared by a whole overlap (0 = none) |
 | `min_blocks`, `min_inliers` | 10, 3000 | Edges with fewer are not used |
 | `variance_components` | true | Re-weight markers / edges by variance component estimation |
-| `hold_sticker_sigma` | true | Stickers keep their exported σ under VCE |
+| `hold_sticker_sigma` | true | Stickers keep their exported σ under VCE (both parts of anisotropic stickers) |
+| `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.03, 0.3 | Sticker noise along the face normal and in the face, written with the stickers at export (export again to apply) |
 
 | Argument | Description |
 |----------|-------------|

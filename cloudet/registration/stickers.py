@@ -275,6 +275,8 @@ def merge_stickers(
     existing: MarkerSet | None = None,
     *,
     sigma_mm: float = 0.05,
+    sigma_n_mm: float | None = None,
+    sigma_t_mm: float | None = None,
     match_mm: float = MATCH_MM,
     warn_mm: float = 15.0,
     prefix: str = "S",
@@ -289,7 +291,9 @@ def merge_stickers(
     circles get the name of a circle of another scan within ``match_mm``
     (a named one if there is one), else a new ``<prefix>NNN``. ``sigma_mm``
     is the a-priori noise per coordinate; the adjustment re-estimates it
-    for the class (variance components).
+    for the class (variance components). With ``sigma_n_mm`` / ``sigma_t_mm``
+    each sticker also gets its noise along its normal and in its face (the
+    adjustment then weights it anisotropically).
 
     Names always win over positions: circles with the same name are one
     sticker however far apart (with a warning beyond ``match_mm``), and
@@ -382,6 +386,8 @@ def merge_stickers(
                 face_xyz=c.face_xyz,
                 offset_n=c.offset_n,
                 offset_sigma_mm=c.offset_sigma_mm,
+                sigma_n_mm=sigma_n_mm,
+                sigma_t_mm=sigma_t_mm,
             )
         )
 

@@ -1281,6 +1281,8 @@ class MultiScanPanel:
             diameter_mm=d if d > 0 else None,
             include_warned=self.mk_warned_cb.isChecked(),
             sigma_mm=float(self.mk_sigma_spin.value()),
+            sigma_n_mm=float(self.win.settings.registration.sticker_sigma_normal_mm),
+            sigma_t_mm=float(self.win.settings.registration.sticker_sigma_tangent_mm),
         )
 
     def _markers_refresh(self, *, reload_disk: bool = False, clouds: bool = True) -> None:
