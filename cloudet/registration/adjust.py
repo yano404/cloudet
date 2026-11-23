@@ -7,6 +7,11 @@ Observations:
 
 * **markers** — scan ``s`` measured marker ``m`` at ``x`` (scan's exported
   frame): ``T_s @ x - X_m = 0`` with weight ``1 / sigma**2`` per coordinate.
+  A sticker with a ``normal`` and ``sigma_n_mm`` / ``sigma_t_mm`` is weighted
+  by the covariance ``sigma_n² n nᵀ + sigma_t² (I − n nᵀ)`` (``n`` turned
+  with its scan): good along its face normal, poorer in the face. Its two
+  parts are variance classes of their own, ``markers:<kind>:normal`` and
+  ``markers:<kind>:tangent``.
 * **edges** — ICP between ``source`` and ``target`` gave ``T_ij`` with
   ``T_ij @ x_source ≈ x_target`` (exported frames) and a 6×6 information
   matrix on a correction of the source relative to the target. Residual
@@ -146,14 +151,34 @@ class EdgeResidual:
 
 @dataclass(frozen=True)
 class ObservationResidual:
+    """``sigma_mm``: the isotropic sigma; for an anisotropic sticker the one it
+    was given, else the rms per coordinate of ``sigma_normal_mm`` /
+    ``sigma_tangent_mm``. ``normal``: the sticker's normal, registered."""
+
     scan: str
     marker: str
     residual_mm: np.ndarray  # registered observation - estimated marker
     sigma_mm: float
     kind: str = "cone"
+    normal: np.ndarray | None = None
+    sigma_normal_mm: float | None = None
+    sigma_tangent_mm: float | None = None
+
+    @property
+    def residual_normal_mm(self) -> float | None:
+        return None if self.normal is None else float(self.residual_mm @ self.normal)
+
+    @property
+    def residual_tangent_mm(self) -> float | None:
+        if self.normal is None:
+            return None
+        return float(np.linalg.norm(self.residual_mm - (self.residual_mm @ self.normal) * self.normal))
 
     @property
     def normalized(self) -> float:
+        if self.sigma_normal_mm is not None:
+            return float(np.hypot(self.residual_normal_mm / self.sigma_normal_mm,
+                                  self.residual_tangent_mm / self.sigma_tangent_mm))
         return float(np.linalg.norm(self.residual_mm) / self.sigma_mm)
 
 
@@ -268,7 +293,9 @@ def adjust(
 
     ``fixed_variance``: class keys (e.g. ``"markers:sticker"``) whose weights
     variance component estimation leaves as given; useful when a class has
-    too few observations for its factor to be estimated.
+    too few observations for its factor to be estimated. A key holds its
+    sub-classes too (``"markers:sticker"`` holds ``…:normal`` and
+    ``…:tangent``; either can be held alone).
 
     Disabled scans, and observations / edges touching them, are left out.
     Raises ``ValueError`` when no enabled scan is fixed, a scan is not linked
@@ -285,22 +312,34 @@ def adjust(
 
     obs = []
     obs_kind = []
+    obs_dir = []  # None (isotropic) or (unit normal in the scan's frame, sigma_n, sigma_t)
     if markers is not None:
         for o in markers.used():
             if o.scan not in known:
                 raise ValueError(f"marker {o.marker!r}: unknown scan {o.scan!r}")
             if o.scan not in in_use:
                 continue
+            aniso = o.normal is not None and o.sigma_n_mm is not None
             sigma = markers.sigma_of(o)
             if sigma is None:
                 sigma = default_sigma_mm
+            if sigma is None and aniso:
+                sigma = float(np.sqrt((o.sigma_n_mm**2 + 2 * o.sigma_t_mm**2) / 3))
             if sigma is None:
                 raise ValueError(
                     f"{o.scan}/{o.marker}: no sigma_mm (set it in markers.json or pass default_sigma_mm)"
                 )
             obs.append((o.scan, o.marker, np.asarray(o.xyz, dtype=np.float64), float(sigma)))
             obs_kind.append(o.kind)
-    obs_cls = [marker_class_key(k) for k in obs_kind]
+            obs_dir.append((np.asarray(o.normal, dtype=np.float64), float(o.sigma_n_mm), float(o.sigma_t_mm))
+                           if aniso else None)
+    # the variance class of each observation part: (class, dimension)
+    obs_parts = [
+        [(marker_class_key(k), 3)] if d is None
+        else [(f"{marker_class_key(k)}:normal", 1), (f"{marker_class_key(k)}:tangent", 2)]
+        for k, d in zip(obs_kind, obs_dir)
+    ]
+    obs_cls = [c for parts in obs_parts for c, _ in parts]
     class_keys = [MARKERS] + sorted(set(obs_cls) - {MARKERS}) + [EDGES]
 
     pairs = []
@@ -355,7 +394,7 @@ def adjust(
         for _ in range(max_iterations if n else 0):
             iterations += 1
             N, b, _, _ = _normal_equations(
-                n, T, X, obs_s, obs_cls, edges_s, scan_col, marker_col, scale
+                n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, marker_col, scale
             )
             _check_singular(N, free, marker_names)
             delta = np.linalg.solve(N, -b)
@@ -368,12 +407,15 @@ def adjust(
                 break
 
         N, b, Nc, chi = _normal_equations(
-            n, T, X, obs_s, obs_cls, edges_s, scan_col, marker_col, scale
+            n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, marker_col, scale
         )
         Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
         counts = {c: obs_cls.count(c) for c in class_keys}
         counts[EDGES] = len(edges_s)
-        dofs = {c: 3 * counts[c] for c in class_keys}
+        dofs = {c: 0 for c in class_keys}
+        for parts in obs_parts:
+            for c, dim in parts:
+                dofs[c] += dim
         dofs[EDGES] = sum(_rank(H) for *_, H in edges_s)
         factors = {}
         for c in class_keys:
@@ -392,7 +434,7 @@ def adjust(
             break
         done = True
         for c, vf in factors.items():
-            if c in fixed_variance:
+            if any(c == f or c.startswith(f + ":") for f in fixed_variance):
                 continue
             if np.isfinite(vf) and vf > 0 and stats[c].redundancy > 0.5:
                 if abs(vf - 1.0) > 1e-3:
@@ -447,9 +489,12 @@ def adjust(
             EdgeResidual(si, sj, e, float(e @ (scale[EDGES] * H) @ e), _rank(H))
         )
     obs_res = []
-    for (s, m, x, sig), kind in zip(obs_s, obs_kind):
+    for (s, m, x, sig), kind, d in zip(obs_s, obs_kind, obs_dir):
         y = T[s][:3, :3] @ x + T[s][:3, 3]
-        obs_res.append(ObservationResidual(s, m, y - X[m], sig, kind))
+        if d is None:
+            obs_res.append(ObservationResidual(s, m, y - X[m], sig, kind))
+        else:
+            obs_res.append(ObservationResidual(s, m, y - X[m], sig, kind, T[s][:3, :3] @ d[0], d[1], d[2]))
 
     return Adjustment(
         transforms=transforms,
@@ -468,24 +513,35 @@ def adjust(
     )
 
 
-def _normal_equations(n, T, X, obs_s, obs_cls, edges_s, scan_col, marker_col, scale):
+def _observation_weights(parts, d, sig, R, scale):
+    """``[(class, 3×3 weight)]`` of one marker observation (``R``: its scan's rotation)."""
+    if d is None:
+        ((cls, _),) = parts
+        return [(cls, scale[cls] / sig**2 * np.eye(3))]
+    nr = R @ d[0]
+    P = np.outer(nr, nr)
+    (cn, _), (ct, _) = parts
+    return [(cn, scale[cn] / d[1] ** 2 * P), (ct, scale[ct] / d[2] ** 2 * (np.eye(3) - P))]
+
+
+def _normal_equations(n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, marker_col, scale):
     N = np.zeros((n, n))
     b = np.zeros(n)
     Nc = {c: np.zeros((n, n)) for c in scale}
     chi = {c: 0.0 for c in scale}
 
-    for (s, m, x, sig), cls in zip(obs_s, obs_cls):
+    for (s, m, x, sig), parts, d in zip(obs_s, obs_parts, obs_dir):
         y = T[s][:3, :3] @ x + T[s][:3, 3]
         r = y - X[m]
-        w = scale[cls] / sig**2
         cols, blocks = [], []
         if s in scan_col:
             cols.append(scan_col[s])
             blocks.append(np.hstack([-skew(y), np.eye(3)]))
         cols.append(marker_col[m])
         blocks.append(-np.eye(3))
-        _accumulate(N, Nc[cls], b, cols, blocks, w * np.eye(3), r)
-        chi[cls] += w * float(r @ r)
+        for cls, W in _observation_weights(parts, d, sig, T[s][:3, :3], scale):
+            _accumulate(N, Nc[cls], b, cols, blocks, W, r)
+            chi[cls] += float(r @ W @ r)
 
     for si, sj, Tij, H in edges_s:
         e = _edge_error(T[si], Tij, T[sj])

@@ -42,6 +42,11 @@ Format (version 3)::
   versions (their height was the black print's, or none) and stickers
   without these fields have no silver-dot point: they are read with
   ``use = false`` and a note, until a sticker export replaces them.
+* ``sigma_n_mm`` / ``sigma_t_mm`` (with ``normal``): noise along the normal
+  and in the face, for stickers: the adjustment then weights the observation
+  with the covariance ``sigma_n² n nᵀ + sigma_t² (I − n nᵀ)`` instead of
+  ``sigma_mm``, with a variance class each (``markers:sticker:normal`` /
+  ``markers:sticker:tangent``).
 * ``fit_sigma_mm``: optional statistical scatter of the fit that produced
   ``xyz`` (e.g. a circle center bootstrap). For spotting bad fits only; it
   is **not** a weight (shared surface errors are not in it).
@@ -104,6 +109,8 @@ class Observation:
     face_xyz: tuple[float, float, float] | None = None
     offset_n: int | None = None
     offset_sigma_mm: float | None = None
+    sigma_n_mm: float | None = None
+    sigma_t_mm: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.scan, str) or not self.scan.strip():
@@ -149,6 +156,15 @@ class Observation:
             math.isfinite(self.offset_sigma_mm) and self.offset_sigma_mm >= 0
         ):
             raise ValueError(f"{where}: offset_sigma_mm must be >= 0")
+        if (self.sigma_n_mm is None) != (self.sigma_t_mm is None):
+            raise ValueError(f"{where}: give both sigma_n_mm and sigma_t_mm, or neither")
+        if self.sigma_n_mm is not None:
+            if self.normal is None:
+                raise ValueError(f"{where}: sigma_n_mm / sigma_t_mm need a normal")
+            for name in ("sigma_n_mm", "sigma_t_mm"):
+                v = getattr(self, name)
+                if not (math.isfinite(v) and v > 0):
+                    raise ValueError(f"{where}: {name} must be a positive number")
 
     def has_dot_point(self) -> bool:
         """A sticker whose xyz is its silver-dot point (version 3 fields present)."""
@@ -231,6 +247,9 @@ def _obs_to_json(o: Observation) -> dict:
         d["offset_n"] = int(o.offset_n)
     if o.offset_sigma_mm is not None:
         d["offset_sigma_mm"] = float(o.offset_sigma_mm)
+    if o.sigma_n_mm is not None:
+        d["sigma_n_mm"] = float(o.sigma_n_mm)
+        d["sigma_t_mm"] = float(o.sigma_t_mm)
     return d
 
 
@@ -247,6 +266,7 @@ def _obs_from_json(d: dict, index: int) -> Observation:
     face = d.get("face_xyz")
     n_dot = d.get("offset_n")
     h_sigma = d.get("offset_sigma_mm")
+    sn, st = d.get("sigma_n_mm"), d.get("sigma_t_mm")
     try:
         return Observation(
             scan=str(d["scan"]),
@@ -262,6 +282,8 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             face_xyz=None if face is None else tuple(face),
             offset_n=None if n_dot is None else n_dot,
             offset_sigma_mm=None if h_sigma is None else float(h_sigma),
+            sigma_n_mm=None if sn is None else float(sn),
+            sigma_t_mm=None if st is None else float(st),
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"observations[{index}]: {e}") from e

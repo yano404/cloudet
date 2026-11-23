@@ -295,3 +295,112 @@ def test_missing_sigma_needs_default():
     with pytest.raises(ValueError, match="sigma"):
         adjust(_scanset(ids), markers)
     assert adjust(_scanset(ids), markers, default_sigma_mm=0.03).converged
+
+
+# --- stickers: separate sigma along the normal and in the face ----------------
+
+def _sticker_markers(truth, world, noise_n, noise_t, *, sigma_n=None, sigma_t=None, sigma=None, seed=5):
+    """Sticker observations with a random face normal per marker; noise
+    ``noise_n`` along it and ``noise_t`` (per axis) in the face. ``sigma_n`` /
+    ``sigma_t`` give the anisotropic weights, ``sigma`` an isotropic one."""
+    rng = np.random.default_rng(seed)
+    obs = []
+    for m, (a, b, X) in world.items():
+        n_w = rng.normal(size=3)
+        n_w /= np.linalg.norm(n_w)
+        for s in (a, b):
+            R = truth[s][:3, :3]
+            n_s = R.T @ n_w                                          # the normal in the scan's frame
+            e = rng.normal(size=3) * noise_t
+            e = e - (e @ n_s) * n_s + rng.normal() * noise_n * n_s
+            x = apply(np.linalg.inv(truth[s]), X) + e
+            obs.append(Observation(s, m, tuple(x), kind="sticker", normal=tuple(n_s), sigma_mm=sigma,
+                                   sigma_n_mm=sigma_n, sigma_t_mm=sigma_t))
+    return MarkerSet(obs)
+
+
+def test_anisotropic_sticker_weights_estimate_the_poses_better():
+    """Stickers good along their normal (0.03 mm) and poor in the face (0.2 mm):
+    weighting them so beats one isotropic sigma (12 stickers per link: each
+    gives one precise direction, so a link needs well over 6 of them)."""
+    iso, aniso = [], []
+    for seed in range(8):
+        ids, centers, truth, world = _chain(n_scans=4, markers_per_link=12, seed=seed)
+        kw = dict(noise_n=0.03, noise_t=0.2, seed=100 + seed)
+        a = adjust(_scanset(ids), _sticker_markers(truth, world, sigma=0.2, **kw))
+        b = adjust(_scanset(ids), _sticker_markers(truth, world, sigma_n=0.03, sigma_t=0.2, **kw))
+        iso.append(_max_point_error(a, truth, centers))
+        aniso.append(_max_point_error(b, truth, centers))
+        assert set(b.classes) == {"markers", "markers:sticker:normal", "markers:sticker:tangent", "edges"}
+    assert np.mean(aniso) < 0.65 * np.mean(iso)   # 0.50 on these seeds
+
+
+def test_variance_components_per_sticker_direction_recover_the_noise():
+    ids, centers, truth, world = _chain(n_scans=5, markers_per_link=25, seed=11)
+    ms = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.06, sigma_t=0.1, seed=12)  # a priori wrong
+    res = adjust(_scanset(ids), ms, variance_components=True)
+    n, t = res.classes["markers:sticker:normal"], res.classes["markers:sticker:tangent"]
+    assert n.count == t.count == len(ms.observations)
+    assert n.dof == len(ms.observations) and t.dof == 2 * len(ms.observations)
+    assert 0.06 / np.sqrt(n.weight_scale) == pytest.approx(0.03, rel=0.2)
+    assert 0.1 / np.sqrt(t.weight_scale) == pytest.approx(0.2, rel=0.2)
+
+    held = adjust(_scanset(ids), ms, variance_components=True, fixed_variance=("markers:sticker",))
+    assert held.classes["markers:sticker:normal"].weight_scale == 1.0
+    assert held.classes["markers:sticker:tangent"].weight_scale == 1.0
+    one = adjust(_scanset(ids), ms, variance_components=True, fixed_variance=("markers:sticker:normal",))
+    assert one.classes["markers:sticker:normal"].weight_scale == 1.0
+    assert 0.1 / np.sqrt(one.classes["markers:sticker:tangent"].weight_scale) == pytest.approx(0.2, rel=0.2)
+
+
+def test_stickers_without_a_normal_and_cones_stay_isotropic():
+    ids, centers, truth, world = _chain(n_scans=3, markers_per_link=4, seed=3)
+    plain = [Observation(o.scan, o.marker, o.xyz, kind="sticker", sigma_mm=0.1)
+             for o in _markers(truth, world).observations]
+    res = adjust(_scanset(ids), MarkerSet(plain))
+    assert set(res.classes) == {"markers", "markers:sticker", "edges"}
+    assert res.classes["markers:sticker"].dof == 3 * len(plain)
+    cones = adjust(_scanset(ids), _markers(truth, world))
+    assert set(cones.classes) == {"markers", "edges"}
+
+
+def test_sticker_residuals_split_along_the_normal_and_in_the_face():
+    ids, centers, truth, world = _chain(n_scans=3, markers_per_link=4, seed=4)
+    res = adjust(_scanset(ids), _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.03, sigma_t=0.2))
+    for o in res.observations:
+        n = o.normal
+        assert n is not None and np.linalg.norm(n) == pytest.approx(1.0)
+        assert o.residual_normal_mm == pytest.approx(float(o.residual_mm @ n))
+        assert o.residual_tangent_mm == pytest.approx(float(np.linalg.norm(o.residual_mm - (o.residual_mm @ n) * n)))
+        assert o.normalized == pytest.approx(np.hypot(o.residual_normal_mm / 0.03, o.residual_tangent_mm / 0.2))
+
+
+def test_sticker_sigmas_need_a_normal_and_each_other():
+    with pytest.raises(ValueError, match="normal"):
+        Observation("s", "m", (0, 0, 0), kind="sticker", sigma_n_mm=0.03, sigma_t_mm=0.2)
+    with pytest.raises(ValueError, match="both"):
+        Observation("s", "m", (0, 0, 0), kind="sticker", normal=(0, 0, 1), sigma_n_mm=0.03)
+    with pytest.raises(ValueError, match="sigma_n_mm"):
+        Observation("s", "m", (0, 0, 0), kind="sticker", normal=(0, 0, 1), sigma_n_mm=0.0, sigma_t_mm=0.2)
+
+
+def test_sticker_normals_turn_with_their_scan_and_the_parts_add_up():
+    """A scan exported in a frame turned by 0.5 rad: its sticker normals are
+    in that frame and must be turned with the scan (exact normal-direction
+    data then give exact poses). Each part's chi² is its own share of the
+    residual."""
+    ids, centers, truth, world = _chain(n_scans=3, markers_per_link=12, seed=7)
+    truth[ids[1]] = make_transform(so3_exp([0.5, -0.3, 0.2]), [0.4, 0.1, -0.2]) @ truth[ids[1]]
+    ms = _sticker_markers(truth, world, 0.0, 0.2, sigma_n=1e-4, sigma_t=0.2, seed=8)
+    res = adjust(_scanset(ids), ms)
+    assert _max_point_error(res, truth, centers) < 0.01
+    for o in res.observations:                      # registered normals: the world's, same for both scans
+        mate = next(p for p in res.observations if p.marker == o.marker and p.scan != o.scan)
+        assert abs(float(o.normal @ mate.normal)) == pytest.approx(1.0, abs=1e-6)
+    t = res.classes["markers:sticker:tangent"]
+    assert t.chi2 == pytest.approx(sum(o.residual_tangent_mm**2 for o in res.observations) / 0.2**2, rel=1e-9)
+    n = res.classes["markers:sticker:normal"]
+    assert n.chi2 == pytest.approx(sum(o.residual_normal_mm**2 for o in res.observations) / 1e-4**2, abs=1e-8)
+    noisy = adjust(_scanset(ids), _sticker_markers(truth, world, 0.05, 0.2, sigma_n=0.05, sigma_t=0.2, seed=9))
+    t = noisy.classes["markers:sticker:tangent"]   # the normal share stays out of the face's chi²
+    assert t.chi2 == pytest.approx(sum(o.residual_tangent_mm**2 for o in noisy.observations) / 0.2**2, rel=1e-6)
