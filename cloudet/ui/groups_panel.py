@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -80,7 +81,7 @@ from cloudet.project import (
 )
 from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
 from cloudet.project.settings_apply import classify_settings_apply
-from cloudet.ui.errors import report_exception
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import (
     CYLINDER_RANSAC_THRESHOLD_MM,
     DEPTH_TIP,
@@ -111,6 +112,16 @@ class _GridJob:
 
     def __repr__(self):
         return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
+
+
+@contextmanager
+def _pick_refusal():
+    """The pick functions raise ValueError when the clicked spot cannot seed a
+    region (too few points around it, no inliers): a refusal for the user."""
+    try:
+        yield
+    except ValueError as e:
+        raise UserError(f"nothing picked here: {e}") from e
 
 
 class _GridWorker(Worker):
@@ -1258,7 +1269,7 @@ class GroupsPanel:
     def _load_cloud(self, *, ensure_grid: bool | None = None):
         path = self.win.cloud_edit_path.strip()
         if not path:
-            raise ValueError("no cloud file selected (Browse...)")
+            raise UserError("no cloud file selected (Browse...)")
         if not os.path.exists(path):
             raise FileNotFoundError(path)
         self.win._status(f"loading {path} ...")
@@ -1371,7 +1382,7 @@ class GroupsPanel:
     def _ensure_grid(self) -> VoxelHashGrid:
         """The spatial index of the open cloud, waiting for (or starting) its build."""
         if len(self.win.full_points) == 0:
-            raise ValueError("no cloud loaded")
+            raise UserError("no cloud loaded")
         job = self._grid_job()
         if self._grid_ready(job) or self._grid_from_cache(job):
             return self.win.grid
@@ -1506,7 +1517,7 @@ class GroupsPanel:
     def _start_pick_at(self, world: np.ndarray):
         """Fresh screen pick: snap to the frontmost surface on the view ray."""
         if len(self.win.full_points) == 0:
-            raise ValueError("load a cloud first")
+            raise UserError("load a cloud first")
         wall_t0 = time.perf_counter()
         if self.snap_front_cb.isChecked():
             self._pick_layers = self._build_pick_layers(world)
@@ -1528,15 +1539,15 @@ class GroupsPanel:
 
     def _cycle_pick_depth(self, delta: int):
         if not self._pick_layers:
-            raise ValueError("no depth candidates — press P to pick first")
+            raise UserError("no depth candidates — press P to pick first")
         n = len(self._pick_layers)
         if n == 1:
-            raise ValueError(
+            raise UserError(
                 "only one surface on the view ray — nothing to step with < >"
             )
         new_i = int(np.clip(self._pick_layer_i + delta, 0, n - 1))
         if new_i == self._pick_layer_i:
-            raise ValueError(
+            raise UserError(
                 f"already at the {'nearest' if delta < 0 else 'farthest'} "
                 f"surface ({n} candidates)"
             )
@@ -1673,26 +1684,27 @@ class GroupsPanel:
         compute = resolve_compute_backend(
             self.win.settings.detection.compute_backend, n_points=len(self.win.full_points)
         )
-        if fit_kind == "cylinder":
-            det = self.win.settings.detection
-            indices, plane = pick_cylinder_region(
-                self.win.full_points,
-                world,
-                nb,
-                diameter_mm=cyl_diam,
-                shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
-                axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
-                timings=pick_detail,
-            )
-        else:
-            indices, plane = pick_plane_region(
-                self.win.full_points,
-                world,
-                nb,
-                self.win.settings.detection,
-                compute_backend=compute,
-                timings=pick_detail,
-            )
+        with _pick_refusal():
+            if fit_kind == "cylinder":
+                det = self.win.settings.detection
+                indices, plane = pick_cylinder_region(
+                    self.win.full_points,
+                    world,
+                    nb,
+                    diameter_mm=cyl_diam,
+                    shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
+                    axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
+                    timings=pick_detail,
+                )
+            else:
+                indices, plane = pick_plane_region(
+                    self.win.full_points,
+                    world,
+                    nb,
+                    self.win.settings.detection,
+                    compute_backend=compute,
+                    timings=pick_detail,
+                )
         pick_s = time.perf_counter() - t_pick0
 
         indices = np.asarray(indices, dtype=np.int64)
@@ -1893,7 +1905,7 @@ class GroupsPanel:
         flow_t0 = wall_t0 if wall_t0 is not None else time.perf_counter()
         seeds = [np.asarray(p, dtype=np.float64).reshape(3) for p in self._cyl_seed_points]
         if len(seeds) != 3:
-            raise ValueError("cylinder 3-point seed requires exactly 3 points")
+            raise UserError("cylinder 3-point seed requires exactly 3 points")
 
         fixed = bool(self.diameter_fixed_cb.isChecked())
         diam = float(self.diameter_mm_spin.value()) if fixed else None
@@ -1908,7 +1920,7 @@ class GroupsPanel:
             # Drop the last click so the user can retry without losing 1–2.
             self._cyl_seed_points = self._cyl_seed_points[:2]
             self._refresh_cylinder_seed_markers()
-            raise ValueError(
+            raise UserError(
                 "3 points are nearly collinear — pick a third point farther "
                 "around the circumference (Esc clears all)"
             )
@@ -1960,15 +1972,16 @@ class GroupsPanel:
             "shell_half_width_mm": half_w,
             "axial_half_length_mm": half_len,
         }
-        indices, plane = pick_cylinder_region_from_cylinder(
-            self.win.full_points,
-            nb,
-            cyl0,
-            anchor=anchor,
-            shell_half_width_mm=half_w,
-            axial_half_length_mm=half_len,
-            timings=pick_detail,
-        )
+        with _pick_refusal():
+            indices, plane = pick_cylinder_region_from_cylinder(
+                self.win.full_points,
+                nb,
+                cyl0,
+                anchor=anchor,
+                shell_half_width_mm=half_w,
+                axial_half_length_mm=half_len,
+                timings=pick_detail,
+            )
         pick_s = time.perf_counter() - t_pick0
 
         gid = self.win.model.add_group(
@@ -2210,7 +2223,7 @@ class GroupsPanel:
     def _fit_active(self):
         g = self.win._active_group()
         if g is None:
-            raise ValueError("no active group")
+            raise UserError("no active group")
         n_pts = len(g["indices"])
         compute = resolve_compute_backend(
             self.win.settings.detection.compute_backend, n_points=n_pts
@@ -2282,7 +2295,7 @@ class GroupsPanel:
         Groups of the open scan that have no fit yet are fitted first.
         """
         if self.win.model is None or self.win.model.open_sid is None:
-            raise ValueError("open a scan first")
+            raise UserError("open a scan first")
         self._fit_unfitted_groups()
         if self.win._ms_root is not None:
             self.win.scans_panel._ms_save_all_scans()
@@ -2311,10 +2324,10 @@ class GroupsPanel:
         manifest = load_manifest(self.win.project_dir)
         src_n = (manifest or {}).get("source", {}).get("n_points")
         if src_n is not None and int(src_n) != n:
-            raise ValueError(f"source cloud mismatch: saved={int(src_n):,}, current={n:,}")
+            raise UserError(f"source cloud mismatch: saved={int(src_n):,}, current={n:,}")
         for g in self.win.groups:
             if len(g["indices"]) and int(g["indices"].max()) >= n:
-                raise ValueError(f"{g['name']}: indices exceed current cloud")
+                raise UserError(f"{g['name']}: indices exceed current cloud")
 
     def _selected_group_ids(self) -> list[int]:
         ids: list[int] = []
@@ -2328,7 +2341,7 @@ class GroupsPanel:
         """Fuse groups that cover one physical face into a single group."""
         ids = self._selected_group_ids()
         if len(ids) < 2:
-            raise ValueError(
+            raise UserError(
                 "select two or more groups in the tree (Ctrl/Shift+click) to merge"
             )
         target = self.win._get_group(ids[0])
@@ -2373,7 +2386,7 @@ class GroupsPanel:
             [self.win.active_group_id] if self.win.active_group_id is not None else []
         )
         if not gids:
-            raise ValueError("no active group")
+            raise UserError("no active group")
         self._delete_groups(gids)
 
     def _delete_circles(self, targets: list[tuple[int, int]]):
@@ -2415,7 +2428,7 @@ class GroupsPanel:
     def _delete_groups(self, gids: list[int]):
         gids = sorted({gid for gid in gids if self.win._get_group(gid) is not None})
         if not gids:
-            raise ValueError("no active group")
+            raise UserError("no active group")
         names = [self.win._get_group(gid)["name"] for gid in gids]
         self.win.model.delete_groups(gids)
         self.win._status("deleted " + ", ".join(names))

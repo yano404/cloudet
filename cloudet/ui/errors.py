@@ -26,8 +26,9 @@ _listeners: list[Listener] = []
 _lock = threading.Lock()
 
 
-class UserError(Exception):
-    """A refusal shown to the user; not a bug, so not reported."""
+class UserError(ValueError):
+    """A refusal shown to the user ("select a group first"); not a bug, so not
+    reported. A ValueError, so code that catches those keeps catching it."""
 
 
 # Shown to the user without a traceback; not a bug of cloudet.

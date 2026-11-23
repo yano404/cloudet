@@ -76,6 +76,7 @@ from cloudet.registration.multiscan import (
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
+from cloudet.ui.errors import UserError
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
@@ -384,7 +385,7 @@ class MultiScanPanel:
 
     def _single_points_for(self, _sid: str) -> np.ndarray:
         if len(self.win.full_points) == 0:
-            raise ValueError("load the point cloud before saving")
+            raise UserError("load the point cloud before saving")
         return self.win.full_points
 
     def _single_source_for(self, _sid: str) -> SourceInfo:
@@ -569,7 +570,7 @@ class MultiScanPanel:
     def _ms_save_all_scans(self) -> None:
         """Write every dirty scan in this phase (closed scans read their cloud to save)."""
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         saved = self.win.model.save_all()
         if not saved:
             self.win._status("nothing to save")
@@ -765,9 +766,9 @@ class MultiScanPanel:
 
     def _ms_import(self) -> None:
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         if self._ms_is_measure():
-            raise ValueError("import into Register phase only (switch Phase → Register)")
+            raise UserError("import into Register phase only (switch Phase → Register)")
         ids = self._ms_scan_ids()
         start = ids.index(self.win._ms_current) if self.win._ms_current in ids else 0
         sid, ok = QInputDialog.getItem(self.win, "Import project", "into scan:", ids, start, False)
@@ -794,7 +795,7 @@ class MultiScanPanel:
 
     def _ms_add_files(self) -> None:
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         files, _ = QFileDialog.getOpenFileNames(
             self.win, "Add scans: point clouds", str(self.win._ms_root), "Point clouds (*.ply);;All files (*)"
         )
@@ -803,13 +804,13 @@ class MultiScanPanel:
 
     def _ms_add_folder(self) -> None:
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         folder = QFileDialog.getExistingDirectory(self.win, "Add scans: folder of PLY files", str(self.win._ms_root))
         if not folder:
             return
         files = ply_files_in(folder)
         if not files:
-            raise ValueError(f"no .ply files in {folder}")
+            raise UserError(f"no .ply files in {folder}")
         self._ms_add(files)
 
     def _ms_add(self, files: list[Path], *, confirm: bool = True) -> list[str]:
@@ -1354,7 +1355,7 @@ class MultiScanPanel:
 
     def _markers_export(self) -> None:
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         if self._ms_dirty():
             box = QMessageBox(self.win)
             box.setWindowTitle("Unsaved groups")
@@ -1388,7 +1389,7 @@ class MultiScanPanel:
         win = self.win
         sid = win._ms_current
         if sid is None or len(win.full_points) == 0:
-            raise ValueError("open a scan (with its cloud) first")
+            raise UserError("open a scan (with its cloud) first")
         edits, unmeasurable = measure_scan_markers(win.model.groups(), win.full_points, win.settings.features)
         if edits:
             with win.model.transaction():
@@ -1405,7 +1406,7 @@ class MultiScanPanel:
     def _markers_edit_manual(self) -> None:
         """Open the dialog for hand-entered markers (cones, …) of this project."""
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         all_ids = [s.id for s in self.win._ms_scans.scans] if self.win._ms_scans is not None else []
         dlg = ManualMarkersDialog(self.win, all_ids, manual_observations(self.win._ms_root), self._markers_save_manual)
         if self._markers_run_dialog(dlg) == QDialog.Accepted:

@@ -117,3 +117,22 @@ def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
     assert w.messages == ["select a group first", "error: division by zero"]
     assert seen == [("action", ZeroDivisionError)]
     ui_errors.expect("action", ZeroDivisionError)
+
+
+def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
+    from cloudet.ui.errors import UserError
+    from cloudet.ui.groups_panel import _pick_refusal
+
+    with pytest.raises(UserError, match="nothing picked here: too few neighbor points"):
+        with _pick_refusal():
+            raise ValueError("too few neighbor points: 185 < 200")
+    with pytest.raises(TypeError):  # anything else is still a bug
+        with _pick_refusal():
+            raise TypeError("bad call")
+
+
+def test_a_refusal_is_still_a_value_error():
+    """Code that catches ValueError keeps catching the refusals."""
+    from cloudet.ui.errors import UserError
+
+    assert issubclass(UserError, ValueError)

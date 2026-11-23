@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.project.store import RegistrationParams, save_settings
-from cloudet.ui.errors import report_exception
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.workers import Worker
 from cloudet.registration.run import (
     EDGE_KEYS,
@@ -441,7 +441,7 @@ class RegistrationPanel:
 
     def _rg_adjust(self) -> None:
         if self.win._ms_root is None:
-            raise ValueError("not a multi-scan project")
+            raise UserError("not a multi-scan project")
         params = self._rg_params()
         self._rg_save_params(params)
         edges = self._rg_edges if self._rg_edges is not None else EdgeSet()

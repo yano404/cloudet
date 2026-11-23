@@ -36,6 +36,7 @@ from cloudet.project.schema import (
     plane_to_json,
 )
 from cloudet.registration.stickers import MATCH_MM, is_quick_fit, measure_marker_point, rim_check, with_rim_quality
+from cloudet.ui.errors import UserError
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
@@ -375,7 +376,7 @@ class UvPanel:
         """Rebuild residual plots using the current bin size / range controls."""
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
-            raise ValueError("no fitted active group")
+            raise UserError("no fitted active group")
         c = self._active_cylinder_entry()
         if c is not None and self._residual_map_prefers_cylinder(g):
             for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
@@ -395,7 +396,7 @@ class UvPanel:
             return
         p = self._active_plane_entry()
         if p is None:
-            raise ValueError("no active plane or cylinder")
+            raise UserError("no active plane or cylinder")
         for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
             self.win._aux(p).pop(key, None)
         rf = self.win._aux(p).get("selection_refit")
@@ -746,13 +747,13 @@ class UvPanel:
     def _uv_rect_local_indices(self, plane_entry: dict) -> np.ndarray:
         """Group-local indices of points inside the current u–v rectangle."""
         if self._uv_rect is None:
-            raise ValueError("no u–v rectangle selected")
+            raise UserError("no u–v rectangle selected")
         g = self.win._active_group()
         if g is None:
-            raise ValueError("no active group")
+            raise UserError("no active group")
         samples = self._ensure_uv_samples(g, plane_entry)
         if samples is None or "local_idx" not in samples:
-            raise ValueError("u–v samples missing; Fit the plane again first")
+            raise UserError("u–v samples missing; Fit the plane again first")
         u0, u1, v0, v1 = self._uv_rect
         sel = (
             (samples["u"] >= u0)
@@ -1114,15 +1115,15 @@ class UvPanel:
         """
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
-            raise ValueError("no fitted active group")
+            raise UserError("no fitted active group")
         p = self._active_plane_entry()
         if p is None:
-            raise ValueError("no supporting plane; Fit a plane first")
+            raise UserError("no supporting plane; Fit a plane first")
         if self.win._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
-            raise ValueError("u–v map missing; Fit the plane again first")
+            raise UserError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
-            raise ValueError("u–v samples missing; Fit the plane again first")
+            raise UserError("u–v samples missing; Fit the plane again first")
         pts = self.win.full_points[g["indices"]]
         local = np.asarray(samples["local_idx"], dtype=np.int64)
         return g, p, local, pts, plane_from_json(p), float(self.win.uv_diameter_mm_spin.value())
@@ -1130,12 +1131,12 @@ class UvPanel:
     def _fit_circle_uv_selection(self):
         """Fit marker with a u–v selection: a rim fit on the selected points (known Φ)."""
         if self._uv_rect is None:
-            raise ValueError("select a u–v rectangle first")
+            raise UserError("select a u–v rectangle first")
         g, p, _, pts, plane, diam = self._marker_target()
         local = self._uv_rect_local_indices(p)
         n_sel = int(len(local))
         if n_sel < 20:
-            raise ValueError(f"too few points in selection ({n_sel}; need ≥ 20)")
+            raise UserError(f"too few points in selection ({n_sel}; need ≥ 20)")
         self.win._status(
             f"fitting marker on {g['name']}/{plane_label(p)} (Φ={diam:.3f} mm, {n_sel:,} selected pts) ..."
         )
@@ -1266,25 +1267,25 @@ class UvPanel:
     def _refit_uv_selection(self):
         """Fit the u–v selection and append it as the next plane (p1, p2, …)."""
         if self._uv_rect is None:
-            raise ValueError("select a u–v rectangle first")
+            raise UserError("select a u–v rectangle first")
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
-            raise ValueError("no fitted active group")
+            raise UserError("no fitted active group")
         planes = g["fit"].get("planes") or []
         if not planes:
-            raise ValueError("no planes to refit")
+            raise UserError("no planes to refit")
         p = self._active_plane_entry()
         if p is None:
-            raise ValueError("no planes to refit")
+            raise UserError("no planes to refit")
         if self.win._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
-            raise ValueError("u–v map missing; Fit the plane again first")
+            raise UserError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
-            raise ValueError("u–v samples missing; Fit the plane again first")
+            raise UserError("u–v samples missing; Fit the plane again first")
         local = self._uv_rect_local_indices(p)
         n_sel = int(len(local))
         if n_sel < 50:
-            raise ValueError(f"too few points in selection ({n_sel}; need ≥ 50)")
+            raise UserError(f"too few points in selection ({n_sel}; need ≥ 50)")
 
         pts = self.win.full_points[g["indices"]]
         subset = pts[local]
@@ -1313,7 +1314,7 @@ class UvPanel:
         )
         t_fit = time.perf_counter()
         if res.n_main < 50:
-            raise ValueError("refit produced too few main-component points")
+            raise UserError("refit produced too few main-component points")
 
         mad = float(res.fit.stats_inliers["mad_sigma"])
         bimodal = bool(

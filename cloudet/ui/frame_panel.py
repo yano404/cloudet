@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QComboBox
 
 from cloudet.reduction.frame import RigidFrame, transform_record, with_aligned_copy
 from cloudet.reduction import build_frame_spec
+from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import _reset_combo
 
 
@@ -239,15 +240,15 @@ class FramePanel:
         axis_id = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_axis)
         origin_id = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_origin)
         if not axis_id or not origin_id:
-            raise ValueError("choose an axis and an origin")
+            raise UserError("choose an axis and an origin")
         yaw_to = None
         if self.win.rd_frame_yaw_to is not None:
             yaw_to = self.win.rd_frame_yaw_to.currentData()
         if yaw_to and not self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_yaw_ref):
-            raise ValueError("choose a line or plane for XY")
+            raise UserError("choose a line or plane for XY")
         frame = self.win._reduction.rigid_frame()
         if frame is None:
-            raise ValueError("choose an axis and an origin")
+            raise UserError("choose an axis and an origin")
         self._set_view_frame(frame, reset_camera=True)
         self.win._status(self.win._frame_status_text())
 

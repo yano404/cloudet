@@ -86,7 +86,7 @@ from cloudet.reduction.ops import (
     build_construct_step,
     form_values_from_step,
 )
-from cloudet.ui.errors import report_exception
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import (
     RD_ALIGNED,
     RD_AXIS,
@@ -692,7 +692,7 @@ class ReductionPanel:
         typed = self.rd_id_edit.text().strip() if self.rd_id_edit is not None else ""
         if typed:
             if typed in self.win._reduction.ids():
-                raise ValueError(f"id {typed!r} already exists")
+                raise UserError(f"id {typed!r} already exists")
             return typed
         return self.win._reduction.unique_id(prefix)
 
@@ -1305,7 +1305,7 @@ class ReductionPanel:
         existing = self.win._reduction.construct_step(entity_id)
         step = self._reduction_step_from_form(entity_id)
         if existing is not None and str(existing.get("op") or "") != str(step.get("op") or ""):
-            raise ValueError(
+            raise UserError(
                 f"cannot change operation of {entity_id!r} while updating; "
                 "switch to Create new to make a different kind of entity"
             )
@@ -1325,7 +1325,7 @@ class ReductionPanel:
     def _reduction_bind_active(self):
         key = self._reduction_combo_id(self.rd_bind_combo)
         if not key:
-            raise ValueError("choose a Groups fit entity")
+            raise UserError("choose a Groups fit entity")
         # Keys: "plane:{gid}:{index}" | "cylinder:…" | "circle:…"
         # Legacy plane keys were "{gid}:{index}".
         parts = str(key).split(":")
@@ -1338,7 +1338,7 @@ class ReductionPanel:
         kind = kind.lower()
         g = self.win._get_group(int(gid_s))
         if g is None or g.get("fit") is None:
-            raise ValueError("that Groups fit is no longer available; Fit again")
+            raise UserError("that Groups fit is no longer available; Fit again")
         idx = int(idx_s or 0)
         fit = g["fit"]
         quality_keys = (
@@ -1354,7 +1354,7 @@ class ReductionPanel:
             planes = fit.get("planes") or []
             p = next((x for x in planes if int(x.get("plane_index", 0)) == idx), None)
             if p is None:
-                raise ValueError(f"no plane_index={idx} on {g['name']}")
+                raise UserError(f"no plane_index={idx} on {g['name']}")
             alias = self.rd_id_edit.text().strip() or f"{g['name']}_{plane_id_token(p)}"
             plane = plane_from_json(p)
             quality = {k: p.get(k) for k in quality_keys if p.get(k) is not None}
@@ -1375,7 +1375,7 @@ class ReductionPanel:
                 None,
             )
             if c is None:
-                raise ValueError(f"no cylinder_index={idx} on {g['name']}")
+                raise UserError(f"no cylinder_index={idx} on {g['name']}")
             alias = (
                 self.rd_id_edit.text().strip()
                 or f"{g['name']}_{cylinder_id_token(c)}"
@@ -1402,7 +1402,7 @@ class ReductionPanel:
                 None,
             )
             if c is None:
-                raise ValueError(f"no circle_index={idx} on {g['name']}")
+                raise UserError(f"no circle_index={idx} on {g['name']}")
             alias = (
                 self.rd_id_edit.text().strip() or f"{g['name']}_{circle_id_token(c)}"
             )
@@ -1510,7 +1510,7 @@ class ReductionPanel:
     def _reduction_add_measure(self) -> None:
         spec = self._measure_live_spec()
         if spec is None:
-            raise ValueError("choose two operands")
+            raise UserError("choose two operands")
         spec = dict(spec)
         spec.pop("id", None)
         mid = self.win._reduction.add_measure(spec)
@@ -1536,7 +1536,7 @@ class ReductionPanel:
             if mid:
                 ids.append(str(mid))
         if not ids:
-            raise ValueError("select a measurement to delete")
+            raise UserError("select a measurement to delete")
         for mid in ids:
             self.win._reduction.remove_measure(mid)
         self._refresh_measure_tree()
@@ -1647,21 +1647,21 @@ class ReductionPanel:
     def _reduction_try_bind_face(self, alias: str, spec: dict):
         """Resolve a recipe face from in-memory Groups, or None to use disk."""
         if not isinstance(spec, dict):
-            raise ValueError(f"faces.{alias}: expected object, got {type(spec).__name__}")
+            raise UserError(f"faces.{alias}: expected object, got {type(spec).__name__}")
         src = spec.get("from", "group")
         if src != "group":
-            raise ValueError(f"faces.{alias}: unsupported from={src!r}")
+            raise UserError(f"faces.{alias}: unsupported from={src!r}")
         name = spec.get("name")
         group_id = spec.get("group_id")
         if name is not None and group_id is not None:
-            raise ValueError(f"faces.{alias}: provide name or group_id, not both")
+            raise UserError(f"faces.{alias}: provide name or group_id, not both")
         if name is None and group_id is None:
-            raise ValueError(f"faces.{alias}: need name or group_id")
+            raise UserError(f"faces.{alias}: need name or group_id")
         g = None
         if name is not None:
             matches = [x for x in self.win.groups if str(x["name"]) == str(name)]
             if len(matches) > 1:
-                raise ValueError(f"faces.{alias}: multiple groups named {name!r}")
+                raise UserError(f"faces.{alias}: multiple groups named {name!r}")
             if len(matches) == 1:
                 g = matches[0]
         else:
@@ -1773,7 +1773,7 @@ class ReductionPanel:
                 np.asarray(cir.center, dtype=np.float64),
             )
 
-        raise ValueError(
+        raise UserError(
             f"faces.{alias}: unsupported kind={kind!r} (use plane, cylinder, or circle)"
         )
 
@@ -1890,6 +1890,8 @@ class ReductionPanel:
             self.win._status(f"loaded recipe → {path}  ({n} entities)")
 
     def _reduction_save_recipe(self):
+        if not self.win._reduction.bound_faces:
+            raise UserError("nothing to save: import a scanned face first (Import)")
         self.win.frame_panel._reduction_capture_frame_spec()
         recipe = self.win._reduction.to_recipe()
         path, _ = QFileDialog.getSaveFileName(
@@ -1906,6 +1908,8 @@ class ReductionPanel:
         self.win._status(f"saved recipe → {path}")
 
     def _reduction_export_geometry(self):
+        if not self.win._reduction.bound_faces:
+            raise UserError("nothing to export: import a scanned face first (Import)")
         self.win.frame_panel._reduction_capture_frame_spec()
         want_aligned = bool(
             self.rd_export_frame_cb and self.rd_export_frame_cb.isChecked()
@@ -2289,10 +2293,10 @@ class ReductionPanel:
     def _reduction_delete_selected(self):
         ids = self._reduction_tree_selected_ids()
         if not ids:
-            raise ValueError("select an entity in the list to delete")
+            raise UserError("select an entity in the list to delete")
         real = [eid for eid in ids if eid in self.win._reduction.ids()]
         if not real:
-            raise ValueError("aligned entities cannot be renamed or deleted")
+            raise UserError("aligned entities cannot be renamed or deleted")
         removed: list[str] = []
         for eid in real:
             removed.extend(self.win._reduction.remove(eid))

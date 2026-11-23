@@ -43,6 +43,7 @@ from cloudet.core.circular_feature import (
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
 from cloudet.registration.stickers import measure_marker_point
+from cloudet.ui.errors import UserError
 from cloudet.ui.plane_labels import circle_label, plane_label
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
 
@@ -172,7 +173,7 @@ class CircularFeaturePanel:
     def _feature_face(self, g: dict, p: dict, side: int):
         """``(frame, cloud)`` for the active face in its u–v map frame."""
         if self.win._aux(p).get("uv") is None and self.win.uv_panel._ensure_plane_uv(g, p) is None:
-            raise ValueError("u–v map missing; Fit the plane again first")
+            raise UserError("u–v map missing; Fit the plane again first")
         basis = self.win._aux(p)["uv_basis"]
         plane = plane_from_json(p)
         center = np.asarray(basis["center"], dtype=np.float64)
@@ -213,14 +214,14 @@ class CircularFeaturePanel:
     def _feature_target(self) -> tuple[dict, dict]:
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
-            raise ValueError("no fitted active group")
+            raise UserError("no fitted active group")
         if self.win.uv_panel._residual_map_prefers_cylinder(g):
-            raise ValueError("circular features need a plane face (not a cylinder map)")
+            raise UserError("circular features need a plane face (not a cylinder map)")
         p = self.win.uv_panel._active_plane_entry()
         if p is None:
-            raise ValueError("no supporting plane; Fit a plane first")
+            raise UserError("no supporting plane; Fit a plane first")
         if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
-            raise ValueError("no points loaded for this group")
+            raise UserError("no points loaded for this group")
         return g, p
 
     # ------------------------------------------------------------------
@@ -359,7 +360,7 @@ class CircularFeaturePanel:
             return
         g, p = self._feature_target()
         if self._feat_side is None:
-            raise ValueError("no detection to accept; run Detect on face first")
+            raise UserError("no detection to accept; run Detect on face first")
         side = int(self._feat_side)
         with self.win.model.transaction():
             names = [

@@ -1381,6 +1381,11 @@ class ReductionSession:
     # Warnings from the latest construct replay (invalid frame/measures dropped).
     replay_warnings: list[str] = field(default_factory=list)
 
+    @property
+    def bound_faces(self) -> tuple[str, ...]:
+        """Aliases of the scanned faces bound so far (a recipe needs one)."""
+        return tuple(self._face_specs)
+
     def clear(self) -> None:
         self._store.clear()
         self._face_specs.clear()
