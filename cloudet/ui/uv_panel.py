@@ -929,7 +929,11 @@ class UvPanel:
         btn = self.uv_fit_circle_btn
         if self._uv_rect is not None:
             btn.setChecked(False)
-            self.win._guard(self._fit_circle_uv_selection)
+            btn.setEnabled(False)  # until the fit is over (clicks meanwhile are dropped by _guard)
+            try:
+                self.win._guard(self._fit_circle_uv_selection)
+            finally:
+                self._sync_uv_action_buttons()
         elif btn.isChecked():
             self.win._status("Fit marker: click a sticker on the u–v map (Esc to cancel)")
         else:
@@ -988,8 +992,9 @@ class UvPanel:
             diameter_mm=diam, diameter_fixed=True, ransac_iterations=800,
         )
         self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
-        self._store_rim_fit(g, p, pts, local, cir_res, "uv_selection", time.perf_counter() - t0,
-                            note="marker on selection")
+        if self._store_rim_fit(g, p, pts, local, cir_res, "uv_selection", time.perf_counter() - t0,
+                               note="marker on selection"):
+            self._clear_uv_rect()  # pressing Fit marker again does not fit the same points again
 
     def _fit_marker_at_click(self, u: float, v: float) -> None:
         """Fit marker by a click: the same rim fit, on annuli re-centred from the click.
@@ -1038,21 +1043,20 @@ class UvPanel:
                 return str(c.get("name") or f"cir{c.get('circle_index', 0)}")
         return None
 
-    def _store_rim_fit(self, g, p, pts, local, cir_res, how, fit_s, *, note, warnings=()):
-        """Store a rim fit (``how``: uv_selection / rim_click) as the next circle of ``g``.
+    def _store_rim_fit(self, g, p, pts, local, cir_res, how, fit_s, *, note, warnings=()) -> bool:
+        """Store a rim fit (``how``: uv_selection / rim_click) as the next circle of ``g``
+        (through feature_panel._store_marker_circles: one sticker, one circle).
 
-        ``warnings`` are kept with the circle (Markers table, status).
+        ``warnings`` are kept with the circle (Markers table, status). False:
+        nothing stored (the user kept the circle already there).
         """
         subset = pts[local]
         marker = marker_circle_stats(subset, cir_res.circle, cir_res.inlier_mask, height_points=pts)
         cir_local = np.asarray(local, dtype=np.int64)[np.flatnonzero(cir_res.inlier_mask)]
-        name = self.win.feature_panel._next_feature_name()
         h = marker["normal_offset_mm"]
         csig = marker["center_sigma_mm"]
         circle_entry = {
             **circle_to_json(cir_res.circle),
-            "name": name,
-            "name_auto": True,
             "n_points": int(cir_res.n_inliers),
             "status": cir_res.status,
             # circular_feature: Markers export; how: a rim fit (stickers.RIM_FIT_REASONS)
@@ -1076,10 +1080,11 @@ class UvPanel:
         chk = rim_check(circle_entry, pts, np.asarray(g["indices"]), features=self.win.settings.features)
         circle_entry["rim_check"] = chk
         circle_entry["feature_quality"] = with_rim_quality(circle_entry["feature_quality"], chk)
-        with self.win.model.transaction():
-            next_index = self.win._append_entity(g["id"], "circle", circle_entry)
-            self.win.model.select(g["id"], "circle", next_index)
-        circle_entry["circle_index"] = next_index
+        stored = self.win.feature_panel._store_marker_circles(g, [circle_entry])
+        if stored is None:
+            return False
+        circle_entry = stored[0]
+        name = circle_entry["name"]
         n_circles = len(self.win.model.group(g["id"]).entities("circle"))
         timing = {
             "group": f"{g['name']}/{name}",
@@ -1104,6 +1109,7 @@ class UvPanel:
             f"({note} / {plane_label(p)}; {n_circles} circle(s) on this group)"
             + "".join(f"  ⚠ {w}" for w in warnings)
         )
+        return True
 
     def _refit_uv_selection(self):
         """Fit the u–v selection and append it as the next plane (p1, p2, …)."""

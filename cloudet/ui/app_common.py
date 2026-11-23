@@ -372,6 +372,9 @@ class AppCommonMixin(WindowState):
     def _guard(self, fn, *, busy: bool = True) -> bool:
         """Run a user action; returns False if it was refused.
 
+        A busy action drops the input that arrived while it ran (see
+        :meth:`_pump`): a click on its button meanwhile does not run it again.
+
         An action started from inside the event loop another action is pumping
         (a timer or signal; user input cannot get there, see :meth:`_pump`) is
         refused. Widgets that already show the refused edit (a renamed tree
@@ -390,6 +393,10 @@ class AppCommonMixin(WindowState):
                     fn()
             finally:
                 if busy:
+                    # Input that arrived while the action ran (a second click
+                    # on its button) is queued: drop it, as during the action's
+                    # own pumps, so it never runs once the action is over.
+                    self._pump()
                     QApplication.restoreOverrideCursor()
         except UserError as e:
             self._status(str(e))

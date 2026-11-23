@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -42,7 +43,7 @@ from cloudet.core.circular_feature import (
     detect_circular_features,
 )
 from cloudet.project.schema import circle_to_json, plane_from_json
-from cloudet.registration.stickers import measure_marker_point
+from cloudet.registration.stickers import is_marker_circle, measure_marker_point
 from cloudet.ui.errors import UserError
 from cloudet.ui.plane_labels import circle_label, plane_label
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
@@ -376,13 +377,11 @@ class CircularFeaturePanel:
             raise UserError("no detection to accept; run Detect on face first")
         g, p = self._candidates_target()
         side = int(self._feat_side)
-        with self.win.model.transaction():
-            names = [
-                circle_label(self._append_feature_circle(g, p, f, side, source="detect"))
-                for f in fits
-            ]
+        stored = self._store_marker_circles(g, [self._feature_circle_entry(g, p, f, side, source="detect") for f in fits])
+        if stored is None:
+            return  # cancelled: the candidates stay for another try
         self._clear_feature_candidates()
-        self.win._status(f"{g['name']}: stored {len(names)} circle(s): {', '.join(names)}")
+        self.win._status(f"{g['name']}: stored {len(stored)} circle(s): {', '.join(circle_label(c) for c in stored)}")
 
     def _clear_feature_candidates(self) -> None:
         self._close_feature_review()
@@ -405,15 +404,13 @@ class CircularFeaturePanel:
                     used = max(used, int(m.group(1)))
         return f"S{used + 1:03d}"
 
-    def _append_feature_circle(
+    def _feature_circle_entry(
         self, g: dict, p: dict, fit: CircularFeatureFit, side: int, *, source: str
     ) -> dict:
-        """Store a fitted feature as the next circle of ``g`` and focus it."""
+        """A detected feature as a circle entry of ``g`` (named when stored)."""
         params = self._feature_params()
         entry = {
             **circle_to_json(fit.circle),
-            "name": self._next_feature_name(),
-            "name_auto": True,
             "n_points": int(fit.n_band),
             "status": "ok" if fit.ok else "warn",
             "reasons": ["circular_feature", source],
@@ -430,10 +427,73 @@ class CircularFeaturePanel:
         }
         # The marker point: the silver dot on the local face (stickers.marker_point).
         entry["dot"] = measure_marker_point(entry, self.win.full_points[g["indices"]])
+        return entry
+
+    def _same_marker_circles(self, center) -> list[tuple[dict, dict, float]]:
+        """``(group, circle, distance)`` of the open scan's marker circles whose
+        centre is within the duplicate distance of ``center``, nearest first."""
+        limit = float(self.win.settings.markers.duplicate_mm)
+        xyz = np.asarray(center, dtype=np.float64)
+        out = []
+        for g in self.win.groups:
+            for c in (g.get("fit") or {}).get("circles") or []:
+                if is_marker_circle(c):
+                    d = float(np.linalg.norm(np.asarray(c["center"], dtype=np.float64) - xyz))
+                    if d <= limit:
+                        out.append((g, c, d))
+        return sorted(out, key=lambda t: t[2])
+
+    def _ask_replace_marker(self, text: str) -> bool:
+        box = QMessageBox(self.win)
+        box.setWindowTitle("Sticker already fitted")
+        box.setText(text)
+        replace_btn = box.addButton("Replace", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Cancel)
+        box.exec()
+        return box.clickedButton() is replace_btn
+
+    def _store_marker_circles(self, g: dict, entries: list[dict]) -> list[dict] | None:
+        """Store marker circle ``entries`` on ``g`` (Fit marker, Detect), the one
+        place they are added.
+
+        A sticker that already has a circle in this scan (centre within
+        ``settings.markers.duplicate_mm``) is not fitted twice: the user is
+        asked once to replace those circles (the new one keeps the old
+        name) or to add nothing (returns None). Otherwise each gets the next
+        automatic name. Returns the stored entries (with ``circle_index``).
+        """
+        same = [(e, self._same_marker_circles(e["center"])) for e in entries]
+        hits = [(e, d) for e, d in same if d]
+        if hits:
+            lines = [
+                f"{circle_label(d[0][1])} ({d[0][0]['name']}) is {d[0][2]:.2f} mm from the new circle"
+                + (f" (and {len(d) - 1} more)" if len(d) > 1 else "")
+                for _e, d in hits
+            ]
+            text = ("The same sticker already has a circle:\n\n" + "\n".join(lines)
+                    + "\n\nReplace it (the new circle keeps its name), or add nothing?")
+            if not self._ask_replace_marker(text):
+                self.win._status("nothing stored: " + "; ".join(lines))
+                return None
+        old = {id(e): d for e, d in hits}
+        stored = []
         with self.win.model.transaction():
-            index = self.win._append_entity(g["id"], "circle", entry)
-            self.win.model.select(g["id"], "circle", index)
-        return {**entry, "circle_index": index}
+            for original in entries:
+                e = dict(original)
+                gone = old.get(id(original), [])
+                if gone:
+                    e["name"] = gone[0][1].get("name")
+                    e["name_auto"] = bool(gone[0][1].get("name_auto"))
+                    for og, oc, _d in gone:
+                        self.win._remove_entities(og["id"], "circle", [int(oc["circle_index"])])
+                else:
+                    e["name"], e["name_auto"] = self._next_feature_name(), True
+                index = self.win._append_entity(g["id"], "circle", e)
+                stored.append({**e, "circle_index": index})
+            if stored:
+                self.win.model.select(g["id"], "circle", stored[-1]["circle_index"])
+        return stored
 
     # ------------------------------------------------------------------
     # overlay

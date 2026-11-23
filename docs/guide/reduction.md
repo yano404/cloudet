@@ -28,6 +28,13 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
    Both store the sticker's marker point with the circle: the local face
    around it and the height of its silver dot (see
    [Registration](registration.md#where-a-sticker-is-version-3)).
+   One sticker, one circle: when the new circle's centre is within
+   `duplicate_mm` (`markers` in `settings.json`, default 1 mm) of a marker
+   circle of the same scan, nothing is added without asking: **Replace**
+   (the new circle keeps the old one's name, e.g. a name you gave it) or
+   cancel. A successful fit on a selection clears the selection, and a
+   click that arrives while a fit runs is dropped, so the same fit is never
+   stored twice.
 
 There is no separate Fit kind=`circle`. Recipe still binds with
 `"kind": "circle"` and optional `"circle_index"`.

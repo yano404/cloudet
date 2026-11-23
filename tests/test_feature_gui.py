@@ -16,6 +16,7 @@ pytest.importorskip("pyqtgraph")
 if "pyvista" not in sys.modules:
     sys.modules["pyvista"] = MagicMock()
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QTableWidget
 
 from cloudet.core.plane import Plane
@@ -356,8 +357,10 @@ def test_click_on_a_rim_fitted_marker_adds_none_but_refits_a_quick_one(qapp):
     assert len(w.circles()) == 1 and "is already fitted there" in w.status_messages[-1]  # not even fitted
     w._append_entity(0, "circle", {**w.circles()[0], "center": [30.0, 0.0, 0.0], "name": "S009",
                                    "reasons": ["circular_feature", "detect"]})  # a quick fit
+    w.feature_panel._ask_replace_marker = lambda text: True  # the same sticker: replace it
     assert _arm_and_click(w, [30.5, 0.0, 0.0])
-    assert [c["reasons"][-1] for c in w.circles()] == ["rim_click", "detect", "rim_click"]
+    assert [(c["reasons"][-1], c["name"]) for c in w.circles()] == [("rim_click", w.circles()[0]["name"]),
+                                                                    ("rim_click", "S009")]
 
 
 def test_click_fit_reports_a_far_move_and_refuses_a_stored_circle(qapp, monkeypatch):
@@ -407,3 +410,95 @@ def test_with_a_selection_fit_marker_fits_it_at_once(qapp):
     assert not btn.isChecked()
     (c,) = w.circles()
     assert "uv_selection" in c["reasons"]
+
+
+# ---------------------------------------------------------------- one sticker, one circle
+
+
+def _select_around(w, x, y, half=13.0):
+    (u0, v0), (u1, v1) = w.to_uv([x - half, y - half, 0.0]), w.to_uv([x + half, y + half, 0.0])
+    w.uv_panel._apply_uv_rect(min(u0, u1), max(u0, u1), min(v0, v1), max(v0, v1))
+
+
+def test_fit_marker_twice_on_the_same_selection_makes_one_circle(qapp):
+    """A successful fit clears the selection: pressing Fit marker again waits
+    for a click instead of fitting the same points again."""
+    w = _window(qapp, [(-25.0, -20.0, 0.31)], [0, 0, 1])
+    _select_around(w, -25.0, -20.0)
+    w.uv_panel._on_fit_marker_pressed()
+    assert len(w.circles()) == 1 and w.uv_panel._uv_rect is None
+    w.uv_panel.uv_fit_circle_btn.click()
+    assert len(w.circles()) == 1
+
+
+def test_a_second_fit_of_the_same_sticker_asks_and_keeps_the_name(qapp):
+    """Fitting a sticker that already has a circle (within 1 mm) adds nothing
+    without asking; Replace keeps the name the user gave it."""
+    w = _window(qapp, [(-25.0, -20.0, 0.31)], [0, 0, 1])
+    _select_around(w, -25.0, -20.0)
+    w.uv_panel._fit_circle_uv_selection()
+    first = w.circles()[0]
+    w._set_entity(0, "circle", first["circle_index"], name="M7", name_auto=False)
+    asked = []
+    w.feature_panel._ask_replace_marker = lambda text: asked.append(text) or False
+    _select_around(w, -25.0, -20.0, half=12.0)
+    w.uv_panel._fit_circle_uv_selection()
+    assert len(asked) == 1 and "M7" in asked[0]
+    assert [c["name"] for c in w.circles()] == ["M7"] and w.uv_panel._uv_rect is not None  # kept to retry
+    w.feature_panel._ask_replace_marker = lambda text: True
+    w.uv_panel._fit_circle_uv_selection()
+    (c,) = w.circles()
+    assert (c["name"], c["name_auto"]) == ("M7", False) and c["n_selected"] != first["n_selected"]
+
+
+def test_detect_does_not_add_a_circle_where_one_is_already(qapp):
+    w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
+    w.feature_panel._detect_features()           # two candidates
+    first = w.feature_panel._feat_candidates[0]
+    w._append_entity(0, "circle", {               # meanwhile that sticker got a circle (0.3 mm off)
+        "center": [float(x) for x in np.asarray(first.circle.center) + [0.3, 0.0, 0.0]],
+        "normal": [0, 0, 1], "diameter_mm": 20.32, "diameter_fixed": True, "name": "M3", "name_auto": False,
+        "reasons": ["circular_feature", "uv_selection"], "support_plane_index": 0})
+    asked = []
+    w.feature_panel._ask_replace_marker = lambda text: asked.append(text) or False
+    w.feature_panel._accept_feature_candidates(list(w.feature_panel._feat_candidates))
+    assert len(asked) == 1 and len(w.circles()) == 1   # cancelled: nothing added ...
+    assert len(w.feature_panel._feat_candidates) == 2  # ... and the candidates are still there
+    rim_name = w.circles()[0]["name"]
+    w.feature_panel._ask_replace_marker = lambda text: True
+    w.feature_panel._accept_feature_candidates(list(w.feature_panel._feat_candidates))
+    cs = w.circles()
+    assert len(cs) == 2 and sum("detect" in c["reasons"] for c in cs) == 2   # the old circle was replaced
+    assert rim_name == "M3" and "M3" in {c["name"] for c in cs}               # and its name kept
+
+
+def test_a_click_on_fit_marker_while_it_fits_is_dropped(qapp, monkeypatch):
+    """A click that arrives while the fit runs is not run after it."""
+    import types
+
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    import cloudet.ui.uv_panel as uv_mod
+    from cloudet.ui.app_common import AppCommonMixin
+
+    w = _window(qapp, [(-25.0, -20.0, 0.31)], [0, 0, 1])
+    w._guard = types.MethodType(AppCommonMixin._guard, w)
+    btn = w.uv_panel.uv_fit_circle_btn
+    real = uv_mod.robust_fit_circle
+
+    def slow_fit(*a, **k):  # the user clicks Fit marker again meanwhile
+        assert not btn.isEnabled()  # shown as not pressable while it fits
+        pos = QPointF(btn.rect().center())
+        for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+            QApplication.postEvent(btn, QMouseEvent(kind, pos, pos, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        return real(*a, **k)
+
+    monkeypatch.setattr(uv_mod, "robust_fit_circle", slow_fit)
+    _select_around(w, -25.0, -20.0)
+    btn.click()
+    for _ in range(3):
+        QApplication.processEvents()
+    assert len(w.circles()) == 1
+    assert not btn.isChecked()  # the late click did not even arm the click fit
+    assert btn.isEnabled()

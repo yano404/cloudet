@@ -62,6 +62,7 @@ from cloudet.project.schema import (
 __all__ = [
     "SourceInfo",
     "CloudetSettings",
+    "MarkerSettings",
     "RegistrationParams",
     "FittedPlane",
     "FittedCylinder",
@@ -156,12 +157,22 @@ class RegistrationParams:
     hold_sticker_tangent: bool = False
 
 
+@dataclass(frozen=True)
+class MarkerSettings:
+    """Storing marker circles (Fit marker, Detect): a new circle whose centre
+    is within ``duplicate_mm`` of a marker circle of the same scan is the
+    same sticker (asked: replace it, or add nothing)."""
+
+    duplicate_mm: float = 1.0
+
+
 @dataclass
 class CloudetSettings:
     detection: PickParams = PickParams()
     view: ViewSettings = None  # type: ignore[assignment]
     features: CircularFeatureParams = CircularFeatureParams()
     registration: RegistrationParams = RegistrationParams()
+    markers: MarkerSettings = MarkerSettings()
 
     def __post_init__(self):
         if self.view is None:
@@ -177,6 +188,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "view": asdict(settings.view),
         "features": asdict(settings.features),
         "registration": asdict(settings.registration),
+        "markers": asdict(settings.markers),
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
@@ -225,6 +237,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         view=build(ViewSettings, "view", view_raw),
         features=build(CircularFeatureParams, "features"),
         registration=build(RegistrationParams, "registration", reg_raw),
+        markers=build(MarkerSettings, "markers"),
     )
 
 
