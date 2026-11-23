@@ -19,15 +19,18 @@ from dataclasses import replace
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
+    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,8 +38,41 @@ from PySide6.QtWidgets import (
 
 from cloudet.registration.markers import COLUMN_ORDER, DEFAULT_CLASS, Observation, parse_markers_text, read_markers_csv
 
-COLUMNS = ("Scan", "Marker", "x", "y", "z", "Use", "σ mm", "Class", "Note")
-_SCAN, _MARKER, _X, _Y, _Z, _USE, _SIGMA, _CLASS, _NOTE = range(len(COLUMNS))
+COLUMNS = ("Use", "Scan", "Marker", "x", "y", "z", "σ mm", "Class", "Note")
+_USE, _SCAN, _MARKER, _X, _Y, _Z, _SIGMA, _CLASS, _NOTE = range(len(COLUMNS))
+_UNKNOWN = QColor("#b00020")
+
+
+class _ListDelegate(QStyledItemDelegate):
+    """Edits a cell with a list (``editable``: a new value can be typed too)."""
+
+    def __init__(self, parent, items: Callable[[], list[str]], *, editable: bool):
+        super().__init__(parent)
+        self._items = items
+        self._editable = editable
+
+    def createEditor(self, parent, option, index):
+        box = QComboBox(parent)
+        box.addItems(self._items())
+        box.setEditable(self._editable)
+        # Picking an item is the edit: commit and close at once.
+        box.activated.connect(lambda _i, box=box: (self.commitData.emit(box), self.closeEditor.emit(box)))
+        return box
+
+    def setEditorData(self, box, index):
+        text = index.data() or ""
+        i = box.findText(text)
+        if i >= 0:
+            box.setCurrentIndex(i)
+        elif self._editable:
+            box.setEditText(text)
+        else:
+            box.setCurrentIndex(-1)
+        box.showPopup()
+
+    def setModelData(self, box, model, index):
+        if box.currentText():
+            model.setData(index, box.currentText())
 
 
 class ManualMarkersDialog(QDialog):
@@ -46,6 +82,7 @@ class ManualMarkersDialog(QDialog):
         self.setWindowTitle("Markers entered by hand")
         self.resize(820, 480)
         self._on_save = on_save
+        self._scan_ids = list(scan_ids)
         lay = QVBoxLayout(self)
         hint = QLabel(
             "Marker observations measured outside the point clouds (e.g. a contact probe in a "
@@ -64,6 +101,11 @@ class ManualMarkersDialog(QDialog):
         self.table.verticalHeader().setVisible(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setEditTriggers(self.table.editTriggers() | QAbstractItemView.SelectedClicked)
+        # Scan from this project's scans; class from the classes in use (or a new one typed).
+        self.table.setItemDelegateForColumn(_SCAN, _ListDelegate(self.table, lambda: list(self._scan_ids), editable=False))
+        self.table.setItemDelegateForColumn(_CLASS, _ListDelegate(self.table, self._classes, editable=True))
+        self.table.itemChanged.connect(self._mark_scan)
         lay.addWidget(self.table, stretch=1)
         QShortcut(QKeySequence.Paste, self.table, self._paste_clipboard, context=Qt.WidgetShortcut)
 
@@ -99,23 +141,42 @@ class ManualMarkersDialog(QDialog):
     # --- rows ------------------------------------------------------------
 
     def add_row(self, obs: Observation | None = None) -> None:
+        """Append ``obs`` as a row, or an empty one (the scan of the row above if it is
+        one of the project's, class cone)."""
         r = self.table.rowCount()
+        above = self.table.item(r - 1, _SCAN).text().strip() if r and self.table.item(r - 1, _SCAN) else ""
+        above = above if above in self._scan_ids else ""
+        texts = {_SCAN: above, _CLASS: DEFAULT_CLASS} if obs is None else {
+            _SCAN: obs.scan, _MARKER: obs.marker, _X: repr(float(obs.xyz[0])), _Y: repr(float(obs.xyz[1])),
+            _Z: repr(float(obs.xyz[2])), _SIGMA: "" if obs.sigma_mm is None else repr(float(obs.sigma_mm)),
+            _CLASS: obs.kind, _NOTE: obs.note,
+        }
         self.table.insertRow(r)
-        values = ("",) * len(COLUMNS) if obs is None else (
-            obs.scan, obs.marker, *(repr(float(v)) for v in obs.xyz), "",
-            "" if obs.sigma_mm is None else repr(float(obs.sigma_mm)), obs.kind, obs.note,
-        )
-        for j, text in enumerate(values):
-            item = QTableWidgetItem(text)
-            if j == _USE:
-                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+        for j in range(len(COLUMNS)):
+            item = QTableWidgetItem(texts.get(j, ""))
+            if j == _USE:  # a check box only
+                item.setFlags((item.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
                 item.setCheckState(Qt.Checked if obs is None or obs.use else Qt.Unchecked)
+            if j == _SCAN:
+                # Fields the table does not show (normal, offset_mm, …) ride with
+                # the row, so saving an unchanged row gives back the same observation.
+                item.setData(Qt.UserRole, obs)
             self.table.setItem(r, j, item)
-        # Fields the table does not show (normal, offset_mm, …) ride with the
-        # row, so saving an unchanged row gives back the same observation.
-        self.table.item(r, _SCAN).setData(Qt.UserRole, obs)
-        if obs is None:
-            self.table.item(r, _CLASS).setText(DEFAULT_CLASS)
+
+    def _classes(self) -> list[str]:
+        used = {self.table.item(r, _CLASS).text().strip() for r in range(self.table.rowCount())
+                if self.table.item(r, _CLASS)}
+        return [DEFAULT_CLASS, *sorted(used - {DEFAULT_CLASS, ""})]
+
+    def _mark_scan(self, item) -> None:
+        """A scan this project does not have (pasted or read) shows in red; Save refuses it."""
+        if item.column() != _SCAN:
+            return
+        unknown = bool(item.text().strip()) and item.text().strip() not in self._scan_ids
+        brush = QBrush(_UNKNOWN) if unknown else QBrush()
+        if item.foreground() != brush:
+            item.setForeground(brush)
+            item.setToolTip("not a scan of this project" if unknown else "")
 
     def append_observations(self, observations: Sequence[Observation]) -> None:
         for o in observations:
@@ -150,11 +211,12 @@ class ManualMarkersDialog(QDialog):
     # --- result ------------------------------------------------------------
 
     def observations(self) -> list[Observation]:
-        """The table as observations; empty rows are skipped. ValueError names the row."""
+        """The table as observations; empty rows (a scan or class alone, as a new row
+        has) are skipped. ValueError names the row."""
         out = []
         for r in range(self.table.rowCount()):
             cell = [(self.table.item(r, j).text().strip() if self.table.item(r, j) else "") for j in range(len(COLUMNS))]
-            if not any(cell[j] for j in (_SCAN, _MARKER, _X, _Y, _Z, _SIGMA, _NOTE)):
+            if not any(cell[j] for j in (_MARKER, _X, _Y, _Z, _SIGMA, _NOTE)):
                 continue
             try:
                 xyz = tuple(float(cell[j]) for j in (_X, _Y, _Z))

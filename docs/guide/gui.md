@@ -146,8 +146,11 @@ or is new (no `manifest.json` or saved groups):
   keep it).
 - **Enter markers…** (Markers dock) edits the observations measured outside
   the point clouds, e.g. contact-probe cones: one row per scan and marker
-  (scan, marker, x, y, z in **that scan's point cloud frame**; optional use,
-  σ, class, note). Type rows, paste rows copied from a spreadsheet (Paste or
+  (use, scan, marker, x, y, z in **that scan's point cloud frame**; optional
+  σ, class, note). *Use* is a check box; the scan is picked from the
+  project's scans (a new row takes the scan of the row above) and the class
+  from the classes in use (`cone` by default; a new one can be typed); a
+  pasted scan the project does not have shows in red. Type rows, paste rows copied from a spreadsheet (Paste or
   Cmd/Ctrl+V), or read a CSV / TSV file. Save checks the rows (unknown scan,
   a scan observing one marker twice, class `sticker`: refused; scans that
   disagree on a marker by more than 1 mm: asked) and replaces every
