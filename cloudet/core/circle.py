@@ -27,9 +27,11 @@ __all__ = [
     "CircleFitResult",
     "fit_circle_2d_lsq",
     "marker_circle_stats",
+    "on_face",
     "ransac_circle",
     "robust_fit_circle",
     "rim_fit_from_seed",
+    "sticker_height",
 ]
 
 
@@ -231,7 +233,28 @@ def marker_circle_stats(
         cov = np.cov(np.asarray(centers).T)
         sigma = float(np.sqrt(max(float(np.linalg.eigvalsh(cov)[-1]), 0.0)))
 
-    hp = pts if height_points is None else np.asarray(height_points, dtype=np.float64).reshape(-1, 3)
+    hp = pts if height_points is None else height_points
+    height = sticker_height(hp, circle, inside_frac=inside_frac, ring=ring, min_points=min_points, slab_mm=slab_mm)
+    return {"center_sigma_mm": sigma, "n_bootstrap": len(centers), **height}
+
+
+def sticker_height(
+    points: np.ndarray,
+    circle: Circle,
+    *,
+    inside_frac: float = 0.7,
+    ring: tuple[float, float] = (1.1, 1.5),
+    min_points: int = 5,
+    slab_mm: float = 2.0,
+) -> dict:
+    """Sticker height and local face of a marker circle from the points around it.
+
+    ``normal_offset_mm``, ``face_offset_mm``, ``n_inside``, ``n_ring`` as in
+    :func:`marker_circle_stats` (which calls this with its ``height_points``).
+    """
+    hp = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    u, v = _uv_basis(circle.normal)
+    R = circle.radius_mm
     h = (hp - circle.center) @ circle.normal
     near = np.abs(h) <= slab_mm
     hp, h = hp[near], h[near]
@@ -244,13 +267,19 @@ def marker_circle_stats(
         if len(inside) >= min_points:
             offset = float(np.median(inside)) - face
     return {
-        "center_sigma_mm": sigma,
-        "n_bootstrap": len(centers),
         "normal_offset_mm": offset,
         "face_offset_mm": face,
         "n_inside": int(len(inside)),
         "n_ring": int(len(outside)),
     }
+
+
+def on_face(circle: Circle, face_offset_mm: float) -> Circle:
+    """``circle`` moved along its normal onto the local face (``face_offset_mm``
+    from :func:`sticker_height`), so centre + height · normal is the sticker's
+    top surface."""
+    return Circle(circle.center + float(face_offset_mm) * circle.normal, circle.normal,
+                  circle.diameter_mm, circle.diameter_fixed)
 
 
 def ransac_circle(
