@@ -284,6 +284,15 @@ def test_version_1_stickers_move_to_their_surface(tmp_path):
     assert not m.observations[1].use and "export the stickers again" in m.observations[1].note
     assert m.observations[0].use and m.observations[0].xyz == (1.0, 2.0, 3.0)
 
+    # Written back as version 2 and set to use by hand, it is still not used:
+    # a sticker without height is never used, whatever the file says.
+    save_markers(tmp_path, m)
+    doc = json.loads(path.read_text())
+    doc["observations"][1]["use"] = True
+    path.write_text(json.dumps(doc))
+    again = load_markers(tmp_path).observations[1]
+    assert not again.use and again.note == m.observations[1].note  # the note is not repeated
+
 
 
 def test_rim_fit_from_seed_finds_the_rim_from_off_centre_seeds():

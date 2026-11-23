@@ -254,20 +254,31 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
     sigma = doc.get("sigma_mm")
     obs = [_obs_from_json(d, i) for i, d in enumerate(raw)]
     if version < 2:
-        obs = [_v1_sticker_to_surface(o, path) for o in obs]
+        obs = [_v1_sticker_to_surface(o) for o in obs]
+    obs = [_heightless_sticker_unused(o) for o in obs]
     return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
 
 
-def _v1_sticker_to_surface(o: Observation, path) -> Observation:
+HEIGHTLESS_NOTE = "sticker without height: not used; export the stickers again"
+
+
+def _v1_sticker_to_surface(o: Observation) -> Observation:
     """Version 1 stored a sticker at the face under it; version 2 at its top surface."""
-    if o.kind != "sticker":
-        return o
-    if o.offset_mm is None or o.normal is None:
-        # No surface point; kept (a sticker export replaces it) but not used.
-        note = "version 1 sticker without height: not used; export the stickers again"
-        return replace(o, use=False, note=f"{note} ({o.note})" if o.note else note)
+    if o.kind != "sticker" or o.offset_mm is None or o.normal is None:
+        return o  # no surface point: _heightless_sticker_unused
     xyz = tuple(float(x + o.offset_mm * n) for x, n in zip(o.xyz, o.normal))
     return replace(o, xyz=xyz)
+
+
+def _heightless_sticker_unused(o: Observation) -> Observation:
+    """A sticker without height has no surface point (its xyz is on the face):
+    whatever the file says, it is read as not used. It is kept until a sticker
+    export replaces it."""
+    if o.kind != "sticker" or (o.offset_mm is not None and o.normal is not None):
+        return o
+    note = o.note if o.note.startswith(HEIGHTLESS_NOTE) else (
+        f"{HEIGHTLESS_NOTE} ({o.note})" if o.note else HEIGHTLESS_NOTE)
+    return replace(o, use=False, note=note)
 
 
 # --- CSV / pasted text ------------------------------------------------------
