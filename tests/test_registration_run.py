@@ -849,7 +849,10 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
         assert got[k]["dot"]["face_xyz"][2] == pytest.approx(0.25, abs=0.01)
         assert got[k]["dot"]["height_mm"] == pytest.approx(0.2, abs=0.01)
         assert marker_point(dict(got[k]))[2] == pytest.approx(0.45, abs=0.01)
-    assert got[0]["center"] == circles[0]["center"]                     # a rim fit is kept as it is
+    # a rim fit made before gets the finish every rim fit ends with (narrow band), recorded
+    # (recorded when it moved it; this synthetic one was already where the finish puts it)
+    assert not (got[0].get("rim_finish") or {}).get("failed") and "uv_selection" in got[0]["reasons"]
+    assert (got[0].get("rim_finish") or {"moved_mm": 0.0})["moved_mm"] < 1.0
     # Detect's circle is refitted on its rim, started at its centre: one method for every centre
     assert "rim_detect" in got[2]["reasons"] and got[2]["rim_refit"]["moved_mm"] < 1.0
     assert got[2]["name"] == "M2" and got[2]["circle_index"] == circles[2]["circle_index"]

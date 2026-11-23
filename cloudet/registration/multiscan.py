@@ -57,6 +57,7 @@ from cloudet.registration.stickers import (
     dot_warnings,
     rim_check_warnings,
     QUICK_FIT_WARNING,
+    RIM_FINISH_FAILED_WARNING,
     RIM_REFIT_FAILED_WARNING,
     STICKER_CLASS,
     StickerMerge,
@@ -372,7 +373,8 @@ def _circles_of(docs: list[dict]):
 def _exported(c: dict, select) -> bool:
     """Exported: selected (Φ, status), its centre from the rim fit (not
     Detect's alone: one method for every centre) and with a marker point."""
-    return bool(select(c)) and not is_quick_fit(c) and marker_point(c) is not None
+    finished = not (c.get("rim_finish") or {}).get("failed")
+    return bool(select(c)) and not is_quick_fit(c) and finished and marker_point(c) is not None
 
 
 def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
@@ -386,6 +388,7 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
         quick = is_quick_fit(c)
         top = marker_point(c)
         failed = (c.get("rim_refit") or {}).get("failed") if quick else None
+        finish_failed = (c.get("rim_finish") or {}).get("failed") if not quick else None
         rows.append(StickerRow(
             scan=scan,
             source=source,
@@ -401,7 +404,8 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
             dot_n=(c.get("dot") or {}).get("n_dot"),
             warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c) + (
                 [RIM_REFIT_FAILED_WARNING.format(why=failed)] if failed
-                else [QUICK_FIT_WARNING] if quick else []),
+                else [QUICK_FIT_WARNING] if quick
+                else [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
             used=_exported(c, select),
             quick_fit=quick,
             selected=bool(select(c)),

@@ -453,7 +453,9 @@ def test_a_second_fit_of_the_same_sticker_asks_and_keeps_the_name(qapp):
     w.feature_panel._ask_replace_marker = lambda text: True
     w.uv_panel._fit_circle_uv_selection()
     (c,) = w.circles()
-    assert (c["name"], c["name_auto"]) == ("M7", False) and c["n_selected"] != first["n_selected"]
+    assert (c["name"], c["name_auto"]) == ("M7", False)
+    # a different selection, the same finish: the same centre (one definition of a rim centre)
+    assert np.linalg.norm(np.asarray(c["center"]) - np.asarray(first["center"])) < 0.01
 
 
 def test_detect_does_not_add_a_circle_where_one_is_already(qapp):
@@ -519,17 +521,17 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
     w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
     w.feature_panel._detect_features()
     first, second = w.feature_panel._feat_candidates
-    real = stickers.rim_fit_from_seed
+    real = stickers.rim_fit_finish
 
     def wander(points, plane, diam, seed, **kw):  # the second one lands 3 mm off
-        res, sel = real(points, plane, diam, seed, **kw)
+        res, sel, rounds = real(points, plane, diam, seed, **kw)
         if np.linalg.norm(np.asarray(seed)[:2] - np.asarray(second.circle.center)[:2]) < 1.0:
             from cloudet.core.circle import Circle
 
             res.circle = Circle(np.asarray(res.circle.center) + [3.0, 0.0, 0.0], res.circle.normal, diam, True)
-        return res, sel
+        return res, sel, rounds
 
-    monkeypatch.setattr(stickers, "rim_fit_from_seed", wander)
+    monkeypatch.setattr(stickers, "rim_fit_finish", wander)
     w.feature_panel._accept_feature_candidates([first, second])
     (c,) = w.circles()
     assert not is_quick_fit(c) and "rim_detect" in c["reasons"]

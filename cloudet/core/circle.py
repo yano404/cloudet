@@ -499,6 +499,9 @@ def robust_fit_circle(
 # Annulus half-widths (mm) of rim_fit_from_seed, widest first: each fit
 # re-centres the next, narrower annulus.
 RIM_SEED_BANDS_MM = (6.0, 3.0, 1.5)
+# Half-width (mm, about the radius) of the band every rim fit is finished on
+# (rim_fit_finish): one definition of a rim centre however the fit started.
+RIM_FINISH_BAND_MM = 1.5
 
 
 def rim_fit_from_seed(
@@ -541,7 +544,56 @@ def rim_fit_from_seed(
             diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
         )
         cur = np.asarray(res.circle.center, dtype=np.float64)
+    res, sel, _rounds = rim_fit_finish(pts, plane, diameter_mm, cur, threshold=threshold,
+                                       ransac_iterations=ransac_iterations, seed=seed)
     return res, sel
+
+
+def rim_fit_finish(
+    points: np.ndarray,
+    plane: Plane,
+    diameter_mm: float,
+    center: np.ndarray,
+    *,
+    threshold: float,
+    band_mm: float = RIM_FINISH_BAND_MM,
+    max_rounds: int = 10,
+    tol_mm: float = 1e-4,
+    ransac_iterations: int = 800,
+    seed: int = 0,
+) -> tuple[CircleFitResult, np.ndarray, int]:
+    """The finish of every rim fit: the circle of known diameter on the
+    locked ``plane`` fitted to the points within ``band_mm`` of the radius
+    about the current centre, re-centred until it moves less than
+    ``tol_mm``. Started near the centre (Detect's, a hand selection's fit,
+    the click bands') it gives one centre for one sticker; a narrow band also
+    cannot slide across a dense flat face the way a wide one can.
+
+    Returns ``(result, selected, rounds)``; raises ValueError when the band
+    holds fewer than 20 points.
+    """
+    pts = np.asarray(points, dtype=np.float64)
+    n = np.asarray(plane.normal, dtype=np.float64)
+    R = 0.5 * float(diameter_mm)
+    cur = np.asarray(center, dtype=np.float64).reshape(3)
+    cur = cur - plane.signed_distances(cur[None, :])[0] * n
+    res = sel = None
+    rounds = 0
+    for rounds in range(1, max_rounds + 1):
+        d = np.linalg.norm(np.cross(pts - cur, n), axis=1)
+        sel = np.flatnonzero(np.abs(d - R) <= float(band_mm))
+        if len(sel) < 20:
+            raise ValueError(f"too few points ({len(sel)}) within {band_mm:g} mm of the rim")
+        res = robust_fit_circle(
+            pts[sel], threshold=threshold, seed=seed, plane=plane,
+            diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
+        )
+        new = np.asarray(res.circle.center, dtype=np.float64)
+        moved = float(np.linalg.norm(np.cross(new - cur, n)))
+        cur = new
+        if moved < tol_mm:
+            break
+    return res, sel, rounds
 
 
 # Where a sticker's marker point is measured (marker_dot): the face ring

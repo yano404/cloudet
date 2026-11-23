@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.array_backend import resolve_compute_backend
-from cloudet.core.circle import rim_fit_from_seed, robust_fit_circle
+from cloudet.core.circle import rim_fit_finish, rim_fit_from_seed, robust_fit_circle
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
 from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
@@ -990,6 +990,13 @@ class UvPanel:
             pts[local], threshold=FIT_MAX_THRESHOLD_MM, seed=0, plane=plane,
             diameter_mm=diam, diameter_fixed=True, ransac_iterations=800,
         )
+        # every rim fit ends with the same finish (a narrow band about the radius)
+        try:
+            cir_res, band, _rounds = rim_fit_finish(pts, plane, diam, np.asarray(cir_res.circle.center),
+                                                    threshold=FIT_MAX_THRESHOLD_MM)
+            local = band
+        except ValueError as e:
+            raise UserError(f"no rim around the selection's circle: {e}") from e
         self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
         if self._store_rim_fit(g, p, pts, local, cir_res, "uv_selection", time.perf_counter() - t0,
                                note="marker on selection"):

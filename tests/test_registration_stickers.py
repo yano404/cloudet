@@ -624,3 +624,57 @@ def test_a_rim_fit_without_an_independent_centre_is_shown_as_such():
 
     c = _rim_fit_without_an_independent_centre()
     assert "mis —" in feature_quality_text(c) and "cov —/—" in feature_quality_text(c)
+
+
+# ---------------------------------------------------------------- the rim fit's finish
+
+
+def _rim_scene(rng, decoy=None):
+    """A dense flat face with a sticker (raised disc + its dense edge ring) at
+    the origin; ``decoy``: another, denser ring of the same radius there."""
+    face = rng.uniform(-40, 40, size=(60000, 2))
+    disc = np.linalg.norm(face, axis=1) < R
+    z = np.where(disc, 0.3, 0.0) + rng.normal(0, 0.01, len(face))
+    pts = [np.c_[face, z]]
+    th = rng.uniform(0, 2 * np.pi, 2500)
+    pts.append(np.c_[R * np.cos(th), R * np.sin(th), rng.normal(0, 0.01, len(th))])
+    if decoy is not None:
+        th = rng.uniform(0, 2 * np.pi, 6000)
+        pts.append(np.c_[decoy[0] + R * np.cos(th), decoy[1] + R * np.sin(th), rng.normal(0, 0.01, len(th))])
+    return np.vstack(pts)
+
+
+def test_the_rim_fit_finish_converges_to_one_centre_from_any_nearby_start():
+    from cloudet.core.circle import rim_fit_finish
+    from cloudet.core.plane import Plane
+
+    rng = np.random.default_rng(4)
+    pts = _rim_scene(rng)
+    plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+    ends = []
+    for start in ((0.3, 0.0), (-0.5, 0.6), (0.0, -0.9)):
+        res, sel, rounds = rim_fit_finish(pts, plane, 2 * R, np.array([*start, 0.0]), threshold=0.5)
+        ends.append(np.asarray(res.circle.center)[:2])
+        assert rounds >= 1 and len(sel) > 100
+    ends = np.array(ends)
+    assert np.linalg.norm(ends - ends.mean(axis=0), axis=1).max() < 0.02  # one centre
+    assert np.linalg.norm(ends.mean(axis=0)) < 0.05                        # the sticker's
+
+
+def test_a_rim_fit_from_detect_starts_narrow_and_does_not_slide_to_another_edge():
+    """Started with the click bands (6 → 3 → 1.5 mm) the fit can slide onto a
+    denser edge 5 mm away; from Detect's centre (within ~0.3 mm) it starts
+    with the narrow band and stays on the sticker."""
+    from cloudet.core.circle import rim_fit_from_seed
+    from cloudet.core.plane import Plane
+    from cloudet.registration.stickers import rim_fit_from_detect
+
+    rng = np.random.default_rng(5)
+    pts = _rim_scene(rng, decoy=(5.0, 0.0))
+    plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+    start = np.array([0.2, -0.1, 0.0])
+    wide, _sel = rim_fit_from_seed(pts, plane, 2 * R, start, threshold=0.5)
+    assert np.linalg.norm(np.asarray(wide.circle.center)[:2] - [5.0, 0.0]) < 0.5   # the decoy wins wide
+    refit = rim_fit_from_detect(pts, plane, start, 2 * R, plane_index=0, group_indices=np.arange(len(pts)))
+    assert refit.entry is not None and refit.moved_mm < 0.5
+    assert np.linalg.norm(np.asarray(refit.entry["center"])[:2]) < 0.1

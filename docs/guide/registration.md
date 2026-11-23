@@ -115,17 +115,26 @@ xyz = face_xyz + h_dot * normal
   in-plane centres, hardly the median height.
 
 **One method for every centre: the rim fit.** The in-face centre is always
-the rim fit's (a circle of the known diameter, on the locked face plane,
-fitted to the sticker's edge points), however the sticker was found:
+the rim fit's: a circle of the known diameter, on the locked face plane,
+fitted to the points within 1.5 mm of its radius and re-centred until it
+stops moving (the *finish*, `cloudet.core.circle.rim_fit_finish`). Only
+where it starts differs:
 
-* **Fit marker** on a selection of the rim, or from a click near the centre
-  (rings around the click, 6 → 3 → 1.5 mm half-width, each re-centred);
+* **Fit marker** on a selection of the rim: from the circle fitted to the
+  selection;
+* **Fit marker** from a click near the centre: from rings around the click
+  (6 → 3 → 1.5 mm half-width, each re-centred), since a click can be 2 mm off;
 * **Detect on face** only finds the stickers: each accepted candidate is
-  refitted on its rim starting at Detect's centre (reason `rim_detect`;
-  Detect's side of the face is kept for the heights). A rim fit that moves
-  more than `rim_max_move_mm` (`markers` in `settings.json`, 1 mm) from
-  Detect's centre has not held to that sticker's edge: the sticker is not
-  stored and the status says to fit it by hand.
+  finished from Detect's centre (within ~0.3 mm; reason `rim_detect`;
+  Detect's side of the face is kept for the heights). No wide band: on a
+  dense flat face a wide band lets the circle slide millimetres. One that
+  still moves more than `rim_max_move_mm` (`markers` in `settings.json`,
+  1 mm) has not held to that sticker's edge: it is not stored and the status
+  says to fit it by hand.
+
+Rim fits made before the finish get it from **Measure marker points**
+(`rim_finish` records how far it moved them); one it would move more than
+1 mm is left as it was, not exported, and its Status says to fit it again.
 
 Detect's step classification and the rim fit differ by 0.1–0.3 mm on the
 same sticker (as much as a sticker's noise, and neither agrees better

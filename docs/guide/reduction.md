@@ -22,8 +22,10 @@ Groups may also store **cylinders** and **circles** (`fit.cylinders[]` /
    stickers it matches a selection fit when the click is within ~2 mm of the
    centre; a centre more than 3 mm from the click is reported (check the
    circle). Clicking on a rim-fitted sticker adds nothing.  
+   Every rim fit ends with the same finish (a narrow band, 1.5 mm about the
+   radius, re-centred until it stops moving).
    **Detect on face** searches the whole face for stickers; each accepted
-   one gets its centre from the same rim fit, started at Detect's centre
+   one gets its centre from the same finish, started at Detect's centre
    (one method for every exported centre: the two methods differ by
    0.1–0.3 mm, as much as a sticker's noise, and photogrammetry must see one
    definition of the point). A rim fit that moves more than

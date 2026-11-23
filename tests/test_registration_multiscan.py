@@ -251,6 +251,13 @@ def test_a_centre_from_detect_alone_is_not_exported(tmp_path):
     assert sum(1 for o in merged.markers.observations if o.kind == "sticker") == 2
     (w,) = [w for w in merged.warnings if "not exported" in w]   # said before export
     assert "G0/cir2" in w and "G0/cir3" in w
+    # a rim fit whose finish (narrow band) moved too far is not exported either
+    wandered = dict(_feature(4, (900.0, 0.0, 0.0)), rim_finish={"failed": "the narrow-band rim fit moved 2.40 mm",
+                                                                 "moved_mm": 2.4})
+    _save_project(scan_dir(root, "scan_5"), [by_hand, wandered])
+    rows, _ = sticker_table(root, ["scan_5"])
+    r = next(r for r in rows if r.source == "G0/cir4")
+    assert not r.used and any("2.40 mm" in w and "again" in w for w in r.warnings)
 
 
 def test_two_circles_of_one_scan_at_one_place_are_reported():

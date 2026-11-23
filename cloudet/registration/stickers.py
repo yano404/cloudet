@@ -31,7 +31,7 @@ from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
-from cloudet.core.circle import _uv_basis, marker_circle_stats, marker_dot, rim_fit_from_seed, scan_line_coverage
+from cloudet.core.circle import _uv_basis, marker_circle_stats, marker_dot, rim_fit_finish, scan_line_coverage
 from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
 from cloudet.project.schema import circle_from_json, circle_to_json, plane_from_json
 from cloudet.project.store import load_group_docs
@@ -59,6 +59,7 @@ __all__ = [
     "NOT_MEASURED_WARNING",
     "PARTIAL_RING_WARNING",
     "QUICK_FIT_WARNING",
+    "RIM_FINISH_FAILED_WARNING",
     "RIM_REFIT_FAILED_WARNING",
     "RIM_FIT_REASONS",
     "ROUGH_FACE_WARNING",
@@ -84,6 +85,7 @@ MATCH_MM = 3.0
 QUICK_FIT_WARNING = ("centre from Detect only: not exported (Measure marker points refits it on its rim; "
                      "or fit it by hand with Fit marker)")
 RIM_REFIT_FAILED_WARNING = "{why}: fit it by hand with Fit marker (not exported)"
+RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
 # A rim fit started at Detect's centre that moves farther than this (mm, in
 # the face) has landed on another edge (a step, another part): not used.
 RIM_MAX_MOVE_MM = 1.0
@@ -253,21 +255,24 @@ class RimRefit:
 def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: float, *, plane_index: int,
                         group_indices, features=None, max_move_mm: float = RIM_MAX_MOVE_MM,
                         threshold: float = RIM_THRESHOLD_MM, up_normal=None) -> RimRefit:
-    """The rim fit of a sticker Detect found, started at Detect's centre (the
-    same fit as Fit marker from a click). One that moves more than
-    ``max_move_mm`` in the face has landed on another edge: not used.
-    ``up_normal``: the side of the face Detect found the sticker on (its
-    heights are measured along it)."""
-    out = rim_fit_from_seed(group_points, plane, diameter_mm, np.asarray(center, dtype=np.float64), threshold=threshold)
-    if out is None:
-        return RimRefit(None, None, "too few points around Detect's circle for a rim fit")
-    cir_res, sel = out
+    """The rim fit of a sticker Detect found: the finish every rim fit ends
+    with (:func:`cloudet.core.circle.rim_fit_finish`, a narrow band about the
+    radius) started at Detect's centre, which is within ~0.3 mm (no wide
+    bands: on a dense flat face they let the circle slide). One that still
+    moves more than ``max_move_mm`` in the face has not held to this
+    sticker's edge: not used. ``up_normal``: the side of the face Detect
+    found the sticker on (its heights are measured along it)."""
+    try:
+        cir_res, sel, _rounds = rim_fit_finish(group_points, plane, diameter_mm,
+                                               np.asarray(center, dtype=np.float64), threshold=threshold)
+    except ValueError as e:
+        return RimRefit(None, None, f"no rim fit around Detect's circle ({e})")
     n = np.asarray(plane.normal, dtype=np.float64)
     d = np.asarray(cir_res.circle.center, dtype=np.float64) - np.asarray(center, dtype=np.float64)
     moved = float(np.linalg.norm(d - (d @ n) * n))
     if moved > max_move_mm:
         return RimRefit(None, moved, f"the rim fit moved {moved:.2f} mm from Detect's centre "
-                                     f"(more than {max_move_mm:g} mm: another edge)")
+                                     f"(more than {max_move_mm:g} mm: it did not hold to this sticker's edge)")
     entry = rim_circle_entry(cir_res, group_points, sel, plane_index=plane_index, how="rim_detect",
                              group_indices=group_indices, features=features, up_normal=up_normal)
     entry["rim_refit"] = {"moved_mm": round(moved, 6)}
@@ -299,6 +304,41 @@ def measure_scan_markers(groups, points: np.ndarray, features=None,
         pts = points[g.indices]
         planes = {int(pl.get("plane_index", 0)): pl for pl in g.entities("plane")}
         for k, c in feats:
+            how = next((r for r in (c.get("reasons") or []) if r in RIM_FIT_REASONS), None)
+            pk = int(c.get("support_plane_index", 0))
+            if how is not None and pk in planes:  # a rim fit: the finish every rim fit ends with
+                plane = plane_from_json(dict(planes[pk]))
+                try:
+                    res, band, _rounds = rim_fit_finish(pts, plane, float(c.get("diameter_mm", 20.32)),
+                                                        np.asarray(c["center"], dtype=np.float64), threshold=RIM_THRESHOLD_MM)
+                    d = np.asarray(res.circle.center) - np.asarray(c["center"], dtype=np.float64)
+                    n = np.asarray(plane.normal, dtype=np.float64)
+                    moved = float(np.linalg.norm(d - (d @ n) * n))
+                    failed = None if moved <= max_move_mm else (
+                        f"the narrow-band rim fit moved {moved:.2f} mm from this centre (more than {max_move_mm:g} mm)")
+                except ValueError as e:
+                    res, moved, failed = None, None, f"no narrow-band rim fit ({e})"
+                if failed is None:
+                    entry = rim_circle_entry(res, pts, band, plane_index=pk, how=how, group_indices=g.indices,
+                                             features=features, up_normal=c.get("feature_normal"))
+                    # finished already (moved by nothing): keep what it had, so measuring again edits nothing
+                    if moved >= 1e-3:
+                        entry["rim_finish"] = {"moved_mm": round(moved, 6)}
+                    elif "rim_finish" in c:
+                        entry["rim_finish"] = c["rim_finish"]
+                    for key in ("rim_refit", "feature_normal"):
+                        if key in c and key not in entry:
+                            entry[key] = c[key]
+                    keep = {key: c[key] for key in ("name", "name_auto", "circle_index") if key in c}
+                    new = {**entry, **keep}
+                else:
+                    new = {"dot": measure_marker_point(c, pts), "rim_finish": {"failed": failed, "moved_mm": moved}}
+                changes = {key: val for key, val in new.items() if not _same(val, c.get(key))}
+                if marker_point({**c, **new}) is None:
+                    unmeasurable.append(f"{g.name}/{c.get('name', k)}")
+                if changes:
+                    edits.append((g.id, int(c.get("circle_index", k)), changes))
+                continue
             if is_quick_fit(c) and int(c.get("support_plane_index", 0)) in planes:
                 refit = rim_fit_from_detect(
                     pts, plane_from_json(dict(planes[int(c.get("support_plane_index", 0))])), c["center"],
