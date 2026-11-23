@@ -608,9 +608,16 @@ def match_auto(
         raise ValueError("no layout match found (too few points, or triangles too regular); give 3 pairs by hand")
     scored.sort(key=lambda t: -t[0])
     best_n, best_S, best_set = scored[0]
+    # Another overlay: most of its pairs contradict the best one's (a point
+    # on another sticker). One that fits only part of the layout with the
+    # same pairs is the same overlay, not a rival.
+    best_of_b = {b: a for a, b in best_set}
+    best_of_a = {a: b for a, b in best_set}
     second = 0
     for n, _S, hit in scored[1:]:
-        if len(hit & best_set) < 0.5 * max(len(best_set), 1):  # another overlay, not the same one again
+        conflicts = sum(1 for a, b in hit
+                        if (b in best_of_b and best_of_b[b] != a) or (a in best_of_a and best_of_a[a] != b))
+        if conflicts > 0.5 * max(n, 1):
             second = n
             break
     if best_n < 3:

@@ -148,6 +148,8 @@ def test_stickers_are_matched_by_their_layout_alone(scale, fixed_scale):
     assert res.similarity.scale == pytest.approx(1 / scale, rel=1e-4) if not fixed_scale else res.similarity.scale == 1.0
     assert res.rms_mm < 0.4 and res.max_mm < 1.5
     assert not any("symmetric" in w for w in res.warnings)
+    # an overlay that fits part of the layout with the same pairs is not "another" one
+    assert res.second_matches < 0.2 * res.best_matches
     assert set(res.unmatched_photo) == set(photo) - set(got)
     assert set(res.unmatched_markers) == (set(stickers) | set(extra_llp)) - set(got.values())
 
