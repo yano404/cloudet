@@ -60,6 +60,7 @@ from cloudet.registration.stickers import (
     STICKER_CLASS,
     StickerMerge,
     circles_from_docs,
+    is_marker_circle,
     is_quick_fit,
     marker_point,
     merge_stickers,
@@ -340,7 +341,7 @@ class StickerRow:
     source: str  # "<group name>/cir<index>"
     name: str | None
     name_auto: bool
-    center: tuple[float, float, float]  # marker point (top of the silver dot), else the circle centre
+    center: tuple[float, float, float] | None  # marker point (top of the silver dot); None: not measured
     diameter_mm: float
     height_mm: float | None  # black-print height (normal_offset_mm): a quality value
     sigma_mm: float | None
@@ -392,6 +393,8 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
     rows = []
     gid_of = {id(c): doc.get("group_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
     for source, c in _circles_of(docs):
+        if not is_marker_circle(c):  # other circles of the scan are not markers
+            continue
         q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
         name = c.get("name")
         quick = is_quick_fit(c)
@@ -402,7 +405,7 @@ def _rows_of(scan: str, docs: list[dict], select, replaced: Mapping[int, str]) -
             source=source,
             name=name.strip() if isinstance(name, str) and name.strip() else None,
             name_auto=bool(c.get("name_auto")),
-            center=top if top is not None else tuple(float(v) for v in c["center"]),
+            center=top,
             diameter_mm=float(c.get("diameter_mm", 0.0)),
             height_mm=q.get("feature_height_mm", c.get("normal_offset_mm")),
             sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
@@ -493,7 +496,7 @@ class MarkerRow:
     kind: str  # the class: "sticker", "cone", …
     scan: str
     name: str
-    xyz: tuple[float, float, float]
+    xyz: tuple[float, float, float] | None  # None: a sticker without its marker point
     use: bool  # stickers: exported and not set unused; others: markers.json "use"
     note: str
     n_scans: int  # scans whose used observations have this name
@@ -529,7 +532,7 @@ def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict |
     for r in rows:
         o = stickers.get((r.scan, r.export_name)) if r.used else None
         out.append(with_residual(MarkerRow(
-            kind=STICKER_CLASS, scan=r.scan, name=r.export_name or r.name or "", xyz=tuple(r.center),
+            kind=STICKER_CLASS, scan=r.scan, name=r.export_name or r.name or "", xyz=None if r.center is None else tuple(r.center),
             use=o is not None and o.use, note="" if o is None else o.note,
             n_scans=len(scans_of.get(r.export_name, ())) if r.used else 0, sticker=r,
         )))

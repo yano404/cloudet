@@ -299,7 +299,7 @@ def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
     assert r.used and r.center == pytest.approx((100.0, 0.0, 0.45))
     assert (r.dot_height_mm, r.dot_n, r.height_mm) == (0.2, 640, 0.3)   # black-print height: shown only
     assert not by["G0/cir1"].used and NOT_MEASURED_WARNING in by["G0/cir1"].warnings
-    assert by["G0/cir1"].center == (200.0, 0.0, 0.0)                     # the circle centre, for the list
+    assert by["G0/cir1"].center is None                                  # no marker point: no position
     assert not by["G0/cir2"].used and NO_DOT_WARNING in by["G0/cir2"].warnings
     assert by["G0/cir3"].used and any("points on the silver dot" in w for w in by["G0/cir3"].warnings)
     o = next(o for o in merged.markers.observations if o.note == "G0/cir0")
@@ -379,6 +379,22 @@ def test_marker_rows_list_the_stickers_and_the_hand_entered_markers(tmp_path):
     t2 = by[("cone", "scan_6", "T2")]
     assert (t2.use, t2.note, t2.n_scans) == (False, "cone not seated", 1)  # its unused row is not counted
     assert [r.kind for r in rows].count("cone") == 4
+
+
+def test_the_marker_list_has_marker_circles_only_and_only_marker_points(tmp_path):
+    """Circles that are not markers (no circular-feature fit) are not listed;
+    a marker whose silver-dot point could not be measured has no position
+    (not its circle centre in its place) and says why."""
+    root = _root(tmp_path)
+    hole = {**_feature(1, (300.0, 0.0, 0.0)), "reasons": ["uv_selection"], "name": "H1"}
+    no_dot = {**_feature(2, (500.0, 0.0, 0.0)), "dot": _dot((500.0, 0.0, 0.0), None, n_dot=2, reason="few_dot_points")}
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0)), hole, no_dot])
+    rows, merged = sticker_table(root, ["scan_5"])
+    assert [r.source for r in rows] == ["G0/cir0", "G0/cir2"]
+    lost = rows[1]
+    assert lost.center is None and not lost.used and any("no marker point" in w for w in lost.warnings)
+    m = {r.sticker.source: r for r in marker_rows(rows, merged)}
+    assert m["G0/cir2"].xyz is None and m["G0/cir0"].xyz == pytest.approx((100.0, 0.0, 0.3))
 
 
 def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):

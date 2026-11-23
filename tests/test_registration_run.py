@@ -644,7 +644,8 @@ def test_markers_dock_lists_hand_entered_markers_with_the_stickers(qapp, project
     t2 = by[("cone", "b", "T2")]
     assert (t2["Use"], t2["Scans"], t2["Note"]) == ("no", "1", "not seated")
     assert t2["dot h µm"] == "" and t2["σ µm"] == ""            # sticker columns blank
-    assert ("sticker", "a", "M0") in by
+    m0 = by[("sticker", "a", "M0")]   # no silver-dot point measured: no position shown
+    assert (m0["x"], m0["y"], m0["z"]) == ("", "", "") and "marker point not measured" in m0["Status"]
     for j in range(t.columnCount()):  # a table to look at
         assert not (t.item(0, j).flags() & Qt.ItemIsEditable)
 

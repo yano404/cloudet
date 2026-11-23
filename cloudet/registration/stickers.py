@@ -63,6 +63,7 @@ __all__ = [
     "circles_from_docs",
     "dot_warnings",
     "height_normal",
+    "is_marker_circle",
     "is_quick_fit",
     "marker_point",
     "measure_marker_point",
@@ -370,6 +371,12 @@ def circles_from_docs(
     return out
 
 
+def is_marker_circle(c: dict) -> bool:
+    """A circle fitted as a marker (Fit marker on a rim, Detect on face), not
+    any other circle of the scan."""
+    return "circular_feature" in (c.get("reasons") or [])
+
+
 def select_features(
     diameter_mm: float | None = None,
     *,
@@ -382,7 +389,7 @@ def select_features(
     """
 
     def keep(c: dict) -> bool:
-        if "circular_feature" not in (c.get("reasons") or []):
+        if not is_marker_circle(c):
             return False
         if not include_warned and c.get("status") not in (None, "ok"):
             return False

@@ -1396,7 +1396,8 @@ class MultiScanPanel:
                     tip = f"{m.scan} {m.name} ({m.kind}, markers.json)"
                 cells = (
                     m.kind, m.scan, name, export, scans, "yes" if m.use else "no",
-                    f"{m.xyz[0]:.2f}", f"{m.xyz[1]:.2f}", f"{m.xyz[2]:.2f}", *sticker_cells,
+                    *(("", "", "") if m.xyz is None else (f"{m.xyz[0]:.2f}", f"{m.xyz[1]:.2f}", f"{m.xyz[2]:.2f}")),
+                    *sticker_cells,
                     um(m.residual_normal_mm, "{:+.0f}"), um(m.residual_tangent_mm, "{:.0f}"),
                     um(m.residual_mm, "{:.0f}"), status, m.note,
                 )

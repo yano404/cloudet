@@ -130,8 +130,10 @@ or is new (no `manifest.json` or saved groups):
   scan must not have groups yet.
 - The **Markers** dock lists every marker in one table (to look at; values
   are not edited there), with its class (*Class* shows one class or all):
-  the circles of all scans as stickers (from the saved group files; the open
-  scan from memory: name, marker point, silver-dot height and point count,
+  the marker circles of all scans (Fit marker, Detect; other circles are not
+  markers) as stickers (from the saved group files; the open scan from
+  memory: name, marker point (empty when it could not be measured; *Status*
+  says why), silver-dot height and point count,
   print height, centre σ, warnings, the sticker name it would be exported
   as), and the other observations of `markers.json` (cones, …: scan, name,
   position, use, note; the sticker columns stay empty). *Scans* is the
