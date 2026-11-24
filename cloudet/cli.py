@@ -91,8 +91,9 @@ def build_register_parser() -> argparse.ArgumentParser:
         "--report",
         metavar="FILE",
         default=None,
-        help=("write a report of the saved registration to FILE (text) and FILE with .json "
-              "(alone: nothing is recomputed; with --adjust-only / --force: after it)"),
+        help=("write a report of the saved registration to FILE (text) and FILE with .json. "
+              "Alone it computes nothing (it says so, and warns when the saved ICP edges no longer "
+              "match the clouds or the ICP settings); with --adjust-only / --force it reports after them"),
     )
     g = p.add_argument_group(
         "sticker noise",
@@ -464,9 +465,11 @@ def _run_register(argv: list[str]) -> int:
     if not params.variance_components and {"hold_sticker_normal", "hold_sticker_tangent"} & overrides.keys():
         print("warning: variance components are off; holding the sticker noise changes nothing", file=sys.stderr)
     if args.report and not (args.adjust_only or args.force):
-        return _write_register_report(project, params, args.report)
+        _warn_stale_edges(project, params)
+        return _write_register_report(project, params, args.report, computed=False)
     try:
         if args.adjust_only:
+            _warn_stale_edges(project, params)
             edges = None
         else:
             edges = compute_edges(
@@ -503,7 +506,28 @@ def _run_register(argv: list[str]) -> int:
     return 0
 
 
-def _write_register_report(project: Path, params, path: str) -> int:
+def _warn_stale_edges(project: Path, params) -> None:
+    """Say on stderr when the saved ICP edges no longer match the clouds or the ICP settings."""
+    from cloudet.registration.run import edge_freshness
+
+    try:
+        f = edge_freshness(project, params)
+    except (OSError, ValueError):
+        return
+    if not f.computed:
+        print(f"warning: no ICP edges are saved; compute them with `cloudet register {project}`", file=sys.stderr)
+        return
+    why = []
+    if f.stale_scans:
+        why.append(f"the clouds of {', '.join(f.stale_scans)} changed since")
+    if f.params_changed:
+        why.append("the ICP settings changed since")
+    if why:
+        print(f"warning: the saved ICP edges are stale ({'; '.join(why)}); compute them again and adjust "
+              f"with `cloudet register {project}`", file=sys.stderr)
+
+
+def _write_register_report(project: Path, params, path: str, *, computed: bool = True) -> int:
     from cloudet.registration.report import format_report, registration_report
 
     try:
@@ -514,6 +538,9 @@ def _write_register_report(project: Path, params, path: str) -> int:
     out = Path(path)
     out.write_text(format_report(rep), encoding="utf-8")
     out.with_suffix(".json").write_text(json.dumps(rep, indent=1, default=float), encoding="utf-8")
+    if not computed:
+        print(f"nothing was computed: the report of the saved registration "
+              f"(transforms.json of {rep.get('transforms_created', '?')})")
     print(f"wrote {out} and {out.with_suffix('.json')}")
     return 0
 

@@ -278,6 +278,36 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
     assert "not linked" in capsys.readouterr().err
 
 
+def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(project, tmp_path, capsys):
+    """register --report FILE alone writes the report of what is saved; it says so, and says when
+    the saved ICP edges do not match the clouds or the ICP settings any more (and how to fix it)."""
+    import shutil
+    from dataclasses import replace
+
+    from cloudet.cli import main
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.project.store import CloudetSettings
+
+    root = tmp_path / "copy"
+    shutil.copytree(project[0], root)
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    assert main(["register", str(root), "--adjust-only"]) == 0
+    capsys.readouterr()
+    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
+    out = capsys.readouterr()
+    assert "nothing was computed" in out.out and "transforms.json" in out.out
+    assert "stale" not in out.err
+    write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)  # a cloud changed
+    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
+    err = capsys.readouterr().err
+    assert "ICP edges are stale" in err and "b" in err and f"cloudet register {root}" in err
+    assert main(["register", str(root), "--adjust-only"]) == 0  # adjusting with them: said too
+    assert "ICP edges are stale" in capsys.readouterr().err
+    save_settings(root, CloudetSettings(registration=replace(PARAMS, block_mm=61.0)))
+    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
+    assert "ICP settings changed" in capsys.readouterr().err
+
+
 # ---------------------------------------------------------------- sticker weights
 
 

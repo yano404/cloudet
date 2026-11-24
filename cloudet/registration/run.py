@@ -47,6 +47,8 @@ __all__ = [
     "RegistrationResult",
     "adjust_project",
     "compute_edges",
+    "EdgeFreshness",
+    "edge_freshness",
     "edges_dir",
     "estimate_overlap",
     "held_classes",
@@ -288,6 +290,38 @@ def load_edges(root: str | Path, scans: ScanSet | None = None) -> EdgeSet | None
                 rec.status, rec.message = "failed", "cached result missing"
         out.records[(a, b)] = rec
     return out
+
+
+@dataclass
+class EdgeFreshness:
+    """How the saved ICP edges stand against the clouds and the ICP settings now (read only)."""
+
+    computed: bool  # an edge index exists
+    stale_scans: list[str] = field(default_factory=list)  # enabled scans whose cloud is not the one used
+    params_changed: bool = False  # the ICP settings differ from the ones the edges were computed with
+
+    @property
+    def stale(self) -> bool:
+        return not self.computed or bool(self.stale_scans) or self.params_changed
+
+
+def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
+    """Whether :func:`compute_edges` would compute anything (nothing is computed or written)."""
+    root = Path(root)
+    params = params or RegistrationParams()
+    scans = load_scans(root)
+    old = _read_index(root)
+    if scans is None or old is None:
+        return EdgeFreshness(computed=False)
+    recorded = old.get("scans", {})
+    stale = []
+    for s in scans.enabled():
+        try:
+            if not _same_cloud(recorded.get(s.id), _fingerprint(root, s), root, s):
+                stale.append(s.id)
+        except OSError:  # the cloud is missing
+            stale.append(s.id)
+    return EdgeFreshness(computed=True, stale_scans=stale, params_changed=old.get("params") != _edge_key(params))
 
 
 def compute_edges(
