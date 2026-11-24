@@ -264,7 +264,8 @@ def test_worker_threads_are_children_of_the_window():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in workers:
                 args = [ast.unparse(a) for a in node.args] + [ast.unparse(k.value) for k in node.keywords]
-                if "self.win" not in args:  # a panel's self is not a QObject
+                window = path.name in ("app_common.py", "edit_state.py", "main_window.py")  # self is the window
+                if "self.win" not in args and not (window and "self" in args):  # a panel's self is not a QObject
                     bad.append(f"{path.name}:{node.lineno} {ast.unparse(node)}")
     assert not bad, "create workers with the window as parent:\n" + "\n".join(bad)
 

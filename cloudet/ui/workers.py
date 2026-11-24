@@ -15,3 +15,22 @@ class Worker(QThread):
     def stop(self) -> None:
         """Ask the work to end soon (a no-op for work that cannot be stopped)."""
         raise NotImplementedError(f"{type(self).__name__} must say how it stops")
+
+
+class ComputeWorker(Worker):
+    """Run one computation (``fn()``, no Qt in it) off the UI thread; keeps its result or exception."""
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self._fn = fn
+        self.result = None
+        self.error: BaseException | None = None
+
+    def stop(self) -> None:
+        """A computation is one call and cannot be stopped; the window waits for it."""
+
+    def run(self) -> None:
+        try:
+            self.result = self._fn()
+        except BaseException as e:  # re-raised on the UI thread by the caller
+            self.error = e

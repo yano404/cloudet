@@ -642,6 +642,44 @@ def old_cloud_freed_during_switch(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def fit_keeps_the_window_painted(tmp: Path) -> None:
+    """A slow fit runs off the UI thread: the window keeps repainting (input dropped meanwhile, as in
+    any pump) and the result is the same as computed on the UI thread."""
+    import threading
+    import time
+
+    import cloudet.ui.groups_panel as gp_mod
+
+    win = _window(_multi_project(tmp, np.random.default_rng(1)))
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel.autofit_cb.setChecked(False)
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    assert win.groups[0]["fit"] is None
+    real = gp_mod.extract_main_plane
+    threads, pumps = [], []
+
+    def slow(*a, **k):
+        threads.append(threading.current_thread() is threading.main_thread())
+        time.sleep(0.6)
+        return real(*a, **k)
+
+    pump = win._pump
+    win._pump = lambda: (pumps.append(1), pump())[1]
+    gp_mod.extract_main_plane = slow
+    try:
+        win.groups_panel._fit_active()
+    finally:
+        gp_mod.extract_main_plane = real
+        win._pump = pump
+    assert threads == [False]  # computed off the UI thread
+    assert len(pumps) >= 10, len(pumps)  # the window was painted while it ran
+    fitted = win.model.group(0).fit["planes"][0]
+    win.groups_panel._fit_active()  # again, unpatched: the same plane
+    again = win.model.group(0).fit["planes"][0]
+    assert np.allclose(fitted["normal"], again["normal"]) and fitted["d"] == again["d"]
+    assert not win.errors, win.errors
+
+
 def settings_controls(tmp: Path) -> None:
     """Every settings control marks the settings unsaved (its help is the HELP card's, not a
     tooltip); every Reduction overlay size spin box moves its slider and back."""
@@ -1537,7 +1575,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, busy_input, grid_builds, group_display, group_display_switch, render_once,
+        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
         unguarded_slot,
     )

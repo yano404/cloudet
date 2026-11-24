@@ -2126,8 +2126,7 @@ class GroupsPanel:
             self.win._status(f"{coarse_msg}  |  autofit off")
 
     def _fit_group(self, g, *, log: bool = True) -> dict:
-        from dataclasses import replace
-
+        """Fit group ``g`` as the Fit kind says (plane / cylinder); returns the timing record."""
         t0 = time.perf_counter()
         pts = self.win.full_points[g["indices"]]
         n_pts = len(pts)
@@ -2138,68 +2137,77 @@ class GroupsPanel:
         kind = "plane"
         if self.fit_kind_cb is not None:
             kind = str(self.fit_kind_cb.currentData() or "plane")
+        fit_one = self._fit_cylinder_group if kind == "cylinder" else self._fit_plane_group
+        timing = fit_one(g, pts, t0=t0, n_pts=n_pts, backend=backend, compute=compute)
+        if log:
+            self.win._log_fit_timing(timing)
+        return timing
 
-        if kind == "cylinder":
-            fixed = bool(self.diameter_fixed_cb.isChecked())
-            diam = float(self.diameter_mm_spin.value()) if fixed else None
-            init = g.get("_fit_cylinder_init")
-            # Adaptive radial threshold (plane's 0.5 mm ceiling is far too tight
-            # for ducts). RANSAC boots at CYLINDER_DEFAULT_RANSAC_MM unless init.
-            res = robust_fit_cylinder(
-                pts,
-                threshold=None,
-                seed=0,
-                init=init,
-                diameter_mm=diam,
-                diameter_fixed=fixed,
-                ransac_iterations=1000,
+    def _fit_cylinder_group(self, g, pts, *, t0, n_pts, backend, compute) -> dict:
+        """Fit a cylinder to group ``g``'s points (off the UI thread), store it with its residual map."""
+        fixed = bool(self.diameter_fixed_cb.isChecked())
+        diam = float(self.diameter_mm_spin.value()) if fixed else None
+        init = g.get("_fit_cylinder_init")
+        # Adaptive radial threshold (plane's 0.5 mm ceiling is far too tight
+        # for ducts). RANSAC boots at CYLINDER_DEFAULT_RANSAC_MM unless init.
+        res = self.win._compute_with_pump(lambda: robust_fit_cylinder(
+            pts,
+            threshold=None,
+            seed=0,
+            init=init,
+            diameter_mm=diam,
+            diameter_fixed=fixed,
+            ransac_iterations=1000,
+        ))
+        entry = {
+            "cylinder_index": 0,
+            **cylinder_to_json(res.cylinder),
+            "n_points": int(res.n_inliers),
+            "status": res.status,
+            "reasons": list(res.reasons or []),
+            "mad_sigma_mm": res.stats_inliers.get("mad_sigma"),
+            "threshold_mm": res.threshold,
+            "inlier_local": np.flatnonzero(res.inlier_mask).astype(np.int64),
+        }
+        fit = dict(g.get("fit") or {})
+        # Keep planes key present so tree / UV helpers never KeyError.
+        fit.setdefault("planes", [])
+        fit["cylinders"] = [entry]
+        fit.pop("circles", None)
+        t_uv0 = time.perf_counter()
+        try:
+            mask = res.inlier_mask
+            self.win.uv_panel._cache_uv_for_cylinder(pts, entry, mask)
+        except Exception as e:  # the fit is kept without its residual map
+            report_exception(e, "cylinder residual map")
+        with self.win.model.transaction():
+            extras = self.win.model.group(g["id"]).extras
+            self.win.model.update_group(
+                g["id"], fit=fit,
+                extras={k: v for k, v in extras.items() if k != "_fit_cylinder_init"},
             )
-            entry = {
-                "cylinder_index": 0,
-                **cylinder_to_json(res.cylinder),
-                "n_points": int(res.n_inliers),
-                "status": res.status,
-                "reasons": list(res.reasons or []),
-                "mad_sigma_mm": res.stats_inliers.get("mad_sigma"),
-                "threshold_mm": res.threshold,
-                "inlier_local": np.flatnonzero(res.inlier_mask).astype(np.int64),
-            }
-            fit = dict(g.get("fit") or {})
-            # Keep planes key present so tree / UV helpers never KeyError.
-            fit.setdefault("planes", [])
-            fit["cylinders"] = [entry]
-            fit.pop("circles", None)
-            t_uv0 = time.perf_counter()
-            try:
-                mask = res.inlier_mask
-                self.win.uv_panel._cache_uv_for_cylinder(pts, entry, mask)
-            except Exception as e:  # the fit is kept without its residual map
-                report_exception(e, "cylinder residual map")
-            with self.win.model.transaction():
-                extras = self.win.model.group(g["id"]).extras
-                self.win.model.update_group(
-                    g["id"], fit=fit,
-                    extras={k: v for k, v in extras.items() if k != "_fit_cylinder_init"},
-                )
-                if g["id"] == self.win.active_group_id:
-                    self.win.model.select(g["id"], "cylinder", int(entry.get("cylinder_index", 0)))
-            t_end = time.perf_counter()
-            timing = {
-                "group": g["name"],
-                "n_pts": n_pts,
-                "compute": compute,
-                "ransac_backend": backend,
-                "multi": False,
-                "fit_kind": "cylinder",
-                "fit_s": t_uv0 - t0,
-                "uv_s": t_end - t_uv0,
-                "total_s": t_end - t0,
-                "cylinders": fit["cylinders"],
-                "ransac_boot_mm": CYLINDER_RANSAC_THRESHOLD_MM,
-            }
-            if log:
-                self.win._log_fit_timing(timing)
-            return timing
+            if g["id"] == self.win.active_group_id:
+                self.win.model.select(g["id"], "cylinder", int(entry.get("cylinder_index", 0)))
+        t_end = time.perf_counter()
+        timing = {
+            "group": g["name"],
+            "n_pts": n_pts,
+            "compute": compute,
+            "ransac_backend": backend,
+            "multi": False,
+            "fit_kind": "cylinder",
+            "fit_s": t_uv0 - t0,
+            "uv_s": t_end - t_uv0,
+            "total_s": t_end - t0,
+            "cylinders": fit["cylinders"],
+            "ransac_boot_mm": CYLINDER_RANSAC_THRESHOLD_MM,
+        }
+        return timing
+
+    def _fit_plane_group(self, g, pts, *, t0, n_pts, backend, compute) -> dict:
+        """Fit the plane (or planes, multi-plane) of group ``g`` (off the UI thread), store them
+        with their residual maps."""
+        from dataclasses import replace
 
         multi = self.multiplane_cb.isChecked()
         if multi:
@@ -2212,11 +2220,11 @@ class GroupsPanel:
                     compute_backend=compute,
                 )
             )
-            extracted = extract_planes(
+            extracted = self.win._compute_with_pump(lambda: extract_planes(
                 pts, mp, clicked=g["clicked"], coarse_plane=g["coarse_plane"]
-            )
+            ))
         else:
-            res = extract_main_plane(
+            res = self.win._compute_with_pump(lambda: extract_main_plane(
                 pts,
                 MainPlaneParams(
                     ransac_backend=backend,
@@ -2225,7 +2233,7 @@ class GroupsPanel:
                 ),
                 clicked=g["clicked"],
                 coarse_plane=g["coarse_plane"],
-            )
+            ))
             extracted = [{
                 "plane_index": 0,
                 "result": res,
@@ -2283,8 +2291,6 @@ class GroupsPanel:
             "total_s": t_end - t0,
             "planes": fit["planes"],
         }
-        if log:
-            self.win._log_fit_timing(timing)
         return timing
 
     def _fit_active(self):

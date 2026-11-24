@@ -217,6 +217,22 @@ class AppCommonMixin(WindowState):
         self._status(msg)
         self.statusBar().repaint()
 
+    def _compute_with_pump(self, fn):
+        """Run ``fn()`` off the UI thread and keep the window painted (pumping; input is dropped
+        meanwhile, as in any pump) until it ends; return its result or raise its exception. Only
+        where :meth:`_pump` may be called (never inside a model command). ``fn`` must not touch Qt
+        or the model: it computes from what it was given."""
+        from cloudet.ui.workers import ComputeWorker
+
+        worker = ComputeWorker(fn, parent=self)
+        worker.start()
+        while not worker.wait(15):
+            self._pump()
+        worker.deleteLater()
+        if worker.error is not None:
+            raise worker.error
+        return worker.result
+
     def _pump(self) -> None:
         """Let the window repaint during a long step; the only place that runs the event loop.
 
