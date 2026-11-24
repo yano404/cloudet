@@ -101,7 +101,8 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
         if o.kind != "sticker" or not o.use or o.normal is None or o.marker not in photo_of:
             continue
         if o.xyz_detect is None:
-            out.left_out.append(f"{o.scan} {o.marker}: no Detect centre (measure marker points again and export)")
+            out.left_out.append(f"{o.scan} {o.marker}: no Detect centre (Detect found no raised disc, or one more "
+                                "than 1 mm away: another edge's; or measured before the rim check kept it)")
             continue
         obs.append(o)
     if not obs:
