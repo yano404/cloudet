@@ -220,6 +220,25 @@ def _settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QF
     return frame, vbox, form
 
 
+
+def _three_point_search(cyl0, seeds, det) -> tuple[float, float, float, np.ndarray]:
+    """For a cylinder from three clicks: the shell's half width and half length, the radius of
+    the ball the points are searched in, and its centre (the clicks' mean). The ball covers the
+    radial shell and a short axial extent (not a huge radius that forces a full-cloud scan) and
+    the span of the clicks."""
+    local_r = float(det.local_radius_mm)
+    half_w, half_len = resolve_cylinder_shell_mm(
+        float(cyl0.radius_mm),
+        shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
+        axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
+    )
+    seed_radius_mm = float(np.hypot(float(cyl0.radius_mm) + half_w, half_len) + 5.0)
+    seed_radius_mm = max(seed_radius_mm, 8.0 * local_r, 40.0)
+    span = max(float(np.linalg.norm(seeds[i] - seeds[j])) for i, j in ((0, 1), (0, 2), (1, 2)))
+    seed_radius_mm = max(seed_radius_mm, 0.5 * span + half_w)
+    anchor = (seeds[0] + seeds[1] + seeds[2]) / 3.0
+    return half_w, half_len, seed_radius_mm, anchor
+
 class GroupsPanel:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
@@ -1998,26 +2017,7 @@ class GroupsPanel:
                 "around the circumference (Esc clears all)"
             )
 
-        local_r = float(self.win.settings.detection.local_radius_mm)
-        det = self.win.settings.detection
-        # Ball only needs to cover the radial shell + short axial extent —
-        # not a huge Euclidean radius that forces a full-cloud scan.
-        half_w, half_len = resolve_cylinder_shell_mm(
-            float(cyl0.radius_mm),
-            shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
-            axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
-        )
-        seed_radius_mm = float(
-            np.hypot(float(cyl0.radius_mm) + half_w, half_len) + 5.0
-        )
-        seed_radius_mm = max(seed_radius_mm, 8.0 * local_r, 40.0)
-        # Also cover the span of the three clicks.
-        span = max(
-            float(np.linalg.norm(seeds[i] - seeds[j]))
-            for i, j in ((0, 1), (0, 2), (1, 2))
-        )
-        seed_radius_mm = max(seed_radius_mm, 0.5 * span + half_w)
-        anchor = (seeds[0] + seeds[1] + seeds[2]) / 3.0
+        half_w, half_len, seed_radius_mm, anchor = _three_point_search(cyl0, seeds, self.win.settings.detection)
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
@@ -2045,16 +2045,17 @@ class GroupsPanel:
             "shell_half_width_mm": half_w,
             "axial_half_length_mm": half_len,
         }
-        with _pick_refusal():
-            indices, plane = pick_cylinder_region_from_cylinder(
-                self.win.full_points,
+        points = self.win.full_points
+        with _pick_refusal():  # computed off the UI thread (the window keeps painting)
+            indices, plane = self.win._compute_with_pump(lambda: pick_cylinder_region_from_cylinder(
+                points,
                 nb,
                 cyl0,
                 anchor=anchor,
                 shell_half_width_mm=half_w,
                 axial_half_length_mm=half_len,
                 timings=pick_detail,
-            )
+            ))
         pick_s = time.perf_counter() - t_pick0
 
         gid = self.win.model.add_group(
