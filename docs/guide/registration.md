@@ -215,10 +215,11 @@ stopped):
 Circles fitted before this was measured have no marker point and are not
 exported until **Measure marker points** (Markers dock) has measured them in
 their scan and the scan is saved. Files of versions 1 and 2 held the face or
-the black print's top: there is no silver-dot point to convert them to, so
-their stickers are read as `use: false` with a note (cones are read as they
-are) until the next sticker export replaces them; so is a version 3 sticker
-without `face_xyz` / `normal` / `offset_mm`.
+the black print's top: there is no silver-dot point to convert them to. Such
+a file with stickers is refused on reading until `cloudet migrate <project>`
+converts it: its stickers are kept as `use: false` with a note (cones as they
+are) until the next sticker export replaces them. A version 3 sticker without
+`face_xyz` / `normal` / `offset_mm` is read as `use: false` with a note too.
 
 ### Sticker noise and variance components
 

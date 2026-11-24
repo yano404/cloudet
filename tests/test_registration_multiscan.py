@@ -401,6 +401,11 @@ def test_export_replaces_the_stickers_of_an_older_file(tmp_path):
          "normal": [0, 0, 1], "offset_mm": 0.3},
     ]}))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
+    with pytest.raises(ValueError, match="cloudet migrate"):
+        sticker_table(root, ["scan_5"])
+    from cloudet.project.schema import migrate_project
+
+    migrate_project(root)
     _rows, merged = sticker_table(root, ["scan_5"])
     export_markers(root, merged)
     assert _json.loads(path.read_text())["version"] == 3

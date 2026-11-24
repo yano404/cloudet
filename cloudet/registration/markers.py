@@ -38,10 +38,11 @@ Format (version 3)::
   sticker, ``normal`` that face's unit normal and ``offset_mm`` (h_dot) the
   dot's height above it: ``xyz = face_xyz + offset_mm * normal`` (writing
   refuses a sticker where it does not hold; reading marks it not used). ``offset_n`` is the number of dot points the height is the
-  median of, ``offset_sigma_mm`` its bootstrap scatter. Stickers of older
-  versions (their height was the black print's, or none) and stickers
-  without these fields have no silver-dot point: they are read with
-  ``use = false`` and a note, until a sticker export replaces them.
+  median of, ``offset_sigma_mm`` its bootstrap scatter. Stickers without
+  these fields have no silver-dot point: they are read with ``use = false``
+  and a note, until a sticker export replaces them. A file of version 1 or 2
+  with stickers (their height was the black print's, or none) is refused on
+  reading: ``cloudet migrate`` converts it (its stickers kept as not used).
 * ``sigma_n_mm`` / ``sigma_t_mm`` (with ``normal``): noise along the normal
   and in the face, for stickers: the adjustment then weights the observation
   with the covariance ``sigma_n² n nᵀ + sigma_t² (I − n nᵀ)`` instead of
@@ -75,6 +76,7 @@ from typing import Iterable
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
 __all__ = [
+    "migrate_markers_doc",
     "DEFAULT_CLASS",
     "MARKERS_DIR",
     "MARKERS_FILE",
@@ -327,7 +329,8 @@ def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
 def load_markers(project_dir: str | Path) -> MarkerSet | None:
     """Read ``<project>/registration/markers.json``; ``None`` if absent.
 
-    Raises ``ValueError`` for a malformed file or an unsupported version.
+    Raises ``ValueError`` for a malformed file, an unsupported version, or a
+    file of version 1 or 2 with stickers (``cloudet migrate`` converts it).
     """
     path = markers_path(project_dir)
     if not path.is_file():
@@ -344,28 +347,59 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
     raw = doc.get("observations")
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'observations' must be a list")
+    if version < MARKERS_VERSION and any(isinstance(d, dict) and d.get("class") == "sticker" for d in raw):
+        # older versions differ only in where a sticker is: there is no silver-dot point to read
+        raise ValueError(f"{path}: markers version {version} stores stickers where version {MARKERS_VERSION} "
+                         f"does not; convert it with `cloudet migrate {Path(project_dir)}`")
     sigma = doc.get("sigma_mm")
-    obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i), version) for i, d in enumerate(raw)]
+    obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
     return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
 
 
 _UNUSED_STICKER_NOTE = "not used, export the stickers again"
 
 
-def _sticker_without_dot_point_unused(o: Observation, version: int) -> Observation:
-    """A sticker of an older version (its xyz is the black print's top or the
-    face) or without its silver-dot fields has no silver-dot point: whatever
-    the file says, it is read as not used. It is kept until a sticker export
-    replaces it; the note is added once."""
+def _sticker_without_dot_point_unused(o: Observation) -> Observation:
+    """A sticker without its silver-dot fields (or whose fields disagree with
+    its xyz) has no silver-dot point: whatever the file says, it is read as
+    not used. It is kept until a sticker export replaces it; the note is added
+    once (a sticker of an older version converted by ``cloudet migrate``
+    carries it already)."""
     err = o.dot_point_error()
-    if o.kind != "sticker" or (o.has_dot_point() and not err):  # older versions never have the fields
+    if o.kind != "sticker" or (o.has_dot_point() and not err):
         return o
-    why = (f"version {version} sticker: not at its silver dot" if version < 3
-           else f"sticker: {err}" if err else "sticker without its silver-dot point")
-    if _UNUSED_STICKER_NOTE in o.note:  # noted when it was first read
+    if _UNUSED_STICKER_NOTE in o.note:  # noted when it was first read or converted
         return replace(o, use=False)
+    why = f"sticker: {err}" if err else "sticker without its silver-dot point"
     note = f"{why}; {_UNUSED_STICKER_NOTE}"
     return replace(o, use=False, note=f"{note} ({o.note})" if o.note else note)
+
+
+def migrate_markers_doc(doc: dict) -> dict | None:
+    """``markers.json`` of version 1 or 2 as version 3 (None when it is current; ``cloudet migrate``).
+
+    Those versions stored a sticker at the black print's height (or at the
+    face): there is no silver-dot point to convert to, so each sticker is kept
+    as not used, with a note, until a sticker export replaces it. Everything
+    else (cones, other classes) is kept as it is.
+    """
+    if not isinstance(doc, dict):
+        raise ValueError("markers.json: top level must be an object")
+    version = int(doc.get("version", 1))
+    if version >= MARKERS_VERSION:
+        return None
+    out = {**doc, "version": MARKERS_VERSION}
+    obs = []
+    for d in doc.get("observations") or []:
+        if isinstance(d, dict) and d.get("class") == "sticker" and _UNUSED_STICKER_NOTE not in str(d.get("note", "")):
+            note = f"version {version} sticker: not at its silver dot; {_UNUSED_STICKER_NOTE}"
+            old = str(d.get("note", ""))
+            d = {**d, "use": False, "note": f"{note} ({old})" if old else note}
+        elif isinstance(d, dict) and d.get("class") == "sticker":
+            d = {**d, "use": False}
+        obs.append(d)
+    out["observations"] = obs
+    return out
 
 
 # --- CSV / pasted text ------------------------------------------------------

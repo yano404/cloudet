@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -429,25 +430,36 @@ def test_sticker_circles_carry_the_dot_record(tmp_path):
     assert (o.normal, o.offset_mm, o.offset_n, o.offset_sigma_mm) == ((0.0, 0.0, -1.0), -0.2, 321, 0.001)
 
 
-def test_stickers_of_older_files_are_read_unused(tmp_path):
+def test_an_older_markers_file_is_refused_until_cloudet_migrate_converts_it(tmp_path):
     """Versions 1 and 2 stored a sticker at the black print's height (or at the
-    face): there is no silver-dot point to convert to. Such stickers are kept
-    as not used (a sticker export replaces them); cones are read as they are."""
+    face): there is no silver-dot point to convert to. Reading such a file says
+    to run cloudet migrate; the migration keeps those stickers as not used (a
+    sticker export replaces them) and the cones as they are."""
+    from cloudet.project.schema import migrate_project
     from cloudet.registration import markers_path
 
     path = markers_path(tmp_path)
     path.parent.mkdir(parents=True)
+    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
     for version in (1, 2):
         path.write_text(json.dumps({"version": version, "observations": [
             {"scan": "a", "marker": "T1", "xyz": [1, 2, 3]},
-            {"scan": "a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker", "normal": [0, 0, 1], "offset_mm": 0.3},
+            {"scan": "a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker", "normal": [0, 0, 1],
+             "offset_mm": 0.3, "note": "mine"},
         ]}))
+        with pytest.raises(ValueError, match="cloudet migrate"):
+            load_markers(tmp_path)
+        assert migrate_project(tmp_path, dry_run=True) == [str(path)]
+        assert json.loads(path.read_text())["version"] == version  # a dry run writes nothing
+        assert migrate_project(tmp_path) == [str(path)]
+        assert migrate_project(tmp_path) == []                       # converted once
         cone, st = load_markers(tmp_path).observations
         assert cone.use and cone.xyz == (1.0, 2.0, 3.0)
-        assert not st.use and st.xyz == (1.0, 2.0, 3.3) and f"version {version}" in st.note
-        save_markers(tmp_path, load_markers(tmp_path))      # written back as version 3 ...
+        assert not st.use and st.xyz == (1.0, 2.0, 3.3)
+        assert st.note == f"version {version} sticker: not at its silver dot; not used, export the stickers again (mine)"
         doc = json.loads(path.read_text())
-        doc["observations"][1]["use"] = True                 # ... and set to use by hand
+        doc["observations"][1]["use"] = True                 # set to use by hand
         path.write_text(json.dumps(doc))
         again = load_markers(tmp_path).observations[1]
         assert not again.use and again.note == st.note       # still unused; the note once
@@ -455,6 +467,21 @@ def test_stickers_of_older_files_are_read_unused(tmp_path):
     path.write_text(json.dumps({"version": 3, "observations": [
         {"scan": "a", "marker": "S002", "xyz": [1, 2, 3], "class": "sticker"}]}))
     assert not load_markers(tmp_path).observations[0].use
+
+
+def test_cloudet_migrate_converts_the_groups_of_every_scan_of_a_multi_scan_project(tmp_path):
+    from cloudet.project.schema import migrate_project
+
+    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
+    for phase in ("scans", "measure"):
+        g = tmp_path / phase / "a" / "groups"
+        g.mkdir(parents=True)
+        (g / "group_000.json").write_text(json.dumps({"group_id": 0, "fit": {"planes": [
+            {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -2.0]}]}}))
+    changed = migrate_project(tmp_path)
+    assert sorted(Path(p).parts[-4] for p in changed) == ["measure", "scans"]
+    assert migrate_project(tmp_path) == []
 
 
 def _dot_cloud(rng, center=(5.0, -3.0), tilt_deg=1.0, face_z=0.25, dot_h=0.2, black_h=0.3,

@@ -181,3 +181,12 @@ def test_read_markers_csv_error_names_the_file(tmp_path):
     p.write_text("s,m,1,2,x\n")
     with pytest.raises(ValueError, match="bad.csv"):
         read_markers_csv(p)
+
+
+def test_an_older_file_of_cones_only_reads_as_it_did(tmp_path):
+    """Versions 1 and 2 differ from 3 only in where a sticker is: cones need no conversion."""
+    p = markers_path(tmp_path)
+    p.parent.mkdir()
+    p.write_text(json.dumps({"observations": [{"scan": "a", "marker": "T1", "xyz": [1, 2, 3], "use": False}]}))
+    o, = load_markers(tmp_path).observations
+    assert (o.marker, o.xyz, o.use, o.kind) == ("T1", (1.0, 2.0, 3.0), False, "cone")

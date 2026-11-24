@@ -168,7 +168,11 @@ Rewrites legacy schema keys to the current form:
 
 Always scans `<project>/groups/group_*.json`. Without `--recipe` / `--geometry`,
 also migrates `geometry_recipe.json` / `recipe.json` / `geometry.json` under the
-project when present. `--dry-run` lists files that would change without writing.
+project when present. A multi-scan project (`scans.json`) also migrates every
+scan folder (`scans/<id>/`, `measure/<id>/`) and a `registration/markers.json`
+of version 1 or 2 (its stickers have no silver-dot point: they are kept as not
+used until the next sticker export; reading such a file says to migrate it).
+`--dry-run` lists files that would change without writing.
 
 | Argument | Description |
 |----------|-------------|

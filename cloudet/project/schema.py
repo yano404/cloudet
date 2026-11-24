@@ -358,9 +358,31 @@ def migrate_project(
     geometry_path: str | Path | None = None,
     dry_run: bool = False,
 ) -> list[str]:
-    """Migrate group docs and optional recipe/geometry files. Returns changed paths."""
+    """Migrate group docs and optional recipe/geometry files. Returns changed paths.
+
+    A multi-scan project (``scans.json``) also migrates every scan folder
+    (``scans/<id>/``, ``measure/<id>/``) and ``registration/markers.json``
+    (older versions: :func:`cloudet.registration.markers.migrate_markers_doc`).
+    """
     root = Path(project_dir)
     changed: list[str] = []
+    if (root / "scans.json").is_file():
+        from cloudet.project.osfiles import list_dir
+        from cloudet.registration.markers import markers_path, migrate_markers_doc
+
+        for phase in ("scans", "measure"):
+            if (root / phase).is_dir():
+                for d in list_dir(root / phase):
+                    if d.is_dir():
+                        changed += migrate_project(d, dry_run=dry_run)
+        mp = markers_path(root)
+        if mp.is_file():
+            with open(mp, encoding="utf-8") as f:
+                new_doc = migrate_markers_doc(json.load(f))
+            if new_doc is not None:
+                changed.append(str(mp))
+                if not dry_run:
+                    _atomic_write_json(mp, new_doc)
 
     groups_dir = root / "groups"
     if groups_dir.is_dir():
