@@ -91,11 +91,18 @@ class UvPanel:
         self.uv_meta_label.setWordWrap(True)
         lay.addWidget(self.uv_meta_label)
 
-        def _mini_card(heading: str, *, expanded: bool = True) -> tuple[QFrame, QVBoxLayout]:
-            return _make_collapsible_card(heading, expanded=expanded)
+        self._build_uv_display_card(lay)
+        self._build_uv_selection_card(lay, dock)
+        self._build_uv_plots(lay)
 
-        # ---- Display + Map view (side by side) --------------------------
-        disp_card, disp_lay = _mini_card("DISPLAY")
+        dock.setWidget(w)
+        dock.setMinimumWidth(360)
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.uv_dock = dock
+
+    def _build_uv_display_card(self, lay: QVBoxLayout) -> None:
+        """DISPLAY: residual-map bin size and range, Apply display."""
+        disp_card, disp_lay = _make_collapsible_card("DISPLAY", expanded=True)
         disp_form = QFormLayout()
         disp_form.setContentsMargins(0, 0, 0, 0)
         disp_form.setSpacing(4)
@@ -148,8 +155,9 @@ class UvPanel:
         top_row.addWidget(disp_card, 1)
         lay.addLayout(top_row)
 
-        # ---- Selection + circular features (one card: shared Φ) ----------
-        sel_card, sel_lay = _mini_card("SELECTION")
+    def _build_uv_selection_card(self, lay: QVBoxLayout, dock: QDockWidget) -> None:
+        """SELECTION: refit / clear on the u-v rectangle, Φ, Fit marker and the circular-feature controls."""
+        sel_card, sel_lay = _make_collapsible_card("SELECTION", expanded=True)
         sel_hint = QLabel(
             "Cmd/Ctrl+drag on the map to select; handles resize the rectangle. "
             "Markers: set Φ, then Fit marker on a selected rim band, or Fit "
@@ -227,6 +235,8 @@ class UvPanel:
         self.win.feature_panel._build_feature_controls(sel_lay, fit_marker_btn=self.uv_fit_circle_btn)
         lay.addWidget(sel_card)
 
+    def _build_uv_plots(self, lay: QVBoxLayout) -> None:
+        """The residual map with its colour bar, and the histogram (or why pyqtgraph is missing)."""
         try:
             import pyqtgraph as pg
 
@@ -278,10 +288,6 @@ class UvPanel:
             lay.addWidget(err)
             lay.addStretch(1)
 
-        dock.setWidget(w)
-        dock.setMinimumWidth(360)
-        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.win.uv_dock = dock
     def _uv_bin_mm_value(self) -> float:
         if self.uv_bin_mm_spin is not None:
             return max(float(self.uv_bin_mm_spin.value()), 0.1)

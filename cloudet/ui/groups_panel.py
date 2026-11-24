@@ -393,6 +393,22 @@ class GroupsPanel:
         fit_kind_row.addWidget(self.fit_kind_cb, stretch=1)
         p_lay.addLayout(fit_kind_row)
 
+        self._build_diameter_box(p_lay)
+        self._sync_fit_kind_widgets()
+
+        self.snap_front_cb = QCheckBox("Pick nearer surface")
+        self.snap_front_cb.setChecked(True)
+        self.snap_front_cb.setToolTip(
+            "Point clouds have visual gaps, so a pick can land on a farther "
+            "surface. When on, re-snap to the nearer surface on the view ray. "
+            "Use > / < after P to step farther / nearer."
+        )
+        p_lay.addWidget(self.snap_front_cb)
+        gl.addWidget(pick_card)
+
+
+    def _build_diameter_box(self, p_lay) -> None:
+        """PICK: the cylinder Fit diameter (Fix Φ, Φ) and its hint."""
         self.diam_box = QWidget()
         diam_box_lay = QVBoxLayout(self.diam_box)
         diam_box_lay.setContentsMargins(0, 0, 0, 0)
@@ -423,18 +439,6 @@ class GroupsPanel:
         cyl_hint.setWordWrap(True)
         diam_box_lay.addWidget(cyl_hint)
         p_lay.addWidget(self.diam_box)
-        self._sync_fit_kind_widgets()
-
-        self.snap_front_cb = QCheckBox("Pick nearer surface")
-        self.snap_front_cb.setChecked(True)
-        self.snap_front_cb.setToolTip(
-            "Point clouds have visual gaps, so a pick can land on a farther "
-            "surface. When on, re-snap to the nearer surface on the view ray. "
-            "Use > / < after P to step farther / nearer."
-        )
-        p_lay.addWidget(self.snap_front_cb)
-        gl.addWidget(pick_card)
-
     def _build_depth_card(self, gl: QVBoxLayout) -> None:
         """DEPTH: stepping a pick nearer / farther on the view ray."""
         pick_badge = QLabel(" P  PICK ")
@@ -583,6 +587,15 @@ class GroupsPanel:
 
     def _build_detection_card(self, settings_body_layout: QVBoxLayout, d) -> None:
         """DETECTION: the pick / fit settings (PickParams)."""
+        self._make_initial_plane_controls(d)
+        self._make_face_controls(d)
+        self._make_backend_controls(d)
+        det_card, det_form = self._detection_form_rows()
+        self._detection_cylinder_rows(det_form, d)
+        settings_body_layout.addWidget(det_card)
+
+    def _make_initial_plane_controls(self, d) -> None:
+        """DETECTION, stage 1: the controls of the initial plane near the click (PickParams)."""
         self.s_radius = _dspin(
             d.local_radius_mm,
             tip_text=_setting_tip(
@@ -644,6 +657,8 @@ class GroupsPanel:
                 smaller="accepts initial planes supported by fewer points",
             ),
         )
+    def _make_face_controls(self, d) -> None:
+        """DETECTION, stage 2: the controls of the full connected face."""
         self.s_accthr = _dspin(
             d.accumulate_threshold_mm,
             tip_text=_setting_tip(
@@ -719,6 +734,8 @@ class GroupsPanel:
             ),
         )
         self.s_maxinplane.setSuffix(" mm")
+    def _make_backend_controls(self, d) -> None:
+        """DETECTION: the RANSAC and compute backends."""
         self.s_backend = QComboBox()
         self.s_backend.addItem("built-in (GPU)", "seeded")
         self.s_backend.addItem("built-in (CPU)", "seeded_cpu")
@@ -756,6 +773,8 @@ class GroupsPanel:
             )
         )
 
+    def _detection_form_rows(self):
+        """The DETECTION card with the rows of stages 1 and 2; returns (card, form)."""
         det_card, det_box, det_form = _settings_card(
             "DETECTION",
             "P first estimates a plane near the click, then extracts the full "
@@ -831,7 +850,10 @@ class GroupsPanel:
             self._settings_label("Maximum refinement rounds", self.s_maxexp.toolTip()),
             self.s_maxexp,
         )
+        return det_card, det_form
 
+    def _detection_cylinder_rows(self, det_form, d) -> None:
+        """DETECTION, stage 3: the cylinder shell controls and their rows."""
         cyl_stage = QLabel(
             "<b>3  CYLINDER SHELL</b>  <small>DUCT / PIPE PICK</small>"
         )
@@ -874,10 +896,47 @@ class GroupsPanel:
             self._settings_label("Cylinder axial half-length", self.s_cyl_axial.toolTip()),
             self.s_cyl_axial,
         )
-        settings_body_layout.addWidget(det_card)
 
     def _build_display_card(self, settings_body_layout: QVBoxLayout, v) -> None:
         """DISPLAY: view-only settings (ViewSettings)."""
+        self._make_display_controls(v)
+        view_card, _view_box, view_form = _settings_card(
+            "DISPLAY",
+            "View only. Does not change pick geometry or fit results.",
+        )
+        view_form.addRow(
+            self._settings_label("Display voxel size", self.s_voxel.toolTip()),
+            self.s_voxel,
+        )
+        view_form.addRow(
+            self._settings_label("Maximum displayed points", self.s_maxdisp.toolTip()),
+            self.s_maxdisp,
+        )
+        view_form.addRow(
+            self._settings_label("Maximum points per overlay scan", self.s_maxoverlay.toolTip()),
+            self.s_maxoverlay,
+        )
+        view_form.addRow(
+            self._settings_label("Display downsampling method", self.s_ds_backend.toolTip()),
+            self.s_ds_backend,
+        )
+        view_form.addRow(
+            self._settings_label("Source cloud point size", self.s_ptsize.toolTip()),
+            self.s_ptsize,
+        )
+        view_form.addRow(
+            self._settings_label("Active group point size", self.s_active_pt.toolTip()),
+            self.s_active_pt,
+        )
+        view_form.addRow(
+            self._settings_label("Other groups point size", self.s_inactive_pt.toolTip()),
+            self.s_inactive_pt,
+        )
+        settings_body_layout.addWidget(view_card)
+
+
+    def _make_display_controls(self, v) -> None:
+        """DISPLAY: the view-only controls (ViewSettings)."""
         self.s_voxel = _dspin(
             v.display_voxel_size_mm,
             tip_text=_setting_tip(
@@ -971,41 +1030,6 @@ class GroupsPanel:
             ),
         )
         self.s_inactive_pt.setSuffix(" px")
-
-        view_card, _view_box, view_form = _settings_card(
-            "DISPLAY",
-            "View only. Does not change pick geometry or fit results.",
-        )
-        view_form.addRow(
-            self._settings_label("Display voxel size", self.s_voxel.toolTip()),
-            self.s_voxel,
-        )
-        view_form.addRow(
-            self._settings_label("Maximum displayed points", self.s_maxdisp.toolTip()),
-            self.s_maxdisp,
-        )
-        view_form.addRow(
-            self._settings_label("Maximum points per overlay scan", self.s_maxoverlay.toolTip()),
-            self.s_maxoverlay,
-        )
-        view_form.addRow(
-            self._settings_label("Display downsampling method", self.s_ds_backend.toolTip()),
-            self.s_ds_backend,
-        )
-        view_form.addRow(
-            self._settings_label("Source cloud point size", self.s_ptsize.toolTip()),
-            self.s_ptsize,
-        )
-        view_form.addRow(
-            self._settings_label("Active group point size", self.s_active_pt.toolTip()),
-            self.s_active_pt,
-        )
-        view_form.addRow(
-            self._settings_label("Other groups point size", self.s_inactive_pt.toolTip()),
-            self.s_inactive_pt,
-        )
-        settings_body_layout.addWidget(view_card)
-
     def _build_settings_help(self, swl: QVBoxLayout) -> None:
         """HELP: the text of the setting under the pointer."""
         help_card = QFrame()
