@@ -19,14 +19,13 @@ Layout::
       cache/               optional VoxelHashGrid / display-downsample
                            acceleration (not required to reload groups;
                            rebuilt if missing or stale)
-      groups/
-        group_000.ply          points, double precision
-        group_000.json         metadata + fit summary (no pickle anywhere)
-        group_000_indices.npy  indices into the source cloud (plain npy)
-        group_000_p0_indices.npy  optional: inliers used to fit plane p0
-        group_000_p1_indices.npy  optional: inliers used to fit plane p1
-        group_000_cyl0_indices.npy  optional: inliers used to fit cylinder 0
-        group_000_cir0_indices.npy  optional: inliers used to fit circle 0
+      groups/                  see cloudet.project.group_files
+        group_000.json            metadata + fit summary; names the files below
+        group_000_s3.ply          points, double precision (s3: the generation)
+        group_000_s3_indices.npy  indices into the source cloud (plain npy)
+        group_000_s3_p0_indices.npy   optional: inliers used to fit plane p0
+        group_000_s3_cyl0_indices.npy optional: inliers used to fit cylinder 0
+        group_000_s3_cir0_indices.npy optional: inliers used to fit circle 0
 
 Reproducibility rule: everything needed to interpret the groups is baked
 into manifest.json / group json at save time; nothing depends on the
@@ -54,11 +53,10 @@ from cloudet.project.schema import (
     circle_to_json,
     cylinder_from_json,
     cylinder_to_json,
-    migrate_group_doc,
     plane_from_json,
     plane_to_json,
 )
-from cloudet.project.osfiles import glob_files
+from cloudet.project.group_files import GroupFiles, GroupWriter, commit_groups, recover, scan_group_docs, scan_group_files, warn_unreadable
 
 __all__ = [
     "SourceInfo",
@@ -69,6 +67,7 @@ __all__ = [
     "FittedCylinder",
     "FittedCircle",
     "save_group",
+    "stage_group",
     "save_manifest",
     "load_manifest",
     "load_group_indices",
@@ -76,9 +75,6 @@ __all__ = [
     "load_plane_inlier_indices",
     "load_cylinder_inlier_indices",
     "load_circle_inlier_indices",
-    "plane_inlier_indices_path",
-    "cylinder_inlier_indices_path",
-    "circle_inlier_indices_path",
     "load_group_doc",
     "load_group_docs",
     "load_group_fit",
@@ -401,6 +397,58 @@ def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
     return out
 
 
+def stage_group(
+    writer: GroupWriter,
+    group_id: int,
+    name: str,
+    points: np.ndarray,
+    indices: np.ndarray | None,
+    coarse_plane: np.ndarray | None,
+    clicked: np.ndarray | None,
+    color: np.ndarray | None = None,
+    detection: PickParams | None = None,
+    fit_summary: dict | None = None,
+) -> None:
+    """Write one group's files through ``writer`` (its generation), the json last as
+    ``.json.tmp``: :func:`cloudet.project.group_files.commit_groups` commits it.
+
+    When ``fit_summary`` planes / cylinders / circles carry ``inlier_local``
+    (indices into ``indices``) or ``inlier_source`` (indices into the source
+    cloud), each entity's inliers are written too. File names are the
+    writer's; names in ``fit_summary`` are not looked at.
+    """
+    if int(group_id) != writer.gid:
+        raise ValueError(f"group {group_id} written through the writer of group {writer.gid}")
+    ply = writer.create("ply")
+    write_ply_xyz(ply, points)
+    writer.done(ply)
+
+    indices_name = None
+    if indices is not None:
+        path = writer.create("indices")
+        with open(path, "wb") as f:
+            np.save(f, np.asarray(indices, dtype=np.int64))
+        writer.done(path)
+        indices_name = path.name
+
+    writer.write_json({
+        "version": 1,
+        "units": "mm",
+        "group_id": int(group_id),
+        "name": str(name),
+        "num_points": int(len(points)),
+        "ply_file": ply.name,
+        "indices_file": indices_name,
+        "coarse_plane": None if coarse_plane is None else np.asarray(coarse_plane).tolist(),
+        "clicked": None if clicked is None else np.asarray(clicked).tolist(),
+        "color": None if color is None else np.asarray(color).tolist(),
+        "detection": None if detection is None else asdict(detection),
+        "fit": _write_fit_inlier_files(writer, indices, fit_summary),
+        "software": {"cloudet": cloudet.__version__},
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    })
+
+
 def save_group(
     project_dir: str | Path,
     group_id: int,
@@ -413,136 +461,74 @@ def save_group(
     detection: PickParams | None = None,
     fit_summary: dict | None = None,
 ) -> Path:
-    """Write one group (ply + json + optional indices.npy). Returns json path.
+    """Save one group in ``project_dir/groups`` (a one-group
+    :func:`~cloudet.project.group_files.commit_groups`). Returns its json path."""
+    def stage(stager) -> None:
+        stage_group(stager.group(group_id), group_id, name, points, indices, coarse_plane, clicked,
+                    color=color, detection=detection, fit_summary=fit_summary)
 
-    When ``fit_summary`` planes / cylinders / circles carry ``inlier_local``
-    (indices into ``indices``) or ``inlier_source`` (indices into the source
-    cloud), each entity is also written as
-    ``group_{id:03d}_{p|cyl|cir}{k}_indices.npy``.
-    """
-    groups_dir = Path(project_dir) / "groups"
-    groups_dir.mkdir(parents=True, exist_ok=True)
-
-    ply_name = f"group_{group_id:03d}.ply"
-    write_ply_xyz(groups_dir / ply_name, points)
-
-    indices_name = None
-    if indices is not None:
-        indices_name = f"group_{group_id:03d}_indices.npy"
-        np.save(groups_dir / indices_name, np.asarray(indices, dtype=np.int64))
-
-    doc = {
-        "version": 1,
-        "units": "mm",
-        "group_id": int(group_id),
-        "name": str(name),
-        "num_points": int(len(points)),
-        "ply_file": ply_name,
-        "indices_file": indices_name,
-        "coarse_plane": None if coarse_plane is None else np.asarray(coarse_plane).tolist(),
-        "clicked": None if clicked is None else np.asarray(clicked).tolist(),
-        "color": None if color is None else np.asarray(color).tolist(),
-        "detection": None if detection is None else asdict(detection),
-        "fit": _write_fit_inlier_files(project_dir, group_id, indices, fit_summary),
-        "software": {"cloudet": cloudet.__version__},
-        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    json_path = groups_dir / f"group_{group_id:03d}.json"
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2)
-    return json_path
+    commit_groups(Path(project_dir), stage, replaced={int(group_id)})
+    return Path(project_dir) / "groups" / f"group_{int(group_id):03d}.json"
 
 
 def prune_groups(project_dir: str | Path, keep_ids) -> list[Path]:
-    """Delete the files of saved groups whose id is not in ``keep_ids``.
+    """Delete the saved groups whose id is not in ``keep_ids`` (readable ones;
+    unreadable groups and files that are not cloudet's are kept). Returns the
+    json paths of the deleted groups.
 
     For a session that holds every saved group (loaded or switched in), so
     groups deleted in the session do not come back on the next load.
     """
-    groups_dir = Path(project_dir) / "groups"
-    if not groups_dir.is_dir():
+    d = Path(project_dir)
+    if not (d / "groups").is_dir():
         return []
     keep = {int(k) for k in keep_ids}
-    removed = []
-    for js in glob_files(groups_dir, "group_*.json"):
-        try:
-            gid = int(js.stem.split("_")[1])
-        except (IndexError, ValueError):
-            continue
-        if gid in keep:
-            continue
-        stem = f"group_{gid:03d}"
-        for p in list(glob_files(groups_dir, f"{stem}.*")) + list(glob_files(groups_dir, f"{stem}_*")):
-            p.unlink()
-            removed.append(p)
-    return removed
+    groups, _bad = scan_group_files(d)
+    drop = sorted(g.gid for g in groups if g.gid not in keep)
+    if drop:
+        commit_groups(d, lambda stager: None, replaced=drop)
+    return [d / "groups" / f"group_{gid:03d}.json" for gid in drop]
 
 
-def load_group_indices(project_dir: str | Path, group_id: int) -> np.ndarray | None:
-    path = Path(project_dir) / "groups" / f"group_{group_id:03d}_indices.npy"
-    if not path.exists():
+def _group_files(project_dir: str | Path, group_id: int) -> GroupFiles | None:
+    """The readable group ``group_id`` of ``project_dir`` (None: no such group; raises when unreadable)."""
+    groups, bad = scan_group_files(Path(project_dir))
+    for g in groups:
+        if g.gid == int(group_id):
+            return g
+    if int(group_id) in bad:
+        raise ValueError(bad[int(group_id)])
+    return None
+
+
+def load_group_indices(project_dir: str | Path, group_id: int, files: GroupFiles | None = None) -> np.ndarray | None:
+    """The group's indices into the source cloud (None: written without them).
+    ``files``: the group as already read (its json is not read again)."""
+    files = files if files is not None else _group_files(project_dir, group_id)
+    if files is None or files.indices is None:
         return None
-    return np.load(path)  # plain int64 npy, no pickle
+    return np.load(files.indices)  # plain int64 npy, no pickle
 
 
-def plane_inlier_indices_path(
-    project_dir: str | Path, group_id: int, plane_index: int
-) -> Path:
-    return (
-        Path(project_dir)
-        / "groups"
-        / f"group_{int(group_id):03d}_p{int(plane_index)}_indices.npy"
-    )
+def _load_inliers(project_dir, group_id: int, kind: str, index: int) -> np.ndarray | None:
+    files = _group_files(project_dir, group_id)
+    path = None if files is None else files.inliers.get((kind, int(index)))
+    return None if path is None else np.load(path)
 
 
-def cylinder_inlier_indices_path(
-    project_dir: str | Path, group_id: int, cylinder_index: int
-) -> Path:
-    return (
-        Path(project_dir)
-        / "groups"
-        / f"group_{int(group_id):03d}_cyl{int(cylinder_index)}_indices.npy"
-    )
-
-
-def circle_inlier_indices_path(
-    project_dir: str | Path, group_id: int, circle_index: int
-) -> Path:
-    return (
-        Path(project_dir)
-        / "groups"
-        / f"group_{int(group_id):03d}_cir{int(circle_index)}_indices.npy"
-    )
-
-
-def load_plane_inlier_indices(
-    project_dir: str | Path, group_id: int, plane_index: int
-) -> np.ndarray | None:
+def load_plane_inlier_indices(project_dir: str | Path, group_id: int, plane_index: int) -> np.ndarray | None:
     """Indices into the source cloud used to fit one plane (int64 npy)."""
-    path = plane_inlier_indices_path(project_dir, group_id, plane_index)
-    if not path.exists():
-        return None
-    return np.load(path)
+    return _load_inliers(project_dir, group_id, "planes", plane_index)
 
 
-def load_cylinder_inlier_indices(
-    project_dir: str | Path, group_id: int, cylinder_index: int
-) -> np.ndarray | None:
+def load_cylinder_inlier_indices(project_dir: str | Path, group_id: int, cylinder_index: int) -> np.ndarray | None:
     """Indices into the source cloud used to fit one cylinder (int64 npy)."""
-    path = cylinder_inlier_indices_path(project_dir, group_id, cylinder_index)
-    if not path.exists():
-        return None
-    return np.load(path)
+    return _load_inliers(project_dir, group_id, "cylinders", cylinder_index)
 
 
-def load_circle_inlier_indices(
-    project_dir: str | Path, group_id: int, circle_index: int
-) -> np.ndarray | None:
+def load_circle_inlier_indices(project_dir: str | Path, group_id: int, circle_index: int) -> np.ndarray | None:
     """Indices into the source cloud used to fit one circle (int64 npy)."""
-    path = circle_inlier_indices_path(project_dir, group_id, circle_index)
-    if not path.exists():
-        return None
-    return np.load(path)
+    return _load_inliers(project_dir, group_id, "circles", circle_index)
 
 
 def _source_inliers_from_entry(
@@ -565,119 +551,43 @@ def _source_inliers_from_entry(
     return None
 
 
-def _write_kind_inlier_files(
-    *,
-    project_dir: Path,
-    group_id: int,
-    group_indices: np.ndarray | None,
-    summary_entries: list,
-    src_entries: list,
-    index_key: str,
-    path_fn,
-    label_kind: str,
-    written: set[str],
-) -> None:
-    for i, entry in enumerate(summary_entries):
-        if not isinstance(entry, dict):
-            continue
-        idx_i = int(entry.get(index_key, i))
-        src = (
-            src_entries[i]
-            if i < len(src_entries) and isinstance(src_entries[i], dict)
-            else {}
-        )
-        path = path_fn(project_dir, group_id, idx_i)
-        label = f"group {group_id} {label_kind}{idx_i}"
-        idx = _source_inliers_from_entry(src, group_indices, label=label)
-        if idx is None:
-            if path.exists():
-                path.unlink()
-            entry.pop("inlier_indices_file", None)
-            entry.pop("inlier_n", None)
-            continue
-        np.save(path, idx)
-        written.add(path.name)
-        entry["inlier_indices_file"] = path.name
-        entry["inlier_n"] = int(len(idx))
-        if "n_points" not in entry:
-            entry["n_points"] = int(len(idx))
+_ENTITY_KINDS = (("planes", "p", "plane_index"), ("cylinders", "cyl", "cylinder_index"),
+                 ("circles", "cir", "circle_index"))
 
 
-def _cleanup_kind_inlier_files(
-    groups_dir: Path, group_id: int, kind_token: str, written: set[str]
-) -> None:
-    """Remove stale ``group_XXX_{kind}<k>_indices.npy`` not rewritten this save (cloudet's names only)."""
-    import re
-
-    own = re.compile(rf"group_{int(group_id):03d}_{kind_token}\d+_indices\.npy")
-    for leftover in glob_files(groups_dir, f"group_{int(group_id):03d}_{kind_token}*_indices.npy"):
-        if own.fullmatch(leftover.name) and leftover.name not in written:
-            leftover.unlink()
-
-
-def _write_fit_inlier_files(
-    project_dir: str | Path,
-    group_id: int,
-    group_indices: np.ndarray | None,
-    fit_summary: dict | None,
-) -> dict | None:
-    """Persist per-entity inliers next to the group; return JSON-safe fit."""
+def _write_fit_inlier_files(writer: GroupWriter, group_indices: np.ndarray | None,
+                            fit_summary: dict | None) -> dict | None:
+    """Write each entity's inliers through ``writer``; return the JSON-safe fit naming them
+    (``inlier_indices_file`` null for an entity without inliers)."""
     summary = _jsonable_fit_summary(fit_summary)
-    if not summary:
+    if not summary or not isinstance(summary, dict):
         return summary
-    groups_dir = Path(project_dir) / "groups"
-    groups_dir.mkdir(parents=True, exist_ok=True)
     gidx = None if group_indices is None else np.asarray(group_indices, dtype=np.int64)
     raw = fit_summary or {}
-    written: set[str] = set()
-
-    if isinstance(summary.get("planes"), list):
-        _write_kind_inlier_files(
-            project_dir=Path(project_dir),
-            group_id=group_id,
-            group_indices=gidx,
-            summary_entries=summary["planes"],
-            src_entries=list(raw.get("planes") or []),
-            index_key="plane_index",
-            path_fn=plane_inlier_indices_path,
-            label_kind="p",
-            written=written,
-        )
-    _cleanup_kind_inlier_files(groups_dir, group_id, "p", written)
-
-    if isinstance(summary.get("cylinders"), list):
-        _write_kind_inlier_files(
-            project_dir=Path(project_dir),
-            group_id=group_id,
-            group_indices=gidx,
-            summary_entries=summary["cylinders"],
-            src_entries=list(raw.get("cylinders") or []),
-            index_key="cylinder_index",
-            path_fn=cylinder_inlier_indices_path,
-            label_kind="cyl",
-            written=written,
-        )
-    _cleanup_kind_inlier_files(groups_dir, group_id, "cyl", written)
-
-    if isinstance(summary.get("circles"), list):
-        _write_kind_inlier_files(
-            project_dir=Path(project_dir),
-            group_id=group_id,
-            group_indices=gidx,
-            summary_entries=summary["circles"],
-            src_entries=list(raw.get("circles") or []),
-            index_key="circle_index",
-            path_fn=circle_inlier_indices_path,
-            label_kind="cir",
-            written=written,
-        )
-    _cleanup_kind_inlier_files(groups_dir, group_id, "cir", written)
-
+    for kind, tok, index_key in _ENTITY_KINDS:
+        entries = summary.get(kind)
+        if not isinstance(entries, list):
+            continue
+        src_entries = list(raw.get(kind) or [])
+        for i, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            idx_i = int(entry.get(index_key, i))
+            src = src_entries[i] if i < len(src_entries) and isinstance(src_entries[i], dict) else {}
+            idx = _source_inliers_from_entry(src, gidx, label=f"group {writer.gid} {tok}{idx_i}")
+            entry.pop("inlier_n", None)
+            if idx is None:
+                entry["inlier_indices_file"] = None
+                continue
+            path = writer.create(tok, idx_i)
+            with open(path, "wb") as f:
+                np.save(f, idx)
+            writer.done(path)
+            entry["inlier_indices_file"] = path.name
+            entry["inlier_n"] = int(len(idx))
+            if "n_points" not in entry:
+                entry["n_points"] = int(len(idx))
     return summary
-
-
-# Backward-compatible alias (tests / older call sites).
-_write_plane_inlier_files = _write_fit_inlier_files
 
 
 @dataclass(frozen=True)
@@ -714,23 +624,18 @@ class FittedCircle:
 
 
 def load_group_doc(project_dir: str | Path, group_id: int) -> dict | None:
-    """Load one ``groups/group_{id:03d}.json`` document, or None if missing."""
-    path = Path(project_dir) / "groups" / f"group_{int(group_id):03d}.json"
-    if not path.exists():
-        return None
-    with open(path, encoding="utf-8") as f:
-        return migrate_group_doc(json.load(f))
+    """The document of group ``group_id`` (None if there is none; raises when it is unreadable)."""
+    files = _group_files(project_dir, group_id)
+    return None if files is None else files.doc
 
 
 def load_group_docs(project_dir: str | Path) -> list[dict]:
-    """Readable ``groups/group_*.json`` documents (sorted by group_id).
+    """Readable group documents (sorted by group_id).
 
-    Readability is decided once, in :func:`cloudet.project.group_files.scan_group_docs`;
+    Readability is decided once, in :func:`cloudet.project.group_files.scan_group_files`;
     unreadable groups are skipped with a warning, so one broken file does not
     stop registration, markers or the CLI.
     """
-    from cloudet.project.group_files import recover, scan_group_docs, warn_unreadable
-
     recover(Path(project_dir))
     groups_dir = Path(project_dir) / "groups"
     if not groups_dir.is_dir():
@@ -744,19 +649,25 @@ def load_group_fit(
     project_dir: str | Path,
     group_id: int,
     group_indices: np.ndarray | None = None,
+    files: GroupFiles | None = None,
 ) -> dict | None:
-    """Restore ``fit`` (planes, cylinders, circles) from a saved group JSON.
+    """Restore ``fit`` (planes, cylinders, circles) from a saved group.
 
-    Attaches inlier arrays when ``group_*_{p|cyl|cir}*_indices.npy`` exist.
-    Returns None when the group has no fit entities. An entity that cannot be
-    read raises (the caller marks the whole group unreadable).
+    Attaches each entity's inliers from the file its json names. Returns None
+    when the group has no fit entities. An entity that cannot be read raises
+    (the caller marks the whole group unreadable). ``files``: the group as
+    already read (its json is not read again).
     """
-    doc = load_group_doc(project_dir, group_id)
-    if not doc:
+    files = files if files is not None else _group_files(project_dir, group_id)
+    if files is None:
         return None
-    fit = doc.get("fit")
+    fit = files.doc.get("fit")
     if not isinstance(fit, dict):
         return None
+
+    def _stored(kind: str, index: int) -> np.ndarray | None:
+        path = files.inliers.get((kind, int(index)))
+        return None if path is None else np.load(path)
 
     gidx = None if group_indices is None else np.asarray(group_indices, dtype=np.int64)
     sorter = None  # stable argsort of gidx, made on first use
@@ -794,7 +705,7 @@ def load_group_fit(
             plane_from_json(p)  # raises: a group is never loaded with planes dropped
             entry = dict(p)
             pi = int(entry.get("plane_index", 0))
-            _attach_inliers(entry, load_plane_inlier_indices(project_dir, group_id, pi))
+            _attach_inliers(entry, _stored("planes", pi))
             planes.append(entry)
 
     cylinders: list[dict] = []
@@ -803,9 +714,7 @@ def load_group_fit(
         entry = dict(c)
         entry.update(cylinder_to_json(cyl))
         ci = int(entry.get("cylinder_index", 0))
-        _attach_inliers(
-            entry, load_cylinder_inlier_indices(project_dir, group_id, ci)
-        )
+        _attach_inliers(entry, _stored("cylinders", ci))
         cylinders.append(entry)
 
     circles: list[dict] = []
@@ -814,7 +723,7 @@ def load_group_fit(
         entry = dict(c)
         entry.update(circle_to_json(cir))
         ci = int(entry.get("circle_index", 0))
-        _attach_inliers(entry, load_circle_inlier_indices(project_dir, group_id, ci))
+        _attach_inliers(entry, _stored("circles", ci))
         circles.append(entry)
 
     if not planes and not cylinders and not circles:

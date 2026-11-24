@@ -29,14 +29,14 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from cloudet.project.group_files import commit_groups, owned_id, scan_group_docs, warn_unreadable
+from cloudet.project.group_files import PartialCommit, commit_groups, scan_group_files, warn_unreadable
 from cloudet.project.store import (
     SourceInfo,
     _jsonable_fit_summary,
     load_group_fit,
     load_group_indices,
-    save_group,
     save_manifest,
+    stage_group,
 )
 from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER, phase_dir
 from cloudet.project.osfiles import glob_files
@@ -521,12 +521,12 @@ class DiskGroupRepository:
 
     def load(self, phase: str, sid: str) -> LoadedScan:
         d = self.folder(phase, sid)
-        docs, bad = scan_group_docs(d, editable=True)
+        found, bad = scan_group_files(d, editable=True)
         out = []
-        for doc in docs:
-            gid = int(doc["group_id"])
+        for files in found:
+            doc, gid = files.doc, files.gid
             try:
-                indices = load_group_indices(d, gid)
+                indices = load_group_indices(d, gid, files=files)
                 coarse, clicked = doc.get("coarse_plane"), doc.get("clicked")
                 out.append(
                     Group(
@@ -535,7 +535,7 @@ class DiskGroupRepository:
                         indices=indices,
                         clicked=None if not clicked else np.asarray(clicked, dtype=np.float64),
                         coarse_plane=None if not coarse else np.asarray(coarse, dtype=np.float64),
-                        fit=load_group_fit(d, gid, indices),
+                        fit=load_group_fit(d, gid, indices, files=files),
                     )
                 )
             except Exception as e:  # reading one group: any failure makes it unreadable
@@ -549,8 +549,8 @@ class DiskGroupRepository:
         hit = self._peek_cache.get(d)
         if hit is not None and hit[0] == sig:
             return list(hit[1])
-        docs, _bad = scan_group_docs(d, editable=True)
-        out = [GroupSummary.from_doc(doc) for doc in docs]
+        found, _bad = scan_group_files(d, editable=True)
+        out = [GroupSummary.from_doc(g.doc) for g in found]
         self._peek_cache[d] = (_dir_signature(d / "groups"), tuple(out))
         return out
 
@@ -572,10 +572,10 @@ class DiskGroupRepository:
         # PLY header included); nothing after it can turn a done save into an error.
         source = self.source_for(sid) if self.source_for is not None else None
 
-        def write(root: Path) -> None:
+        def stage(stager) -> None:
             for g in groups:
-                save_group(
-                    root, g.id, g.name,
+                stage_group(
+                    stager.group(g.id), g.id, g.name,
                     points=points[g.indices],
                     indices=g.indices,
                     coarse_plane=g.coarse_plane,
@@ -584,12 +584,12 @@ class DiskGroupRepository:
                     fit_summary=None if g.fit is None else thaw(g.fit),
                 )
 
-        commit_groups(d, write, replaced={g.id for g in groups} | delete)
+        commit_groups(d, stage, replaced={g.id for g in groups} | delete)
         if source is not None and detection is not None:
-            n = sum(1 for p in glob_files(d / "groups", "group_*.json") if owned_id(p.name) is not None)
             try:
+                n = len(scan_group_files(d)[0])
                 save_manifest(d, source, detection, n_groups=n)
-            except OSError as e:  # the groups are saved; the manifest is a summary of them
+            except Exception as e:  # the groups are saved; the manifest is a summary of them
                 log.warning("%s: groups saved, but manifest.json could not be written (%s)", d, e)
 
 
@@ -814,21 +814,34 @@ class ProjectModel:
         """Write ``sid`` (default: open scan) if dirty. Returns whether it wrote."""
         self._no_tx("save")
         ph = phase or self._phase
+        partial: PartialCommit | None = None
         with self._command():
             sid = self._sid(sid)
             d = self._docs.get((ph, sid))
             if d is None or not d.dirty:
                 return False
-            self._repo.save(ph, sid, d.changed_groups(), delete=d.deleted_ids())
+            disk = {g.id: g.digest for g in d.groups}
+            try:
+                self._repo.save(ph, sid, d.changed_groups(), delete=d.deleted_ids())
+            except PartialCommit as e:
+                # what reached the disk is saved (kept, not rolled back with the
+                # command): the next save writes only the rest
+                partial = e
+                disk = dict(d.disk)
+                disk.update({g.id: g.digest for g in d.changed_groups() if g.id in e.committed})
+                for gid in e.deleted:
+                    disk.pop(gid, None)
             self._docs[(ph, sid)] = ScanDoc.make(
                 d.groups,
-                disk={g.id: g.digest for g in d.groups},
+                disk=disk,
                 view=d.view,
                 next_group_id=d.next_group_id,
                 unreadable=d.unreadable,
             )
             self._touch("saved", sid)
-            return True
+        if partial is not None:
+            raise partial
+        return True
 
     def save_all(self, *, phase: str | None = None) -> list[str]:
         """Save every dirty scan of ``phase`` (default: current); returns the saved ids.

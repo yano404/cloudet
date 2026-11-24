@@ -742,12 +742,8 @@ def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
     assert np.array_equal(src_cir, group_idx[local_cir])
 
     doc = json.loads((tmp_path / "groups" / "group_003.json").read_text())
-    assert doc["fit"]["cylinders"][0]["inlier_indices_file"] == (
-        "group_003_cyl0_indices.npy"
-    )
-    assert doc["fit"]["circles"][0]["inlier_indices_file"] == (
-        "group_003_cir0_indices.npy"
-    )
+    assert doc["fit"]["cylinders"][0]["inlier_indices_file"] == "group_003_s1_cyl0_indices.npy"
+    assert doc["fit"]["circles"][0]["inlier_indices_file"] == "group_003_s1_cir0_indices.npy"
     assert "inlier_local" not in doc["fit"]["cylinders"][0]
 
     restored = load_group_fit(tmp_path, 3, group_idx)
@@ -775,5 +771,8 @@ def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
             ],
         },
     )
-    assert (tmp_path / "groups" / "group_003_cyl0_indices.npy").exists()
-    assert not (tmp_path / "groups" / "group_003_cir0_indices.npy").exists()
+    doc2 = json.loads((tmp_path / "groups" / "group_003.json").read_text())
+    assert doc2["fit"]["cylinders"][0]["inlier_indices_file"] == "group_003_s2_cyl0_indices.npy"
+    assert "circles" not in doc2["fit"] or not doc2["fit"]["circles"]
+    left = sorted(p.name for p in (tmp_path / "groups").glob("group_003_*_indices.npy"))
+    assert left == ["group_003_s2_cyl0_indices.npy", "group_003_s2_indices.npy"]

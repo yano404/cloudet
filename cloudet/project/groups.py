@@ -10,7 +10,6 @@ Downstream code only relies on this module's ``GroupInfo`` API.
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,20 +49,22 @@ class GroupInfo:
 
 
 def _load_groups(groups_dir: Path) -> list[GroupInfo]:
+    from cloudet.project.group_files import scan_groups_folder, warn_unreadable
+
+    found, bad = scan_groups_folder(groups_dir)
+    warn_unreadable(groups_dir, bad)
     groups = []
-    for meta_path in sorted(glob_files(groups_dir, "group_*.json")):
-        with open(meta_path, encoding="utf-8") as f:
-            entry = json.load(f)
-        ply_path = groups_dir / entry["ply_file"]
-        if not ply_path.exists():
-            raise FileNotFoundError(f"missing point cloud for {meta_path.name}: {ply_path}")
+    for g in found:
+        entry = g.doc
+        if g.ply is None:
+            raise FileNotFoundError(f"group {g.gid} names no point cloud file")
         coarse = entry.get("coarse_plane")
         clicked = entry.get("clicked")
         groups.append(
             GroupInfo(
-                group_id=int(entry["group_id"]),
-                name=str(entry.get("name", f"G{entry['group_id']}")),
-                ply_path=ply_path,
+                group_id=g.gid,
+                name=str(entry.get("name", f"G{g.gid}")),
+                ply_path=g.ply,
                 num_points=int(entry["num_points"]),
                 coarse_plane=np.asarray(coarse, dtype=np.float64) if coarse else None,
                 clicked=np.asarray(clicked, dtype=np.float64) if clicked else None,

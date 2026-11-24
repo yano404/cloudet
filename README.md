@@ -70,10 +70,12 @@ Project layout:
   scans.json       # multi-scan projects: the point clouds (see docs/guide/registration.md)
   registration/    # markers.json (marker observations); transforms.json (planned)
   groups/
-    group_000.ply / .json / _indices.npy
-    group_000_p0_indices.npy   # inliers used to fit p0 (optional)
-    group_000_cyl0_indices.npy # cylinder inliers (optional)
-    group_000_cir0_indices.npy # circle inliers (optional)
+    group_000.json                # the group; names its files below
+    group_000_s3.ply              # points (s3: the generation, new on each save)
+    group_000_s3_indices.npy      # indices into the source cloud
+    group_000_s3_p0_indices.npy   # inliers used to fit p0 (optional)
+    group_000_s3_cyl0_indices.npy # cylinder inliers (optional)
+    group_000_s3_cir0_indices.npy # circle inliers (optional)
     ...
   vtk.log          # when using the GUI
 ```

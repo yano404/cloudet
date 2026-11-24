@@ -210,6 +210,17 @@ def read_ply_count(path: str | Path) -> int:
         return _parse_header(f)[1]
 
 
+def check_ply(path: str | Path) -> int:
+    """Number of vertices of a PLY file; raises if the header cannot be read
+    or a binary payload is shorter than the header says (header only)."""
+    path = Path(path)
+    with open(path, "rb") as f:
+        fmt, n_vertex, props, offset = _parse_header(f)
+    if fmt == "binary_little_endian":
+        _check_binary_payload(path, offset, n_vertex, _vertex_dtype(props).itemsize)
+    return n_vertex
+
+
 def write_ply_xyz(path: str | Path, points: np.ndarray, binary: bool = True) -> None:
     """Write an (N, 3) array as a double-precision PLY point cloud."""
     points = np.ascontiguousarray(np.asarray(points, dtype=np.float64))

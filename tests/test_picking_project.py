@@ -332,8 +332,8 @@ def test_plane_inlier_indices_roundtrip(tmp_path):
     assert np.array_equal(src1, group_idx[local1])
     doc = json.loads((tmp_path / "groups" / "group_002.json").read_text())
     p0, p1 = doc["fit"]["planes"]
-    assert p0["inlier_indices_file"] == "group_002_p0_indices.npy"
-    assert p1["inlier_indices_file"] == "group_002_p1_indices.npy"
+    assert p0["inlier_indices_file"] == "group_002_s1_p0_indices.npy"
+    assert p1["inlier_indices_file"] == "group_002_s1_p1_indices.npy"
     assert p0["inlier_n"] == 4
     assert p1["inlier_n"] == 3
     assert "inlier_local" not in p0
@@ -351,10 +351,11 @@ def test_plane_inlier_indices_roundtrip(tmp_path):
         detection=params,
         fit_summary={"planes": [doc["fit"]["planes"][0] | {"inlier_source": src0}]},
     )
-    assert (tmp_path / "groups" / "group_002_p0_indices.npy").exists()
-    assert not (tmp_path / "groups" / "group_002_p1_indices.npy").exists()
     doc2 = json.loads((tmp_path / "groups" / "group_002.json").read_text())
     assert len(doc2["fit"]["planes"]) == 1
+    assert doc2["fit"]["planes"][0]["inlier_indices_file"] == "group_002_s2_p0_indices.npy"
+    left = sorted(p.name for p in (tmp_path / "groups").glob("group_002_*p*_indices.npy"))
+    assert left == ["group_002_s2_p0_indices.npy"]
 
 
 def test_plane_name_roundtrip(tmp_path):

@@ -381,7 +381,9 @@ def unreadable_group(tmp: Path) -> None:
         win.groups_panel._handle_pick(np.array(xyz))
     win.groups_panel._save_all()
     gdir = root / "scans" / "scan_a" / "groups"
-    (gdir / "group_000_indices.npy").unlink()
+    import json
+
+    (gdir / json.loads((gdir / "group_000.json").read_text(encoding="utf-8"))["indices_file"]).unlink()
 
     shown = []
     edit_state.QMessageBox.warning = staticmethod(lambda *a: shown.append(a[2]))

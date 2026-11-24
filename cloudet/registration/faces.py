@@ -30,7 +30,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.registration.propagate import PlaneObservation, PoseCovariance, load_pose_covariance, plane_pair_gap
-from cloudet.project.osfiles import glob_files
+from cloudet.project.group_files import scan_group_files, warn_unreadable
 
 __all__ = [
     "DeltaEstimate", "FacePair", "FacePlane", "FaceReport", "delta_from_gaps", "estimate_delta", "evaluate_faces",
@@ -132,23 +132,21 @@ def _face_planes(root: str | Path, phase: str) -> list[tuple[FacePlane, np.ndarr
     out = []
     for s in scans.enabled():
         gdir = _groups_dir(root, s.id, phase)
-        for f in sorted(glob_files(gdir, "group_*.json")) if gdir.is_dir() else []:
-            doc = json.loads(f.read_text(encoding="utf-8"))
+        found, bad = scan_group_files(gdir.parent)
+        warn_unreadable(gdir.parent, bad)
+        for g in found:
+            doc = g.doc
             planes = (doc.get("fit") or {}).get("planes") or []
-            if not planes:
+            if not planes or g.ply is None:
                 continue
-            ply = gdir / str(doc.get("ply_file") or f.with_suffix(".ply").name)
-            gidx_file = gdir / str(doc.get("indices_file") or "")
-            if not ply.is_file():
-                continue
-            pts = read_ply_xyz(ply)
-            gidx = np.load(gidx_file) if doc.get("indices_file") and gidx_file.is_file() else None
-            for p in planes:
+            pts = read_ply_xyz(g.ply)
+            gidx = np.load(g.indices) if g.indices is not None else None
+            for k, p in enumerate(planes):
                 n = np.asarray(p["normal"], dtype=np.float64)
                 n /= np.linalg.norm(n)
                 inl, known = pts, False
-                ifile = gdir / str(p.get("inlier_indices_file") or "")
-                if gidx is not None and p.get("inlier_indices_file") and ifile.is_file():
+                ifile = g.inliers.get(("planes", int(p.get("plane_index", k))))
+                if gidx is not None and ifile is not None:
                     mask = np.isin(gidx, np.load(ifile))
                     if mask.any():
                         inl, known = pts[mask], True

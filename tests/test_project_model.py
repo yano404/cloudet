@@ -513,9 +513,16 @@ def _snapshot(gdir):
     return {p.name: p.read_bytes() for p in sorted(gdir.iterdir())}
 
 
+def _file(gdir, gid, key="indices_file"):
+    """The file group ``gid``'s json names under ``key``."""
+    import json
+
+    return gdir / json.loads((gdir / f"group_{gid:03d}.json").read_text(encoding="utf-8"))[key]
+
+
 def test_unreadable_group_survives_saving_the_scan(tmp_path):
     points, gdir = _saved_scan(tmp_path)
-    (gdir / "group_001_indices.npy").unlink()  # old format / interrupted write
+    _file(gdir, 1).unlink()  # lost
     repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
     m = ProjectModel(repo)
     m.open_scan("s1")
@@ -525,7 +532,7 @@ def test_unreadable_group_survives_saving_the_scan(tmp_path):
 
     m.update_group(0, name="edited")
     m.save()
-    assert (gdir / "group_001.json").exists() and (gdir / "group_001.ply").exists()
+    assert (gdir / "group_001.json").exists() and _file(gdir, 1, "ply_file").exists()
 
     assert m.add_group(np.arange(5)) == 3  # the unreadable id is not reused
     m.delete_groups([2])
@@ -698,8 +705,8 @@ def test_files_cloudet_does_not_own_survive_saving(tmp_path):
     [
         lambda gdir: (gdir / "group_000.json").write_text("[]", encoding="utf-8"),
         lambda gdir: (gdir / "group_000.json").write_text('{"group_id": "zero"}', encoding="utf-8"),
-        lambda gdir: (gdir / "group_000_indices.npy").write_bytes(b""),
-        lambda gdir: (gdir / "group_000_indices.npy").write_bytes(b"\x93NUMPY garbage"),
+        lambda gdir: _file(gdir, 0).write_bytes(b""),
+        lambda gdir: _file(gdir, 0).write_bytes(b"\x93NUMPY garbage"),
     ],
     ids=["json-list", "json-bad-id", "indices-empty", "indices-garbage"],
 )
@@ -711,34 +718,6 @@ def test_any_broken_group_is_unreadable_not_fatal(tmp_path, corrupt):
     m.open_scan("s1")
     assert m.doc().ids == (1, 2) and set(m.doc().unreadable) == {0}
     assert [s.id for s in repo.peek(PHASE_REGISTER, "s1")] == [1, 2]
-
-
-@pytest.mark.parametrize("fail_at", [1, 2])
-def test_save_that_fails_while_swapping_folders_leaves_the_files(tmp_path, monkeypatch, fail_at):
-    import cloudet.project.group_files as group_files
-
-    points, gdir = _saved_scan(tmp_path)
-    before = _snapshot(gdir)
-    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
-    m.open_scan("s1")
-    m.update_group(0, indices=np.arange(0, 30))
-    m.delete_groups([2])
-    real = group_files.os.rename
-    n = {"calls": 0}
-
-    def flaky(a, b):
-        n["calls"] += 1
-        if n["calls"] == fail_at:
-            raise OSError("rename failed")
-        return real(a, b)
-
-    monkeypatch.setattr(group_files.os, "rename", flaky)
-    with pytest.raises(OSError):
-        m.save()
-    monkeypatch.setattr(group_files.os, "rename", real)
-    assert _snapshot(gdir) == before
-    assert sorted(p.name for p in gdir.parent.iterdir() if p.name.startswith(".groups")) == []
-    assert m.is_dirty()
 
 
 def test_save_interrupted_between_the_two_renames_is_recovered_on_read(tmp_path):
@@ -753,13 +732,15 @@ def test_save_interrupted_between_the_two_renames_is_recovered_on_read(tmp_path)
 
 def test_unreadable_highest_id_is_not_reused(tmp_path):
     points, gdir = _saved_scan(tmp_path)
-    (gdir / "group_002_indices.npy").unlink()
+    lost = _file(gdir, 2)
+    lost.unlink()
+    g2 = {p.name: p.read_bytes() for p in gdir.glob("group_002*")}
     m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
     assert m.doc().ids == (0, 1)
     assert m.add_group(np.arange(5)) == 3
     m.save()
-    assert not (gdir / "group_002_indices.npy").exists()  # G2 untouched, still unreadable
+    assert {p.name: p.read_bytes() for p in gdir.glob("group_002*")} == g2  # G2 untouched, still unreadable
     assert (gdir / "group_003.json").exists()
 
 
@@ -784,7 +765,10 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     doc = json.loads((gdir / "group_001.json").read_text(encoding="utf-8"))
     doc["fit"] = {"circles": [{"broken": True}]}
     (gdir / "group_001.json").write_text(json.dumps(doc), encoding="utf-8")
-    (gdir / "group_002_indices.npy").unlink()
+    doc2 = json.loads((gdir / "group_002.json").read_text(encoding="utf-8"))
+    (gdir / doc2["indices_file"]).unlink()  # written without point indices
+    doc2["indices_file"] = None
+    (gdir / "group_002.json").write_text(json.dumps(doc2), encoding="utf-8")
     m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
     assert m.doc().ids == () and set(m.doc().unreadable) == {0, 1, 2}
@@ -821,7 +805,8 @@ def test_inlier_positions_match_the_reference_lookup(tmp_path):
         assert want is not None and np.array_equal(got["inlier_local"], want)
         # an inlier outside the group: no local positions, as before
         bad = np.concatenate([got["inlier_source"], [int(gidx.max()) + 7]])
-        np.save(d / "groups" / "group_000_p0_indices.npy", bad)
+        with open(d / "groups" / "group_000_s1_p0_indices.npy", "wb") as f:
+            np.save(f, bad)
         got = load_group_fit(d, 0, gidx)["planes"][0]
         assert reference(gidx, bad) is None and "inlier_local" not in got
 

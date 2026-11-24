@@ -77,26 +77,21 @@ def test_group_readers_ignore_junk(tmp_path):
     assert [d["group_id"] for d in docs] == [1] and bad == {}
 
 
-def test_saving_groups_does_not_carry_junk_into_the_new_folder(tmp_path):
-    from cloudet.project.group_files import commit_groups
+def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
+    from cloudet.project.group_files import parse_name
+    from cloudet.project.store import load_group_indices, save_group
 
+    pts = np.zeros((4, 3))
+    save_group(tmp_path, 1, "G1", points=pts, indices=np.arange(4), coarse_plane=None, clicked=None)
     g = tmp_path / "groups"
-    g.mkdir()
-    for gid in (1, 2):
-        (g / f"group_{gid:03d}.json").write_text(json.dumps(_group_doc(gid)))
-    (g / "notes.txt").write_text("somebody else's file")  # kept: not cloudet's, not the OS's
-    _junk(g, "group_001.json", "group_002.json", "notes.txt")
-
-    def write(root: Path) -> None:
-        (root / "groups" / "group_001.json").write_text(json.dumps(_group_doc(1) | {"name": "new"}))
-
-    commit_groups(tmp_path, write, replaced={1})
-    assert sorted(p.name for p in g.iterdir() if not p.name.startswith("._")) == \
-        ["group_001.json", "group_002.json", "notes.txt"]
-    assert not (g / ".DS_Store").exists() and not (g / "Thumbs.db").exists()
-    # the AppleDouble files of the old folder are not copied (the OS makes its own if it needs them)
-    assert not (g / "._group_002.json").exists() and not (g / "._notes.txt").exists()
-    assert json.loads((g / "group_001.json").read_text())["name"] == "new"
+    names = [p.name for p in g.iterdir()]
+    _junk(g, *names)
+    assert all(parse_name(f"._{n}") is None for n in names)
+    junk = {p.name: p.read_bytes() for p in g.iterdir() if is_os_junk(p)}
+    save_group(tmp_path, 1, "G1", points=pts[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
+    np.testing.assert_array_equal(load_group_indices(tmp_path, 1), np.arange(2))
+    for name, data in junk.items():  # neither read nor removed: they are the operating system's
+        assert (g / name).read_bytes() == data, name
 
 
 def test_store_listings_ignore_junk(tmp_path):

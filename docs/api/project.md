@@ -6,7 +6,7 @@ On-disk project layout: manifest, settings, groups, and spatial caches.
 <project>/
   manifest.json
   settings.json
-  groups/group_000.ply / .json / _indices.npy
+  groups/group_000.json + group_000_s<G>.ply / _indices.npy / _p0_indices.npy ...
 ```
 
 - [`store`](project-store.md) — settings, manifest, group save/load

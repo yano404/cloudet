@@ -364,7 +364,12 @@ def migrate_project(
 
     groups_dir = root / "groups"
     if groups_dir.is_dir():
+        from cloudet.project.group_files import parse_name
+
         for path in sorted(glob_files(groups_dir, "group_*.json")):
+            n = parse_name(path.name)
+            if n is None or n.role != "json":
+                continue  # not a group's json (group_001_s7.json is somebody else's)
             with open(path, encoding="utf-8") as f:
                 doc = json.load(f)
             if not group_doc_needs_migrate(doc):

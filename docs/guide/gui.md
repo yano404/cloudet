@@ -17,13 +17,23 @@ with **PROJECT → Add scans** (see [Multi-scan projects](#multi-scan-projects))
   manifest.json
   settings.json
   groups/
-    group_000.ply / .json / _indices.npy
-    group_000_p0_indices.npy   # inliers used to fit p0 (optional)
-    group_000_cyl0_indices.npy # cylinder inliers (optional)
-    group_000_cir0_indices.npy # circle inliers (optional)
+    group_000.json                # the group; names its files below
+    group_000_s3.ply              # points (s3: the generation, new on each save)
+    group_000_s3_indices.npy      # indices into the source cloud
+    group_000_s3_p0_indices.npy   # inliers used to fit p0 (optional)
+    group_000_s3_cyl0_indices.npy # cylinder inliers (optional)
+    group_000_s3_cir0_indices.npy # circle inliers (optional)
     ...
   vtk.log          # VTK warnings (when using the GUI)
 ```
+
+Saving writes only the groups that changed, each under a new generation;
+`group_000.json` is switched to the new files last, so a save that stops (an
+error, a crash, a disk pulled out) leaves every group as it was or as saved,
+never mixed. What a stopped save leaves behind is cleared by the next save of
+that scan. Projects written before generations (`group_000.ply`,
+`group_000_indices.npy`) are read as they are; a group gets the new names when
+it is next saved.
 
 ## Keyboard shortcuts
 
