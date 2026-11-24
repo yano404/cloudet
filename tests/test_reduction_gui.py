@@ -122,7 +122,7 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
                 break
 
     def _build_export_result(self):
-        self.frame_panel._reduction_capture_frame_spec()
+        self.frame_panel.capture_frame_spec()
         cb = self.reduction_panel.rd_export_frame_cb
         aligned_frame = self._reduction.rigid_frame() if cb is not None and cb.isChecked() else None
         return export_reduction_result(
@@ -246,14 +246,14 @@ def test_capture_frame_spec_yaw_exclusive(gui):
     gui._set_combo(gui.rd_frame_yaw_to, "x")
     gui.rd_frame_yaw_kind.setCurrentIndex(gui.rd_frame_yaw_kind.findData("plane"))
     gui._set_combo(gui.rd_frame_yaw_ref, "target")
-    gui.frame_panel._reduction_capture_frame_spec()
+    gui.frame_panel.capture_frame_spec()
     spec = gui._reduction.frame_spec
     assert spec is not None
     assert spec.get("yaw_plane") == "target"
     assert "yaw_line" not in spec
     gui.rd_frame_yaw_kind.setCurrentIndex(gui.rd_frame_yaw_kind.findData("line"))
     gui._set_combo(gui.rd_frame_yaw_ref, "beam_axis")
-    gui.frame_panel._reduction_capture_frame_spec()
+    gui.frame_panel.capture_frame_spec()
     spec = gui._reduction.frame_spec
     assert spec.get("yaw_line") == "beam_axis"
     assert "yaw_plane" not in spec
@@ -290,8 +290,10 @@ def test_normal_plane_form_roundtrip(gui):
     roundtrip = gui.reduction_panel._reduction_step_from_form("hit")
     assert roundtrip["source_plane"] == "target"
     assert roundtrip["destination_plane"] == "far"
-    assert gui.reduction_panel._reduction_combo_id(gui.reduction_panel.rd_np_src) == "target"
-    assert gui.reduction_panel._reduction_combo_id(gui.reduction_panel.rd_np_dst) == "far"
+    from cloudet.ui.widgets import combo_id
+
+    assert combo_id(gui.reduction_panel.rd_np_src) == "target"
+    assert combo_id(gui.reduction_panel.rd_np_dst) == "far"
 
 
 def test_update_mode_locks_op_combo(gui):

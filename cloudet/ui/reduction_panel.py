@@ -108,7 +108,7 @@ from cloudet.ui.plane_labels import (
     plane_id_token,
     plane_label,
 )
-from cloudet.ui.widgets import UI_STYLE, _line_tube_mesh, _make_collapsible_card, _reset_combo, _reset_tree_widget
+from cloudet.ui.widgets import UI_STYLE, _line_tube_mesh, _make_collapsible_card, _reset_combo, _reset_tree_widget, combo_id
 from cloudet.ui.view_coords import to_view_point, to_view_points
 
 
@@ -229,7 +229,7 @@ class ReductionPanel:
         self._build_operation_card(lay)
         self._build_reduction_display_card(lay)
         self._build_entities_card(lay)
-        self._build_frame_card(lay)
+        self.win.frame_panel.build_frame_card(lay)
         self._build_export_card(lay)
 
         scroll = QScrollArea()
@@ -245,9 +245,9 @@ class ReductionPanel:
             self.win.uv_dock.raise_()
 
         self._rd_offset_sync = False
-        self.win.frame_panel._reduction_fill_frame_yaw_ref()
+        self.win.frame_panel.fill_frame_yaw_ref()
         self._reduction_on_op_changed()
-        self.win.frame_panel._update_frame_controls()
+        self.win.frame_panel.update_frame_controls()
 
     def _build_operation_card(self, lay: QVBoxLayout) -> None:
         """OPERATION: the operation, its inputs (one page per operation), the mode and Apply."""
@@ -492,82 +492,6 @@ class ReductionPanel:
         tree_lay.addLayout(ent_btn_row)
         lay.addWidget(tree_card, stretch=1)
 
-    def _build_frame_card(self, lay: QVBoxLayout) -> None:
-        """FRAME: the display frame (axis, origin, +Z, XY), Align Z and Survey."""
-        frame_card, frame_lay = _make_collapsible_card("FRAME", expanded=True)
-        frame_form = QFormLayout()
-        frame_form.setContentsMargins(0, 0, 0, 0)
-        frame_form.setSpacing(4)
-        self.win.rd_frame_axis = QComboBox()
-        self.win.rd_frame_origin = QComboBox()
-        for c in (self.win.rd_frame_axis, self.win.rd_frame_origin):
-            c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            c.setMinimumContentsLength(12)
-            c.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
-        self.win.rd_frame_flip = QComboBox()
-        self.win.rd_frame_flip.addItem("along axis", False)
-        self.win.rd_frame_flip.addItem("flipped", True)
-        self.win.rd_frame_flip.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
-        self.win.rd_frame_yaw_to = QComboBox()
-        self.win.rd_frame_yaw_to.addItem("(none)", None)
-        self.win.rd_frame_yaw_to.addItem("→ +X", "x")
-        self.win.rd_frame_yaw_to.addItem("→ −X", "-x")
-        self.win.rd_frame_yaw_to.addItem("→ +Y", "y")
-        self.win.rd_frame_yaw_to.addItem("→ −Y", "-y")
-        self.win.rd_frame_yaw_to.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
-        self.win.rd_frame_yaw_kind = QComboBox()
-        self.win.rd_frame_yaw_kind.addItem("Line", "line")
-        self.win.rd_frame_yaw_kind.addItem("Plane normal", "plane")
-        self.win.rd_frame_yaw_kind.currentIndexChanged.connect(self.win.frame_panel._on_frame_yaw_kind_changed)
-        self.win.rd_frame_yaw_ref = QComboBox()
-        self.win.rd_frame_yaw_ref.setSizeAdjustPolicy(
-            QComboBox.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.win.rd_frame_yaw_ref.setMinimumContentsLength(12)
-        self.win.rd_frame_yaw_ref.currentIndexChanged.connect(self.win.frame_panel._on_frame_combo_changed)
-        frame_form.addRow("Axis", self.win.rd_frame_axis)
-        frame_form.addRow("Origin", self.win.rd_frame_origin)
-        frame_form.addRow("+Z", self.win.rd_frame_flip)
-        frame_form.addRow("XY", self.win.rd_frame_yaw_to)
-        frame_form.addRow("XY from", self.win.rd_frame_yaw_kind)
-        frame_form.addRow("", self.win.rd_frame_yaw_ref)
-        frame_lay.addLayout(frame_form)
-        frame_btn_row = QHBoxLayout()
-        self.win.rd_frame_align_btn = QPushButton("Align Z")
-        self.win.rd_frame_align_btn.setObjectName("primaryBtn")
-        self.win.rd_frame_align_btn.setEnabled(False)
-        self.win.rd_frame_align_btn.setToolTip(
-            "Show the cloud and overlays with this axis as global +Z "
-            "and this origin at (0, 0, 0). Optionally map a line direction or "
-            "plane normal (XY projection) onto ±X or ±Y. Survey data is not rewritten."
-        )
-        self.win.rd_frame_align_btn.clicked.connect(
-            lambda: self.win._guard(self.win.frame_panel._frame_align, busy=False)
-        )
-        frame_btn_row.addWidget(self.win.rd_frame_align_btn)
-        self.win.rd_frame_survey_btn = QPushButton("Survey")
-        self.win.rd_frame_survey_btn.setObjectName("secondaryBtn")
-        self.win.rd_frame_survey_btn.setEnabled(False)
-        self.win.rd_frame_survey_btn.setToolTip("Return the 3D view to survey coordinates.")
-        self.win.rd_frame_survey_btn.clicked.connect(
-            lambda: self.win._guard(self.win.frame_panel._frame_survey, busy=False)
-        )
-        frame_btn_row.addWidget(self.win.rd_frame_survey_btn)
-        frame_lay.addLayout(frame_btn_row)
-        self.win.rd_frame_status = QLabel("frame: survey")
-        self.win.rd_frame_status.setObjectName("muted")
-        self.win.rd_frame_status.setWordWrap(True)
-        frame_lay.addWidget(self.win.rd_frame_status)
-        frame_hint = QLabel(
-            "Display only. Groups, recipe, and Fit stay in survey coordinates. "
-            "Reduction overlays and the Entities table follow this view. "
-            "Picking still extracts from the original cloud."
-        )
-        frame_hint.setObjectName("muted")
-        frame_hint.setWordWrap(True)
-        frame_lay.addWidget(frame_hint)
-        lay.addWidget(frame_card)
-
     def _build_export_card(self, lay: QVBoxLayout) -> None:
         """EXPORT: aligned-frame option, Load / Save recipe, Export geometry."""
         exp_card, exp_lay = _make_collapsible_card("EXPORT", expanded=True)
@@ -709,14 +633,6 @@ class ReductionPanel:
             return typed
         return self.win._reduction.unique_id(prefix)
 
-    def _reduction_combo_id(self, combo: QComboBox | None) -> str | None:
-        if combo is None or combo.currentIndex() < 0:
-            return None
-        data = combo.currentData()
-        if data is None:
-            return None
-        return str(data)
-
     def _reduction_fill_combo(
         self,
         combo: QComboBox,
@@ -753,7 +669,7 @@ class ReductionPanel:
     def _reduction_fill_bind_combo(self) -> None:
         if self.rd_bind_combo is None:
             return
-        keep = self._reduction_combo_id(self.rd_bind_combo)
+        keep = combo_id(self.rd_bind_combo)
         combo = self.rd_bind_combo
         combo.blockSignals(True)
         _reset_combo(combo)
@@ -799,25 +715,25 @@ class ReductionPanel:
     ) -> None:
         self._reduction_fill_bind_combo()
         keep = {
-            field.widget: self._reduction_combo_id(getattr(self, field.widget, None))
+            field.widget: combo_id(getattr(self, field.widget, None))
             for op in REDUCTION_OPS
             for field in op.operands
         }
         keep.update(
             {
-                "frame_axis": self._reduction_combo_id(
+                "frame_axis": combo_id(
                     self.win.rd_frame_axis
                 ),
-                "frame_origin": self._reduction_combo_id(
+                "frame_origin": combo_id(
                     self.win.rd_frame_origin
                 ),
-                "frame_yaw": self._reduction_combo_id(
+                "frame_yaw": combo_id(
                     self.win.rd_frame_yaw_ref
                 ),
-                "measure_a": self._reduction_combo_id(
+                "measure_a": combo_id(
                     self.rd_measure_a
                 ),
-                "measure_b": self._reduction_combo_id(
+                "measure_b": combo_id(
                     self.rd_measure_b
                 ),
             }
@@ -856,11 +772,11 @@ class ReductionPanel:
                     self.win.rd_frame_yaw_kind.blockSignals(True)
                     self.win.rd_frame_yaw_kind.setCurrentIndex(idx)
                     self.win.rd_frame_yaw_kind.blockSignals(False)
-                self.win.frame_panel._reduction_fill_frame_yaw_ref(keep=keep.get("frame_yaw"))
+                self.win.frame_panel.fill_frame_yaw_ref(keep=keep.get("frame_yaw"))
             if rename and self.win._view_frame is not None:
                 old, new = rename
-                self.win.frame_panel._replace_view_frame(self.win._view_frame.relabel(old, new))
-            self.win.frame_panel._sync_frame_align_enabled()
+                self.win.frame_panel.replace_view_frame(self.win._view_frame.relabel(old, new))
+            self.win.frame_panel.sync_frame_align_enabled()
         if self.rd_measure_a is not None:
             kinds, _labels = self._measure_operand_meta()
             self._reduction_fill_combo(
@@ -879,7 +795,7 @@ class ReductionPanel:
             return []
         ids: list[str] = []
         for field in op_def.operands:
-            eid = self._reduction_combo_id(getattr(self, field.widget, None))
+            eid = combo_id(getattr(self, field.widget, None))
             if eid:
                 ids.append(eid)
         return ids
@@ -971,7 +887,7 @@ class ReductionPanel:
         out: dict[str, str | None] = {}
         for field in op_def.operands:
             combo = getattr(self, field.widget, None)
-            out[field.widget] = self._reduction_combo_id(combo)
+            out[field.widget] = combo_id(combo)
         return out
 
     def _reduction_read_scalar_values(self, op_def) -> dict[str, float]:
@@ -1336,7 +1252,7 @@ class ReductionPanel:
         return np.zeros(3, dtype=np.float64)
 
     def _reduction_bind_active(self):
-        key = self._reduction_combo_id(self.rd_bind_combo)
+        key = combo_id(self.rd_bind_combo)
         if not key:
             raise UserError("choose a Groups fit entity")
         # Keys: "plane:{gid}:{index}" | "cylinder:…" | "circle:…"
@@ -1445,9 +1361,9 @@ class ReductionPanel:
     def _reduction_clear(self):
         self.win._reduction.clear()
         if self.win._view_frame is not None:
-            self.win.frame_panel._set_view_frame(None, reset_camera=False)
+            self.win.frame_panel.set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
-        self.win.frame_panel._reduction_restore_frame_combos()
+        self.win.frame_panel.restore_frame_combos()
         self.win._status("reduction session cleared")
 
     def _reduction_refresh_view(self):
@@ -1488,8 +1404,8 @@ class ReductionPanel:
         if self.rd_measure_op is None:
             return None
         op = self.rd_measure_op.currentData()
-        a = self._reduction_combo_id(self.rd_measure_a)
-        b = self._reduction_combo_id(self.rd_measure_b)
+        a = combo_id(self.rd_measure_a)
+        b = combo_id(self.rd_measure_b)
         if not op or not a or not b:
             return None
         ka, kb = self._measure_operand_keys()
@@ -1819,7 +1735,7 @@ class ReductionPanel:
         if kept is not None:
             self.win._reduction, self._reduction_saved_fp, self._reduction_folder = kept
             self._reduction_refresh_view()
-            self.win.frame_panel._reduction_restore_frame_combos()
+            self.win.frame_panel.restore_frame_combos()
             return ""
         self.win._reduction = ReductionSession()
         self._reduction_folder = self.win.project_dir
@@ -1853,7 +1769,7 @@ class ReductionPanel:
 
     def _reduction_save_unsaved(self) -> None:
         """Write the unsaved sessions to their scans' ``recipe.json``."""
-        self.win.frame_panel._reduction_capture_frame_spec()
+        self.win.frame_panel.capture_frame_spec()
         for key, session, folder in self._reduction_unsaved():
             write_recipe_json(Path(folder) / "recipe.json", session.to_recipe())
             fp = self._reduction_fingerprint(session)
@@ -1882,9 +1798,9 @@ class ReductionPanel:
             bind_face=self._reduction_try_bind_face,
         )
         if self.win._view_frame is not None:
-            self.win.frame_panel._set_view_frame(None, reset_camera=False)
+            self.win.frame_panel.set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
-        self.win.frame_panel._reduction_restore_frame_combos()
+        self.win.frame_panel.restore_frame_combos()
         return len(self.win._reduction.ids())
 
     def _reduction_load_recipe(self):
@@ -1905,7 +1821,7 @@ class ReductionPanel:
     def _reduction_save_recipe(self):
         if not self.win._reduction.bound_faces:
             raise UserError("nothing to save: import a scanned face first (Import)")
-        self.win.frame_panel._reduction_capture_frame_spec()
+        self.win.frame_panel.capture_frame_spec()
         recipe = self.win._reduction.to_recipe()
         path, _ = QFileDialog.getSaveFileName(
             self.win,
@@ -1923,7 +1839,7 @@ class ReductionPanel:
     def _reduction_export_geometry(self):
         if not self.win._reduction.bound_faces:
             raise UserError("nothing to export: import a scanned face first (Import)")
-        self.win.frame_panel._reduction_capture_frame_spec()
+        self.win.frame_panel.capture_frame_spec()
         want_aligned = bool(
             self.rd_export_frame_cb and self.rd_export_frame_cb.isChecked()
         )
@@ -1950,7 +1866,7 @@ class ReductionPanel:
             if Path(path).name == "geometry.json"
             else Path(path).stem + ".recipe.json"
         )
-        self.win.frame_panel._reduction_capture_frame_spec()
+        self.win.frame_panel.capture_frame_spec()
         write_recipe_json(recipe_path, self.win._reduction.to_recipe())
         if want_aligned and result.aligned is not None:
             frame_note = ", survey + aligned"

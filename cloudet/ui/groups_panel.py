@@ -357,7 +357,7 @@ class GroupsPanel:
         )
         p_lay.addWidget(self.win.append_cb)
         self.win.solo_cb = QCheckBox("Show only active group")
-        self.win.solo_cb.toggled.connect(lambda _: self.win.render_panel._refresh_group_actors())
+        self.win.solo_cb.toggled.connect(lambda _: self.win.render_panel.refresh_group_actors())
         p_lay.addWidget(self.win.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
         self.autofit_cb.setChecked(True)
@@ -1147,8 +1147,8 @@ class GroupsPanel:
                     self.win.settings.view.display_downsample_backend
                 )
                 self.win._pump()
-                self.win.render_panel._refresh_base_actor()
-                self.win.render_panel._refresh_group_actors()
+                self.win.render_panel.refresh_base_actor()
+                self.win.render_panel.refresh_group_actors()
                 self.win._update_source_meta()
                 summary = (
                     f"display refreshed via {backend}; "
@@ -1331,9 +1331,9 @@ class GroupsPanel:
             self.win.settings.view.display_downsample_backend
         )
         self.win._pump()
-        self.win.render_panel._refresh_base_actor()
+        self.win.render_panel.refresh_base_actor()
         self.win.plotter.reset_camera()
-        self.win.render_panel._refresh_group_actors()
+        self.win.render_panel.refresh_group_actors()
         self.win.uv_panel._show_uv_for_selection()
         self.win._status(
             f"loaded {len(self.win.full_points):,} points "
@@ -2485,14 +2485,14 @@ class GroupsPanel:
         ``_reduction_enter_scan``) are not touched.
         """
         was_aligned = self.win._view_frame is not None
-        self.win.frame_panel._replace_view_frame(None)
+        self.win.frame_panel.replace_view_frame(None)
         self.win.render_panel._remove_group_actors()
         if self.win._reduction is not None:
             self.win.reduction_panel._clear_reduction_preview()
             self.win.reduction_panel._clear_reduction_actors()
             self.win.reduction_panel._clear_measure_overlays()
         if was_aligned:
-            self.win.render_panel._refresh_base_actor()
+            self.win.render_panel.refresh_base_actor()
 
     # ------------------------------------------------------------------
     # tree

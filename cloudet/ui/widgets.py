@@ -244,6 +244,16 @@ def _reset_tree_widget(tree: QTreeWidget) -> None:
         tree.takeTopLevelItem(0)
 
 
+def combo_id(combo: QComboBox | None) -> str | None:
+    """The id (item data, as text) of a combo box's current choice; None when nothing or a placeholder is chosen."""
+    if combo is None or combo.currentIndex() < 0:
+        return None
+    data = combo.currentData()
+    if data is None:
+        return None
+    return str(data)
+
+
 def _reset_combo(combo: QComboBox) -> None:
     """Clear a combo after dropping the current index (same a11y issue)."""
     combo.setCurrentIndex(-1)

@@ -389,7 +389,7 @@ class MultiScanPanel:
                 if self.win.plotter is not None:
                     self.win.plotter.remove_actor("base", render=False)
                 self.win._status(f"cloud unloaded: {e}")
-            self.win.render_panel._refresh_group_actors()
+            self.win.render_panel.refresh_group_actors()
         note = self.win.reduction_panel._reduction_enter_scan((PHASE_REGISTER, SINGLE_SCAN_ID))
         if self.win.groups or note:
             self.win._status(f"loaded {len(self.win.groups)} groups{note}")
@@ -668,8 +668,8 @@ class MultiScanPanel:
         except Exception:
             self.win._set_cloud(None)
             raise
-        self.win.render_panel._refresh_base_actor()
-        self.win.render_panel._refresh_group_actors()
+        self.win.render_panel.refresh_base_actor()
+        self.win.render_panel.refresh_group_actors()
         self.win.uv_panel._show_uv_for_selection()
         self.win._update_source_meta()
         self.win._sync_action_states()
@@ -722,7 +722,7 @@ class MultiScanPanel:
         self.win._set_cloud_source(str(cloud))
         self.win.model.open_scan(sid)
         if keep_cloud:
-            self.win.render_panel._refresh_group_actors()
+            self.win.render_panel.refresh_group_actors()
         elif load_cloud:
             if cached is not None:
                 self._ms_apply_cloud_slot(cached, cloud)

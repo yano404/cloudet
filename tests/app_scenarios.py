@@ -575,7 +575,7 @@ def group_display_switch(tmp: Path) -> None:
     _check_group_actors(win)
     win.model.save_all()
     rp._group_xyz.clear()
-    rp._refresh_group_actors()
+    rp.refresh_group_actors()
     worker = rp._display_thread
     assert worker is not None and worker.isRunning()
     win.close()  # waits for every worker thread of the window
@@ -641,7 +641,7 @@ def group_display(tmp: Path) -> None:
 
     # a group deleted while its points are decimated never gets an actor
     rp._group_xyz.clear()
-    rp._refresh_group_actors()
+    rp.refresh_group_actors()
     win.groups_panel._delete_groups([g1])
     wait()
     assert f"group_{g1:03d}" not in win.plotter.actors
@@ -651,7 +651,7 @@ def group_display(tmp: Path) -> None:
     # closing the window while a job runs must not abort the process
     win.model.save()
     rp._group_xyz.clear()
-    rp._refresh_group_actors()
+    rp.refresh_group_actors()
     assert rp._display_thread is not None and rp._display_thread.isRunning()
     win.close()
     assert rp._display_thread is None or not rp._display_thread.isRunning()
@@ -861,7 +861,7 @@ def group_display_error(tmp: Path) -> None:
     from dataclasses import replace
 
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.6)
-    rp._refresh_group_actors()
+    rp.refresh_group_actors()
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
         win._pump()
@@ -873,7 +873,7 @@ def group_display_error(tmp: Path) -> None:
     # one job with both groups, one of them failing: the other one is still drawn
     n["fail"] = win.model.group(g0).indices
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.65)
-    rp._refresh_group_actors()
+    rp.refresh_group_actors()
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
         win._pump()
@@ -884,7 +884,7 @@ def group_display_error(tmp: Path) -> None:
 
     # a group deleted while its new points are pending leaves no actor behind
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.7)
-    rp._refresh_group_actors()  # both groups pending again
+    rp.refresh_group_actors()  # both groups pending again
     win.model.delete_groups([g0])
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:

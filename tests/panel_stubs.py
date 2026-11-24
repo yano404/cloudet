@@ -18,16 +18,16 @@ class RenderStandIn(StandIn):
     def _sync_group_actors(self):
         pass
 
-    def _refresh_group_actors(self):
+    def refresh_group_actors(self):
         pass
 
     def _remove_group_actors(self):
         pass
 
-    def _refresh_base_actor(self):
+    def refresh_base_actor(self):
         pass
 
-    def _refresh_active_plane_bbox(self, *, render=True):
+    def refresh_active_plane_bbox(self, *, render=True):
         pass
 
 

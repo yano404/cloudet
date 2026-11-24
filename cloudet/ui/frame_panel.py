@@ -4,18 +4,95 @@ from __future__ import annotations
 from typing import Any
 
 
-from PySide6.QtWidgets import QComboBox
+from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from cloudet.reduction.frame import RigidFrame, transform_record, with_aligned_copy
 from cloudet.reduction import build_frame_spec
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import _reset_combo
+from cloudet.ui.widgets import _make_collapsible_card, _reset_combo, combo_id
 
 
 class FramePanel:
     """Survey ↔ view coordinate transforms and Align Z controls."""
 
     _axes_widget: Any = None
+
+    def build_frame_card(self, lay: QVBoxLayout) -> None:
+        """Add the FRAME card (display frame: axis, origin, +Z, XY; Align Z, Survey) to ``lay``
+        (the Reduction dock places it among its cards; this panel handles its controls)."""
+        frame_card, frame_lay = _make_collapsible_card("FRAME", expanded=True)
+        frame_form = QFormLayout()
+        frame_form.setContentsMargins(0, 0, 0, 0)
+        frame_form.setSpacing(4)
+        self.win.rd_frame_axis = QComboBox()
+        self.win.rd_frame_origin = QComboBox()
+        for c in (self.win.rd_frame_axis, self.win.rd_frame_origin):
+            c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            c.setMinimumContentsLength(12)
+            c.currentIndexChanged.connect(self._on_frame_combo_changed)
+        self.win.rd_frame_flip = QComboBox()
+        self.win.rd_frame_flip.addItem("along axis", False)
+        self.win.rd_frame_flip.addItem("flipped", True)
+        self.win.rd_frame_flip.currentIndexChanged.connect(self._on_frame_combo_changed)
+        self.win.rd_frame_yaw_to = QComboBox()
+        self.win.rd_frame_yaw_to.addItem("(none)", None)
+        self.win.rd_frame_yaw_to.addItem("→ +X", "x")
+        self.win.rd_frame_yaw_to.addItem("→ −X", "-x")
+        self.win.rd_frame_yaw_to.addItem("→ +Y", "y")
+        self.win.rd_frame_yaw_to.addItem("→ −Y", "-y")
+        self.win.rd_frame_yaw_to.currentIndexChanged.connect(self._on_frame_combo_changed)
+        self.win.rd_frame_yaw_kind = QComboBox()
+        self.win.rd_frame_yaw_kind.addItem("Line", "line")
+        self.win.rd_frame_yaw_kind.addItem("Plane normal", "plane")
+        self.win.rd_frame_yaw_kind.currentIndexChanged.connect(self._on_frame_yaw_kind_changed)
+        self.win.rd_frame_yaw_ref = QComboBox()
+        self.win.rd_frame_yaw_ref.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.win.rd_frame_yaw_ref.setMinimumContentsLength(12)
+        self.win.rd_frame_yaw_ref.currentIndexChanged.connect(self._on_frame_combo_changed)
+        frame_form.addRow("Axis", self.win.rd_frame_axis)
+        frame_form.addRow("Origin", self.win.rd_frame_origin)
+        frame_form.addRow("+Z", self.win.rd_frame_flip)
+        frame_form.addRow("XY", self.win.rd_frame_yaw_to)
+        frame_form.addRow("XY from", self.win.rd_frame_yaw_kind)
+        frame_form.addRow("", self.win.rd_frame_yaw_ref)
+        frame_lay.addLayout(frame_form)
+        frame_btn_row = QHBoxLayout()
+        self.win.rd_frame_align_btn = QPushButton("Align Z")
+        self.win.rd_frame_align_btn.setObjectName("primaryBtn")
+        self.win.rd_frame_align_btn.setEnabled(False)
+        self.win.rd_frame_align_btn.setToolTip(
+            "Show the cloud and overlays with this axis as global +Z "
+            "and this origin at (0, 0, 0). Optionally map a line direction or "
+            "plane normal (XY projection) onto ±X or ±Y. Survey data is not rewritten."
+        )
+        self.win.rd_frame_align_btn.clicked.connect(
+            lambda: self.win._guard(self._frame_align, busy=False)
+        )
+        frame_btn_row.addWidget(self.win.rd_frame_align_btn)
+        self.win.rd_frame_survey_btn = QPushButton("Survey")
+        self.win.rd_frame_survey_btn.setObjectName("secondaryBtn")
+        self.win.rd_frame_survey_btn.setEnabled(False)
+        self.win.rd_frame_survey_btn.setToolTip("Return the 3D view to survey coordinates.")
+        self.win.rd_frame_survey_btn.clicked.connect(
+            lambda: self.win._guard(self._frame_survey, busy=False)
+        )
+        frame_btn_row.addWidget(self.win.rd_frame_survey_btn)
+        frame_lay.addLayout(frame_btn_row)
+        self.win.rd_frame_status = QLabel("frame: survey")
+        self.win.rd_frame_status.setObjectName("muted")
+        self.win.rd_frame_status.setWordWrap(True)
+        frame_lay.addWidget(self.win.rd_frame_status)
+        frame_hint = QLabel(
+            "Display only. Groups, recipe, and Fit stay in survey coordinates. "
+            "Reduction overlays and the Entities table follow this view. "
+            "Picking still extracts from the original cloud."
+        )
+        frame_hint.setObjectName("muted")
+        frame_hint.setWordWrap(True)
+        frame_lay.addWidget(frame_hint)
+        lay.addWidget(frame_card)
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
@@ -26,7 +103,9 @@ class FramePanel:
         kind = self.win.rd_frame_yaw_kind.currentData()
         return str(kind or "line")
 
-    def _reduction_fill_frame_yaw_ref(self, *, keep: str | None = None) -> None:
+    def fill_frame_yaw_ref(self, *, keep: str | None = None) -> None:
+        """Refill the FRAME "XY from" reference combo with the reduction's lines or planes (per the
+        chosen kind), keeping ``keep`` (or the current choice) when it is still there."""
         if self.win.rd_frame_yaw_ref is None:
             return
         kind = self._frame_yaw_kind()
@@ -38,20 +117,21 @@ class FramePanel:
         )
 
     def _on_frame_yaw_kind_changed(self, *_args) -> None:
-        keep = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_yaw_ref)
-        self._reduction_fill_frame_yaw_ref(keep=keep)
+        keep = combo_id(self.win.rd_frame_yaw_ref)
+        self.fill_frame_yaw_ref(keep=keep)
         self._on_frame_combo_changed()
 
     def _on_frame_combo_changed(self, *_args) -> None:
-        self._sync_frame_align_enabled()
-        self._reduction_capture_frame_spec()
+        self.sync_frame_align_enabled()
+        self.capture_frame_spec()
         if self.win.rd_tree is not None:
             self.win.reduction_panel._refresh_reduction_tree()
             self.win.reduction_panel._refresh_reduction_actors()
 
-    def _reduction_capture_frame_spec(self) -> None:
-        axis = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_axis)
-        origin = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_origin)
+    def capture_frame_spec(self) -> None:
+        """Store the FRAME card's choices as the reduction session's ``frame_spec`` (None without axis and origin)."""
+        axis = combo_id(self.win.rd_frame_axis)
+        origin = combo_id(self.win.rd_frame_origin)
         if not axis or not origin:
             self.win._reduction.frame_spec = None
             return
@@ -61,7 +141,7 @@ class FramePanel:
         yaw_to = None
         if self.win.rd_frame_yaw_to is not None:
             yaw_to = self.win.rd_frame_yaw_to.currentData()
-        yaw_ref = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_yaw_ref)
+        yaw_ref = combo_id(self.win.rd_frame_yaw_ref)
         if yaw_to and yaw_ref:
             self.win._reduction.frame_spec = build_frame_spec(
                 axis=axis,
@@ -78,7 +158,8 @@ class FramePanel:
                 flip_z=flip,
             )
 
-    def _reduction_restore_frame_combos(self) -> None:
+    def restore_frame_combos(self) -> None:
+        """Set the FRAME card's combos from the reduction session's ``frame_spec`` (signals blocked)."""
         if self.win.rd_frame_axis is None:
             return
         spec = self.win._reduction.frame_spec
@@ -124,14 +205,15 @@ class FramePanel:
             self.win.rd_frame_yaw_kind.setCurrentIndex(idx if idx >= 0 else 0)
             self.win.rd_frame_yaw_kind.blockSignals(False)
         if self.win.rd_frame_yaw_ref is not None:
-            self._reduction_fill_frame_yaw_ref(keep=yaw_keep)
-        self._sync_frame_align_enabled()
+            self.fill_frame_yaw_ref(keep=yaw_keep)
+        self.sync_frame_align_enabled()
 
-    def _sync_frame_align_enabled(self) -> None:
+    def sync_frame_align_enabled(self) -> None:
+        """Enable Align Z when the FRAME card's choices make a frame."""
         if self.win.rd_frame_align_btn is None:
             return
-        axis = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_axis)
-        origin = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_origin)
+        axis = combo_id(self.win.rd_frame_axis)
+        origin = combo_id(self.win.rd_frame_origin)
         ok = bool(axis and origin)
         yaw_to = None
         if self.win.rd_frame_yaw_to is not None:
@@ -142,7 +224,7 @@ class FramePanel:
         if self.win.rd_frame_yaw_ref is not None:
             self.win.rd_frame_yaw_ref.setEnabled(bool(yaw_to))
         if yaw_to:
-            yaw_ref = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_yaw_ref)
+            yaw_ref = combo_id(self.win.rd_frame_yaw_ref)
             ok = ok and bool(yaw_ref)
         self.win.rd_frame_align_btn.setEnabled(ok)
 
@@ -180,22 +262,23 @@ class FramePanel:
                 color="#333333",
             )
 
-    def _update_frame_controls(self) -> None:
+    def update_frame_controls(self) -> None:
+        """Refresh the FRAME card's status text, buttons and frame overlay."""
         if self.win.rd_frame_status is not None:
             self.win.rd_frame_status.setText(self.win._frame_status_text())
         if self.win.rd_frame_survey_btn is not None:
             self.win.rd_frame_survey_btn.setEnabled(self.win._view_frame is not None)
-        self._sync_frame_align_enabled()
+        self.sync_frame_align_enabled()
         self._refresh_frame_overlay()
 
     def _refresh_aligned_view(self, *, reset_camera: bool = False) -> None:
-        self.win.render_panel._refresh_base_actor()
-        self.win.render_panel._refresh_group_actors()
+        self.win.render_panel.refresh_base_actor()
+        self.win.render_panel.refresh_group_actors()
         # Keep group plane n,d readable in the current view coordinate system.
         # DISPLAY-only transforms change how the plane equation should be shown.
         if self.win.tree is not None:
             self.win.groups_panel._refresh_tree()
-        self.win.render_panel._refresh_active_plane_bbox(render=False)
+        self.win.render_panel.refresh_active_plane_bbox(render=False)
         if self.win.rd_tree is not None:
             self.win.reduction_panel._refresh_reduction_tree()
             self.win.reduction_panel._refresh_reduction_actors(render=False)
@@ -204,35 +287,36 @@ class FramePanel:
             self.win.plotter.reset_camera()
         self.win.plotter.render()
 
-    def _replace_view_frame(self, frame: RigidFrame | None) -> None:
+    def replace_view_frame(self, frame: RigidFrame | None) -> None:
         """The only writer of ``_view_frame`` (controls and status follow)."""
         self.win._view_frame = frame
-        self._update_frame_controls()
+        self.update_frame_controls()
         self.win._rebuild_status_default()
 
-    def _set_view_frame(self, frame: RigidFrame | None, *, reset_camera: bool = True) -> None:
-        self._replace_view_frame(frame)
+    def set_view_frame(self, frame: RigidFrame | None, *, reset_camera: bool = True) -> None:
+        """Show the view in ``frame`` (None: survey coordinates) and redraw what depends on it."""
+        self.replace_view_frame(frame)
         self._refresh_aligned_view(reset_camera=reset_camera)
 
     def _frame_align(self) -> None:
-        self._reduction_capture_frame_spec()
-        axis_id = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_axis)
-        origin_id = self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_origin)
+        self.capture_frame_spec()
+        axis_id = combo_id(self.win.rd_frame_axis)
+        origin_id = combo_id(self.win.rd_frame_origin)
         if not axis_id or not origin_id:
             raise UserError("choose an axis and an origin")
         yaw_to = None
         if self.win.rd_frame_yaw_to is not None:
             yaw_to = self.win.rd_frame_yaw_to.currentData()
-        if yaw_to and not self.win.reduction_panel._reduction_combo_id(self.win.rd_frame_yaw_ref):
+        if yaw_to and not combo_id(self.win.rd_frame_yaw_ref):
             raise UserError("choose a line or plane for XY")
         frame = self.win._reduction.rigid_frame()
         if frame is None:
             raise UserError("choose an axis and an origin")
-        self._set_view_frame(frame, reset_camera=True)
+        self.set_view_frame(frame, reset_camera=True)
         self.win._status(self.win._frame_status_text())
 
     def _frame_survey(self) -> None:
         if self.win._view_frame is None:
             return
-        self._set_view_frame(None, reset_camera=True)
+        self.set_view_frame(None, reset_camera=True)
         self.win._status("frame: survey")

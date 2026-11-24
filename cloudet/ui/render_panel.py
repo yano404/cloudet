@@ -89,7 +89,8 @@ class RenderPanel:
         self._display_jobs = OneAtATime(self._start_display_thread)
         self._display_thread = None
 
-    def _refresh_base_actor(self):
+    def refresh_base_actor(self):
+        """Redraw the open cloud (and the overlay scans): after the cloud, the view frame or display settings change."""
         self.win.plotter.remove_actor("base", render=False)
         self.win._n_displayed = 0
         self.win.scans_panel._ms_draw_overlays(render=False)
@@ -117,8 +118,9 @@ class RenderPanel:
             if str(name).startswith("active_circle_overlay"):
                 self.win.plotter.remove_actor(name, render=False)
 
-    def _refresh_active_plane_bbox(self, *, render: bool = True) -> None:
-        """Draw wire overlay for the active fitted plane / cylinder / circle."""
+    def refresh_active_plane_bbox(self, *, render: bool = True) -> None:
+        """Redraw the wire overlay of the active fitted plane / cylinder / circle (after the active entity
+        or its fit changes outside a model command, e.g. a residual map refresh)."""
         self._clear_active_plane_bbox()
         g = self.win._active_group()
         if g is None or self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
@@ -270,7 +272,7 @@ class RenderPanel:
         if render:
             self.win.plotter.render()
 
-    def _refresh_group_actors(self):
+    def refresh_group_actors(self):
         """Redraw every group actor (display settings or the view frame changed)."""
         self._group_actor_state = {}
         self._sync_group_actors()
