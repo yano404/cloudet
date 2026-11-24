@@ -1751,57 +1751,31 @@ class GroupsPanel:
         compute = resolve_compute_backend(
             self.win.settings.detection.compute_backend, n_points=len(self.win.full_points)
         )
-        with _pick_refusal():
+        points, det = self.win.full_points, self.win.settings.detection
+        with _pick_refusal():  # computed off the UI thread (the window keeps painting)
             if fit_kind == "cylinder":
-                det = self.win.settings.detection
-                indices, plane = pick_cylinder_region(
-                    self.win.full_points,
+                indices, plane = self.win._compute_with_pump(lambda: pick_cylinder_region(
+                    points,
                     world,
                     nb,
                     diameter_mm=cyl_diam,
                     shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
                     axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
                     timings=pick_detail,
-                )
+                ))
             else:
-                indices, plane = pick_plane_region(
-                    self.win.full_points,
+                indices, plane = self.win._compute_with_pump(lambda: pick_plane_region(
+                    points,
                     world,
                     nb,
-                    self.win.settings.detection,
+                    det,
                     compute_backend=compute,
                     timings=pick_detail,
-                )
+                ))
         pick_s = time.perf_counter() - t_pick0
 
-        indices = np.asarray(indices, dtype=np.int64)
-        if (
-            not replace
-            and self.win.append_cb.isChecked()
-            and self.win.active_group_id is not None
-        ):
-            old = self.win._active_group()
-            gid = old["id"]
-            merged = np.union1d(old["indices"], indices)
-            self.win.model.update_group(
-                gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
-            )
-            action = (
-                f"appended {len(merged) - len(old['indices']):,} pts to {old['name']} "
-                f"(total {len(merged):,})"
-            )
-            self._pick_replace_gid = None  # append is not depth-replaceable
-        elif reuse_gid is not None:
-            gid = reuse_gid
-            self.win.model.update_group(
-                gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
-            )
-            self.win.model.select(gid)
-            action = f"replaced {self.win._get_group(gid)['name']} with {len(indices):,} points"
-        else:
-            gid = self.win.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
-            self._pick_replace_gid = gid
-            action = f"added {self.win._get_group(gid)['name']} with {len(indices):,} points"
+        gid, action = self._store_picked(np.asarray(indices, dtype=np.int64), plane, world,
+                                         replace=replace, reuse_gid=reuse_gid)
         g = self.win._get_group(gid)
 
         pts = self.win.full_points[g["indices"]]
@@ -1877,6 +1851,38 @@ class GroupsPanel:
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
                 + f" = {timing['wall_s']:.2f}s  |  fit.log"
             )
+
+    def _store_picked(self, indices, plane, world, *, replace: bool, reuse_gid) -> tuple[int, str]:
+        """Store picked points: appended to the active group (Append), replacing the group a depth
+        step made, or as a new group. Returns (group id, what was done)."""
+        if (
+            not replace
+            and self.win.append_cb.isChecked()
+            and self.win.active_group_id is not None
+        ):
+            old = self.win._active_group()
+            gid = old["id"]
+            merged = np.union1d(old["indices"], indices)
+            self.win.model.update_group(
+                gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
+            )
+            action = (
+                f"appended {len(merged) - len(old['indices']):,} pts to {old['name']} "
+                f"(total {len(merged):,})"
+            )
+            self._pick_replace_gid = None  # append is not depth-replaceable
+        elif reuse_gid is not None:
+            gid = reuse_gid
+            self.win.model.update_group(
+                gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
+            )
+            self.win.model.select(gid)
+            action = f"replaced {self.win._get_group(gid)['name']} with {len(indices):,} points"
+        else:
+            gid = self.win.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
+            self._pick_replace_gid = gid
+            action = f"added {self.win._get_group(gid)['name']} with {len(indices):,} points"
+        return gid, action
 
     def _handle_pick(self, world: np.ndarray):
         # Kept for compatibility with any external callers / tests.

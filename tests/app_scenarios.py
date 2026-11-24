@@ -653,8 +653,15 @@ def fit_keeps_the_window_painted(tmp: Path) -> None:
     win = _window(_multi_project(tmp, np.random.default_rng(1)))
     win.scans_panel._ms_choose("scan_a")
     win.groups_panel.autofit_cb.setChecked(False)
-    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
-    assert win.groups[0]["fit"] is None
+    real_pick, pick_threads = gp_mod.pick_plane_region, []
+    gp_mod.pick_plane_region = lambda *a, **k: (
+        pick_threads.append(threading.current_thread() is threading.main_thread()), real_pick(*a, **k))[1]
+    try:
+        win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    finally:
+        gp_mod.pick_plane_region = real_pick
+    assert pick_threads == [False]  # the face is extracted off the UI thread too
+    assert win.groups[0]["fit"] is None and len(win.groups[0]["indices"]) > 1000
     real = gp_mod.extract_main_plane
     threads, pumps = [], []
 
