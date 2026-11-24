@@ -266,7 +266,22 @@ def test_a_point_that_kept_two_names_gets_one_with_a_warning(tmp_path):
                      for o in first.markers.observations])  # scan_b's earlier point already here
     second = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b2, "scan_b"), old)
     assert second.names[("scan_b", "face/cir0")] == second.names[("scan_a", "face/cir0")] == na
-    assert any(f"was {nb}, now {na}" in w for w in second.warnings)
+    assert any(f"scan_b face/cir0: was {nb}, now {na}" in w for w in second.warnings)
+
+
+def test_a_previous_name_given_by_hand_means_that_sticker_and_every_rename_is_said(tmp_path):
+    """Following the near-miss warning, the user types scan_a's name on scan_b's
+    circle: names win, so the two are one sticker, and scan_a's circle keeps
+    its name (photogrammetry pairs refer to it); scan_b's rename is said."""
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0))])
+    b = _cloudet_project(tmp_path / "b", [_cir(0, (8, 0, 0))])
+    first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
+    na, nb = first.names[("scan_a", "face/cir0")], first.names[("scan_b", "face/cir0")]
+    b2 = _cloudet_project(tmp_path / "b2", [_cir(0, (8, 0, 0), na)])
+    second = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b2, "scan_b"), first.markers)
+    assert second.names[("scan_a", "face/cir0")] == second.names[("scan_b", "face/cir0")] == na
+    assert any(f"scan_b face/cir0: was {nb}, now {na}" in w for w in second.warnings)
+    assert not any("scan_a face/cir0: was" in w for w in second.warnings)
 
 
 def test_names_win_over_positions_and_near_misses_are_reported(tmp_path):

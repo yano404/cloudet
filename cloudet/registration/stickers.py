@@ -594,37 +594,32 @@ def _previous_names(
     circles: list[StickerCircle],
     names: list[str | None],
     previous: list[Observation],
-    explicit: set[str],
     P: np.ndarray,
     match_mm: float,
-    warnings: list[str],
-) -> list[str | None]:
-    """Unnamed circles keep the name of the previous export's sticker of their
-    scan at the same point (within ``match_mm``), so names stay stable from
-    one export to the next. A name given by hand to another circle is not
-    taken. Circles of different scans at one point (within ``match_mm``) are
-    one sticker: when they kept different names, the one given by hand near
-    them, else the smallest, is used, with a warning."""
-    out = list(names)
+) -> tuple[list[str | None], list[str | None]]:
+    """``(names, was)``: ``was`` is each circle's name in the previous export
+    (its scan's sticker at the same point, within ``match_mm``), and unnamed
+    circles keep it, so names stay stable from one export to the next. A
+    name given by hand that is a previous name means that sticker (names win
+    over positions): the previous owner keeps it too. Circles of different
+    scans at one point (within ``match_mm``) are one sticker: when they kept
+    different names, the one given by hand near them, else the smallest, is
+    used. Every change from ``was`` is warned by :func:`merge_stickers`."""
+    out, was = list(names), []
     for i, c in enumerate(circles):
-        if out[i] is not None:
-            continue
-        cand = [(float(np.linalg.norm(np.asarray(o.xyz) - P[i])), o.marker) for o in previous
-                if o.scan == c.scan and o.marker not in explicit]
+        cand = [(float(np.linalg.norm(np.asarray(o.xyz) - P[i])), o.marker) for o in previous if o.scan == c.scan]
         cand = [x for x in cand if x[0] <= match_mm]
-        if cand:
-            out[i] = min(cand)[1]
-    kept = [i for i in range(len(circles)) if names[i] is None and out[i] is not None]
-    for i in kept:
+        was.append(min(cand)[1] if cand else None)
+        if out[i] is None:
+            out[i] = was[i]
+    for i in [i for i in range(len(circles)) if names[i] is None and out[i] is not None]:
         near = [j for j in range(len(circles)) if circles[j].scan != circles[i].scan
                 and out[j] is not None and np.linalg.norm(P[j] - P[i]) <= match_mm]
         by_hand = sorted({names[j] for j in near if names[j] is not None})
         others = by_hand or sorted({out[j] for j in near} | {out[i]})
         if others and others[0] != out[i]:
-            warnings.append(f"{circles[i].scan} {circles[i].source}: was {out[i]}, now {others[0]} "
-                            f"(the same point as {others[0]} of another scan)")
             out[i] = others[0]
-    return out
+    return out, was
 
 
 def merge_stickers(
@@ -691,7 +686,7 @@ def merge_stickers(
     auto = [n is None for n in names]
     warned: set[frozenset[int]] = set()
     P = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
-    names = _previous_names(circles, names, previous, explicit, P, match_mm, warnings)
+    names, was = _previous_names(circles, names, previous, P, match_mm)
     for i in range(len(circles)):
         if names[i] is not None:
             continue
@@ -740,6 +735,11 @@ def merge_stickers(
                     f"{circles[i].scan}: {circles[i].source} and {circles[j].source} are "
                     f"{np.linalg.norm(P[j] - P[i]):.2f} mm apart (one sticker fitted twice? delete one)"
                 )
+
+    # one place says every name that changed since the previous export, however it changed
+    for i, c in enumerate(circles):
+        if was[i] is not None and names[i] != was[i]:
+            warnings.append(f"{c.scan} {c.source}: was {was[i]}, now {names[i]}")
 
     new = []
     by_name: dict[str, list[int]] = {}
