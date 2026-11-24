@@ -13,21 +13,9 @@ class StandIn:
 
 
 class RenderStandIn(StandIn):
-    """No 3D view."""
+    """No 3D view (no listener is registered: the view's notifications do nothing)."""
 
-    def _sync_group_actors(self):
-        pass
-
-    def refresh_group_actors(self):
-        pass
-
-    def _remove_group_actors(self):
-        pass
-
-    def refresh_base_actor(self):
-        pass
-
-    def refresh_active_plane_bbox(self, *, render=True):
+    def sync_view(self):
         pass
 
 

@@ -232,8 +232,9 @@ class AppCommonMixin(WindowState):
             self._input_gate = _InputGate(self)
         gate = self._input_gate
         before = gate.dropped
-        if self._render_pending and self._render_now is not None:
-            # a pump is for showing progress: draw what an enclosing hold kept
+        if self._render_pending and self._render_now is not None and not self._view_running:
+            # a pump is for showing progress: draw what an enclosing hold kept (not while the view is
+            # being made to match its inputs: it renders once, when it is done)
             self._render_pending = False
             self._render_now()
         self._pumping += 1

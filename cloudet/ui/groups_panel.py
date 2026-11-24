@@ -358,7 +358,7 @@ class GroupsPanel:
         )
         p_lay.addWidget(self.win.append_cb)
         self.win.solo_cb = QCheckBox("Show only active group")
-        self.win.solo_cb.toggled.connect(lambda _: self.win.render_panel.refresh_group_actors())
+        self.win.solo_cb.toggled.connect(lambda _: self.win._view_inputs_changed())
         p_lay.addWidget(self.win.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
         self.autofit_cb.setChecked(True)
@@ -1143,13 +1143,11 @@ class GroupsPanel:
         if effects.refresh_display:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                self.win._attach_to_cloud(self.win.full_points, display=None, display_key=None)
                 backend = resolve_display_backend(
                     self.win.settings.view.display_downsample_backend
                 )
-                self.win._pump()
-                self.win.render_panel.refresh_base_actor()
-                self.win.render_panel.refresh_group_actors()
+                # display points of other settings are not used: made again, then drawn
+                self.win._view_inputs_changed()
                 self.win._update_source_meta()
                 summary = (
                     f"display refreshed via {backend}; "
@@ -1161,8 +1159,8 @@ class GroupsPanel:
             self.win._set_settings_dirty(False)
             return summary
 
-        # Point sizes only: update VTK properties; do not re-upload points.
-        self.win.render_panel._set_actor_point_sizes_only()
+        # Point sizes only: the view updates VTK properties; points are not re-uploaded.
+        self.win._view_inputs_changed()
         summary = "point sizes updated"
         self.win._status(f"settings applied ({summary})")
         self.win._set_settings_dirty(False)
@@ -1285,24 +1283,26 @@ class GroupsPanel:
             return
 
         path.mkdir(parents=True, exist_ok=True)
-        self._reset_scan_view()
-        self.win._set_work_dir(path)
-        self.win.settings = load_settings(self.win.project_dir, warn=self.win._status)
-        set_default_backend(self.win.settings.detection.compute_backend)
-        self._write_form_from_settings()
-        self.win._attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
+        with self.win._view_batch():  # prepared and drawn once, for the new project
+            self._reset_scan_view()
+            self.win._set_work_dir(path)
+            self.win.settings = load_settings(self.win.project_dir, warn=self.win._status)
+            set_default_backend(self.win.settings.detection.compute_backend)
+            self._write_form_from_settings()
+            self.win._view_inputs_changed()  # the display settings may differ
+            self.win._attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
 
-        # Prefer the cloud recorded in the new project's manifest when present.
-        manifest = load_manifest(self.win.project_dir)
-        src = (manifest or {}).get("source", {}).get("path", "")
-        if src:
-            self.win._set_cloud_source(src)
+            # Prefer the cloud recorded in the new project's manifest when present.
+            manifest = load_manifest(self.win.project_dir)
+            src = (manifest or {}).get("source", {}).get("path", "")
+            if src:
+                self.win._set_cloud_source(src)
 
-        self.win.scans_panel._ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
-        self._update_project_labels()
-        self.win._rebuild_status_default()
-        if self.win._ms_root is None:
-            self.win._status(f"project set to {self.win.project_dir.resolve()}")
+            self.win.scans_panel._ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
+            self.win._after_view_sync(self._update_project_labels)  # counts what is drawn
+            self.win._rebuild_status_default()
+            if self.win._ms_root is None:
+                self.win._status(f"project set to {self.win.project_dir.resolve()}")
 
     def _browse_cloud(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1320,22 +1320,24 @@ class GroupsPanel:
             raise FileNotFoundError(path)
         self.win._status(f"loading {path} ...")
         self.win._pump()
-        self.win._set_cloud(read_ply_xyz(path), path=path)  # refuses a cloud the groups do not fit
+        # refuses a cloud the groups do not fit; drawn when placed (or when a batch ends)
+        self.win._set_cloud(read_ply_xyz(path), path=path)
         self.win.cloud_label.setText(Path(path).name)
         self.win.cloud_label.setToolTip(path)
         backend = resolve_display_backend(
             self.win.settings.view.display_downsample_backend
         )
-        self.win._pump()
-        self.win.render_panel.refresh_base_actor()
-        self.win.plotter.reset_camera()
-        self.win.render_panel.refresh_group_actors()
+        self.win._after_view_sync(self.win.plotter.reset_camera)
         self.win.uv_panel._show_uv_for_selection()
-        self.win._status(
-            f"loaded {len(self.win.full_points):,} points "
-            f"(displaying {self.win._n_displayed:,} via {backend})"
-        )
-        self.win._update_source_meta()
+
+        def loaded() -> None:
+            self.win._status(
+                f"loaded {len(self.win.full_points):,} points "
+                f"(displaying {self.win._n_displayed:,} via {backend})"
+            )
+            self.win._update_source_meta()
+
+        self.win._after_view_sync(loaded)
         self.win._sync_action_states()
         # Multi-scan: build the pick index on first P (switching is mostly for
         # viewing). Single-scan still builds here so the first pick is snappy.
@@ -2473,15 +2475,11 @@ class GroupsPanel:
         Groups (the model) and reduction steps (kept per scan by
         ``_reduction_enter_scan``) are not touched.
         """
-        was_aligned = self.win._view_frame is not None
-        self.win.frame_panel.replace_view_frame(None)
-        self.win.render_panel._remove_group_actors()
+        self.win.frame_panel.replace_view_frame(None)  # the 3D view follows its notification
         if self.win._reduction is not None:
             self.win.reduction_panel._clear_reduction_preview()
             self.win.reduction_panel._clear_reduction_actors()
             self.win.reduction_panel._clear_measure_overlays()
-        if was_aligned:
-            self.win.render_panel.refresh_base_actor()
 
     # ------------------------------------------------------------------
     # tree

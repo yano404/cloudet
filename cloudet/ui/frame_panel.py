@@ -272,19 +272,18 @@ class FramePanel:
         self._refresh_frame_overlay()
 
     def _refresh_aligned_view(self, *, reset_camera: bool = False) -> None:
-        self.win.render_panel.refresh_base_actor()
-        self.win.render_panel.refresh_group_actors()
+        """What depends on the view frame besides the 3D view's cloud, groups, outline and
+        overlays (those follow replace_view_frame's notification)."""
         # Keep group plane n,d readable in the current view coordinate system.
         # DISPLAY-only transforms change how the plane equation should be shown.
         if self.win.tree is not None:
             self.win.groups_panel._refresh_tree()
-        self.win.render_panel.refresh_active_plane_bbox(render=False)
         if self.win.rd_tree is not None:
             self.win.reduction_panel._refresh_reduction_tree()
             self.win.reduction_panel._refresh_reduction_actors(render=False)
             self.win.reduction_panel._reduction_update_live_preview()
         if reset_camera:
-            self.win.plotter.reset_camera()
+            self.win._after_view_sync(self.win.plotter.reset_camera)
         self.win.plotter.render()
 
     def replace_view_frame(self, frame: RigidFrame | None) -> None:
@@ -292,11 +291,13 @@ class FramePanel:
         self.win._view_frame = frame
         self.update_frame_controls()
         self.win._rebuild_status_default()
+        self.win._view_inputs_changed()
 
     def set_view_frame(self, frame: RigidFrame | None, *, reset_camera: bool = True) -> None:
         """Show the view in ``frame`` (None: survey coordinates) and redraw what depends on it."""
-        self.replace_view_frame(frame)
-        self._refresh_aligned_view(reset_camera=reset_camera)
+        with self.win._rendering_held():
+            self.replace_view_frame(frame)
+            self._refresh_aligned_view(reset_camera=reset_camera)
 
     def _frame_align(self) -> None:
         self.capture_frame_spec()

@@ -86,7 +86,7 @@ from cloudet.ui.long_message import LongMessage
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.view_coords import to_view_points
-from cloudet.ui.window_state import display_key
+from cloudet.ui.window_state import display_key, frame_key
 
 # Stickers (circles of the scans) and the other classes of markers.json (cones,
 # …) in one table. dot h: the silver dot above the local face (the marker
@@ -383,14 +383,9 @@ class MultiScanPanel:
     def _open_single_scan(self) -> None:
         """Open the groups of a single-scan project (``project_dir/groups``)."""
         self.win.groups_panel._reset_scan_view()
-        loaded = len(self.win.full_points) > 0
         misfit = self.win._open_groups_under_cloud(lambda: self.win.model.open_scan(SINGLE_SCAN_ID))
-        if misfit is not None:
-            if self.win.plotter is not None:
-                self.win.plotter.remove_actor("base", render=False)
+        if misfit is not None:  # the 3D view follows (no cloud)
             self.win._status(f"cloud unloaded: {misfit}")
-        if loaded:
-            self.win.render_panel.refresh_group_actors()
         note = self.win.reduction_panel._reduction_enter_scan((PHASE_REGISTER, SINGLE_SCAN_ID))
         if self.win.groups or note:
             self.win._status(f"loaded {len(self.win.groups)} groups{note}")
@@ -674,10 +669,8 @@ class MultiScanPanel:
             grid=slot.get("grid"),
         )
         self.win._set_cloud_source(str(cloud))
-        self.win.render_panel.refresh_base_actor()
-        self.win.render_panel.refresh_group_actors()
         self.win.uv_panel._show_uv_for_selection()
-        self.win._update_source_meta()
+        self.win._after_view_sync(self.win._update_source_meta)  # counts what is drawn
         self.win._sync_action_states()
         n = len(self.win.full_points)
         cached = " + index" if self.win.grid is not None else ""
@@ -699,7 +692,7 @@ class MultiScanPanel:
         shown. What happens here is resource handling (clouds, caches, the pick
         index) and per-scan view state. The 3D view is rendered once, at the end.
         """
-        with self.win._rendering_held():
+        with self.win._rendering_held(), self.win._view_batch():  # the old scan stays shown until then
             self._ms_switch_now(sid, load_cloud=load_cloud)
 
     def _ms_switch_now(self, sid: str, *, load_cloud: bool) -> None:
@@ -728,7 +721,7 @@ class MultiScanPanel:
         self.win._set_cloud_source(str(cloud))
         self.win.model.open_scan(sid)
         if keep_cloud:
-            self.win.render_panel.refresh_group_actors()
+            pass  # the same cloud: the groups follow the model's notification
         elif load_cloud:
             if cached is not None:
                 self._ms_apply_cloud_slot(cached, cloud)
@@ -738,15 +731,10 @@ class MultiScanPanel:
                 self.win.groups_panel._load_cloud(ensure_grid=False)
         else:
             self.win._set_cloud_source(str(cloud), note=" (not loaded)")
-            self.win._update_source_meta()
-            if self.win.plotter is not None:
-                try:
-                    self.win.plotter.remove_actor("base", render=False)
-                except Exception:
-                    pass
-        self.win.groups_panel._update_project_labels()
+            self.win._update_source_meta()  # the base goes with the cloud (the batch's sync)
+        self.win._after_view_sync(self.win.groups_panel._update_project_labels)  # counts what is drawn
         self.win.reduction_panel._reduction_enter_scan((self.win._ms_phase, sid))
-        self._ms_set_camera(cam)
+        self.win._after_view_sync(lambda: self._ms_set_camera(cam))  # after _load_cloud's reset
         self._markers_refresh(reload_disk=False)
         phase = "measure" if self._ms_is_measure() else "register"
         if load_cloud:
@@ -1085,7 +1073,46 @@ class MultiScanPanel:
             elif name.startswith("ms_overlay_cone_pt_"):
                 actor.GetProperty().SetPointSize(max(10.0, float(v.active_point_size) * 2.0))
 
+    _ms_overlay_drawn: tuple | None = None  # (inputs, point sizes) the overlay clouds were drawn with
+
+    def _ms_overlay_inputs(self) -> tuple:
+        """What the overlay clouds (and their markers' placement) are drawn from (besides point sizes)."""
+        v = self.win.settings.view
+        reg = self.sc_reg_cb is not None and self.sc_reg_cb.isChecked()
+        return (tuple(self._ms_scan_ids()) if self.win._ms_root is not None else (), self.win._ms_current,
+                self.win._ms_phase, frozenset(self._ms_overlay_ids), reg, int(v.overlay_max_points),
+                display_key(v), frame_key(self.win._view_frame), self.win._rg_doc)
+
+    def _ms_overlay_sizes(self) -> tuple:
+        v = self.win.settings.view
+        return (float(v.base_point_size), float(v.active_point_size))
+
+    def sync_overlays(self) -> None:
+        """Make the overlay clouds match their inputs (a listener of win._view_inputs_changed): redrawn
+        when the inputs changed, point sizes only when only they did. Their markers are redrawn here
+        with them, and on their own triggers (edits, markers.json) by this panel."""
+        if self.win.plotter is None:
+            return
+        inputs, sizes = self._ms_overlay_inputs(), self._ms_overlay_sizes()
+        old = self._ms_overlay_drawn
+        if old is not None and old[0][:-1] == inputs[:-1] and old[0][-1] is inputs[-1]:
+            if old[1] != sizes:
+                self.apply_overlay_point_sizes()
+                self._ms_overlay_drawn = (inputs, sizes)
+            return
+        self._ms_draw_overlays(render=False)
+
     def _ms_draw_overlays(self, *, render: bool = True, clouds: bool = True) -> None:
+        """Draw checked overlay clouds and always-on markers (stickers + cones).
+
+        ``clouds=False`` redraws the markers only and keeps the overlay clouds (whose drawn inputs
+        stay as recorded: :meth:`sync_overlays` redraws them when those change).
+        """
+        self._ms_draw_overlays_now(render=render, clouds=clouds)
+        if clouds:
+            self._ms_overlay_drawn = (self._ms_overlay_inputs(), self._ms_overlay_sizes())
+
+    def _ms_draw_overlays_now(self, *, render: bool = True, clouds: bool = True) -> None:
         """Draw checked overlay clouds and always-on markers (stickers + cones).
 
         ``clouds=False`` redraws the markers only and keeps the overlay clouds.

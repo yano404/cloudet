@@ -71,6 +71,10 @@ class EntityAux:
             self._slots.move_to_end(key)
         return s
 
+    def peek(self, scope, entry: Mapping) -> Mapping:
+        """The slot of ``entry`` without creating it or touching the LRU order (read only; empty if none)."""
+        return self._slots.get((scope, entity_signature(entry))) or {}
+
     def clear(self) -> None:
         self._slots.clear()
 
@@ -242,6 +246,14 @@ class EditStateMixin(WindowState):
         scope = None if model is None else (model.phase, model.open_sid)
         return self._entity_aux.slot(scope, entry)
 
+    def _aux_peek(self, entry: Mapping) -> Mapping:
+        """:meth:`_aux` for reading only: no slot is made, no other slot is pushed out."""
+        if self._entity_aux is None:
+            return {}
+        model = self.model
+        scope = None if model is None else (model.phase, model.open_sid)
+        return self._entity_aux.peek(scope, entry)
+
     # ------------------------------------------------------------------
     # redraw
     # ------------------------------------------------------------------
@@ -259,9 +271,9 @@ class EditStateMixin(WindowState):
             self._render_edit_state_now(change)
 
     def _render_edit_state_now(self, change) -> None:
-        self.render_panel._sync_group_actors()
         self.groups_panel._refresh_tree()
         self.uv_panel._show_uv_for_selection()
+        self._view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
         self.reduction_panel._reduction_fill_bind_combo()
         self._sync_action_states()
         if self._ms_root is not None:

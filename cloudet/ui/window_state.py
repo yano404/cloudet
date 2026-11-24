@@ -18,6 +18,8 @@ scan switch).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -43,6 +45,13 @@ class LoadedCloud:
     display: np.ndarray | None = None
     display_key: tuple | None = None
     grid: Any = None
+
+
+def frame_key(frame) -> tuple | None:
+    """The view frame by value (renaming the entities it was made from changes nothing drawn)."""
+    if frame is None:
+        return None
+    return (frame.origin.tobytes(), frame.rotation.tobytes())
 
 
 def display_key(view) -> tuple:
@@ -140,15 +149,18 @@ class WindowState:
         aside: the groups never see a cloud they do not fit. The cloud comes back (with its
         display points and index) only if they fit it; else it stays unloaded and the reason is
         returned."""
-        kept = self._cloud
-        self._cloud = _EMPTY_CLOUD
-        fn()
-        if len(kept.points) == 0:
-            return None
-        misfit = self._cloud_misfit(len(kept.points))
-        if misfit is None:
-            self._cloud = kept
-        return misfit
+        with self._view_batch():  # the view is synced once, with the outcome
+            kept = self._cloud
+            self._cloud = _EMPTY_CLOUD
+            self._view_inputs_changed()
+            try:
+                fn()
+            finally:  # an exception too: the cloud comes back only to groups it fits
+                misfit = self._cloud_misfit(len(kept.points)) if len(kept.points) else None
+                if len(kept.points) and misfit is None:
+                    self._cloud = kept
+                    self._view_inputs_changed()
+            return misfit
 
     def _set_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
         """Replace the open cloud (``points=None``: no cloud). ``display`` needs the
@@ -166,6 +178,7 @@ class WindowState:
                 raise ValueError("display points need the display settings they were made with")
             self._cloud = LoadedCloud(points=points, path=str(path), display=display, display_key=display_key,
                                       grid=grid)
+        self._view_inputs_changed()
 
     def _attach_to_cloud(self, points, **derived) -> bool:
         """Store ``display=`` / ``grid=`` computed from ``points``.
@@ -178,7 +191,81 @@ class WindowState:
         if derived.get("display") is not None and derived.get("display_key") is None:
             raise ValueError("display points need the display settings they were made with")
         self._cloud = replace(self._cloud, **derived)
+        if "display" in derived:  # the index (grid) changes nothing drawn
+            self._view_inputs_changed()
         return True
+
+    # -- the 3D view's inputs changed (design notes) ---------
+    # The owners of what the view shows (cloud, view frame, display settings, solo, u-v, edit
+    # state) say so here after writing; the window's listeners then make the view match.
+    _view_prepare: Any = None  # makes derived data the listeners draw (display points); may pump
+    _view_sync: Any = None  # the listeners (render_panel.sync_view, scans_panel.sync_overlays)
+    _view_batch_depth: int = 0
+    _view_marked: bool = False
+    _view_running: bool = False
+    _view_after: tuple = ()
+
+    def _view_inputs_changed(self) -> None:
+        """Make the 3D view match its inputs now (or, inside :meth:`_view_batch` or while doing so,
+        once afterwards). Nothing without listeners (windows under construction, test stand-ins)."""
+        if self._view_sync is None:
+            return
+        if self._view_batch_depth or self._view_running:
+            self._view_marked = True
+            return
+        self._view_running = True
+        try:
+            while True:
+                self._view_marked = False
+                if self._view_prepare is not None:
+                    self._view_prepare()
+                self._view_sync()
+                if not self._view_marked:
+                    break
+        except BaseException:
+            self._view_after = ()  # what waited for this sync is dropped with it
+            raise
+        finally:
+            self._view_running = False
+        self._run_after_view_sync()  # not running any more: what these change is synced again
+
+    def _run_after_view_sync(self) -> None:
+        after, self._view_after = self._view_after, ()
+        for fn in after:
+            fn()
+
+    @contextmanager
+    def _view_batch(self):
+        """Changes inside are synced once, at the end (also when an exception leaves; then that
+        exception is the one raised, not a failure of the sync). Inside a sync, the end leaves the
+        sync and what waits for it to the sync running."""
+        self._view_batch_depth += 1
+        try:
+            yield
+        except BaseException:
+            self._view_batch_depth -= 1
+            if self._view_batch_depth == 0 and not self._view_running:
+                try:
+                    self._end_view_batch()
+                except Exception:  # the exception that left the batch is the one to see
+                    pass
+            raise
+        self._view_batch_depth -= 1
+        if self._view_batch_depth == 0 and not self._view_running:
+            self._end_view_batch()
+
+    def _end_view_batch(self) -> None:
+        if self._view_marked:
+            self._view_inputs_changed()
+        else:
+            self._run_after_view_sync()
+
+    def _after_view_sync(self, fn) -> None:
+        """Run ``fn`` once the view shows the current inputs (camera reset, counts of drawn points)."""
+        if self._view_batch_depth or self._view_running:
+            self._view_after = (*self._view_after, fn)
+        else:
+            fn()
 
     # -- working state used by more than one part --------------------------
     _entity_aux: Any = None

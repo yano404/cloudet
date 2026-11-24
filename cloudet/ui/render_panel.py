@@ -16,6 +16,7 @@ from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
 from cloudet.ui.widgets import _line_tube_mesh
 from cloudet.ui.view_coords import to_view_points
+from cloudet.ui.window_state import frame_key
 
 # Groups up to this many points are decimated on the UI thread (~15 ms);
 # larger ones in the background, so a switch or a pick never waits for them.
@@ -43,6 +44,16 @@ class _GroupDisplayJob:
 
     def __hash__(self):
         return hash((id(self.points), self.settings, tuple(g for g, _ in self.items)))
+
+
+def _ref(x):
+    """A weak reference to ``x`` (calling it gives ``x``, or None once freed); None for None."""
+    if x is None:
+        return lambda: None
+    try:
+        return weakref.ref(x)
+    except TypeError:  # not weakly referable (e.g. a frozen mapping): held, it is small
+        return lambda x=x: x
 
 
 def _group_display_xyz(points, indices, settings) -> np.ndarray:
@@ -89,15 +100,49 @@ class RenderPanel:
         self._display_jobs = OneAtATime(self._start_display_thread)
         self._display_thread = None
 
-    def refresh_base_actor(self):
-        """Redraw the open cloud (and the overlay scans): after the cloud, the view frame or display settings change."""
-        self.win.plotter.remove_actor("base", render=False)
-        self.win._n_displayed = 0
-        self.win.scans_panel._ms_draw_overlays(render=False)
-        if len(self.win.full_points) == 0:
+    # -- the view made to match its inputs (design notes) ----------------
+    # Keys of what is drawn hold the inputs they were drawn from weakly (_ref): a cloud its
+    # owner let go is freed even while a batched switch has not synced yet.
+    _base_key: tuple | None = None
+    _box_key: tuple | None = None
+
+    def sync_view(self) -> None:
+        """Make the open cloud, the group actors and the active entity's outline match their inputs
+        (win._view_inputs_changed calls it): only what changed is redrawn, and the view renders only
+        if something was. It never writes an input and never pumps the event loop."""
+        if self.win.plotter is None:
             return
+        changed = self._sync_base()
+        changed = self._sync_group_actors() or changed
+        changed = self._sync_active_box() or changed
+        if changed:
+            self.win.plotter.render()
+
+    def _sync_base(self) -> bool:
+        points = self.win.full_points
+        if len(points) == 0:
+            if self._base_key is None:
+                return False
+            self.win.plotter.remove_actor("base", render=False)
+            self.win._n_displayed = 0
+            self._base_key = None
+            return True
+        display = self.win._base_display_xyz
+        if display is None:  # not prepared yet (win._view_prepare makes it): what is drawn stays
+            return False
         v = self.win.settings.view
-        xyz = to_view_points(self.win._view_frame, self.win.groups_panel._ensure_base_display_xyz())
+        frame = self.win._view_frame
+        key = (_ref(points), _ref(display), frame_key(frame), float(v.base_point_size))
+        old = self._base_key
+        if old is not None and old[0]() is points and old[1]() is display and old[2] == key[2]:
+            if old[3] == key[3]:
+                return False
+            actor = (getattr(self.win.plotter, "actors", None) or {}).get("base")
+            if actor is not None:  # the point size only: no re-upload
+                actor.GetProperty().SetPointSize(key[3])
+                self._base_key = key
+                return True
+        xyz = to_view_points(frame, display)
         self.win._n_displayed = len(xyz)
         self.win.plotter.add_points(
             xyz,
@@ -108,7 +153,31 @@ class RenderPanel:
             reset_camera=False,
             pickable=True,
         )
-        self.win.plotter.render()
+        self._base_key = key
+        return True
+
+    def _sync_active_box(self) -> bool:
+        """The active fitted entity's outline, keyed by everything :meth:`_draw_active_box` reads."""
+        g = self.win._active_group()
+        points = self.win.full_points
+        key = None
+        if g is not None and len(points) and len(g.get("indices", [])):
+            p = self.win.uv_panel._active_plane_entry()
+            basis = None if p is None else self.win._aux_peek(p).get("uv_basis")
+            key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
+                   (self.win._tree_focus, self.win._active_plane_index, self.win._active_cylinder_index,
+                    self.win._active_circle_index), frame_key(self.win._view_frame))
+        old = self._box_key
+        if old is None and key is None:
+            return False
+        if old is not None and key is not None and old[0] == key[0] and all(
+                old[i]() is key[i]() for i in (1, 2, 3, 4)) and old[5:] == key[5:]:
+            return False
+        self._clear_active_plane_bbox()
+        if key is not None:
+            self._draw_active_box(g)
+        self._box_key = key
+        return True
 
     def _clear_active_plane_bbox(self):
         self.win.plotter.remove_actor("active_plane_bbox", render=False)
@@ -118,15 +187,9 @@ class RenderPanel:
             if str(name).startswith("active_circle_overlay"):
                 self.win.plotter.remove_actor(name, render=False)
 
-    def refresh_active_plane_bbox(self, *, render: bool = True) -> None:
-        """Redraw the wire overlay of the active fitted plane / cylinder / circle (after the active entity
-        or its fit changes outside a model command, e.g. a residual map refresh)."""
-        self._clear_active_plane_bbox()
-        g = self.win._active_group()
-        if g is None or self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
-            if render:
-                self.win.plotter.render()
-            return
+    def _draw_active_box(self, g) -> None:
+        """Draw the wire overlay of group ``g``'s active fitted plane / cylinder / circle (from what is
+        prepared: a plane's u-v box only once the residual map made its basis)."""
 
         fit = g.get("fit") or {}
         cylinders = list(fit.get("cylinders") or [])
@@ -163,8 +226,6 @@ class RenderPanel:
                     reset_camera=False,
                     pickable=False,
                 )
-                if render:
-                    self.win.plotter.render()
                 return
 
         if circles:
@@ -220,19 +281,9 @@ class RenderPanel:
 
         p = self.win.uv_panel._active_plane_entry()
         if p is None:
-            if render:
-                self.win.plotter.render()
             return
-        aux = self.win._aux(p)  # the u–v cache lives in the entity's aux slot, not in the frozen fit
-        if aux.get("uv_basis") is None or aux.get("uv_local_idx") is None:
-            if self.win.uv_panel._ensure_plane_uv(g, p) is None:
-                if render:
-                    self.win.plotter.render()
-                return
-        basis = self.win._aux(p).get("uv_basis") or {}
+        basis = self.win._aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
         if basis.get("basis") != "minrect" or "lo" not in basis or "hi" not in basis:
-            if render:
-                self.win.plotter.render()
             return
         u_ax = np.asarray(basis["u"], dtype=np.float64)
         v_ax = np.asarray(basis["v"], dtype=np.float64)
@@ -270,20 +321,8 @@ class RenderPanel:
             reset_camera=False,
             pickable=False,
         )
-        if render:
-            self.win.plotter.render()
 
-    def refresh_group_actors(self):
-        """Redraw every group actor (display settings or the view frame changed)."""
-        self._group_actor_state = {}
-        self._sync_group_actors()
-
-    def _remove_group_actors(self):
-        for gid in list(self._group_actor_state):
-            self.win.plotter.remove_actor(f"group_{gid:03d}", render=False)
-        self._group_actor_state = {}
-
-    def _sync_group_actors(self):
+    def _sync_group_actors(self) -> bool:
         """Add, remove or redraw group actors so they match the open scan's groups.
 
         Only groups whose points, visibility or active state changed are redrawn.
@@ -298,27 +337,35 @@ class RenderPanel:
         state = self._group_actor_state
         new_state = {}
         missing = []
+        changed = False
         self._prune_group_xyz()
+        v = self.win.settings.view
+        settings = self._group_display_settings()
+        sizes = (float(v.active_point_size), float(v.inactive_point_size))
+        frame = frame_key(self.win._view_frame)
+        actors = getattr(self.win.plotter, "actors", None) or {}
         for g in self.win.groups:
-            key = (
-                g["indices"],
-                self._group_actor_visible(g),
-                g["id"] == self.win.active_group_id,
-                self.win._view_frame,
-                self.win.full_points,
-            )
+            active = g["id"] == self.win.active_group_id
+            key = (_ref(g["indices"]), self._group_actor_visible(g), active, frame, _ref(self.win.full_points),
+                   settings, sizes)
             old = state.get(g["id"])
-            if old is not None and old[1:3] == key[1:3] and all(
-                old[i] is key[i] for i in (0, 3, 4)
-            ):
+            if (old is not None and old[0]() is g["indices"] and old[1:4] == key[1:4]
+                    and old[4]() is self.win.full_points and old[5] == key[5]):
+                if old[6] != key[6]:  # point sizes only: no re-upload
+                    actor = actors.get(f"group_{g['id']:03d}")
+                    if actor is not None:
+                        actor.GetProperty().SetPointSize(sizes[0] if active else sizes[1])
+                    changed = True
                 new_state[g["id"]] = key
                 continue
+            changed = True
             if self._refresh_group_actor(g):
                 new_state[g["id"]] = key
             else:
                 missing.append((g["id"], g["indices"]))
         for gid in set(state) - set(new_state):
             self.win.plotter.remove_actor(f"group_{gid:03d}", render=False)
+            changed = True
         self._group_actor_state = new_state
         if missing:
             self._display_jobs.request(
@@ -326,7 +373,7 @@ class RenderPanel:
             )
         else:
             self._display_jobs.cancel()
-        self.win.plotter.render()
+        return changed
 
     def _prune_group_xyz(self) -> None:
         """Drop entries of freed clouds, and of the open cloud's groups that changed or went away."""
@@ -394,8 +441,7 @@ class RenderPanel:
         for gid, idx in current:  # keep only results for groups shown as they are now
             if gid in out:
                 self._remember_group_xyz(gid, idx, job.points, job.settings, out[gid])
-        with self.win._rendering_held():
-            self._sync_group_actors()  # starts whatever is still missing
+        self.win._view_inputs_changed()  # draws them, and starts whatever is still missing
 
     def _group_actor_visible(self, g) -> bool:
         solo = self.win.solo_cb is not None and self.win.solo_cb.isChecked()
@@ -433,26 +479,6 @@ class RenderPanel:
             pickable=False,  # always pick on the base cloud (depth layers)
         )
         return True
-
-    def _set_actor_point_sizes_only(self):
-        """Update point sizes via VTK properties (no point re-upload): the cloud, the groups and the overlays."""
-        v = self.win.settings.view
-        actors = getattr(self.win.plotter, "actors", None) or {}
-        base = actors.get("base")
-        if base is not None:
-            base.GetProperty().SetPointSize(float(v.base_point_size))
-        for g in self.win.groups:
-            actor = actors.get(f"group_{g['id']:03d}")
-            if actor is None:
-                continue
-            size = (
-                v.active_point_size
-                if g["id"] == self.win.active_group_id
-                else v.inactive_point_size
-            )
-            actor.GetProperty().SetPointSize(float(size))
-        self.win.scans_panel.apply_overlay_point_sizes()
-        self.win.plotter.render()
 
     # ------------------------------------------------------------------
     # picking / groups

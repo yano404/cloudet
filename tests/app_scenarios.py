@@ -484,6 +484,164 @@ def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
     assert any("cloud unloaded" in m for m in shown), shown[-5:]
 
 
+def _view_dump(win) -> dict:
+    """What the 3D view shows: each actor's points (rounded), colour, point size, line width, visibility."""
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    out = {}
+    for name, actor in win.plotter.actors.items():
+        name = str(name)
+        if name.startswith(("vtkActor2D", "Actor", "_point_picking")):
+            continue
+        rec = []
+        mapper = actor.GetMapper() if hasattr(actor, "GetMapper") else None
+        data = mapper.GetInput() if mapper is not None else None
+        if data is not None and data.GetNumberOfPoints():
+            rec.append(np.round(vtk_to_numpy(data.GetPoints().GetData()).astype(np.float64), 6).tobytes())
+        if hasattr(actor, "GetProperty"):
+            prop = actor.GetProperty()
+            rec += [tuple(round(c, 4) for c in prop.GetColor()), round(prop.GetPointSize(), 3),
+                    round(prop.GetLineWidth(), 3), round(prop.GetOpacity(), 3)]
+        rec.append(bool(actor.GetVisibility()) if hasattr(actor, "GetVisibility") else None)
+        out[name] = tuple(rec)
+    return out
+
+
+def view_follows_inputs(tmp: Path) -> None:
+    """After every change of what the 3D view shows (cloud, scan, frame, display settings, solo,
+    selection, overlays), the view equals one drawn from scratch: no redraw is missed. A change
+    that changes nothing drawn renders nothing."""
+    from cloudet.reduction.frame import RigidFrame
+
+    win = _window(_multi_project(tmp, np.random.default_rng(1)))
+    win.show()
+    gp, rp, sp = win.groups_panel, win.render_panel, win.scans_panel
+    renders = []
+    real = win._render_now
+    win._render_now = lambda *a, **k: (renders.append(1), real(*a, **k))[1]
+    said = []
+    status = win._status
+    win._status = lambda msg: (said.append(str(msg)), status(msg))
+
+    def check(what):
+        for _ in range(3):
+            APP.processEvents()
+        shown = _view_dump(win)
+        rp._base_key, rp._box_key, rp._group_actor_state = None, None, {}  # forget what is drawn
+        sp._ms_overlay_drawn = None
+        win._view_inputs_changed()
+        for _ in range(3):
+            APP.processEvents()
+        again = _view_dump(win)
+        assert shown == again, (what, sorted(set(shown) ^ set(again)) or
+                                [k for k in shown if shown[k] != again.get(k)])
+
+    def renders_of(fn):
+        n = len(renders)
+        fn()
+        for _ in range(3):
+            APP.processEvents()
+        return len(renders) - n
+
+    win.scans_panel._ms_choose("scan_a")
+    check("open")
+    gp._handle_pick(np.array([100.0, 100.0, 0.0]))
+    gp._handle_pick(np.array([100.0, 300.0, 100.0]))
+    check("picks")
+    win.model.set_active(0)
+    check("select")
+    win.solo_cb.setChecked(True)
+    check("solo on")
+    win.solo_cb.setChecked(False)
+    check("solo off")
+    gp.s_ptsize.setValue(gp.s_ptsize.value() + 1.0)
+    gp.s_inactive_pt.setValue(gp.s_inactive_pt.value() + 1.0)
+    gp._apply_settings()
+    check("point sizes")
+    sp._ms_overlay_ids.add("scan_b")
+    sp._ms_draw_overlays()
+    check("overlay on")
+    gp.s_ptsize.setValue(gp.s_ptsize.value() + 1.0)
+    gp._apply_settings()
+    check("point sizes with an overlay")
+    p = win.uv_panel._active_plane_entry()  # the outline follows the u-v basis it is drawn from
+    basis = dict(win._aux(p)["uv_basis"])
+    basis["lo"] = list(np.asarray(basis["lo"], dtype=np.float64) - 5.0)
+    win._aux(p)["uv_basis"] = basis
+    win.uv_panel._show_uv_for_selection()
+    check("u-v basis")
+    gp.s_voxel.setValue(gp.s_voxel.value() + 1.0)
+    gp._apply_settings()
+    check("display voxel with an overlay")
+    gp.s_maxoverlay.setValue(5_000)
+    gp._apply_settings()
+    check("overlay max points")
+    frame = RigidFrame.align_z([0.0, 0.3, 1.0], [100.0, 100.0, 0.0], axis_id="ax", origin_id="o")
+    win.frame_panel.set_view_frame(frame)
+    check("frame on")
+    from dataclasses import replace
+
+    assert renders_of(lambda: win.frame_panel.replace_view_frame(replace(frame, axis_id="renamed"))) == 0
+    win.frame_panel.set_view_frame(None)
+    check("frame off")
+    cam = ((300.0, -200.0, 400.0), (100.0, 150.0, 20.0), (0.0, 0.0, 1.0))
+    win.plotter.camera_position = cam
+    win.scans_panel._ms_choose("scan_b")  # its PLY read: the camera is kept, the counts are the drawn ones
+    check("switch")
+    def camera():
+        c = win.plotter.camera_position
+        return np.array([c.position, c.focal_point, c.viewup], dtype=np.float64)
+
+    assert np.allclose(camera(), np.asarray(cam)), camera()
+    loaded = [m for m in said if m.startswith("loaded ")]
+    assert loaded and f"displaying {win._n_displayed:,}" in loaded[-1], loaded[-1:]
+    win.scans_panel._ms_choose("scan_a")
+    check("back (from RAM)")
+    assert np.allclose(camera(), np.asarray(cam)), camera()
+    win.model.delete_groups([1])
+    check("delete")
+    assert renders_of(win._view_inputs_changed) == 0  # nothing changed: nothing drawn
+    assert renders_of(lambda: win._attach_to_cloud(win.full_points, grid=None)) == 0  # the index draws nothing
+    assert not win.errors, win.errors
+
+
+def old_cloud_freed_during_switch(tmp: Path) -> None:
+    """A cloud too large for the RAM cache is freed before the next scan's PLY is read: what is
+    drawn does not keep it (the peak is one cloud, not two)."""
+    import gc
+    import weakref
+    from dataclasses import replace
+
+    import cloudet.ui.groups_panel as gp_mod
+
+    win = _window(_multi_project(tmp, np.random.default_rng(1)))
+    win.settings.view = replace(win.settings.view, cloud_cache_max_points=1)  # nothing fits in RAM
+    win.scans_panel._ms_choose("scan_a")
+    import time
+
+    deadline = time.monotonic() + 30  # its pick index is built in the background: wait for it
+    while win.grid is None and time.monotonic() < deadline:
+        APP.processEvents()
+        time.sleep(0.02)
+    assert win.grid is not None
+    old = weakref.ref(win.full_points)
+    alive = []
+    real = gp_mod.read_ply_xyz
+
+    def read(path):
+        gc.collect()
+        alive.append(old() is not None)
+        return real(path)
+
+    gp_mod.read_ply_xyz = read
+    try:
+        win.scans_panel._ms_choose("scan_b")
+    finally:
+        gp_mod.read_ply_xyz = real
+    assert alive == [False], alive
+    assert not win.errors, win.errors
+
+
 def settings_controls(tmp: Path) -> None:
     """Every settings control marks the settings unsaved (its help is the HELP card's, not a
     tooltip); every Reduction overlay size spin box moves its slider and back."""
@@ -744,7 +902,8 @@ def group_display_switch(tmp: Path) -> None:
     _check_group_actors(win)
     win.model.save_all()
     rp._group_xyz.clear()
-    rp.refresh_group_actors()
+    rp._group_actor_state = {}  # forget what is drawn: every group is drawn again
+    win._view_inputs_changed()
     worker = rp._display_thread
     assert worker is not None and worker.isRunning()
     win.close()  # waits for every worker thread of the window
@@ -810,7 +969,8 @@ def group_display(tmp: Path) -> None:
 
     # a group deleted while its points are decimated never gets an actor
     rp._group_xyz.clear()
-    rp.refresh_group_actors()
+    rp._group_actor_state = {}  # forget what is drawn: every group is drawn again
+    win._view_inputs_changed()
     win.groups_panel._delete_groups([g1])
     wait()
     assert f"group_{g1:03d}" not in win.plotter.actors
@@ -820,7 +980,8 @@ def group_display(tmp: Path) -> None:
     # closing the window while a job runs must not abort the process
     win.model.save()
     rp._group_xyz.clear()
-    rp.refresh_group_actors()
+    rp._group_actor_state = {}  # forget what is drawn: every group is drawn again
+    win._view_inputs_changed()
     assert rp._display_thread is not None and rp._display_thread.isRunning()
     win.close()
     assert rp._display_thread is None or not rp._display_thread.isRunning()
@@ -853,7 +1014,7 @@ def render_once(tmp: Path) -> None:
     switch("scan_a")
     n_each, each = switch("scan_b")
     # held: one render at the end, plus one per pump that had something to show
-    assert n_held <= 3 and n_each >= 3 * n_held, (n_held, n_each)
+    assert n_held <= 3 and n_each >= 2 * n_held, (n_held, n_each)
     assert np.array_equal(held, each)
     assert ((held[..., 0] > 150) & (held[..., 0] < 230)).sum() > 1000  # the grey cloud is there
     assert not win.errors, win.errors
@@ -1030,7 +1191,7 @@ def group_display_error(tmp: Path) -> None:
     from dataclasses import replace
 
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.6)
-    rp.refresh_group_actors()
+    win._view_inputs_changed()  # the display settings written above
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
         win._pump()
@@ -1042,7 +1203,7 @@ def group_display_error(tmp: Path) -> None:
     # one job with both groups, one of them failing: the other one is still drawn
     n["fail"] = win.model.group(g0).indices
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.65)
-    rp.refresh_group_actors()
+    win._view_inputs_changed()  # the display settings written above
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
         win._pump()
@@ -1053,7 +1214,7 @@ def group_display_error(tmp: Path) -> None:
 
     # a group deleted while its new points are pending leaves no actor behind
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.7)
-    rp.refresh_group_actors()  # both groups pending again
+    win._view_inputs_changed()  # both groups pending again (settings written above)
     win.model.delete_groups([g0])
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
@@ -1376,7 +1537,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, busy_input, grid_builds, group_display, group_display_switch, render_once,
+        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
         unguarded_slot,
     )

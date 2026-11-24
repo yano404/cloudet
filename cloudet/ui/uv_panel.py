@@ -1258,7 +1258,7 @@ class UvPanel:
         self._clear_hist_items()
         if self._hist_plot is not None:
             self._hist_plot.setTitle("no data")
-        self.win.render_panel.refresh_active_plane_bbox()
+        self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed
 
     def _clear_hist_items(self):
         import pyqtgraph as pg
@@ -1484,7 +1484,7 @@ class UvPanel:
                 plane_entry=c,
                 kind="cylinder",
             )
-            self.win.render_panel.refresh_active_plane_bbox()
+            self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed
             return
         p = self._active_plane_entry()
         if p is None:
@@ -1509,4 +1509,4 @@ class UvPanel:
             plane_entry=p,
             kind="plane",
         )
-        self.win.render_panel.refresh_active_plane_bbox()
+        self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed

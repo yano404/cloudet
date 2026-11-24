@@ -127,6 +127,9 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._rebuild_status_default()
         self.frame_panel._refresh_frame_overlay()
         self.statusBar().showMessage(self._status_default)
+        # the 3D view follows its inputs from here on (design notes)
+        self._view_prepare = self._prepare_view_inputs
+        self._view_sync = self._sync_view_listeners
 
         manifest = load_manifest(self.project_dir) or {}
         self._set_cloud_source(cloud_path or manifest.get("source", {}).get("path", ""))
@@ -136,6 +139,18 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
             self._guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
         self.groups_panel._update_project_labels()
         self.workspace_panel._ws_on_project_changed()
+
+    def _prepare_view_inputs(self) -> None:
+        """Derived data the 3D view draws: the open cloud's display points for the current settings
+        (read from the cache or made; may pump)."""
+        if len(self.full_points) and self._base_display_xyz is None:
+            self.groups_panel._ensure_base_display_xyz()
+
+    def _sync_view_listeners(self) -> None:
+        """The parts of the 3D view, each made to match its inputs; one render at most."""
+        with self._rendering_held():
+            self.render_panel.sync_view()
+            self.scans_panel.sync_overlays()
 
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():
