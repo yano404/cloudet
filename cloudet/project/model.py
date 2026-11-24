@@ -39,6 +39,7 @@ from cloudet.project.store import (
     save_manifest,
 )
 from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER, phase_dir
+from cloudet.project.osfiles import glob_files
 
 __all__ = [
     "Change",
@@ -483,7 +484,7 @@ def _dir_signature(groups_dir: Path) -> tuple:
     try:
         return tuple(
             (p.name, p.stat().st_mtime_ns, p.stat().st_size)
-            for p in sorted(groups_dir.glob("group_*"))
+            for p in sorted(glob_files(groups_dir, "group_*"))
         )
     except OSError:
         return ()
@@ -585,7 +586,7 @@ class DiskGroupRepository:
 
         commit_groups(d, write, replaced={g.id for g in groups} | delete)
         if source is not None and detection is not None:
-            n = sum(1 for p in (d / "groups").glob("group_*.json") if owned_id(p.name) is not None)
+            n = sum(1 for p in glob_files(d / "groups", "group_*.json") if owned_id(p.name) is not None)
             try:
                 save_manifest(d, source, detection, n_groups=n)
             except OSError as e:  # the groups are saved; the manifest is a summary of them

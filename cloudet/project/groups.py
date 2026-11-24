@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
+from cloudet.project.osfiles import glob_files
 
 __all__ = ["GroupInfo", "load_groups", "sha256_file"]
 
@@ -50,7 +51,7 @@ class GroupInfo:
 
 def _load_groups(groups_dir: Path) -> list[GroupInfo]:
     groups = []
-    for meta_path in sorted(groups_dir.glob("group_*.json")):
+    for meta_path in sorted(glob_files(groups_dir, "group_*.json")):
         with open(meta_path, encoding="utf-8") as f:
             entry = json.load(f)
         ply_path = groups_dir / entry["ply_file"]
@@ -84,7 +85,7 @@ def load_groups(path: str | Path) -> list[GroupInfo]:
     if (path / "groups").is_dir():
         path = path / "groups"
 
-    if list(path.glob("group_*.json")):
+    if any(glob_files(path, "group_*.json")):
         return _load_groups(path)
     raise FileNotFoundError(
         f"no group metadata found in {path} (expected group_*.json)"

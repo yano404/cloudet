@@ -50,6 +50,14 @@ file names, ids are taken from a trailing number if every name has a distinct
 one (`..._scan_12.ply` becomes `scan_12`), otherwise from the file stem; the
 first scan is marked `fixed`.
 
+### A project on a shared disk (exFAT, network share)
+
+The files the operating systems leave in folders are never read, copied or
+counted: macOS's `._<name>` (AppleDouble, written beside every file on exFAT)
+and `.DS_Store`, Windows's `Thumbs.db` / `desktop.ini`. So `._scan_5.ply` is
+not offered as a scan when scans are added from a folder, and saving groups
+does not carry the old folder's `._*` files over.
+
 ## `registration/markers.json`
 
 ```json

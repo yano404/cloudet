@@ -175,6 +175,27 @@ def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, m
     assert len(calls) == 8
 
 
+def test_os_files_in_the_registration_folders_change_nothing(project, tmp_path):
+    """exFAT on macOS: ._<name> beside every file, .DS_Store in every folder."""
+    import shutil
+
+    from cloudet.registration.scans import load_scans
+
+    root, _ = project
+    copy = tmp_path / "copy"
+    shutil.copytree(root, copy)
+    for d in [copy, copy / "ply", copy / "registration", copy / "registration" / "edges"]:
+        for f in list(d.iterdir()):
+            (d / f"._{f.name}").write_bytes(b"\x00\x05\x16\x07" + b"\x00" * 60)
+        (d / ".DS_Store").write_bytes(b"Bud1")
+    a, b = load_edges(root), load_edges(copy)
+    assert sorted(a.records) == sorted(b.records)
+    assert all(b.records[p].status == a.records[p].status == "ok" for p in a.records)
+    assert [s.id for s in load_scans(copy).scans] == [s.id for s in load_scans(root).scans]
+    res = adjust_project(copy, PARAMS)
+    assert all(ok for ok, _ in res.edge_status.values())
+
+
 def test_gates_and_delta_apply_without_icp(project):
     from dataclasses import replace
 

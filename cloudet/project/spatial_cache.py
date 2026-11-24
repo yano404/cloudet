@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.neighbors import VoxelHashGrid
+from cloudet.project.osfiles import glob_files
 
 __all__ = [
     "CACHE_VERSION",
@@ -127,7 +128,7 @@ def _remove_legacy_zips(project_dir: str | Path) -> None:
     cache = Path(project_dir) / "cache"
     if not cache.is_dir():
         return
-    for p in cache.glob("*.npz"):
+    for p in glob_files(cache, "*.npz"):
         try:
             p.unlink()
         except OSError:

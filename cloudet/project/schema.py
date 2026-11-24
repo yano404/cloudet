@@ -20,6 +20,7 @@ import numpy as np
 from cloudet.core.circle import Circle
 from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
+from cloudet.project.osfiles import glob_files
 
 __all__ = [
     "RECIPE_VERSION",
@@ -363,7 +364,7 @@ def migrate_project(
 
     groups_dir = root / "groups"
     if groups_dir.is_dir():
-        for path in sorted(groups_dir.glob("group_*.json")):
+        for path in sorted(glob_files(groups_dir, "group_*.json")):
             with open(path, encoding="utf-8") as f:
                 doc = json.load(f)
             if not group_doc_needs_migrate(doc):

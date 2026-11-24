@@ -58,6 +58,7 @@ from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
 )
+from cloudet.project.osfiles import glob_files
 
 __all__ = [
     "SourceInfo",
@@ -463,7 +464,7 @@ def prune_groups(project_dir: str | Path, keep_ids) -> list[Path]:
         return []
     keep = {int(k) for k in keep_ids}
     removed = []
-    for js in groups_dir.glob("group_*.json"):
+    for js in glob_files(groups_dir, "group_*.json"):
         try:
             gid = int(js.stem.split("_")[1])
         except (IndexError, ValueError):
@@ -471,7 +472,7 @@ def prune_groups(project_dir: str | Path, keep_ids) -> list[Path]:
         if gid in keep:
             continue
         stem = f"group_{gid:03d}"
-        for p in list(groups_dir.glob(f"{stem}.*")) + list(groups_dir.glob(f"{stem}_*")):
+        for p in list(glob_files(groups_dir, f"{stem}.*")) + list(glob_files(groups_dir, f"{stem}_*")):
             p.unlink()
             removed.append(p)
     return removed
@@ -609,7 +610,7 @@ def _cleanup_kind_inlier_files(
     import re
 
     own = re.compile(rf"group_{int(group_id):03d}_{kind_token}\d+_indices\.npy")
-    for leftover in groups_dir.glob(f"group_{int(group_id):03d}_{kind_token}*_indices.npy"):
+    for leftover in glob_files(groups_dir, f"group_{int(group_id):03d}_{kind_token}*_indices.npy"):
         if own.fullmatch(leftover.name) and leftover.name not in written:
             leftover.unlink()
 

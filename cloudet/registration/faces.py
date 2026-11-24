@@ -30,6 +30,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.registration.propagate import PlaneObservation, PoseCovariance, load_pose_covariance, plane_pair_gap
+from cloudet.project.osfiles import glob_files
 
 __all__ = [
     "DeltaEstimate", "FacePair", "FacePlane", "FaceReport", "delta_from_gaps", "estimate_delta", "evaluate_faces",
@@ -131,7 +132,7 @@ def _face_planes(root: str | Path, phase: str) -> list[tuple[FacePlane, np.ndarr
     out = []
     for s in scans.enabled():
         gdir = _groups_dir(root, s.id, phase)
-        for f in sorted(gdir.glob("group_*.json")) if gdir.is_dir() else []:
+        for f in sorted(glob_files(gdir, "group_*.json")) if gdir.is_dir() else []:
             doc = json.loads(f.read_text(encoding="utf-8"))
             planes = (doc.get("fit") or {}).get("planes") or []
             if not planes:

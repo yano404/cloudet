@@ -44,6 +44,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.project.schema import circle_from_json, cylinder_from_json, migrate_group_doc, plane_from_json
+from cloudet.project.osfiles import copy_tree, glob_files, list_dir
 
 __all__ = [
     "GROUP_FILE",
@@ -147,7 +148,7 @@ def scan_group_docs(d: Path, *, editable: bool = False) -> tuple[list[dict], dic
     if not gdir.is_dir():
         return [], {}
     docs, bad = [], {}
-    for path in sorted(gdir.glob("group_*.json")):
+    for path in sorted(glob_files(gdir, "group_*.json")):
         gid = owned_id(path.name, _GROUP_JSON)
         if gid is None:
             continue
@@ -187,12 +188,12 @@ def commit_groups(d: Path, write: Callable[[Path], None], replaced: Iterable[int
     try:
         staged.mkdir(parents=True)
         if gdir.is_dir():
-            for p in gdir.iterdir():
+            for p in list_dir(gdir):
                 gid = owned_id(p.name)
                 if gid is not None and gid in replaced:
                     continue
                 if p.is_dir():
-                    shutil.copytree(p, staged / p.name, copy_function=_link_or_copy)
+                    copy_tree(p, staged / p.name, copy_function=_link_or_copy)
                 else:
                     _link_or_copy(p, staged / p.name)
         write(root)

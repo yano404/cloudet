@@ -68,6 +68,7 @@ from cloudet.registration.stickers import (
     merge_stickers,
     select_features,
 )
+from cloudet.project.osfiles import copy_tree, glob_files, list_dir
 
 __all__ = [
     "MEASURE_SUBDIR",
@@ -117,13 +118,13 @@ def is_new_project(root: str | Path) -> bool:
     return not (
         scans_path(root).is_file()
         or (root / "manifest.json").is_file()
-        or any((root / "groups").glob("group_*.json"))
+        or any(glob_files(root / "groups", "group_*.json"))
     )
 
 
 def ply_files_in(folder: str | Path) -> list[Path]:
     """The ``*.ply`` files directly in ``folder``, in natural order."""
-    files = [p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() == ".ply"]
+    files = [p for p in list_dir(folder) if p.is_file() and p.suffix.lower() == ".ply"]
     return sorted(files, key=_natural_key)
 
 
@@ -313,7 +314,7 @@ def import_single_project(
     point indices would not match the scan).
     """
     src = Path(source)
-    if not list((src / "groups").glob("group_*.json")):
+    if not any(glob_files(src / "groups", "group_*.json")):
         raise ValueError(f"{src}: no groups/group_*.json (not a Cloudet project?)")
     manifest = load_manifest(src) or {}
     n_src = (manifest.get("source") or {}).get("n_points")
@@ -322,17 +323,17 @@ def import_single_project(
             f"{src}: made on a cloud of {int(n_src):,} points, scan {scan_id} has {int(expected_n_points):,}"
         )
     dest = scan_dir(root, scan_id)
-    if list((dest / "groups").glob("group_*.json")):
+    if any(glob_files(dest / "groups", "group_*.json")):
         raise FileExistsError(f"scan {scan_id} already has groups in {dest}")
     if dest.resolve() == src.resolve():
         raise ValueError("source and target are the same folder")
     dest.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src / "groups", dest / "groups", dirs_exist_ok=True)
+    copy_tree(src / "groups", dest / "groups", dirs_exist_ok=True)
     for name in ("manifest.json", "recipe.json"):
         if (src / name).is_file():
             shutil.copy2(src / name, dest / name)
     if (src / "cache").is_dir():
-        shutil.copytree(src / "cache", dest / "cache", dirs_exist_ok=True)
+        copy_tree(src / "cache", dest / "cache", dirs_exist_ok=True)
     return dest
 
 
