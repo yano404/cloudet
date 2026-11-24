@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -458,8 +456,6 @@ def test_hand_entered_markers_are_checked(tmp_path):
 # --- GUI: scan switching ---------------------------------------------------------
 
 pytest.importorskip("PySide6")
-if "pyvista" not in sys.modules:
-    sys.modules["pyvista"] = MagicMock()
 
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
