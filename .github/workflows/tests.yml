@@ -8,8 +8,9 @@
 # the few that create a VTK render window.
 name: tests
 
-on:
+on:  # once per change: pushes to main, and pull requests (their pushes run as the pull request)
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

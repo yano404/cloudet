@@ -29,9 +29,9 @@ cloudet --cloud /path/to/scan.ply   # launch the GUI
 
 `pytest` includes real-window scenarios (`tests/test_app_window_e2e.py`) on
 macOS (`QT_QPA_PLATFORM=cocoa`) or Linux with a display; `CLOUDET_GUI_E2E=0`
-skips them. GitHub Actions (`.github/workflows/tests.yml`) runs the unit
-tests on Windows and macOS on every push and pull request; the real-window
-scenarios run locally only.
+skips them. A GitHub Actions workflow (`.github/workflows/tests.yml`) runs
+the unit tests on Windows and macOS for pushes to `main` and for pull
+requests; the real-window scenarios run locally only.
 
 ## GPU setup (optional)
 
