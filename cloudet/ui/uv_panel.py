@@ -33,7 +33,7 @@ from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
 )
-from cloudet.registration.stickers import MATCH_MM, is_quick_fit, rim_circle_entry
+from cloudet.registration.stickers import MATCH_MM, rim_circle_entry
 from cloudet.ui.errors import UserError
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
@@ -155,7 +155,7 @@ class UvPanel:
             "Markers: set Φ, then Fit marker on a selected rim band, or Fit "
             "marker without a selection and click near a sticker's centre — "
             "both rim fits, stored as S001, … and exportable. Detect on face "
-            "searches the whole face (step h): a quick fit, less precise."
+            "searches the whole face (step h) and rim-fits what it finds."
         )
         sel_hint.setObjectName("muted")
         sel_hint.setWordWrap(True)
@@ -1040,7 +1040,7 @@ class UvPanel:
     def _precise_circle_near(self, g, p, plane, xyz, radius):
         """Name of a stored rim-fit circle on this face within ``radius`` (in-plane) of ``xyz``."""
         for c in (g.get("fit") or {}).get("circles") or []:
-            if int(c.get("support_plane_index", -1)) != int(p.get("plane_index", 0)) or is_quick_fit(c):
+            if int(c.get("support_plane_index", -1)) != int(p.get("plane_index", 0)):
                 continue
             if "circular_feature" not in (c.get("reasons") or []):
                 continue

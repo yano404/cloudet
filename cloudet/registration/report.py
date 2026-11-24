@@ -78,7 +78,7 @@ def _not_exported(root: Path, scans) -> list[dict]:
             continue
         c = circles.get((r.scan, r.source), {})
         failed = next((rec for rec in (c.get("rim_refit") or {}, c.get("rim_finish") or {}) if rec.get("failed")), {})
-        by_hand = bool(failed) or r.quick_fit
+        by_hand = bool(failed)
         out.append({
             "scan": r.scan, "circle": r.source, "name": r.name,
             "reason": next((w for w in r.warnings if "not exported" in w), "not exported"),

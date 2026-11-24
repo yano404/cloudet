@@ -302,13 +302,11 @@ def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False, print_hole=False)
 def test_click_rim_fits_the_sticker(qapp, off):
     """Fit marker by a click: the rim fit from annuli around the click, stored
     as a precise (rim) fit like a selection fit."""
-    from cloudet.registration.stickers import is_quick_fit
-
     w = _rim_window(qapp, [(0.0, 0.0)])
     assert _arm_and_click(w, [off[0], off[1], 0.0])
     (c,) = w.circles()
     assert np.hypot(c["center"][0], c["center"][1]) < 0.05
-    assert c["reasons"][-2:] == ["circular_feature", "rim_click"] and not is_quick_fit(c)
+    assert c["reasons"][-2:] == ["circular_feature", "rim_click"]
     assert c["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
     assert ("⚠" in w.status_messages[-1]) == (np.hypot(*off) > 3.0)  # far clicks are reported
     assert not w.uv_panel.uv_fit_circle_btn.isChecked()  # one click, one fit
@@ -355,17 +353,13 @@ def test_click_takes_the_sticker_under_it(qapp):
     assert np.hypot(c["center"][0] - 30.0, c["center"][1]) < 0.05
 
 
-def test_click_on_a_rim_fitted_marker_adds_none_but_refits_a_quick_one(qapp):
+def test_click_on_a_rim_fitted_marker_adds_none(qapp):
     w = _rim_window(qapp, [(0.0, 0.0), (30.0, 0.0)])
     assert _arm_and_click(w, [1.0, 0.0, 0.0])
     assert _arm_and_click(w, [-2.0, 1.0, 0.0])
     assert len(w.circles()) == 1 and "is already fitted there" in w.status_messages[-1]  # not even fitted
-    w._append_entity(0, "circle", {**w.circles()[0], "center": [30.0, 0.0, 0.0], "name": "S009",
-                                   "reasons": ["circular_feature", "detect"]})  # a quick fit
-    w.feature_panel._ask_replace_marker = lambda text: True  # the same sticker: replace it
-    assert _arm_and_click(w, [30.5, 0.0, 0.0])
-    assert [(c["reasons"][-1], c["name"]) for c in w.circles()] == [("rim_click", w.circles()[0]["name"]),
-                                                                    ("rim_click", "S009")]
+    assert _arm_and_click(w, [30.5, 0.0, 0.0])  # the other sticker: a second circle
+    assert [c["reasons"][-1] for c in w.circles()] == ["rim_click", "rim_click"]
 
 
 def test_click_fit_reports_a_far_move_and_refuses_a_stored_circle(qapp, monkeypatch):
@@ -516,7 +510,6 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
     Fit marker, started at Detect's centre. One that moves more than the
     limit (it landed on another edge) is not stored: fit it by hand."""
     from cloudet.registration import stickers
-    from cloudet.registration.stickers import is_quick_fit
 
     w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
     w.feature_panel._detect_features()
@@ -534,7 +527,7 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
     monkeypatch.setattr(stickers, "rim_fit_finish", wander)
     w.feature_panel._accept_feature_candidates([first, second])
     (c,) = w.circles()
-    assert not is_quick_fit(c) and "rim_detect" in c["reasons"]
+    assert c["reasons"][-2:] == ["circular_feature", "rim_detect"]
     moved = np.linalg.norm(np.asarray(c["center"])[:2] - np.asarray(first.circle.center)[:2])
     assert moved < 1.0 and c["dot"]["height_mm"] is not None and c.get("rim_check") is not None
     assert any("by hand" in m and "moved 2.9" in m or "moved 3.0" in m for m in w.status_messages), w.status_messages[-2:]

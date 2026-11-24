@@ -79,7 +79,7 @@ from cloudet.registration.multiscan import (
 )
 from cloudet.project.schema import circle_from_json
 from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
-from cloudet.registration.stickers import QUICK_FIT_WARNING, STICKER_CLASS
+from cloudet.registration.stickers import STICKER_CLASS
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.long_message import LongMessage
@@ -1362,7 +1362,6 @@ class MultiScanPanel:
         self._markers_fill()
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
-        quick = sum(1 for r in used if r.quick_fit)
         # Counts only: the warnings can list hundreds of circles (each row's
         # Status has its own); they open from the Warnings button.
         others: dict[str, int] = {}
@@ -1373,8 +1372,6 @@ class MultiScanPanel:
             f"{len(rows)} circles in {len(self._ms_scan_ids())} scans",
             f"{len(used)} exported as {len(merged.rows)} stickers ({multi} in 2+ scans)",
         ]
-        if quick:
-            parts.append(f"{quick} quick fit(s) to refit")
         parts += [f"{n} {kind}s" for kind, n in sorted(others.items())]
         if self._mk_manual_pending is not None:
             parts.append("hand-entered markers not exported yet")
@@ -1635,16 +1632,15 @@ class MultiScanPanel:
     def _markers_confirm(self, rows, merged) -> bool:
         """Ask before the export. Only what changes it or can break the
         adjustment is listed (circles not exported, names fitted twice or far
-        apart); what the table already shows (quick fits, quality warnings,
-        the stickers themselves) is counted in the summary."""
+        apart); what the table already shows (quality warnings, the stickers
+        themselves) is counted in the summary."""
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
         used = [r for r in rows if r.used]
-        quick = sum(1 for r in used if r.quick_fit)
-        warned = sum(1 for r in used if any(w != QUICK_FIT_WARNING for w in r.warnings))
+        warned = sum(1 for r in used if r.warnings)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
         summary = (f"{len(merged.rows)} stickers ({multi} in 2+ scans) and {n_manual} hand-entered "
                    "observation(s) → registration/markers.json.")
-        counted = [f"{n} {what}" for n, what in ((quick, "quick fit(s)"), (warned, "with quality warnings")) if n]
+        counted = [f"{n} with quality warnings" for n in (warned,) if n]
         if counted:
             summary += f" Exported: {', '.join(counted)} (Status in the table)."
         if self._mk_manual_pending is not None:

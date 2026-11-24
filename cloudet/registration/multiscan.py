@@ -56,14 +56,11 @@ from cloudet.registration.stickers import (
     MATCH_MM,
     dot_warnings,
     rim_check_warnings,
-    QUICK_FIT_WARNING,
     RIM_FINISH_FAILED_WARNING,
-    RIM_REFIT_FAILED_WARNING,
     STICKER_CLASS,
     StickerMerge,
     circles_from_docs,
     is_marker_circle,
-    is_quick_fit,
     marker_point,
     merge_stickers,
     select_features,
@@ -353,7 +350,6 @@ class StickerRow:
     status: str
     warnings: list[str]
     used: bool
-    quick_fit: bool = False  # stickers.is_quick_fit: refit on a selection
     export_name: str | None = None
     n_scans: int = 0
     dot_height_mm: float | None = None  # h_dot: the silver dot above the local face
@@ -372,10 +368,9 @@ def _circles_of(docs: list[dict]):
 
 
 def _exported(c: dict, select) -> bool:
-    """Exported: selected (Φ, status), its centre from the rim fit (not
-    Detect's alone: one method for every centre) and with a marker point."""
+    """Exported: selected (Φ, status), its rim-fit finish not failed and with a marker point."""
     finished = not (c.get("rim_finish") or {}).get("failed")
-    return bool(select(c)) and not is_quick_fit(c) and finished and marker_point(c) is not None
+    return bool(select(c)) and finished and marker_point(c) is not None
 
 
 def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
@@ -386,10 +381,8 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
             continue
         q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
         name = c.get("name")
-        quick = is_quick_fit(c)
         top = marker_point(c)
-        failed = (c.get("rim_refit") or {}).get("failed") if quick else None
-        finish_failed = (c.get("rim_finish") or {}).get("failed") if not quick else None
+        finish_failed = (c.get("rim_finish") or {}).get("failed")
         rows.append(StickerRow(
             scan=scan,
             source=source,
@@ -404,11 +397,8 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
             dot_height_mm=(c.get("dot") or {}).get("height_mm"),
             dot_n=(c.get("dot") or {}).get("n_dot"),
             warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c) + (
-                [RIM_REFIT_FAILED_WARNING.format(why=failed)] if failed
-                else [QUICK_FIT_WARNING] if quick
-                else [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
+                [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
             used=_exported(c, select),
-            quick_fit=quick,
             selected=bool(select(c)),
             group_id=None if gid_of.get(id(c)) is None else int(gid_of[id(c)]),
             circle_index=int(c.get("circle_index", 0)),
@@ -463,8 +453,8 @@ def sticker_table(
             "removed): " + "; ".join(dropped)
         )
     warned = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
-              + " (" + "; ".join(w for w in r.warnings if w != QUICK_FIT_WARNING) + ")"
-              for r in rows if r.used and any(w != QUICK_FIT_WARNING for w in r.warnings)]
+              + " (" + "; ".join(r.warnings) + ")"
+              for r in rows if r.used and r.warnings]
     if warned:  # each row's Status gives its warnings: a note
         merged.notes.append(f"{len(warned)} circle(s) exported with warnings: " + "; ".join(warned))
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}

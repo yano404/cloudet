@@ -203,11 +203,9 @@ def faces_and_features(tmp: Path) -> None:
     asked = []
     win.feature_panel._ask_replace_marker = lambda text: asked.append(text) or True
     win.uv_panel._fit_circle_uv_selection()  # S002 again, by hand: the same sticker, replaced
-    from cloudet.registration.stickers import is_quick_fit
-
     assert len(asked) == 1 and len(win.groups[0]["fit"]["circles"]) == 2
     rim = win.groups[0]["fit"]["circles"][-1]
-    assert rim["name"] == "S002" and "uv_selection" in rim["reasons"] and not is_quick_fit(rim), (
+    assert rim["name"] == "S002" and "uv_selection" in rim["reasons"], (
         [(c["name"], c["reasons"], c["circle_index"]) for c in win.groups[0]["fit"]["circles"]])
     assert [c["circle_index"] for c in win.groups[0]["fit"]["circles"]] == [0, 1]
 

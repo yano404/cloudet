@@ -761,7 +761,7 @@ def test_export_confirmation_fits_the_screen_and_lists_everything(qapp, project,
 
 
 def test_export_confirmation_counts_what_the_table_says(qapp, project, tmp_path):
-    """Quick fits and circles with quality warnings are counted in the
+    """Circles with quality warnings are counted in the
     summary, not listed; with nothing that changes the export there are no
     details at all."""
     root, win = _dock_with_markers(project, tmp_path)
@@ -782,7 +782,7 @@ def test_export_confirmation_counts_what_the_table_says(qapp, project, tmp_path)
     def quiet():  # the same circles, with nothing that asks: two notes only
         rows, merged = real()
         return rows, StickerMerge(merged.markers, merged.rows, [], merged.names,
-                                  ["2 exported circle(s) are quick fits …", "1 circle(s) exported with warnings: …"])
+                                  ["2 notes …", "1 circle(s) exported with warnings: …"])
 
     sp._markers_table = quiet
     sp._markers_export()
@@ -844,7 +844,8 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
                 "diameter_mm": 20.0, "diameter_fixed": True, "normal_offset_mm": 0.3,
                 "reasons": ["circular_feature", "uv_selection"], "support_plane_index": 0, **extra}
 
-    circles = [circ(0, 0.0), circ(1, 300.0), {**circ(2, 0.0), "reasons": ["circular_feature", "detect"]},
+    circles = [circ(0, 0.0), circ(1, 300.0),
+               {**circ(2, 0.0), "reasons": ["circular_feature", "rim_detect"], "rim_refit": {"moved_mm": 0.1}},
                {**circ(3, 0.0), "reasons": []}]                          # not a marker: left alone
     fit = {"planes": [{"plane_index": 0, "normal": [0, 0, 1], "d": 0.0}], "circles": circles}
     gid = win.model.add_group(idx, name="face", fit=fit)
@@ -866,7 +867,7 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
 
     win.scans_panel._markers_measure_points()
     got = {c["circle_index"] - 5: c for c in win.model.group(gid).entities("circle")}
-    for k in (0, 2):  # rim fit and Detect alike
+    for k in (0, 2):  # a rim fit by hand and one started at Detect's centre alike
         assert got[k]["dot"]["face_xyz"][2] == pytest.approx(0.25, abs=0.01)
         assert got[k]["dot"]["height_mm"] == pytest.approx(0.2, abs=0.01)
         assert marker_point(dict(got[k]))[2] == pytest.approx(0.45, abs=0.01)
@@ -874,11 +875,11 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
     # (recorded when it moved it; this synthetic one was already where the finish puts it)
     assert not (got[0].get("rim_finish") or {}).get("failed") and "uv_selection" in got[0]["reasons"]
     assert (got[0].get("rim_finish") or {"moved_mm": 0.0})["moved_mm"] < 1.0
-    # Detect's circle is refitted on its rim, started at its centre: one method for every centre
-    assert "rim_detect" in got[2]["reasons"] and got[2]["rim_refit"]["moved_mm"] < 1.0
+    # Detect's rim fit gets the same finish; what its start moved stays recorded
+    assert "rim_detect" in got[2]["reasons"] and got[2]["rim_refit"] == {"moved_mm": 0.1}
     assert got[2]["name"] == "M2" and got[2]["circle_index"] == circles[2]["circle_index"]
     assert got[1]["dot"]["face_xyz"] is None and marker_point(dict(got[1])) is None
-    assert "rim_check" in got[0] and "rim_check" in got[2]               # rim fits, now both
+    assert "rim_check" in got[0] and "rim_check" in got[2]               # rim fits, both
     assert got[0]["feature_quality"]["mismatch"] == got[0]["rim_check"]["detect"]["mismatch"]
     assert dot_warnings(dict(got[1])) and "dot" not in got[3]
     assert "measured 3" in win.messages[-1] and "face/M1" in win.messages[-1]

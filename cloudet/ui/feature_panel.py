@@ -125,9 +125,9 @@ class CircularFeaturePanel:
         self.feat_detect_btn = QPushButton("Detect on face")
         self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(
-            "Quick search of the active face for stickers of diameter Φ "
-            "(review accept / reject). Its centres are less precise than Fit "
-            "marker on selection; the Markers table marks them 'quick fit'."
+            "Search the active face for stickers of diameter Φ (review accept / "
+            "reject); each accepted one is rim-fitted from Detect's centre, as "
+            "Fit marker does."
         )
         self.feat_detect_btn.clicked.connect(lambda: self.win._guard(self._detect_features))
         row2.addWidget(self.feat_detect_btn)

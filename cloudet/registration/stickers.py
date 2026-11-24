@@ -58,9 +58,7 @@ __all__ = [
     "NO_FACE_WARNING",
     "NOT_MEASURED_WARNING",
     "PARTIAL_RING_WARNING",
-    "QUICK_FIT_WARNING",
     "RIM_FINISH_FAILED_WARNING",
-    "RIM_REFIT_FAILED_WARNING",
     "RIM_FIT_REASONS",
     "ROUGH_FACE_WARNING",
     "StickerCircle",
@@ -70,7 +68,6 @@ __all__ = [
     "dot_warnings",
     "height_normal",
     "is_marker_circle",
-    "is_quick_fit",
     "marker_point",
     "detect_marker_point",
     "measure_marker_point",
@@ -81,11 +78,8 @@ __all__ = [
 
 STICKER_CLASS = "sticker"
 # Circles of different scans closer than this are one sticker (merge_stickers);
-# within one scan, a rim fit this close replaces a quick fit (multiscan.sticker_table).
+# within one scan, a rim fit ending this close to a stored circle is that circle (Fit marker).
 MATCH_MM = 3.0
-QUICK_FIT_WARNING = ("centre from Detect only: not exported (Measure marker points refits it on its rim; "
-                     "or fit it by hand with Fit marker)")
-RIM_REFIT_FAILED_WARNING = "{why}: fit it by hand with Fit marker (not exported)"
 RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
 # A rim fit started at Detect's centre that moves farther than this (mm, in
 # the face) has landed on another edge (a step, another part): not used.
@@ -308,11 +302,10 @@ def measure_scan_markers(groups, points: np.ndarray, features=None,
     """What Measure marker points changes in one scan (its cloud ``points``).
 
     ``groups``: model groups (``id``, ``name``, ``indices``, ``entities``).
-    A circle whose centre is Detect's is refitted on its rim, started there
-    (:func:`rim_fit_from_detect`; name and index kept); one whose rim fit
-    fails keeps Detect's centre and records why (``rim_refit``: not
-    exported). Every circular feature gets its ``dot``; rim fits also their
-    ``rim_check`` and the ``feature_quality`` it gives. Returns ``(edits,
+    Every rim fit ends with the narrow-band finish (:func:`rim_fit_finish`;
+    one that moves too far, or fails, records why: not exported). Every
+    circular feature gets its ``dot``, ``rim_check`` and the
+    ``feature_quality`` it gives. Returns ``(edits,
     unmeasurable)``: ``(group id, circle index, changed fields)`` for the
     circles whose record would change, and ``group/name`` of those left
     without a marker point.
@@ -364,29 +357,11 @@ def measure_scan_markers(groups, points: np.ndarray, features=None,
                 if changes:
                     edits.append((g.id, int(c.get("circle_index", k)), changes))
                 continue
-            if is_quick_fit(c) and int(c.get("support_plane_index", 0)) in planes:
-                refit = rim_fit_from_detect(
-                    pts, plane_from_json(dict(planes[int(c.get("support_plane_index", 0))])), c["center"],
-                    float(c.get("diameter_mm", 20.32)), plane_index=int(c.get("support_plane_index", 0)),
-                    group_indices=g.indices, features=features, max_move_mm=max_move_mm,
-                    up_normal=height_normal(c))
-                if refit.entry is not None:
-                    keep = {key: c[key] for key in ("name", "name_auto", "circle_index") if key in c}
-                    new = {**refit.entry, **keep}
-                    changes = {key: val for key, val in new.items() if not _same(val, c.get(key))}
-                    if marker_point(new) is None:
-                        unmeasurable.append(f"{g.name}/{c.get('name', k)}")
-                    edits.append((g.id, int(c.get("circle_index", k)), changes))
-                    continue
-                c = {**c, "rim_refit": {"failed": refit.failed, "moved_mm": refit.moved_mm}}
             new = {"dot": measure_marker_point(c, pts)}
-            if "rim_refit" in c and is_quick_fit(c):
-                new["rim_refit"] = c["rim_refit"]
             if marker_point(new) is None:
                 unmeasurable.append(f"{g.name}/{c.get('name', k)}")
-            if not is_quick_fit(c):
-                new["rim_check"] = rim_check(c, pts, g.indices, features=features)
-                new["feature_quality"] = with_rim_quality(c.get("feature_quality"), new["rim_check"])
+            new["rim_check"] = rim_check(c, pts, g.indices, features=features)
+            new["feature_quality"] = with_rim_quality(c.get("feature_quality"), new["rim_check"])
             original = next(e for kk, e in feats if kk == k)
             changes = {key: val for key, val in new.items() if not _same(val, original.get(key))}
             if changes:
@@ -442,20 +417,6 @@ def height_normal(c: Mapping) -> tuple[float, float, float]:
 RIM_FIT_REASONS = frozenset({"uv_selection", "rim_click", "rim_detect"})
 
 
-def is_quick_fit(c: dict) -> bool:
-    """A circular feature whose centre is Detect's (or the removed Click to
-    fit's), not the rim fit's (:data:`RIM_FIT_REASONS`: Fit marker on a
-    selection, from a click, or started at Detect's centre).
-
-    Every exported centre comes from the one method, the rim fit (the two
-    methods differ by 0.1–0.3 mm, as much as the stickers' noise, and the
-    photogrammetry must see one definition): such a circle is not exported
-    until Measure marker points refits it, or it is fitted by hand.
-    """
-    reasons = c.get("reasons") or []
-    return "circular_feature" in reasons and not RIM_FIT_REASONS.intersection(reasons)
-
-
 @dataclass(frozen=True)
 class StickerCircle:
     """One fitted marker circle of one scan; ``name`` is ``None`` when unnamed."""
@@ -480,7 +441,7 @@ class StickerMerge:
     # what changes the export or can break the adjustment (asked before export)
     warnings: list[str] = field(default_factory=list)
     names: dict[tuple[str, str], str] = field(default_factory=dict)  # (scan, source) -> sticker name
-    # what each row's Status says too (quick fits, quality warnings): counted, not asked about
+    # what each row's Status says too (quality warnings): counted, not asked about
     notes: list[str] = field(default_factory=list)
 
 

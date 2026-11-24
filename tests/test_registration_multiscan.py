@@ -228,30 +228,24 @@ def test_sticker_table_matches_by_position_and_export_keeps_cones(tmp_path):
     assert sum(1 for o in warned.markers.observations if o.kind == "sticker") == 4
 
 
-def test_a_centre_from_detect_alone_is_not_exported(tmp_path):
+def test_a_rim_fit_whose_finish_failed_is_not_exported(tmp_path):
     """Every exported centre comes from the rim fit (by hand, from a click, or
-    started at Detect's centre): a circle whose centre is Detect's only is not
-    exported, and says how to fix it; one whose rim fit failed says so."""
-    from cloudet.registration.stickers import QUICK_FIT_WARNING, is_quick_fit
-
+    started at Detect's centre); one whose finish failed is not exported and says so."""
     root = _root(tmp_path)
     by_hand = _feature(0, (100.0, 0.0, 0.0))
     from_detect = dict(_feature(1, (300.0, 0.0, 0.0)), reasons=["circular_feature", "rim_detect"])
-    detect = dict(_feature(2, (500.0, 0.0, 0.0)), reasons=["circular_feature", "detect"])
-    failed = dict(_feature(3, (700.0, 0.0, 0.0)), reasons=["circular_feature", "detect"],
-                  rim_refit={"failed": "the rim fit moved 8.90 mm from Detect's centre (more than 1 mm)",
-                             "moved_mm": 8.9})
-    assert not is_quick_fit(from_detect) and is_quick_fit(detect)
-    _save_project(scan_dir(root, "scan_5"), [by_hand, from_detect, detect, failed])
+    failed = dict(_feature(3, (700.0, 0.0, 0.0)), reasons=["circular_feature", "rim_detect"],
+                  rim_finish={"failed": "the narrow-band rim fit moved 1.20 mm from this centre (more than 1 mm)",
+                              "moved_mm": 1.2})
+    _save_project(scan_dir(root, "scan_5"), [by_hand, from_detect, failed])
     rows, merged = sticker_table(root, ["scan_5"])
     by = {r.source: r for r in rows}
     assert by["G0/cir0"].used and by["G0/cir1"].used
-    assert not by["G0/cir2"].used and QUICK_FIT_WARNING in by["G0/cir2"].warnings
-    assert not by["G0/cir3"].used and any("8.90 mm" in w and "by hand" in w for w in by["G0/cir3"].warnings)
+    assert not by["G0/cir3"].used and any("1.20 mm" in w and "by hand" in w for w in by["G0/cir3"].warnings)
     assert sum(1 for o in merged.markers.observations if o.kind == "sticker") == 2
     (w,) = [w for w in merged.warnings if "not exported" in w]   # said before export
-    assert "G0/cir2" in w and "G0/cir3" in w
-    # a rim fit whose finish (narrow band) moved too far is not exported either
+    assert "G0/cir3" in w and "G0/cir0" not in w
+    # one that moved too far is not exported either
     wandered = dict(_feature(4, (900.0, 0.0, 0.0)), rim_finish={"failed": "the narrow-band rim fit moved 2.40 mm",
                                                                  "moved_mm": 2.4})
     _save_project(scan_dir(root, "scan_5"), [by_hand, wandered])
@@ -787,19 +781,16 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
 
 
 def test_the_report_says_which_circles_fitting_by_hand_can_fix(tmp_path):
-    """A rim fit whose Detect start or finish failed: fit it by hand; one
-    without silver-dot points: fitting does not help."""
+    """A rim fit whose finish failed: fit it by hand; one without silver-dot
+    points: fitting does not help."""
     from cloudet.registration import Scan, ScanSet
     from cloudet.registration.report import _not_exported
 
     root = _root(tmp_path)
     finish = dict(_feature(0, (100.0, 0.0, 0.0)), rim_finish={"failed": "the narrow-band rim fit moved 1.04 mm",
                                                               "moved_mm": 1.04})
-    refit = dict(_feature(1, (300.0, 0.0, 0.0)), reasons=["circular_feature", "detect"],
-                 rim_refit={"failed": "the rim fit moved 2.79 mm", "moved_mm": 2.79})
     no_dot = dict(_feature(2, (500.0, 0.0, 0.0)), dot=_dot((500.0, 0.0, 0.0), None, n_dot=0))
-    _save_project(scan_dir(root, "scan_5"), [finish, refit, no_dot])
+    _save_project(scan_dir(root, "scan_5"), [finish, no_dot])
     by = {x["circle"]: x for x in _not_exported(root, load_scans(root))}
     assert by["G0/cir0"]["fix"].startswith("fit it by hand") and by["G0/cir0"]["moved_mm"] == 1.04
-    assert by["G0/cir1"]["fix"].startswith("fit it by hand") and by["G0/cir1"]["moved_mm"] == 2.79
     assert by["G0/cir2"]["fix"].startswith("fitting cannot")

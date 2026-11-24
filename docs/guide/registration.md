@@ -157,10 +157,10 @@ Rim fits made before the finish get it from **Measure marker points**
 Detect's step classification and the rim fit differ by 0.1–0.3 mm on the
 same sticker (as much as a sticker's noise, and neither agrees better
 across scans on the survey project), and photogrammetry must see one
-definition of the point, so the two are not mixed: a circle whose centre is
-Detect's alone (made before) is not exported, and **Measure marker points**
-refits it on its rim the same way (`rim_refit` records how far it moved, or
-why it failed).
+definition of the point, so the two are not mixed: Detect only finds the
+stickers, and each one it stores is a rim fit started at its centre
+(`rim_refit` records how far the rim fit moved from it; a candidate whose rim
+fit fails is not stored).
 
 #### Which centre: photogrammetry decides
 
