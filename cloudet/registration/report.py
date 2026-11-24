@@ -11,7 +11,11 @@ nothing is saved. Sections:
 5. sticker residuals (normal / in the face) of stickers seen by 2+ scans
    (one seen by a single scan has no residual),
 6. leave one sticker out, 7. sticker-only pair poses against cones + edges
-   (pairs with 3+ common stickers).
+   (pairs with 3+ common stickers),
+8. the two centres of each exported sticker: the rim fit's (``xyz``) and
+   Detect's independent one (``xyz_detect``), their in-face distance per
+   scan (median, and the length of the mean vector: the part common to the
+   scan) and every observation farther apart than 0.3 mm.
 """
 
 from __future__ import annotations
@@ -23,7 +27,35 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["format_report", "registration_report"]
+__all__ = ["centre_differences", "format_report", "registration_report"]
+
+DETECT_FAR_MM = 0.3  # stickers.DETECT_DISAGREE_MM
+
+
+def centre_differences(markers) -> dict:
+    """The rim fit's and Detect's sticker points (``xyz`` / ``xyz_detect``)
+    of every exported sticker observation: the in-face difference (Detect's
+    minus the rim fit's, scan frame), per observation and per scan."""
+    rows, missing = [], []
+    for o in markers.observations:
+        if o.kind != "sticker" or not o.use or o.normal is None:
+            continue
+        if o.xyz_detect is None:
+            missing.append({"scan": o.scan, "marker": o.marker, "circle": o.note.split(";")[0]})
+            continue
+        n = np.asarray(o.normal)
+        d = np.asarray(o.xyz_detect) - np.asarray(o.xyz)
+        d = d - (d @ n) * n
+        rows.append({"scan": o.scan, "marker": o.marker, "circle": o.note.split(";")[0],
+                     "in_face_mm": float(np.linalg.norm(d)), "vector_mm": d.tolist()})
+    scans = {}
+    for sid in dict.fromkeys(r["scan"] for r in rows):
+        v = np.array([r["vector_mm"] for r in rows if r["scan"] == sid])
+        dist = np.linalg.norm(v, axis=1)
+        scans[sid] = {"n": int(len(v)), "median_mm": float(np.median(dist)), "max_mm": float(dist.max()),
+                      "mean_vector_mm": float(np.linalg.norm(v.mean(axis=0)))}
+    return {"rows": rows, "missing": missing, "scans": scans}
+
 
 
 def _not_exported(root: Path, scans) -> list[dict]:
@@ -63,6 +95,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     from cloudet.registration.adjust import adjust
     from cloudet.registration.markers import MarkerSet, load_markers
     from cloudet.registration.run import (
+        accepted_edges,
         held_classes,
         load_edges,
         load_registration,
@@ -113,13 +146,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     rep["sticker_top_tangent"] = [(o["scan"], o["marker"], o["residual_tangent_mm"] * 1e3)
                                   for o in sorted(st, key=lambda o: -o["residual_tangent_mm"])[:10]]
 
-    use = []
-    for _p, rec in (edges.records.items() if edges else []):
-        ok, _why = rec.acceptance(params)
-        if ok:
-            r = rec.result
-            info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
-            use.append(r.to_edge(rec.source, rec.target, information=info))
+    use, _status = accepted_edges(edges, params)
     ms = with_sticker_sigmas(markers, params)
     centers = (edges.centers if edges else None) or None
 
@@ -176,6 +203,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
                        "normal_rms_um": float(np.sqrt(np.mean(dn ** 2)) * 1e3), "tangent_rms_um": float(np.sqrt(np.mean(dt ** 2)) * 1e3),
                        "at_scan_center_um": None if c is None else float(np.linalg.norm(apply(r.transforms[sb], c) - apply(T_c, c)) * 1e3)})
     rep["sticker_only_vs_cones_edges"] = pp
+    rep["centres"] = centre_differences(markers)
     if previous is not None:
         prev = {x["pair"]: x for x in previous.get("sticker_only_vs_cones_edges", [])}
         rep["vs_previous"] = {x["pair"]: {"before_um": prev[x["pair"]].get("at_stickers_mean_um", prev[x["pair"]].get("at_stickers_mean_norm_um")),
@@ -226,4 +254,17 @@ def format_report(rep: dict) -> str:
                  + ("" if x["at_scan_center_um"] is None else f"  at scan centre {x['at_scan_center_um']:.0f} um"))
     for k, v in (rep.get("vs_previous") or {}).items():
         L.append(f"   vs previous {k}: {v['before_um']:.0f} -> {v['after_um']:.0f} um")
+    ce = rep.get("centres") or {"rows": [], "missing": [], "scans": {}}
+    L += ["", f"8. Rim fit's vs Detect's centre (in the face), {len(ce['rows'])} sticker observations"
+              + (f"; {len(ce['missing'])} without Detect's centre (measure marker points again, or Detect "
+                 "finds no raised disc)" if ce["missing"] else "")]
+    for sid, x in ce["scans"].items():
+        L.append(f"   {sid:10s} n={x['n']:3d}  median {x['median_mm'] * 1e3:4.0f} um  max {x['max_mm'] * 1e3:5.0f} um  "
+                 f"mean vector {x['mean_vector_mm'] * 1e3:4.0f} um")
+    far = sorted((r for r in ce["rows"] if r["in_face_mm"] > DETECT_FAR_MM), key=lambda r: -r["in_face_mm"])
+    L.append(f"   farther apart than {DETECT_FAR_MM * 1e3:.0f} um: {len(far)}")
+    for r in far:
+        L.append(f"     {r['scan']:8s} {r['marker']:6s} {r['circle']:10s} {r['in_face_mm'] * 1e3:5.0f} um")
+    for r in ce["missing"]:
+        L.append(f"   no Detect centre: {r['scan']} {r['marker']} {r['circle']}")
     return "\n".join(L) + "\n"

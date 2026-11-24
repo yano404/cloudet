@@ -144,6 +144,24 @@ Detect's alone (made before) is not exported, and **Measure marker points**
 refits it on its rim the same way (`rim_refit` records how far it moved, or
 why it failed).
 
+#### Which centre: photogrammetry decides
+
+Which of the two is the point photogrammetry measures is not known from
+the laser points alone (on scan_1b–scan_5 the sticker-only pose agrees with
+cones + edges better with Detect's centres, within that registration's
+1σ), so both are kept: every rim fit's rim check saves Detect's centre
+(`rim_check.detect_center`, Detect's step classification started at the
+rim centre: the same fit Detect makes, for hand fits too), and the export
+writes the sticker point with it as `xyz_detect` (the face point moved in
+the face by the difference of the centres; not used by the adjustment).
+`cloudet register --report` lists their in-face distance per scan (the
+median and the length of the mean vector, the part common to a scan), and
+`cloudet photogrammetry <project> compare-centres` compares both with the
+matched photogrammetry points, along the normal and in the face (see the
+[CLI](cli.md#photogrammetry)). Circles stored before the rim check kept
+Detect's centre have no `xyz_detect` until **Measure marker points** and an
+export.
+
 The height of the black print (`normal_offset_mm` in the group files, shown
 as *print h* in the Markers table) reads high (median about 0.3 mm against
 an estimated 0.2 mm mechanical thickness): it is kept as a quality value and

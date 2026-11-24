@@ -71,6 +71,7 @@ are recorded under `params` in `transforms.json`.
 ```bash
 cloudet photogrammetry <project_dir> import points.csv [--units m]
 cloudet photogrammetry <project_dir> match [--pair S012=P7 S040=P19 S101=P3]
+cloudet photogrammetry <project_dir> compare-centres [--json FILE]
 ```
 
 `import` reads a CSV / TSV (`name, x, y, z`, optionally `sigma_mm` or
@@ -81,6 +82,15 @@ from their layout alone, or from 3 or more pairs given by hand, and writes
 `registration/photogrammetry_matches.json`; it prints the pairs' RMS and
 maximum, the scale and the warnings. `cloudet register` then adjusts with
 the matched points (see [Registration → Photogrammetry](registration.md#photogrammetry)).
+
+`compare-centres` (read only) compares each matched sticker's two centres,
+the rim fit's (`xyz`) and Detect's independent one (`xyz_detect`), with the
+photogrammetry points: RMS along the normal and in the face, per scan (a
+rigid fit to each scan's stickers, each point left out of its own fit with
+4+) and in the common frame of a cones + edges registration (adjusted there
+without stickers or photogrammetry, so it favours neither centre), with each
+scan's mean residual against its pose 1σ. `--json` writes every residual
+(see [Registration → Which centre](registration.md#which-centre-photogrammetry-decides)).
 
 ### Evaluate pairs of faces
 

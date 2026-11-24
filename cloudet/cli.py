@@ -4,7 +4,7 @@ Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
     cloudet register <project> [--force] [--adjust-only] [--[no-]hold-sticker-normal] …
-    cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …]
+    cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …] | compare-centres [--json FILE]
     cloudet evaluate-faces <project> [--phase measure] [--limit-um 100] [--json FILE]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
     cloudet migrate <project> [--recipe FILE] [--geometry FILE] [--dry-run]
@@ -133,6 +133,9 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
     m = sub.add_parser("match", help="match the points to the stickers of the last registration")
     m.add_argument("--pair", nargs="+", metavar="STICKER=POINT", default=None,
                    help="3 or more pairs given by hand; the rest is matched from them (default: automatic)")
+    cc = sub.add_parser("compare-centres", help="the rim fit's and Detect's sticker centres against the matched "
+                                                "photogrammetry points (normal / in the face); read only")
+    cc.add_argument("--json", metavar="FILE", default=None, help="also write every residual to FILE")
     return p
 
 
@@ -160,6 +163,15 @@ def _run_photogrammetry(argv: list[str]) -> int:
                   + (f" (replaced {len(old.points)})" if old is not None else ""))
             if (project / "registration" / "photogrammetry_matches.json").is_file():
                 print("note: match again: pairs of points that changed stop the adjustment until then")
+            return 0
+        if args.action == "compare-centres":
+            from cloudet.registration.centres import compare_centres, format_comparison
+
+            res = compare_centres(project, params)
+            print(format_comparison(res), end="")
+            if args.json:
+                Path(args.json).write_text(json.dumps(res.to_json(), indent=1), encoding="utf-8")
+                print(f"wrote {args.json}")
             return 0
         pairs = None
         if args.pair:

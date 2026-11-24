@@ -621,6 +621,29 @@ def test_rim_check_compares_the_rim_centre_with_an_independent_one():
     assert rim_check_warnings(rim) == []                                      # not checked: nothing to say
 
 
+def test_detects_centre_is_kept_and_exported_as_a_second_marker_point(tmp_path):
+    """The independent centre is saved (rim_check.detect_center); its marker
+    point is the rim fit's moved in the face, and the export carries it as
+    xyz_detect (through markers.json) without using it."""
+    from cloudet.registration.stickers import detect_marker_point, rim_check
+
+    pts, order = _lined_sticker(spacing=0.2, h=0.2)
+    off = _cir(0, (0.4, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * R,
+               dot=_dot((0.4, 0.0, 0.0), 0.2))
+    chk = rim_check(off, pts, order)
+    assert np.hypot(*chk["detect_center"][:2]) < 0.05                          # the true centre
+    c = {**off, "rim_check": {**chk, "detect_center": [0.1, 0.05, 0.7]}}      # off the face: only in-face counts
+    assert detect_marker_point(c) == pytest.approx((0.1, 0.05, 0.2))
+    assert detect_marker_point(off) is None                                    # no independent centre
+    proj = _cloudet_project(tmp_path / "a", [c])
+    out = merge_stickers(sticker_observations(proj, "scan_a"))
+    save_markers(tmp_path, out.markers)
+    (o,) = load_markers(tmp_path).observations
+    assert o.xyz == pytest.approx((0.4, 0.0, 0.2)) and o.xyz_detect == pytest.approx((0.1, 0.05, 0.2))
+    with pytest.raises(ValueError, match="xyz_detect"):
+        Observation("scan_a", "S1", (0, 0, 0), xyz_detect=(0, float("nan"), 0))
+
+
 def test_marker_dot_reports_the_ring_outlier_share():
     from cloudet.core.circle import marker_dot
     from cloudet.registration.stickers import RING_OUTLIERS_WARNING, dot_warnings

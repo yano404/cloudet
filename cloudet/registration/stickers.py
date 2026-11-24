@@ -72,6 +72,7 @@ __all__ = [
     "is_marker_circle",
     "is_quick_fit",
     "marker_point",
+    "detect_marker_point",
     "measure_marker_point",
     "merge_stickers",
     "select_features",
@@ -142,6 +143,21 @@ def marker_point(c: Mapping) -> tuple[float, float, float] | None:
     return (float(p[0]), float(p[1]), float(p[2]))
 
 
+def detect_marker_point(c: Mapping) -> tuple[float, float, float] | None:
+    """The marker point with Detect's centre (:func:`rim_check`'s independent
+    centre) instead of the rim fit's: :func:`marker_point` moved in the face
+    by the difference of the two centres (the local face and the dot's height
+    are the same). None without a marker point or without Detect's centre."""
+    top = marker_point(c)
+    centre = (c.get("rim_check") or {}).get("detect_center")
+    if top is None or centre is None:
+        return None
+    n = np.asarray(c["dot"]["normal"], dtype=np.float64)
+    d = np.asarray(centre, dtype=np.float64) - np.asarray(c["center"], dtype=np.float64)
+    p = np.asarray(top) + d - (d @ n) * n
+    return (float(p[0]), float(p[1]), float(p[2]))
+
+
 def dot_warnings(c: Mapping) -> list[str]:
     """Why a circle has no marker point, or why its point is less certain."""
     dot = c.get("dot")
@@ -174,9 +190,9 @@ def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, fea
     independent centre: Detect's step classification
     (:func:`cloudet.core.circular_feature.fit_circular_feature`, settings
     ``features``) started at the rim centre, on either side of the face;
-    ``detect_offset_mm`` is its in-face distance from the rim centre and
-    ``detect`` its metrics (mismatch, coverage, …), ``None`` when it finds
-    no raised disc.
+    ``detect_center`` is its centre, ``detect_offset_mm`` its in-face
+    distance from the rim centre and ``detect`` its metrics (mismatch,
+    coverage, …), all ``None`` when it finds no raised disc.
     """
     circle = circle_from_json(dict(c))
     out = scan_line_coverage(group_points, group_order, circle)
@@ -190,7 +206,9 @@ def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, fea
             best = fit
     out["detect"] = None if best is None else best.metrics()
     out["detect_offset_mm"] = None
+    out["detect_center"] = None
     if best is not None:
+        out["detect_center"] = [float(x) for x in best.circle.center]
         d = np.asarray(best.circle.center) - circle.center
         out["detect_offset_mm"] = float(np.linalg.norm(d - (d @ circle.normal) * circle.normal))
     return out
@@ -445,6 +463,7 @@ class StickerCircle:
     face_xyz: tuple[float, float, float] | None = None
     offset_n: int | None = None
     offset_sigma_mm: float | None = None
+    center_detect: tuple[float, float, float] | None = None  # the marker point with Detect's centre
 
 
 @dataclass
@@ -525,6 +544,7 @@ def circles_from_docs(
                     face_xyz=tuple(float(x) for x in dot["face_xyz"]),
                     offset_n=int(dot["n_dot"]),
                     offset_sigma_mm=_opt_float(dot.get("height_sigma_mm")),
+                    center_detect=detect_marker_point(c),
                 )
             )
     return out
@@ -739,6 +759,7 @@ def merge_stickers(
                 face_xyz=c.face_xyz,
                 offset_n=c.offset_n,
                 offset_sigma_mm=c.offset_sigma_mm,
+                xyz_detect=c.center_detect,
             )
         )
 

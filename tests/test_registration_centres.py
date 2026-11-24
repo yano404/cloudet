@@ -1,0 +1,114 @@
+"""The rim fit's and Detect's sticker centres against photogrammetry."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from cloudet.project.store import RegistrationParams
+from cloudet.registration.centres import compare_centres, format_comparison
+from cloudet.registration.markers import MarkerSet, load_markers, save_markers
+from cloudet.registration.photogrammetry import match_project
+from cloudet.registration.report import centre_differences
+from cloudet.registration.run import EdgeSet, adjust_project
+
+import test_registration_photogrammetry as tp
+
+PARAMS = RegistrationParams(variance_components=False)
+
+
+def _with_detect(root, shift):
+    """markers.json with xyz_detect = xyz + shift(observation, rng)."""
+    rng = np.random.default_rng(5)
+    ms = load_markers(root)
+    obs = [replace(o, xyz_detect=tuple(np.asarray(o.xyz) + shift(o, rng))) if o.kind == "sticker" else o
+           for o in ms.observations]
+    save_markers(root, MarkerSet(obs, sigma_mm=ms.sigma_mm))
+
+
+def _matched(tmp_path):
+    root, _truth = tp._project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    match_project(root, PARAMS)
+    return root
+
+
+def _in_face(o, v):
+    n = np.asarray(o.normal)
+    return v - (v @ n) * n
+
+
+def _unit(v):
+    return v / np.linalg.norm(v)
+
+
+def test_a_centre_that_scatters_in_the_face_shows_in_the_per_scan_fit(tmp_path):
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: _in_face(o, rng.normal(scale=0.6, size=3)))
+    c = compare_centres(root, PARAMS)
+    assert set(c.per_scan) == {"a", "b", "c"} and all(x["loo"] and x["n"] == 10 for x in c.per_scan.values())
+    for x in c.per_scan.values():
+        assert x["detect"]["face_rms_um"] > 2 * x["rim"]["face_rms_um"]
+        # (a point's in-face error moves the others' fit, so their normal residuals grow too)
+    assert c.common["detect"]["face_rms_um"] > 2 * c.common["rim"]["face_rms_um"]
+    assert len([r for r in c.rows if r["way"] == "per scan"]) == 60
+    assert not c.left_out
+
+
+def test_a_shift_common_to_a_scan_shows_only_in_the_common_frame(tmp_path):
+    """A rigid fit per scan absorbs a shift all of a scan's stickers share;
+    the common frame (cones + edges registration) shows it as that scan's
+    mean residual."""
+    root = _matched(tmp_path)
+    v = np.array([3.0, 0.0, 0.0])
+    _with_detect(root, lambda o, rng: v if o.scan == "b" else np.zeros(3))
+    c = compare_centres(root, PARAMS)
+    for r_rim, r_det in zip(*[[r for r in c.rows if r["way"] == "per scan" and r["scan"] == "b" and r["method"] == m]
+                              for m in ("rim", "detect")]):
+        assert r_det["normal_um"] == pytest.approx(r_rim["normal_um"], abs=1e-3)
+        assert r_det["face_um"] == pytest.approx(r_rim["face_um"], abs=1e-3)
+    b = c.common_scans["b"]
+    assert b["detect"]["mean_um"] > b["rim"]["mean_um"] + 1500 and b["pose_sigma_um"] > 0
+    text = format_comparison(c)
+    assert "Per scan" in text and "Common frame" in text and "pose 1σ" in text
+
+
+def test_observations_without_detects_centre_are_left_out_and_said(tmp_path):
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: np.zeros(3))
+    ms = load_markers(root)
+    save_markers(root, MarkerSet([replace(o, xyz_detect=None) if o.scan == "c" else o for o in ms.observations]))
+    c = compare_centres(root, PARAMS)
+    assert "c" not in c.per_scan and sum("no Detect centre" in w for w in c.left_out) == 10
+    save_markers(root, MarkerSet([replace(o, xyz_detect=None) for o in ms.observations]))
+    with pytest.raises(ValueError, match="both centres"):
+        compare_centres(root, PARAMS)
+
+
+def test_the_report_lists_the_two_centres_per_scan(tmp_path):
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: 0.5 * _unit(_in_face(o, np.array([1.0, 0.0, 0.0]))) if o.marker == "Sa0" else np.zeros(3))
+    d = centre_differences(load_markers(root))
+    assert len(d["rows"]) == 30 and not d["missing"]
+    far = [r for r in d["rows"] if r["in_face_mm"] > 0.3]
+    assert [(r["scan"], r["marker"]) for r in far] == [("a", "Sa0")]
+    assert far[0]["in_face_mm"] == pytest.approx(0.5)
+    assert d["scans"]["a"]["max_mm"] == pytest.approx(0.5) and d["scans"]["b"]["max_mm"] == 0.0
+
+
+def test_cli_compares_the_centres(tmp_path, capsys):
+    from cloudet.cli import main
+
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: _in_face(o, rng.normal(scale=0.3, size=3)))
+    out = tmp_path / "centres.json"
+    assert main(["photogrammetry", str(root), "compare-centres", "--json", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "rim:" in text and "detect:" in text
+    doc = json.loads(out.read_text())
+    assert {"per_scan", "common", "rows"} <= set(doc) and len(doc["rows"]) == 60 + 60
+    (root / "registration" / "photogrammetry_matches.json").unlink()
+    assert main(["photogrammetry", str(root), "compare-centres"]) == 1

@@ -41,6 +41,7 @@ from cloudet.registration.stickers import STICKER_CLASS
 
 __all__ = [
     "EdgeRecord",
+    "accepted_edges",
     "EdgeSet",
     "RegistrationResult",
     "adjust_project",
@@ -411,6 +412,22 @@ class RegistrationResult:
     edge_status: dict[tuple[str, str], tuple[bool, str]]
 
 
+def accepted_edges(edges: EdgeSet | None, params: RegistrationParams) -> tuple[list, dict]:
+    """The adjustment's edges from the accepted pairwise results (with the
+    surface-correlated ``long_sigma_mm`` in their information), and
+    ``{pair: (accepted, why)}`` for every pair."""
+    status: dict[tuple[str, str], tuple[bool, str]] = {}
+    use = []
+    for p, rec in (edges.records.items() if edges else ()):
+        ok, why = rec.acceptance(params)
+        status[p] = (ok, why)
+        if ok:
+            r = rec.result
+            info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
+            use.append(r.to_edge(rec.source, rec.target, information=info))
+    return use, status
+
+
 def adjust_project(
     root: str | Path,
     params: RegistrationParams | None = None,
@@ -431,15 +448,7 @@ def adjust_project(
     markers = load_markers(root)
     edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
 
-    status: dict[tuple[str, str], tuple[bool, str]] = {}
-    use = []
-    for p, rec in edges.records.items():
-        ok, why = rec.acceptance(params)
-        status[p] = (ok, why)
-        if ok:
-            r = rec.result
-            info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
-            use.append(r.to_edge(rec.source, rec.target, information=info))
+    use, status = accepted_edges(edges, params)
 
     from cloudet.registration.photogrammetry import photogrammetry_observations
 

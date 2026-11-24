@@ -165,7 +165,7 @@ def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
     from cloudet.registration.adjust import adjust
     from cloudet.registration.markers import load_markers
     from cloudet.registration.photogrammetry import photogrammetry_observations
-    from cloudet.registration.run import held_classes, load_edges, with_sticker_sigmas
+    from cloudet.registration.run import accepted_edges, held_classes, load_edges, with_sticker_sigmas
     from cloudet.registration.scans import load_scans
 
     markers = load_markers(root)
@@ -174,13 +174,7 @@ def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
         return None
     scans = load_scans(root)
     edges = load_edges(root, scans)
-    use = []
-    for _p, rec in (edges.records.items() if edges else []):
-        ok, _why = rec.acceptance(params)
-        if ok:
-            r = rec.result
-            info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
-            use.append(r.to_edge(rec.source, rec.target, information=info))
+    use, _status = accepted_edges(edges, params)
     perfect = replace(photo, covariance=photo.covariance * 1e-6)
     held = tuple(held_classes(params)) + ("photogrammetry",)
     a = adjust(scans, with_sticker_sigmas(markers, params), use, centers=(edges.centers if edges else None) or None,
