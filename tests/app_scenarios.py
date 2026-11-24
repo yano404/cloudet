@@ -370,6 +370,61 @@ def reduction_per_scan(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def settings_controls(tmp: Path) -> None:
+    """Every settings control marks the settings unsaved (its help is the HELP card's, not a
+    tooltip); every Reduction overlay size spin box moves its slider and back."""
+    from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QSpinBox
+
+    win = _window(_multi_project(tmp, np.random.default_rng(4)))
+    gp = win.groups_panel
+    assert gp._settings_controls and win.settings_dirty_label.text() == "Saved"
+    for w in gp._settings_controls:
+        assert w.toolTip() == ""  # the help is the HELP card's, not a native tooltip
+        win._set_settings_dirty(False)
+        if isinstance(w, (QDoubleSpinBox, QSpinBox)):
+            w.setValue(w.value() + w.singleStep() if w.value() < w.maximum() else w.value() - w.singleStep())
+        elif isinstance(w, QCheckBox):
+            w.setChecked(not w.isChecked())
+        elif isinstance(w, QComboBox):
+            w.setCurrentIndex((w.currentIndex() + 1) % w.count())
+        assert win.settings_dirty_label.text() == "Unsaved changes", w.objectName() or type(w).__name__
+
+    rp = win.reduction_panel  # Reduction DISPLAY: each size spin box and its slider move together
+    for spin, slider, per_mm in ((rp.rd_patch_spin, rp.rd_patch_slider, 1), (rp.rd_axis_spin, rp.rd_axis_slider, 1),
+                                 (rp.rd_axis_diam_spin, rp.rd_axis_diam_slider, 10),
+                                 (rp.rd_point_spin, rp.rd_point_slider, 10)):
+        spin.setValue(spin.value() + 1.0)
+        assert slider.value() == round(spin.value() * per_mm)
+        slider.setValue(slider.value() + 2)
+        assert abs(spin.value() - slider.value() / per_mm) < 1e-9
+    assert not win.errors, win.errors
+
+
+def unreadable_markers(tmp: Path) -> None:
+    """A markers.json that cannot be read (an older version with stickers) opens the project
+    anyway: the markers are empty, the reason (cloudet migrate) is said once."""
+    import json
+
+    root = _multi_project(tmp, np.random.default_rng(3))
+    (root / "registration").mkdir()
+    (root / "registration" / "markers.json").write_text(json.dumps({"version": 2, "observations": [
+        {"scan": "scan_a", "marker": "T1", "xyz": [1, 2, 3]},
+        {"scan": "scan_a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker", "normal": [0, 0, 1],
+         "offset_mm": 0.3}]}))
+    win = _window(root)
+    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel._markers_refresh(reload_disk=True)
+    APP.processEvents()
+    assert win._ms_current == "scan_a"
+    assert win.scans_panel._ms_cone_observations("scan_a") == []
+    errors = [e for e in win.errors if "markers.json cannot be read" in e]
+    assert errors and all("cloudet migrate" in e for e in errors), win.errors
+    if win.scans_panel.mk_table is not None:
+        assert "cloudet migrate" in win.scans_panel.mk_summary.text()
+    win.scans_panel._ms_marker_count("scan_b")  # a query: no read again, no raise
+    assert len([e for e in win.errors if "markers.json" in e]) == len(errors)
+
+
 def unreadable_group(tmp: Path) -> None:
     """A group that cannot be read is reported once and survives saving the scan."""
     import cloudet.ui.edit_state as edit_state
@@ -1207,7 +1262,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, busy_input, grid_builds, group_display, group_display_switch, render_once,
+        unreadable_group, unreadable_markers, settings_controls, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
         unguarded_slot,
     )

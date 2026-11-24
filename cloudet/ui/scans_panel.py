@@ -158,6 +158,7 @@ class MultiScanPanel:
 
     _ms_cloud_ram: Any = None
     _ms_marker_set: Any = None
+    _ms_marker_error: str | None = None  # why markers.json could not be read (until it is read again)
     _ms_overlay_actors: tuple = ()
     _ms_overlay_ids: frozenset = frozenset()
     _ms_transforms: MappingProxyType = MappingProxyType({})
@@ -319,6 +320,7 @@ class MultiScanPanel:
         self._ms_overlay_cache = {}
         self._ms_point_counts = {}
         self._ms_marker_set = None
+        self._ms_marker_error = None
         self._ms_cloud_ram = CloudRamCache(
             max_entries=int(self._MS_CLOUD_CACHE_MAX),
             max_points=self._ms_cloud_cache_budget(),
@@ -449,9 +451,17 @@ class MultiScanPanel:
         return [c for g in self.win.model.summaries(sid, phase=PHASE_REGISTER) for c in g.entities("circle")]
 
     def _ms_reload_marker_set(self) -> None:
-        self._ms_marker_set = (
-            load_markers(self.win._ms_root) if self.win._ms_root is not None else None
-        )
+        """Read markers.json: the window's one read of it. A file that cannot be read (malformed,
+        or an older version with stickers: ``cloudet migrate``) is said once and leaves the
+        markers empty; the project still opens and the queries never raise."""
+        self._ms_marker_set, self._ms_marker_error = None, None
+        if self.win._ms_root is None:
+            return
+        try:
+            self._ms_marker_set = load_markers(self.win._ms_root)
+        except ValueError as e:
+            self._ms_marker_error = str(e)
+            self.win._status(f"error: markers.json cannot be read: {e}")
 
     def _ms_cone_observations(self, sid: str) -> list:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
@@ -459,7 +469,7 @@ class MultiScanPanel:
             return []
         if self._mk_manual_pending is not None:  # entered, not exported yet: shown as the table shows them
             return [o for o in self._mk_manual_pending if o.scan == sid and o.kind == "cone"]
-        if self._ms_marker_set is None:
+        if self._ms_marker_set is None and self._ms_marker_error is None:
             self._ms_reload_marker_set()
         ms = self._ms_marker_set
         if ms is None:
@@ -1331,8 +1341,18 @@ class MultiScanPanel:
         """
         if self.win._ms_root is None:
             return
-        if reload_disk or self._ms_marker_set is None:
+        if reload_disk or (self._ms_marker_set is None and self._ms_marker_error is None):
             self._ms_reload_marker_set()
+        if self._ms_marker_error is not None:  # nothing to build the table from: say why
+            self._mk_rows, self._mk_warnings = None, []
+            if self.mk_table is not None:
+                self.mk_table.setRowCount(0)
+                self.mk_summary.setText(f"markers.json cannot be read: {self._ms_marker_error}")
+                self.mk_warn_btn.setText("Warnings…")
+                self.mk_warn_btn.setEnabled(False)
+            self._ms_fill_scan_list()
+            self._ms_draw_overlays(render=True, clouds=clouds)
+            return
         if self.mk_table is None:
             self._ms_fill_scan_list()
             self._ms_draw_overlays(render=True, clouds=clouds)
