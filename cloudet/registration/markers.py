@@ -50,7 +50,8 @@ Format (version 3)::
 * ``xyz_detect`` (stickers): the same silver-dot point with Detect's
   centre instead of the rim fit's (Detect's step classification started at
   the rim centre, an independent centre): the face point moved in the face
-  by the difference of the two centres. Not used by the adjustment; for
+  by the difference of the two centres; absent when Detect's centre is more
+  than 1 mm from the rim fit's (another edge's). Not used by the adjustment; for
   comparing the two centre methods with photogrammetry
   (``cloudet photogrammetry <project> compare-centres``).
 * ``fit_sigma_mm``: optional statistical scatter of the fit that produced

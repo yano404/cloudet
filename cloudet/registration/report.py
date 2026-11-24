@@ -256,8 +256,8 @@ def format_report(rep: dict) -> str:
         L.append(f"   vs previous {k}: {v['before_um']:.0f} -> {v['after_um']:.0f} um")
     ce = rep.get("centres") or {"rows": [], "missing": [], "scans": {}}
     L += ["", f"8. Rim fit's vs Detect's centre (in the face), {len(ce['rows'])} sticker observations"
-              + (f"; {len(ce['missing'])} without Detect's centre (measure marker points again, or Detect "
-                 "finds no raised disc)" if ce["missing"] else "")]
+              + (f"; {len(ce['missing'])} without Detect's centre (Detect found no raised disc, or one more "
+                 "than 1 mm away: another edge's; or measured before the rim check kept it)" if ce["missing"] else "")]
     for sid, x in ce["scans"].items():
         L.append(f"   {sid:10s} n={x['n']:3d}  median {x['median_mm'] * 1e3:4.0f} um  max {x['max_mm'] * 1e3:5.0f} um  "
                  f"mean vector {x['mean_vector_mm'] * 1e3:4.0f} um")

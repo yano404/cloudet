@@ -636,6 +636,8 @@ def test_detects_centre_is_kept_and_exported_as_a_second_marker_point(tmp_path):
     c = {**off, "rim_check": {**chk, "detect_center": [0.1, 0.05, 0.7]}}      # off the face: only in-face counts
     assert detect_marker_point(c) == pytest.approx((0.1, 0.05, 0.2))
     assert detect_marker_point(off) is None                                    # no independent centre
+    far = {**off, "rim_check": {**chk, "detect_center": [1.5, 0.0, 0.0]}}      # 1.1 mm away: another edge's
+    assert detect_marker_point(far) is None and detect_marker_point(far, max_move_mm=2.0) is not None
     proj = _cloudet_project(tmp_path / "a", [c])
     out = merge_stickers(sticker_observations(proj, "scan_a"))
     save_markers(tmp_path, out.markers)

@@ -157,7 +157,9 @@ cones + edges better with Detect's centres, within that registration's
 (`rim_check.detect_center`, Detect's step classification started at the
 rim centre: the same fit Detect makes, for hand fits too), and the export
 writes the sticker point with it as `xyz_detect` (the face point moved in
-the face by the difference of the centres; not used by the adjustment).
+the face by the difference of the centres; not used by the adjustment;
+left out when Detect's centre is more than 1 mm from the rim fit's, the rim
+fit's own limit: then Detect held to another edge).
 `cloudet register --report` lists their in-face distance per scan (the
 median and the length of the mean vector, the part common to a scan), and
 `cloudet photogrammetry <project> compare-centres` compares both with the

@@ -143,18 +143,24 @@ def marker_point(c: Mapping) -> tuple[float, float, float] | None:
     return (float(p[0]), float(p[1]), float(p[2]))
 
 
-def detect_marker_point(c: Mapping) -> tuple[float, float, float] | None:
+def detect_marker_point(c: Mapping, max_move_mm: float | None = None) -> tuple[float, float, float] | None:
     """The marker point with Detect's centre (:func:`rim_check`'s independent
     centre) instead of the rim fit's: :func:`marker_point` moved in the face
     by the difference of the two centres (the local face and the dot's height
-    are the same). None without a marker point or without Detect's centre."""
+    are the same). None without a marker point, without Detect's centre, or
+    when Detect's centre is more than ``max_move_mm`` (default
+    :data:`RIM_MAX_MOVE_MM`, the rim fit's own limit) from the rim fit's in
+    the face: then it is another edge's, not this sticker's."""
     top = marker_point(c)
     centre = (c.get("rim_check") or {}).get("detect_center")
     if top is None or centre is None:
         return None
     n = np.asarray(c["dot"]["normal"], dtype=np.float64)
     d = np.asarray(centre, dtype=np.float64) - np.asarray(c["center"], dtype=np.float64)
-    p = np.asarray(top) + d - (d @ n) * n
+    d = d - (d @ n) * n
+    if float(np.linalg.norm(d)) > (RIM_MAX_MOVE_MM if max_move_mm is None else float(max_move_mm)):
+        return None
+    p = np.asarray(top) + d
     return (float(p[0]), float(p[1]), float(p[2]))
 
 
