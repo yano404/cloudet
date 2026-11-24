@@ -111,6 +111,51 @@ from cloudet.ui.plane_labels import (
 from cloudet.ui.widgets import UI_STYLE, _line_tube_mesh, _make_collapsible_card, _reset_combo, _reset_tree_widget
 
 
+# Reduction dock building blocks (no state).
+
+def _rd_form_page() -> tuple[QWidget, QFormLayout]:
+    page = QWidget()
+    outer = QVBoxLayout(page)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(6)
+    form = QFormLayout()
+    form.setContentsMargins(0, 0, 0, 0)
+    form.setSpacing(4)
+    outer.addLayout(form)
+    outer.addStretch(1)
+    return page, form
+
+
+def _rd_mm_spin(lo: float, hi: float, value: float, *, decimals: int = 1) -> QDoubleSpinBox:
+    s = QDoubleSpinBox()
+    s.setRange(lo, hi)
+    s.setDecimals(decimals)
+    s.setSingleStep(10.0 if decimals == 1 and hi >= 100 else 0.5)
+    s.setSuffix(" mm")
+    s.setValue(value)
+    s.setMaximumWidth(110)
+    return s
+
+
+def _rd_mm_slider(lo: int, hi: int, value: int) -> QSlider:
+    sl = QSlider(Qt.Horizontal)
+    sl.setRange(lo, hi)
+    sl.setValue(value)
+    sl.setTickPosition(QSlider.TicksBelow)
+    sl.setTickInterval(max(1, (hi - lo) // 4))
+    return sl
+
+
+def _rd_size_row(spin: QDoubleSpinBox, slider: QSlider) -> QWidget:
+    w = QWidget()
+    row = QHBoxLayout(w)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(6)
+    row.addWidget(spin)
+    row.addWidget(slider, stretch=1)
+    return w
+
+
 class ReductionPanel:
     """Reduction and Measure docks."""
 
@@ -180,11 +225,32 @@ class ReductionPanel:
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
-        def _mini_card(heading: str, *, expanded: bool = True) -> tuple[QFrame, QVBoxLayout]:
-            return _make_collapsible_card(heading, expanded=expanded)
+        self._build_operation_card(lay)
+        self._build_reduction_display_card(lay)
+        self._build_entities_card(lay)
+        self._build_frame_card(lay)
+        self._build_export_card(lay)
 
-        # ---- Operation + its inputs (one card; stack follows the combo) --
-        op_card, op_lay = _mini_card("OPERATION")
+        scroll = QScrollArea()
+        scroll.setWidget(w)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        dock.setWidget(scroll)
+        dock.setMinimumWidth(340)
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.reduction_dock = dock
+        if self.win.uv_dock is not None:
+            self.win.tabifyDockWidget(self.win.uv_dock, dock)
+            self.win.uv_dock.raise_()
+
+        self._rd_offset_sync = False
+        self.win.frame_panel._reduction_fill_frame_yaw_ref()
+        self._reduction_on_op_changed()
+        self.win.frame_panel._update_frame_controls()
+
+    def _build_operation_card(self, lay: QVBoxLayout) -> None:
+        """OPERATION: the operation, its inputs (one page per operation), the mode and Apply."""
+        op_card, op_lay = _make_collapsible_card("OPERATION", expanded=True)
         self.rd_op_combo = QComboBox()
         for label, key in GUI_MENU_ITEMS:
             self.rd_op_combo.addItem(label, key)
@@ -203,28 +269,9 @@ class ReductionPanel:
         self.rd_id_form = id_form
         op_lay.addLayout(id_form)
 
-        def _entity_combo() -> QComboBox:
-            c = QComboBox()
-            c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            c.setMinimumContentsLength(12)
-            c.currentIndexChanged.connect(self._reduction_on_operand_combo)
-            return c
-
-        def _form_page() -> tuple[QWidget, QFormLayout]:
-            page = QWidget()
-            outer = QVBoxLayout(page)
-            outer.setContentsMargins(0, 0, 0, 0)
-            outer.setSpacing(6)
-            form = QFormLayout()
-            form.setContentsMargins(0, 0, 0, 0)
-            form.setSpacing(4)
-            outer.addLayout(form)
-            outer.addStretch(1)
-            return page, form
-
         # page: bind
-        bind_page, bind_form = _form_page()
-        self.rd_bind_combo = _entity_combo()
+        bind_page, bind_form = _rd_form_page()
+        self.rd_bind_combo = self._rd_entity_combo()
         bind_form.addRow("Groups fit", self.rd_bind_combo)
         self.rd_bind_hint = QLabel(
             "Choose a fitted Groups entity: plane (→ plane), "
@@ -237,9 +284,9 @@ class ReductionPanel:
         self.rd_stack.addWidget(bind_page)  # index 0
 
         for op in REDUCTION_OPS:
-            page, form = _form_page()
+            page, form = _rd_form_page()
             for field in op.operands:
-                combo = _entity_combo()
+                combo = self._rd_entity_combo()
                 setattr(self, field.widget, combo)
                 form.addRow(field.label, combo)
             for field in op.scalars:
@@ -288,80 +335,21 @@ class ReductionPanel:
         op_lay.addWidget(self.rd_apply_btn)
         lay.addWidget(op_card)
 
-        # ---- Display (always available, secondary) ----------------------
-        disp_card, disp_lay = _mini_card("DISPLAY", expanded=False)
+    def _rd_entity_combo(self) -> QComboBox:
+        """An operand combo box (a change re-reads the operands)."""
+        c = QComboBox()
+        c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        c.setMinimumContentsLength(12)
+        c.currentIndexChanged.connect(self._reduction_on_operand_combo)
+        return c
+
+    def _build_reduction_display_card(self, lay: QVBoxLayout) -> None:
+        """DISPLAY: overlay sizes (spin box + slider per entity type)."""
+        disp_card, disp_lay = _make_collapsible_card("DISPLAY", expanded=False)
         disp_form = QFormLayout()
         disp_form.setContentsMargins(0, 0, 0, 0)
         disp_form.setSpacing(4)
         self._rd_size_sync = False
-
-        def _mm_spin(lo: float, hi: float, value: float, *, decimals: int = 1) -> QDoubleSpinBox:
-            s = QDoubleSpinBox()
-            s.setRange(lo, hi)
-            s.setDecimals(decimals)
-            s.setSingleStep(10.0 if decimals == 1 and hi >= 100 else 0.5)
-            s.setSuffix(" mm")
-            s.setValue(value)
-            s.setMaximumWidth(110)
-            return s
-
-        def _mm_slider(lo: int, hi: int, value: int) -> QSlider:
-            sl = QSlider(Qt.Horizontal)
-            sl.setRange(lo, hi)
-            sl.setValue(value)
-            sl.setTickPosition(QSlider.TicksBelow)
-            sl.setTickInterval(max(1, (hi - lo) // 4))
-            return sl
-
-        def _bind_size(
-            spin: QDoubleSpinBox,
-            slider: QSlider,
-            *,
-            kind: str,
-            ticks_per_mm: float = 1.0,
-        ):
-            def on_spin(val: float):
-                if not self._rd_size_sync:
-                    self._rd_size_sync = True
-                    try:
-                        ticks = int(round(float(val) * ticks_per_mm))
-                        slider.setValue(max(slider.minimum(), min(slider.maximum(), ticks)))
-                    finally:
-                        self._rd_size_sync = False
-                if self._rd_size_loading:
-                    return
-                eids = self._reduction_apply_overlay_size(kind, float(val))
-                self._refresh_reduction_entity_overlays(eids, render=False)
-                self._reduction_update_live_preview()
-
-            def on_slider(ticks: int):
-                if self._rd_size_sync:
-                    return
-                val = float(ticks) / ticks_per_mm
-                self._rd_size_sync = True
-                try:
-                    spin.blockSignals(True)
-                    spin.setValue(val)
-                    spin.blockSignals(False)
-                finally:
-                    self._rd_size_sync = False
-                if self._rd_size_loading:
-                    return
-                eids = self._reduction_apply_overlay_size(kind, val)
-                self._refresh_reduction_entity_overlays(eids, render=False)
-                self._reduction_update_live_preview()
-
-            spin.valueChanged.connect(on_spin)
-            slider.valueChanged.connect(on_slider)
-
-        def _size_row(spin: QDoubleSpinBox, slider: QSlider) -> QWidget:
-            w = QWidget()
-            row = QHBoxLayout(w)
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(6)
-            row.addWidget(spin)
-            row.addWidget(slider, stretch=1)
-            return w
 
         self._rd_size_loading = False
         self.rd_size_lbl = {
@@ -370,20 +358,20 @@ class ReductionPanel:
             "line_diameter": QLabel("Axis ⌀"),
             "point": QLabel("Point"),
         }
-        self.rd_patch_spin = _mm_spin(10.0, 1.0e5, 200.0)
-        self.rd_patch_slider = _mm_slider(20, 2000, 200)
-        _bind_size(self.rd_patch_spin, self.rd_patch_slider, kind="plane")
-        disp_form.addRow(self.rd_size_lbl["plane"], _size_row(self.rd_patch_spin, self.rd_patch_slider))
+        self.rd_patch_spin = _rd_mm_spin(10.0, 1.0e5, 200.0)
+        self.rd_patch_slider = _rd_mm_slider(20, 2000, 200)
+        self._rd_bind_size(self.rd_patch_spin, self.rd_patch_slider, kind="plane")
+        disp_form.addRow(self.rd_size_lbl["plane"], _rd_size_row(self.rd_patch_spin, self.rd_patch_slider))
 
-        self.rd_axis_spin = _mm_spin(10.0, 1.0e5, 300.0)
-        self.rd_axis_slider = _mm_slider(20, 2000, 300)
-        _bind_size(self.rd_axis_spin, self.rd_axis_slider, kind="line")
-        disp_form.addRow(self.rd_size_lbl["line"], _size_row(self.rd_axis_spin, self.rd_axis_slider))
+        self.rd_axis_spin = _rd_mm_spin(10.0, 1.0e5, 300.0)
+        self.rd_axis_slider = _rd_mm_slider(20, 2000, 300)
+        self._rd_bind_size(self.rd_axis_spin, self.rd_axis_slider, kind="line")
+        disp_form.addRow(self.rd_size_lbl["line"], _rd_size_row(self.rd_axis_spin, self.rd_axis_slider))
 
-        self.rd_axis_diam_spin = _mm_spin(0.2, 50.0, 1.0, decimals=2)
+        self.rd_axis_diam_spin = _rd_mm_spin(0.2, 50.0, 1.0, decimals=2)
         self.rd_axis_diam_spin.setSingleStep(0.1)
-        self.rd_axis_diam_slider = _mm_slider(2, 200, 10)  # 0.1 mm ticks → 1.0 mm
-        _bind_size(
+        self.rd_axis_diam_slider = _rd_mm_slider(2, 200, 10)  # 0.1 mm ticks → 1.0 mm
+        self._rd_bind_size(
             self.rd_axis_diam_spin,
             self.rd_axis_diam_slider,
             kind="line_diameter",
@@ -391,14 +379,14 @@ class ReductionPanel:
         )
         disp_form.addRow(
             self.rd_size_lbl["line_diameter"],
-            _size_row(self.rd_axis_diam_spin, self.rd_axis_diam_slider),
+            _rd_size_row(self.rd_axis_diam_spin, self.rd_axis_diam_slider),
         )
 
-        self.rd_point_spin = _mm_spin(0.5, 1.0e4, 8.0, decimals=1)
+        self.rd_point_spin = _rd_mm_spin(0.5, 1.0e4, 8.0, decimals=1)
         self.rd_point_spin.setSingleStep(0.5)
-        self.rd_point_slider = _mm_slider(5, 2000, 80)  # 0.1 mm ticks → 8.0 mm, max 200 mm
-        _bind_size(self.rd_point_spin, self.rd_point_slider, kind="point", ticks_per_mm=10.0)
-        disp_form.addRow(self.rd_size_lbl["point"], _size_row(self.rd_point_spin, self.rd_point_slider))
+        self.rd_point_slider = _rd_mm_slider(5, 2000, 80)  # 0.1 mm ticks → 8.0 mm, max 200 mm
+        self._rd_bind_size(self.rd_point_spin, self.rd_point_slider, kind="point", ticks_per_mm=10.0)
+        disp_form.addRow(self.rd_size_lbl["point"], _rd_size_row(self.rd_point_spin, self.rd_point_slider))
 
         disp_lay.addLayout(disp_form)
         size_btn_row = QHBoxLayout()
@@ -425,8 +413,45 @@ class ReductionPanel:
         disp_lay.addWidget(rd_legend)
         lay.addWidget(disp_card)
 
-        # ---- Entities ---------------------------------------------------
-        tree_card, tree_lay = _mini_card("ENTITIES")
+    def _rd_bind_size(self, spin: QDoubleSpinBox, slider: QSlider, *, kind: str, ticks_per_mm: float = 1.0):
+        """Keep a size spin box and its slider in step; a change resizes the overlays of ``kind``."""
+        def on_spin(val: float):
+            if not self._rd_size_sync:
+                self._rd_size_sync = True
+                try:
+                    ticks = int(round(float(val) * ticks_per_mm))
+                    slider.setValue(max(slider.minimum(), min(slider.maximum(), ticks)))
+                finally:
+                    self._rd_size_sync = False
+            if self._rd_size_loading:
+                return
+            eids = self._reduction_apply_overlay_size(kind, float(val))
+            self._refresh_reduction_entity_overlays(eids, render=False)
+            self._reduction_update_live_preview()
+
+        def on_slider(ticks: int):
+            if self._rd_size_sync:
+                return
+            val = float(ticks) / ticks_per_mm
+            self._rd_size_sync = True
+            try:
+                spin.blockSignals(True)
+                spin.setValue(val)
+                spin.blockSignals(False)
+            finally:
+                self._rd_size_sync = False
+            if self._rd_size_loading:
+                return
+            eids = self._reduction_apply_overlay_size(kind, val)
+            self._refresh_reduction_entity_overlays(eids, render=False)
+            self._reduction_update_live_preview()
+
+        spin.valueChanged.connect(on_spin)
+        slider.valueChanged.connect(on_slider)
+
+    def _build_entities_card(self, lay: QVBoxLayout) -> None:
+        """ENTITIES: the reduction's entities, Delete and Clear session."""
+        tree_card, tree_lay = _make_collapsible_card("ENTITIES", expanded=True)
         self.rd_selection_label = QLabel("Operands: (none)")
         self.rd_selection_label.setObjectName("muted")
         self.rd_selection_label.setWordWrap(True)
@@ -466,7 +491,9 @@ class ReductionPanel:
         tree_lay.addLayout(ent_btn_row)
         lay.addWidget(tree_card, stretch=1)
 
-        frame_card, frame_lay = _mini_card("FRAME")
+    def _build_frame_card(self, lay: QVBoxLayout) -> None:
+        """FRAME: the display frame (axis, origin, +Z, XY), Align Z and Survey."""
+        frame_card, frame_lay = _make_collapsible_card("FRAME", expanded=True)
         frame_form = QFormLayout()
         frame_form.setContentsMargins(0, 0, 0, 0)
         frame_form.setSpacing(4)
@@ -540,7 +567,9 @@ class ReductionPanel:
         frame_lay.addWidget(frame_hint)
         lay.addWidget(frame_card)
 
-        exp_card, exp_lay = _mini_card("EXPORT")
+    def _build_export_card(self, lay: QVBoxLayout) -> None:
+        """EXPORT: aligned-frame option, Load / Save recipe, Export geometry."""
+        exp_card, exp_lay = _make_collapsible_card("EXPORT", expanded=True)
         self.rd_export_frame_cb = QCheckBox("Also write aligned-frame coordinates")
         self.rd_export_frame_cb.setChecked(True)
         self.rd_export_frame_cb.setToolTip(
@@ -576,23 +605,6 @@ class ReductionPanel:
         exp_row.addWidget(save_geom_btn)
         exp_lay.addLayout(exp_row)
         lay.addWidget(exp_card)
-
-        scroll = QScrollArea()
-        scroll.setWidget(w)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        dock.setWidget(scroll)
-        dock.setMinimumWidth(340)
-        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.win.reduction_dock = dock
-        if self.win.uv_dock is not None:
-            self.win.tabifyDockWidget(self.win.uv_dock, dock)
-            self.win.uv_dock.raise_()
-
-        self._rd_offset_sync = False
-        self.win.frame_panel._reduction_fill_frame_yaw_ref()
-        self._reduction_on_op_changed()
-        self.win.frame_panel._update_frame_controls()
 
     def _build_measure_dock(self):
         dock = QDockWidget("Measure", self.win)

@@ -153,6 +153,71 @@ class _GridWorker(Worker):
         self.built.emit(self.job, grid, error)
 
 
+# Settings-form building blocks (no state).
+
+def _setting_tip(
+    title: str,
+    purpose: str,
+    applies_to: str,
+    key: str,
+    *,
+    larger: str = "",
+    smaller: str = "",
+) -> str:
+    effect = ""
+    if larger or smaller:
+        effect = (
+            "<p><b>Effect</b><br>"
+            + (f"Larger: {larger}<br>" if larger else "")
+            + (f"Smaller: {smaller}" if smaller else "")
+            + "</p>"
+        )
+    return (
+        "<div style='white-space: normal;'>"
+        f"<b style='font-size: 13px;'>{title}</b>"
+        f"<p><b>Purpose</b><br>{purpose}</p>"
+        f"{effect}"
+        f"<p><b>Applies to</b><br>{applies_to}</p>"
+        f"<p style='color: #777;'>Internal name: <code>{key}</code></p>"
+        "</div>"
+    )
+
+def _dspin(value, lo=0.0, hi=1e6, step=0.1, dec=3, tip_text=""):
+    w = QDoubleSpinBox()
+    w.setRange(lo, hi)
+    w.setDecimals(dec)
+    w.setSingleStep(step)
+    w.setValue(value)
+    if tip_text:
+        w.setToolTip(tip_text)
+    return w
+
+def _ispin(value, lo=0, hi=100_000_000, tip_text=""):
+    w = QSpinBox()
+    w.setRange(lo, hi)
+    w.setValue(int(value))
+    if tip_text:
+        w.setToolTip(tip_text)
+    return w
+
+def _settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QFormLayout]:
+    frame, vbox = _make_collapsible_card(title)
+    if blurb:
+        note = QLabel(blurb)
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        vbox.addWidget(note)
+    form = QFormLayout()
+    form.setLabelAlignment(Qt.AlignLeft)
+    form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+    form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    form.setRowWrapPolicy(QFormLayout.DontWrapRows)
+    form.setHorizontalSpacing(12)
+    form.setVerticalSpacing(4)
+    vbox.addLayout(form)
+    return frame, vbox, form
+
+
 class GroupsPanel:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
@@ -189,12 +254,28 @@ class GroupsPanel:
         )
         dock.setStyleSheet(UI_STYLE)
         tabs = QTabWidget()
+        tabs.addTab(self._build_groups_tab(), "Groups")
+        tabs.addTab(self._build_settings_tab(), "Settings")
+        dock.setWidget(tabs)
+        dock.setMinimumWidth(380)
+        self.win.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.win.groups_dock = dock
+        self.win._sync_action_states()
 
-        # ---- Groups tab ----
+    def _build_groups_tab(self) -> QWidget:
+        """The Groups tab: PROJECT, SOURCE, PICK and DEPTH cards, the group tree and its buttons."""
         gw = QWidget()
         gl = QVBoxLayout(gw)
         gl.setSpacing(8)
+        self._build_project_card(gl)
+        self._build_source_card(gl)
+        self._build_pick_card(gl)
+        self._build_depth_card(gl)
+        self._build_group_list(gl)
+        return gw
 
+    def _build_project_card(self, gl: QVBoxLayout) -> None:
+        """PROJECT: the project folder and the scan row."""
         project_card, pr_lay = _make_collapsible_card("PROJECT")
         self.win.project_card = project_card
         self.project_label = QLabel(self.win.project_dir.name)
@@ -220,6 +301,8 @@ class GroupsPanel:
         self.win.scans_panel._build_scan_row(pr_lay)
         gl.addWidget(project_card)
 
+    def _build_source_card(self, gl: QVBoxLayout) -> None:
+        """SOURCE: the loaded cloud, Open and Load."""
         source_card, s_lay = _make_collapsible_card("SOURCE")
         self.win.cloud_label = QLabel("(no cloud loaded)")
         self.win.cloud_label.setWordWrap(True)
@@ -240,6 +323,8 @@ class GroupsPanel:
         gl.addWidget(source_card)
         self.win.source_card = source_card
 
+    def _build_pick_card(self, gl: QVBoxLayout) -> None:
+        """PICK: pick mode, auto-fit, fit kind and the cylinder diameter."""
         pick_card, p_lay = _make_collapsible_card("PICK")
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
@@ -348,6 +433,8 @@ class GroupsPanel:
         p_lay.addWidget(self.snap_front_cb)
         gl.addWidget(pick_card)
 
+    def _build_depth_card(self, gl: QVBoxLayout) -> None:
+        """DEPTH: stepping a pick nearer / farther on the view ray."""
         pick_badge = QLabel(" P  PICK ")
         pick_badge.setStyleSheet(
             "border: 1px solid palette(mid); border-radius: 4px; "
@@ -392,6 +479,8 @@ class GroupsPanel:
         gl.addWidget(depth_card)
         self._update_depth_controls()
 
+    def _build_group_list(self, gl: QVBoxLayout) -> None:
+        """GROUPS: the group tree, Fit / Fit All / Merge / Delete and Save All."""
         groups_hdr = QHBoxLayout()
         self.win.groups_title = QLabel("GROUPS")
         self.win.groups_title.setObjectName("sectionTitle")
@@ -457,9 +546,8 @@ class GroupsPanel:
         self.win.save_all_btn.clicked.connect(lambda: self.win._guard(self._save_all))
         gl.addWidget(self.win.save_all_btn)
 
-        tabs.addTab(gw, "Groups")
-
-        # ---- Settings tab ----
+    def _build_settings_tab(self) -> QWidget:
+        """The Settings tab: DETECTION and DISPLAY cards, HELP, Apply / Save as Default."""
         sw = QWidget()
         swl = QVBoxLayout(sw)
         swl.setSpacing(8)
@@ -473,82 +561,29 @@ class GroupsPanel:
         settings_scroll.setWidget(settings_body)
         swl.addWidget(settings_scroll, stretch=1)
         d, v = self.win.settings.detection, self.win.settings.view
+        self._build_detection_card(settings_body_layout, d)
+        self._build_display_card(settings_body_layout, v)
+        settings_body_layout.addStretch()
+        self._build_settings_help(swl)
+        self._build_settings_buttons(swl)
+        self._register_settings_controls()
+        return sw
 
-        def setting_tip(
-            title: str,
-            purpose: str,
-            applies_to: str,
-            key: str,
-            *,
-            larger: str = "",
-            smaller: str = "",
-        ) -> str:
-            effect = ""
-            if larger or smaller:
-                effect = (
-                    "<p><b>Effect</b><br>"
-                    + (f"Larger: {larger}<br>" if larger else "")
-                    + (f"Smaller: {smaller}" if smaller else "")
-                    + "</p>"
-                )
-            return (
-                "<div style='white-space: normal;'>"
-                f"<b style='font-size: 13px;'>{title}</b>"
-                f"<p><b>Purpose</b><br>{purpose}</p>"
-                f"{effect}"
-                f"<p><b>Applies to</b><br>{applies_to}</p>"
-                f"<p style='color: #777;'>Internal name: <code>{key}</code></p>"
-                "</div>"
-            )
+    def _settings_label(self, text: str, tip_text: str = "") -> QLabel:
+        """A label of the shared settings label column (its help shown on hover)."""
+        lbl = QLabel(text)
+        # Every settings card uses one shared visual label column.
+        lbl.setFixedWidth(205)
+        lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        if tip_text:
+            self.win._register_settings_help(lbl, tip_text)
+        return lbl
 
-        def dspin(value, lo=0.0, hi=1e6, step=0.1, dec=3, tip_text=""):
-            w = QDoubleSpinBox()
-            w.setRange(lo, hi)
-            w.setDecimals(dec)
-            w.setSingleStep(step)
-            w.setValue(value)
-            if tip_text:
-                w.setToolTip(tip_text)
-            return w
-
-        def ispin(value, lo=0, hi=100_000_000, tip_text=""):
-            w = QSpinBox()
-            w.setRange(lo, hi)
-            w.setValue(int(value))
-            if tip_text:
-                w.setToolTip(tip_text)
-            return w
-
-        def card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QFormLayout]:
-            frame, vbox = _make_collapsible_card(title)
-            if blurb:
-                note = QLabel(blurb)
-                note.setObjectName("muted")
-                note.setWordWrap(True)
-                vbox.addWidget(note)
-            form = QFormLayout()
-            form.setLabelAlignment(Qt.AlignLeft)
-            form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
-            form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-            form.setRowWrapPolicy(QFormLayout.DontWrapRows)
-            form.setHorizontalSpacing(12)
-            form.setVerticalSpacing(4)
-            vbox.addLayout(form)
-            return frame, vbox, form
-
-        def labeled(text: str, tip_text: str = "") -> QLabel:
-            lbl = QLabel(text)
-            # Every settings card uses one shared visual label column.
-            lbl.setFixedWidth(205)
-            lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            if tip_text:
-                self.win._register_settings_help(lbl, tip_text)
-            return lbl
-
-        # --- Detection controls ---
-        self.s_radius = dspin(
+    def _build_detection_card(self, settings_body_layout: QVBoxLayout, d) -> None:
+        """DETECTION: the pick / fit settings (PickParams)."""
+        self.s_radius = _dspin(
             d.local_radius_mm,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Initial plane search radius",
                 "Sets the radius around the clicked point used to collect points "
                 "for the initial plane estimate.",
@@ -559,9 +594,9 @@ class GroupsPanel:
             ),
         )
         self.s_radius.setSuffix(" mm")
-        self.s_locthr = dspin(
+        self.s_locthr = _dspin(
             d.local_distance_threshold_mm,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Local RANSAC inlier distance",
                 "During the initial RANSAC fit, a point is an inlier only when "
                 "its distance from a trial plane is within this value.",
@@ -572,9 +607,9 @@ class GroupsPanel:
             ),
         )
         self.s_locthr.setSuffix(" mm")
-        self.s_lociter = ispin(
+        self.s_lociter = _ispin(
             d.local_ransac_iterations,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "RANSAC trials",
                 "Number of random plane hypotheses tested during the initial fit.",
                 "Initial RANSAC near the click",
@@ -583,9 +618,9 @@ class GroupsPanel:
                 smaller="is faster but may miss the correct plane",
             ),
         )
-        self.s_minnb = ispin(
+        self.s_minnb = _ispin(
             d.min_neighbor_points,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Minimum nearby point count",
                 "Rejects the pick when the initial search radius contains fewer "
                 "points than this count.",
@@ -595,9 +630,9 @@ class GroupsPanel:
                 smaller="allows picks in sparse areas",
             ),
         )
-        self.s_minin = ispin(
+        self.s_minin = _ispin(
             d.min_local_inliers,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Minimum initial-plane inlier count",
                 "Rejects the pick when initial RANSAC finds fewer plane inlier "
                 "points than this count.",
@@ -607,9 +642,9 @@ class GroupsPanel:
                 smaller="accepts initial planes supported by fewer points",
             ),
         )
-        self.s_accthr = dspin(
+        self.s_accthr = _dspin(
             d.accumulate_threshold_mm,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Face inclusion distance",
                 "A point may join the selected face when its distance from the "
                 "current fitted plane is within this value.",
@@ -623,7 +658,7 @@ class GroupsPanel:
         self.s_connect = QCheckBox("On")
         self.s_connect.setChecked(d.connect)
         self.s_connect.setToolTip(
-            setting_tip(
+            _setting_tip(
                 "Connected surface only",
                 "Keeps only the connected component containing the clicked face, "
                 "preventing distant coplanar surfaces from joining the group.",
@@ -631,9 +666,9 @@ class GroupsPanel:
                 "connect",
             )
         )
-        self.s_cell = dspin(
+        self.s_cell = _dspin(
             d.cell_size_mm,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Connectivity cell size",
                 "Cell size of the in-plane grid used to determine whether face "
                 "points are spatially connected.",
@@ -644,9 +679,9 @@ class GroupsPanel:
             ),
         )
         self.s_cell.setSuffix(" mm")
-        self.s_expand = dspin(
+        self.s_expand = _dspin(
             getattr(d, "expand_step_mm", 25.0),
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Refinement radius step",
                 "Amount added to the in-plane search radius before each plane "
                 "refit. This lets a tilted initial plane correct gradually.",
@@ -657,9 +692,9 @@ class GroupsPanel:
             ),
         )
         self.s_expand.setSuffix(" mm")
-        self.s_maxexp = ispin(
+        self.s_maxexp = _ispin(
             getattr(d, "max_expand_rounds", 40),
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Maximum refinement rounds",
                 "Maximum number of expand-and-refit cycles allowed for one pick.",
                 "Progressive full-face refinement",
@@ -669,9 +704,9 @@ class GroupsPanel:
             ),
         )
         max_in = getattr(d, "max_inplane_radius_mm", None)
-        self.s_maxinplane = dspin(
+        self.s_maxinplane = _dspin(
             float(max_in) if max_in is not None else 0.0,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Maximum face radius from click",
                 "Optional hard limit on the in-plane distance from the clicked "
                 "point to included face points. 0 means no radius limit.",
@@ -692,7 +727,7 @@ class GroupsPanel:
         idx = self.s_backend.findData(ransac_raw)
         self.s_backend.setCurrentIndex(idx if idx >= 0 else 0)
         self.s_backend.setToolTip(
-            setting_tip(
+            _setting_tip(
                 "RANSAC backend",
                 "Built-in (GPU) uses cloudet's reproducible RANSAC and scores on "
                 "the GPU when CuPy is available (falls back to CPU otherwise). "
@@ -708,7 +743,7 @@ class GroupsPanel:
             getattr(d, "compute_backend", "auto")
         )
         self.s_compute_backend.setToolTip(
-            setting_tip(
+            _setting_tip(
                 "Compute backend",
                 "Chooses CPU (NumPy) or GPU (CuPy) for Fit, Pick distances, and "
                 "residual u–v maps. auto uses CuPy when CUDA is available; cupy "
@@ -719,7 +754,7 @@ class GroupsPanel:
             )
         )
 
-        det_card, det_box, det_form = card(
+        det_card, det_box, det_form = _settings_card(
             "DETECTION",
             "P first estimates a plane near the click, then extracts the full "
             "connected face.",
@@ -728,37 +763,37 @@ class GroupsPanel:
         initial_stage.setObjectName("sectionTitle")
         det_form.addRow(initial_stage)
         det_form.addRow(
-            labeled(
+            self._settings_label(
                 "Initial plane search radius",
                 self.s_radius.toolTip(),
             ),
             self.s_radius,
         )
         det_form.addRow(
-            labeled("Local RANSAC inlier distance", self.s_locthr.toolTip()),
+            self._settings_label("Local RANSAC inlier distance", self.s_locthr.toolTip()),
             self.s_locthr,
         )
         det_form.addRow(
-            labeled("Minimum nearby point count", self.s_minnb.toolTip()),
+            self._settings_label("Minimum nearby point count", self.s_minnb.toolTip()),
             self.s_minnb,
         )
         det_form.addRow(
-            labeled(
+            self._settings_label(
                 "Minimum initial-plane inlier count",
                 self.s_minin.toolTip(),
             ),
             self.s_minin,
         )
         det_form.addRow(
-            labeled("RANSAC trials", self.s_lociter.toolTip()),
+            self._settings_label("RANSAC trials", self.s_lociter.toolTip()),
             self.s_lociter,
         )
         det_form.addRow(
-            labeled("RANSAC backend", self.s_backend.toolTip()),
+            self._settings_label("RANSAC backend", self.s_backend.toolTip()),
             self.s_backend,
         )
         det_form.addRow(
-            labeled("Compute backend", self.s_compute_backend.toolTip()),
+            self._settings_label("Compute backend", self.s_compute_backend.toolTip()),
             self.s_compute_backend,
         )
 
@@ -768,30 +803,30 @@ class GroupsPanel:
         face_stage.setObjectName("sectionTitle")
         det_form.addRow(face_stage)
         det_form.addRow(
-            labeled("Face inclusion distance", self.s_accthr.toolTip()),
+            self._settings_label("Face inclusion distance", self.s_accthr.toolTip()),
             self.s_accthr,
         )
         det_form.addRow(
-            labeled("Connected surface only", self.s_connect.toolTip()),
+            self._settings_label("Connected surface only", self.s_connect.toolTip()),
             self.s_connect,
         )
         det_form.addRow(
-            labeled("Connectivity cell size", self.s_cell.toolTip()),
+            self._settings_label("Connectivity cell size", self.s_cell.toolTip()),
             self.s_cell,
         )
         det_form.addRow(
-            labeled("Refinement radius step", self.s_expand.toolTip()),
+            self._settings_label("Refinement radius step", self.s_expand.toolTip()),
             self.s_expand,
         )
         det_form.addRow(
-            labeled(
+            self._settings_label(
                 "Maximum face radius from click",
                 self.s_maxinplane.toolTip(),
             ),
             self.s_maxinplane,
         )
         det_form.addRow(
-            labeled("Maximum refinement rounds", self.s_maxexp.toolTip()),
+            self._settings_label("Maximum refinement rounds", self.s_maxexp.toolTip()),
             self.s_maxexp,
         )
 
@@ -800,9 +835,9 @@ class GroupsPanel:
         )
         cyl_stage.setObjectName("sectionTitle")
         det_form.addRow(cyl_stage)
-        self.s_cyl_shell = dspin(
+        self.s_cyl_shell = _dspin(
             float(getattr(d, "cylinder_shell_half_width_mm", 0.0) or 0.0),
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Cylinder shell ± (radial)",
                 "Half-thickness of the radial band kept around the cylinder "
                 "surface (|ρ − r| ≤ this value). 0 = auto "
@@ -815,9 +850,9 @@ class GroupsPanel:
         )
         self.s_cyl_shell.setSuffix(" mm")
         self.s_cyl_shell.setRange(0.0, 1.0e5)
-        self.s_cyl_axial = dspin(
+        self.s_cyl_axial = _dspin(
             float(getattr(d, "cylinder_axial_half_length_mm", 0.0) or 0.0),
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Cylinder axial half-length",
                 "Half-length along the axis from the pick / seed anchor. "
                 "0 = auto (max(40 mm, 1.0·r)).",
@@ -830,19 +865,20 @@ class GroupsPanel:
         self.s_cyl_axial.setSuffix(" mm")
         self.s_cyl_axial.setRange(0.0, 1.0e5)
         det_form.addRow(
-            labeled("Cylinder shell ± (radial)", self.s_cyl_shell.toolTip()),
+            self._settings_label("Cylinder shell ± (radial)", self.s_cyl_shell.toolTip()),
             self.s_cyl_shell,
         )
         det_form.addRow(
-            labeled("Cylinder axial half-length", self.s_cyl_axial.toolTip()),
+            self._settings_label("Cylinder axial half-length", self.s_cyl_axial.toolTip()),
             self.s_cyl_axial,
         )
         settings_body_layout.addWidget(det_card)
 
-        # --- Display controls ---
-        self.s_voxel = dspin(
+    def _build_display_card(self, settings_body_layout: QVBoxLayout, v) -> None:
+        """DISPLAY: view-only settings (ViewSettings)."""
+        self.s_voxel = _dspin(
             v.display_voxel_size_mm,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Display voxel size",
                 "Sets display-only voxel spacing. Picking, fitting, and saving "
                 "continue to use the full-resolution cloud. 0 disables the filter.",
@@ -853,10 +889,10 @@ class GroupsPanel:
             ),
         )
         self.s_voxel.setSuffix(" mm")
-        self.s_maxdisp = ispin(
+        self.s_maxdisp = _ispin(
             v.display_max_points,
             lo=100_000,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Maximum displayed points",
                 "Hard upper limit on the number of points uploaded for display.",
                 "3D display only",
@@ -865,10 +901,10 @@ class GroupsPanel:
                 smaller="improves interaction speed",
             ),
         )
-        self.s_maxoverlay = ispin(
+        self.s_maxoverlay = _ispin(
             getattr(v, "overlay_max_points", 1_000_000),
             lo=10_000,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Maximum points per overlay scan",
                 "Upper limit on the points drawn for each other scan shown with the open one.",
                 "3D display only",
@@ -883,7 +919,7 @@ class GroupsPanel:
             getattr(v, "display_downsample_backend", "auto")
         )
         self.s_ds_backend.setToolTip(
-            setting_tip(
+            _setting_tip(
                 "Display downsampling method",
                 "Chooses how display points are thinned. auto uses CuPy when "
                 "available, else NumPy; rendering remains in Qt / PyVista.",
@@ -891,13 +927,13 @@ class GroupsPanel:
                 "display_downsample_backend",
             )
         )
-        self.s_ptsize = dspin(
+        self.s_ptsize = _dspin(
             v.base_point_size,
             lo=0.5,
             hi=20,
             step=0.5,
             dec=1,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Source cloud point size",
                 "Controls the rendered point size of the original source cloud.",
                 "3D display only",
@@ -905,13 +941,13 @@ class GroupsPanel:
             ),
         )
         self.s_ptsize.setSuffix(" px")
-        self.s_active_pt = dspin(
+        self.s_active_pt = _dspin(
             v.active_point_size,
             lo=0.5,
             hi=20,
             step=0.5,
             dec=1,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Active group point size",
                 "Controls the rendered point size of the currently selected group.",
                 "3D display only",
@@ -919,13 +955,13 @@ class GroupsPanel:
             ),
         )
         self.s_active_pt.setSuffix(" px")
-        self.s_inactive_pt = dspin(
+        self.s_inactive_pt = _dspin(
             v.inactive_point_size,
             lo=0.5,
             hi=20,
             step=0.5,
             dec=1,
-            tip_text=setting_tip(
+            tip_text=_setting_tip(
                 "Other groups point size",
                 "Controls the rendered point size of groups that are not active.",
                 "3D display only",
@@ -934,41 +970,42 @@ class GroupsPanel:
         )
         self.s_inactive_pt.setSuffix(" px")
 
-        view_card, _view_box, view_form = card(
+        view_card, _view_box, view_form = _settings_card(
             "DISPLAY",
             "View only. Does not change pick geometry or fit results.",
         )
         view_form.addRow(
-            labeled("Display voxel size", self.s_voxel.toolTip()),
+            self._settings_label("Display voxel size", self.s_voxel.toolTip()),
             self.s_voxel,
         )
         view_form.addRow(
-            labeled("Maximum displayed points", self.s_maxdisp.toolTip()),
+            self._settings_label("Maximum displayed points", self.s_maxdisp.toolTip()),
             self.s_maxdisp,
         )
         view_form.addRow(
-            labeled("Maximum points per overlay scan", self.s_maxoverlay.toolTip()),
+            self._settings_label("Maximum points per overlay scan", self.s_maxoverlay.toolTip()),
             self.s_maxoverlay,
         )
         view_form.addRow(
-            labeled("Display downsampling method", self.s_ds_backend.toolTip()),
+            self._settings_label("Display downsampling method", self.s_ds_backend.toolTip()),
             self.s_ds_backend,
         )
         view_form.addRow(
-            labeled("Source cloud point size", self.s_ptsize.toolTip()),
+            self._settings_label("Source cloud point size", self.s_ptsize.toolTip()),
             self.s_ptsize,
         )
         view_form.addRow(
-            labeled("Active group point size", self.s_active_pt.toolTip()),
+            self._settings_label("Active group point size", self.s_active_pt.toolTip()),
             self.s_active_pt,
         )
         view_form.addRow(
-            labeled("Other groups point size", self.s_inactive_pt.toolTip()),
+            self._settings_label("Other groups point size", self.s_inactive_pt.toolTip()),
             self.s_inactive_pt,
         )
         settings_body_layout.addWidget(view_card)
-        settings_body_layout.addStretch()
 
+    def _build_settings_help(self, swl: QVBoxLayout) -> None:
+        """HELP: the text of the setting under the pointer."""
         help_card = QFrame()
         help_card.setObjectName("card")
         help_layout = QVBoxLayout(help_card)
@@ -989,6 +1026,8 @@ class GroupsPanel:
         help_layout.addWidget(self.win.settings_help_label)
         swl.addWidget(help_card)
 
+    def _build_settings_buttons(self, swl: QVBoxLayout) -> None:
+        """Apply, Save as Default and the saved / unsaved label."""
         row = QHBoxLayout()
         self.win.apply_btn = QPushButton("Apply")
         self.win.apply_btn.setObjectName("primaryBtn")
@@ -1006,6 +1045,8 @@ class GroupsPanel:
         row.addStretch()
         swl.addLayout(row)
 
+    def _register_settings_controls(self) -> None:
+        """Hover help and the dirty flag for every settings control."""
         self._settings_controls = [
             self.s_radius, self.s_locthr, self.s_lociter, self.s_minnb, self.s_minin,
             self.s_accthr, self.s_connect, self.s_cell, self.s_expand, self.s_maxexp,
@@ -1027,13 +1068,6 @@ class GroupsPanel:
             elif isinstance(w, QComboBox):
                 w.currentTextChanged.connect(lambda *_: self.win._set_settings_dirty(True))
         self.win._set_settings_dirty(False)
-
-        tabs.addTab(sw, "Settings")
-        dock.setWidget(tabs)
-        dock.setMinimumWidth(380)
-        self.win.addDockWidget(Qt.LeftDockWidgetArea, dock)
-        self.win.groups_dock = dock
-        self.win._sync_action_states()
 
     def _read_form_detection(self) -> PickParams:
         max_in = self.s_maxinplane.value()
