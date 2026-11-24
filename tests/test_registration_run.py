@@ -868,6 +868,18 @@ def test_markers_dock_measures_the_marker_points_of_the_open_scan(qapp, project,
     win.scans_panel._markers_measure_points()               # the same points: no edit at all
     assert calls == [] and list(win.model.group(gid).entities("circle")) == list(got.values())
     assert "0 changed" in win.messages[-1]
+    win._set_entity = real_set
+
+    # a failure an earlier finish recorded is not this result's: cleared when the finish now holds
+    from cloudet.project.model import thaw
+
+    fit = thaw(win.model.group(gid).fit)
+    k = next(i for i, c in enumerate(fit["circles"]) if c["circle_index"] == 5)
+    fit["circles"][k]["rim_finish"] = {"failed": "the narrow-band rim fit moved 1.02 mm", "moved_mm": 1.02}
+    win.model.update_group(gid, fit=fit)
+    win.scans_panel._markers_measure_points()
+    again = next(c for c in win.model.group(gid).entities("circle") if c["circle_index"] == 5)
+    assert again.get("rim_finish") is None and again["center"] == got[0]["center"]
 
 
 # ---------------------------------------------------------------- photogrammetry in the Registration dock

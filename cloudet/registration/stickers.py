@@ -339,11 +339,12 @@ def measure_scan_markers(groups, points: np.ndarray, features=None,
                 if failed is None:
                     entry = rim_circle_entry(res, pts, band, plane_index=pk, how=how, group_indices=g.indices,
                                              features=features, up_normal=c.get("feature_normal"))
-                    # finished already (moved by nothing): keep what it had, so measuring again edits nothing
+                    # finished already (moved by nothing): keep how far it moved it then, so measuring
+                    # again edits nothing; a failure then is not this result's
                     if moved >= 1e-3:
                         entry["rim_finish"] = {"moved_mm": round(moved, 6)}
                     elif "rim_finish" in c:
-                        entry["rim_finish"] = c["rim_finish"]
+                        entry["rim_finish"] = None if (c["rim_finish"] or {}).get("failed") else c["rim_finish"]
                     for key in ("rim_refit", "feature_normal"):
                         if key in c and key not in entry:
                             entry[key] = c[key]
