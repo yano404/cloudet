@@ -117,7 +117,11 @@ xyz = face_xyz + h_dot * normal
 **One method for every centre: the rim fit.** The in-face centre is always
 the rim fit's: a circle of the known diameter, on the locked face plane,
 fitted to the points within 1.5 mm of its radius and re-centred until it
-stops moving (the *finish*, `cloudet.core.circle.rim_fit_finish`). Only
+stops moving (the *finish*, `cloudet.core.circle.rim_fit_finish`). Each
+round refines the current circle, with no random sampling, so the finish
+settles on one centre and finishing it again moves nothing (a RANSAC each
+round cycled between centres up to 1 mm apart on 22 of 215 survey circles);
+one that has not settled after 20 rounds is a failure, said with why. Only
 where it starts differs:
 
 * **Fit marker** on a selection of the rim: from the circle fitted to the

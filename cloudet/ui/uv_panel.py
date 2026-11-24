@@ -1019,11 +1019,11 @@ class UvPanel:
         self.win._status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ={diam:.3f} mm) ...")
         self.win._pump()
         t0 = time.perf_counter()
-        out = rim_fit_from_seed(pts[local], plane, diam, click, threshold=FIT_MAX_THRESHOLD_MM)
-        if out is None:
-            self.win._status(f"no rim of Φ {diam:.2f} mm near u={u:.1f} v={v:.1f} (too few points)")
+        try:
+            cir_res, sel = rim_fit_from_seed(pts[local], plane, diam, click, threshold=FIT_MAX_THRESHOLD_MM)
+        except ValueError as e:
+            self.win._status(f"no rim of Φ {diam:.2f} mm near u={u:.1f} v={v:.1f} ({e})")
             return
-        cir_res, sel = out
         center = np.asarray(cir_res.circle.center, dtype=np.float64)
         same = self._precise_circle_near(g, p, plane, center, MATCH_MM)
         if same is not None:

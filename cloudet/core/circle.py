@@ -514,7 +514,7 @@ def rim_fit_from_seed(
     bands_mm: tuple[float, ...] = RIM_SEED_BANDS_MM,
     ransac_iterations: int = 800,
     seed: int = 0,
-) -> tuple[CircleFitResult, np.ndarray] | None:
+) -> tuple[CircleFitResult, np.ndarray]:
     """Rim fit of a circle of known diameter starting near ``seed_center``.
 
     The same fit as on a hand-selected rim band (:func:`robust_fit_circle`
@@ -525,8 +525,9 @@ def rim_fit_from_seed(
     different circle, so callers report how far the centre moved.
 
     Returns ``(result, selected)`` (``selected``: indices into ``points`` of
-    the last band; ``result.inlier_mask`` is over them), or ``None`` when a
-    band holds fewer than 20 points.
+    the last band; ``result.inlier_mask`` is over them); raises ValueError
+    (why) when a band holds fewer than 20 points or the finish does not
+    settle.
     """
     pts = np.asarray(points, dtype=np.float64)
     n = np.asarray(plane.normal, dtype=np.float64)
@@ -538,14 +539,13 @@ def rim_fit_from_seed(
         d = np.linalg.norm(np.cross(pts - cur, n), axis=1)  # in-plane distance
         sel = np.flatnonzero(np.abs(d - R) <= float(band))
         if len(sel) < 20:
-            return None
+            raise ValueError(f"too few points ({len(sel)}) within {band:g} mm of the rim")
         res = robust_fit_circle(
             pts[sel], threshold=threshold, seed=seed, plane=plane,
             diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
         )
         cur = np.asarray(res.circle.center, dtype=np.float64)
-    res, sel, _rounds = rim_fit_finish(pts, plane, diameter_mm, cur, threshold=threshold,
-                                       ransac_iterations=ransac_iterations, seed=seed)
+    res, sel, _rounds = rim_fit_finish(pts, plane, diameter_mm, cur, threshold=threshold)
     return res, sel
 
 
@@ -557,10 +557,8 @@ def rim_fit_finish(
     *,
     threshold: float,
     band_mm: float = RIM_FINISH_BAND_MM,
-    max_rounds: int = 10,
+    max_rounds: int = 20,
     tol_mm: float = 1e-4,
-    ransac_iterations: int = 800,
-    seed: int = 0,
 ) -> tuple[CircleFitResult, np.ndarray, int]:
     """The finish of every rim fit: the circle of known diameter on the
     locked ``plane`` fitted to the points within ``band_mm`` of the radius
@@ -569,31 +567,38 @@ def rim_fit_finish(
     the click bands') it gives one centre for one sticker; a narrow band also
     cannot slide across a dense flat face the way a wide one can.
 
+    Each round refines the current circle (:func:`robust_fit_circle` with
+    ``init``), with no random sampling: a RANSAC each round could pick
+    another consensus when a few band points change and cycle between
+    centres (22 of 215 survey circles, up to 1 mm apart) instead of
+    settling, so the result was wherever the rounds ran out and measuring
+    again moved it.
+
     Returns ``(result, selected, rounds)``; raises ValueError when the band
-    holds fewer than 20 points.
+    holds fewer than 20 points or the centre has not settled after
+    ``max_rounds``.
     """
     pts = np.asarray(points, dtype=np.float64)
     n = np.asarray(plane.normal, dtype=np.float64)
     R = 0.5 * float(diameter_mm)
     cur = np.asarray(center, dtype=np.float64).reshape(3)
     cur = cur - plane.signed_distances(cur[None, :])[0] * n
-    res = sel = None
-    rounds = 0
+    moved = float("inf")
     for rounds in range(1, max_rounds + 1):
         d = np.linalg.norm(np.cross(pts - cur, n), axis=1)
         sel = np.flatnonzero(np.abs(d - R) <= float(band_mm))
         if len(sel) < 20:
             raise ValueError(f"too few points ({len(sel)}) within {band_mm:g} mm of the rim")
         res = robust_fit_circle(
-            pts[sel], threshold=threshold, seed=seed, plane=plane,
-            diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
+            pts[sel], threshold=threshold, plane=plane, diameter_mm=diameter_mm, diameter_fixed=True,
+            init=Circle(cur, n, float(diameter_mm), True),
         )
         new = np.asarray(res.circle.center, dtype=np.float64)
         moved = float(np.linalg.norm(np.cross(new - cur, n)))
         cur = new
         if moved < tol_mm:
-            break
-    return res, sel, rounds
+            return res, sel, rounds
+    raise ValueError(f"the centre has not settled after {max_rounds} rounds (last move {moved * 1e3:.1f} um)")
 
 
 # Where a sticker's marker point is measured (marker_dot): the face ring

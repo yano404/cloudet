@@ -360,7 +360,8 @@ def test_rim_fit_from_seed_finds_the_rim_from_off_centre_seeds():
         res, sel = rim_fit_from_seed(pts, plane, 2 * R, np.array([5.0 + du, -3.0 + dv, 0.7]), threshold=0.5)
         assert np.hypot(res.circle.center[0] - 5.0, res.circle.center[1] + 3.0) < 0.05
         assert res.circle.diameter_mm == pytest.approx(2 * R) and len(sel) == len(res.inlier_mask)
-    assert rim_fit_from_seed(pts[:10], plane, 2 * R, np.zeros(3), threshold=0.5) is None
+    with pytest.raises(ValueError, match="too few points"):
+        rim_fit_from_seed(pts[:10], plane, 2 * R, np.zeros(3), threshold=0.5)
 
 
 
@@ -722,6 +723,12 @@ def test_the_rim_fit_finish_converges_to_one_centre_from_any_nearby_start():
     ends = np.array(ends)
     assert np.linalg.norm(ends - ends.mean(axis=0), axis=1).max() < 0.02  # one centre
     assert np.linalg.norm(ends.mean(axis=0)) < 0.05                        # the sticker's
+    # its result is where it stays: finishing it again moves nothing (measuring again edits nothing)
+    again, _sel, rounds = rim_fit_finish(pts, plane, 2 * R, np.array([*ends[0], 0.0]), threshold=0.5)
+    assert rounds == 1 and np.linalg.norm(np.asarray(again.circle.center)[:2] - ends[0]) < 1e-4
+    # a centre that has not settled when the rounds run out is not an answer
+    with pytest.raises(ValueError, match="not settled"):
+        rim_fit_finish(pts, plane, 2 * R, np.array([0.0, -0.9, 0.0]), threshold=0.5, max_rounds=1)
 
 
 def test_a_rim_fit_from_detect_starts_narrow_and_does_not_slide_to_another_edge():
