@@ -136,6 +136,10 @@ def test_delta_from_gaps_recovers_delta_beside_known_variances():
     g = rng.normal(size=2000) * np.sqrt(v0)                     # no surface error
     d2, se = delta_from_gaps(g, v0)
     assert d2 >= 0.0 and d2 < 3 * se
+    # the standard error is the estimate's scatter over repeated surveys
+    v0 = rng.uniform(0.02, 0.08, 300) ** 2
+    est = [delta_from_gaps(rng.normal(size=300) * np.sqrt(v0 + 2 * 0.1 ** 2), v0) for _ in range(300)]
+    assert np.std([d for d, _ in est]) == pytest.approx(np.mean([s for _, s in est]), rel=0.15)
 
 
 def _bumpy_face(rng, delta, *, grid=3, n=9000, noise=0.03, tilt=(0.0, 0.0), size=(200.0, 100.0)):
@@ -232,7 +236,7 @@ def test_delta_is_measured_from_faces_in_several_scans_and_from_regions(tmp_path
     assert est.multi_delta_um == pytest.approx(300.0, rel=0.3) and est.multi_sigma_um > 0
     single = [r for r in est.regions if r.single_scan]
     assert len(single) == 20 and all(r.face.split("/")[1].startswith("G") for r in single)
-    assert est.single_delta_um == pytest.approx(80.0, rel=0.3)
+    assert est.single_delta_um == pytest.approx(80.0, rel=0.12)       # K − 3 dof (K would give 0.82×)
     doc = est.to_json()
     assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(doc)
 
@@ -246,3 +250,65 @@ def test_cli_estimates_delta(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "faces in 2+ scans" in text and "faces in one scan" in text
     assert json.loads(out.read_text())["pairs"]
+
+
+def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypatch):
+    """An ICP edge between a and b aligns their overlapping faces, so in the
+    registration their gaps are residuals; δ comes from the adjustment
+    without the a–b edge (with it, δ is too small)."""
+    import cloudet.registration.faces as faces_mod
+    import cloudet.registration.run as run_mod
+    from cloudet.registration.faces import estimate_delta
+    from cloudet.registration.icp import IcpResult
+    from cloudet.registration.run import EdgeRecord, load_transforms
+    from cloudet.registration.se3 import make_transform, so3_exp
+
+    root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
+    params = replace(PARAMS, long_sigma_mm=0.0)
+    T = load_transforms(root)
+    planes = {(p.scan, p.group): p for p in load_face_planes(root)}
+    T0 = np.linalg.inv(T["b"]) @ T["a"]                    # a's frame -> b's frame
+    rows, rhs = [], []
+    for (sid, g), pa in planes.items():
+        if sid != "a" or (("b", g)) not in planes:
+            continue
+        pb = planes[("b", g)]
+        y = T0[:3, :3] @ pa.center + T0[:3, 3]
+        rows.append(np.r_[np.cross(y, pb.normal), pb.normal])
+        rhs.append(-pb.normal @ (y - pb.center))
+    xi, *_ = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)
+    Tab = make_transform(so3_exp(xi[:3]), xi[3:]) @ T0     # aligns a's faces onto b's, δ included
+    H = np.diag([1e12, 1e12, 1e12, 1e4, 1e4, 1e4])
+    res = IcpResult(Tab, H, (0.0, 0.0, 0.0), 10 ** 5, 10 ** 5, 10 ** 5, 0.01, 0.01, 1.0, n_blocks=100,
+                    shape_information=np.eye(6))
+    edges = run_mod.EdgeSet({("a", "b"): EdgeRecord("a", "b", "ok", 10 ** 5, result=res)})
+    adjust_project(root, params, edges)
+    monkeypatch.setattr(run_mod, "load_edges", lambda root, scans=None: edges)
+
+    def ab_rms(e):
+        g = [p.gap_um for p in e.pairs if {p.a[0], p.b[0]} == {"a", "b"}]
+        assert len(g) == 6
+        return float(np.sqrt(np.mean(np.square(g))))
+
+    est = estimate_delta(root, params=params, max_gap_mm=3.0)
+    assert len(est.pairs) == 18 and ab_rms(est) > 150.0           # δ √2 ≈ 420 um, not absorbed
+    monkeypatch.setattr(faces_mod, "_edge_pairs", lambda root, params: set())  # as before: the edge kept
+    kept = estimate_delta(root, params=params, max_gap_mm=3.0)
+    assert ab_rms(kept) < 30.0                                    # the edge made them residuals
+    assert kept.multi_delta_um < est.multi_delta_um
+
+
+def test_regions_need_the_faces_own_inliers_and_the_delta_sigma_is_continuous(tmp_path):
+    from cloudet.registration.faces import estimate_delta
+
+    root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
+    f = next((root / "measure" / "a" / "groups").glob("group_*.json"), None) or next(
+        p for p in (root).rglob("group_*.json") if "/a/" in str(p))
+    doc = json.loads(f.read_text())
+    for pl in doc["fit"]["planes"]:
+        pl.pop("inlier_indices_file", None)
+    f.write_text(json.dumps(doc))
+    est = estimate_delta(root, max_gap_mm=3.0)
+    assert any("inlier indices are missing" in n for n in est.notes)
+    assert len(est.regions) == 3 * 2 + 20 - 1
+    assert est.multi_sigma_um is not None and est.multi_sigma_um > 0

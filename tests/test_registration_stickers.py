@@ -743,6 +743,18 @@ def test_the_rim_fit_finish_converges_to_one_centre_from_any_nearby_start():
     # its result is where it stays: finishing it again moves nothing (measuring again edits nothing)
     again, _sel, rounds = rim_fit_finish(pts, plane, 2 * R, np.array([*ends[0], 0.0]), threshold=0.5)
     assert rounds == 1 and np.linalg.norm(np.asarray(again.circle.center)[:2] - ends[0]) < 1e-4
+    # no random sampling in the rounds (a RANSAC each round cycled between centres on real stickers)
+    import cloudet.core.circle as circle_mod
+
+    def no_ransac(*a, **k):
+        raise AssertionError("the finish sampled at random")
+
+    real = circle_mod.ransac_circle
+    circle_mod.ransac_circle = no_ransac
+    try:
+        rim_fit_finish(pts, plane, 2 * R, np.array([0.3, 0.0, 0.0]), threshold=0.5)
+    finally:
+        circle_mod.ransac_circle = real
     # a centre that has not settled when the rounds run out is not an answer
     with pytest.raises(ValueError, match="not settled"):
         rim_fit_finish(pts, plane, 2 * R, np.array([0.0, -0.9, 0.0]), threshold=0.5, max_rounds=1)

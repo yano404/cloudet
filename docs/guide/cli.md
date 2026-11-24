@@ -119,17 +119,23 @@ taking `long_sigma_mm`:
 
 * **faces seen by 2+ scans**: two faces of different scans are the same face
   when their normals are within `--max-angle-deg`, they are within
-  `--max-gap-mm` along the normal and A's centre lies in B's extent. A
-  pair's gap g has E[g²] = v0 + (1 + cos²)·δ², v0 the pose and point-noise
-  variance from the registration and the fits; δ² is the weighted moment
-  estimate of what is left, with its 1σ (optimistic: pairs sharing a scan
-  share its pose error). When v0 is much larger than δ, δ is poorly
-  determined there and the output says so.
+  `--max-gap-mm` along the normal and each one's centre lies in the other's
+  extent. A pair's gap g has E[g²] = v0 + (1 + cos²)·δ², v0 the pose and
+  point-noise variance; δ² is the weighted moment estimate of what is left,
+  with its 1σ (optimistic: pairs sharing a scan share its pose error). The
+  faces where two scans overlap are what their ICP edge aligned, so g and v0
+  come from the adjustment redone without the edge between the pair's two
+  scans (a pair whose scans that leaves unlinked is left out, said). When v0
+  is much larger than δ, δ is poorly determined there and the output says
+  so. Normals have either sign: keep `--max-gap-mm` below the thickness of a
+  plate seen from both sides.
 * **faces seen by one scan**: the face cut into `--grid` × `--grid` regions
   of its extent; each region's mean offset from the face's own fitted plane
   along the normal. Their scatter (K − 3 degrees of freedom) less the point
   noise σ²/N of each region is δ² at the region scale, pooled over the faces;
   every face's regions are also pooled as a cross-check of the first way.
+  A face whose inlier indices are missing is not used here (its group's
+  points could hold other faces).
 
 Read only; set `long_sigma_mm` from it when it is well determined.
 
