@@ -388,14 +388,17 @@ def migrate_markers_doc(doc: dict) -> dict | None:
     version = int(doc.get("version", 1))
     if version >= MARKERS_VERSION:
         return None
+    raw = doc.get("observations")
+    if not isinstance(raw, list) or not all(isinstance(d, dict) for d in raw):
+        raise ValueError("markers.json: 'observations' must be a list of objects (left as it is)")
     out = {**doc, "version": MARKERS_VERSION}
     obs = []
-    for d in doc.get("observations") or []:
-        if isinstance(d, dict) and d.get("class") == "sticker" and _UNUSED_STICKER_NOTE not in str(d.get("note", "")):
+    for d in raw:
+        if d.get("class") == "sticker" and _UNUSED_STICKER_NOTE not in str(d.get("note", "")):
             note = f"version {version} sticker: not at its silver dot; {_UNUSED_STICKER_NOTE}"
             old = str(d.get("note", ""))
             d = {**d, "use": False, "note": f"{note} ({old})" if old else note}
-        elif isinstance(d, dict) and d.get("class") == "sticker":
+        elif d.get("class") == "sticker":
             d = {**d, "use": False}
         obs.append(d)
     out["observations"] = obs

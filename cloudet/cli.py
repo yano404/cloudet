@@ -519,13 +519,14 @@ def _write_register_report(project: Path, params, path: str) -> int:
 
 
 def _run_migrate(argv: list[str]) -> int:
-    from cloudet.project.schema import migrate_project
+    from cloudet.project.schema import MigrationError, migrate_project
 
     args = build_migrate_parser().parse_args(argv)
     project = Path(args.project_dir)
     if not project.is_dir():
         print(f"error: project directory not found: {project}", file=sys.stderr)
         return 1
+    errors: list[str] = []
     try:
         changed = migrate_project(
             project,
@@ -533,17 +534,21 @@ def _run_migrate(argv: list[str]) -> int:
             geometry_path=args.geometry,
             dry_run=args.dry_run,
         )
+    except MigrationError as e:  # the others were migrated: say both
+        changed, errors = e.changed, e.errors
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    if not changed:
-        print("nothing to migrate")
-        return 0
     verb = "would update" if args.dry_run else "updated"
-    print(f"{verb} {len(changed)} file(s):")
-    for path in changed:
-        print(f"  {path}")
-    return 0
+    if changed:
+        print(f"{verb} {len(changed)} file(s):")
+        for path in changed:
+            print(f"  {path}")
+    elif not errors:
+        print("nothing to migrate")
+    for err in errors:
+        print(f"error: {err}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 def build_cache_parser() -> argparse.ArgumentParser:

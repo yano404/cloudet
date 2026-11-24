@@ -23,6 +23,7 @@ from cloudet.core.plane import Plane
 from cloudet.project.osfiles import glob_files
 
 __all__ = [
+    "MigrationError",
     "RECIPE_VERSION",
     "migrate_recipe",
     "migrate_construct_step",
@@ -351,6 +352,15 @@ def _atomic_write_json(path: Path, doc: dict) -> None:
     tmp.replace(path)
 
 
+class MigrationError(ValueError):
+    """Some files could not be migrated (``errors``: "path: reason"); ``changed`` were (or, in a
+    dry run, would be) migrated anyway: one unreadable file does not stop the others."""
+
+    def __init__(self, changed: list[str], errors: list[str]):
+        self.changed, self.errors = list(changed), list(errors)
+        super().__init__(f"{len(errors)} file(s) could not be migrated: " + "; ".join(errors))
+
+
 def migrate_project(
     project_dir: str | Path,
     *,
@@ -363,9 +373,46 @@ def migrate_project(
     A multi-scan project (``scans.json``) also migrates every scan folder
     (``scans/<id>/``, ``measure/<id>/``) and ``registration/markers.json``
     (older versions: :func:`cloudet.registration.markers.migrate_markers_doc`).
+
+    Each file is migrated on its own: a file that cannot be read or migrated is
+    left as it is and the others are migrated; then :class:`MigrationError`
+    names every such file (and carries the changed ones).
     """
-    root = Path(project_dir)
     changed: list[str] = []
+    errors: list[str] = []
+    _migrate_into(Path(project_dir), recipe_path, geometry_path, dry_run, changed, errors)
+    if errors:
+        raise MigrationError(changed, errors)
+    return changed
+
+
+def _migrate_file(path: Path, migrate, dry_run: bool, changed: list[str], errors: list[str]) -> None:
+    """``migrate(doc)`` -> the new document or None (current); written atomically unless ``dry_run``."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            new = migrate(json.load(f))
+        if new is None:
+            return
+        if not dry_run:
+            _atomic_write_json(path, new)
+        changed.append(str(path))
+    except Exception as e:  # one file never stops the others
+        errors.append(f"{path}: {type(e).__name__}: {e}")
+
+
+def _group_doc_migrated(doc):
+    return migrate_group_doc(doc) if group_doc_needs_migrate(doc) else None
+
+
+def _recipe_or_geometry_migrated(doc):
+    # Heuristic: recipe has faces+construct; geometry has planes/lines/points.
+    if "faces" in doc or "construct" in doc:
+        return migrate_recipe(doc) if recipe_needs_migrate(doc) else None
+    return migrate_geometry(doc) if geometry_needs_migrate(doc) else None
+
+
+def _migrate_into(root: Path, recipe_path, geometry_path, dry_run: bool, changed: list[str],
+                  errors: list[str]) -> None:
     if (root / "scans.json").is_file():
         from cloudet.project.osfiles import list_dir
         from cloudet.registration.markers import markers_path, migrate_markers_doc
@@ -374,15 +421,10 @@ def migrate_project(
             if (root / phase).is_dir():
                 for d in list_dir(root / phase):
                     if d.is_dir():
-                        changed += migrate_project(d, dry_run=dry_run)
+                        _migrate_into(d, None, None, dry_run, changed, errors)
         mp = markers_path(root)
         if mp.is_file():
-            with open(mp, encoding="utf-8") as f:
-                new_doc = migrate_markers_doc(json.load(f))
-            if new_doc is not None:
-                changed.append(str(mp))
-                if not dry_run:
-                    _atomic_write_json(mp, new_doc)
+            _migrate_file(mp, migrate_markers_doc, dry_run, changed, errors)
 
     groups_dir = root / "groups"
     if groups_dir.is_dir():
@@ -392,13 +434,7 @@ def migrate_project(
             n = parse_name(path.name)
             if n is None or n.role != "json":
                 continue  # not a group's json (group_001_s7.json is somebody else's)
-            with open(path, encoding="utf-8") as f:
-                doc = json.load(f)
-            if not group_doc_needs_migrate(doc):
-                continue
-            changed.append(str(path))
-            if not dry_run:
-                _atomic_write_json(path, migrate_group_doc(doc))
+            _migrate_file(path, _group_doc_migrated, dry_run, changed, errors)
 
     candidates: list[Path] = []
     if recipe_path is not None:
@@ -421,20 +457,4 @@ def migrate_project(
         if path in seen or not path.is_file():
             continue
         seen.add(path)
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
-        # Heuristic: recipe has faces+construct; geometry has planes/lines/points.
-        if "faces" in doc or "construct" in doc:
-            if not recipe_needs_migrate(doc):
-                continue
-            changed.append(str(path))
-            if not dry_run:
-                _atomic_write_json(path, migrate_recipe(doc))
-        else:
-            if not geometry_needs_migrate(doc):
-                continue
-            changed.append(str(path))
-            if not dry_run:
-                _atomic_write_json(path, migrate_geometry(doc))
-
-    return changed
+        _migrate_file(path, _recipe_or_geometry_migrated, dry_run, changed, errors)

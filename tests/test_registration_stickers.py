@@ -804,3 +804,47 @@ def test_a_rim_fit_from_detect_starts_narrow_and_does_not_slide_to_another_edge(
     refit = rim_fit_from_detect(pts, plane, start, 2 * R, plane_index=0, group_indices=np.arange(len(pts)))
     assert refit.entry is not None and refit.moved_mm < 0.5
     assert np.linalg.norm(np.asarray(refit.entry["center"])[:2]) < 0.1
+
+
+def test_cloudet_migrate_goes_on_past_a_file_it_cannot_read_and_names_it(tmp_path, capsys):
+    from cloudet.cli import main
+    from cloudet.project.schema import MigrationError, migrate_project
+    from cloudet.registration import markers_path
+
+    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}, {"id": "b", "cloud": "b.ply"}]}))
+    ga, gb = tmp_path / "scans" / "a" / "groups", tmp_path / "scans" / "b" / "groups"
+    ga.mkdir(parents=True)
+    gb.mkdir(parents=True)
+    (ga / "group_000.json").write_text(json.dumps({"group_id": 0, "fit": {"planes": [
+        {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -2.0]}]}}))
+    (gb / "group_000.json").write_text("{\n broken")
+    mp = markers_path(tmp_path)
+    mp.parent.mkdir()
+    mp.write_text(json.dumps({"version": 2, "observations": [
+        {"scan": "a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker"}]}))
+    with pytest.raises(MigrationError) as e:
+        migrate_project(tmp_path, dry_run=True)
+    assert str(gb / "group_000.json") in e.value.errors[0] and len(e.value.changed) == 2
+    assert main(["migrate", str(tmp_path)]) == 1
+    out = capsys.readouterr()
+    assert "updated 2 file(s)" in out.out and str(gb / "group_000.json") in out.err
+    doc = json.loads(mp.read_text())
+    assert doc["version"] == 3 and doc["observations"][0]["use"] is False  # written on disk, not only on reading
+    assert (gb / "group_000.json").read_text() == "{\n broken"
+
+
+def test_cloudet_migrate_leaves_a_markers_file_of_the_wrong_shape_as_it_is(tmp_path):
+    from cloudet.project.schema import MigrationError, migrate_project
+    from cloudet.registration import markers_path
+
+    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
+    mp = markers_path(tmp_path)
+    mp.parent.mkdir()
+    for bad in ({"version": 2, "observations": {"keep": "me"}}, {"version": 1, "observations": ["x"]}):
+        mp.write_text(json.dumps(bad))
+        before = mp.read_bytes()
+        with pytest.raises(MigrationError, match="observations"):
+            migrate_project(tmp_path)
+        assert mp.read_bytes() == before
