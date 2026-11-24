@@ -37,6 +37,7 @@ import numpy as np
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
 __all__ = [
+    "checked_pairs",
     "PHOTOGRAMMETRY_VERSION",
     "UNITS",
     "LLP_POINT_SIGMA_MM",
@@ -826,21 +827,13 @@ def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
     return res
 
 
-def photogrammetry_observations(root: str | Path, params, markers):
-    """The adjustment's photogrammetry observations
-    (:class:`cloudet.registration.adjust.PhotoObservations`) from the
-    project's points and matches, or None (not used, no files, or every pair
-    excluded). A used pair whose point is gone, not used or not where it was
-    matched (re-imported, renumbered), or whose sticker is no longer a used
-    sticker, is not silently dropped: ValueError, Match again. Points
-    without a sigma get the file's, else ``params.photogrammetry_sigma_mm``."""
-    from cloudet.registration.adjust import PhotoObservations
-
-    if not params.use_photogrammetry:
-        return None
-    points, matches = load_photogrammetry(root), load_matches(root)
-    if points is None or matches is None:
-        return None
+def checked_pairs(points: PhotoSet, matches: MatchResult, markers) -> list[tuple[PhotoPoint, str, str]]:
+    """``(point, sticker, point name)`` of every used pair, checked against
+    the points and stickers as they are now. A pair whose point is gone, not
+    used or not where it was matched (re-imported, renumbered), or whose
+    sticker is no longer a used sticker, raises ValueError (Match again):
+    every reader of the matches goes through this, so none uses pairs that
+    now mean other points."""
     stickers = set() if markers is None else {o.marker for o in markers.used() if o.kind == "sticker"}
     rows, problems = [], []
     for p in matches.used_pairs():
@@ -861,6 +854,25 @@ def photogrammetry_observations(root: str | Path, params, markers):
             + "; ".join(problems[:5]) + (" …" if len(problems) > 5 else "")
             + "). Match again (or exclude those pairs, or turn Use photogrammetry off)"
         )
+    return rows
+
+
+def photogrammetry_observations(root: str | Path, params, markers):
+    """The adjustment's photogrammetry observations
+    (:class:`cloudet.registration.adjust.PhotoObservations`) from the
+    project's points and matches, or None (not used, no files, or every pair
+    excluded). A used pair whose point is gone, not used or not where it was
+    matched (re-imported, renumbered), or whose sticker is no longer a used
+    sticker, is not silently dropped: ValueError, Match again. Points
+    without a sigma get the file's, else ``params.photogrammetry_sigma_mm``."""
+    from cloudet.registration.adjust import PhotoObservations
+
+    if not params.use_photogrammetry:
+        return None
+    points, matches = load_photogrammetry(root), load_matches(root)
+    if points is None or matches is None:
+        return None
+    rows = checked_pairs(points, matches, markers)
     if not rows:
         return None
     C = np.zeros((3 * len(rows), 3 * len(rows)))

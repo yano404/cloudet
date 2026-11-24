@@ -8,16 +8,21 @@ observations of matched stickers that have both points, each method's
 difference from the photogrammetry point is split into the part along the
 sticker's normal and the part in its face, two ways:
 
-* **per scan** (independent of the registration): in each scan, the
-  photogrammetry points fitted rigidly (scale fixed to the matching's) to
-  that scan's sticker points; with 4+ stickers each point's residual is
-  left out of its own fit. It shows errors that vary from sticker to
+* **per scan** (independent of the registration): in each scan with 4+
+  matched stickers, the photogrammetry points fitted rigidly (scale fixed
+  to the matching's) to that scan's sticker points, each point left out of
+  its own fit. It shows errors that vary from sticker to
   sticker; a shift common to a scan's stickers is absorbed.
 * **common frame**: the sticker points moved by the cones + edges
   registration (adjusted here without stickers and photogrammetry, so it
   favours neither method), the photogrammetry fitted to them by one
   similarity per method. It also shows a shift common to a scan (its mean
-  residual), within that registration's pose 1σ.
+  residual), within that registration's pose 1σ. When cones and edges do
+  not link every scan, this part is left out (said) and the per-scan one
+  stays.
+
+The matches are checked against the points and stickers as Adjust checks
+them (:func:`cloudet.registration.photogrammetry.checked_pairs`).
 
 Read only; nothing is saved.
 """
@@ -80,7 +85,7 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
     matches, and markers.json written with Detect's centres."""
     from cloudet.project.store import load_settings
     from cloudet.registration.markers import load_markers
-    from cloudet.registration.photogrammetry import fit_similarity, load_matches, load_photogrammetry
+    from cloudet.registration.photogrammetry import checked_pairs, fit_similarity, load_matches, load_photogrammetry
 
     root = Path(root)
     params = params or load_settings(root).registration
@@ -90,11 +95,7 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
         raise FileNotFoundError(f"no markers.json in {root}")
     if points is None or matches is None:
         raise FileNotFoundError("no photogrammetry points or matches (cloudet photogrammetry import / match first)")
-    photo_of = {}
-    for p in matches.used_pairs():
-        pt = points.get(p.photo)
-        if pt is not None and pt.use:
-            photo_of[p.marker] = np.asarray(pt.xyz, dtype=np.float64)
+    photo_of = {m: np.asarray(pt.xyz, dtype=np.float64) for pt, m, _n in checked_pairs(points, matches, markers)}
     out = CentreComparison(scale=float(matches.similarity.scale))
     obs = []
     for o in markers.observations:
@@ -111,21 +112,22 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
     def pts(oo, method):
         return np.array([o.xyz if method == "rim" else o.xyz_detect for o in oo], dtype=np.float64)
 
-    # per scan: rigid, scale fixed, leave one out with 4+
+    # per scan: rigid, scale fixed, each point left out of its own fit (4+ stickers)
     for sid in dict.fromkeys(o.scan for o in obs):
         oo = [o for o in obs if o.scan == sid]
-        if len(oo) < 3:
-            out.left_out.append(f"{sid}: {len(oo)} matched sticker(s), a scan needs 3 for its own fit")
+        if len(oo) < 4:
+            out.left_out.append(f"{sid}: {len(oo)} matched sticker(s); a scan's own fit with each point left "
+                                "out needs 4")
             continue
         P = out.scale * np.array([photo_of[o.marker] for o in oo])
-        loo = len(oo) >= 4
+        loo = True
         res = {}
         try:
             for m in METHODS:
                 X = pts(oo, m)
                 r = np.zeros_like(X)
                 for k in range(len(oo)):
-                    keep = [i for i in range(len(oo)) if i != k] if loo else list(range(len(oo)))
+                    keep = [i for i in range(len(oo)) if i != k]
                     S = fit_similarity(P[keep], X[keep], fixed_scale=True)
                     r[k] = X[k] - S.apply(P[k])
                 res[m] = r
@@ -141,9 +143,26 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
                                  "normal_um": sp[k][0] * 1e3, "face_um": sp[k][1] * 1e3})
         out.per_scan[sid] = summ
 
-    # common frame: cones + edges registration, one similarity per method
-    T, pose_sigma = _cones_edges(root, params, markers)
+    # common frame: cones + edges registration, one similarity per method (its failure leaves the per-scan part)
+    try:
+        T, pose_sigma = _cones_edges(root, params, markers)
+    except ValueError as e:
+        out.left_out.append(f"common frame: no cones + edges registration ({e})")
+        return out
     oo = [o for o in obs if o.scan in T]
+    try:
+        _common_frame(out, oo, T, pose_sigma, photo_of, pts, params)
+    except ValueError as e:
+        out.common, out.common_scans = {}, {}
+        out.rows = [r for r in out.rows if r["way"] != "common frame"]
+        out.left_out.append(f"common frame: {e}")
+    return out
+
+
+def _common_frame(out, oo, T, pose_sigma, photo_of, pts, params) -> None:
+    """The common-frame part of :func:`compare_centres` (into ``out``)."""
+    from cloudet.registration.photogrammetry import fit_similarity
+
     if len({o.marker for o in oo}) >= 3:
         P = np.array([photo_of[o.marker] for o in oo])
         nrm = np.array([T[o.scan][:3, :3] @ np.asarray(o.normal) for o in oo])
@@ -166,16 +185,15 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
                 cs[m] = {"mean_um": float(np.linalg.norm(v.mean(axis=0))) * 1e3}
     else:
         out.left_out.append("common frame: fewer than 3 matched stickers in registered scans")
-    return out
 
 
 def format_comparison(c: CentreComparison) -> str:
     """The comparison as text (every scan; the rows are in the JSON)."""
     L = [f"Sticker centres vs photogrammetry (scale {c.scale:.6f}); RMS normal / in the face, um", ""]
-    L.append("Per scan (rigid fit to the scan's stickers; 'loo': each point left out of its own fit)")
+    L.append("Per scan (rigid fit to the scan's stickers, each point left out of its own fit)")
     tot = {m: ([], []) for m in METHODS}
     for sid, x in c.per_scan.items():
-        L.append(f"   {sid:10s} n={x['n']:3d}{' loo' if x['loo'] else '    '}  "
+        L.append(f"   {sid:10s} n={x['n']:3d}  "
                  + "  ".join(f"{m}: {x[m]['normal_rms_um']:4.0f} / {x[m]['face_rms_um']:4.0f}" for m in METHODS))
     for r in c.rows:
         if r["way"] == "per scan":

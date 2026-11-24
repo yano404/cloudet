@@ -112,3 +112,45 @@ def test_cli_compares_the_centres(tmp_path, capsys):
     assert {"per_scan", "common", "rows"} <= set(doc) and len(doc["rows"]) == 60 + 60
     (root / "registration" / "photogrammetry_matches.json").unlink()
     assert main(["photogrammetry", str(root), "compare-centres"]) == 1
+
+
+def test_matches_that_no_longer_fit_the_points_stop_the_comparison(tmp_path):
+    """As Adjust: renumbered points make it refuse (Match again), not compare other points."""
+    from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
+
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: np.zeros(3))
+    ps = load_photogrammetry(root)
+    names = [p.name for p in ps.points]
+    shifted = [replace(p, name=names[(k + 1) % len(names)]) for k, p in enumerate(ps.points)]
+    save_photogrammetry(root, PhotoSet(shifted, sigma_mm=ps.sigma_mm))
+    with pytest.raises(ValueError, match="Match again"):
+        compare_centres(root, PARAMS)
+
+
+def test_without_a_cones_and_edges_registration_the_per_scan_part_stays(tmp_path):
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: np.zeros(3))
+    ms = load_markers(root)
+    save_markers(root, MarkerSet([o for o in ms.observations if o.kind == "sticker"], sigma_mm=ms.sigma_mm))
+    c = compare_centres(root, PARAMS)
+    assert set(c.per_scan) == {"a", "b", "c"} and not c.common
+    assert any(w.startswith("common frame:") for w in c.left_out)
+    assert all(r["way"] == "per scan" for r in c.rows)
+
+
+def test_the_per_scan_fit_uses_the_photogrammetry_scale(tmp_path):
+    from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
+
+    root = _matched(tmp_path)
+    _with_detect(root, lambda o, rng: np.zeros(3))
+    base = compare_centres(root, PARAMS)
+    ps = load_photogrammetry(root)
+    save_photogrammetry(root, PhotoSet([replace(p, xyz=tuple(1.01 * np.asarray(p.xyz))) for p in ps.points],
+                                       sigma_mm=ps.sigma_mm))
+    (root / "registration" / "photogrammetry_matches.json").unlink()
+    match_project(root, PARAMS)
+    scaled = compare_centres(root, PARAMS)
+    assert scaled.scale == pytest.approx(base.scale / 1.01, rel=1e-4)
+    for sid, x in base.per_scan.items():
+        assert scaled.per_scan[sid]["rim"]["face_rms_um"] == pytest.approx(x["rim"]["face_rms_um"], rel=0.05)
