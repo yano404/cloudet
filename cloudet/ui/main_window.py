@@ -27,6 +27,9 @@ full-resolution cloud.
 
 from __future__ import annotations
 
+import logging
+import os
+import sys
 from pathlib import Path
 
 
@@ -180,4 +183,26 @@ def run_cloudet_qt(project_dir: str, cloud_path: str | None = None) -> None:
     win = CloudetAppWindow(project_dir, cloud_path=cloud_path)
     win.setWindowIcon(icon)
     win.show()
-    app.exec()
+    exit_without_qt_teardown(app.exec())
+
+
+def exit_without_qt_teardown(code: int = 0) -> None:
+    """End the process now, without the libraries' teardown of the Qt objects still alive.
+
+    At exit, pyvista's and pyqtgraph's atexit handlers (closing plotters,
+    releasing views) make Qt deliver events to widgets being torn down; a
+    pyqtgraph item's Python ``resizeEvent`` then fails and shiboken crashes
+    while reporting it (SIGSEGV after the window closed: about 1 run in 5 of a
+    real-window scenario; a crash report on the user's screen). pyqtgraph
+    documents these exit crashes and offers the same remedy (``pyqtgraph.exit``).
+    Nothing is lost: ``closeEvent`` has confirmed or saved the edits and waited
+    for every worker, and files are closed by the code that writes them.
+    Streams and log handlers are flushed first.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    logging.shutdown()
+    os._exit(int(code or 0))

@@ -1651,3 +1651,6 @@ if __name__ == "__main__":
     if caught:
         sys.exit("the window caught an exception: " + "; ".join(caught))
     print("ok")
+    from cloudet.ui.main_window import exit_without_qt_teardown
+
+    exit_without_qt_teardown(0)  # as the app does after its window closed
