@@ -86,6 +86,7 @@ from cloudet.ui.long_message import LongMessage
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.view_coords import to_view_points
+from cloudet.ui.window_state import display_key
 
 # Stickers (circles of the scans) and the other classes of markers.json (cones,
 # …) in one table. dot h: the silver dot above the local face (the marker
@@ -650,6 +651,7 @@ class MultiScanPanel:
             {
                 "points": self.win.full_points,
                 "display": self.win._base_display_xyz,
+                "display_key": display_key(self.win.settings.view),
                 "grid": self.win.grid,
                 "path": path,
                 "n_points": len(self.win.full_points),
@@ -670,6 +672,7 @@ class MultiScanPanel:
             slot["points"],
             path=slot.get("path") or str(cloud),
             display=slot.get("display"),
+            display_key=slot.get("display_key") if slot.get("display") is not None else None,
             grid=slot.get("grid"),
         )
         self.win._set_cloud_source(str(cloud))
@@ -1073,6 +1076,21 @@ class MultiScanPanel:
                 xyz = xyz[keep]
             self._ms_overlay_cache[key] = xyz
         return self._ms_overlay_cache[key]
+
+    def apply_overlay_point_sizes(self) -> None:
+        """Give the drawn overlay clouds and cone points the current point sizes (no point re-upload):
+        clouds the open cloud's size, cone points twice the active group's (at least 10 px)."""
+        v = self.win.settings.view
+        actors = getattr(self.win.plotter, "actors", None) or {}
+        clouds = {f"ms_overlay_{sid}" for sid in self._ms_scan_ids()}
+        for name in self._ms_overlay_actors:
+            actor = actors.get(name)
+            if actor is None:
+                continue
+            if name in clouds:
+                actor.GetProperty().SetPointSize(float(v.base_point_size))
+            elif name.startswith("ms_overlay_cone_pt_"):
+                actor.GetProperty().SetPointSize(max(10.0, float(v.active_point_size) * 2.0))
 
     def _ms_draw_overlays(self, *, render: bool = True, clouds: bool = True) -> None:
         """Draw checked overlay clouds and always-on markers (stickers + cones).

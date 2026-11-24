@@ -497,7 +497,10 @@ class _Groups(GroupsStandIn):
     def _load_cloud(self, *, ensure_grid=None):
         win = self.win
         pts = read_ply_xyz(win.cloud_edit_path)
-        win._set_cloud(pts, path=win.cloud_edit_path, display=pts[: min(10, len(pts))])
+        from cloudet.ui.window_state import display_key
+
+        win._set_cloud(pts, path=win.cloud_edit_path, display=pts[: min(10, len(pts))],
+                       display_key=display_key(win.settings.view))
 
     def _save_all(self):
         self.win.scans_panel._ms_save_all_scans()
@@ -733,8 +736,10 @@ def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):
 
     def counting_load(*, ensure_grid=None):
         loads["n"] += 1
-        win._set_cloud(np.zeros((50, 3)), path=win.cloud_edit_path,
-                       display=np.zeros((10, 3)), grid=object())  # grid: stand-in
+        from cloudet.ui.window_state import display_key
+
+        win._set_cloud(np.zeros((50, 3)), path=win.cloud_edit_path, display=np.zeros((10, 3)),
+                       display_key=display_key(win.settings.view), grid=object())  # grid: stand-in
 
     win.groups_panel._load_cloud = counting_load
 

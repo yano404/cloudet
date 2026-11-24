@@ -35,12 +35,19 @@ def _no_points() -> np.ndarray:
 
 @dataclass(frozen=True)
 class LoadedCloud:
-    """The open scan's cloud. ``display`` / ``grid`` were computed from ``points``."""
+    """The open scan's cloud. ``display`` / ``grid`` were computed from ``points``;
+    ``display`` with the display settings ``display_key`` (:func:`display_key`)."""
 
     points: np.ndarray
     path: str = ""
     display: np.ndarray | None = None
+    display_key: tuple | None = None
     grid: Any = None
+
+
+def display_key(view) -> tuple:
+    """What the display points of a cloud depend on in the view settings."""
+    return (float(view.display_voxel_size_mm), int(view.display_max_points), str(view.display_downsample_backend))
 
 
 _EMPTY_CLOUD = LoadedCloud(points=_no_points())
@@ -103,14 +110,22 @@ class WindowState:
 
     @property
     def _base_display_xyz(self) -> np.ndarray | None:
-        return self._cloud.display
+        """Display points of the open cloud made with the current display settings (else None)."""
+        c = self._cloud
+        if c.display is None or self.settings is None or c.display_key != display_key(self.settings.view):
+            return None
+        return c.display
 
-    def _set_cloud(self, points=None, *, path: str = "", display=None, grid=None) -> None:
-        """Replace the open cloud (``points=None``: no cloud)."""
+    def _set_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
+        """Replace the open cloud (``points=None``: no cloud). ``display`` needs the
+        ``display_key`` it was made with."""
         if points is None:
             self._cloud = _EMPTY_CLOUD
         else:
-            self._cloud = LoadedCloud(points=points, path=str(path), display=display, grid=grid)
+            if display is not None and display_key is None:
+                raise ValueError("display points need the display settings they were made with")
+            self._cloud = LoadedCloud(points=points, path=str(path), display=display, display_key=display_key,
+                                      grid=grid)
 
     def _attach_to_cloud(self, points, **derived) -> bool:
         """Store ``display=`` / ``grid=`` computed from ``points``.
@@ -120,6 +135,8 @@ class WindowState:
         """
         if points is not self._cloud.points:
             return False
+        if derived.get("display") is not None and derived.get("display_key") is None:
+            raise ValueError("display points need the display settings they were made with")
         self._cloud = replace(self._cloud, **derived)
         return True
 

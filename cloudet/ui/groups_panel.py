@@ -95,6 +95,7 @@ from cloudet.ui.workers import Worker
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
 from cloudet.ui.view_coords import to_survey_point, to_view_point, to_view_points
+from cloudet.ui.window_state import display_key
 
 
 class _GridJob:
@@ -1142,7 +1143,7 @@ class GroupsPanel:
         if effects.refresh_display:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                self.win._attach_to_cloud(self.win.full_points, display=None)
+                self.win._attach_to_cloud(self.win.full_points, display=None, display_key=None)
                 backend = resolve_display_backend(
                     self.win.settings.view.display_downsample_backend
                 )
@@ -1473,7 +1474,7 @@ class GroupsPanel:
                 backend=backend,
             )
             if cached is not None:
-                self.win._attach_to_cloud(self.win.full_points, display=cached)
+                self.win._attach_to_cloud(self.win.full_points, display=cached, display_key=display_key(v))
                 self.win._status("display ready (cached)")
                 return self.win._base_display_xyz
         resolved = resolve_display_backend(backend)
@@ -1488,7 +1489,7 @@ class GroupsPanel:
             max_points,
             backend=backend,
         )
-        self.win._attach_to_cloud(self.win.full_points, display=xyz)
+        self.win._attach_to_cloud(self.win.full_points, display=xyz, display_key=display_key(v))
         if source:
             save_display_xyz(
                 cache_dir,

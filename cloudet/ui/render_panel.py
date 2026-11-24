@@ -223,12 +223,13 @@ class RenderPanel:
             if render:
                 self.win.plotter.render()
             return
-        if p.get("uv_basis") is None or p.get("uv_local_idx") is None:
+        aux = self.win._aux(p)  # the u–v cache lives in the entity's aux slot, not in the frozen fit
+        if aux.get("uv_basis") is None or aux.get("uv_local_idx") is None:
             if self.win.uv_panel._ensure_plane_uv(g, p) is None:
                 if render:
                     self.win.plotter.render()
                 return
-        basis = p.get("uv_basis") or {}
+        basis = self.win._aux(p).get("uv_basis") or {}
         if basis.get("basis") != "minrect" or "lo" not in basis or "hi" not in basis:
             if render:
                 self.win.plotter.render()
@@ -434,7 +435,7 @@ class RenderPanel:
         return True
 
     def _set_actor_point_sizes_only(self):
-        """Update point sizes via VTK properties (no point re-upload)."""
+        """Update point sizes via VTK properties (no point re-upload): the cloud, the groups and the overlays."""
         v = self.win.settings.view
         actors = getattr(self.win.plotter, "actors", None) or {}
         base = actors.get("base")
@@ -450,6 +451,7 @@ class RenderPanel:
                 else v.inactive_point_size
             )
             actor.GetProperty().SetPointSize(float(size))
+        self.win.scans_panel.apply_overlay_point_sizes()
         self.win.plotter.render()
 
     # ------------------------------------------------------------------

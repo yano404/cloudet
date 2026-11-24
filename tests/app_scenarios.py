@@ -282,6 +282,10 @@ def resources(tmp: Path) -> None:
     assert win.settings.view.overlay_max_points == 10_000
     overlay = win.plotter.actors.get("ms_overlay_scan_b")
     assert overlay is not None and overlay.GetMapper().GetInput().GetNumberOfPoints() == 10_000
+    win.groups_panel.s_ptsize.setValue(win.settings.view.base_point_size + 2.0)
+    win.groups_panel._apply_settings()  # point sizes only: the overlay clouds follow the cloud's size
+    assert win.plotter.actors["ms_overlay_scan_b"].GetProperty().GetPointSize() == win.settings.view.base_point_size
+    assert win.plotter.actors["base"].GetProperty().GetPointSize() == win.settings.view.base_point_size
 
     pts_a = win.full_points
     win.scans_panel._ms_choose("scan_b")
@@ -365,6 +369,47 @@ def reduction_per_scan(tmp: Path) -> None:
     win.reduction_panel._reduction_save_unsaved()
     assert (root / "scans" / "scan_a" / "recipe.json").is_file()
     assert win.reduction_panel._reduction_unsaved() == []
+    assert not win.errors, win.errors
+
+
+def active_plane_box(tmp: Path) -> None:
+    """The active fitted plane is outlined in the 3D view (its u–v box), and follows the active group."""
+    win = _window(_multi_project(tmp, np.random.default_rng(5)))
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
+    APP.processEvents()
+    actors = win.plotter.actors
+    assert "active_plane_bbox" in actors, sorted(map(str, actors))
+    first = np.asarray(actors["active_plane_bbox"].GetMapper().GetInput().GetPoints().GetData()).copy()
+    win.model.set_active(0)
+    APP.processEvents()
+    second = np.asarray(win.plotter.actors["active_plane_bbox"].GetMapper().GetInput().GetPoints().GetData())
+    assert not np.allclose(first, second)  # the floor's box, not the wall's
+    assert np.ptp(second[:, 2]) < 5.0 and np.ptp(second[:, 0]) > 50.0  # flat, wide: the floor
+    assert not win.errors, win.errors
+
+
+def display_follows_settings(tmp: Path) -> None:
+    """A scan kept in RAM while the display settings change is shown with the new settings
+    when it is opened again (its display points were made with the old ones)."""
+    from cloudet.core.neighbors import display_xyz
+
+    win = _window(_multi_project(tmp, np.random.default_rng(6)))
+    gp = win.groups_panel
+    win.scans_panel._ms_choose("scan_a")
+    n_old = len(win._base_display_xyz)
+    win.scans_panel._ms_choose("scan_b")  # scan_a's cloud and display points stay in RAM
+    gp.s_voxel.setValue(gp.s_voxel.value() + 2.0)
+    gp._apply_settings()
+    win.scans_panel._ms_choose("scan_a")
+    APP.processEvents()
+    v = win.settings.view
+    want = len(display_xyz(win.full_points, float(v.display_voxel_size_mm), int(v.display_max_points),
+                           backend=v.display_downsample_backend))
+    assert want != n_old
+    base = win.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints()
+    assert len(win._base_display_xyz) == want and base == want, (n_old, len(win._base_display_xyz), base, want)
     assert not win.errors, win.errors
 
 
@@ -1260,7 +1305,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, unreadable_markers, settings_controls, busy_input, grid_builds, group_display, group_display_switch, render_once,
+        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
         unguarded_slot,
     )
