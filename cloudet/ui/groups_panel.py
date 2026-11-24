@@ -2513,6 +2513,24 @@ class GroupsPanel:
         self.win.tree.blockSignals(True)
         _reset_tree_widget(self.win.tree)
         # Multi-scan Browser: one tree scan → group → plane/circle.
+        open_parent = self._add_scan_items()
+        for g in sorted(self.win.groups, key=lambda x: x["id"]):
+            item = self._group_item(g)
+            if open_parent is not None:
+                open_parent.addChild(item)
+            else:
+                self.win.tree.addTopLevelItem(item)
+            item.setExpanded(True)
+        self.win.tree.blockSignals(False)
+        self._restore_tree_selection()
+        self.win._sync_action_states()
+        self.win.reduction_panel._reduction_fill_bind_combo()
+        # Marker table refresh is owned by switch / save paths — not every
+        # tree rebuild (that was re-reading every scan's JSON twice).
+
+
+    def _add_scan_items(self):
+        """Multi-scan Browser: a row per scan (closed ones with their saved groups); returns the open scan's row."""
         open_parent = None
         multi = (
             self.win._ms_root is not None
@@ -2553,175 +2571,180 @@ class GroupsPanel:
                 if open_:
                     scan_item.setExpanded(True)
 
-        for g in sorted(self.win.groups, key=lambda x: x["id"]):
-            item = QTreeWidgetItem([g["name"], "", f"{len(g['indices']):,}", ""])
-            item.setData(0, Qt.UserRole, ("group", g["id"]))
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
-            item.setCheckState(0, Qt.Checked if g["visible"] else Qt.Unchecked)
-            c = g["color"]
-            item.setBackground(
-                0, QColor.fromRgbF(float(c[0]), float(c[1]), float(c[2]))
+        return open_parent
+
+    def _group_item(self, g) -> QTreeWidgetItem:
+        """The row of group ``g`` with a child row per plane, cylinder and circle of its fit."""
+        item = QTreeWidgetItem([g["name"], "", f"{len(g['indices']):,}", ""])
+        item.setData(0, Qt.UserRole, ("group", g["id"]))
+        item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
+        item.setCheckState(0, Qt.Checked if g["visible"] else Qt.Unchecked)
+        c = g["color"]
+        item.setBackground(
+            0, QColor.fromRgbF(float(c[0]), float(c[1]), float(c[2]))
+        )
+        # Keep name readable on saturated group colors.
+        luminance = 0.299 * float(c[0]) + 0.587 * float(c[1]) + 0.114 * float(c[2])
+        item.setForeground(
+            0, QColor(0, 0, 0) if luminance > 0.55 else QColor(255, 255, 255)
+        )
+        if g["id"] == self.win.active_group_id:
+            f = item.font(0)
+            f.setBold(True)
+            item.setFont(0, f)
+        if g["fit"] is not None:
+            fit = g["fit"] if isinstance(g["fit"], dict) else {}
+            for p in fit.get("planes") or []:
+                item.addChild(self._plane_item(g, p))
+            for c_i, c in enumerate(fit.get("cylinders") or []):
+                item.addChild(self._cylinder_item(g, c_i, c))
+            for c_i, c in enumerate(fit.get("circles") or []):
+                item.addChild(self._circle_item(g, c_i, c))
+        return item
+
+    def _plane_item(self, g, p) -> QTreeWidgetItem:
+        """A plane's row: label, n and d (in the view frame when aligned), points, quality."""
+        abcd = plane_from_json(p).as_array()
+        # When Align Z is active, rewrite the plane equation into the
+        # current view frame so n,d match what the user sees.
+        if self.win._view_frame is not None:
+            plane = Plane.from_array(abcd)
+            plane = self.win._view_frame.apply_plane(plane)
+            abcd = plane.as_array()
+        label = plane_label(p)
+        nxyz = (
+            f"n=({abcd[0]:+.4f}, {abcd[1]:+.4f}, {abcd[2]:+.4f})  "
+            f"d={abcd[3]:+.3f}"
+        )
+        qflag = "PASS" if p["status"] == "ok" else "WARN"
+        quality = (
+            f"{qflag}  {p['mad_sigma_mm']*1e3:.0f}um"
+            + (" BIMODAL" if p.get("bimodal") else "")
+        )
+        if "selection_refit" in (p.get("reasons") or []):
+            src = p.get("source_plane_index")
+            src_p = self.win.uv_panel._find_plane(g, src) if src is not None else None
+            src_label = plane_label(src_p) if src_p is not None else (
+                f"p{src}" if src is not None else "selection"
             )
-            # Keep name readable on saturated group colors.
-            luminance = 0.299 * float(c[0]) + 0.587 * float(c[1]) + 0.114 * float(c[2])
-            item.setForeground(
-                0, QColor(0, 0, 0) if luminance > 0.55 else QColor(255, 255, 255)
-            )
-            if g["id"] == self.win.active_group_id:
-                f = item.font(0)
-                f.setBold(True)
-                item.setFont(0, f)
-            if g["fit"] is not None:
-                fit = g["fit"] if isinstance(g["fit"], dict) else {}
-                for p in fit.get("planes") or []:
-                    abcd = plane_from_json(p).as_array()
-                    # When Align Z is active, rewrite the plane equation into the
-                    # current view frame so n,d match what the user sees.
-                    if self.win._view_frame is not None:
-                        plane = Plane.from_array(abcd)
-                        plane = self.win._view_frame.apply_plane(plane)
-                        abcd = plane.as_array()
-                    label = plane_label(p)
-                    nxyz = (
-                        f"n=({abcd[0]:+.4f}, {abcd[1]:+.4f}, {abcd[2]:+.4f})  "
-                        f"d={abcd[3]:+.3f}"
-                    )
-                    qflag = "PASS" if p["status"] == "ok" else "WARN"
-                    quality = (
-                        f"{qflag}  {p['mad_sigma_mm']*1e3:.0f}um"
-                        + (" BIMODAL" if p.get("bimodal") else "")
-                    )
-                    if "selection_refit" in (p.get("reasons") or []):
-                        src = p.get("source_plane_index")
-                        src_p = self.win.uv_panel._find_plane(g, src) if src is not None else None
-                        src_label = plane_label(src_p) if src_p is not None else (
-                            f"p{src}" if src is not None else "selection"
-                        )
-                        quality += f"  ·  from {src_label}"
-                    child = QTreeWidgetItem(
-                        [label, nxyz, f"{p['n_points']:,}", quality]
-                    )
-                    child.setData(0, Qt.UserRole, ("plane", g["id"], p["plane_index"]))
-                    child.setFlags(
-                        (child.flags() | Qt.ItemIsEditable) & ~Qt.ItemIsUserCheckable
-                    )
-                    for col in range(4):
-                        child.setToolTip(col, nxyz)
-                    if qflag == "PASS":
-                        child.setForeground(3, QColor(31, 122, 31))
-                    else:
-                        child.setForeground(3, QColor(160, 90, 0))
-                    item.addChild(child)
-                for c_i, c in enumerate(fit.get("cylinders") or []):
-                    diam = float(c.get("diameter_mm", 0.0))
-                    mad = float(c.get("mad_sigma_mm") or 0.0)
-                    qflag = "PASS" if c.get("status") == "ok" else "WARN"
-                    quality = f"{qflag}  radial {mad*1e3:.0f}um"
-                    if c.get("diameter_fixed"):
-                        quality += "  Φ fixed"
-                    pt = np.asarray(c.get("point", [0, 0, 0]), dtype=np.float64).reshape(3)
-                    direction = np.asarray(
-                        c.get("direction", [0, 0, 1]), dtype=np.float64
-                    ).reshape(3)
-                    if self.win._view_frame is not None:
-                        pt = to_view_point(self.win._view_frame, pt)
-                        direction = self.win._view_frame.apply_direction(direction)
-                    geom = (
-                        f"Φ={diam:.3f}  "
-                        f"p=({pt[0]:+.1f}, {pt[1]:+.1f}, {pt[2]:+.1f})  "
-                        f"u=({direction[0]:+.3f}, {direction[1]:+.3f}, {direction[2]:+.3f})"
-                    )
-                    child = QTreeWidgetItem(
-                        [
-                            f"cyl{c.get('cylinder_index', c_i)}",
-                            geom,
-                            f"{int(c.get('n_points', 0)):,}",
-                            quality,
-                        ]
-                    )
-                    child.setData(
-                        0,
-                        Qt.UserRole,
-                        ("cylinder", g["id"], int(c.get("cylinder_index", c_i))),
-                    )
-                    child.setFlags(child.flags() & ~Qt.ItemIsUserCheckable)
-                    for col in range(4):
-                        child.setToolTip(col, geom)
-                    if qflag == "PASS":
-                        child.setForeground(3, QColor(31, 122, 31))
-                    else:
-                        child.setForeground(3, QColor(160, 90, 0))
-                    item.addChild(child)
-                for c_i, c in enumerate(fit.get("circles") or []):
-                    diam = float(c.get("diameter_mm", 0.0))
-                    mad = float(c.get("mad_sigma_mm") or 0.0)
-                    qflag = "PASS" if c.get("status") == "ok" else "WARN"
-                    feat_q = feature_quality_text(c)
-                    if feat_q is not None:
-                        quality = f"{qflag}  {feat_q}"
-                    else:
-                        quality = f"{qflag}  radial {mad*1e3:.0f}um"
-                        if c.get("diameter_fixed"):
-                            quality += "  Φ fixed"
-                        if c.get("center_sigma_mm") is not None:
-                            quality += f"  center σ {float(c['center_sigma_mm'])*1e3:.0f}um"
-                        if c.get("normal_offset_mm") is not None:
-                            quality += f"  h {float(c['normal_offset_mm'])*1e3:+.0f}um"
-                    feat_warn = (c.get("feature_quality") or {}).get("warnings") or []
-                    center = np.asarray(
-                        c.get("center", [0, 0, 0]), dtype=np.float64
-                    ).reshape(3)
-                    if self.win._view_frame is not None:
-                        center = to_view_point(self.win._view_frame, center)
-                    geom = (
-                        f"Φ={diam:.3f}  "
-                        f"c=({center[0]:+.3f}, {center[1]:+.3f}, {center[2]:+.3f})"
-                    )
-                    child = QTreeWidgetItem(
-                        [
-                            circle_label(c),
-                            geom,
-                            f"{int(c.get('n_points', 0)):,}",
-                            quality,
-                        ]
-                    )
-                    child.setData(
-                        0,
-                        Qt.UserRole,
-                        ("circle", g["id"], int(c.get("circle_index", c_i))),
-                    )
-                    child.setFlags(
-                        (child.flags() | Qt.ItemIsEditable) & ~Qt.ItemIsUserCheckable
-                    )
-                    for col in range(4):
-                        child.setToolTip(col, geom)
-                    if feat_warn:
-                        child.setToolTip(3, "\n".join(feat_warn))
-                    if (
-                        g["id"] == self.win.active_group_id
-                        and int(c.get("circle_index", c_i))
-                        == int(self.win._active_circle_index)
-                    ):
-                        f = child.font(0)
-                        f.setBold(True)
-                        child.setFont(0, f)
-                        child.setForeground(0, QColor(196, 92, 38))
-                    if qflag == "PASS":
-                        child.setForeground(3, QColor(31, 122, 31))
-                    else:
-                        child.setForeground(3, QColor(160, 90, 0))
-                    item.addChild(child)
-            if open_parent is not None:
-                open_parent.addChild(item)
-            else:
-                self.win.tree.addTopLevelItem(item)
-            item.setExpanded(True)
-        self.win.tree.blockSignals(False)
-        self._restore_tree_selection()
-        self.win._sync_action_states()
-        self.win.reduction_panel._reduction_fill_bind_combo()
-        # Marker table refresh is owned by switch / save paths — not every
-        # tree rebuild (that was re-reading every scan's JSON twice).
+            quality += f"  ·  from {src_label}"
+        child = QTreeWidgetItem(
+            [label, nxyz, f"{p['n_points']:,}", quality]
+        )
+        child.setData(0, Qt.UserRole, ("plane", g["id"], p["plane_index"]))
+        child.setFlags(
+            (child.flags() | Qt.ItemIsEditable) & ~Qt.ItemIsUserCheckable
+        )
+        for col in range(4):
+            child.setToolTip(col, nxyz)
+        if qflag == "PASS":
+            child.setForeground(3, QColor(31, 122, 31))
+        else:
+            child.setForeground(3, QColor(160, 90, 0))
+        return child
+
+    def _cylinder_item(self, g, c_i, c) -> QTreeWidgetItem:
+        """A cylinder's row: Φ, axis point and direction (view frame when aligned), points, quality."""
+        diam = float(c.get("diameter_mm", 0.0))
+        mad = float(c.get("mad_sigma_mm") or 0.0)
+        qflag = "PASS" if c.get("status") == "ok" else "WARN"
+        quality = f"{qflag}  radial {mad*1e3:.0f}um"
+        if c.get("diameter_fixed"):
+            quality += "  Φ fixed"
+        pt = np.asarray(c.get("point", [0, 0, 0]), dtype=np.float64).reshape(3)
+        direction = np.asarray(
+            c.get("direction", [0, 0, 1]), dtype=np.float64
+        ).reshape(3)
+        if self.win._view_frame is not None:
+            pt = to_view_point(self.win._view_frame, pt)
+            direction = self.win._view_frame.apply_direction(direction)
+        geom = (
+            f"Φ={diam:.3f}  "
+            f"p=({pt[0]:+.1f}, {pt[1]:+.1f}, {pt[2]:+.1f})  "
+            f"u=({direction[0]:+.3f}, {direction[1]:+.3f}, {direction[2]:+.3f})"
+        )
+        child = QTreeWidgetItem(
+            [
+                f"cyl{c.get('cylinder_index', c_i)}",
+                geom,
+                f"{int(c.get('n_points', 0)):,}",
+                quality,
+            ]
+        )
+        child.setData(
+            0,
+            Qt.UserRole,
+            ("cylinder", g["id"], int(c.get("cylinder_index", c_i))),
+        )
+        child.setFlags(child.flags() & ~Qt.ItemIsUserCheckable)
+        for col in range(4):
+            child.setToolTip(col, geom)
+        if qflag == "PASS":
+            child.setForeground(3, QColor(31, 122, 31))
+        else:
+            child.setForeground(3, QColor(160, 90, 0))
+        return child
+
+    def _circle_item(self, g, c_i, c) -> QTreeWidgetItem:
+        """A circle's row: label, Φ and centre (view frame when aligned), points, quality."""
+        diam = float(c.get("diameter_mm", 0.0))
+        mad = float(c.get("mad_sigma_mm") or 0.0)
+        qflag = "PASS" if c.get("status") == "ok" else "WARN"
+        feat_q = feature_quality_text(c)
+        if feat_q is not None:
+            quality = f"{qflag}  {feat_q}"
+        else:
+            quality = f"{qflag}  radial {mad*1e3:.0f}um"
+            if c.get("diameter_fixed"):
+                quality += "  Φ fixed"
+            if c.get("center_sigma_mm") is not None:
+                quality += f"  center σ {float(c['center_sigma_mm'])*1e3:.0f}um"
+            if c.get("normal_offset_mm") is not None:
+                quality += f"  h {float(c['normal_offset_mm'])*1e3:+.0f}um"
+        feat_warn = (c.get("feature_quality") or {}).get("warnings") or []
+        center = np.asarray(
+            c.get("center", [0, 0, 0]), dtype=np.float64
+        ).reshape(3)
+        if self.win._view_frame is not None:
+            center = to_view_point(self.win._view_frame, center)
+        geom = (
+            f"Φ={diam:.3f}  "
+            f"c=({center[0]:+.3f}, {center[1]:+.3f}, {center[2]:+.3f})"
+        )
+        child = QTreeWidgetItem(
+            [
+                circle_label(c),
+                geom,
+                f"{int(c.get('n_points', 0)):,}",
+                quality,
+            ]
+        )
+        child.setData(
+            0,
+            Qt.UserRole,
+            ("circle", g["id"], int(c.get("circle_index", c_i))),
+        )
+        child.setFlags(
+            (child.flags() | Qt.ItemIsEditable) & ~Qt.ItemIsUserCheckable
+        )
+        for col in range(4):
+            child.setToolTip(col, geom)
+        if feat_warn:
+            child.setToolTip(3, "\n".join(feat_warn))
+        if (
+            g["id"] == self.win.active_group_id
+            and int(c.get("circle_index", c_i))
+            == int(self.win._active_circle_index)
+        ):
+            f = child.font(0)
+            f.setBold(True)
+            child.setFont(0, f)
+            child.setForeground(0, QColor(196, 92, 38))
+        if qflag == "PASS":
+            child.setForeground(3, QColor(31, 122, 31))
+        else:
+            child.setForeground(3, QColor(160, 90, 0))
+        return child
 
     def _ms_append_disk_groups(self, scan_item: QTreeWidgetItem, sid: str) -> None:
         """Attach group names of a non-open scan (its edits if visited, else disk)."""
