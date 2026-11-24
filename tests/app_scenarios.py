@@ -10,6 +10,7 @@ crashes inside pyvistaqt).
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import tempfile
 from pathlib import Path
@@ -240,13 +241,25 @@ def cylinder(tmp: Path) -> None:
     win.groups_panel._cyl_seed_points = [np.array([radius, 0, 150.0]), np.array([0, radius, 150.0])]
     win.groups_panel._pick_layers = [{"seed": np.array([-radius, 0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
     win.groups_panel._pick_layer_i = 0
-    win.groups_panel._handle_cylinder_3pt_pick(wall_t0=None, replace_last=False)
+    import cloudet.ui.groups_panel as gp_mod
+
+    with _threads_of(gp_mod, "pick_cylinder_region_from_cylinder", "robust_fit_cylinder") as seen:
+        win.groups_panel._handle_cylinder_3pt_pick(wall_t0=None, replace_last=False)
+    assert seen == {"pick_cylinder_region_from_cylinder": [False], "robust_fit_cylinder": [False]}  # off the UI thread
     g = win.groups[-1]
     assert abs(g["fit"]["cylinders"][0]["diameter_mm"] - 2 * radius) < 0.1
     assert win._tree_focus == "cylinder" and "_fit_cylinder_init" not in g
     win.groups_panel._fit_active()
     win.groups_panel._save_all()
     assert not win.model.is_dirty() and not win.errors, win.errors
+    n_groups = len(win.groups)
+    # the cylinder grown from one seed (reached by stepping the depth with no 3-point seeds)
+    win.groups_panel._pick_layers = [{"seed": np.array([radius, 0, 150.0]), "depth_mm": 0.0, "n_points": 1}]
+    win.groups_panel._pick_layer_i, win.groups_panel._pick_raw_hit = 0, None
+    with _threads_of(gp_mod, "pick_cylinder_region") as seen:
+        win.groups_panel._extract_at_current_layer(replace=False)
+    assert seen["pick_cylinder_region"] == [False] and len(win.groups) == n_groups + 1, (seen, win.errors)
+    assert not win.errors, win.errors
 
 
 def resources(tmp: Path) -> None:
@@ -642,6 +655,29 @@ def old_cloud_freed_during_switch(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+@contextlib.contextmanager
+def _threads_of(module, *names):
+    """Record, per function of ``module`` named, whether each call ran on the UI (main) thread."""
+    import threading
+
+    seen: dict[str, list[bool]] = {n: [] for n in names}
+    real = {n: getattr(module, n) for n in names}
+
+    def recorder(n):
+        def call(*a, **k):
+            seen[n].append(threading.current_thread() is threading.main_thread())
+            return real[n](*a, **k)
+        return call
+
+    for n in names:
+        setattr(module, n, recorder(n))
+    try:
+        yield seen
+    finally:
+        for n in names:
+            setattr(module, n, real[n])
+
+
 def fit_keeps_the_window_painted(tmp: Path) -> None:
     """A slow fit runs off the UI thread: the window keeps repainting (input dropped meanwhile, as in
     any pump) and the result is the same as computed on the UI thread."""
@@ -684,6 +720,18 @@ def fit_keeps_the_window_painted(tmp: Path) -> None:
     win.groups_panel._fit_active()  # again, unpatched: the same plane
     again = win.model.group(0).fit["planes"][0]
     assert np.allclose(fitted["normal"], again["normal"]) and fitted["d"] == again["d"]
+    win.groups_panel.multiplane_cb.setChecked(True)
+    with _threads_of(gp_mod, "extract_planes") as seen:
+        win.groups_panel._fit_active()
+    assert seen["extract_planes"] == [False] and win.model.group(0).fit["planes"]
+    win.groups_panel.multiplane_cb.setChecked(False)
+    assert win._compute_with_pump(lambda: 7) == 7
+    try:  # an error of the computation reaches the caller on the UI thread
+        win._compute_with_pump(lambda: 1 / 0)
+    except ZeroDivisionError:
+        pass
+    else:
+        raise AssertionError("the computation's error was lost")
     assert not win.errors, win.errors
 
 
