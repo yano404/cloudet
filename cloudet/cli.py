@@ -507,24 +507,32 @@ def _run_register(argv: list[str]) -> int:
 
 
 def _warn_stale_edges(project: Path, params) -> None:
-    """Say on stderr when the saved ICP edges no longer match the clouds or the ICP settings."""
-    from cloudet.registration.run import edge_freshness
+    """Say on stderr when the saved ICP edges no longer match the clouds or the ICP settings, or
+    pairs are left to compute (a cancelled run): when ``compute_edges`` would compute anything."""
+    from cloudet.registration.edge_cache import edge_freshness
 
     try:
         f = edge_freshness(project, params)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        print(f"warning: could not check whether the saved ICP edges are up to date ({e})", file=sys.stderr)
         return
     if not f.computed:
         print(f"warning: no ICP edges are saved; compute them with `cloudet register {project}`", file=sys.stderr)
         return
+    if not f.stale:
+        return
     why = []
-    if f.stale_scans:
-        why.append(f"the clouds of {', '.join(f.stale_scans)} changed since")
     if f.params_changed:
         why.append("the ICP settings changed since")
-    if why:
-        print(f"warning: the saved ICP edges are stale ({'; '.join(why)}); compute them again and adjust "
-              f"with `cloudet register {project}`", file=sys.stderr)
+    elif f.stale_scans and f.legacy_unverified:
+        why.append(f"the clouds of {', '.join(f.stale_scans)} cannot be checked: the edges were saved in the "
+                   "older form, by a path the clouds are not at now (the project was moved)")
+    elif f.stale_scans:
+        why.append(f"the clouds of {', '.join(f.stale_scans)} changed since")
+    if f.missing_pairs:
+        why.append(f"{len(f.missing_pairs)} pair(s) were never computed (a cancelled run?)")
+    print(f"warning: the saved ICP edges are stale ({'; '.join(why)}); compute them again and adjust "
+          f"with `cloudet register {project}`", file=sys.stderr)
 
 
 def _write_register_report(project: Path, params, path: str, *, computed: bool = True) -> int:

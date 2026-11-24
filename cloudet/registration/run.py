@@ -36,7 +36,7 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 from cloudet.registration.adjust import Adjustment, adjust
 from cloudet.registration.icp import IcpResult, pair_icp
 from cloudet.registration.markers import MarkerSet, load_markers
-from cloudet.project.cloud_identity import cloud_identity, legacy_record_matches
+from cloudet.registration.edge_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.registration.scans import Scan, ScanSet, load_scans, resolve_cloud_path
 from cloudet.registration.stickers import STICKER_CLASS
 
@@ -47,8 +47,6 @@ __all__ = [
     "RegistrationResult",
     "adjust_project",
     "compute_edges",
-    "EdgeFreshness",
-    "edge_freshness",
     "edges_dir",
     "estimate_overlap",
     "held_classes",
@@ -181,22 +179,6 @@ def estimate_overlap(source: np.ndarray, target: np.ndarray, radius_mm: float) -
     return int(hit.sum()) * _PROBE_STEP
 
 
-def _fingerprint(root: Path, scan: Scan) -> dict:
-    """The scan's cloud by content (cloudet.project.cloud_identity): the same wherever the project lives."""
-    return cloud_identity(resolve_cloud_path(root, scan))
-
-
-def _same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
-    """``recorded`` (an index's or a thinned cloud's fingerprint) is the cloud ``fp`` describes. One
-    written before the identity was by content (absolute path + mtime) matches while that file has
-    not moved or changed."""
-    if not isinstance(recorded, dict):
-        return False
-    if "sample_sha1" in recorded or "cloud" not in recorded:
-        return recorded == fp
-    return legacy_record_matches(recorded, resolve_cloud_path(root, scan), path_key="cloud", size_key="size")
-
-
 def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndarray:
     """Thinned cloud of ``scan``, cached in ``scans/<id>/cache``."""
     cache = root / "scans" / scan.id / "cache"
@@ -204,7 +186,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
     npy, meta = cache / f"{stem}.npy", cache / f"{stem}.json"
     if npy.is_file() and meta.is_file():
         try:
-            if _same_cloud(read_json(meta), fp, root, scan):
+            if same_cloud(read_json(meta), fp, root, scan):
                 return np.load(npy)
         except (OSError, ValueError):
             pass
@@ -292,38 +274,6 @@ def load_edges(root: str | Path, scans: ScanSet | None = None) -> EdgeSet | None
     return out
 
 
-@dataclass
-class EdgeFreshness:
-    """How the saved ICP edges stand against the clouds and the ICP settings now (read only)."""
-
-    computed: bool  # an edge index exists
-    stale_scans: list[str] = field(default_factory=list)  # enabled scans whose cloud is not the one used
-    params_changed: bool = False  # the ICP settings differ from the ones the edges were computed with
-
-    @property
-    def stale(self) -> bool:
-        return not self.computed or bool(self.stale_scans) or self.params_changed
-
-
-def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
-    """Whether :func:`compute_edges` would compute anything (nothing is computed or written)."""
-    root = Path(root)
-    params = params or RegistrationParams()
-    scans = load_scans(root)
-    old = _read_index(root)
-    if scans is None or old is None:
-        return EdgeFreshness(computed=False)
-    recorded = old.get("scans", {})
-    stale = []
-    for s in scans.enabled():
-        try:
-            if not _same_cloud(recorded.get(s.id), _fingerprint(root, s), root, s):
-                stale.append(s.id)
-        except OSError:  # the cloud is missing
-            stale.append(s.id)
-    return EdgeFreshness(computed=True, stale_scans=stale, params_changed=old.get("params") != _edge_key(params))
-
-
 def compute_edges(
     root: str | Path,
     params: RegistrationParams | None = None,
@@ -344,27 +294,15 @@ def compute_edges(
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
     enabled = scans.enabled()
-    fps = {s.id: _fingerprint(root, s) for s in enabled}
+    fps = {s.id: scan_cloud_identity(root, s) for s in enabled}
     key = _edge_key(params)
 
-    old = None if force else _read_index(root)
-    old_pairs: dict[tuple[str, str], dict] = {}
-    old_centers: dict[str, list] = {}
-    if old is not None and old.get("params") == key:
-        old_fps = old.get("scans", {})
-        by_id = {s.id: s for s in enabled}
-        fresh = {sid for sid, fp in fps.items() if _same_cloud(old_fps.get(sid), fp, root, by_id[sid])}
-        old_pairs = {
-            (p["source"], p["target"]): p
-            for p in old.get("pairs", [])
-            if p["source"] in fresh and p["target"] in fresh
-        }
-        old_centers = {k: v for k, v in old.get("centers", {}).items() if k in fresh}
+    by_id = {s.id: s for s in enabled}
+    reuse = reusable_edges(None if force else _read_index(root), fps, key, root, by_id)
+    old_pairs, old_centers, todo = reuse.pairs, reuse.centers, reuse.todo
     cached = load_edges(root, scans) if old_pairs else None
 
     pairs = list(itertools.combinations([s.id for s in enabled], 2))
-    todo = [p for p in pairs if p not in old_pairs]
-    by_id = {s.id: s for s in enabled}
     clouds: dict[str, np.ndarray] = {}
 
     def cloud(sid: str) -> np.ndarray:

@@ -109,7 +109,7 @@ def test_a_cache_recorded_with_the_absolute_path_still_matches_the_cloud_in_plac
     save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
     meta = grid_cache_path(project, 8.0) / "meta.json"
     doc = json.loads(meta.read_text())
-    doc.pop("sample_sha1")
+    doc.pop("content_sha1")
     st = ply.stat()
     doc |= {"source_path": str(ply.resolve()), "mtime_ns": st.st_mtime_ns}  # how it used to be written
     meta.write_text(json.dumps(doc))
@@ -145,7 +145,7 @@ def test_source_fingerprint_tracks_file(tmp_path):
     assert fp["n_points"] == 10
     assert fp["cell_size"] == 10.0
     assert fp["size_bytes"] == ply.stat().st_size
-    assert fp["sample_sha1"] == cloud_identity(ply)["sample_sha1"]
+    assert fp["content_sha1"] == cloud_identity(ply)["content_sha1"]
     assert "source_path" not in fp and "mtime_ns" not in fp
 
 
@@ -202,3 +202,39 @@ def test_legacy_npz_is_not_loaded(tmp_path):
     assert load_voxel_grid(project, pts, ply, 10.0) is None
     assert not bomb.exists()
 
+
+
+def test_a_change_anywhere_in_a_large_cloud_changes_its_identity(tmp_path):
+    """Not a sample: a cloud of several MiB with points moved in its middle is another cloud."""
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.project.cloud_identity import cloud_identity
+
+    rng = np.random.default_rng(9)
+    pts = rng.uniform(-100, 100, size=(400_000, 3))  # 9.6 MB
+    ply = _write_cloud(tmp_path, pts)
+    before = cloud_identity(ply)
+    moved = read_ply_xyz(ply)
+    moved[150_000:160_000] += 5.0
+    write_ply_xyz(ply, moved)
+    assert ply.stat().st_size == before["size_bytes"]
+    assert cloud_identity(ply) != before
+
+
+def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch):
+    """The content hash is remembered beside the caches with the file's path, size and mtime: read
+    again only when one of them changes (a move: once)."""
+    import shutil
+
+    import cloudet.project.cloud_identity as ci
+
+    pts = np.random.default_rng(10).uniform(-10, 10, size=(5_000, 3))
+    ply = _write_cloud(tmp_path, pts)
+    memo = tmp_path / "proj" / "cache"
+    reads = []
+    real = ci._content_sha1
+    monkeypatch.setattr(ci, "_content_sha1", lambda p: (reads.append(p), real(p))[1])
+    first = ci.cloud_identity(ply, memo_dir=memo)
+    assert ci.cloud_identity(ply, memo_dir=memo) == first and len(reads) == 1
+    moved = tmp_path / "moved.ply"
+    shutil.copy(ply, moved)  # another path, another mtime: hashed again, the same identity
+    assert ci.cloud_identity(moved, memo_dir=memo) == first and len(reads) == 2

@@ -5,10 +5,12 @@ cloud they were made from. Recording its absolute path and modification time
 made every cache stale as soon as the project and its clouds were moved or
 copied (another disk, another machine), although the cloud is the same.
 
-A cloud is identified by its size and the SHA-1 of three samples of its bytes
-(the first, middle and last MiB): moving or copying it keeps them, rewriting
-it changes them (a PLY written again differs in its header or its data). It
-costs reading 3 MiB, whatever the file's size.
+A cloud is identified by its size and the SHA-1 of its whole content: moving
+or copying it keeps them, any change of a point changes them. Hashing a large
+cloud takes seconds, so the hash is remembered beside the caches
+(``<memo_dir>/cloud_identity.json``) with the file's resolved path, size and
+mtime: it is computed again only when one of them changes (after a move:
+once).
 
 Records written before (``source_path`` / ``cloud`` with ``mtime_ns``) still
 match a file that has not moved or changed since, so caches made in place
@@ -18,23 +20,57 @@ are not rebuilt.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import threading
 from pathlib import Path
 
-__all__ = ["SAMPLE_BYTES", "cloud_identity", "legacy_record_matches"]
+__all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches"]
 
-SAMPLE_BYTES = 1 << 20
+MEMO_FILE = "cloud_identity.json"
+_CHUNK = 8 << 20
 
 
-def cloud_identity(path: str | Path) -> dict:
-    """``{"size_bytes", "sample_sha1"}`` of the cloud file ``path``."""
-    path = Path(path).expanduser()
-    size = path.stat().st_size
+def _content_sha1(path: Path) -> str:
     h = hashlib.sha1()
     with open(path, "rb") as f:
-        for start in sorted({0, max(0, size // 2 - SAMPLE_BYTES // 2), max(0, size - SAMPLE_BYTES)}):
-            f.seek(start)
-            h.update(f.read(SAMPLE_BYTES))
-    return {"size_bytes": int(size), "sample_sha1": h.hexdigest()}
+        while chunk := f.read(_CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_memo(memo: Path) -> dict:
+    try:
+        doc = json.loads(memo.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None) -> dict:
+    """``{"size_bytes", "content_sha1"}`` of the cloud file ``path``. With ``memo_dir``, the hash
+    is taken from (and written to) its memo while the file's path, size and mtime are the same."""
+    path = Path(path).expanduser()
+    resolved = path.resolve()
+    st = resolved.stat()
+    state = {"path": str(resolved), "size_bytes": int(st.st_size), "mtime_ns": int(st.st_mtime_ns)}
+    memo = None if memo_dir is None else Path(memo_dir) / MEMO_FILE
+    if memo is not None:
+        entry = _read_memo(memo).get(str(resolved))
+        if isinstance(entry, dict) and all(entry.get(k) == v for k, v in state.items()) and entry.get("content_sha1"):
+            return {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
+    sha1 = _content_sha1(resolved)
+    if memo is not None:  # a cache of the hash: failing to write it changes nothing but speed
+        try:
+            doc = _read_memo(memo)
+            doc[str(resolved)] = {**state, "content_sha1": sha1}
+            memo.parent.mkdir(parents=True, exist_ok=True)
+            tmp = memo.with_name(f"{memo.name}.{os.getpid()}.{threading.get_ident()}.writing")
+            tmp.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
+            tmp.replace(memo)
+        except OSError:
+            pass
+    return {"size_bytes": state["size_bytes"], "content_sha1": sha1}
 
 
 def legacy_record_matches(record: dict, path: str | Path, *, path_key: str, size_key: str) -> bool:

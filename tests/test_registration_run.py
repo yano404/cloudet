@@ -234,6 +234,13 @@ def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project,
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
     index.write_text(json.dumps(doc))
+    from cloudet.registration.edge_cache import edge_freshness
+
+    assert not edge_freshness(copy, PARAMS).stale
+    moved = tmp_path / "moved"
+    shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
+    f = edge_freshness(moved, PARAMS)
+    assert f.stale and f.legacy_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
     calls = []
     real = run_mod.pair_icp
     monkeypatch.setattr(run_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
@@ -278,6 +285,25 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
     assert "not linked" in capsys.readouterr().err
 
 
+def test_edges_left_after_a_cancelled_run_are_stale(project, tmp_path):
+    """A cancelled (or failed) compute_edges leaves pairs to compute: the edges are not fresh."""
+    import shutil
+
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.registration.edge_cache import edge_freshness
+
+    root = tmp_path / "copy"
+    shutil.copytree(project[0], root)
+    assert not edge_freshness(root, PARAMS).stale
+    write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)
+    assert edge_freshness(root, PARAMS).stale_scans == ["b"]
+    compute_edges(root, PARAMS, cancelled=lambda: True)  # stopped before any pair
+    f = edge_freshness(root, PARAMS)
+    assert f.stale and sorted(f.missing_pairs) == [("a", "b"), ("b", "c")]
+    compute_edges(root, PARAMS)
+    assert not edge_freshness(root, PARAMS).stale
+
+
 def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(project, tmp_path, capsys):
     """register --report FILE alone writes the report of what is saved; it says so, and says when
     the saved ICP edges do not match the clouds or the ICP settings any more (and how to fix it)."""
@@ -306,6 +332,12 @@ def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(pr
     save_settings(root, CloudetSettings(registration=replace(PARAMS, block_mm=61.0)))
     assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
     assert "ICP settings changed" in capsys.readouterr().err
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    compute_edges(root, PARAMS, cancelled=lambda: True)  # b's pairs left to compute
+    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
+    err = capsys.readouterr().err
+    assert "ICP edges are stale" in err and "changed since" not in err
+    assert "2 pair(s) were never computed" in err
 
 
 # ---------------------------------------------------------------- sticker weights

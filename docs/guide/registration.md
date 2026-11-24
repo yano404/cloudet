@@ -59,11 +59,17 @@ not offered as a scan when scans are added from a folder, and saving groups
 does not carry the old folder's `._*` files over.
 
 The caches (`scans/<id>/cache/`, `registration/edges/`) know a cloud by its
-content (its size and a hash of its first, middle and last MiB), not by where
-it is: a project moved or copied with its clouds, to another disk or machine,
-keeps its display points, pick indexes and ICP edges. A cloud written again
-makes them stale. Caches written by earlier versions (by absolute path and
-modification time) still count while their clouds have not moved.
+content (its size and a hash of the whole file), not by where it is: a
+project moved or copied with its clouds, to another disk or machine, keeps
+its display points, pick indexes and ICP edges, and a change of any point
+makes them stale. Hashing a cloud reads it once (about 1 s per 0.4 GB on an
+SSD); the hash is remembered in `scans/<id>/cache/cloud_identity.json` with
+the file's path, size and modification time, and read again only when one of
+them changes (after a move: once). Caches written by earlier versions (by
+absolute path and modification time) still count while their clouds have not
+moved; moved, they cannot be checked and are computed again. The saved ICP
+edges are stale also when a run was cancelled before every pair was
+computed: `cloudet register --report` and `--adjust-only` say so.
 
 ## `registration/markers.json`
 

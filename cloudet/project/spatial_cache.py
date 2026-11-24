@@ -57,12 +57,15 @@ def source_fingerprint(
     source_path: str | Path,
     n_points: int,
     cell_size: float | None = None,
+    *,
+    memo_dir: str | Path | None = None,
     **extras,
 ) -> dict:
     out: dict = {
         "version": CACHE_VERSION,
         "n_points": int(n_points),
-        **cloud_identity(source_path),  # by content: the same wherever the cloud is (cloud_identity)
+        # by content: the same wherever the cloud is; the hash remembered in memo_dir (cloud_identity)
+        **cloud_identity(source_path, memo_dir=memo_dir),
     }
     if cell_size is not None:
         out["cell_size"] = float(cell_size)
@@ -76,6 +79,11 @@ def source_fingerprint(
         else:
             out[key] = str(value)
     return out
+
+
+def _memo_dir(project_dir: str | Path) -> Path:
+    """Where the clouds' content hashes are remembered: the caches' directory."""
+    return Path(project_dir) / "cache"
 
 
 def _canon_fp(doc: dict) -> dict:
@@ -99,10 +107,10 @@ def _fingerprint_equal(a: dict, b: dict) -> bool:
 def _fingerprint_matches(got: dict, want: dict, source_path) -> bool:
     """``got`` (a cache's meta) was made from the cloud ``want`` describes. A meta written before the
     identity was by content (absolute path + mtime) matches while that file has not moved or changed."""
-    if "sample_sha1" in got or "source_path" not in got:
+    if "source_path" not in got or "mtime_ns" not in got:
         return _fingerprint_equal(got, want)
     rest = {k: v for k, v in got.items() if k not in ("source_path", "mtime_ns")}
-    return (_fingerprint_equal(rest, {k: v for k, v in want.items() if k != "sample_sha1"})
+    return (_fingerprint_equal(rest, {k: v for k, v in want.items() if k != "content_sha1"})
             and legacy_record_matches(got, source_path, path_key="source_path", size_key="size_bytes"))
 
 
@@ -150,10 +158,12 @@ def _display_fingerprint(
     max_points: int,
     backend: str,
     seed: int,
+    memo_dir: str | Path | None = None,
 ) -> dict:
     return source_fingerprint(
         source_path,
         n_points,
+        memo_dir=memo_dir,
         voxel_size=float(voxel_size),
         max_points=int(max_points),
         backend=str(backend).lower(),
@@ -170,7 +180,7 @@ def voxel_grid_cache_fresh(
     """Whether a cached grid matches the source (fingerprint only; the arrays are not read)."""
     try:
         got = _read_meta(grid_cache_path(project_dir, cell_size))
-        return got is not None and _fingerprint_matches(got, source_fingerprint(source_path, n_points, cell_size), source_path)
+        return got is not None and _fingerprint_matches(got, source_fingerprint(source_path, n_points, cell_size, memo_dir=_memo_dir(project_dir)), source_path)
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
@@ -184,7 +194,7 @@ def load_voxel_grid(
     """Return a cached grid if the fingerprint matches; otherwise ``None``."""
     _remove_legacy_zips(project_dir)
     try:
-        want = source_fingerprint(source_path, len(points), cell_size)
+        want = source_fingerprint(source_path, len(points), cell_size, memo_dir=_memo_dir(project_dir))
         directory = grid_cache_path(project_dir, cell_size)
         got = _read_meta(directory)
         if got is None or not _fingerprint_matches(got, want, source_path):
@@ -216,7 +226,7 @@ def save_voxel_grid(
     """Write ``grid`` next to the project. Returns the directory, or ``None`` on failure."""
     _remove_legacy_zips(project_dir)
     try:
-        fp = source_fingerprint(source_path, len(grid.points), grid.cell_size)
+        fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir))
         directory = grid_cache_path(project_dir, grid.cell_size)
         directory.mkdir(parents=True, exist_ok=True)
         arrays = grid.index_arrays()
@@ -251,6 +261,7 @@ def load_display_xyz(
             max_points=max_points,
             backend=backend,
             seed=seed,
+            memo_dir=_memo_dir(project_dir),
         )
         directory = display_cache_path(
             project_dir,
@@ -295,6 +306,7 @@ def save_display_xyz(
             max_points=max_points,
             backend=backend,
             seed=seed,
+            memo_dir=_memo_dir(project_dir),
         )
         directory = display_cache_path(
             project_dir,
