@@ -563,6 +563,43 @@ def _opt_float(v) -> float | None:
     return None if v is None else float(v)
 
 
+def _previous_names(
+    circles: list[StickerCircle],
+    names: list[str | None],
+    previous: list[Observation],
+    explicit: set[str],
+    P: np.ndarray,
+    match_mm: float,
+    warnings: list[str],
+) -> list[str | None]:
+    """Unnamed circles keep the name of the previous export's sticker of their
+    scan at the same point (within ``match_mm``), so names stay stable from
+    one export to the next. A name given by hand to another circle is not
+    taken. Circles of different scans at one point (within ``match_mm``) are
+    one sticker: when they kept different names, the one given by hand near
+    them, else the smallest, is used, with a warning."""
+    out = list(names)
+    for i, c in enumerate(circles):
+        if out[i] is not None:
+            continue
+        cand = [(float(np.linalg.norm(np.asarray(o.xyz) - P[i])), o.marker) for o in previous
+                if o.scan == c.scan and o.marker not in explicit]
+        cand = [x for x in cand if x[0] <= match_mm]
+        if cand:
+            out[i] = min(cand)[1]
+    kept = [i for i in range(len(circles)) if names[i] is None and out[i] is not None]
+    for i in kept:
+        near = [j for j in range(len(circles)) if circles[j].scan != circles[i].scan
+                and out[j] is not None and np.linalg.norm(P[j] - P[i]) <= match_mm]
+        by_hand = sorted({names[j] for j in near if names[j] is not None})
+        others = by_hand or sorted({out[j] for j in near} | {out[i]})
+        if others and others[0] != out[i]:
+            warnings.append(f"{circles[i].scan} {circles[i].source}: was {out[i]}, now {others[0]} "
+                            f"(the same point as {others[0]} of another scan)")
+            out[i] = others[0]
+    return out
+
+
 def merge_stickers(
     circles: list[StickerCircle],
     existing: MarkerSet | None = None,
@@ -579,8 +616,10 @@ def merge_stickers(
     (and for ``scans``, so a scan whose circles were all removed loses its
     old stickers too) are replaced; everything else (cones, other scans) is
     kept. Unnamed
-    circles get the name of a circle of another scan within ``match_mm``
-    (a named one if there is one), else a new ``<prefix>NNN``. ``sigma_mm``
+    circles keep the name of ``existing``'s sticker of their scan at the same
+    point (:func:`_previous_names`), else get the name of a circle of another
+    scan within ``match_mm`` (a named one if there is one), else a new
+    ``<prefix>NNN`` that no sticker of ``existing`` had. ``sigma_mm``
     is the a-priori noise per coordinate; the adjustment re-estimates it
     for the class (variance components). The noise along the sticker's
     normal and in its face is a setting of the adjustment
@@ -612,13 +651,20 @@ def merge_stickers(
     unused = [] if existing is None else [
         o for o in existing.observations if o.scan in replaced and _kept_unused(o)
     ]
-    used_names = {o.marker for o in kept} | {c.name for c in circles if c.name}
+    explicit = {c.name for c in circles if c.name}
+    previous = [] if existing is None else [
+        o for o in existing.observations if o.kind == STICKER_CLASS and o.scan in replaced
+    ]
+    # A name once written is not given to another sticker (photogrammetry
+    # pairs and decisions refer to it), even when its circles are gone.
+    used_names = {o.marker for o in kept} | explicit | {o.marker for o in previous}
     warnings: list[str] = []
 
     names: list[str | None] = [c.name for c in circles]
     auto = [n is None for n in names]
     warned: set[frozenset[int]] = set()
     P = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
+    names = _previous_names(circles, names, previous, explicit, P, match_mm, warnings)
     for i in range(len(circles)):
         if names[i] is not None:
             continue

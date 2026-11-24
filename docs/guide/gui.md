@@ -154,6 +154,10 @@ or is new (no `manifest.json` or saved groups):
   same point; once the circle is measured again or removed, that is dropped
   and said. Automatic names (S001, …) are per scan and are matched
   across scans by position (3 mm); names you type are matched by name.
+  The name a sticker got in `markers.json` stays with it from one export to
+  the next (a circle at the same point of the same scan, within 3 mm, keeps
+  it), and a name once written is not given to another sticker, because
+  photogrammetry pairs refer to it.
   The position is the top of the sticker's silver dot, as photogrammetry
   measures it: the local face around the sticker plus the dot's height (see
   [Registration → Where a sticker is](registration.md#where-a-sticker-is-version-3)).

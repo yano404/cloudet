@@ -229,6 +229,46 @@ def test_a_sticker_of_an_older_file_is_not_kept_unused_by_the_export(tmp_path):
     assert o.use
 
 
+def test_unnamed_stickers_keep_their_names_from_one_export_to_the_next(tmp_path):
+    """Photogrammetry pairs and decisions refer to sticker names: a circle
+    added, measured again (moved < match_mm) or removed does not rename the
+    others, and a removed sticker's name is not given to another one."""
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (100, 0, 0)), _cir(1, (200, 0, 0)), _cir(2, (300, 0, 0))])
+    b = _cloudet_project(tmp_path / "b", [_cir(0, (200.5, 0, 0))])
+    first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
+    was = dict(first.names)
+    assert len(set(was.values())) == 3
+
+    # scan_a: a new sticker before the others, the second measured again, the third removed;
+    # scan_b sees a new sticker where scan_a's first one is
+    a2 = _cloudet_project(tmp_path / "a2", [_cir(0, (0, 0, 0)), _cir(1, (100, 0, 0)), _cir(2, (201, 0, 0))])
+    b2 = _cloudet_project(tmp_path / "b2", [_cir(0, (200.5, 0, 0)), _cir(1, (100.4, 0, 0))])
+    second = merge_stickers(sticker_observations(a2, "scan_a") + sticker_observations(b2, "scan_b"),
+                            first.markers)
+    now = second.names
+    assert now[("scan_a", "face/cir1")] == was[("scan_a", "face/cir0")]
+    assert now[("scan_a", "face/cir2")] == was[("scan_a", "face/cir1")] == now[("scan_b", "face/cir0")]
+    assert now[("scan_b", "face/cir1")] == was[("scan_a", "face/cir0")]  # joins the kept name
+    assert now[("scan_a", "face/cir0")] not in set(was.values())  # the removed S003 is not reused
+    assert not second.warnings
+
+
+def test_a_point_that_kept_two_names_gets_one_with_a_warning(tmp_path):
+    """Two circles of different scans that were two stickers and are now at
+    one point (measured again): one sticker, the smaller name, said."""
+    a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0))])
+    b = _cloudet_project(tmp_path / "b", [_cir(0, (10, 0, 0))])
+    first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
+    na, nb = first.names[("scan_a", "face/cir0")], first.names[("scan_b", "face/cir0")]
+    assert na < nb
+    b2 = _cloudet_project(tmp_path / "b2", [_cir(0, (1.0, 0, 0))])
+    old = MarkerSet([o if o.scan == "scan_a" else Observation(o.scan, o.marker, (1.0, 0.0, 0.0), kind="sticker")
+                     for o in first.markers.observations])  # scan_b's earlier point already here
+    second = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b2, "scan_b"), old)
+    assert second.names[("scan_b", "face/cir0")] == second.names[("scan_a", "face/cir0")] == na
+    assert any(f"was {nb}, now {na}" in w for w in second.warnings)
+
+
 def test_names_win_over_positions_and_near_misses_are_reported(tmp_path):
     a = _cloudet_project(tmp_path / "a", [_cir(0, (0, 0, 0), "M1"), _cir(1, (300, 0, 0))])
     b = _cloudet_project(tmp_path / "b", [_cir(0, (6, 0, 0), "M1"), _cir(1, (308, 0, 0))])
