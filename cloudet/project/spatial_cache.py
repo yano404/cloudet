@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.neighbors import VoxelHashGrid
+from cloudet.project.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.project.osfiles import glob_files
 
 __all__ = [
@@ -58,14 +59,10 @@ def source_fingerprint(
     cell_size: float | None = None,
     **extras,
 ) -> dict:
-    path = Path(source_path).expanduser().resolve()
-    st = path.stat()
     out: dict = {
         "version": CACHE_VERSION,
-        "source_path": str(path),
         "n_points": int(n_points),
-        "size_bytes": int(st.st_size),
-        "mtime_ns": int(st.st_mtime_ns),
+        **cloud_identity(source_path),  # by content: the same wherever the cloud is (cloud_identity)
     }
     if cell_size is not None:
         out["cell_size"] = float(cell_size)
@@ -97,6 +94,16 @@ def _canon_fp(doc: dict) -> dict:
 
 def _fingerprint_equal(a: dict, b: dict) -> bool:
     return _canon_fp(a) == _canon_fp(b)
+
+
+def _fingerprint_matches(got: dict, want: dict, source_path) -> bool:
+    """``got`` (a cache's meta) was made from the cloud ``want`` describes. A meta written before the
+    identity was by content (absolute path + mtime) matches while that file has not moved or changed."""
+    if "sample_sha1" in got or "source_path" not in got:
+        return _fingerprint_equal(got, want)
+    rest = {k: v for k, v in got.items() if k not in ("source_path", "mtime_ns")}
+    return (_fingerprint_equal(rest, {k: v for k, v in want.items() if k != "sample_sha1"})
+            and legacy_record_matches(got, source_path, path_key="source_path", size_key="size_bytes"))
 
 
 def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
@@ -163,7 +170,7 @@ def voxel_grid_cache_fresh(
     """Whether a cached grid matches the source (fingerprint only; the arrays are not read)."""
     try:
         got = _read_meta(grid_cache_path(project_dir, cell_size))
-        return got is not None and _fingerprint_equal(got, source_fingerprint(source_path, n_points, cell_size))
+        return got is not None and _fingerprint_matches(got, source_fingerprint(source_path, n_points, cell_size), source_path)
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
@@ -180,7 +187,7 @@ def load_voxel_grid(
         want = source_fingerprint(source_path, len(points), cell_size)
         directory = grid_cache_path(project_dir, cell_size)
         got = _read_meta(directory)
-        if got is None or not _fingerprint_equal(got, want):
+        if got is None or not _fingerprint_matches(got, want, source_path):
             return None
         origin = np.load(directory / "origin.npy")
         dims = np.load(directory / "dims.npy")
@@ -253,7 +260,7 @@ def load_display_xyz(
             seed=seed,
         )
         got = _read_meta(directory)
-        if got is None or not _fingerprint_equal(got, want):
+        if got is None or not _fingerprint_matches(got, want, source_path):
             return None
         xyz = np.load(directory / "xyz.npy")
         xyz = np.asarray(xyz, dtype=np.float64)

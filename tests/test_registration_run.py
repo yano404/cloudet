@@ -167,6 +167,11 @@ def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, m
     st = os.stat(root / "ply" / "c.ply")
     os.utime(root / "ply" / "c.ply", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
     compute_edges(root, PARAMS)
+    assert calls == []  # touched, not changed: the same cloud
+    from cloudet.core.plyio import read_ply_xyz
+
+    write_ply_xyz(root / "ply" / "c.ply", read_ply_xyz(root / "ply" / "c.ply") + 1e-9)  # changed
+    compute_edges(root, PARAMS)
     assert len(calls) == 2  # a-c and b-c only
 
     compute_edges(root, replace(PARAMS, block_mm=60.0))
@@ -194,6 +199,52 @@ def test_os_files_in_the_registration_folders_change_nothing(project, tmp_path):
     assert [s.id for s in load_scans(copy).scans] == [s.id for s in load_scans(root).scans]
     res = adjust_project(copy, PARAMS)
     assert all(ok for ok, _ in res.edge_status.values())
+
+
+def test_edges_are_not_computed_again_when_the_project_and_its_clouds_move(project, tmp_path, monkeypatch):
+    """A moved or copied project (new paths, new mtimes) keeps its ICP edges and thinned clouds."""
+    import os
+    import shutil
+
+    root, edges = project
+    copy = tmp_path / "moved"
+    shutil.copytree(root, copy)
+    for ply in (copy / "ply").glob("*.ply"):
+        st = ply.stat()
+        os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns + 7_000_000_000))
+    calls = []
+    real = run_mod.pair_icp
+    monkeypatch.setattr(run_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    moved = compute_edges(copy, PARAMS)
+    assert calls == []
+    assert sorted(moved.records) == sorted(edges.records)
+
+
+def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project, tmp_path, monkeypatch):
+    """An index written before the identity was by content is reused while its clouds have not moved."""
+    import json
+    import shutil
+
+    root, _ = project
+    copy = tmp_path / "legacy"
+    shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
+    index = copy / "registration" / "edges" / "index.json"
+    doc = json.loads(index.read_text())
+    for sid, fp in doc["scans"].items():
+        ply = (copy / "ply" / f"{sid}.ply").resolve()
+        doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
+    index.write_text(json.dumps(doc))
+    calls = []
+    real = run_mod.pair_icp
+    monkeypatch.setattr(run_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    compute_edges(copy, PARAMS)
+    assert calls == []
+    from cloudet.core.plyio import read_ply_xyz
+
+    a_ply = copy / "ply" / "a.ply"
+    write_ply_xyz(a_ply, read_ply_xyz(a_ply) + 0.001)  # a cloud that did change (same size)
+    compute_edges(copy, PARAMS)
+    assert calls  # its edges are computed again
 
 
 def test_gates_and_delta_apply_without_icp(project):

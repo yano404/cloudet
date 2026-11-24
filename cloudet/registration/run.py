@@ -36,6 +36,7 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 from cloudet.registration.adjust import Adjustment, adjust
 from cloudet.registration.icp import IcpResult, pair_icp
 from cloudet.registration.markers import MarkerSet, load_markers
+from cloudet.project.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.registration.scans import Scan, ScanSet, load_scans, resolve_cloud_path
 from cloudet.registration.stickers import STICKER_CLASS
 
@@ -179,9 +180,19 @@ def estimate_overlap(source: np.ndarray, target: np.ndarray, radius_mm: float) -
 
 
 def _fingerprint(root: Path, scan: Scan) -> dict:
-    path = resolve_cloud_path(root, scan)
-    st = path.stat()
-    return {"cloud": str(path.resolve()), "size": int(st.st_size), "mtime_ns": int(st.st_mtime_ns)}
+    """The scan's cloud by content (cloudet.project.cloud_identity): the same wherever the project lives."""
+    return cloud_identity(resolve_cloud_path(root, scan))
+
+
+def _same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
+    """``recorded`` (an index's or a thinned cloud's fingerprint) is the cloud ``fp`` describes. One
+    written before the identity was by content (absolute path + mtime) matches while that file has
+    not moved or changed."""
+    if not isinstance(recorded, dict):
+        return False
+    if "sample_sha1" in recorded or "cloud" not in recorded:
+        return recorded == fp
+    return legacy_record_matches(recorded, resolve_cloud_path(root, scan), path_key="cloud", size_key="size")
 
 
 def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndarray:
@@ -191,7 +202,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
     npy, meta = cache / f"{stem}.npy", cache / f"{stem}.json"
     if npy.is_file() and meta.is_file():
         try:
-            if read_json(meta) == fp:
+            if _same_cloud(read_json(meta), fp, root, scan):
                 return np.load(npy)
         except (OSError, ValueError):
             pass
@@ -307,7 +318,8 @@ def compute_edges(
     old_centers: dict[str, list] = {}
     if old is not None and old.get("params") == key:
         old_fps = old.get("scans", {})
-        fresh = {sid for sid, fp in fps.items() if old_fps.get(sid) == fp}
+        by_id = {s.id: s for s in enabled}
+        fresh = {sid for sid, fp in fps.items() if _same_cloud(old_fps.get(sid), fp, root, by_id[sid])}
         old_pairs = {
             (p["source"], p["target"]): p
             for p in old.get("pairs", [])

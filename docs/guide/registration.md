@@ -58,11 +58,12 @@ and `.DS_Store`, Windows's `Thumbs.db` / `desktop.ini`. So `._scan_5.ply` is
 not offered as a scan when scans are added from a folder, and saving groups
 does not carry the old folder's `._*` files over.
 
-The caches (`scans/<id>/cache/`, `registration/edges/index.json`) record the
-clouds' absolute paths, so on another machine, or after a move, the spatial
-caches are rebuilt once when each scan is first opened, and `cloudet register`
-without `--adjust-only` recomputes the ICP edges; Adjust uses the edges as
-they are.
+The caches (`scans/<id>/cache/`, `registration/edges/`) know a cloud by its
+content (its size and a hash of its first, middle and last MiB), not by where
+it is: a project moved or copied with its clouds, to another disk or machine,
+keeps its display points, pick indexes and ICP edges. A cloud written again
+makes them stale. Caches written by earlier versions (by absolute path and
+modification time) still count while their clouds have not moved.
 
 ## `registration/markers.json`
 
