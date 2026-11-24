@@ -110,6 +110,29 @@ the **photogrammetry**'s share (what a perfect photogrammetry would remove
 from the scan connection). The worst pairs are printed with the term that
 dominates; `--json` writes every face and pair. Read only.
 
+```bash
+cloudet evaluate-faces <project_dir> --estimate-delta [--max-angle-deg 1] [--max-gap-mm 2] [--grid 3] [--json delta.json]
+```
+
+`--estimate-delta` measures that surface error δ from the faces instead of
+taking `long_sigma_mm`:
+
+* **faces seen by 2+ scans**: two faces of different scans are the same face
+  when their normals are within `--max-angle-deg`, they are within
+  `--max-gap-mm` along the normal and A's centre lies in B's extent. A
+  pair's gap g has E[g²] = v0 + (1 + cos²)·δ², v0 the pose and point-noise
+  variance from the registration and the fits; δ² is the weighted moment
+  estimate of what is left, with its 1σ (optimistic: pairs sharing a scan
+  share its pose error). When v0 is much larger than δ, δ is poorly
+  determined there and the output says so.
+* **faces seen by one scan**: the face cut into `--grid` × `--grid` regions
+  of its extent; each region's mean offset from the face's own fitted plane
+  along the normal. Their scatter (K − 3 degrees of freedom) less the point
+  noise σ²/N of each region is δ² at the region scale, pooled over the faces;
+  every face's regions are also pooled as a cross-check of the first way.
+
+Read only; set `long_sigma_mm` from it when it is well determined.
+
 ### Batch reduction
 
 ```bash

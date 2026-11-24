@@ -14,7 +14,9 @@ centre and A's four corners (the largest is reported), split into:
   connection a perfect photogrammetry would remove (the difference of the
   variances).
 
-GUI-independent; ``cloudet evaluate-faces`` prints it.
+GUI-independent; ``cloudet evaluate-faces`` prints it. :func:`estimate_delta`
+measures δ itself from the faces (``cloudet evaluate-faces --estimate-delta``;
+see the section "measuring δ" below).
 """
 
 from __future__ import annotations
@@ -29,7 +31,10 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.registration.propagate import PlaneObservation, PoseCovariance, load_pose_covariance, plane_pair_gap
 
-__all__ = ["FacePair", "FacePlane", "FaceReport", "evaluate_faces", "load_face_planes"]
+__all__ = [
+    "DeltaEstimate", "FacePair", "FacePlane", "FaceReport", "delta_from_gaps", "estimate_delta", "evaluate_faces",
+    "load_face_planes", "region_offsets",
+]
 
 DOMINANT = ("scan connection", "plane fit", "photogrammetry")
 
@@ -110,6 +115,11 @@ def _groups_dir(root: Path, scan: str, phase: str) -> Path:
 def load_face_planes(root: str | Path, phase: str = "measure") -> list[FacePlane]:
     """Every fitted plane of the ``phase`` groups of every enabled scan (read
     only: group JSON, the group's point file and the plane's inlier indices)."""
+    return [p for p, _pts in _face_planes(root, phase)]
+
+
+def _face_planes(root: str | Path, phase: str) -> list[tuple[FacePlane, np.ndarray]]:
+    """:func:`load_face_planes` with each plane's inlier points (scan frame)."""
     from cloudet.registration.scans import load_scans
 
     root = Path(root)
@@ -151,11 +161,11 @@ def load_face_planes(root: str | Path, phase: str = "measure") -> list[FacePlane
                 e1, e2 = (inl - c) @ a1, (inl - c) @ a2
                 corners = np.array([c + s1 * a1 + s2 * a2 for s1, s2 in
                                     ((e1.min(), e2.min()), (e1.max(), e2.min()), (e1.max(), e2.max()), (e1.min(), e2.max()))])
-                out.append(FacePlane(
+                out.append((FacePlane(
                     scan=s.id, group=str(doc.get("name", f"G{doc.get('group_id')}")), plane_index=int(p.get("plane_index", 0)),
                     normal=n, center=c, corners=corners, n_points=int(p.get("n_points") or len(inl)),
                     sigma_point_mm=float(p.get("mad_sigma_mm") or 0.05),
-                ))
+                ), inl))
     return out
 
 
@@ -235,3 +245,189 @@ def evaluate_faces(
             pose_um=g.sigma_pose_mm * 1e3, fit_um=g.sigma_fit_mm * 1e3, photo_um=photo_um, worst_point=where,
         ))
     return FaceReport(planes, pairs, float(limit_um), delta, phase, perfect is not None, notes)
+
+
+# --- measuring δ -------------------------------------------------------------
+#
+# δ is the error of a fitted face's position along its normal that more points
+# do not reduce (surface-correlated scanner errors). It is measured two ways:
+#
+# * faces seen by 2+ scans: the same face fitted in each scan, after the
+#   registration. For a pair, the gap g (A's centre to plane B along n_B) has
+#   E[g²] = v0 + (1 + cos²)·δ², v0 the pose and point-noise variance the
+#   registration and the fits give (δ left out). δ² is the weighted moment
+#   estimate Σ w (g² − v0) / Σ w (1 + cos²), w = 1 / (v0 + 2δ²)², iterated;
+#   its 1σ assumes independent Gaussian gaps (pairs sharing a scan are not
+#   independent, so it is optimistic).
+# * faces seen by one scan: the face cut into a grid of regions in its plane;
+#   each region's mean offset from the whole face's fitted plane along the
+#   normal. Their scatter (K − 3 degrees of freedom: the plane took 3) less
+#   the point noise σ²/N_r of each region is δ² at the region scale, taken as
+#   the face's δ (not divided by the number of regions: a deformation of the
+#   face is not averaged away by fitting it).
+
+
+@dataclass(frozen=True)
+class DeltaPair:
+    a: str
+    b: str
+    gap_um: float
+    v0_um: float  # sqrt of the pose + point-noise variance (no δ)
+    cos2: float
+
+
+@dataclass(frozen=True)
+class DeltaRegions:
+    face: str
+    n_regions: int
+    scatter_um: float   # sqrt of Σ offset² / (K − 3)
+    noise_um: float     # sqrt of the mean σ²/N_r
+    delta_um: float     # sqrt(max(scatter² − noise², 0))
+    single_scan: bool
+
+
+@dataclass
+class DeltaEstimate:
+    pairs: list[DeltaPair]
+    regions: list[DeltaRegions]
+    multi_delta_um: float | None
+    multi_sigma_um: float | None      # 1σ of the δ estimate (from that of δ²)
+    single_delta_um: float | None     # pooled over the faces seen by one scan
+    all_regions_delta_um: float | None  # pooled over every face (a cross-check of the two ways)
+    notes: list[str] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        return {"multi_delta_um": self.multi_delta_um, "multi_sigma_um": self.multi_sigma_um,
+                "single_delta_um": self.single_delta_um, "all_regions_delta_um": self.all_regions_delta_um,
+                "notes": self.notes,
+                "pairs": [vars(p) for p in self.pairs], "regions": [vars(r) for r in self.regions]}
+
+
+def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float, float]:
+    """``(δ², 1σ of δ²)`` (mm²) from gaps ``g`` with known variances ``v0``
+    besides δ (see above). δ² is held at ≥ 0."""
+    g2 = np.asarray(g_mm, dtype=np.float64) ** 2
+    v0 = np.asarray(v0_mm2, dtype=np.float64)
+    k = np.ones_like(v0) * 2.0 if cos2 is None else 1.0 + np.asarray(cos2, dtype=np.float64)
+    d2 = 0.0
+    for _ in range(rounds):
+        w = 1.0 / (v0 + k * d2) ** 2
+        new = max(float(np.sum(w * (g2 - v0)) / np.sum(w * k)), 0.0)
+        if abs(new - d2) <= 1e-12:
+            d2 = new
+            break
+        d2 = new
+    w = 1.0 / (v0 + k * d2) ** 2
+    # Var(g²) = 2 (v0 + kδ²)² for a Gaussian gap; with these weights the estimate's variance is 2 / (Σ w k)²·Σ w
+    se = float(np.sqrt(2.0 * np.sum(w)) / np.sum(w * k))
+    return d2, se
+
+
+def region_offsets(points: np.ndarray, plane: FacePlane, *, grid: int = 3, min_points: int = 50) -> tuple[np.ndarray, np.ndarray]:
+    """Offsets (mm, along the normal) of the regions of a ``grid`` × ``grid``
+    cut of the face's inlier extent from the face's own least-squares plane,
+    and each region's point count (regions with fewer than ``min_points``
+    are left out)."""
+    pts = np.asarray(points, dtype=np.float64)
+    n, c = plane.normal, plane.center
+    a1 = plane.corners[1] - plane.corners[0]
+    a2 = plane.corners[3] - plane.corners[0]
+    L1, L2 = float(np.linalg.norm(a1)), float(np.linalg.norm(a2))
+    if L1 <= 0 or L2 <= 0:
+        return np.zeros(0), np.zeros(0, dtype=int)
+    a1, a2 = a1 / L1, a2 / L2
+    q = pts - plane.corners[0]
+    s1, s2 = q @ a1, q @ a2
+    h = (pts - c) @ n
+    A = np.c_[np.ones(len(pts)), s1, s2]  # the face's own plane (offset + two tilts) about n
+    coef, *_ = np.linalg.lstsq(A, h, rcond=None)
+    r = h - A @ coef
+    i1 = np.clip((s1 / L1 * grid).astype(int), 0, grid - 1)
+    i2 = np.clip((s2 / L2 * grid).astype(int), 0, grid - 1)
+    cell = i1 * grid + i2
+    off, cnt = [], []
+    for k in range(grid * grid):
+        m = cell == k
+        if int(m.sum()) >= min_points:
+            off.append(float(r[m].mean()))
+            cnt.append(int(m.sum()))
+    return np.asarray(off), np.asarray(cnt, dtype=int)
+
+
+def estimate_delta(
+    root: str | Path,
+    *,
+    phase: str = "measure",
+    max_angle_deg: float = 1.0,
+    max_gap_mm: float = 2.0,
+    grid: int = 3,
+    min_points: int = 50,
+) -> DeltaEstimate:
+    """δ measured from the project's faces (see above): the same face in two
+    scans (normals within ``max_angle_deg``, ``max_gap_mm`` apart along the
+    normal, A's centre within B's extent), and the regions of faces seen by
+    one scan. Read only."""
+    root = Path(root)
+    faces = _face_planes(root, phase)
+    pose = load_pose_covariance(root)
+    notes: list[str] = []
+    reg = {}
+    for p, _pts in faces:
+        if p.scan not in pose.transforms:
+            notes.append(f"{p.label}: its scan has no registration")
+            continue
+        T = pose.transforms[p.scan]
+        reg[p.label] = (T[:3, :3] @ p.normal, T[:3, :3] @ p.center + T[:3, 3],
+                        p.corners @ T[:3, :3].T + T[:3, 3])
+    planes = {p.label: p for p, _ in faces}
+    pairs, matched = [], set()
+    cos_min = float(np.cos(np.radians(max_angle_deg)))
+    for (la, (na, ca, _ka)), (lb, (nb, cb, kb)) in combinations(reg.items(), 2):
+        pa, pb = planes[la], planes[lb]
+        if pa.scan == pb.scan or abs(float(na @ nb)) < cos_min:
+            continue
+        gap = float(nb @ (ca - cb))
+        if abs(gap) > max_gap_mm:
+            continue
+        e1, e2 = kb[1] - kb[0], kb[3] - kb[0]
+        q = ca - kb[0]
+        u, v = float(q @ e1) / float(e1 @ e1), float(q @ e2) / float(e2 @ e2)
+        if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
+            continue
+        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, delta_mm=0.0,
+                              sigma_point_mm=pa.sigma_point_mm)
+        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, delta_mm=0.0,
+                              sigma_point_mm=pb.sigma_point_mm)
+        g = plane_pair_gap(oa, ob, pose)
+        pairs.append(DeltaPair(la, lb, g.gap_mm * 1e3, float(np.sqrt(g.var_mm2)) * 1e3, float(na @ nb) ** 2))
+        matched |= {la, lb}
+    multi = sigma = None
+    if pairs:
+        d2, se = delta_from_gaps([p.gap_um / 1e3 for p in pairs], [(p.v0_um / 1e3) ** 2 for p in pairs],
+                                 [p.cos2 for p in pairs])
+        multi = float(np.sqrt(d2)) * 1e3
+        # 1σ of δ from that of δ² (at δ = 0: the δ whose δ² is one standard error)
+        sigma = float(se / (2.0 * np.sqrt(d2)) * 1e3) if d2 > se else float(np.sqrt(se)) * 1e3
+        if np.median([p.v0_um for p in pairs]) > 2.0 * max(multi, 1e-9):
+            notes.append("faces in 2+ scans: the pose and noise terms are more than twice δ; "
+                         "δ is poorly determined there (see its 1σ)")
+    regions = []
+    for p, pts in faces:
+        off, cnt = region_offsets(pts, p, grid=grid, min_points=min_points)
+        if len(off) < 4:
+            notes.append(f"{p.label}: {len(off)} regions with {min_points}+ points; 4 are needed")
+            continue
+        scatter2 = float(np.sum(off ** 2) / (len(off) - 3))
+        noise2 = float(np.mean(p.sigma_point_mm ** 2 / cnt))
+        regions.append(DeltaRegions(p.label, len(off), float(np.sqrt(scatter2)) * 1e3, float(np.sqrt(noise2)) * 1e3,
+                                    float(np.sqrt(max(scatter2 - noise2, 0.0))) * 1e3, p.label not in matched))
+
+    def pooled(rr):
+        dof = np.array([r.n_regions - 3 for r in rr], dtype=np.float64)
+        if not len(rr) or dof.sum() <= 0:
+            return None
+        v = np.array([(r.scatter_um ** 2 - r.noise_um ** 2) for r in rr])
+        return float(np.sqrt(max(float(np.sum(dof * v) / dof.sum()), 0.0)))
+
+    return DeltaEstimate(pairs, regions, multi, sigma, pooled([r for r in regions if r.single_scan]),
+                         pooled(regions), notes)

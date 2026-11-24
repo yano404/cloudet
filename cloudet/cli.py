@@ -211,13 +211,53 @@ def build_evaluate_faces_parser() -> argparse.ArgumentParser:
     p.add_argument("--delta-mm", type=float, default=None, help="surface error per face (default: long_sigma_mm)")
     p.add_argument("--json", metavar="FILE", default=None, help="write every face and pair to FILE")
     p.add_argument("--top", type=int, default=20, help="pairs listed (worst first; default 20)")
+    d = p.add_argument_group("measuring δ (--estimate-delta)")
+    d.add_argument("--estimate-delta", action="store_true",
+                   help="measure δ instead: from faces seen by 2+ scans (their gaps after the registration) and "
+                        "from the regions of faces seen by one scan")
+    d.add_argument("--max-angle-deg", type=float, default=1.0, help="same face in two scans: normals within (default 1)")
+    d.add_argument("--max-gap-mm", type=float, default=2.0, help="same face in two scans: gap within (default 2)")
+    d.add_argument("--grid", type=int, default=3, help="regions per side of a face (default 3)")
     return p
+
+
+def _run_estimate_delta(args) -> int:
+    from cloudet.registration.faces import estimate_delta
+
+    try:
+        est = estimate_delta(args.project_dir, phase=args.phase, max_angle_deg=args.max_angle_deg,
+                             max_gap_mm=args.max_gap_mm, grid=args.grid)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if est.multi_delta_um is None:
+        print("faces in 2+ scans: no face matched in another scan")
+    else:
+        print(f"faces in 2+ scans: {len(est.pairs)} pairs; δ {est.multi_delta_um:.0f} um (1σ {est.multi_sigma_um:.0f} um)")
+        for p in sorted(est.pairs, key=lambda p: -abs(p.gap_um))[: args.top]:
+            print(f"  {p.a:28s} {p.b:28s} gap {p.gap_um:+7.0f} um  pose + noise {p.v0_um:5.0f} um")
+    one = [r for r in est.regions if r.single_scan]
+    single = "none" if est.single_delta_um is None else f"{est.single_delta_um:.0f} um"
+    every = "none" if est.all_regions_delta_um is None else f"{est.all_regions_delta_um:.0f} um"
+    print(f"faces in one scan: {len(one)} faces, {args.grid}×{args.grid} regions; δ {single} "
+          f"(every face's regions: {every})")
+    for r in sorted(one, key=lambda r: -r.delta_um)[: args.top]:
+        print(f"  {r.face:28s} {r.n_regions} regions  scatter {r.scatter_um:5.0f} um  noise {r.noise_um:4.0f} um  "
+              f"δ {r.delta_um:5.0f} um")
+    for n in est.notes:
+        print(f"  note: {n}")
+    if args.json:
+        Path(args.json).write_text(json.dumps(est.to_json(), indent=1))
+        print(f"wrote {args.json}")
+    return 0
 
 
 def _run_evaluate_faces(argv: list[str]) -> int:
     from cloudet.registration.faces import evaluate_faces
 
     args = build_evaluate_faces_parser().parse_args(argv)
+    if args.estimate_delta:
+        return _run_estimate_delta(args)
     try:
         res = evaluate_faces(args.project_dir, phase=args.phase, limit_um=args.limit_um, delta_mm=args.delta_mm)
     except (OSError, ValueError, KeyError) as e:

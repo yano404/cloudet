@@ -119,3 +119,130 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
     doc = json.loads(out.read_text())
     assert len(doc["pairs"]) == 6 and {"sigma_um", "pose_um", "fit_um", "photo_um", "dominant"} <= set(doc["pairs"][0])
     assert main(["evaluate-faces", str(tmp_path / "nothing")]) == 1
+
+
+# --- measuring δ ---------------------------------------------------------------
+
+
+def test_delta_from_gaps_recovers_delta_beside_known_variances():
+    from cloudet.registration.faces import delta_from_gaps
+
+    rng = np.random.default_rng(0)
+    v0 = rng.uniform(0.02, 0.08, 2000) ** 2                    # pose + noise, 20-80 um, known per pair
+    for delta in (0.05, 0.1):
+        g = rng.normal(size=2000) * np.sqrt(v0 + 2 * delta ** 2)
+        d2, se = delta_from_gaps(g, v0)
+        assert abs(d2 - delta ** 2) < 3 * se and np.sqrt(d2) == pytest.approx(delta, rel=0.15)
+    g = rng.normal(size=2000) * np.sqrt(v0)                     # no surface error
+    d2, se = delta_from_gaps(g, v0)
+    assert d2 >= 0.0 and d2 < 3 * se
+
+
+def _bumpy_face(rng, delta, *, grid=3, n=9000, noise=0.03, tilt=(0.0, 0.0), size=(200.0, 100.0)):
+    """A face z = tilt·(x, y) whose grid × grid regions are offset by N(0, δ)."""
+    xy = rng.uniform(0, 1, (n, 2)) * size
+    cell = np.minimum((xy / size * grid).astype(int), grid - 1)
+    off = rng.normal(scale=delta, size=(grid, grid)) if delta > 0 else np.zeros((grid, grid))
+    z = xy @ np.asarray(tilt) + off[cell[:, 0], cell[:, 1]] + rng.normal(scale=noise, size=n)
+    return np.c_[xy, z]
+
+
+def _face_plane_of(pts, noise=0.03):
+    from cloudet.registration.faces import FacePlane
+
+    c = pts.mean(axis=0)
+    _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
+    n = vt[2] * np.sign(vt[2][2])
+    a1 = vt[0]
+    a2 = np.cross(n, a1)
+    e1, e2 = (pts - c) @ a1, (pts - c) @ a2
+    corners = np.array([c + s1 * a1 + s2 * a2 for s1, s2 in
+                        ((e1.min(), e2.min()), (e1.max(), e2.min()), (e1.max(), e2.max()), (e1.min(), e2.max()))])
+    return FacePlane("s", "F", 0, n, c, corners, len(pts), noise)
+
+
+def test_region_offsets_measure_the_surface_error_at_the_region_scale():
+    from cloudet.registration.faces import region_offsets
+
+    rng = np.random.default_rng(1)
+    scat, noise = [], []
+    for _ in range(30):                                          # pooled: 30 faces × 6 degrees of freedom
+        pts = _bumpy_face(rng, 0.05)
+        off, cnt = region_offsets(pts, _face_plane_of(pts))
+        assert len(off) == 9 and cnt.sum() == len(pts)
+        scat.append(np.sum(off ** 2) / (len(off) - 3))
+        noise.append(np.mean(0.03 ** 2 / cnt))
+    assert np.sqrt(np.mean(scat) - np.mean(noise)) == pytest.approx(0.05, rel=0.2)
+    for tilt in ((0.0, 0.0), (0.01, -0.02)):                     # flat, and tilted as a whole: nothing
+        pts = _bumpy_face(rng, 0.0, tilt=tilt)
+        off, cnt = region_offsets(pts, _face_plane_of(pts))
+        assert np.sqrt(np.sum(off ** 2) / 6) < 0.005
+
+
+def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
+    """The photogrammetry network, adjusted; ``n_faces`` faces each seen by
+    scans a, b and c (each scan's fit of a face off by N(0, delta_faces)
+    along the normal), and 20 faces seen by scan a only whose regions are
+    off by N(0, delta_regions)."""
+    from cloudet.registration.se3 import apply
+
+    root, _truth = tp._project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    match_project(root, PARAMS)
+    adjust_project(root, PARAMS, EdgeSet())
+    rng = np.random.default_rng(7)
+    gid = {s: 0 for s in tp.TRUE_POSES}
+
+    def save(sid, world_pts, name):
+        pts = apply(np.linalg.inv(tp.TRUE_POSES[sid]), world_pts)
+        c = pts.mean(axis=0)
+        _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
+        n = vt[2]
+        plane = {"plane_index": 0, "normal": n.tolist(), "d": float(-n @ c), "n_points": len(pts), "status": "ok",
+                 "mad_sigma_mm": 0.03, "threshold_mm": 0.1, "inlier_local": np.arange(len(pts))}
+        save_group(measure_dir(root, sid), gid[sid], name, points=pts, indices=np.arange(len(pts)),
+                   coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+        gid[sid] += 1
+
+    def frame(rng):
+        from cloudet.registration.se3 import so3_exp
+
+        R = so3_exp(rng.normal(size=3))
+        return R, rng.uniform(200, 1800, 3)
+
+    for k in range(n_faces):
+        R, t = frame(rng)
+        local = _bumpy_face(rng, 0.0, n=3000)
+        for sid in tp.TRUE_POSES:
+            lp = local + [0.0, 0.0, rng.normal(scale=delta_faces)]
+            save(sid, (lp - [100.0, 50.0, 0.0]) @ R.T + t, f"F{k}")
+    for k in range(20):
+        R, t = frame(rng)
+        save("a", (_bumpy_face(rng, delta_regions) - [100.0, 50.0, 0.0]) @ R.T + t, f"G{k}")
+    return root
+
+
+def test_delta_is_measured_from_faces_in_several_scans_and_from_regions(tmp_path):
+    from cloudet.registration.faces import estimate_delta
+
+    root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08)
+    est = estimate_delta(root, max_gap_mm=3.0)
+    assert len(est.pairs) == 3 * 40                              # a-b, a-c, b-c of each face, nothing else
+    assert all(p.a.split("/")[1] == p.b.split("/")[1] for p in est.pairs)
+    assert est.multi_delta_um == pytest.approx(300.0, rel=0.3) and est.multi_sigma_um > 0
+    single = [r for r in est.regions if r.single_scan]
+    assert len(single) == 20 and all(r.face.split("/")[1].startswith("G") for r in single)
+    assert est.single_delta_um == pytest.approx(80.0, rel=0.3)
+    doc = est.to_json()
+    assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(doc)
+
+
+def test_cli_estimates_delta(tmp_path, capsys):
+    from cloudet.cli import main
+
+    root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08, n_faces=10)
+    out = tmp_path / "delta.json"
+    assert main(["evaluate-faces", str(root), "--estimate-delta", "--max-gap-mm", "3", "--json", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "faces in 2+ scans" in text and "faces in one scan" in text
+    assert json.loads(out.read_text())["pairs"]
