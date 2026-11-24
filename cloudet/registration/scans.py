@@ -25,7 +25,10 @@ Format (version 1)::
   ``_``, ``.`` and ``-`` only (it is used to name files). Other files, e.g.
   ``registration/markers.json``, refer to scans by this id.
 * ``cloud``: path of the point cloud, relative to the project directory
-  (POSIX separators). An absolute path is accepted.
+  (written with ``/``; a ``\\`` typed on Windows is read as a separator
+  too), so a project and its clouds moved together keep working on any
+  machine. An absolute path (``/...``, ``C:/...``, ``\\\\server\\...``) is
+  accepted and never joined to the project.
 * ``label``: free text (e.g. the arm position name in the survey software).
 * ``fixed``: this scan defines the reference frame and is never moved.
 * ``enabled``: ``false`` leaves the scan out of registration and display.
@@ -38,9 +41,10 @@ common frame. ``scans.json`` itself stores no transforms.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Iterable, Sequence
 
 from cloudet.registration._jsonio import read_json, write_json_atomic
@@ -135,10 +139,32 @@ def scans_path(project_dir: str | Path) -> Path:
     return Path(project_dir) / SCANS_FILE
 
 
-def resolve_cloud_path(project_dir: str | Path, scan: Scan) -> Path:
-    """Absolute-or-project-relative cloud path of ``scan`` as a ``Path``."""
-    p = Path(scan.cloud)
-    return p if p.is_absolute() else Path(project_dir) / p
+_DRIVE = re.compile(r"[A-Za-z]:/")
+
+
+def cloud_key(cloud: str) -> str:
+    """``cloud`` with ``/`` separators, ``.`` and doubled separators removed
+    (the same file written on Windows and on macOS gives the same key)."""
+    s = cloud.replace("\\", "/")
+    unc = s.startswith("//")
+    s = posixpath.normpath(s) if s else s
+    return "/" + s if unc and not s.startswith("//") else s
+
+
+def cloud_is_absolute(cloud: str) -> bool:
+    """``/...``, ``C:/...`` or ``//server/...`` (either separator), on any machine."""
+    s = cloud.replace("\\", "/")
+    return s.startswith("/") or _DRIVE.match(s) is not None
+
+
+def resolve_cloud_path(project_dir: str | Path, scan: Scan, *, path_type: type[PurePath] = Path) -> PurePath:
+    """The cloud file of ``scan``: a relative ``cloud`` under ``project_dir``,
+    an absolute one as written. ``path_type`` is the machine's path class
+    (``Path``; ``PureWindowsPath`` lets tests read a project as Windows does)."""
+    if cloud_is_absolute(scan.cloud):
+        return path_type(scan.cloud)
+    parts = [p for p in scan.cloud.replace("\\", "/").split("/") if p not in ("", ".")]
+    return path_type(project_dir).joinpath(*parts)
 
 
 def _scan_to_json(s: Scan) -> dict:
@@ -204,12 +230,14 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
     return ScanSet([_scan_from_json(d, i) for i, d in enumerate(raw)])
 
 
-def _relative_cloud_path(project_dir: Path, cloud: Path) -> str:
+def _relative_cloud_path(project_dir: str | Path, cloud: str | Path, *, pathmod=os.path) -> str:
+    """``cloud`` relative to ``project_dir``, with ``/`` (``pathmod``: the
+    machine's ``os.path``; ``ntpath`` lets tests write as Windows does)."""
     try:
-        rel = os.path.relpath(cloud, project_dir)
+        rel = pathmod.relpath(str(cloud), str(project_dir))
     except ValueError:  # different drive on Windows: keep the path as given
-        return cloud.as_posix()
-    return Path(rel).as_posix()
+        rel = str(cloud)
+    return rel.replace(pathmod.sep, "/")
 
 
 def _auto_ids(stems: Sequence[str]) -> list[str]:

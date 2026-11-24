@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.registration.markers import MarkerSet
-from cloudet.registration.scans import ScanSet, resolve_cloud_path
+from cloudet.registration.scans import ScanSet, cloud_key, resolve_cloud_path
 
 __all__ = [
     "Issue",
@@ -86,7 +86,7 @@ def check_scans(
 
     by_cloud: dict[str, list[str]] = defaultdict(list)
     for s in scans.scans:
-        by_cloud[Path(s.cloud).as_posix()].append(s.id)
+        by_cloud[cloud_key(s.cloud)].append(s.id)
     for cloud, ids in by_cloud.items():
         if len(ids) > 1:
             out.append(

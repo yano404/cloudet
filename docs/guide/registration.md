@@ -39,7 +39,7 @@ produces transforms that map each scan into one common frame.
 | Field | Meaning |
 |-------|---------|
 | `id` | Short stable name, unique in the project; letters, digits, `_`, `.`, `-`. Other files refer to scans by it, so the file name can change without breaking them. |
-| `cloud` | Point cloud path, relative to the project folder (absolute accepted). |
+| `cloud` | Point cloud path, relative to the project folder, written with `/` (a `\` typed on Windows is read as a separator too). Keep the clouds next to the project (`../ply/...`) and move them together: the project then opens on any machine. An absolute path (`/...`, `C:/...`, `\\server\...`) is accepted and never joined to the project. |
 | `label` | Free text, e.g. the position name in the survey software. |
 | `fixed` | This scan defines the reference frame and is never moved. Several scans may be `fixed`; they are treated as already sharing one frame. At least one enabled scan must be `fixed`. |
 | `enabled` | `false` leaves the scan out of registration and display (default `true`). |
@@ -57,6 +57,12 @@ counted: macOS's `._<name>` (AppleDouble, written beside every file on exFAT)
 and `.DS_Store`, Windows's `Thumbs.db` / `desktop.ini`. So `._scan_5.ply` is
 not offered as a scan when scans are added from a folder, and saving groups
 does not carry the old folder's `._*` files over.
+
+The caches (`scans/<id>/cache/`, `registration/edges/index.json`) record the
+clouds' absolute paths, so on another machine, or after a move, the spatial
+caches are rebuilt once when each scan is first opened, and `cloudet register`
+without `--adjust-only` recomputes the ICP edges; Adjust uses the edges as
+they are.
 
 ## `registration/markers.json`
 
