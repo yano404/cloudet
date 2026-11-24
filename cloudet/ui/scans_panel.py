@@ -383,15 +383,13 @@ class MultiScanPanel:
     def _open_single_scan(self) -> None:
         """Open the groups of a single-scan project (``project_dir/groups``)."""
         self.win.groups_panel._reset_scan_view()
-        self.win.model.open_scan(SINGLE_SCAN_ID)
-        if len(self.win.full_points):
-            try:
-                self.win.groups_panel._check_groups_fit_cloud()
-            except ValueError as e:
-                self.win._set_cloud(None)
-                if self.win.plotter is not None:
-                    self.win.plotter.remove_actor("base", render=False)
-                self.win._status(f"cloud unloaded: {e}")
+        loaded = len(self.win.full_points) > 0
+        misfit = self.win._open_groups_under_cloud(lambda: self.win.model.open_scan(SINGLE_SCAN_ID))
+        if misfit is not None:
+            if self.win.plotter is not None:
+                self.win.plotter.remove_actor("base", render=False)
+            self.win._status(f"cloud unloaded: {misfit}")
+        if loaded:
             self.win.render_panel.refresh_group_actors()
         note = self.win.reduction_panel._reduction_enter_scan((PHASE_REGISTER, SINGLE_SCAN_ID))
         if self.win.groups or note:
@@ -676,11 +674,6 @@ class MultiScanPanel:
             grid=slot.get("grid"),
         )
         self.win._set_cloud_source(str(cloud))
-        try:
-            self.win.groups_panel._check_groups_fit_cloud()
-        except Exception:
-            self.win._set_cloud(None)
-            raise
         self.win.render_panel.refresh_base_actor()
         self.win.render_panel.refresh_group_actors()
         self.win.uv_panel._show_uv_for_selection()

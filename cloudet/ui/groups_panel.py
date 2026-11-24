@@ -1320,12 +1320,7 @@ class GroupsPanel:
             raise FileNotFoundError(path)
         self.win._status(f"loading {path} ...")
         self.win._pump()
-        self.win._set_cloud(read_ply_xyz(path), path=path)
-        try:
-            self._check_groups_fit_cloud()
-        except Exception:
-            self.win._set_cloud(None)
-            raise
+        self.win._set_cloud(read_ply_xyz(path), path=path)  # refuses a cloud the groups do not fit
         self.win.cloud_label.setText(Path(path).name)
         self.win.cloud_label.setToolTip(path)
         backend = resolve_display_backend(
@@ -2363,17 +2358,10 @@ class GroupsPanel:
                 self._fit_group(g)
 
     def _check_groups_fit_cloud(self) -> None:
-        """Raise when the open scan's groups do not belong to the loaded cloud."""
-        n = int(len(self.win.full_points))
-        if n == 0 or not self.win.groups:
-            return
-        manifest = load_manifest(self.win.project_dir)
-        src_n = (manifest or {}).get("source", {}).get("n_points")
-        if src_n is not None and int(src_n) != n:
-            raise UserError(f"source cloud mismatch: saved={int(src_n):,}, current={n:,}")
-        for g in self.win.groups:
-            if len(g["indices"]) and int(g["indices"].max()) >= n:
-                raise UserError(f"{g['name']}: indices exceed current cloud")
+        """Raise when the open scan's groups (changed under a loaded cloud) do not fit it."""
+        misfit = self.win._cloud_misfit(int(len(self.win.full_points)))
+        if misfit is not None:
+            raise UserError(misfit)
 
     def _selected_group_ids(self) -> list[int]:
         ids: list[int] = []

@@ -116,12 +116,52 @@ class WindowState:
             return None
         return c.display
 
+    def _cloud_misfit(self, n_points: int) -> str | None:
+        """Why a cloud of ``n_points`` cannot be the open scan's (its manifest names another size,
+        or its groups' point indices exceed it); None when it fits."""
+        if n_points == 0 or self.model is None:
+            return None
+        groups = self.model.groups()
+        if not groups:
+            return None
+        from cloudet.project.store import load_manifest
+
+        src_n = ((load_manifest(self.project_dir) or {}).get("source") or {}).get("n_points") \
+            if self.project_dir is not None else None
+        if src_n is not None and int(src_n) != int(n_points):
+            return f"source cloud mismatch: saved={int(src_n):,}, current={int(n_points):,}"
+        for g in groups:
+            if len(g.indices) and int(g.indices.max()) >= n_points:
+                return f"{g.name}: indices exceed current cloud"
+        return None
+
+    def _open_groups_under_cloud(self, fn) -> str | None:
+        """Run ``fn()`` (it changes the open scan's groups) with the loaded cloud set
+        aside: the groups never see a cloud they do not fit. The cloud comes back (with its
+        display points and index) only if they fit it; else it stays unloaded and the reason is
+        returned."""
+        kept = self._cloud
+        self._cloud = _EMPTY_CLOUD
+        fn()
+        if len(kept.points) == 0:
+            return None
+        misfit = self._cloud_misfit(len(kept.points))
+        if misfit is None:
+            self._cloud = kept
+        return misfit
+
     def _set_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
         """Replace the open cloud (``points=None``: no cloud). ``display`` needs the
-        ``display_key`` it was made with."""
+        ``display_key`` it was made with. A cloud the open scan's groups do not fit is
+        refused (:class:`~cloudet.ui.errors.UserError`) and nothing changes."""
         if points is None:
             self._cloud = _EMPTY_CLOUD
         else:
+            misfit = self._cloud_misfit(len(points))
+            if misfit is not None:
+                from cloudet.ui.errors import UserError
+
+                raise UserError(misfit)
             if display is not None and display_key is None:
                 raise ValueError("display points need the display settings they were made with")
             self._cloud = LoadedCloud(points=points, path=str(path), display=display, display_key=display_key,

@@ -413,6 +413,77 @@ def display_follows_settings(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def cloud_that_does_not_fit(tmp: Path) -> None:
+    """A cloud the open scan's groups do not fit (fewer points than their indices) is never put in
+    place: from the PLY or from RAM, the window keeps no cloud and draws no group."""
+    from cloudet.ui.errors import UserError
+
+    root = _multi_project(tmp, np.random.default_rng(1))
+    win = _window(root)
+    win.scans_panel._ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    win.model.save_all()
+    small = win.full_points[:1000].copy()
+    a_points = win.full_points
+    try:  # the cloud's owner refuses it before putting it in place: nothing changes
+        win._set_cloud(small, path="x.ply")
+    except UserError as e:
+        assert "mismatch" in str(e) or "indices exceed" in str(e)
+    else:
+        raise AssertionError("a cloud the groups do not fit was put in place")
+    assert win.full_points is a_points
+    win.scans_panel._ms_choose("scan_b")
+    b_points = win.full_points
+    shown = []
+    status = win._status
+    win._status = lambda msg: (shown.append(str(msg)), status(msg))
+    take = win.scans_panel._ms_cloud_cache_take  # from RAM: a cached slot with too few points
+    win.scans_panel._ms_cloud_cache_take = lambda sid, cloud=None: (
+        {"points": small, "path": str(root / "ply" / "scan_a.ply")} if sid == "scan_a" else take(sid, cloud))
+    win._guard(lambda: win.scans_panel._ms_choose("scan_a"))  # as the scan list does
+    APP.processEvents()
+    win.scans_panel._ms_cloud_cache_take = take
+    assert win.full_points is not small and len(win.full_points) != 1000
+    assert not [n for n in win.plotter.actors if str(n).startswith("group_")
+                and win.plotter.actors[n].GetMapper().GetInput().GetNumberOfPoints() and len(win.full_points) == 0]
+    assert any("mismatch" in m or "indices exceed" in m for m in shown), shown[-5:]
+    del b_points
+    write_ply_xyz(root / "ply" / "scan_a.ply", small)  # the PLY replaced by a smaller one
+    fresh = _window(root)
+    shown = []
+    fresh._status = lambda msg: shown.append(str(msg))
+    fresh._guard(lambda: fresh.scans_panel._ms_choose("scan_a"))
+    APP.processEvents()
+    assert len(fresh.full_points) == 0, len(fresh.full_points)
+    assert not [n for n in fresh.plotter.actors if str(n).startswith("group_")]
+    assert any("mismatch" in m or "indices exceed" in m for m in shown), shown[-5:]
+
+
+def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
+    """Opening a project whose groups do not fit the cloud still loaded (another project's) sets the
+    cloud aside: its groups open without a cloud, nothing is drawn or saved with the wrong points."""
+    (tmp / "b").mkdir()
+    (tmp / "a").mkdir()
+    proj_b, ply_b = _single_project(tmp / "b", _floor_and_wall(np.random.default_rng(0)))
+    win = _window(proj_b, ply_b)
+    win.groups_panel._load_cloud()
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall: indices up to 79999
+    win.groups_panel._save_all()
+    proj_a, ply_a = _single_project(tmp / "a", _floor_and_wall(np.random.default_rng(1), n=10000))
+    win.groups_panel._set_project_dir(proj_a)
+    win._set_cloud_source(str(ply_a))
+    win.groups_panel._load_cloud()
+    assert len(win.full_points) == 20000
+    shown = []
+    status = win._status
+    win._status = lambda msg: (shown.append(str(msg)), status(msg))
+    win.groups_panel._set_project_dir(proj_b)  # B's groups under A's cloud
+    APP.processEvents()
+    assert len(win.groups) == 1 and len(win.full_points) == 0, (len(win.groups), len(win.full_points))
+    assert not [n for n in win.plotter.actors if str(n).startswith("group_")]
+    assert any("cloud unloaded" in m for m in shown), shown[-5:]
+
+
 def settings_controls(tmp: Path) -> None:
     """Every settings control marks the settings unsaved (its help is the HELP card's, not a
     tooltip); every Reduction overlay size spin box moves its slider and back."""
@@ -1305,7 +1376,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, busy_input, grid_builds, group_display, group_display_switch, render_once,
+        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
         unguarded_slot,
     )
