@@ -15,6 +15,7 @@ from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
 from cloudet.ui.widgets import _line_tube_mesh
+from cloudet.ui.view_coords import to_view_points
 
 # Groups up to this many points are decimated on the UI thread (~15 ms);
 # larger ones in the background, so a switch or a pick never waits for them.
@@ -95,7 +96,7 @@ class RenderPanel:
         if len(self.win.full_points) == 0:
             return
         v = self.win.settings.view
-        xyz = self.win.frame_panel._to_view_points(self.win.groups_panel._ensure_base_display_xyz())
+        xyz = to_view_points(self.win._view_frame, self.win.groups_panel._ensure_base_display_xyz())
         self.win._n_displayed = len(xyz)
         self.win.plotter.add_points(
             xyz,
@@ -147,7 +148,7 @@ class RenderPanel:
                 p1 = cyl.point + t1 * cyl.direction
                 mesh = _line_tube_mesh(p0, p1, max(cyl.diameter_mm, 1.0))
                 if self.win._view_frame is not None:
-                    mesh.points = self.win.frame_panel._to_view_points(
+                    mesh.points = to_view_points(self.win._view_frame, 
                         np.asarray(mesh.points, dtype=np.float64)
                     )
                 self.win.plotter.add_mesh(
@@ -189,7 +190,7 @@ class RenderPanel:
                     np.cos(theta)[:, None] * u + np.sin(theta)[:, None] * v
                 )
                 if self.win._view_frame is not None:
-                    ring = self.win.frame_panel._to_view_points(ring)
+                    ring = to_view_points(self.win._view_frame, ring)
                 poly = pv.lines_from_points(ring, close=True)
                 is_active = ci == active_ci
                 # Active: tube (VTK ignores line_width on polylines). Inactive: thin ring.
@@ -256,7 +257,7 @@ class RenderPanel:
         tf[:3, 3] = center
         box.transform(tf, inplace=True)
         if self.win._view_frame is not None:
-            box.points = self.win.frame_panel._to_view_points(np.asarray(box.points, dtype=np.float64))
+            box.points = to_view_points(self.win._view_frame, np.asarray(box.points, dtype=np.float64))
         self.win.plotter.add_mesh(
             box,
             name="active_plane_bbox",
@@ -416,7 +417,7 @@ class RenderPanel:
             self._remember_group_xyz(g["id"], g["indices"], self.win.full_points, settings, xyz)
         self.win.plotter.remove_actor(name, render=False)
         v = self.win.settings.view
-        xyz = self.win.frame_panel._to_view_points(xyz)
+        xyz = to_view_points(self.win._view_frame, xyz)
         active = g["id"] == self.win.active_group_id
         color = tuple(float(c) for c in g["color"])
         self.win.plotter.add_points(

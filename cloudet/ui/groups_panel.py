@@ -94,6 +94,7 @@ from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
+from cloudet.ui.view_coords import to_survey_point, to_view_point, to_view_points
 
 
 class _GridJob:
@@ -1527,7 +1528,7 @@ class GroupsPanel:
         # may hold too few points to seed from. Widen only until the front
         # layer is solid: a wider cylinder also sweeps in neighbouring
         # geometry and invents surfaces that are not under the cursor.
-        xyz = self.win.frame_panel._to_view_points(self._ensure_base_display_xyz())
+        xyz = to_view_points(self.win._view_frame, self._ensure_base_display_xyz())
         base_r = max(self.win.settings.detection.local_radius_mm * 0.3, 2.0)
         best: list[dict] = []
         for scale in (1.0, 2.0, 4.0, 8.0):
@@ -1671,7 +1672,7 @@ class GroupsPanel:
                 depth_tag += f", snapped {moved:.0f} mm nearer"
         if n_layers > 1:
             depth_tag += " (> farther / < nearer)"
-        world = self.win.frame_panel._to_survey_point(world_view)
+        world = to_survey_point(self.win._view_frame, world_view)
 
         # Depth cycling replaces the group it just made (same id, no id burnt).
         reuse_gid = None
@@ -1901,7 +1902,7 @@ class GroupsPanel:
         r = max(2.0, 0.04 * float(self.win.settings.detection.local_radius_mm))
         colors = ("#e67e22", "#f39c12", "#d35400")
         for i, pt in enumerate(seeds):
-            center = self.win.frame_panel._to_view_point(pt).tolist()
+            center = to_view_point(self.win._view_frame, pt).tolist()
             self.win.plotter.add_mesh(
                 pv.Sphere(radius=r, center=center),
                 color=colors[i % len(colors)],
@@ -1917,7 +1918,7 @@ class GroupsPanel:
         self._update_depth_controls()
         layer = self._pick_layers[self._pick_layer_i]
         world_view = np.asarray(layer["seed"], dtype=np.float64)
-        world = self.win.frame_panel._to_survey_point(world_view)
+        world = to_survey_point(self.win._view_frame, world_view)
         n_layers = len(self._pick_layers)
         depth_tag = f"surface {self._pick_layer_i + 1}/{n_layers}"
         if n_layers > 1:
@@ -2612,7 +2613,7 @@ class GroupsPanel:
                         c.get("direction", [0, 0, 1]), dtype=np.float64
                     ).reshape(3)
                     if self.win._view_frame is not None:
-                        pt = self.win.frame_panel._to_view_point(pt)
+                        pt = to_view_point(self.win._view_frame, pt)
                         direction = self.win._view_frame.apply_direction(direction)
                     geom = (
                         f"Φ={diam:.3f}  "
@@ -2660,7 +2661,7 @@ class GroupsPanel:
                         c.get("center", [0, 0, 0]), dtype=np.float64
                     ).reshape(3)
                     if self.win._view_frame is not None:
-                        center = self.win.frame_panel._to_view_point(center)
+                        center = to_view_point(self.win._view_frame, center)
                     geom = (
                         f"Φ={diam:.3f}  "
                         f"c=({center[0]:+.3f}, {center[1]:+.3f}, {center[2]:+.3f})"

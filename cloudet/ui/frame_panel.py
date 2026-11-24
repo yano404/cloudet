@@ -3,7 +3,6 @@
 from __future__ import annotations
 from typing import Any
 
-import numpy as np
 
 from PySide6.QtWidgets import QComboBox
 
@@ -20,26 +19,6 @@ class FramePanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
-
-    def _to_view_points(self, xyz: np.ndarray) -> np.ndarray:
-        if self.win._view_frame is None or xyz is None:
-            return xyz
-        arr = np.asarray(xyz, dtype=np.float64)
-        if arr.size == 0:
-            return arr
-        return self.win._view_frame.apply_points(arr)
-
-    def _to_view_point(self, xyz) -> np.ndarray:
-        p = np.asarray(xyz, dtype=np.float64).reshape(3)
-        if self.win._view_frame is None:
-            return p
-        return self.win._view_frame.apply_points(p)
-
-    def _to_survey_point(self, xyz) -> np.ndarray:
-        p = np.asarray(xyz, dtype=np.float64).reshape(3)
-        if self.win._view_frame is None:
-            return p
-        return self.win._view_frame.inverse_points(p)
 
     def _frame_yaw_kind(self) -> str:
         if self.win.rd_frame_yaw_kind is None:

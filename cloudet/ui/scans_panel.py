@@ -85,6 +85,7 @@ from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.long_message import LongMessage
 from cloudet.ui.markers_dialog import ManualMarkersDialog
 from cloudet.ui.widgets import UI_STYLE
+from cloudet.ui.view_coords import to_view_points
 
 # Stickers (circles of the scans) and the other classes of markers.json (cones,
 # …) in one table. dot h: the silver dot above the local face (the marker
@@ -1105,7 +1106,7 @@ class MultiScanPanel:
                 continue
 
             def place(xyz, M=M):
-                return self.win.frame_panel._to_view_points(
+                return to_view_points(self.win._view_frame, 
                     xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3]
                 )
 
@@ -1126,7 +1127,7 @@ class MultiScanPanel:
                         unplaced.append(sid)
 
                 def place(xyz, M=M):
-                    return self.win.frame_panel._to_view_points(
+                    return to_view_points(self.win._view_frame, 
                         xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3]
                     )
 
