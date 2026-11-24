@@ -34,7 +34,7 @@ from cloudet.project.schema import (
     plane_to_json,
 )
 from cloudet.registration.stickers import MATCH_MM, rim_circle_entry
-from cloudet.ui.errors import UserError
+from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
@@ -65,7 +65,10 @@ class _Same:
 
 _PLANE_NO_MAP = "Not enough inliers for residual plots."
 _CYLINDER_NO_MAP = "Not enough inliers for cylinder residual map."
-_UV_SLOT_KEYS = ("uv", "uv_basis", "uv_local_idx", "residual_hist", "uv_samples", "uv_none", "uv_key")
+_NO_CLOUD = "Open the scan's cloud to see residuals."
+# what a map's computation replaces; its u-v axes (uv_basis) are an input too, kept until a new map
+# replaces them (a selection rectangle and a locked refit basis are in those axes)
+_UV_DERIVED_KEYS = ("uv", "uv_local_idx", "residual_hist", "uv_samples", "uv_none", "uv_key")
 
 
 class UvPanel:
@@ -398,8 +401,12 @@ class UvPanel:
             f"rebuilding {'cylinder ' if kind == 'cylinder' else ''}residual display "
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
+        self.win._aux(entry).pop("uv_key", None)  # Apply tries again what failed or had no map
         uv = self.ensure_uv(g, entry, kind)
         self.show_uv_for_selection()
+        if uv is None:
+            self.win._status(str(self.win._aux_peek(entry).get("uv_none") or "no residual map"))
+            return
         self.win._status(f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm")
 
     def _uv_key(self, g: dict, entry: dict, kind: str) -> tuple:
@@ -427,9 +434,10 @@ class UvPanel:
         return "fresh"
 
     def _store_uv(self, entry: dict, key: tuple, data: dict | None, none_reason: str = "") -> None:
-        """Put the map of ``entry`` (or that it has none: ``none_reason``) in its slot under ``key``."""
+        """Put the map of ``entry`` (or that it has none: ``none_reason``) in its slot under ``key``;
+        its u-v axes are replaced only by a new map's."""
         slot = self.win._aux(entry)
-        for k in _UV_SLOT_KEYS:
+        for k in _UV_DERIVED_KEYS:
             slot.pop(k, None)
         slot["uv_key"] = key
         if data is None:
@@ -474,19 +482,22 @@ class UvPanel:
 
     def ensure_uv(self, g: dict, entry: dict, kind: str) -> dict | None:
         """The map of ``entry`` (its ``uv``), computed now when missing (off the UI thread, input
-        dropped meanwhile) and kept in its slot; None when it has none. For user actions only
-        (it pumps); drawing uses what the slot holds."""
+        dropped meanwhile) and kept in its slot; None when it has none. Afterwards the slot always
+        holds a result for the current key (the map, or why there is none), so a missing map
+        means only "not tried yet". It pumps: for user actions and run_pending_uv; drawing uses
+        what the slot holds."""
         state = self._uv_state(g, entry, kind)
         if state == "fresh":
             return self.win._aux(entry)["uv"]
         if state == "none":
             return None
         key = self._uv_key(g, entry, kind)
-        fn = self._uv_computation(g, entry, kind)
-        if fn is None:
-            return None
         no_map = _CYLINDER_NO_MAP if kind == "cylinder" else _PLANE_NO_MAP
         try:
+            fn = self._uv_computation(g, entry, kind)
+            if fn is None:
+                self._store_uv(entry, key, None, _NO_CLOUD)
+                return None
             data = self.win._compute_with_pump(fn)
         except ValueError:  # too few points for a map
             self._store_uv(entry, key, None, no_map)
@@ -1410,15 +1421,24 @@ class UvPanel:
         QTimer.singleShot(0, self.win, self._on_uv_timer)
 
     def _on_uv_timer(self) -> None:
+        """Not a user action (no busy message, no refusal): while an action pumps (a model
+        notification may be pumping too), wait for it quietly and try again."""
         self._uv_scheduled = False
         if self.win._closed:
             return
-        # refused while an action pumps; the views are re-synced after it, which asks again
-        self.win._guard(self.run_pending_uv, busy=False)
+        if self.win._pumping:
+            self._uv_scheduled = True
+            QTimer.singleShot(50, self.win, self._on_uv_timer)
+            return
+        try:
+            with self.win._rendering_held():
+                self.run_pending_uv()
+        except Exception as e:  # remembered in the slot (not computed again for the same inputs)
+            report_exception(e, "residual map")
 
     def run_pending_uv(self) -> None:
         """Compute the active entity's map if it is missing (off the UI thread) and draw it. Runs
-        outside notifications and pumps (a timer through ``_guard``, or a user action)."""
+        outside notifications and pumps (the timer, waiting while an action pumps)."""
         target = self._uv_target()
         if isinstance(target, str):
             return

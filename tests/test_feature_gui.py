@@ -606,3 +606,121 @@ def test_map_input_is_refused_while_the_map_is_not_the_active_entitys(qapp):
     assert w.uv_panel._uv_rect is None and not w.uv_panel.uv_refit_btn.isEnabled()
     w.uv_panel.run_pending_uv()
     assert w.uv_panel._uv_current
+
+
+def test_without_a_cloud_the_map_says_so_once_instead_of_retrying(qapp, monkeypatch):
+    """Every deferred run leaves a result for its key (here: no cloud), so it is not scheduled again."""
+    w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    w._set_cloud(np.empty((0, 3)))
+    runs = []
+    real = w.uv_panel.run_pending_uv
+    monkeypatch.setattr(w.uv_panel, "run_pending_uv", lambda: (runs.append(1), real())[1])
+    w.model.select(0)
+    w.model.select(0, "plane", 0)
+    for _ in range(200):
+        qapp.processEvents()
+    assert len(runs) <= 1 and not w.uv_panel._uv_scheduled
+    assert "Open the scan's cloud" in w.uv_panel.uv_meta_label.text()
+
+
+def test_the_deferred_map_waits_quietly_while_an_action_pumps(qapp, monkeypatch):
+    """Not a user action: no "busy" message, no refusal; it runs once the action is over."""
+    w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    calls = _count_uv_computations(monkeypatch)
+    w.model.select(0)
+    w.model.select(0, "plane", 0)
+    w.status_messages.clear()
+    w._pumping = 1
+    try:
+        w.uv_panel._uv_scheduled = False
+        w.uv_panel._on_uv_timer()
+    finally:
+        w._pumping = 0
+    assert calls == [] and w.uv_panel._uv_scheduled
+    assert not any("busy" in m for m in w.status_messages)
+    w.uv_panel._on_uv_timer()
+    assert calls == [1] and w.uv_panel._uv_current
+
+
+def _refit_off_centre(w):
+    """A plane refitted on an off-centre, elongated selection: its own axes would differ (centre,
+    orientation) from the ones it keeps, those of the face it was selected on."""
+    p = w.groups[0]["fit"]["planes"][0]
+    b = dict(w._aux(p)["uv_basis"])  # axes no fresh map would choose: rotated 30 deg, centre moved
+    c, sn = np.cos(np.radians(30)), np.sin(np.radians(30))
+    b["u"], b["v"], b["center"] = c * b["u"] + sn * b["v"], -sn * b["u"] + c * b["v"], b["center"] + 7.0 * b["u"]
+    w._aux(p)["uv_basis"] = b
+    w.uv_panel._apply_uv_display_settings()  # the face's map in those axes
+    basis = {k: np.array(w._aux(p)["uv_basis"][k]) for k in ("u", "v", "center")}
+    w.uv_panel._apply_uv_rect(5.0, 25.0, -40.0, 40.0)
+    w.uv_panel._refit_uv_selection()
+    new = w.groups[0]["fit"]["planes"][-1]
+    assert new is not p and "selection_refit" in new["reasons"]
+    return new, basis
+
+
+def _same_axes(w, entry, basis):
+    return all(np.allclose(w._aux(entry)["uv_basis"][k], v, atol=1e-3) for k, v in basis.items())
+
+
+def test_the_maps_axes_outlive_a_failed_map(qapp, monkeypatch):
+    """A failure replaces the map, not its u-v axes (a selection rectangle, a refit's kept axes)."""
+    import cloudet.ui.uv_panel as uv_mod
+
+    w = _window(qapp, [], [0, 0, 1])
+    new, basis = _refit_off_centre(w)
+    real = uv_mod.plane_uv_data
+    monkeypatch.setattr(uv_mod, "plane_uv_data", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("gpu")))
+    w.uv_panel.uv_bin_mm_spin.setValue(w.uv_panel.uv_bin_mm_spin.value() * 2)
+    with pytest.raises(RuntimeError):
+        w.uv_panel.run_pending_uv()
+    monkeypatch.setattr(uv_mod, "plane_uv_data", real)
+    w.uv_panel._apply_uv_display_settings()  # Apply tries the failed map again
+    assert w._aux(new).get("uv") is not None and _same_axes(w, new, basis)
+
+
+@pytest.mark.parametrize("change", ["bin", "range", "band", "backend", "cloud", "group size"])
+def test_each_input_of_the_map_makes_it_missing(qapp, change):
+    from dataclasses import replace
+
+    w = _window(qapp, [], [0, 0, 1])
+    g, p = w.groups[0], w.groups[0]["fit"]["planes"][0]
+    up = w.uv_panel
+    assert up._uv_state(g, p, "plane") == "fresh"
+    if change == "bin":
+        up.uv_bin_mm_spin.setValue(up.uv_bin_mm_spin.value() * 2)
+    elif change == "range":
+        up.uv_range_spin.setValue(300)
+    elif change == "band":
+        w.settings = replace(w.settings, features=replace(w.settings.features, height_mm=2.0))
+    elif change == "backend":
+        other = "numpy" if w.settings.detection.compute_backend != "numpy" else "auto"
+        w.settings = replace(w.settings, detection=replace(w.settings.detection, compute_backend=other))
+    elif change == "cloud":  # the same points, another array: a replaced cloud
+        w._set_cloud(np.array(w.full_points, copy=True))
+    else:
+        g = {**g, "indices": g["indices"][:-1]}
+    assert up._uv_state(g, p, "plane") == "missing"
+
+
+def test_a_refit_selection_keeps_the_axes_it_was_selected_in(qapp):
+    w = _window(qapp, [], [0, 0, 1])
+    new, basis = _refit_off_centre(w)
+    assert _same_axes(w, new, basis)  # the same axes, on the new plane (projected onto it)
+
+
+def test_a_closed_window_computes_no_map_and_one_run_is_queued_at_a_time(qapp, monkeypatch):
+    w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    calls = _count_uv_computations(monkeypatch)
+    queued = []
+    import cloudet.ui.uv_panel as uv_mod
+
+    monkeypatch.setattr(uv_mod.QTimer, "singleShot", lambda *a: queued.append(a))
+    w.uv_panel._uv_scheduled = False
+    for _ in range(3):
+        w.model.select(0)
+        w.model.select(0, "plane", 0)
+    assert len(queued) == 1
+    w._closed = True
+    w.uv_panel._on_uv_timer()
+    assert calls == []
