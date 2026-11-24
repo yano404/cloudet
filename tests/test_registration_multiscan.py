@@ -754,7 +754,7 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
     win = _Harness(root)
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5")
-    assert win.scans_panel._ms_cache_dir() == scan_dir(root, "scan_5")
+    assert win.scans_panel.scan_cache_dir() == scan_dir(root, "scan_5")
     assert win.markers_dock.isVisibleTo(win)
     assert _rows(win)["scan_5"].text(2) == "1"  # one circle
 
@@ -764,7 +764,7 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
     win.scans_panel._ms_set_phase(PHASE_MEASURE)
     assert win._ms_phase == PHASE_MEASURE
     assert win.project_dir == measure_dir(root, "scan_5")
-    assert win.scans_panel._ms_cache_dir() == scan_dir(root, "scan_5")
+    assert win.scans_panel.scan_cache_dir() == scan_dir(root, "scan_5")
     assert win.groups == ()  # measure folder empty
     assert not win.markers_dock.isVisibleTo(win)
     assert not win.scans_panel.ms_import_act.isEnabled()

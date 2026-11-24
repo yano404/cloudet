@@ -353,7 +353,7 @@ class UvPanel:
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
         c = self._active_cylinder_entry()
-        if c is not None and self._residual_map_prefers_cylinder(g):
+        if c is not None and self.residual_map_prefers_cylinder(g):
             for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
                 self.win._aux(c).pop(key, None)
             thr = self._cylinder_vlim_mm(c)
@@ -363,13 +363,13 @@ class UvPanel:
                 f"({label}, ±{thr*1e3:.0f} µm) ..."
             )
             self.win._pump()
-            self._show_uv_for_selection()
+            self.show_uv_for_selection()
             uv = self.win._aux(c).get("uv") if c else None
             self.win._status(
                 f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
             )
             return
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is None:
             raise UserError("no active plane or cylinder")
         for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
@@ -380,8 +380,8 @@ class UvPanel:
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
         self.win._pump()
-        self._show_uv_for_selection()
-        p = self._active_plane_entry()
+        self.show_uv_for_selection()
+        p = self.active_plane_entry()
         uv = None if p is None else self.win._aux(p).get("uv")
         self.win._status(
             f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
@@ -628,7 +628,8 @@ class UvPanel:
             return "selection"
         return "full face"
 
-    def _find_plane(self, g: dict | None, plane_index: int) -> dict | None:
+    def find_plane(self, g: dict | None, plane_index: int) -> dict | None:
+        """Plane ``plane_index`` of group ``g``'s fit, or None."""
         if g is None or g.get("fit") is None:
             return None
         planes = g["fit"].get("planes") or []
@@ -637,14 +638,15 @@ class UvPanel:
             None,
         )
 
-    def _active_plane_entry(self) -> dict | None:
+    def active_plane_entry(self) -> dict | None:
+        """The active group's current plane (its first when none is chosen), or None without a fitted plane."""
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
             return None
         planes = g["fit"].get("planes") or []
         if not planes:
             return None
-        p = self._find_plane(g, self.win._active_plane_index)
+        p = self.find_plane(g, self.win._active_plane_index)
         return p if p is not None else planes[0]
 
     def _find_cylinder(self, g: dict | None, cylinder_index: int) -> dict | None:
@@ -671,7 +673,7 @@ class UvPanel:
         c = self._find_cylinder(g, ci)
         return c if c is not None else cylinders[0]
 
-    def _residual_map_prefers_cylinder(self, g: dict | None) -> bool:
+    def residual_map_prefers_cylinder(self, g: dict | None) -> bool:
         """Prefer cylinder s–z map when focus is cylinder or only cylinders exist."""
         if g is None or g.get("fit") is None:
             return False
@@ -709,8 +711,8 @@ class UvPanel:
     def _sync_uv_action_buttons(self):
         has_rect = self._uv_rect is not None
         g = self.win._active_group()
-        cyl_mode = self._residual_map_prefers_cylinder(g)
-        p = None if cyl_mode else self._active_plane_entry()
+        cyl_mode = self.residual_map_prefers_cylinder(g)
+        p = None if cyl_mode else self.active_plane_entry()
         has_promoted = bool(
             g is not None
             and g.get("fit")
@@ -778,7 +780,7 @@ class UvPanel:
         self._sync_uv_action_buttons()
 
     def _persist_uv_rect_to_plane(self):
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is None:
             return
         self.win._aux(p)["uv_rect"] = None if self._uv_rect is None else tuple(self._uv_rect)
@@ -875,7 +877,7 @@ class UvPanel:
 
     def _apply_uv_rect(self, u0, u1, v0, v1, *, from_roi: bool = False):
         self._uv_rect = (float(u0), float(u1), float(v0), float(v1))
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is not None:
             self.win._aux(p)["uv_rect"] = self._uv_rect
         if not from_roi:
@@ -897,7 +899,7 @@ class UvPanel:
         self._apply_uv_rect(u0, u1, v0, v1)
 
     def _clear_uv_rect(self):
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is not None:
             self.win._aux(p)["uv_rect"] = None
         self._uv_rect = None
@@ -966,7 +968,7 @@ class UvPanel:
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is None:
             raise UserError("no supporting plane; Fit a plane first")
         if self.win._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
@@ -1107,7 +1109,7 @@ class UvPanel:
         planes = g["fit"].get("planes") or []
         if not planes:
             raise UserError("no planes to refit")
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is None:
             raise UserError("no planes to refit")
         if self.win._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
@@ -1214,7 +1216,7 @@ class UvPanel:
     def _update_uv_view_hist(self):
         if self.win._uv_view is None:
             return
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is None:
             return
         self.win._uv_view["hist"] = self._hist_for_current_uv_rect(p)
@@ -1227,7 +1229,7 @@ class UvPanel:
         view = self.win._uv_view
         uv = view["uv"]
         hist = view["hist"]
-        p = view.get("plane_entry") or self._active_plane_entry()
+        p = view.get("plane_entry") or self.active_plane_entry()
         vlim_um = float(uv["vlim_mm"]) * 1e3
         scope = self._uv_hist_scope(p)
         self._draw_hist(
@@ -1350,7 +1352,7 @@ class UvPanel:
         title = view["title"]
         mad_um = view["mad_um"]
         status = view["status"]
-        p = view.get("plane_entry") or self._active_plane_entry()
+        p = view.get("plane_entry") or self.active_plane_entry()
         vlim_um = float(uv["vlim_mm"]) * 1e3
 
         mean = np.asarray(uv["mean"], dtype=np.float64) * 1e3
@@ -1461,12 +1463,13 @@ class UvPanel:
         self._cache_uv_for_plane(pts, plane_entry, mask)
         return self.win._aux(plane_entry).get("uv")
 
-    def _show_uv_for_selection(self):
+    def show_uv_for_selection(self):
+        """Show the residual map and histogram of the active plane or cylinder (computing and caching its u-v data when missing)."""
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
             self._clear_uv_plot("Fit a plane or cylinder to see residuals.")
             return
-        if self._residual_map_prefers_cylinder(g):
+        if self.residual_map_prefers_cylinder(g):
             c = self._active_cylinder_entry()
             if c is None:
                 self._clear_uv_plot("No cylinders in fit.")
@@ -1492,7 +1495,7 @@ class UvPanel:
             )
             self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed
             return
-        p = self._active_plane_entry()
+        p = self.active_plane_entry()
         if p is None:
             self._clear_uv_plot("No planes in fit.")
             return

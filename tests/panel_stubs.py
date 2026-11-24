@@ -22,13 +22,13 @@ class RenderStandIn(StandIn):
 class GroupsStandIn(StandIn):
     """No Groups dock."""
 
-    def _refresh_tree(self):
+    def refresh_tree(self):
         pass
 
-    def _update_project_labels(self):
+    def update_project_labels(self):
         pass
 
-    def _reset_scan_view(self):
+    def reset_scan_view(self):
         pass
 
     def _check_groups_fit_cloud(self):
@@ -45,15 +45,15 @@ class GroupsStandIn(StandIn):
 
 
 class UvStandIn(StandIn):
-    def _show_uv_for_selection(self):
+    def show_uv_for_selection(self):
         pass
 
 
 class ReductionStandIn(StandIn):
-    def _reduction_fill_bind_combo(self):
+    def fill_bind_combo(self):
         pass
 
-    def _reduction_enter_scan(self, key):
+    def enter_scan(self, key):
         return ""
 
     def _reduction_forget_sessions(self):
@@ -73,7 +73,7 @@ class WorkspaceStandIn(StandIn):
             if dock is not None:
                 dock.setVisible(register)
 
-    def _ws_title_suffix(self):
+    def title_suffix(self):
         return ""
 
     def _ws_fill_browser(self):
@@ -87,5 +87,5 @@ class WorkspaceStandIn(StandIn):
 
 
 class RegistrationStandIn(StandIn):
-    def _rg_reload(self):
+    def reload_registration(self):
         pass

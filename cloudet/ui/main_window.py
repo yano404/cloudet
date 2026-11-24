@@ -137,7 +137,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.scans_panel._ms_setup(self.project_dir)
         if cloud_path and self._ms_root is not None:
             self._guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
-        self.groups_panel._update_project_labels()
+        self.groups_panel.update_project_labels()
         self.workspace_panel._ws_on_project_changed()
 
     def _prepare_view_inputs(self) -> None:

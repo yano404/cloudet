@@ -563,7 +563,7 @@ class RegistrationPanel:
     # state
     # ------------------------------------------------------------------
 
-    def _rg_reload(self) -> None:
+    def reload_registration(self) -> None:
         """Re-read the cached edges and the last adjustment of the project."""
         if self.rg_inputs is None:
             return
@@ -587,7 +587,7 @@ class RegistrationPanel:
 
     def _rg_sync_buttons(self) -> None:
         running = self._rg_worker is not None
-        n = len(self.win.scans_panel._ms_scan_ids()) if self.win._ms_root is not None else 0
+        n = len(self.win.scans_panel.project_scan_ids()) if self.win._ms_root is not None else 0
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
         self.rg_cancel_btn.setVisible(running)
@@ -622,7 +622,7 @@ class RegistrationPanel:
         t = self.rg_scan_table
         doc = self.win._rg_doc or {}
         diag = doc.get("scans", {})
-        sids = self.win.scans_panel._ms_scan_ids() if self.win._ms_root is not None else []
+        sids = self.win.scans_panel.project_scan_ids() if self.win._ms_root is not None else []
         t.setRowCount(len(sids))
         for i, sid in enumerate(sids):
             d = diag.get(sid)
@@ -734,7 +734,7 @@ class RegistrationPanel:
             self.rg_summary.setText(f"Adjustment failed: {e}")
             self.win._status(f"adjustment failed: {e}")
             return
-        self._rg_reload()
+        self.reload_registration()
         n_used = sum(1 for ok, _ in res.edge_status.values() if ok)
         n_obs = len(res.adjustment.observations)
         note = ("; hand-entered markers not exported yet are not used (Export markers…)"

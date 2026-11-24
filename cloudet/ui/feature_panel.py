@@ -162,8 +162,8 @@ class CircularFeaturePanel:
         g = self.win._active_group()
         ok = (
             g is not None
-            and not self.win.uv_panel._residual_map_prefers_cylinder(g)
-            and self.win.uv_panel._active_plane_entry() is not None
+            and not self.win.uv_panel.residual_map_prefers_cylinder(g)
+            and self.win.uv_panel.active_plane_entry() is not None
         )
         self.feat_detect_btn.setEnabled(ok)
 
@@ -218,9 +218,9 @@ class CircularFeaturePanel:
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
-        if self.win.uv_panel._residual_map_prefers_cylinder(g):
+        if self.win.uv_panel.residual_map_prefers_cylinder(g):
             raise UserError("circular features need a plane face (not a cylinder map)")
-        p = self.win.uv_panel._active_plane_entry()
+        p = self.win.uv_panel.active_plane_entry()
         if p is None:
             raise UserError("no supporting plane; Fit a plane first")
         if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
@@ -509,7 +509,7 @@ class CircularFeaturePanel:
         if view is None or view.get("kind") != "plane":
             return
         g = self.win._active_group()
-        p = self.win.uv_panel._active_plane_entry()
+        p = self.win.uv_panel.active_plane_entry()
         if g is None or p is None or self.win._aux(p).get("uv_basis") is None:
             return
         basis = self.win._aux(p)["uv_basis"]

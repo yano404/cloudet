@@ -54,7 +54,7 @@ def _beam_session() -> ReductionSession:
 class _Reduction(ReductionPanel):
     """Reduction panel without the 3D view."""
 
-    def _refresh_reduction_actors(self, *, render: bool = True) -> None:
+    def refresh_reduction_actors(self, *, render: bool = True) -> None:
         return
 
     def _reduction_update_live_preview(self) -> None:
@@ -109,7 +109,7 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
         combo.setCurrentIndex(idx if idx >= 0 else 0)
 
     def _select_tree_entity(self, eid: str) -> None:
-        self.reduction_panel._refresh_reduction_tree()
+        self.reduction_panel.refresh_reduction_tree()
         for i in range(self.rd_tree.topLevelItemCount()):
             item = self.rd_tree.topLevelItem(i)
             if str(item.data(0, Qt.UserRole)) == eid:
@@ -309,7 +309,7 @@ def _tree_ids(gui) -> list[str]:
 
 
 def test_aligned_axes_absent_from_tree_without_frame(gui):
-    gui.reduction_panel._refresh_reduction_tree()
+    gui.reduction_panel.refresh_reduction_tree()
     ids = _tree_ids(gui)
     assert "aligned.x" not in ids
     assert "aligned.origin" not in ids
@@ -322,7 +322,7 @@ def test_aligned_entities_appear_at_tree_bottom_when_frame_set(gui):
         "origin": "beam_on_target",
         "flip_z": False,
     }
-    gui.reduction_panel._refresh_reduction_tree()
+    gui.reduction_panel.refresh_reduction_tree()
     ids = _tree_ids(gui)
     assert ids[-7:] == [
         "aligned.origin",

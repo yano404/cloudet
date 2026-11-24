@@ -54,12 +54,12 @@ class _Groups(GroupsStandIn):
     def _save_all(self):
         pass
 
-    def _refresh_tree(self):
+    def refresh_tree(self):
         from PySide6.QtWidgets import QTreeWidgetItem
 
         win = self.win
         win.tree.clear()
-        for sid in win.scans_panel._ms_scan_ids():
+        for sid in win.scans_panel.project_scan_ids():
             open_ = sid == win._ms_current
             row = QTreeWidgetItem([f"{sid}  (open)" if open_ else sid, ""])
             row.setData(0, Qt.UserRole, ("scan", sid))

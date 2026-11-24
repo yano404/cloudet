@@ -125,8 +125,8 @@ class FramePanel:
         self.sync_frame_align_enabled()
         self.capture_frame_spec()
         if self.win.rd_tree is not None:
-            self.win.reduction_panel._refresh_reduction_tree()
-            self.win.reduction_panel._refresh_reduction_actors()
+            self.win.reduction_panel.refresh_reduction_tree()
+            self.win.reduction_panel.refresh_reduction_actors()
 
     def capture_frame_spec(self) -> None:
         """Store the FRAME card's choices as the reduction session's ``frame_spec`` (None without axis and origin)."""
@@ -277,10 +277,10 @@ class FramePanel:
         # Keep group plane n,d readable in the current view coordinate system.
         # DISPLAY-only transforms change how the plane equation should be shown.
         if self.win.tree is not None:
-            self.win.groups_panel._refresh_tree()
+            self.win.groups_panel.refresh_tree()
         if self.win.rd_tree is not None:
-            self.win.reduction_panel._refresh_reduction_tree()
-            self.win.reduction_panel._refresh_reduction_actors(render=False)
+            self.win.reduction_panel.refresh_reduction_tree()
+            self.win.reduction_panel.refresh_reduction_actors(render=False)
             self.win.reduction_panel._reduction_update_live_preview()
         if reset_camera:
             self.win._after_view_sync(self.win.plotter.reset_camera)

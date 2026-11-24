@@ -102,7 +102,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
 def _window(qapp, features, normal):
     pts = _face(features)
     w = _Harness(pts, Plane(np.asarray(normal, float), 0.0))
-    w.uv_panel._show_uv_for_selection()
+    w.uv_panel.show_uv_for_selection()
     return w
 
 
@@ -290,7 +290,7 @@ def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False, print_hole=False)
         if print_hole:
             pts = pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) >= 0.72 * R]
     w = _Harness(pts, Plane(np.array([0.0, 0.0, 1.0]), 0.0))
-    w.uv_panel._show_uv_for_selection()
+    w.uv_panel.show_uv_for_selection()
     return w
 
 

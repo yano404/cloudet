@@ -270,7 +270,7 @@ class WorkspacePanel:
         if self.win.group_count_label is not None:
             self.win.group_count_label.hide()
         dock.setVisible(True)
-        self.win.groups_panel._refresh_tree()
+        self.win.groups_panel.refresh_tree()
 
     def _ws_tree_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
         data = item.data(0, Qt.UserRole)
@@ -287,7 +287,7 @@ class WorkspacePanel:
             multi = self.win._ms_root is not None
             self.ws_add_btn.setVisible(multi)
         if self.win.tree is not None:
-            self.win.groups_panel._refresh_tree()
+            self.win.groups_panel.refresh_tree()
 
     def _ws_scan_info(self, sid: str) -> str:
         ws = self.win._ws_current
@@ -355,7 +355,7 @@ class WorkspacePanel:
         self._ws_apply_chrome()
         self._ws_fill_browser()
         self._ws_update_stale()
-        self.win.groups_panel._update_project_labels()
+        self.win.groups_panel.update_project_labels()
 
     def _ws_sync_combo(self) -> None:
         if self.ws_combo is None:
@@ -413,9 +413,10 @@ class WorkspacePanel:
             self.ws_toolbar.setStyleSheet(
                 f"QToolBar#workspaceToolbar {{ border-bottom: 3px solid {info.color}; }}"
             )
-        # The window title (with the workspace) is rebuilt by _update_project_labels.
+        # The window title (with the workspace) is rebuilt by update_project_labels.
 
-    def _ws_title_suffix(self) -> str:
+    def title_suffix(self) -> str:
+        """The window title's suffix naming the current workspace (" [Mark]" …)."""
         info = WORKSPACE_INFO.get(self.win._ws_current)
         return f" [{info.title}]" if info else ""
 

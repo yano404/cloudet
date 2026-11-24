@@ -184,7 +184,7 @@ def faces_and_features(tmp: Path) -> None:
     win.groups_panel._handle_pick(np.array([0.0, 0.0, 0.0]))
     gid = win.groups[0]["id"]
     win.model.select(gid, "plane", 0)
-    assert win._aux(win.uv_panel._active_plane_entry()).get("uv") is not None
+    assert win._aux(win.uv_panel.active_plane_entry()).get("uv") is not None
 
     win.feature_panel._detect_features()
     assert len(win.feature_panel._feat_candidates) == 2
@@ -564,11 +564,11 @@ def view_follows_inputs(tmp: Path) -> None:
     gp.s_ptsize.setValue(gp.s_ptsize.value() + 1.0)
     gp._apply_settings()
     check("point sizes with an overlay")
-    p = win.uv_panel._active_plane_entry()  # the outline follows the u-v basis it is drawn from
+    p = win.uv_panel.active_plane_entry()  # the outline follows the u-v basis it is drawn from
     basis = dict(win._aux(p)["uv_basis"])
     basis["lo"] = list(np.asarray(basis["lo"], dtype=np.float64) - 5.0)
     win._aux(p)["uv_basis"] = basis
-    win.uv_panel._show_uv_for_selection()
+    win.uv_panel.show_uv_for_selection()
     check("u-v basis")
     gp.s_voxel.setValue(gp.s_voxel.value() + 1.0)
     gp._apply_settings()
@@ -1474,7 +1474,7 @@ def every_button(tmp: Path) -> None:
         shelf = win.groups[-1]["id"]
         if win.active_group_id != shelf or win._tree_focus != "plane":
             win.model.select(shelf, "plane", 0)
-        if win.uv_panel._active_plane_entry() is not None:
+        if win.uv_panel.active_plane_entry() is not None:
             win.uv_panel._apply_uv_rect(-35, -5, -30, 0)
             if n == 1:  # a refit plane, for Clear refit
                 win.uv_panel._refit_uv_selection()

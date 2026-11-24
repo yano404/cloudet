@@ -666,7 +666,8 @@ class ReductionPanel:
                 combo.setCurrentIndex(idx)
         combo.blockSignals(False)
 
-    def _reduction_fill_bind_combo(self) -> None:
+    def fill_bind_combo(self) -> None:
+        """Refill Reduction's "Groups fit" choices with the fitted planes, cylinder axes and circle centres of the open scan."""
         if self.rd_bind_combo is None:
             return
         keep = combo_id(self.rd_bind_combo)
@@ -713,7 +714,7 @@ class ReductionPanel:
         rename: tuple[str, str] | None = None,
         include_frame: bool = True,
     ) -> None:
-        self._reduction_fill_bind_combo()
+        self.fill_bind_combo()
         keep = {
             field.widget: combo_id(getattr(self, field.widget, None))
             for op in REDUCTION_OPS
@@ -929,7 +930,7 @@ class ReductionPanel:
         finally:
             self._rd_loading_step = False
         self._reduction_update_selection_label()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         self._reduction_update_live_preview()
 
     def _reduction_step_from_form(self, entity_id: str) -> dict:
@@ -954,7 +955,7 @@ class ReductionPanel:
         self._reduction_update_selection_label()
         if self._rd_loading_step:
             return
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         self._reduction_update_live_preview()
 
     def _reduction_lock_operation_stack_height(self) -> None:
@@ -986,7 +987,7 @@ class ReductionPanel:
         self._reduction_sync_apply_button()
         self._reduction_refresh_operand_combos()
         self._reduction_update_selection_label()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         self._reduction_update_live_preview()
 
     def _reduction_on_operand_combo(self, *_args):
@@ -994,7 +995,7 @@ class ReductionPanel:
             return
         self._reduction_update_selection_label()
         self._reduction_sync_size_controls_from_selection()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         self._reduction_update_live_preview()
 
     def _reduction_on_selection_changed(self):
@@ -1219,9 +1220,9 @@ class ReductionPanel:
         entity_id = str(step["id"])
         self.rd_id_edit.clear()
         self._clear_reduction_preview()
-        self._refresh_reduction_tree()
+        self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         self.win._status(f"created {entity_id}")
 
     def _reduction_status_with_replay(self, message: str) -> None:
@@ -1353,9 +1354,9 @@ class ReductionPanel:
             raise ValueError(f"unsupported Groups fit kind {kind!r}")
 
         self.rd_id_edit.clear()
-        self._refresh_reduction_tree()
+        self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         self._reduction_status_with_replay(f"imported {alias!r} ← {tag}")
 
     def _reduction_clear(self):
@@ -1368,10 +1369,10 @@ class ReductionPanel:
 
     def _reduction_refresh_view(self):
         self._clear_reduction_preview()
-        self._refresh_reduction_tree()
+        self.refresh_reduction_tree()
         self._refresh_measure_tree()
         self._reduction_refresh_operand_combos()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
 
     def _measure_operand_meta(self) -> tuple[tuple[str, str], tuple[str, str]]:
         op = self.rd_measure_op.currentData() if self.rd_measure_op is not None else None
@@ -1720,7 +1721,7 @@ class ReductionPanel:
             return json.dumps(sorted(session.ids()))
         return json.dumps(recipe, sort_keys=True, default=str)
 
-    def _reduction_enter_scan(self, key) -> str:
+    def enter_scan(self, key) -> str:
         """Show the reduction steps of ``key`` (phase, scan) in the open folder.
 
         The session left there on the last visit comes back as it was (saved
@@ -1880,7 +1881,8 @@ class ReductionPanel:
             f"{len(result.lines)} lines, {len(result.points)} points{frame_note})"
         )
 
-    def _refresh_reduction_tree(self):
+    def refresh_reduction_tree(self):
+        """Rebuild the ENTITIES table from the reduction session (in the view frame when aligned)."""
         if self.win.rd_tree is None:
             return
         prev_tree = set(self._reduction_tree_selected_ids())
@@ -2028,7 +2030,7 @@ class ReductionPanel:
             item.setData(0, Qt.UserRole, new_id)
             self._reduction_refresh_operand_combos(rename=(eid, new_id))
             self.win._status(f"renamed {eid!r} → {new_id!r}")
-            self._refresh_reduction_actors()
+            self.refresh_reduction_actors()
             return
         if vis != was_vis:
             self._apply_reduction_entity_visibility(eid, vis)
@@ -2236,10 +2238,10 @@ class ReductionPanel:
             if eid not in seen:
                 seen.add(eid)
                 ordered.append(eid)
-        self._refresh_reduction_tree()
+        self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
         self._clear_reduction_preview()
-        self._refresh_reduction_actors()
+        self.refresh_reduction_actors()
         if ordered:
             self.win._status("deleted " + ", ".join(ordered))
 
@@ -2647,7 +2649,8 @@ class ReductionPanel:
                 actor.SetVisibility(1 if visible else 0)
         self._refresh_reduction_labels(render=True)
 
-    def _refresh_reduction_actors(self, *, render: bool = True):
+    def refresh_reduction_actors(self, *, render: bool = True):
+        """Redraw every reduction entity's overlay in the 3D view (``render``: render now)."""
         self._clear_reduction_actors()
         selected = self._reduction_overlay_selected_ids()
         for eid in self._reduction_overlay_ids():

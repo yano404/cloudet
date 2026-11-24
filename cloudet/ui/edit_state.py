@@ -271,10 +271,10 @@ class EditStateMixin(WindowState):
             self._render_edit_state_now(change)
 
     def _render_edit_state_now(self, change) -> None:
-        self.groups_panel._refresh_tree()
-        self.uv_panel._show_uv_for_selection()
+        self.groups_panel.refresh_tree()
+        self.uv_panel.show_uv_for_selection()
         self._view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
-        self.reduction_panel._reduction_fill_bind_combo()
+        self.reduction_panel.fill_bind_combo()
         self._sync_action_states()
         if self._ms_root is not None:
             self.scans_panel._ms_on_edit_state_changed(change)

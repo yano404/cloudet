@@ -1219,13 +1219,14 @@ class GroupsPanel:
     # cloud
     # ------------------------------------------------------------------
 
-    def _update_project_labels(self):
+    def update_project_labels(self):
+        """Refresh the PROJECT card's labels (project, open scan, drawn points)."""
         if self.project_label is None:
             return
         resolved = str(self.win.project_dir.resolve())
         label = self.win.scans_panel._ms_project_label() or self.win.project_dir.name
         if self.win._ms_root is None:
-            label = f"{label}{self.win.workspace_panel._ws_title_suffix()}"
+            label = f"{label}{self.win.workspace_panel.title_suffix()}"
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
         meta = resolved
@@ -1327,7 +1328,7 @@ class GroupsPanel:
 
         path.mkdir(parents=True, exist_ok=True)
         with self.win._view_batch():  # prepared and drawn once, for the new project
-            self._reset_scan_view()
+            self.reset_scan_view()
             self.win._set_work_dir(path)
             self.win.settings = load_settings(self.win.project_dir, warn=self.win._status)
             set_default_backend(self.win.settings.detection.compute_backend)
@@ -1342,7 +1343,7 @@ class GroupsPanel:
                 self.win._set_cloud_source(src)
 
             self.win.scans_panel._ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
-            self.win._after_view_sync(self._update_project_labels)  # counts what is drawn
+            self.win._after_view_sync(self.update_project_labels)  # counts what is drawn
             self.win._rebuild_status_default()
             if self.win._ms_root is None:
                 self.win._status(f"project set to {self.win.project_dir.resolve()}")
@@ -1371,7 +1372,7 @@ class GroupsPanel:
             self.win.settings.view.display_downsample_backend
         )
         self.win._after_view_sync(self.win.plotter.reset_camera)
-        self.win.uv_panel._show_uv_for_selection()
+        self.win.uv_panel.show_uv_for_selection()
 
         def loaded() -> None:
             self.win._status(
@@ -1420,7 +1421,7 @@ class GroupsPanel:
         source = self._source_cloud_path()
         if not source:
             return False
-        cached = load_voxel_grid(self.win.scans_panel._ms_cache_dir(), job.points, source, job.cell)
+        cached = load_voxel_grid(self.win.scans_panel.scan_cache_dir(), job.points, source, job.cell)
         if cached is None:
             return False
         self.win._attach_to_cloud(job.points, grid=cached)
@@ -1460,7 +1461,7 @@ class GroupsPanel:
         source = self._source_cloud_path()
         if source:
             try:
-                save_voxel_grid(self.win.scans_panel._ms_cache_dir(), grid, source)
+                save_voxel_grid(self.win.scans_panel.scan_cache_dir(), grid, source)
             except Exception as e:
                 report_exception(e, "saving the spatial index")
         self.win._status("spatial index ready")
@@ -1503,7 +1504,7 @@ class GroupsPanel:
         max_points = int(v.display_max_points)
         backend = v.display_downsample_backend
         source = self._source_cloud_path()
-        cache_dir = self.win.scans_panel._ms_cache_dir()
+        cache_dir = self.win.scans_panel.scan_cache_dir()
         if source:
             cached = load_display_xyz(
                 cache_dir,
@@ -2506,11 +2507,11 @@ class GroupsPanel:
         self.win.model.delete_groups(gids)
         self.win._status("deleted " + ", ".join(names))
 
-    def _reset_scan_view(self):
+    def reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
 
         Groups (the model) and reduction steps (kept per scan by
-        ``_reduction_enter_scan``) are not touched.
+        ``enter_scan``) are not touched.
         """
         self.win.frame_panel.replace_view_frame(None)  # the 3D view follows its notification
         if self.win._reduction is not None:
@@ -2522,7 +2523,8 @@ class GroupsPanel:
     # tree
     # ------------------------------------------------------------------
 
-    def _refresh_tree(self):
+    def refresh_tree(self):
+        """Rebuild the group tree (the Browser in a multi-scan project) from the model; selection kept."""
         self.win.tree.blockSignals(True)
         _reset_tree_widget(self.win.tree)
         # Multi-scan Browser: one tree scan → group → plane/circle.
@@ -2537,7 +2539,7 @@ class GroupsPanel:
         self.win.tree.blockSignals(False)
         self._restore_tree_selection()
         self.win._sync_action_states()
-        self.win.reduction_panel._reduction_fill_bind_combo()
+        self.win.reduction_panel.fill_bind_combo()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
 
@@ -2558,7 +2560,7 @@ class GroupsPanel:
             except Exception:
                 accent = None
             # Use cached disk docs (invalidated on save / explicit Refresh).
-            for sid in self.win.scans_panel._ms_scan_ids():
+            for sid in self.win.scans_panel.project_scan_ids():
                 open_ = sid == self.win._ms_current
                 detail = self.win.workspace_panel._ws_scan_info(sid)
                 scan_item = QTreeWidgetItem(
@@ -2636,7 +2638,7 @@ class GroupsPanel:
         )
         if "selection_refit" in (p.get("reasons") or []):
             src = p.get("source_plane_index")
-            src_p = self.win.uv_panel._find_plane(g, src) if src is not None else None
+            src_p = self.win.uv_panel.find_plane(g, src) if src is not None else None
             src_label = plane_label(src_p) if src_p is not None else (
                 f"p{src}" if src is not None else "selection"
             )
@@ -2818,8 +2820,8 @@ class GroupsPanel:
     def _on_item_selected(self, current, _prev):
         if current is None:
             self.win._sync_action_states()
-            self.win.uv_panel._show_uv_for_selection()
-            self.win.reduction_panel._reduction_fill_bind_combo()
+            self.win.uv_panel.show_uv_for_selection()
+            self.win.reduction_panel.fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
         if data and data[0] in ("group", "plane", "circle", "cylinder"):
@@ -2835,7 +2837,7 @@ class GroupsPanel:
                 self.win.model.select(gid, kind, index)  # redraws
                 return
         self.win._sync_action_states()
-        self.win.reduction_panel._reduction_fill_bind_combo()
+        self.win.reduction_panel.fill_bind_combo()
 
     def _rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""
@@ -2853,7 +2855,7 @@ class GroupsPanel:
         ]
         if clash:
             self.win._status(f"name {new_name!r} already used on {clash[0][0]}")
-            self._refresh_tree()
+            self.refresh_tree()
             return
         if new_name == circle_label(c):
             return
@@ -2865,7 +2867,7 @@ class GroupsPanel:
 
     def _rename_plane(self, text: str, group_id, plane_index: int):
         g = self.win._get_group(group_id)
-        p = self.win.uv_panel._find_plane(g, plane_index)
+        p = self.win.uv_panel.find_plane(g, plane_index)
         if g is None or p is None:
             return
         default = f"p{int(p.get('plane_index', 0))}"
@@ -2873,7 +2875,7 @@ class GroupsPanel:
         for other in (g.get("fit") or {}).get("planes") or []:
             if other is not p and plane_label(other) == new_name:
                 self.win._status(f"name {new_name!r} already used on {g['name']}")
-                self._refresh_tree()
+                self.refresh_tree()
                 return
         if new_name == plane_label(p):
             return
@@ -2894,7 +2896,7 @@ class GroupsPanel:
             gid, idx = data[1], int(data[2])
             QTimer.singleShot(0, lambda: self.win._guard(lambda: self._rename_plane(text, gid, idx), busy=False))
         elif kind == "plane" and column == 1:
-            QTimer.singleShot(0, lambda: self.win._guard(self._refresh_tree, busy=False))  # not editable
+            QTimer.singleShot(0, lambda: self.win._guard(self.refresh_tree, busy=False))  # not editable
         elif kind == "circle" and column == 0:
             gid, idx = data[1], int(data[2])
             QTimer.singleShot(0, lambda: self.win._guard(lambda: self._rename_circle(text, gid, idx), busy=False))

@@ -162,7 +162,7 @@ class RenderPanel:
         points = self.win.full_points
         key = None
         if g is not None and len(points) and len(g.get("indices", [])):
-            p = self.win.uv_panel._active_plane_entry()
+            p = self.win.uv_panel.active_plane_entry()
             basis = None if p is None else self.win._aux_peek(p).get("uv_basis")
             key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
                    (self.win._tree_focus, self.win._active_plane_index, self.win._active_cylinder_index,
@@ -279,7 +279,7 @@ class RenderPanel:
                         pickable=False,
                     )
 
-        p = self.win.uv_panel._active_plane_entry()
+        p = self.win.uv_panel.active_plane_entry()
         if p is None:
             return
         basis = self.win._aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
