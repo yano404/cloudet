@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import time
+import weakref
 from typing import Any
 
 import numpy as np
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -26,10 +27,9 @@ from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.core.circle import rim_fit_finish, rim_fit_from_seed, robust_fit_circle
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
-from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
-from cloudet.core.plane import Plane, mad_sigma
+from cloudet.fit.pipeline import residual_uv_map
+from cloudet.core.plane import Plane
 from cloudet.project.schema import (
-    cylinder_from_json,
     plane_from_json,
     plane_to_json,
 )
@@ -38,14 +38,51 @@ from cloudet.ui.errors import UserError
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
+from cloudet.ui.uv_data import cylinder_uv_data, plane_uv_data, residual_hist_from_r
 from cloudet.ui.uv_plot import _UVSelectViewBox, _rdbu_r_colormap
 from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card
 
 
+class _Same:
+    """Part of a key: equal to another only while both refer to one live object (``is``)."""
+
+    __slots__ = ("_ref",)
+
+    def __init__(self, obj) -> None:
+        try:
+            self._ref = weakref.ref(obj)
+        except TypeError:
+            self._ref = lambda obj=obj: obj
+
+    def __eq__(self, other) -> bool:
+        if not isinstance(other, _Same):
+            return NotImplemented
+        a = self._ref()
+        return a is not None and a is other._ref()
+
+    __hash__ = None
+
+
+_PLANE_NO_MAP = "Not enough inliers for residual plots."
+_CYLINDER_NO_MAP = "Not enough inliers for cylinder residual map."
+_UV_SLOT_KEYS = ("uv", "uv_basis", "uv_local_idx", "residual_hist", "uv_samples", "uv_none", "uv_key")
+
+
 class UvPanel:
-    """Residual map, histogram, and selection refit UI."""
+    """Residual map, histogram, and selection refit UI.
+
+    The map's data is derived per fitted entity and kept in its ``EntityAux``
+    slot with the key of what it was made from (:meth:`_uv_key`). Drawing
+    (:meth:`show_uv_for_selection`, called from model notifications) never
+    computes: missing data is computed by :meth:`run_pending_uv`, from a timer
+    outside notifications and pumps, or synchronously by a user action that
+    needs it (:meth:`ensure_uv`). Map input (clicks, selections) is accepted
+    only while the map drawn is the active entity's current data.
+    """
 
     _uv_shown_key: Any = None
+    _uv_current = False  # the drawn map is the active entity's current data
+    _uv_scheduled = False  # a run_pending_uv is queued
     uv_bin_mm_spin = None
     uv_clear_rect_btn = None
     uv_clear_refit_btn = None
@@ -352,190 +389,116 @@ class UvPanel:
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
-        c = self._active_cylinder_entry()
-        if c is not None and self.residual_map_prefers_cylinder(g):
-            for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
-                self.win._aux(c).pop(key, None)
-            thr = self._cylinder_vlim_mm(c)
-            label = self._uv_grid_label()
-            self.win._status(
-                f"rebuilding cylinder residual display "
-                f"({label}, ±{thr*1e3:.0f} µm) ..."
-            )
-            self.win._pump()
-            self.show_uv_for_selection()
-            uv = self.win._aux(c).get("uv") if c else None
-            self.win._status(
-                f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
-            )
-            return
-        p = self.active_plane_entry()
-        if p is None:
+        target = self._uv_target()
+        if isinstance(target, str):
             raise UserError("no active plane or cylinder")
-        for key in ("uv", "uv_samples", "uv_local_idx", "residual_hist"):
-            self.win._aux(p).pop(key, None)
-        thr = self._uv_vlim_mm()
+        g, entry, kind = target
+        thr = self._cylinder_vlim_mm(entry) if kind == "cylinder" else self._uv_vlim_mm()
         self.win._status(
-            f"rebuilding residual display "
+            f"rebuilding {'cylinder ' if kind == 'cylinder' else ''}residual display "
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
-        self.win._pump()
+        uv = self.ensure_uv(g, entry, kind)
         self.show_uv_for_selection()
-        p = self.active_plane_entry()
-        uv = None if p is None else self.win._aux(p).get("uv")
-        self.win._status(
-            f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm"
-        )
+        self.win._status(f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm")
 
-    def _cache_uv_for_plane(
-        self,
-        pts: np.ndarray,
-        plane_entry: dict,
-        mask: np.ndarray | None,
-        *,
-        lock_basis: dict | None = None,
-    ):
-        plane = plane_from_json(plane_entry)
-        bin_mm = self._uv_bin_mm_value()
-        basis = lock_basis if lock_basis is not None else self.win._aux(plane_entry).get("uv_basis")
-        kw = {}
-        if (
-            basis is not None
-            and basis.get("u") is not None
-            and basis.get("v") is not None
-        ):
-            kw["u_axis"] = basis["u"]
-            kw["v_axis"] = basis["v"]
-            if basis.get("center") is not None:
-                kw["center"] = basis["center"]
-        # Map + hist only; per-point u/v samples are built lazily on selection.
-        uv = residual_uv_map(
-            pts,
-            plane,
-            mask=mask,
-            bin_size_mm=bin_mm,
-            return_points=False,
-            compute_backend=self.win.settings.detection.compute_backend,
-            **kw,
-        )
-        mad = float(plane_entry["mad_sigma_mm"])
-        threshold = float(self._uv_vlim_mm())
-        if mask is None:
-            local_idx = np.arange(len(pts), dtype=np.int32)
+    def _uv_key(self, g: dict, entry: dict, kind: str) -> tuple:
+        """What the map of ``entry`` is a function of, besides the entity itself (the slot's key):
+        the display settings, the open cloud (by identity) and the group's size. Scalars and
+        references only: cheap enough for every redraw."""
+        n = len(g.get("indices", [])) if g is not None else 0
+        cloud = _Same(self.win.full_points)
+        bin_mm = float(self._uv_bin_mm_value())
+        if kind == "cylinder":
+            return ("cylinder", bin_mm, float(self._cylinder_vlim_mm(entry)), cloud, n)
+        return ("plane", bin_mm, float(self._uv_vlim_mm()), float(self._plane_map_band_mm(entry)),
+                str(self.win.settings.detection.compute_backend), cloud, n)
+
+    def _uv_state(self, g: dict, entry: dict, kind: str) -> str:
+        """``"fresh"`` (the slot holds the map for the current key), ``"none"`` (it holds that
+        there is no map, or that computing it failed) or ``"missing"``."""
+        slot = self.win._aux_peek(entry)
+        if slot.get("uv_key") != self._uv_key(g, entry, kind):
+            return "missing"
+        if slot.get("uv_none"):
+            return "none"
+        if slot.get("uv") is None or slot.get("residual_hist") is None or slot.get("uv_local_idx") is None:
+            return "missing"
+        return "fresh"
+
+    def _store_uv(self, entry: dict, key: tuple, data: dict | None, none_reason: str = "") -> None:
+        """Put the map of ``entry`` (or that it has none: ``none_reason``) in its slot under ``key``."""
+        slot = self.win._aux(entry)
+        for k in _UV_SLOT_KEYS:
+            slot.pop(k, None)
+        slot["uv_key"] = key
+        if data is None:
+            slot["uv_none"] = none_reason
         else:
-            local_idx = np.flatnonzero(mask).astype(np.int32)
-        lo, hi = uv["extents_uvn"]
-        nu, nv = uv.get("bins_uv") or (uv["mean"].shape[0], uv["mean"].shape[1])
-        self.win._aux(plane_entry)["uv"] = {
-            "mean": uv["mean"],
-            "counts": uv["counts"],
-            "u_edges": uv["u_edges"],
-            "v_edges": uv["v_edges"],
-            "vlim_mm": threshold,
-            "map_band_mm": float(self._plane_map_band_mm(plane_entry)),
-            "n_used": int(uv["n_used"]),
-            "bin_mm": float(bin_mm),
-            "bins_uv": (int(nu), int(nv)),
-        }
-        self.win._aux(plane_entry)["uv_basis"] = {
-            "u": np.asarray(uv["u_axis"], dtype=np.float64),
-            "v": np.asarray(uv["v_axis"], dtype=np.float64),
-            "center": np.asarray(uv["center"], dtype=np.float64),
-            "lo": np.asarray(lo, dtype=np.float64),
-            "hi": np.asarray(hi, dtype=np.float64),
-            "basis": "minrect",
-        }
-        self.win._aux(plane_entry)["uv_local_idx"] = local_idx
-        self.win._aux(plane_entry).pop("uv_samples", None)
-        self.win._aux(plane_entry)["residual_hist"] = self._residual_hist_from_r(
-            uv["r"], threshold_mm=threshold, mad_mm=mad
-        )
+            slot.update(data)
 
-    def _cache_uv_for_cylinder(
-        self,
-        pts: np.ndarray,
-        cyl_entry: dict,
-        mask: np.ndarray | None,
-    ):
-        """Build unrolled s–z radial residual map on a cylinder entry."""
-        cyl = cylinder_from_json(cyl_entry)
-        bin_mm = self._uv_bin_mm_value()
-        threshold = float(self._cylinder_vlim_mm(cyl_entry))
-        sz = residual_cylinder_map(
-            pts,
-            cyl,
-            mask=mask,
-            bin_size_mm=bin_mm,
-            return_points=False,
-        )
-        mad = float(cyl_entry.get("mad_sigma_mm") or mad_sigma(sz["r"]))
-        if mask is None:
-            local_idx = np.arange(len(pts), dtype=np.int32)
-        else:
-            local_idx = np.flatnonzero(mask).astype(np.int32)
-        lo, hi = sz["extents_uvn"]
-        ns, nz = sz.get("bins_uv") or (sz["mean"].shape[0], sz["mean"].shape[1])
-        self.win._aux(cyl_entry)["uv"] = {
-            "mean": sz["mean"],
-            "counts": sz["counts"],
-            "u_edges": sz["u_edges"],
-            "v_edges": sz["v_edges"],
-            "vlim_mm": threshold,
-            "n_used": int(sz["n_used"]),
-            "bin_mm": float(bin_mm),
-            "bins_uv": (int(ns), int(nz)),
-            "kind": "cylinder",
-        }
-        self.win._aux(cyl_entry)["uv_basis"] = {
-            "basis": "cylinder_sz",
-            "point": np.asarray(sz["center"], dtype=np.float64),
-            "direction": np.asarray(sz["direction"], dtype=np.float64),
-            "e1": np.asarray(sz["e1"], dtype=np.float64),
-            "e2": np.asarray(sz["e2"], dtype=np.float64),
-            "radius_mm": float(sz["radius_mm"]),
-            "lo": np.asarray(lo, dtype=np.float64),
-            "hi": np.asarray(hi, dtype=np.float64),
-        }
-        self.win._aux(cyl_entry)["uv_local_idx"] = local_idx
-        self.win._aux(cyl_entry).pop("uv_samples", None)
-        self.win._aux(cyl_entry)["residual_hist"] = self._residual_hist_from_r(
-            sz["r"], threshold_mm=threshold, mad_mm=mad
-        )
-
-    def _ensure_cylinder_uv(self, g: dict, cyl_entry: dict) -> dict | None:
-        uv = self.win._aux(cyl_entry).get("uv")
-        n_idx = len(g.get("indices", []))
-        want_bin = self._uv_bin_mm_value()
-        want_vlim = float(self._cylinder_vlim_mm(cyl_entry))
-        basis = self.win._aux(cyl_entry).get("uv_basis") or {}
-        cached_bin = float(uv.get("bin_mm", -1.0)) if uv else -1.0
-        if (
-            uv is not None
-            and self.win._aux(cyl_entry).get("uv_local_idx") is not None
-            and basis.get("basis") == "cylinder_sz"
-            and self.win._aux(cyl_entry).get("residual_hist") is not None
-            and abs(cached_bin - want_bin) <= 1e-9
-        ):
-            uv["vlim_mm"] = want_vlim
-            uv["kind"] = "cylinder"
-            return uv
-        if self.win.full_points.size == 0 or n_idx == 0:
+    def _uv_computation(self, g: dict, entry: dict, kind: str):
+        """A function computing the map of ``entry`` from copies of its inputs (it reads nothing of
+        the window: it runs off the UI thread), or None without points."""
+        if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
             return None
         pts = self.win.full_points[g["indices"]]
-        local = cyl_entry.get("inlier_local")
-        mask = None
-        if local is not None and len(local) > 0:
-            mask = np.zeros(len(pts), dtype=bool)
-            idx = np.asarray(local, dtype=np.int64)
-            idx = idx[(idx >= 0) & (idx < len(pts))]
-            mask[idx] = True
-            if int(np.count_nonzero(mask)) < 3:
-                mask = None
-        try:
-            self._cache_uv_for_cylinder(pts, cyl_entry, mask)
-        except ValueError:
+        entry = dict(entry)
+        bin_mm = float(self._uv_bin_mm_value())
+        if kind == "cylinder":
+            vlim = float(self._cylinder_vlim_mm(entry))
+            mask = None
+            local = entry.get("inlier_local")
+            if local is not None and len(local) > 0:
+                mask = np.zeros(len(pts), dtype=bool)
+                idx = np.asarray(local, dtype=np.int64)
+                mask[idx[(idx >= 0) & (idx < len(pts))]] = True
+                if int(np.count_nonzero(mask)) < 3:
+                    mask = None
+            return lambda: cylinder_uv_data(pts, entry, mask, bin_mm=bin_mm, vlim_mm=vlim)
+        vlim = float(self._uv_vlim_mm())
+        band = float(self._plane_map_band_mm(entry))
+        basis = self.win._aux_peek(entry).get("uv_basis")
+        basis = None if basis is None else dict(basis)
+        backend = self.win.settings.detection.compute_backend
+
+        def plane_map():
+            # Residual map uses a wider height band than fit inliers so sticker tops show.
+            mask = np.abs(plane_from_json(entry).signed_distances(pts)) <= band
+            if not np.any(mask):
+                raise ValueError("no point within the residual map's band")
+            return plane_uv_data(pts, entry, mask, bin_mm=bin_mm, vlim_mm=vlim, band_mm=band, basis=basis,
+                                 compute_backend=backend)
+
+        return plane_map
+
+    def ensure_uv(self, g: dict, entry: dict, kind: str) -> dict | None:
+        """The map of ``entry`` (its ``uv``), computed now when missing (off the UI thread, input
+        dropped meanwhile) and kept in its slot; None when it has none. For user actions only
+        (it pumps); drawing uses what the slot holds."""
+        state = self._uv_state(g, entry, kind)
+        if state == "fresh":
+            return self.win._aux(entry)["uv"]
+        if state == "none":
             return None
-        return self.win._aux(cyl_entry).get("uv")
+        key = self._uv_key(g, entry, kind)
+        fn = self._uv_computation(g, entry, kind)
+        if fn is None:
+            return None
+        no_map = _CYLINDER_NO_MAP if kind == "cylinder" else _PLANE_NO_MAP
+        try:
+            data = self.win._compute_with_pump(fn)
+        except ValueError:  # too few points for a map
+            self._store_uv(entry, key, None, no_map)
+            return None
+        except Exception as e:  # remembered: not computed (nor reported) again for the same inputs
+            self._store_uv(entry, key, None, f"Residual map failed: {e}")
+            raise
+        self._store_uv(entry, key, data)
+        return data["uv"]
+
+    def _ensure_cylinder_uv(self, g: dict, cyl_entry: dict) -> dict | None:
+        return self.ensure_uv(g, cyl_entry, "cylinder")
 
     def _ensure_uv_samples(self, g: dict, plane_entry: dict) -> dict | None:
         """Build per-point u/v/r samples on demand (selection / refit)."""
@@ -584,23 +547,8 @@ class UvPanel:
         return self.win._aux(plane_entry)["uv_samples"]
 
     @staticmethod
-    def _residual_hist_from_r(
-        r: np.ndarray, *, threshold_mm: float, mad_mm: float | None = None
-    ) -> dict | None:
-        r = np.asarray(r, dtype=np.float64)
-        if r.size == 0:
-            return None
-        thr = max(float(threshold_mm), 1e-4)
-        counts, edges = np.histogram(r, bins=81, range=(-thr, thr))
-        mad = float(mad_sigma(r)) if mad_mm is None else float(mad_mm)
-        return {
-            "counts": counts,
-            "edges_mm": edges,
-            "mad_mm": mad,
-            "threshold_mm": thr,
-            "n_used": int(r.size),
-            "n_outside": int(np.count_nonzero(np.abs(r) > thr)),
-        }
+    def _residual_hist_from_r(r: np.ndarray, *, threshold_mm: float, mad_mm: float | None = None) -> dict | None:
+        return residual_hist_from_r(r, threshold_mm=threshold_mm, mad_mm=mad_mm)
 
     def _hist_for_current_uv_rect(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
@@ -721,10 +669,11 @@ class UvPanel:
                 for x in (g["fit"].get("planes") or [])
             )
         )
+        current = self._uv_current
         if self.uv_refit_btn is not None:
-            self.uv_refit_btn.setEnabled(has_rect and not cyl_mode)
+            self.uv_refit_btn.setEnabled(has_rect and not cyl_mode and current)
         if self.uv_fit_circle_btn is not None:
-            can_fit = p is not None and not cyl_mode
+            can_fit = p is not None and not cyl_mode and current
             self.uv_fit_circle_btn.setEnabled(can_fit)
             if not can_fit or has_rect:  # waiting for a click only without a selection
                 self.uv_fit_circle_btn.setChecked(False)
@@ -876,6 +825,8 @@ class UvPanel:
         self._apply_uv_rect(u0, u1, v0, v1, from_roi=True)
 
     def _apply_uv_rect(self, u0, u1, v0, v1, *, from_roi: bool = False):
+        if not self._uv_current:  # the map drawn is not the active entity's: its coordinates mean nothing
+            return
         self._uv_rect = (float(u0), float(u1), float(v0), float(v1))
         p = self.active_plane_entry()
         if p is not None:
@@ -949,7 +900,7 @@ class UvPanel:
     def _on_uv_click(self, u: float, v: float) -> bool:
         """A plain click on the map: fits a marker when Fit marker waits for one."""
         btn = self.uv_fit_circle_btn
-        if btn is None or not btn.isChecked() or not btn.isEnabled():
+        if btn is None or not btn.isChecked() or not btn.isEnabled() or not self._uv_current:
             return False
         btn.setChecked(False)  # one click, one fit
         self.win._guard(lambda: self._fit_marker_at_click(u, v))
@@ -1174,12 +1125,9 @@ class UvPanel:
             "inlier_local": inlier_local,
         }
         self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
-        self._cache_uv_for_plane(
-            pts,
-            entry,
-            self._plane_residual_map_mask(pts, entry),
-            lock_basis=self.win._aux(p).get("uv_basis"),
-        )
+        # the new plane's map keeps the u-v axes of the one it was selected on
+        self.win._aux(entry)["uv_basis"] = self.win._aux(p).get("uv_basis")
+        self.ensure_uv(g, entry, "plane")
         t_end = time.perf_counter()
         timing = {
             "group": f"{g['name']}/p{next_index}",
@@ -1247,8 +1195,12 @@ class UvPanel:
                 )
             )
 
-    def _clear_uv_plot(self, msg: str = "Fit a plane or cylinder to see residuals."):
-        self._uv_shown_key = None
+    def _clear_uv_plot(self, msg: str = "Fit a plane or cylinder to see residuals.", *, keep_zoom: bool = False):
+        """Empty the map and histogram, saying ``msg``; ``keep_zoom``: the same entity is drawn
+        again soon (its map is being computed), keep the view range for it."""
+        if not keep_zoom:
+            self._uv_shown_key = None
+        self._uv_current = False
         if self.uv_meta_label is not None:
             self.uv_meta_label.setText(msg)
         self.win._uv_view = None
@@ -1424,6 +1376,7 @@ class UvPanel:
         )
         same_face = key == self._uv_shown_key
         self._uv_shown_key = key
+        self._uv_current = True
         self.win._uv_view = {
             "uv": uv,
             "hist": hist,
@@ -1436,86 +1389,78 @@ class UvPanel:
         self._redraw_uv_view(keep_selector=same_face)
 
     def _ensure_plane_uv(self, g: dict, plane_entry: dict) -> dict | None:
-        uv = self.win._aux(plane_entry).get("uv")
-        n_idx = len(g.get("indices", []))
-        want_bin = self._uv_bin_mm_value()
-        want_vlim = float(self._uv_vlim_mm())
-        want_band = float(self._plane_map_band_mm(plane_entry))
-        basis = self.win._aux(plane_entry).get("uv_basis") or {}
-        cached_band = float(uv.get("map_band_mm", -1.0)) if uv else -1.0
-        cached_bin = float(uv.get("bin_mm", -1.0)) if uv else -1.0
-        if (
-            uv is not None
-            and self.win._aux(plane_entry).get("uv_local_idx") is not None
-            and basis.get("basis") == "minrect"
-            and self.win._aux(plane_entry).get("residual_hist") is not None
-            and abs(cached_bin - want_bin) <= 1e-9
-            and abs(cached_band - want_band) <= 1e-9
-        ):
-            uv["vlim_mm"] = want_vlim
-            return uv
-        if self.win.full_points.size == 0 or n_idx == 0:
-            return None
-        pts = self.win.full_points[g["indices"]]
-        mask = self._plane_residual_map_mask(pts, plane_entry)
-        if not np.any(mask):
-            return None
-        self._cache_uv_for_plane(pts, plane_entry, mask)
-        return self.win._aux(plane_entry).get("uv")
+        return self.ensure_uv(g, plane_entry, "plane")
 
-    def show_uv_for_selection(self):
-        """Show the residual map and histogram of the active plane or cylinder (computing and caching its u-v data when missing)."""
+    def _uv_target(self):
+        """``(group, entry, kind)`` whose map the dock shows, or the message to show instead."""
         g = self.win._active_group()
         if g is None or g.get("fit") is None:
-            self._clear_uv_plot("Fit a plane or cylinder to see residuals.")
-            return
+            return "Fit a plane or cylinder to see residuals."
         if self.residual_map_prefers_cylinder(g):
             c = self._active_cylinder_entry()
-            if c is None:
-                self._clear_uv_plot("No cylinders in fit.")
-                return
+            return "No cylinders in fit." if c is None else (g, c, "cylinder")
+        p = self.active_plane_entry()
+        return "No planes in fit." if p is None else (g, p, "plane")
+
+    def _schedule_uv(self) -> None:
+        """Compute the missing map soon, outside the notification or pump that asked (once)."""
+        if self._uv_scheduled:
+            return
+        self._uv_scheduled = True
+        QTimer.singleShot(0, self.win, self._on_uv_timer)
+
+    def _on_uv_timer(self) -> None:
+        self._uv_scheduled = False
+        if self.win._closed:
+            return
+        # refused while an action pumps; the views are re-synced after it, which asks again
+        self.win._guard(self.run_pending_uv, busy=False)
+
+    def run_pending_uv(self) -> None:
+        """Compute the active entity's map if it is missing (off the UI thread) and draw it. Runs
+        outside notifications and pumps (a timer through ``_guard``, or a user action)."""
+        target = self._uv_target()
+        if isinstance(target, str):
+            return
+        g, entry, kind = target
+        try:
+            if self._uv_state(g, entry, kind) == "missing":
+                self.ensure_uv(g, entry, kind)
+        finally:  # drawn whatever came out (a failure is remembered in the slot and shown)
+            self.show_uv_for_selection()
+
+    def show_uv_for_selection(self):
+        """Show the residual map and histogram of the active plane or cylinder from its slot. Never
+        computes (it runs in model notifications): missing data is scheduled (run_pending_uv)."""
+        target = self._uv_target()
+        if isinstance(target, str):
+            self._clear_uv_plot(target)
+            return
+        g, entry, kind = target
+        if kind == "cylinder":
             self._uv_rect = None
             self._remove_uv_roi()
-            title = f"{g['name']} / cyl{int(c.get('cylinder_index', 0))}"
-            uv = self._ensure_cylinder_uv(g, c)
-            if uv is None:
-                self._clear_uv_plot("Not enough inliers for cylinder residual map.")
-                return
-            hist = self.win._aux(c).get("residual_hist")
-            mad_um = float(c.get("mad_sigma_mm") or 0.0) * 1e3
-            status = str(c.get("status", ""))
-            self._draw_uv(
-                uv,
-                hist,
-                title=title,
-                mad_um=mad_um,
-                status=status,
-                plane_entry=c,
-                kind="cylinder",
-            )
-            self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed
+            title = f"{g['name']} / cyl{int(entry.get('cylinder_index', 0))}"
+        else:
+            title = f"{g['name']} / {plane_label(entry)}"
+            self._restore_uv_rect_from_plane(entry)
+        state = self._uv_state(g, entry, kind)
+        if state == "missing":
+            same = (self.win.active_group_id, kind, entity_signature(entry)) == self._uv_shown_key
+            self._clear_uv_plot(f"computing the residual map of {title} ...", keep_zoom=same)
+            self._schedule_uv()
             return
-        p = self.active_plane_entry()
-        if p is None:
-            self._clear_uv_plot("No planes in fit.")
+        if state == "none":
+            self._clear_uv_plot(str(self.win._aux_peek(entry).get("uv_none")))
             return
-        title = f"{g['name']} / {plane_label(p)}"
-        self._restore_uv_rect_from_plane(p)
-        base_uv = self._ensure_plane_uv(g, p)
-        if base_uv is None:
-            self._clear_uv_plot("Not enough inliers for residual plots.")
-            return
-        uv = self._active_uv_map(p) or base_uv
-        hist = self._hist_for_current_uv_rect(p)
-        mad_um = float(p["mad_sigma_mm"]) * 1e3
-        status = str(p.get("status", ""))
-        self._draw_uv(
-            uv,
-            hist,
-            title=title,
-            mad_um=mad_um,
-            status=status,
-            plane_entry=p,
-            kind="plane",
-        )
+        slot = self.win._aux(entry)
+        if kind == "cylinder":
+            uv, hist = slot["uv"], slot.get("residual_hist")
+            mad_um = float(entry.get("mad_sigma_mm") or 0.0) * 1e3
+        else:
+            uv = self._active_uv_map(entry) or slot["uv"]
+            hist = self._hist_for_current_uv_rect(entry)
+            mad_um = float(entry["mad_sigma_mm"]) * 1e3
+        self._draw_uv(uv, hist, title=title, mad_um=mad_um, status=str(entry.get("status", "")),
+                      plane_entry=entry, kind=kind)
         self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed

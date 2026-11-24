@@ -88,6 +88,8 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         pass
 
     def _guard(self, fn, *, busy=True):
+        if self._pumping:  # as the window: an action from inside another's pump is refused
+            return False
         return fn()
 
     def circles(self):
@@ -102,7 +104,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
 def _window(qapp, features, normal):
     pts = _face(features)
     w = _Harness(pts, Plane(np.asarray(normal, float), 0.0))
-    w.uv_panel.show_uv_for_selection()
+    w.uv_panel.run_pending_uv()  # as the timer the drawing queued does: computes the map, draws it
     return w
 
 
@@ -290,7 +292,7 @@ def _rim_window(qapp, centers, face_lift=0.0, ring_hole=False, print_hole=False)
         if print_hole:
             pts = pts[np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) >= 0.72 * R]
     w = _Harness(pts, Plane(np.array([0.0, 0.0, 1.0]), 0.0))
-    w.uv_panel.show_uv_for_selection()
+    w.uv_panel.run_pending_uv()
     return w
 
 
@@ -528,3 +530,79 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
     assert moved < 1.0 and c["dot"]["height_mm"] is not None and c.get("rim_check") is not None
     assert any("by hand" in m and "moved 2.9" in m or "moved 3.0" in m for m in w.status_messages), w.status_messages[-2:]
 
+
+
+# ---------------------------------------------------------------- u-v map: drawn from its slot, computed outside notifications
+
+
+def _count_uv_computations(monkeypatch):
+    import cloudet.ui.uv_panel as uv_mod
+
+    calls = []
+    real = uv_mod.plane_uv_data
+    monkeypatch.setattr(uv_mod, "plane_uv_data", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    return calls
+
+
+def test_a_model_notification_draws_the_map_but_never_computes_it(qapp, monkeypatch):
+    """Drawing (in model notifications) only schedules a missing map; the deferred run computes it
+    once, and later notifications draw it without computing or even slicing the points."""
+    w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    calls = _count_uv_computations(monkeypatch)
+    w.model.select(0)  # a notification: the map is missing
+    w.model.select(0, "plane", 0)
+    assert calls == [] and w.uv_panel._uv_scheduled and not w.uv_panel._uv_current
+    w.uv_panel.run_pending_uv()  # what the queued timer runs
+    assert calls == [1] and w.uv_panel._uv_current
+    built = []
+    real_computation = w.uv_panel._uv_computation
+    monkeypatch.setattr(w.uv_panel, "_uv_computation", lambda *a: (built.append(1), real_computation(*a))[1])
+    w.model.select(0)
+    w.model.select(0, "plane", 0)  # fresh: drawn from the slot
+    assert calls == [1] and built == [] and w.uv_panel._uv_current
+
+
+def test_a_failed_map_is_reported_once_and_not_computed_again(qapp, monkeypatch):
+    import cloudet.ui.uv_panel as uv_mod
+
+    w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
+    calls = []
+
+    def broken(*a, **k):
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(uv_mod, "plane_uv_data", broken)
+    with pytest.raises(RuntimeError):  # through _guard in the window: reported once
+        w.uv_panel.run_pending_uv()
+    assert "Residual map failed: boom" in w.uv_panel.uv_meta_label.text()
+    for _ in range(3):  # later notifications and runs keep the failure for the same inputs
+        w.model.select(0)
+        w.model.select(0, "plane", 0)
+        w.uv_panel.run_pending_uv()
+    assert calls == [1]
+
+
+def test_a_new_display_range_rebuilds_the_histogram_with_it(qapp):
+    w = _window(qapp, [], [0, 0, 1])
+    p = w.groups[0]["fit"]["planes"][0]
+    w.uv_panel.uv_range_spin.setValue(200)
+    w.uv_panel._apply_uv_display_settings()
+    assert w._aux(p)["residual_hist"]["threshold_mm"] == pytest.approx(0.2)
+    assert w._aux(p)["uv"]["vlim_mm"] == pytest.approx(0.2)
+
+
+def test_map_input_is_refused_while_the_map_is_not_the_active_entitys(qapp):
+    """Between a change and its map being computed, clicks and selections on the map drawn before
+    would be read in the wrong coordinates: refused."""
+    w = _window(qapp, [], [0, 0, 1])
+    w.uv_panel.uv_fit_circle_btn.setChecked(True)
+    w.uv_panel.uv_bin_mm_spin.setValue(w.uv_panel.uv_bin_mm_spin.value() * 2)  # its key changes
+    w.model.select(0)
+    w.model.select(0, "plane", 0)  # drawn: missing, scheduled
+    assert not w.uv_panel._uv_current
+    assert w.uv_panel._on_uv_click(0.0, 0.0) is False
+    w.uv_panel._apply_uv_rect(-5.0, 5.0, -5.0, 5.0)
+    assert w.uv_panel._uv_rect is None and not w.uv_panel.uv_refit_btn.isEnabled()
+    w.uv_panel.run_pending_uv()
+    assert w.uv_panel._uv_current

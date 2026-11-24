@@ -274,6 +274,7 @@ class WindowState:
     _unreadable_reported: Any = frozenset()
     _input_gate: Any = None
     _pumping: int = 0
+    _closed: bool = False  # the window was closed: work queued by timers does nothing
     _render_now: Any = None  # the plotter's own render (see _install_render_hold)
     _render_hold: int = 0
     _render_pending: bool = False

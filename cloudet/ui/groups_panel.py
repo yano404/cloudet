@@ -2183,9 +2183,8 @@ class GroupsPanel:
         fit["cylinders"] = [entry]
         fit.pop("circles", None)
         t_uv0 = time.perf_counter()
-        try:
-            mask = res.inlier_mask
-            self.win.uv_panel._cache_uv_for_cylinder(pts, entry, mask)
+        try:  # the map from the fit's inliers (entry["inlier_local"]), drawn once the fit is stored
+            self.win.uv_panel.ensure_uv(g, entry, "cylinder")
         except Exception as e:  # the fit is kept without its residual map
             report_exception(e, "cylinder residual map")
         with self.win.model.transaction():
@@ -2273,11 +2272,8 @@ class GroupsPanel:
         # Keep UV-fitted circles; drop cylinder if switching back to plane.
         fit.setdefault("circles", list(fit.get("circles") or []))
         fit.pop("cylinders", None)
-        for entry in fit["planes"]:
-            # Residual map uses a wider height band than fit inliers so
-            # sticker tops (~0.15–0.3 mm) still appear on the u–v map.
-            map_mask = self.win.uv_panel._plane_residual_map_mask(pts, entry)
-            self.win.uv_panel._cache_uv_for_plane(pts, entry, map_mask)
+        for entry in fit["planes"]:  # their maps, drawn once the fit is stored
+            self.win.uv_panel.ensure_uv(g, entry, "plane")
         with self.win.model.transaction():
             self.win.model.update_group(g["id"], fit=fit)
             if g["id"] == self.win.active_group_id:
