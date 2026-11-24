@@ -27,6 +27,12 @@ cloudet --version                   # print version
 cloudet --cloud /path/to/scan.ply   # launch the GUI
 ```
 
+`pytest` includes real-window scenarios (`tests/test_app_window_e2e.py`) on
+macOS (`QT_QPA_PLATFORM=cocoa`) or Linux with a display; `CLOUDET_GUI_E2E=0`
+skips them. GitHub Actions (`.github/workflows/tests.yml`) runs the unit
+tests on Windows and macOS on every push and pull request; the real-window
+scenarios run locally only.
+
 ## GPU setup (optional)
 
 3D rendering already uses the GPU via VTK/OpenGL.
