@@ -107,9 +107,10 @@ class PairPanel:
         row = QHBoxLayout(w)
         row.setContentsMargins(8, 6, 8, 6)
         row.setSpacing(10)
-        # left: the pair and the summary
+        # left: the pair and the summary (scrolls by itself; the plots keep the dock's height)
+        from PySide6.QtWidgets import QScrollArea
+
         left = QWidget()
-        left.setMaximumWidth(380)
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(4)
@@ -118,6 +119,9 @@ class PairPanel:
         lv.addWidget(title)
         g = QGridLayout()
         self.a_combo, self.b_combo = QComboBox(), QComboBox()
+        for combo in (self.a_combo, self.b_combo):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(7)
         g.addWidget(QLabel("A (datum)"), 0, 0)
         g.addWidget(self.a_combo, 0, 1)
         g.addWidget(QLabel("B"), 1, 0)
@@ -128,6 +132,8 @@ class PairPanel:
         swap.clicked.connect(lambda: self.win._guard(self.swap))
         g.addWidget(swap, 0, 2, 2, 1)
         self.edge_combo = QComboBox()
+        self.edge_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.edge_combo.setMinimumContentsLength(10)
         self.edge_combo.setToolTip("An ICP edge (χ²/dof) gives A and B")
         self.edge_combo.activated.connect(lambda i: self.win._guard(lambda: self._edge_chosen(i), busy=False))
         g.addWidget(QLabel("from edge"), 2, 0)
@@ -154,7 +160,14 @@ class PairPanel:
         self.summary_grid.setVerticalSpacing(2)
         lv.addWidget(box)
         lv.addStretch(1)
-        row.addWidget(left, 0)
+        left_scroll = QScrollArea()
+        left_scroll.setWidget(left)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # wraps instead of running off
+        left_scroll.setMinimumWidth(300)
+        left_scroll.setMaximumWidth(400)
+        row.addWidget(left_scroll, 0)
         # middle: the map
         mid = QWidget()
         mv = QVBoxLayout(mid)
@@ -198,10 +211,11 @@ class PairPanel:
         self.along_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._along_changed, busy=False))
         rh.addWidget(self.along_combo)
         rv.addLayout(rh)
+        self.section_key = QLabel("")
+        rv.addWidget(self.section_key)
         self.section_plot = pg.PlotWidget()
         self.section_plot.setBackground("w")
-        self.section_plot.addLegend(offset=(10, 10))
-        self.section_plot.setLabel("left", "height above the datum (µm), ↑ nearer to you")
+        self.section_plot.setLabel("left", "height (µm), ↑ nearer")
         self.section_plot.setLabel("bottom", "u (mm)")
         self.section_plot.showGrid(x=True, y=True, alpha=0.3)
         self.section_plot.setMinimumSize(260, 140)
@@ -317,20 +331,21 @@ class PairPanel:
         self.win._guard(lambda: self.pick_at(np.asarray(point, dtype=np.float64)), busy=False)
 
     def snap(self, x) -> np.ndarray:
-        """The pick moved onto the nearest shown point of A or B along the view ray (within SNAP_MM)."""
+        """The pick moved onto a shown point along the view ray (within SNAP_MM): A's nearest the camera
+        (the datum is A's surface), else B's (then A does not see the place, and says so)."""
         a, b = self.pair()
-        P = np.vstack([self._display(a), self._display(b)])
         cam = np.asarray(self.win.plotter.camera.position, dtype=np.float64)
         d = np.asarray(x, dtype=np.float64) - cam
         d /= np.linalg.norm(d)
-        q = P - cam
-        t = q @ d
-        off = np.linalg.norm(q - t[:, None] * d, axis=1)
-        near = (off <= SNAP_MM) & (t > 0)
-        if not near.any():
-            raise UserError("no point of A or B there: pick on their surface")
-        k = np.flatnonzero(near)[np.argmin(t[near])]
-        return P[k]
+        for sid in (a, b):
+            P = self._display(sid)
+            q = P - cam
+            t = q @ d
+            off = np.linalg.norm(q - t[:, None] * d, axis=1)
+            near = (off <= SNAP_MM) & (t > 0)
+            if near.any():
+                return P[np.flatnonzero(near)[np.argmin(t[near])]]
+        raise UserError("no point of A or B there: pick on their surface")
 
     def pick_at(self, point) -> None:
         """A pick in Pair mode: the place, the camera's direction, then the gap there."""
@@ -379,6 +394,9 @@ class PairPanel:
         self.section = section(r, row=j) if self.along() == "u" else section(r, col=i)
         self.status_label.setText(f"{b} against {a} at ({x[0]:.0f}, {x[1]:.0f}, {x[2]:.0f}); click the map for "
                                   "another row or column")
+        s = r.summary
+        self.win._status(f"pair {a}–{b}: " + (f"median {s['median_um']:+.0f} µm, {s['words']}" if "median_um" in s
+                                              else s.get("note", "")))
         self._show()
 
     def swap(self) -> None:
@@ -465,8 +483,11 @@ class PairPanel:
         grid = self.summary_grid
         while grid.count():
             item = grid.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+            w = item.widget()
+            if w is not None:  # gone now, not when the deferred delete runs
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         if self.result is None:
             return
         for k, (label, text, warn) in enumerate(summary_lines(self.result)):
@@ -500,7 +521,7 @@ class PairPanel:
         rect = QRectF(i.min() * r.bin_mm, j.min() * r.bin_mm, ni * r.bin_mm, nj * r.bin_mm)
         foot = np.full((ni, nj), np.nan)
         foot[i - i.min(), j - j.min()] = 0.0
-        grey = pg.ImageItem(foot)
+        grey = pg.ImageItem(foot, axisOrder="col-major")  # [u, v]: u right, v up (whatever the global order)
         grey.setLookupTable(np.array([[225, 225, 225, 255]] * 256, dtype=np.uint8))
         grey.setLevels([0, 1])
         grey.setRect(rect)
@@ -509,7 +530,7 @@ class PairPanel:
         has = r.has
         vals[i[has] - i.min(), j[has] - j.min()] = r.d[has] * 1e3
         lim = float(self.lim_spin.value())
-        img = pg.ImageItem(vals)
+        img = pg.ImageItem(vals, axisOrder="col-major")
         img.setLookupTable(_rdbu_r_colormap().getLookupTable(nPts=256))
         img.setLevels([-lim, lim])
         img.setRect(rect)
@@ -533,6 +554,7 @@ class PairPanel:
         s, r = self.section, self.result
         if s is None or r is None:
             self.section_title.setText("Section through one bin row: raw points and per-bin medians")
+            self.section_key.setText("")
             return
         from cloudet.registration.pair_diff import words
 
@@ -541,6 +563,8 @@ class PairPanel:
         gap = (f"gap median {s.d_median_um:+.0f} µm: {words(s.d_median_um)}" if s.d_median_um is not None
                else "no bin with both scans")
         self.section_title.setText(f"Section, {where}: raw points of these bins and their medians — {gap}")
+        self.section_key.setText(f"<span style='color:{COLOUR_A}'>● {r.a} (A)</span> &nbsp; "
+                                 f"<span style='color:{COLOUR_B}'>● {r.b} (B)</span> &nbsp; lines: median per bin")
         plot.setLabel("bottom", f"{s.along} (mm)")
         rng = np.random.default_rng(0)
         for name, ss, hh, line, col in ((r.a, s.a_s, s.a_h, s.h_a, COLOUR_A), (r.b, s.b_s, s.b_h, s.h_b, COLOUR_B)):
@@ -549,7 +573,7 @@ class PairPanel:
                 c = pg.mkColor(col)
                 c.setAlpha(90)
                 plot.plot(ss[k], hh[k], pen=None, symbol="o", symbolSize=3, symbolPen=None, symbolBrush=c)
-            plot.plot(s.bins_s, line, pen=pg.mkPen(col, width=2.5), name=f"{name}: median per bin", connect="finite")
+            plot.plot(s.bins_s, line, pen=pg.mkPen(col, width=2.5), connect="finite")
 
     # ------------------------------------------------------------------ the view (listener)
 

@@ -40,6 +40,9 @@ from cloudet.ui.workspace import (
 )
 
 
+# Docks that scroll their parts themselves (their plots keep the dock's size).
+_OWN_SCROLLING = ("pair_dock",)
+
 # Dock attributes controlled by the workspace (right-side tables / maps).
 _WS_RIGHT_DOCKS = (
     "uv_dock",
@@ -424,6 +427,8 @@ class WorkspacePanel:
                 self.win.tabifyDockWidget(docks[0], d)
             if docks:
                 docks[0].raise_()
+            if docks and area == Qt.BottomDockWidgetArea:  # the bottom band: about 40 % of the window
+                self.win.resizeDocks([docks[0]], [max(220, int(self.win.height() * 0.4))], Qt.Vertical)
         self._ws_apply_docks()
 
     def reset_layout(self) -> None:
@@ -441,7 +446,7 @@ class WorkspacePanel:
 
         for attr in (*_WS_RIGHT_DOCKS, "browser_dock", "groups_dock"):
             dock = getattr(self.win, attr, None)
-            if dock is None or dock.widget() is None or isinstance(dock.widget(), QScrollArea):
+            if attr in _OWN_SCROLLING or dock is None or dock.widget() is None or isinstance(dock.widget(), QScrollArea):
                 continue
             inner = dock.widget()
             scroll = QScrollArea()

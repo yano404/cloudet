@@ -1824,7 +1824,11 @@ def layout_rules(tmp: Path) -> None:
             docks = [getattr(win, a) for a in group if getattr(win, a, None) is not None]
             for d in docks:
                 assert d.isVisible() and not d.isFloating(), (ws, d.objectName())
-                assert isinstance(d.widget(), QScrollArea), (ws, d.objectName())
+                # every dock scrolls; the Pair dock scrolls its controls itself (its plots keep the dock's size)
+                scrolls = d.widget().findChildren(QScrollArea) if d.objectName() == "dockPair" else [d.widget()]
+                assert any(isinstance(w, QScrollArea) for w in scrolls), (ws, d.objectName())
+                if d.objectName() == "dockPair":  # the plots fit the band at the smallest size
+                    assert win.pair_panel.map_plot.height() >= 140 and win.pair_panel.section_plot.height() >= 140
             for d in docks[1:]:
                 assert d in win.tabifiedDockWidgets(docks[0]), (ws, d.objectName(), "stacked, not tabbed")
     # Measure: the user moves a dock out; Reset layout puts it back
@@ -1905,6 +1909,12 @@ def pair_mode(tmp: Path) -> None:
     assert ("in front" in r.summary["words"]) == above
     labels = [pp.summary_grid.itemAt(k).widget().text() for k in range(pp.summary_grid.count())]
     assert any("a/G0/p0" in t for t in labels) and any(r.summary["words"] in t for t in labels)
+    # the map's image: first index u (right), second v (up), whatever pyqtgraph's global order
+    img = pp._map_img
+    assert img.axisOrder == "col-major"
+    k = int(np.flatnonzero(r.has)[0])
+    assert img.image[r.bins_i[k] - r.bins_i.min(), r.bins_j[k] - r.bins_j.min()] == r.d[k] * 1e3
+    assert img.image.shape == (np.ptp(r.bins_i) + 1, np.ptp(r.bins_j) + 1)
     APP.processEvents()
     row_actor = win.plotter.actors.get("pair_row")
     assert row_actor is not None and win.plotter.actors.get("pair_outline") is not None
