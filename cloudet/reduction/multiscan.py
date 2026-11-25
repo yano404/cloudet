@@ -615,6 +615,22 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
 # --------------------------------------------------------------------------- entry points
 
 
+def _saved_perfect_photogrammetry(root: Path, reg: dict, pose: PoseCovariance) -> tuple[PoseCovariance | None, str]:
+    """The perfect-photogrammetry pose covariance saved with this registration (run.adjust_project), or
+    None and why."""
+    from cloudet.registration.run import perfect_photogrammetry_path
+
+    path = perfect_photogrammetry_path(root)
+    if not path.is_file():
+        return None, "its covariance was not saved with the registration (adjust again)"
+    with np.load(path, allow_pickle=False) as z:
+        if str(z["transforms_created"]) != str(reg.get("created")):
+            return None, "the saved covariance is of another registration (adjust again)"
+        cols = dict(zip([str(s) for s in z["scan_ids"]], [int(c) for c in z["scan_columns"]]))
+        return PoseCovariance(np.asarray(z["covariance"], float), np.asarray(z["origin"], float), cols,
+                              pose.transforms), ""
+
+
 def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
                             include_cross: bool = True, model_out: list | None = None):
     """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
@@ -624,8 +640,6 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
 
     from cloudet.project.store import load_settings
     from cloudet.reduction.session import _check_recipe, export_reduction_result
-    from cloudet.registration.faces import _perfect_photogrammetry_pose
-
     root = Path(root)
     recipe = copy.deepcopy(recipe)
     _check_recipe(recipe)
@@ -660,12 +674,10 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
              "plane fit: offset δ² + σ_point²/N along the normal, and tilt from the face's regions (block_mm; "
              "their measured scatter, or δ when too few to measure)"]
     perfect = None
-    if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
-        markers = root / "registration" / "markers.json"
-        if markers.is_file() and markers.stat().st_mtime > tpath.stat().st_mtime:
-            notes.append("photogrammetry share not given: markers.json changed after the registration (adjust again)")
-        else:
-            perfect = _perfect_photogrammetry_pose(root, params)
+    if (reg.get("photogrammetry") or {}).get("points"):
+        perfect, why = _saved_perfect_photogrammetry(root, reg, pose)
+        if why:
+            notes.append(f"photogrammetry share not given: {why}")
     sess, unc, y0 = _propagate(recipe, model, records, perfect)
     result = export_reduction_result(sess, source_project=str(root.resolve()), export=recipe.get("export"),
                                      aligned_frame=sess.rigid_frame())

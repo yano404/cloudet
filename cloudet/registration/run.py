@@ -95,6 +95,12 @@ def covariance_path(root: str | Path, name: str = "") -> Path:
     return registration_dir(root) / f"covariance{_suffix(name)}.npz"
 
 
+def perfect_photogrammetry_path(root: str | Path, name: str = "") -> Path:
+    """The pose covariance of the same adjustment with a perfect photogrammetry (saved with it when it
+    uses photogrammetry; the photogrammetry share of an uncertainty is the difference)."""
+    return registration_dir(root) / f"covariance_perfect_photogrammetry{_suffix(name)}.npz"
+
+
 # ---------------------------------------------------------------- edges
 
 
@@ -394,6 +400,9 @@ class RegistrationResult:
     adjustment: Adjustment
     params: RegistrationParams
     edge_status: dict[tuple[str, str], tuple[bool, str]]
+    # The same adjustment with the photogrammetry's covariance × 1e-6 and its class held (None when the
+    # adjustment uses no photogrammetry).
+    perfect_photogrammetry: Adjustment | None = None
 
 
 def accepted_edges(edges: EdgeSet | None, params: RegistrationParams) -> tuple[list, dict]:
@@ -436,6 +445,7 @@ def adjust_project(
 
     from cloudet.registration.photogrammetry import photogrammetry_observations
 
+    photo = photogrammetry_observations(root, params, markers)
     result = adjust(
         scans,
         with_sticker_sigmas(markers, params),
@@ -443,9 +453,22 @@ def adjust_project(
         centers=edges.centers or None,
         variance_components=params.variance_components,
         fixed_variance=held_classes(params),
-        photogrammetry=photogrammetry_observations(root, params, markers),
+        photogrammetry=photo,
     )
-    out = RegistrationResult(result, params, status)
+    perfect = None
+    if photo is not None and result.photogrammetry is not None and result.photogrammetry.covariance.size:
+        # The same inputs with a perfect photogrammetry, for the photogrammetry share of uncertainties
+        # (reduce across scans reads it instead of adjusting again).
+        perfect = adjust(
+            scans,
+            with_sticker_sigmas(markers, params),
+            use,
+            centers=edges.centers or None,
+            variance_components=params.variance_components,
+            fixed_variance=tuple(held_classes(params)) + ("photogrammetry",),
+            photogrammetry=replace(photo, covariance=photo.covariance * 1e-6),
+        )
+    out = RegistrationResult(result, params, status, perfect)
     if save:
         save_registration(root, out)
     return out
@@ -570,6 +593,17 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         doc["photogrammetry"] = (_photogrammetry(a.photogrammetry) if a.photogrammetry.covariance.size
                                  else {"unused": list(a.photogrammetry.unused), "points": []})
     path = write_json_atomic(transforms_path(root, name), doc)
+    perfect_path = perfect_photogrammetry_path(root, name)
+    if res.perfect_photogrammetry is None:
+        perfect_path.unlink(missing_ok=True)  # it would belong to an earlier registration
+    else:
+        p = res.perfect_photogrammetry
+        tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
+        np.savez(tmp, covariance=p.covariance, origin=p.origin,
+                 scan_ids=np.array(list(p.scan_columns), dtype=str),
+                 scan_columns=np.array(list(p.scan_columns.values()), dtype=np.int64),
+                 transforms_created=np.array(doc["created"]))
+        os.replace(tmp, perfect_path)
     cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")
     np.savez(

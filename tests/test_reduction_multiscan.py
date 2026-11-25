@@ -174,13 +174,30 @@ def test_merging_the_face_over_scans_changes_its_1sigma(tmp_path):
     assert three["fit_mm"] < one["fit_mm"]  # three independent fits of one face
 
 
-def test_the_photogrammetry_share_of_the_connection(tmp_path):
+def test_the_photogrammetry_share_of_the_connection(tmp_path, monkeypatch):
+    """From the perfect-photogrammetry covariance saved with the adjustment: Reduce adjusts nothing."""
+    import importlib
+
+    import cloudet.registration.faces as faces_mod
+    import cloudet.registration.run as run_mod
+
+    adjust_mod = importlib.import_module("cloudet.registration.adjust")  # the package exports a function of that name
+
     root = _project(tmp_path, photo=True)
+    no_photo = _project(tmp_path / "np")
+    assert (root / "registration" / "covariance_perfect_photogrammetry.npz").is_file()
+
+    def no_adjust(*a, **k):
+        raise AssertionError("Reduce must not adjust")
+
+    monkeypatch.setattr(adjust_mod, "adjust", no_adjust)
+    monkeypatch.setattr(run_mod, "adjust", no_adjust)
+    monkeypatch.setattr(faces_mod, "_perfect_photogrammetry_pose", no_adjust)
     res = run_multiscan_reduction(root, _recipe())
     s = _measure(res, "d")["sigma"]
     assert res.uncertainty["photogrammetry"] and s["photogrammetry_mm"] is not None
     assert 0.0 <= s["photogrammetry_mm"] <= s["connection_mm"] + 1e-12
-    assert _measure(run_multiscan_reduction(_project(tmp_path / "np"), _recipe()), "d")["sigma"]["photogrammetry_mm"] is None
+    assert _measure(run_multiscan_reduction(no_photo, _recipe()), "d")["sigma"]["photogrammetry_mm"] is None
 
 
 # --------------------------------------------------------------------------- output, staleness, suggestions
@@ -426,3 +443,30 @@ def test_line_and_point_fit_parts_match_monte_carlo_of_offset_and_tilt_errors(tm
         mc = np.cov(ys[:, lay.rows[key]][:, :head].T)
         assert np.sqrt(v @ mc @ v) == pytest.approx(rec["sigma"]["fit_mm"], rel=0.1), key
     assert res.lines["L"]["sigma"]["tilt_urad"] > 0
+
+
+
+def test_without_a_saved_perfect_photogrammetry_covariance_the_share_is_not_given(tmp_path):
+    root = _project(tmp_path, photo=True)
+    perfect = root / "registration" / "covariance_perfect_photogrammetry.npz"
+    z = dict(np.load(perfect))
+    z["transforms_created"] = np.array("2000-01-01T00:00:00+00:00")  # saved with another registration
+    np.savez(perfect, **z)
+    res = run_multiscan_reduction(root, _recipe())
+    assert _measure(res, "d")["sigma"]["photogrammetry_mm"] is None
+    assert any("another registration" in n for n in res.uncertainty["notes"])
+    perfect.unlink()
+    res = run_multiscan_reduction(root, _recipe())
+    assert _measure(res, "d")["sigma"]["photogrammetry_mm"] is None
+    assert any("not saved" in n for n in res.uncertainty["notes"])
+
+
+def test_an_adjustment_without_photogrammetry_leaves_no_perfect_covariance(tmp_path):
+    from cloudet.registration.run import EdgeSet, adjust_project
+
+    root = _project(tmp_path, photo=True)
+    perfect = root / "registration" / "covariance_perfect_photogrammetry.npz"
+    assert perfect.is_file()
+    (root / "registration" / "photogrammetry.json").unlink()
+    adjust_project(root, tf.PARAMS, EdgeSet())
+    assert not perfect.exists()  # it would belong to the previous registration
