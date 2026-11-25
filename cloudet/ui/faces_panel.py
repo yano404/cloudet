@@ -286,6 +286,7 @@ class FacesPanel:
         if on:
             self.win.scans_panel.preload_overlay(sid)  # off the UI thread; the window keeps painting
         self.win.scans_panel.set_overlay(sid, on)
+        self.fill_scans()  # the checkboxes say what is shown
         if on:
             self.refresh()
         else:

@@ -166,12 +166,17 @@ def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: 
                 continue
             found, _bad = scan_group_files(_groups_dir(root, s.id, ph).parent)
             for g in found:
-                groups[(s.id, str(g.doc.get("name", f"G{g.doc.get('group_id')}")))] = g.doc
+                n_group = None
+                if g.indices is not None:  # the group's point count, without reading its points
+                    try:
+                        n_group = int(np.load(g.indices, mmap_mode="r").shape[0])
+                    except (OSError, ValueError):
+                        n_group = None
+                groups[(s.id, str(g.doc.get("name", f"G{g.doc.get('group_id')}")))] = (g.doc, n_group)
         for p, pts, known in _face_planes(root, ph, scans):
-            doc = groups.get((p.scan, p.group), {})
+            doc, n_group = groups.get((p.scan, p.group), ({}, None))
             planes = (doc.get("fit") or {}).get("planes") or []
             entry = next((x for x in planes if int(x.get("plane_index", 0)) == p.plane_index), {})
-            n_group = int(doc.get("n_points") or 0) or None
             out[(p.scan, ph, p.group, p.plane_index)] = (p, {
                 "n_points": p.n_points, "inliers_known": bool(known),
                 "inlier_fraction": (len(pts) / n_group) if (known and n_group) else None,

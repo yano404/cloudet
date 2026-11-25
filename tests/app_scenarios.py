@@ -1803,6 +1803,7 @@ def faces_named_across_scans(tmp: Path) -> None:
     for sid in ("b", "c"):
         win._guard(lambda s=sid: fp.show_scan(s, True))
     APP.processEvents()
+    assert [fp.scan_table.cellWidget(i, 1).isChecked() for i in range(3)] == [True, True, True]  # a open, b c shown
     assert win.plotter.actors.get("faces_layer") is not None
     assert {k[0] for k in fp.planes} == {"a", "b", "c"} and ("b", "register", "R_b", 0) in fp.planes
     # a pick on scan c's plane Y_c (another scan than the open one; in the view: its drawn inlier point)

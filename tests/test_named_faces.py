@@ -101,6 +101,8 @@ def test_same_name_planes_are_compared_in_the_registered_frame(tmp_path):
     root = _project(tmp_path)
     f, planes = _named(root)
     rows = compare_members(root, f, "floor", planes)
+    q = planes[("a", "register", "R_a", 0)][1]
+    assert q["inlier_fraction"] == pytest.approx(1.0) and q["mad_um"] == pytest.approx(30.0)
     assert len(rows) == 3
     for r in rows:
         assert abs(r["diff_um"]) < 30 and r["angle_deg"] < 0.05 and r["sigma_um"] > 0
