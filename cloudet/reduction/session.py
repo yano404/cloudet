@@ -55,6 +55,7 @@ from cloudet.reduction.frame import (
 )
 from cloudet.core.plane import Plane
 from cloudet.project.schema import (
+    MULTISCAN_RECIPE_VERSION,
     RECIPE_VERSION,
     migrate_construct_step,
     migrate_measure_spec,
@@ -232,7 +233,7 @@ class ReductionResult:
 def load_recipe(path: str | Path) -> dict:
     with open(path, encoding="utf-8") as f:
         doc = json.load(f)
-    if int(doc.get("version", 1)) > RECIPE_VERSION:
+    if int(doc.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {doc.get('version')}")
     if doc.get("units", "mm") != "mm":
         raise ValueError(f"recipe units must be mm, got {doc.get('units')!r}")
@@ -822,7 +823,7 @@ def _check_recipe(recipe: dict) -> None:
         raise ValueError("recipe must be an object")
     if "faces" not in recipe and "planes" in recipe:
         raise ValueError("this looks like geometry.json; load a recipe.json instead")
-    if int(recipe.get("version", 1)) > RECIPE_VERSION:
+    if int(recipe.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {recipe.get('version')}")
     migrated = migrate_recipe(recipe)
     recipe.clear()
@@ -2226,8 +2227,9 @@ class ReductionSession:
         if not self._face_specs:
             raise ValueError("no scanned faces bound")
         ids = list(self._store.keys()) if export is None else list(export)
+        names_scan = any(isinstance(s, dict) and ("scan" in s or "scans" in s) for s in self._face_specs.values())
         out = {
-            "version": RECIPE_VERSION,
+            "version": MULTISCAN_RECIPE_VERSION if names_scan else RECIPE_VERSION,
             "units": "mm",
             "faces": dict(self._face_specs),
             "construct": [dict(s) for s in self._construct],

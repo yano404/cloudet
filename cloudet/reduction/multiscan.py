@@ -68,6 +68,11 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
     named = {a: s for a, s in faces.items() if isinstance(s, dict) and ("scan" in s or "scans" in s)}
     if not named:
         return None
+    from cloudet.project.schema import MULTISCAN_RECIPE_VERSION
+
+    if int(recipe.get("version", 1)) < MULTISCAN_RECIPE_VERSION:
+        raise ValueError(f"faces {sorted(named)} name scans: such a recipe is version {MULTISCAN_RECIPE_VERSION} "
+                         f"(older cloudet must refuse it), not {recipe.get('version', 1)}")
     if len(named) != len(faces):
         plain = sorted(set(faces) - set(named))
         raise ValueError(f"faces {plain} name no scan while others do: in a multi-scan recipe every face names "
@@ -100,6 +105,7 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
 class _Resolved:
     face: FacePlane
     group_json: Path  # the group's document (its hash goes in the result: a refit makes it stale)
+    points: np.ndarray  # the plane's inlier points (scan frame)
 
 
 def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, list[_Resolved]]:
@@ -119,8 +125,8 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
         if len(sources.get(key, [])) > 1:
             raise ValueError(f"{key[0]} ({phase}) has {len(sources[key])} groups named {key[1]!r}: rename one")
     planes = {}
-    for p, _pts, known in _face_planes(root, phase):
-        planes[(p.scan, p.group, p.plane_index)] = (p, known)
+    for p, pts, known in _face_planes(root, phase):
+        planes[(p.scan, p.group, p.plane_index)] = (p, known, pts)
     out: dict[str, list[_Resolved]] = {}
     for alias, obs in specs.items():
         got = []
@@ -131,12 +137,72 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
                                f"in {o['scan']} ({phase})")
             if not hit[1]:
                 raise ValueError(f"faces.{alias}: {hit[0].label} has no inlier indices (fit it again)")
-            got.append(_Resolved(hit[0], sources[(o["scan"], o["name"])][0]))
+            got.append(_Resolved(hit[0], sources[(o["scan"], o["name"])][0], hit[2]))
         out[alias] = got
     return out
 
 
 # --------------------------------------------------------------------------- model
+
+
+MIN_REGIONS_MEASURED = 6  # regions needed to measure their scatter (K − 3 ≥ 3 degrees of freedom)
+
+
+def _face_axes(plane: FacePlane) -> tuple[np.ndarray, np.ndarray, float, float]:
+    a1 = plane.corners[1] - plane.corners[0]
+    a2 = plane.corners[3] - plane.corners[0]
+    L1, L2 = float(np.linalg.norm(a1)), float(np.linalg.norm(a2))
+    return a1 / L1, a2 / L2, L1, L2
+
+
+def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: float, delta_mm: float,
+                         min_points: int = 50) -> tuple[np.ndarray, dict]:
+    """The 2 × 2 covariance (rad²) of a face's tilt about its in-plane axes ``a1``, ``a2`` (the long
+    and short sides of its inlier extent), as ``evaluate-faces --estimate-delta`` sees a face: cut
+    into regions of ``region_mm`` (at least 2 along each side), each region's mean offset has an
+    error of variance v + σ²/N_k independent between regions; the tilt is that of a plane fitted
+    to the regions' offsets (GLS; its covariance (AᵀWA)⁻¹, A = [1, u_k, v_k] about the centroid).
+    v is the regions' measured scatter about the face's own plane (K − 3 degrees of freedom, less
+    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else δ²."""
+    pts = np.asarray(points, dtype=np.float64)
+    n, c = plane.normal, plane.center
+    a1, a2, L1, L2 = _face_axes(plane)
+    n1 = max(2, int(round(L1 / float(region_mm))))
+    n2 = max(2, int(round(L2 / float(region_mm))))
+    q = pts - plane.corners[0]
+    s1, s2 = q @ a1, q @ a2
+    h = (pts - c) @ n
+    A_pts = np.c_[np.ones(len(pts)), s1, s2]
+    coef, *_ = np.linalg.lstsq(A_pts, h, rcond=None)
+    r = h - A_pts @ coef
+    cell = np.clip((s1 / L1 * n1).astype(int), 0, n1 - 1) * n2 + np.clip((s2 / L2 * n2).astype(int), 0, n2 - 1)
+    u0, v0 = float((c - plane.corners[0]) @ a1), float((c - plane.corners[0]) @ a2)
+    rows, offs, counts = [], [], []
+    for k in range(n1 * n2):
+        m = cell == k
+        if int(m.sum()) >= min_points:
+            rows.append([1.0, float(s1[m].mean()) - u0, float(s2[m].mean()) - v0])
+            offs.append(float(r[m].mean()))
+            counts.append(int(m.sum()))
+    K = len(rows)
+    sigma_point = float(plane.sigma_point_mm)
+    info = {"n_regions": K, "region_mm": float(region_mm)}
+    if K < 3:
+        raise ValueError(f"{plane.label}: {K} region(s) of {region_mm:g} mm with {min_points}+ points: its tilt "
+                         "cannot be estimated")
+    noise = sigma_point ** 2 / np.asarray(counts, dtype=np.float64)
+    if K >= MIN_REGIONS_MEASURED:
+        v = max(float(np.sum(np.square(offs))) / (K - 3) - float(noise.mean()), 0.0)
+        info.update(source="regions", region_sigma_mm=float(np.sqrt(v)))
+    else:
+        v = float(delta_mm) ** 2
+        info.update(source="delta", region_sigma_mm=float(delta_mm))
+    A = np.asarray(rows)
+    W = np.diag(1.0 / (v + noise))
+    cov = np.linalg.inv(A.T @ W @ A)[1:, 1:]
+    cov = 0.5 * (cov + cov.T)
+    info["tilt_urad"] = [float(np.sqrt(max(x, 0.0))) * 1e6 for x in np.diag(cov)]
+    return cov, info
 
 
 MAX_MERGE_ANGLE_DEG = 2.0
@@ -192,18 +258,22 @@ class _Obs:
     scan: str
     n_world: np.ndarray  # nominal, registered frame
     c_world: np.ndarray
-    fit_var: float
+    fit_var: float  # offset along the normal
+    a1_world: np.ndarray = None  # the face's in-plane axes (registered frame)
+    a2_world: np.ndarray = None
+    tilt_cov: np.ndarray = None  # 2 × 2 about a1, a2 (rad²)
 
 
 @dataclass
 class MultiScanModel:
-    """The faces of a recipe as functions of the random variables
-    ``z = [twist of every registered scan (6 each) | offset error of every observation]``."""
+    """The faces of a recipe as functions of the random variables ``z = [twist of every registered
+    scan (6 each) | per observation: offset error along its normal, tilt about its a1, a2]``."""
 
     pose: PoseCovariance
     faces: dict[str, list[FacePlane]]
     delta_mm: float
     fixed: frozenset = frozenset()  # scans fixed by the registration (no pose covariance by definition)
+    tilts: dict = field(default_factory=dict)  # face label -> 2 × 2 tilt covariance (none: no tilt error)
     include_cross: bool = True
     obs: list[_Obs] = field(init=False)
     scans: list[str] = field(init=False)
@@ -228,7 +298,10 @@ class MultiScanModel:
                 if (Plane(p.normal, 0.0).normal @ p.normal) * (Plane(r.normal, 0.0).normal @ r.normal) < 0:
                     raise ValueError(f"faces.{alias}: {p.label}'s normal changes sign convention in the registered "
                                      "frame; offsets and rotations of the recipe would reverse (not supported yet)")
-                self.obs.append(_Obs(alias, p, p.scan, r.normal, r.center, r.fit_var_mm2))
+                R = self.pose.transforms[p.scan][:3, :3]
+                a1, a2, _L1, _L2 = _face_axes(p)
+                tilt = np.asarray(self.tilts.get(p.label, np.zeros((2, 2))), dtype=np.float64)
+                self.obs.append(_Obs(alias, p, p.scan, r.normal, r.center, r.fit_var_mm2, R @ a1, R @ a2, tilt))
         self.scans = sorted({o.scan for o in self.obs if o.scan in self.pose.scan_columns})
         self.weights, self.normals, self.ref_points, self.consistency = {}, {}, {}, {}
         for alias in self.faces:
@@ -259,7 +332,7 @@ class MultiScanModel:
 
     @property
     def size(self) -> int:
-        return self.n_pose + len(self.obs)
+        return self.n_pose + 3 * len(self.obs)
 
     def pose_block(self, pose: PoseCovariance | None = None) -> np.ndarray:
         """The scans' twist covariance (registered scans in :attr:`scans` order); blocks between scans
@@ -278,7 +351,13 @@ class MultiScanModel:
         return 0.5 * (C + C.T)
 
     def fit_block(self) -> np.ndarray:
-        return np.diag([o.fit_var for o in self.obs])
+        """Per observation [offset, tilt a1, tilt a2]: its offset variance and tilt covariance."""
+        m = len(self.obs)
+        F = np.zeros((3 * m, 3 * m))
+        for k, o in enumerate(self.obs):
+            F[3 * k, 3 * k] = o.fit_var
+            F[3 * k + 1:3 * k + 3, 3 * k + 1:3 * k + 3] = o.tilt_cov
+        return F
 
     def planes(self, z: np.ndarray | None = None) -> dict[str, Plane]:
         """Every face as a registered-frame plane for the variables ``z`` (None: nominal)."""
@@ -291,13 +370,15 @@ class MultiScanModel:
             for k, o in enumerate(self.obs):
                 if o.alias != alias:
                     continue
-                n, c = o.n_world, o.c_world
+                e, t1, t2 = z[self.n_pose + 3 * k:self.n_pose + 3 * k + 3]
+                n = o.n_world + t1 * o.a1_world + t2 * o.a2_world  # the fit's tilt, about the face's centre
+                n = n / np.linalg.norm(n)
+                c = o.c_world + e * o.n_world
                 if o.scan in col:
                     xi = z[col[o.scan]:col[o.scan] + 6]
                     R = _rotation(xi[:3])
                     n = R @ n
                     c = R @ (c - o0) + o0 + xi[3:]
-                c = c + z[self.n_pose + k] * n
                 ns.append(n)
                 offs.append(c)
             ref = self.normals[alias]
@@ -422,7 +503,8 @@ def _propagate(recipe, model: MultiScanModel, records, perfect: PoseCovariance |
     nominal = _session_for(recipe, model.planes(), records)
     lay = _layout(nominal, model.ref_points)
     y0 = _outputs(nominal, lay)
-    steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(model.scans)), np.full(len(model.obs), 1e-4)]
+    steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(model.scans)),
+                  np.tile([1e-4, 1e-7, 1e-7], len(model.obs))]
     J = np.zeros((lay.size, model.size))
     kinked = np.zeros(lay.size, dtype=bool)
     for k in range(model.size):
@@ -478,6 +560,8 @@ def _sigma_of(unc: Uncertainty, key, value: float | None = None, op: str | None 
         out["axes_mm"] = [float(np.sqrt(max(x, 0.0))) for x in np.diag(T)]
     if kind != "measure":
         out["covariance"] = T.tolist()
+        out["covariance_parts"] = {part: unc.block(part, key).tolist() for part in ("connection", "fit", "photogrammetry")
+                                   if part in unc.cov}
     sig = out[f"total_{unit}"]
     if op in FOLDS and value is not None and any(abs(value - f) < 3.0 * sig for f in FOLDS[op]):
         out["note"] = "within 3σ of where the value folds (|·| or [0, 90°]): its distribution is not normal"
@@ -561,15 +645,20 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     if not np.allclose(np.asarray(reg.get("origin", pose.origin), float), pose.origin, atol=1e-6):
         raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): adjust again")
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
-    model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross)
+    tilts, tilt_info = {}, {}
+    for rs in resolved.values():
+        for r in rs:
+            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm), delta_mm=delta)
+            tilts[r.face.label], tilt_info[r.face.label] = cov, info
+    model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts)
     if model_out is not None:
         model_out.append(model)
     records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in faces}
     notes = ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
              "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
              "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
-             "not modelled, so the 1σ may be optimistic: the faces' normal-direction fit errors (tilts come from "
-             "the scan poses only); the surface error δ shared by a face and the ICP edge of the same overlap"]
+             "plane fit: offset δ² + σ_point²/N along the normal, and tilt from the face's regions (block_mm; "
+             "their measured scatter, or δ when too few to measure)"]
     perfect = None
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
         markers = root / "registration" / "markers.json"
@@ -611,6 +700,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                    for rs in resolved.values() for r in rs},
         "phase": phase,
         "delta_mm": delta,
+        "face_tilts": tilt_info,
         "photogrammetry": perfect is not None,
         "notes": notes,
     }

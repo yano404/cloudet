@@ -24,6 +24,7 @@ from cloudet.project.osfiles import glob_files
 
 __all__ = [
     "MigrationError",
+    "MULTISCAN_RECIPE_VERSION",
     "RECIPE_VERSION",
     "migrate_recipe",
     "migrate_construct_step",
@@ -43,7 +44,10 @@ __all__ = [
     "migrate_project",
 ]
 
-RECIPE_VERSION = 2
+RECIPE_VERSION = 2  # the version a single-scan recipe is written with
+# Faces may name scans ("scan" / "scans": cloudet.reduction.multiscan). Such a recipe is written with
+# this version, so an older cloudet refuses it instead of binding another scan's group of that name.
+MULTISCAN_RECIPE_VERSION = 3
 
 # recipe_op → {old_key: new_key}
 _CONSTRUCT_V1_KEYS: dict[str, dict[str, str]] = {
@@ -181,7 +185,7 @@ def migrate_recipe(doc: dict) -> dict:
     """Return a deep-copied recipe normalized to ``RECIPE_VERSION``."""
     out = copy.deepcopy(doc)
     version = int(out.get("version", 1))
-    if version > RECIPE_VERSION:
+    if version > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {version}")
     construct = out.get("construct")
     if isinstance(construct, list):
@@ -193,7 +197,7 @@ def migrate_recipe(doc: dict) -> dict:
         out["measures"] = [
             _migrate_measure_spec(m) if isinstance(m, dict) else m for m in measures
         ]
-    out["version"] = RECIPE_VERSION
+    out["version"] = max(version, RECIPE_VERSION)
     return out
 
 

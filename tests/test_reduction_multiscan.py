@@ -64,7 +64,7 @@ def _recipe(*, merged=True):
     if not merged:
         z = {"from": "group", "kind": "plane", "scan": "a", "name": "M_a"}
     return {
-        "version": 2, "units": "mm",
+        "version": 3, "units": "mm",
         "faces": {"Z": z, "X": {"from": "group", "kind": "plane", **_obs("b", "X_b")},
                   "Y": {"from": "group", "kind": "plane", **_obs("c", "Y_c")},
                   "Z2": {"from": "group", "kind": "plane", **_obs("a", "F_a2")}},
@@ -77,7 +77,7 @@ def _recipe(*, merged=True):
 def _same_scan_recipe():
     """Everything in scan b (not the fixed scan): P = F_b1 ∩ X_b ∩ Y_b, its distance to Z2_b."""
     f = {"Z": _obs("b", "F_b1"), "X": _obs("b", "X_b"), "Y": _obs("b", "Y_b"), "Z2": _obs("b", "Z2_b")}
-    return {"version": 2, "units": "mm", "faces": {k: {"from": "group", "kind": "plane", **v} for k, v in f.items()},
+    return {"version": 3, "units": "mm", "faces": {k: {"from": "group", "kind": "plane", **v} for k, v in f.items()},
             "construct": [{"op": "intersect_three_planes", "id": "P", "plane_a": "Z", "plane_b": "X", "plane_c": "Y"}],
             "measures": [{"id": "d", "op": "distance_point_plane", "point": "P", "plane": "Z2"}]}
 
@@ -95,11 +95,11 @@ def test_single_scan_recipes_are_not_taken_for_multiscan_ones():
 
 def test_a_recipe_mixing_faces_with_and_without_scans_or_naming_scans_for_cylinders_is_refused():
     with pytest.raises(ValueError, match="name no scan"):
-        scan_face_specs({"faces": {"A": {"scan": "a", "name": "G0"}, "B": {"name": "G1"}}})
+        scan_face_specs({"version": 3, "faces": {"A": {"scan": "a", "name": "G0"}, "B": {"name": "G1"}}})
     with pytest.raises(ValueError, match="only planes"):
-        scan_face_specs({"faces": {"A": {"scan": "a", "name": "G0", "kind": "cylinder"}}})
+        scan_face_specs({"version": 3, "faces": {"A": {"scan": "a", "name": "G0", "kind": "cylinder"}}})
     with pytest.raises(ValueError, match="listed twice"):
-        scan_face_specs({"faces": {"A": {"scans": [_obs("a", "G0"), _obs("a", "G0")]}}})
+        scan_face_specs({"version": 3, "faces": {"A": {"scans": [_obs("a", "G0"), _obs("a", "G0")]}}})
 
 
 # --------------------------------------------------------------------------- 1σ
@@ -317,3 +317,112 @@ def test_cli_needs_a_recipe_unless_it_checks_or_suggests(tmp_path, capsys):
     from cloudet.cli import main
 
     assert main(["reduce", str(tmp_path)]) == 2
+
+
+# --------------------------------------------------------------------------- tilt errors
+
+
+def test_face_tilt_covariance_from_regions_of_block_size_or_delta():
+    """The tilt of a face fitted to its regions' offsets: a 200 × 100 face cut into 100 mm regions
+    (2 × 2: too few to measure their scatter) gets δ per region; σ²(tilt about a1) = var / Σ v²."""
+    from cloudet.reduction.multiscan import face_tilt_covariance
+
+    rng = np.random.default_rng(2)
+    pts = tf._bumpy_face(rng, 0.0, n=20000, noise=0.01)
+    plane = tf._face_plane_of(pts, noise=0.01)
+    cov, info = face_tilt_covariance(pts, plane, region_mm=100.0, delta_mm=0.05)
+    assert info["source"] == "delta" and info["n_regions"] == 4
+    var = 0.05 ** 2 + 0.01 ** 2 / 5000
+    assert np.sqrt(cov[0, 0]) == pytest.approx(np.sqrt(var / (4 * 50.0 ** 2)), rel=0.05)  # along a1 (200 mm)
+    assert np.sqrt(cov[1, 1]) == pytest.approx(np.sqrt(var / (4 * 25.0 ** 2)), rel=0.05)  # along a2 (100 mm)
+    # 25 mm regions (8 × 4): enough to measure their scatter; a bumpy face shows its own δ
+    bumpy = tf._bumpy_face(rng, 0.08, grid=4, n=40000, noise=0.01)
+    cov_b, info_b = face_tilt_covariance(bumpy, tf._face_plane_of(bumpy, 0.01), region_mm=50.0, delta_mm=0.05)
+    assert info_b["source"] == "regions" and 0.02 < info_b["region_sigma_mm"] < 0.14  # δ/√2 ≈ 0.057, 5 dof
+    flat = tf._bumpy_face(rng, 0.0, grid=4, n=40000, noise=0.01)
+    _cov_f, info_f = face_tilt_covariance(flat, tf._face_plane_of(flat, 0.01), region_mm=50.0, delta_mm=0.05)
+    assert info_f["source"] == "regions" and info_f["region_sigma_mm"] < 0.01
+
+
+TILTED = {("a", 8, "A60", (300.0, 1100.0, 700.0), (1, 0, 0), (0, 1, 0)),
+          ("b", 8, "B60", (1000.0, 1100.0, 700.0), (0.5, 0, -0.8660254), (0, 1, 0))}
+
+
+def test_the_angle_of_faces_in_two_scans_has_the_tilt_1sigma_of_their_size_and_delta(tmp_path):
+    """Faces at 60° in scans a and b: the angle's plane-fit 1σ is that of each face's tilt about the
+    axis both normals turn around, from its size and δ (100 mm regions, 2 × 2)."""
+    root = _project(tmp_path)
+    rng = np.random.default_rng(4)
+    for sid, gid, name, c, u, v in sorted(TILTED):
+        pts, plane = tf._face(rng, c, u, v, noise=0.01)
+        plane["mad_sigma_mm"] = 0.01
+        save_group(measure_dir(root, sid), gid, name, points=pts, indices=np.arange(len(pts)) + 800,
+                   coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+    r = {"version": 3, "units": "mm",
+         "faces": {"A": {"from": "group", "kind": "plane", **_obs("a", "A60")},
+                   "B": {"from": "group", "kind": "plane", **_obs("b", "B60")}},
+         "construct": [], "measures": [{"id": "ang", "op": "angle_planes", "plane_a": "A", "plane_b": "B"}]}
+    m = _measure(run_multiscan_reduction(root, r), "ang")
+    assert m["value"] == pytest.approx(60.0, abs=0.5)
+    var = 0.05 ** 2 + 0.01 ** 2 / 1000  # δ² + σ²/N per region (4000 points, 4 regions)
+    tilt = np.sqrt(var / (4 * 50.0 ** 2))  # each face turns about y: its 200 mm axis lever
+    assert m["sigma"]["fit_deg"] == pytest.approx(np.degrees(np.sqrt(2) * tilt), rel=0.1)
+
+
+
+# --------------------------------------------------------------------------- recipe version
+
+
+def test_a_recipe_naming_scans_is_version_3_and_older_recipes_keep_theirs(tmp_path):
+    """Version 3 = faces may name scans (older cloudet refuses it: "unsupported recipe version");
+    single-scan recipes stay version 2 when written, and older ones read as before."""
+    from cloudet.project.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, migrate_recipe
+    from cloudet.reduction import ReductionSession, load_recipe
+
+    assert (RECIPE_VERSION, MULTISCAN_RECIPE_VERSION) == (2, 3)
+    old = {**_recipe(), "version": 2}
+    with pytest.raises(ValueError, match="version 3"):
+        scan_face_specs(old)
+    assert migrate_recipe(_recipe())["version"] == 3
+    assert migrate_recipe({"version": 1, "faces": {"A": {"name": "G0"}}})["version"] == 2
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(_recipe()))
+    assert load_recipe(path)["version"] == 3
+    with pytest.raises(ValueError, match="unsupported recipe version"):
+        migrate_recipe({**_recipe(), "version": 4})
+    sess = ReductionSession()
+    from cloudet.core.plane import Plane
+
+    sess.bind_scanned("A", Plane(np.array([0, 0, 1.0]), 0.0), group_name="G0", group_id=0)
+    assert sess.to_recipe()["version"] == 2  # a single-scan recipe is still written as version 2
+
+
+def test_line_and_point_fit_parts_match_monte_carlo_of_offset_and_tilt_errors(tmp_path):
+    """Only the faces' offset and tilt errors drawn at random (poses held): the spread of the corner
+    P and of the line L = X ∩ Z is their plane-fit 1σ."""
+    from cloudet.reduction.multiscan import _layout, _outputs, _session_for
+
+    root = _project(tmp_path)
+    r = _recipe()
+    r["construct"].append({"op": "intersect_planes", "id": "L", "plane_a": "X", "plane_b": "Z"})
+    models = []
+    res = run_multiscan_reduction(root, r, model_out=models)
+    model = models[0]
+    records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in model.faces}
+    lay = _layout(_session_for(r, model.planes(), records), model.ref_points)
+    F = model.fit_block()
+    assert np.count_nonzero(F[1::3, 1::3]) > 0  # tilts are in
+    L = np.linalg.cholesky(F + 1e-30 * np.eye(len(F)))
+    rng = np.random.default_rng(8)
+    ys = []
+    for _ in range(800):
+        z = np.zeros(model.size)
+        z[model.n_pose:] = L @ rng.standard_normal(len(F))
+        ys.append(_outputs(_session_for(r, model.planes(z), records), lay))
+    ys = np.asarray(ys)
+    for rec, key, head in ((res.points["P"], ("point", "P"), 3), (res.lines["L"], ("line", "L"), 2)):
+        # the parts are given along the total's largest direction (so that they add up)
+        v = np.linalg.eigh(np.asarray(rec["sigma"]["covariance"])[:head, :head])[1][:, -1]
+        mc = np.cov(ys[:, lay.rows[key]][:, :head].T)
+        assert np.sqrt(v @ mc @ v) == pytest.approx(rec["sigma"]["fit_mm"], rel=0.1), key
+    assert res.lines["L"]["sigma"]["tilt_urad"] > 0
