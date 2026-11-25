@@ -471,6 +471,7 @@ from panel_stubs import (  # noqa: E402
     RegistrationStandIn,
     RenderStandIn,
     UvStandIn,
+    PairStandIn,
     WorkspaceStandIn,
 )
 
@@ -513,6 +514,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.uv_panel = UvStandIn(self)
         self.reduction_panel = ReductionStandIn(self)
         self.workspace_panel = WorkspaceStandIn(self)
+        self.pair_panel = PairStandIn(self)
         self.registration_panel = RegistrationStandIn(self)
         self.project_dir = root
         self.answers: list[str] = []

@@ -1599,6 +1599,9 @@ class GroupsPanel:
 
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
+        if self.win.pair_panel.active:  # Register's Pair mode: the place of the gap
+            self.win._guard(lambda: self.win.pair_panel.pick_at(world), busy=False)
+            return
         if self.win.faces_panel.wants_pick():  # Measure's Faces dock selects a plane of any shown scan
             self.win._guard(lambda: self.win.faces_panel.pick_at(world), busy=False)
             return

@@ -983,6 +983,10 @@ class MultiScanPanel:
         self._scan_colours = colours
         self.win._view_inputs_changed()
 
+    def display_points(self, sid: str) -> np.ndarray:
+        """A scan's display points (exported frame; decimated, capped as overlays are)."""
+        return self._ms_overlay_points(sid)
+
     def preload_overlay(self, sid: str) -> None:
         """Read (or decimate once) a scan's display points off the UI thread, before it is shown."""
         v = self.win.settings.view
@@ -1086,6 +1090,7 @@ class MultiScanPanel:
         self._ms_sync_phase_ui()
         self._ms_draw_overlays()
         self._markers_fill()  # the residual columns
+        self.win.pair_panel.on_registration_changed()
 
     def _ms_overlay_matrix(self, sid: str) -> np.ndarray | None:
         """Exported coordinates of ``sid`` → the open scan's, from the registration (None: as exported)."""

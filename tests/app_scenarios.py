@@ -1721,57 +1721,6 @@ def reduce_across_scans(tmp: Path) -> None:
     assert panel.recipe is None and panel.result is None and panel.table.rowCount() == 0
 
 
-def overlap_check(tmp: Path) -> None:
-    """Register's Overlap dock: a pair checked off the UI thread, its summary, the map of its cubes over
-    the 3D view (redrawn when the colour changes, removed when cleared), and a section through a cube."""
-    import test_registration_faces as tf
-
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration.propagate import load_pose_covariance
-    from cloudet.registration.scans import load_scans, resolve_cloud_path
-
-    root = tf._project(tmp / "proj")
-    T = load_pose_covariance(root).transforms
-    rng = np.random.default_rng(6)
-    for sid in ("a", "b", "c"):
-        xy = rng.uniform(-300, 300, (120_000, 2))
-        world = np.c_[xy, rng.normal(0, 0.01, len(xy))] + [1000.0, 1000.0, 700.0]
-        local = (world - T[sid][:3, 3]) @ T[sid][:3, :3]
-        scan = next(x for x in load_scans(root).scans if x.id == sid)
-        path = resolve_cloud_path(root, scan)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_ply_xyz(path, local)
-    win = _window(root)
-    win.show()
-    win.workspace_panel._ws_set("register", confirm=False)
-    APP.processEvents()
-    panel = win.overlap_panel
-    assert win.overlap_dock.isVisible()
-    assert [panel.a_combo.itemText(i) for i in range(panel.a_combo.count())] == ["a", "b", "c"]
-    panel.set_pair("a", "b")
-    win._guard(panel.run)
-    rows = dict(panel.summary_table.item(i, 0).text() and (panel.summary_table.item(i, 0).text(),
-                panel.summary_table.item(i, 1).text()) for i in range(panel.summary_table.rowCount()))
-    assert int(rows["cubes"]) >= 25 and "µm" in rows["median B − A"], rows
-    assert panel.cell_table.rowCount() == int(rows["cubes"])
-    APP.processEvents()
-    actor = win.plotter.actors.get("overlap_map")
-    assert actor is not None
-    panel.mode_combo.setCurrentIndex(1)  # ratio
-    APP.processEvents()
-    assert win.plotter.actors.get("overlap_map") is not actor  # redrawn for the new colouring
-    panel.cell_table.selectRow(0)
-    win._guard(panel.show_section)
-    sa, _ha = panel.last_section["a"]
-    sb, _hb = panel.last_section["b"]
-    assert len(sa) > 50 and len(sb) > 50 and panel.section_dialog.isVisible()
-    win._guard(lambda: panel.set_result(None))
-    APP.processEvents()
-    assert win.plotter.actors.get("overlap_map") is None
-    panel.section_dialog.close()
-    assert not win.errors, win.errors
-
-
 def faces_named_across_scans(tmp: Path) -> None:
     """Measure's Faces dock: scans shown in the registered frame with their planes as inliers, a plane
     selected by a pick on another scan, named (measure/faces.json), the names' planes compared, two
@@ -1890,13 +1839,112 @@ def layout_rules(tmp: Path) -> None:
     assert QSettings is not None and not win.errors, win.errors
 
 
+def _pair_project(tmp: Path) -> Path:
+    """A registered project (scans a, b, c) where a and b see one face z = 700 (registered frame): a's
+    source cloud holds it with a Mark plane of it (its inliers are source-cloud indices), b's holds it
+    0.4 mm higher."""
+    import test_registration_faces as tf
+
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.project.store import save_group
+    from cloudet.registration.multiscan import scan_dir
+    from cloudet.registration.propagate import load_pose_covariance
+    from cloudet.registration.scans import load_scans, resolve_cloud_path
+
+    root = tf._project(tmp / "proj")
+    T = load_pose_covariance(root).transforms
+    rng = np.random.default_rng(8)
+    for sid, dz in (("a", 0.0), ("b", 0.4), ("c", 0.0)):
+        xy = rng.uniform(-150, 150, (150_000, 2))
+        world = np.c_[xy, 700.0 + dz + rng.normal(0, 0.01, len(xy))] + [1000.0, 1000.0, 0.0]
+        local = (world - T[sid][:3, 3]) @ T[sid][:3, :3]
+        scan = next(x for x in load_scans(root).scans if x.id == sid)
+        path = resolve_cloud_path(root, scan)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_ply_xyz(path, local)
+        if sid == "a":
+            n = T["a"][:3, :3].T @ np.array([0, 0, 1.0])
+            c = local.mean(axis=0)
+            plane = {"plane_index": 0, "normal": n.tolist(), "d": float(-n @ c), "n_points": len(local), "status": "ok",
+                     "mad_sigma_mm": 0.01, "threshold_mm": 0.1, "inlier_local": np.arange(len(local))}
+            save_group(scan_dir(root, "a"), 0, "G0", points=local, indices=np.arange(len(local)), coarse_plane=None,
+                       clicked=None, fit_summary={"planes": [plane]})
+    return root
+
+
+def pair_mode(tmp: Path) -> None:
+    """Register's Pair dock (bottom) and Pair mode: only A and B shown in the registered frame, a place
+    picked on A's surface gives A's Mark plane as the datum and the 400 µm gap with its sign from the
+    camera, the map moves the section and its line, ⇄ swaps, leaving restores the view."""
+    root = _pair_project(tmp)
+    win = _window(root)
+    win.resize(1440, 900)
+    win.show()
+    win.workspace_panel._ws_set("register", confirm=False)
+    APP.processEvents()
+    pp = win.pair_panel
+    assert win.pair_dock.isVisible() and win.dockWidgetArea(win.pair_dock) == Qt.BottomDockWidgetArea
+    assert win.registration_dock.isVisible() and win.dockWidgetArea(win.registration_dock) == Qt.RightDockWidgetArea
+    assert getattr(win, "overlap_dock", None) is None
+    pp.set_pair("a", "b")
+    cam0 = tuple(win.plotter.camera.position)
+    shown_before = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
+    pp.mode_btn.click()
+    APP.processEvents()
+    assert pp.active and pp.mode_btn.text() == "Leave Pair mode"
+    visible = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
+    assert {"pair_a", "pair_b"} <= visible and not (visible & (shown_before - {"pair_a", "pair_b"})), visible
+    # a pick on the face (routed to the dock while in Pair mode)
+    win.groups_panel._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    r = pp.result
+    assert r is not None and r.datum.label == "a/G0/p0" and r.datum.source == "mark"
+    cam = np.asarray(win.plotter.camera.position)
+    above = (cam - np.array([1000.0, 1000.0, 700.0])) @ np.array([0, 0, 1.0]) > 0
+    expect = 400.0 if above else -400.0
+    assert r.summary["median_um"] == pytest_approx(expect, 10.0), r.summary
+    assert ("in front" in r.summary["words"]) == above
+    labels = [pp.summary_grid.itemAt(k).widget().text() for k in range(pp.summary_grid.count())]
+    assert any("a/G0/p0" in t for t in labels) and any(r.summary["words"] in t for t in labels)
+    APP.processEvents()
+    row_actor = win.plotter.actors.get("pair_row")
+    assert row_actor is not None and win.plotter.actors.get("pair_outline") is not None
+    # the map moves the section and its line in the view
+    j0 = pp.section.index
+    pp.select_bin(0, j0 + 6)
+    APP.processEvents()
+    assert pp.section.index == j0 + 6 and win.plotter.actors.get("pair_row") is not row_actor
+    np.testing.assert_array_equal(pp.section.gap_um, r.d[r.bins_j == j0 + 6][np.argsort(r.bins_i[r.bins_j == j0 + 6])] * 1e3)
+    # swap: the datum is b's (fitted there: b has no Mark plane), the gap reverses
+    win._guard(pp.swap)
+    assert pp.a_combo.currentText() == "b" and pp.result.datum.source == "fit"
+    assert pp.result.summary["median_um"] == pytest_approx(-expect, 15.0)
+    # leave: the mode's actors gone, what it hid shown again, the camera back
+    pp.mode_btn.click()
+    APP.processEvents()
+    visible = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
+    assert not pp.active and not ({"pair_a", "pair_b", "pair_row"} & set(win.plotter.actors))
+    assert shown_before <= visible, shown_before - visible
+    assert np.allclose(win.plotter.camera.position, cam0)
+    assert not win.errors, win.errors
+
+
+def pytest_approx(value, tol):
+    class _Near:
+        def __eq__(self, other):
+            return abs(other - value) <= tol
+
+        def __repr__(self):
+            return f"{value} ± {tol}"
+    return _Near()
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close, reduce_across_scans, overlap_check, faces_named_across_scans, layout_rules,
+        layout_saved_on_close, reduce_across_scans, faces_named_across_scans, layout_rules, pair_mode,
         unguarded_slot,
     )
 }

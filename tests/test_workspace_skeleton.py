@@ -31,7 +31,7 @@ from cloudet.ui.workspace_panel import WorkspacePanel
 from panel_stubs import (
     AcrossScansStandIn,
     FacesStandIn,
-    OverlapStandIn,
+    PairStandIn,
     GroupsStandIn,
     ReductionStandIn,
     RegistrationStandIn,
@@ -86,7 +86,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.reduction_panel = ReductionStandIn(self)
         self.registration_panel = RegistrationStandIn(self)
         self.across_scans_panel = AcrossScansStandIn(self)
-        self.overlap_panel = OverlapStandIn(self)
+        self.pair_panel = PairStandIn(self)
         self.faces_panel = FacesStandIn(self)
         self.project_dir = root
         self._status_default = "Ready"

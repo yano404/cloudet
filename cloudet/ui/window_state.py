@@ -290,7 +290,7 @@ class WindowState:
     uv_dock = None
     markers_dock = None
     registration_dock = None
-    overlap_dock = None
+    pair_dock = None
     faces_dock = None
     reduction_dock = None
     measure_dock = None

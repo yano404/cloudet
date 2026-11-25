@@ -45,7 +45,7 @@ _WS_RIGHT_DOCKS = (
     "uv_dock",
     "markers_dock",
     "registration_dock",
-    "overlap_dock",
+    "pair_dock",
     "measure_dock",
     "faces_dock",
     "reduction_dock",
@@ -90,7 +90,7 @@ class WorkspacePanel:
             "uv_dock": "dockFace",
             "markers_dock": "dockMarkers",
             "registration_dock": "dockRegistration",
-            "overlap_dock": "dockOverlap",
+            "pair_dock": "dockPair",
             "measure_dock": "dockMeasure",
             "faces_dock": "dockFaces",
             "reduction_dock": "dockReduction",
@@ -355,6 +355,7 @@ class WorkspacePanel:
 
         self.win._ws_current = workspace
         self.win.faces_panel.on_workspace(workspace)
+        self.win.pair_panel.on_workspace(workspace)
         self._ws_sync_combo()
         self._ws_apply_toolbar()
         self._ws_apply_docks()
@@ -392,7 +393,7 @@ class WorkspacePanel:
 
     def _ws_apply_docks(self) -> None:
         info = WORKSPACE_INFO.get(self.win._ws_current, WORKSPACE_INFO[WS_MARK])
-        show = set(info.docks)
+        show = set(info.docks) | set(info.bottom_docks)
         for attr in _WS_RIGHT_DOCKS:
             dock = getattr(self.win, attr, None)
             if dock is None:
@@ -515,6 +516,7 @@ class WorkspacePanel:
             label.setVisible(True)
         else:
             label.setVisible(False)
+        self.win.pair_panel.sync_stale()
 
     def _ws_wire_view_menu(self) -> None:
         menu = self.win.menuBar().addMenu("View")
@@ -524,7 +526,7 @@ class WorkspacePanel:
             ("uv_dock", "Face"),
             ("markers_dock", "Markers"),
             ("registration_dock", "Registration"),
-            ("overlap_dock", "Overlap check"),
+            ("pair_dock", "Pair"),
             ("measure_dock", "Measure"),
             ("faces_dock", "Faces"),
             ("reduction_dock", "Reduction"),
@@ -548,7 +550,7 @@ class WorkspacePanel:
     def _ws_on_project_changed(self) -> None:
         """Call after multi-scan setup / browse so combo and browser refresh."""
         self.win.across_scans_panel.sync_project()
-        self.win.overlap_panel.fill_scans()
+        self.win.pair_panel.fill_choices()
         self.win.faces_panel.sync_project()
         if self.ws_combo is None:
             return

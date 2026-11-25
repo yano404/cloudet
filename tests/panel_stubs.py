@@ -98,10 +98,21 @@ class AcrossScansStandIn(StandIn):
         pass
 
 
-class OverlapStandIn(StandIn):
-    """No Overlap dock."""
+class PairStandIn(StandIn):
+    """No Pair dock."""
 
-    def fill_scans(self):
+    active = False
+
+    def fill_choices(self):
+        pass
+
+    def on_workspace(self, workspace):
+        pass
+
+    def on_registration_changed(self):
+        pass
+
+    def sync_stale(self):
         pass
 
 

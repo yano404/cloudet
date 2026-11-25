@@ -48,7 +48,7 @@ from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.across_scans_panel import AcrossScansPanel
 from cloudet.ui.frame_panel import FramePanel
 from cloudet.ui.faces_panel import FacesPanel
-from cloudet.ui.overlap_panel import OverlapPanel
+from cloudet.ui.pair_panel import PairPanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.icons import app_icon
 from cloudet.ui.qt_helpers import install_qt_message_filter
@@ -81,7 +81,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.feature_panel = CircularFeaturePanel(self)
         self.scans_panel = MultiScanPanel(self)
         self.registration_panel = RegistrationPanel(self)
-        self.overlap_panel = OverlapPanel(self)
+        self.pair_panel = PairPanel(self)
         self.faces_panel = FacesPanel(self)
         self.workspace_panel = WorkspacePanel(self)
         Path(project_dir).mkdir(parents=True, exist_ok=True)
@@ -132,7 +132,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.faces_panel.build_dock()
         self.scans_panel._build_markers_dock()
         self.registration_panel._build_registration_dock()
-        self.overlap_panel.build_dock()
+        self.pair_panel.build_dock()
         self.workspace_panel._build_workspace_chrome()
         self._build_shortcuts()
         self._rebuild_status_default()
@@ -162,8 +162,8 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         with self._rendering_held():
             self.render_panel.sync_view()
             self.scans_panel.sync_overlays()
-            self.overlap_panel.sync_map()
             self.faces_panel.sync_layer()
+            self.pair_panel.sync_pair_view()  # last: in Pair mode it hides what the others drew
 
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():
