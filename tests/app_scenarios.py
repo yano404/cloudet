@@ -1613,8 +1613,10 @@ def every_button(tmp: Path) -> None:
         "Survey": "follows Align Z",
         "<": "needs a nearer surface on the view ray than the picked one",
     }
+    in_register = {">": "Review's next candidate: needs a pick in Register (review_register presses it)"}
     for ws, (_pressed, left) in report.items():
-        assert left <= cannot.keys(), (ws, left - cannot.keys())
+        allowed = cannot.keys() | (in_register.keys() if ws == "register" else set())
+        assert left <= allowed, (ws, left - allowed)
     assert not win.errors, win.errors
 
 
@@ -1825,10 +1827,11 @@ def layout_rules(tmp: Path) -> None:
             for d in docks:
                 assert d.isVisible() and not d.isFloating(), (ws, d.objectName())
                 # every dock scrolls; the Pair dock scrolls its controls itself (its plots keep the dock's size)
-                scrolls = d.widget().findChildren(QScrollArea) if d.objectName() == "dockPair" else [d.widget()]
-                assert any(isinstance(w, QScrollArea) for w in scrolls), (ws, d.objectName())
-                if d.objectName() == "dockPair":  # the plots fit the band at the smallest size
-                    assert win.pair_panel.map_plot.height() >= 140 and win.pair_panel.section_plot.height() >= 140
+                if d.objectName() == "dockReview":  # its plots keep the band's size: they fit at the smallest size
+                    rp = win.review_panel
+                    assert rp.proj_plot.height() >= 100 and rp.diff_plot.height() >= 80 and rp.zoom.height() >= 120
+                else:
+                    assert isinstance(d.widget(), QScrollArea), (ws, d.objectName())
             for d in docks[1:]:
                 assert d in win.tabifiedDockWidgets(docks[0]), (ws, d.objectName(), "stacked, not tabbed")
     # Measure: the user moves a dock out; Reset layout puts it back
@@ -1876,65 +1879,88 @@ def _pair_project(tmp: Path) -> Path:
     return root
 
 
-def pair_mode(tmp: Path) -> None:
-    """Register's Pair dock (bottom) and Pair mode: only A and B shown in the registered frame, a place
-    picked on A's surface gives A's Mark plane as the datum and the 400 µm gap with its sign from the
-    camera, the map moves the section and its line, ⇄ swaps, leaving restores the view."""
+def review_register(tmp: Path) -> None:
+    """Register (review-design §4): the Browser is a scan list; checked scans are drawn in the registered
+    frame and nothing else; P picks a face (no group is made), < > step to another scan's face, each
+    shown scan's gap comes with its sign from the camera; the projection moves the section; row /
+    column, ▲ ▼, raw, ×k and ⤢ work; Mark is as before."""
     root = _pair_project(tmp)
     win = _window(root)
     win.resize(1440, 900)
     win.show()
+    gp, rp = win.groups_panel, win.review_panel
+    APP.processEvents()
+    groups_before = sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file())
     win.workspace_panel._ws_set("register", confirm=False)
     APP.processEvents()
-    pp = win.pair_panel
-    assert win.pair_dock.isVisible() and win.dockWidgetArea(win.pair_dock) == Qt.BottomDockWidgetArea
-    assert win.registration_dock.isVisible() and win.dockWidgetArea(win.registration_dock) == Qt.RightDockWidgetArea
-    assert getattr(win, "overlap_dock", None) is None
-    pp.set_pair("a", "b")
-    cam0 = tuple(win.plotter.camera.position)
-    shown_before = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
-    pp.mode_btn.click()
+    assert rp.scan_list.isVisible() and not gp.pick_card.isVisible() and not gp.depth_card.isVisible()
+    assert not gp.group_list_box.isVisible()
+    assert win.review_dock.isVisible() and win.dockWidgetArea(win.review_dock) == Qt.BottomDockWidgetArea
+    t = rp.scan_list
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
     APP.processEvents()
-    assert pp.active and pp.mode_btn.text() == "Leave Pair mode"
+    assert rp.shown() == ["a", "b", "c"]
     visible = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
-    assert {"pair_a", "pair_b"} <= visible and not (visible & (shown_before - {"pair_a", "pair_b"})), visible
-    # a pick on the face (routed to the dock while in Pair mode)
-    win.groups_panel._on_pick(np.array([1000.0, 1000.0, 700.0]))
-    r = pp.result
-    assert r is not None and r.datum.label == "a/G0/p0" and r.datum.source == "mark"
-    cam = np.asarray(win.plotter.camera.position)
-    above = (cam - np.array([1000.0, 1000.0, 700.0])) @ np.array([0, 0, 1.0]) > 0
-    expect = 400.0 if above else -400.0
-    assert r.summary["median_um"] == pytest_approx(expect, 10.0), r.summary
-    assert ("in front" in r.summary["words"]) == above
-    labels = [pp.summary_grid.itemAt(k).widget().text() for k in range(pp.summary_grid.count())]
-    assert any("a/G0/p0" in t for t in labels) and any(r.summary["words"] in t for t in labels)
-    # the map's image: first index u (right), second v (up), whatever pyqtgraph's global order
-    img = pp._map_img
-    assert img.axisOrder == "col-major"
-    k = int(np.flatnonzero(r.has)[0])
-    assert img.image[r.bins_i[k] - r.bins_i.min(), r.bins_j[k] - r.bins_j.min()] == r.d[k] * 1e3
-    assert img.image.shape == (np.ptp(r.bins_i) + 1, np.ptp(r.bins_j) + 1)
+    assert {"rv_scan_a", "rv_scan_b", "rv_scan_c"} <= visible and all(n.startswith("rv_") for n in visible), visible
+    # the registered frame: a's display points placed by its transform
+    T = win.scans_panel._ms_transforms["a"]
+    np.testing.assert_allclose(rp._display("a"), win.scans_panel.display_points("a") @ T[:3, :3].T + T[:3, 3])
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert rp.face is not None and len(rp.candidates) >= 2
+    while rp.face.scan != "a":
+        rp.cycle(+1)
+    assert rp.face.scan == "a" and rp.face.n @ np.array([0, 0, 1.0]) > 0.99
+    gb, gc = rp.gaps["b"].summary, rp.gaps["c"].summary
+    assert abs(gb["median_um"] - 400.0) < 15.0 and gb["words"] == "in front (nearer)", gb
+    assert abs(gc["median_um"]) < 15.0
+    assert "+400" in rp.legend_label.text() or "+39" in rp.legend_label.text() or "+40" in rp.legend_label.text()
+    assert "Pick: " in rp.pick_label.text() and " a</b>" in rp.pick_label.text().replace(">a<", " a<")
+    assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before  # no group was made
+    # the section: the projection's click, ▲ ▼, column, raw, ×k
+    j0 = rp.index
+    rp.select_bin(0, j0 + 5)
+    assert rp.index == j0 + 5
+    sec = rp.current_section()
+    sel = rp.face.bins_j == j0 + 5
+    np.testing.assert_array_equal(sec.d["b"], rp.gaps["b"].d[sel][np.argsort(rp.face.bins_i[sel])] * 1e3)
+    rp.step(+1)
+    assert rp.index == j0 + 6
+    rp.along_combo.setCurrentIndex(1)
     APP.processEvents()
-    row_actor = win.plotter.actors.get("pair_row")
-    assert row_actor is not None and win.plotter.actors.get("pair_outline") is not None
-    # the map moves the section and its line in the view
-    j0 = pp.section.index
-    pp.select_bin(0, j0 + 6)
+    assert rp.along == "v" and rp.plots.getItemPosition(rp.plots.indexOf(rp.diff_plot))[:2] == (0, 1)
+    rp.raw_combo.setCurrentIndex(rp.raw_combo.findData("b"))
+    assert rp.raw == "b"
+    rp.k_combo.setCurrentIndex(rp.k_combo.findData(1000))
+    assert rp.k == 1000
+    # ⤢: the zoomed view in the main view's place, and back
+    rp.swap_btn.click()
     APP.processEvents()
-    assert pp.section.index == j0 + 6 and win.plotter.actors.get("pair_row") is not row_actor
-    np.testing.assert_array_equal(pp.section.gap_um, r.d[r.bins_j == j0 + 6][np.argsort(r.bins_i[r.bins_j == j0 + 6])] * 1e3)
-    # swap: the datum is b's (fitted there: b has no Mark plane), the gap reverses
-    win._guard(pp.swap)
-    assert pp.a_combo.currentText() == "b" and pp.result.datum.source == "fit"
-    assert pp.result.summary["median_um"] == pytest_approx(-expect, 15.0)
-    # leave: the mode's actors gone, what it hid shown again, the camera back
-    pp.mode_btn.click()
+    assert rp.swapped and win.centralWidget().layout().indexOf(rp.zoom) >= 0
+    rp.swap_btn.click()
     APP.processEvents()
-    visible = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
-    assert not pp.active and not ({"pair_a", "pair_b", "pair_row"} & set(win.plotter.actors))
-    assert shown_before <= visible, shown_before - visible
-    assert np.allclose(win.plotter.camera.position, cam0)
+    assert not rp.swapped and win.centralWidget().layout().indexOf(win.plotter) >= 0
+    # P on the same face moves the section only
+    face = rp.face
+    rp.along_combo.setCurrentIndex(0)
+    gp._on_pick(np.array([1000.0, 1040.0, 700.0]))
+    while rp.candidates[rp.cand_i]["scan"] != "a":
+        rp.cycle(+1)
+    assert rp.face is face
+    # group keys do nothing in Register
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(win, Qt.Key_F)
+    QTest.keyClick(win, Qt.Key_Backspace)
+    APP.processEvents()
+    assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before
+    # Mark as before
+    win.workspace_panel._ws_set("mark", confirm=False)
+    APP.processEvents()
+    assert gp.pick_card.isVisible() and gp.group_list_box.isVisible() and not rp.scan_list.isVisible()
+    assert not any(str(n).startswith("rv_") for n in win.plotter.actors)
     assert not win.errors, win.errors
 
 
@@ -1954,7 +1980,7 @@ SCENARIOS = {
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close, reduce_across_scans, faces_named_across_scans, layout_rules, pair_mode,
+        layout_saved_on_close, reduce_across_scans, faces_named_across_scans, layout_rules, review_register,
         unguarded_slot,
     )
 }

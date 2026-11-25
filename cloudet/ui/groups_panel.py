@@ -424,6 +424,7 @@ class GroupsPanel:
         )
         p_lay.addWidget(self.snap_front_cb)
         gl.addWidget(pick_card)
+        self.pick_card = pick_card
 
 
     def _build_diameter_box(self, p_lay) -> None:
@@ -502,10 +503,17 @@ class GroupsPanel:
         self.depth_meta.setAlignment(Qt.AlignCenter)
         depth_box.addWidget(self.depth_meta)
         gl.addWidget(depth_card)
+        self.depth_card = depth_card
         self._update_depth_controls()
 
     def _build_group_list(self, gl: QVBoxLayout) -> None:
-        """GROUPS: the group tree, Fit / Fit All / Merge / Delete and Save All."""
+        """GROUPS: the group tree, Fit / Fit All / Merge / Delete and Save All (in one box: Register
+        hides it)."""
+        box = QWidget()
+        outer, gl = gl, QVBoxLayout(box)
+        gl.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(box, stretch=1)
+        self.group_list_box = box
         groups_hdr = QHBoxLayout()
         self.win.groups_title = QLabel("GROUPS")
         self.win.groups_title.setObjectName("sectionTitle")
@@ -1599,8 +1607,8 @@ class GroupsPanel:
 
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
-        if self.win.pair_panel.active:  # Register's Pair mode: the place of the gap
-            self.win._guard(lambda: self.win.pair_panel.pick_at(world), busy=False)
+        if self.win.review_panel.active():  # Register: a face to review (no group is made)
+            self.win._guard(lambda: self.win.review_panel.pick_at(world))
             return
         if self.win.faces_panel.wants_pick():  # Measure's Faces dock selects a plane of any shown scan
             self.win._guard(lambda: self.win.faces_panel.pick_at(world), busy=False)

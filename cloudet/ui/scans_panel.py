@@ -1090,7 +1090,7 @@ class MultiScanPanel:
         self._ms_sync_phase_ui()
         self._ms_draw_overlays()
         self._markers_fill()  # the residual columns
-        self.win.pair_panel.on_registration_changed()
+        self.win.review_panel.on_registration_changed()
 
     def _ms_overlay_matrix(self, sid: str) -> np.ndarray | None:
         """Exported coordinates of ``sid`` → the open scan's, from the registration (None: as exported)."""

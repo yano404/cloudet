@@ -98,12 +98,16 @@ class AcrossScansStandIn(StandIn):
         pass
 
 
-class PairStandIn(StandIn):
-    """No Pair dock."""
+class ReviewStandIn(StandIn):
+    """No Review dock (Register's scan list and face review)."""
 
-    active = False
+    def active(self):
+        return False
 
-    def fill_choices(self):
+    def build_scan_list(self, layout):
+        pass
+
+    def fill_scan_list(self):
         pass
 
     def on_workspace(self, workspace):

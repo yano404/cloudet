@@ -78,8 +78,9 @@ class AppCommonMixin(WindowState):
 
     def _build_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+S"), self, lambda: self._guard(self.groups_panel._save_all))
-        QShortcut(QKeySequence("F"), self, lambda: self._guard(self.groups_panel._fit_active))
-        QShortcut(QKeySequence("Backspace"), self, lambda: self._guard(self.groups_panel._delete_active))
+        QShortcut(QKeySequence("F"), self, self._unless_register(lambda: self._guard(self.groups_panel._fit_active)))
+        QShortcut(QKeySequence("Backspace"), self,
+                  self._unless_register(lambda: self._guard(self.groups_panel._delete_active)))
         rd_del = QShortcut(QKeySequence("Delete"), self.rd_tree)
         rd_del.setContext(Qt.WidgetWithChildrenShortcut)
         rd_del.activated.connect(
@@ -91,8 +92,8 @@ class AppCommonMixin(WindowState):
             meas_del.activated.connect(
                 lambda: self._guard(self.reduction_panel._reduction_delete_measures, busy=False)
             )
-        QShortcut(QKeySequence("M"), self, self.append_cb.toggle)
-        QShortcut(QKeySequence("V"), self, self.solo_cb.toggle)
+        QShortcut(QKeySequence("M"), self, self._unless_register(self.append_cb.toggle))
+        QShortcut(QKeySequence("V"), self, self._unless_register(self.solo_cb.toggle))
 
         # Depth cycling rides VTK's key path rather than Qt's: the render
         # widget keeps focus while picking, and there P (bound by
@@ -101,7 +102,8 @@ class AppCommonMixin(WindowState):
                               ("less", -1), ("<", -1)):
             self.plotter.add_key_event(
                 keysym,
-                lambda d=delta: self._guard(lambda: self.groups_panel._cycle_pick_depth(d)),
+                lambda d=delta: self._guard(lambda: self.review_panel.cycle(d), busy=False) if self.review_panel.active()
+                else self._guard(lambda: self.groups_panel._cycle_pick_depth(d)),
             )
         # Escape clears an in-progress cylinder 3-point seed (VTK has focus).
         self.plotter.add_key_event(
@@ -113,6 +115,14 @@ class AppCommonMixin(WindowState):
             self,
             lambda: self._guard(self.groups_panel._clear_cylinder_seeds, busy=False),
         )
+
+    def _unless_register(self, fn):
+        """A group-editing key: nothing in Register (review-design §4.4: no group is made or changed there)."""
+        def run():
+            if self._ws_current == "register":
+                return
+            fn()
+        return run
 
     def _register_settings_help(self, widget: QWidget, html: str):
         """Show setting help inside the window instead of a native tooltip."""

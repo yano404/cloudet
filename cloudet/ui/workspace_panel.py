@@ -41,14 +41,14 @@ from cloudet.ui.workspace import (
 
 
 # Docks that scroll their parts themselves (their plots keep the dock's size).
-_OWN_SCROLLING = ("pair_dock",)
+_OWN_SCROLLING = ("review_dock",)
 
 # Dock attributes controlled by the workspace (right-side tables / maps).
 _WS_RIGHT_DOCKS = (
     "uv_dock",
     "markers_dock",
     "registration_dock",
-    "pair_dock",
+    "review_dock",
     "measure_dock",
     "faces_dock",
     "reduction_dock",
@@ -93,7 +93,7 @@ class WorkspacePanel:
             "uv_dock": "dockFace",
             "markers_dock": "dockMarkers",
             "registration_dock": "dockRegistration",
-            "pair_dock": "dockPair",
+            "review_dock": "dockReview",
             "measure_dock": "dockMeasure",
             "faces_dock": "dockFaces",
             "reduction_dock": "dockReduction",
@@ -225,6 +225,7 @@ class WorkspacePanel:
         bar_lay = QHBoxLayout(bar)
         bar_lay.setContentsMargins(0, 0, 0, 0)
         hint = QLabel("Double-click a scan to open. Groups hang under the open scan.")
+        self.ws_hint = hint
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         bar_lay.addWidget(hint, stretch=1)
@@ -248,6 +249,7 @@ class WorkspacePanel:
             gl = gw.layout() if gw is not None else None
             if gl is not None:
                 gl.insertWidget(0, bar)
+                self.win.review_panel.build_scan_list(gl)
             else:
                 dock.setWidget(bar)
         else:
@@ -358,7 +360,6 @@ class WorkspacePanel:
 
         self.win._ws_current = workspace
         self.win.faces_panel.on_workspace(workspace)
-        self.win.pair_panel.on_workspace(workspace)
         self._ws_sync_combo()
         self._ws_apply_toolbar()
         self._ws_apply_docks()
@@ -368,6 +369,7 @@ class WorkspacePanel:
         self._ws_fill_browser()
         self._ws_update_stale()
         self.win.groups_panel.update_project_labels()
+        self.win.review_panel.on_workspace(workspace)
 
     def _ws_sync_combo(self) -> None:
         if self.ws_combo is None:
@@ -521,7 +523,7 @@ class WorkspacePanel:
             label.setVisible(True)
         else:
             label.setVisible(False)
-        self.win.pair_panel.sync_stale()
+        self.win.review_panel.sync_stale()
 
     def _ws_wire_view_menu(self) -> None:
         menu = self.win.menuBar().addMenu("View")
@@ -531,7 +533,7 @@ class WorkspacePanel:
             ("uv_dock", "Face"),
             ("markers_dock", "Markers"),
             ("registration_dock", "Registration"),
-            ("pair_dock", "Pair"),
+            ("review_dock", "Review"),
             ("measure_dock", "Measure"),
             ("faces_dock", "Faces"),
             ("reduction_dock", "Reduction"),
@@ -555,7 +557,7 @@ class WorkspacePanel:
     def _ws_on_project_changed(self) -> None:
         """Call after multi-scan setup / browse so combo and browser refresh."""
         self.win.across_scans_panel.sync_project()
-        self.win.pair_panel.fill_choices()
+        self.win.review_panel.fill_scan_list()
         self.win.faces_panel.sync_project()
         if self.ws_combo is None:
             return

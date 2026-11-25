@@ -62,7 +62,7 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
             ("compute_edges", "Compute edges"),
             ("adjust", "Adjust"),
         ),
-        bottom_docks=("pair_dock",),
+        bottom_docks=("review_dock",),
     ),
     WS_MEASURE: WorkspaceInfo(
         key=WS_MEASURE,
