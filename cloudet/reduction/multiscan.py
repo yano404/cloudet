@@ -436,6 +436,13 @@ def _layout(session, ref_points: dict[str, np.ndarray]) -> _Layout:
             lay.add(("point", eid), 3, (np.asarray(session.point(eid), float),))
     frame = session.rigid_frame()
     if frame is not None:  # the aligned frame is built from the faces too: it moves with them
+        for (kind, eid), nom in list(lay.nominal.items()):
+            if kind == "plane":
+                pl = frame.apply_plane(session.plane(eid))
+                lay.add(("aligned_plane", eid), 3, (pl.normal.copy(), frame.apply_points(nom[1]), *_perp(pl.normal)))
+            elif kind == "line":
+                d = frame.apply_direction(nom[1])
+                lay.add(("aligned_line", eid), 4, (frame.apply_points(nom[0]), d, *_perp(d)))
         for eid in session.ids(kind="point"):
             lay.add(("aligned_point", eid), 3, ())
     for m in session.measures:
@@ -446,18 +453,21 @@ def _layout(session, ref_points: dict[str, np.ndarray]) -> _Layout:
 def _outputs(session, lay: _Layout) -> np.ndarray:
     y = np.zeros(lay.size)
     measures = {str(m["id"]): m for m in session.measures}
+    frame = None
     for (kind, eid), rows in lay.rows.items():
         nom = lay.nominal[(kind, eid)]
-        if kind == "plane":
+        if kind.startswith("aligned_") and frame is None:
+            frame = session.rigid_frame()
+        if kind in ("plane", "aligned_plane"):
             n0, p, t1, t2 = nom
-            pl = session.plane(eid)
+            pl = session.plane(eid) if kind == "plane" else frame.apply_plane(session.plane(eid))
             n, d = pl.normal, pl.d
             if n @ n0 < 0:
                 n, d = -n, -d
             y[rows] = [float(n @ p + d), float(n @ t1), float(n @ t2)]
-        elif kind == "line":
+        elif kind in ("line", "aligned_line"):
             p0, d0, u1, u2 = nom
-            ln = session.line(eid)
+            ln = session.line(eid) if kind == "line" else frame.apply_line(session.line(eid))
             d = np.asarray(ln.direction, float)
             d = d / np.linalg.norm(d)
             if d @ d0 < 0:
@@ -615,6 +625,62 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
 # --------------------------------------------------------------------------- entry points
 
 
+def _accepted_edge_pairs(root: Path, params) -> set[frozenset]:
+    """The scan pairs whose saved ICP edge the registration's settings accept."""
+    from cloudet.registration.run import accepted_edges, load_edges
+    from cloudet.registration.scans import load_scans
+
+    edges = load_edges(root, load_scans(root))
+    if edges is None:
+        return set()
+    use, _status = accepted_edges(edges, params)
+    return {frozenset((e.source, e.target)) for e in use}
+
+
+def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovariance) -> list[str]:
+    """Faces whose surface error is also in an accepted ICP edge (the model counts it twice, so their
+    1σ may be optimistic; how to treat it is decided once detector faces are measured): a face merged
+    over two scans with an accepted edge, or a face where the other scan's thinned cloud of an
+    accepted edge lies (from its cache, when there is one: a fifth of the face's points within the
+    edges' overlap radius)."""
+    from cloudet.registration.run import estimate_overlap
+
+    pairs = _accepted_edge_pairs(root, params)
+    if not pairs:
+        return []
+    out = []
+    thinned: dict[str, np.ndarray | None] = {}
+
+    def cloud_of(scan: str) -> np.ndarray | None:
+        if scan not in thinned:
+            path = root / "scans" / scan / "cache" / f"register_v{params.voxel_mm:g}.npy"
+            pts = np.load(path) if path.is_file() else None
+            T = pose.transforms.get(scan)
+            thinned[scan] = None if pts is None or T is None else pts @ T[:3, :3].T + T[:3, 3]
+        return thinned[scan]
+
+    for alias, rs in resolved.items():
+        scans = sorted({r.face.scan for r in rs})
+        merged = [f"{a} and {b}" for i, a in enumerate(scans) for b in scans[i + 1:] if frozenset((a, b)) in pairs]
+        if merged:
+            out.append(f"faces.{alias}: merged over {', '.join(merged)}, whose ICP edge is accepted: the face's "
+                       "surface error is in that edge too (the 1σ may be optimistic)")
+        for r in rs:
+            T = pose.transforms[r.face.scan]
+            pts = r.points[:: max(1, len(r.points) // 500)] @ T[:3, :3].T + T[:3, 3]
+            for pair in sorted(pairs, key=sorted):
+                if r.face.scan not in pair:
+                    continue
+                other = next(iter(pair - {r.face.scan}))
+                if other in scans:
+                    continue  # said above
+                cloud = cloud_of(other)
+                if cloud is not None and estimate_overlap(pts, cloud, params.overlap_mm) >= 0.2 * len(pts):
+                    out.append(f"faces.{alias}: {r.face.label} lies in the overlap of the accepted ICP edge "
+                               f"{r.face.scan}–{other}: its surface error is in that edge too (the 1σ may be optimistic)")
+    return out
+
+
 def _saved_perfect_photogrammetry(root: Path, reg: dict, pose: PoseCovariance) -> tuple[PoseCovariance | None, str]:
     """The perfect-photogrammetry pose covariance saved with this registration (run.adjust_project), or
     None and why."""
@@ -678,6 +744,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         perfect, why = _saved_perfect_photogrammetry(root, reg, pose)
         if why:
             notes.append(f"photogrammetry share not given: {why}")
+    warnings = _icp_overlap_warnings(root, params, resolved, pose)
     sess, unc, y0 = _propagate(recipe, model, records, perfect)
     result = export_reduction_result(sess, source_project=str(root.resolve()), export=recipe.get("export"),
                                      aligned_frame=sess.rigid_frame())
@@ -704,8 +771,13 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                                  "sigma": {**sig, "reference_point": unc.layout.nominal[key][0].tolist()}}
         elif kind == "point":
             result.points[eid] = {**result.points[eid], "sigma": sig}
-        elif kind == "aligned_point" and result.aligned and eid in result.aligned.get("points", {}):
-            result.aligned["points"][eid] = {**result.aligned["points"][eid], "sigma": sig}
+        elif kind.startswith("aligned_") and result.aligned:
+            group = {"aligned_point": "points", "aligned_plane": "planes", "aligned_line": "lines"}[kind]
+            if eid in result.aligned.get(group, {}):
+                if kind != "aligned_point":
+                    ref = unc.layout.nominal[key][1 if kind == "aligned_plane" else 0]
+                    sig = {**sig, "reference_point": np.asarray(ref).tolist()}
+                result.aligned[group][eid] = {**result.aligned[group][eid], "sigma": sig}
     result.uncertainty = {
         "registration": registration_record(root),
         "groups": {r.face.label: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
@@ -714,6 +786,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         "delta_mm": delta,
         "face_tilts": tilt_info,
         "photogrammetry": perfect is not None,
+        "warnings": warnings,
         "notes": notes,
     }
     return result

@@ -470,3 +470,63 @@ def test_an_adjustment_without_photogrammetry_leaves_no_perfect_covariance(tmp_p
     (root / "registration" / "photogrammetry.json").unlink()
     adjust_project(root, tf.PARAMS, EdgeSet())
     assert not perfect.exists()  # it would belong to the previous registration
+
+
+# --------------------------------------------------------------------------- shared surface error with ICP
+
+
+def test_faces_in_an_accepted_icp_overlap_are_warned_about(tmp_path, monkeypatch, capsys):
+    """A face merged over two scans whose ICP edge is accepted, or a face where another scan's thinned
+    cloud of an accepted edge lies: its surface error is in the edge too (warned; the 1σ is unchanged)."""
+    import cloudet.reduction.multiscan as ms
+    from cloudet.cli import main
+    from cloudet.reduction import write_geometry_json
+
+    root = _project(tmp_path)
+    assert run_multiscan_reduction(root, _recipe()).uncertainty["warnings"] == []
+    monkeypatch.setattr(ms, "_accepted_edge_pairs", lambda _root, _params: {frozenset(("a", "b")), frozenset(("b", "c"))})
+    T = load_pose_covariance(root).transforms
+    # c's thinned cloud covers X_b's face (b's frame → registered → c's frame)
+    from cloudet.registration.faces import load_face_planes
+
+    xb = next(p for p in load_face_planes(root) if p.label == "b/X_b/p0")
+    grid = np.array([[0.0, u, v] for u in np.linspace(-90, 90, 19) for v in np.linspace(-45, 45, 10)])
+    a1, a2 = xb.corners[1] - xb.corners[0], xb.corners[3] - xb.corners[0]
+    a1, a2 = a1 / np.linalg.norm(a1), a2 / np.linalg.norm(a2)
+    pts_b = xb.center + grid[:, 1:2] * a1 + grid[:, 2:3] * a2
+    pts_w = pts_b @ T["b"][:3, :3].T + T["b"][:3, 3]
+    pts_c = (pts_w - T["c"][:3, 3]) @ T["c"][:3, :3]
+    cache = root / "scans" / "c" / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    np.save(cache / f"register_v{tf.PARAMS.voxel_mm:g}.npy", pts_c)
+    res = run_multiscan_reduction(root, _recipe())
+    w = res.uncertainty["warnings"]
+    assert any("faces.Z" in x and "a and b" in x for x in w)  # merged over a and b, edge a–b accepted
+    assert any("faces.X" in x and "b/X_b/p0" in x and "c" in x for x in w)  # c's cloud of edge b–c covers it
+    assert not any("faces.Z2" in x for x in w)
+    recipe = tmp_path / "r.json"
+    recipe.write_text(json.dumps(_recipe()))
+    assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(tmp_path / "g.json")]) == 0
+    assert "warning:" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- aligned frame
+
+
+def test_aligned_1sigma_of_points_planes_and_lines_moves_with_the_frame(tmp_path):
+    """Frame: axis L = X ∩ Z, origin P (all from the faces). In it, P is the origin (no 1σ left) while
+    its survey 1σ is that of the scans; planes and lines get an aligned 1σ too."""
+    from cloudet.reduction.session import build_frame_spec
+
+    root = _project(tmp_path)
+    r = _recipe()
+    r["construct"].append({"op": "intersect_planes", "id": "L", "plane_a": "X", "plane_b": "Z"})
+    r["frame"] = build_frame_spec(axis="L", origin="P")
+    res = run_multiscan_reduction(root, r)
+    assert res.points["P"]["sigma"]["total_mm"] > 0.1
+    al = res.aligned
+    assert al["points"]["P"]["sigma"]["total_mm"] < 1e-6
+    for kind, eid in (("planes", "Y"), ("planes", "Z2"), ("lines", "L")):
+        s = al[kind][eid]["sigma"]
+        assert s["total_mm"] is not None and "reference_point" in s, (kind, eid)
+    assert al["planes"]["Y"]["sigma"]["total_mm"] != pytest.approx(res.planes["Y"]["sigma"]["total_mm"], rel=0.05)

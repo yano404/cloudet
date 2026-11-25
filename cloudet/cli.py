@@ -477,6 +477,8 @@ def _print_reduce_sigma(result) -> None:
 
         line = f"  {eid:12} {kind[:8]:8} {f('total')} {f('connection'):>11} {f('fit')} {f('photogrammetry')}"
         print(line + (f"  ({sig['note']})" if sig.get("note") else ""))
+    for w in u.get("warnings", []):
+        print(f"  warning: {w}")
     for n in u.get("notes", []):
         print(f"  note: {n}")
 
