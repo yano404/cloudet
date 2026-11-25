@@ -107,10 +107,12 @@ or is new (no `manifest.json` or saved groups):
   Ids come from the file names (`…_scan_12.ply` → `scan_12`) and can be
   edited in the dialog; the first scan of a project is the fixed one. When
   no scan is open, the first added scan is opened.
-- Opening a multi-scan project loads the **group index** (planes, markers,
-  indices from each scan's JSON) for the fixed scan without reading PLYs.
-  Markers of every scan appear in the Markers dock. Double-click a scan in
-  the Browser (or **Open** in the legacy list) to load that scan's point cloud.
+- Opening a multi-scan project opens the fixed scan: its groups and its
+  point cloud (the scan shown as open in the Browser is). If its cloud is not
+  found (a disk not mounted) or cannot be read, only its groups are opened and
+  the status line says why; **Open** loads the cloud later. Markers of every
+  scan appear in the Markers dock. Double-click a scan in the Browser (or
+  **Open** in the legacy list) to open another scan with its point cloud.
   There is no Load All: groups are restored whenever a project or scan is opened.
 - The legacy **PROJECT** scan list (Groups dock) still lists scans; the open
   scan is bold. Switching keeps the unsaved groups of every scan, including the

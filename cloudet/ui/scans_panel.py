@@ -365,13 +365,7 @@ class MultiScanPanel:
         if multi:
             n = len(self.project_scan_ids())
             if n:
-                # Index (groups / markers) without reading PLYs; Open loads a cloud.
-                fixed = [s.id for s in self.win._ms_scans.enabled() if s.fixed]
-                self._ms_switch(fixed[0] if fixed else self.project_scan_ids()[0], load_cloud=False)
-                self.win._status(
-                    f"multi-scan project: {n} scans; groups loaded for "
-                    f"{self.win._ms_current} (Open a scan to load its point cloud)"
-                )
+                self._ms_open_first_scan(n)
             else:
                 self.win._status("new project: add point clouds under PROJECT → Add scans")
             self._markers_refresh(reload_disk=True)
@@ -379,6 +373,29 @@ class MultiScanPanel:
             self._open_single_scan()
         self.win.registration_panel.reload_registration()
         self.win.workspace_panel._ws_on_project_changed()
+
+    def _ms_open_first_scan(self, n: int) -> None:
+        """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
+        as open is. Its cloud missing (a disk not mounted) or unreadable: its groups and markers
+        only, and the status says why (Open loads the cloud later)."""
+        fixed = [s.id for s in self.win._ms_scans.enabled() if s.fixed]
+        sid = fixed[0] if fixed else self.project_scan_ids()[0]
+        scan = next(s for s in self.win._ms_scans.scans if s.id == sid)
+        cloud = resolve_cloud_path(self.win._ms_root, scan)
+        why = None
+        if cloud.is_file():
+            try:
+                self._ms_switch(sid, load_cloud=True)
+            except Exception as e:  # unreadable PLY: the project still opens
+                why = f"could not read its cloud ({e})"
+        else:
+            why = f"its cloud is not found ({cloud})"
+        if why is not None:
+            self._ms_switch(sid, load_cloud=False)
+            self.win._status(f"multi-scan project: {n} scans; {sid}: groups only, {why}")
+            return
+        self.win._status(f"multi-scan project: {n} scans; {sid} open "
+                         f"({len(self.win.full_points):,} points)")
 
     def _open_single_scan(self) -> None:
         """Open the groups of a single-scan project (``project_dir/groups``)."""

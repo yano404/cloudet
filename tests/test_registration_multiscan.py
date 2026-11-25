@@ -516,6 +516,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.registration_panel = RegistrationStandIn(self)
         self.project_dir = root
         self.answers: list[str] = []
+        self.status_messages: list[str] = []
         self.settings = CloudetSettings()
         w = QWidget()
         lay = QVBoxLayout(w)
@@ -525,7 +526,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.scans_panel._ms_setup(root)
 
     def _status(self, msg):
-        pass
+        self.status_messages.append(str(msg))
 
     def _guard(self, fn, *, busy=True):
         return fn()
@@ -551,15 +552,26 @@ def _rows(win):
     return {t.topLevelItem(i).data(0, Qt.UserRole): t.topLevelItem(i) for i in range(t.topLevelItemCount())}
 
 
-def test_project_open_loads_group_index_without_ply(qapp, tmp_path):
+def test_project_open_opens_the_fixed_scan_with_its_cloud(qapp, tmp_path):
+    """The scan shown as open is: its groups and its cloud."""
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = _Harness(root)
     assert win._ms_current == "scan_5"
-    assert len(win.full_points) == 0
+    assert len(win.full_points) == 100
     assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
-    _choose(win, "scan_5")  # Open loads the PLY for the already-active scan
+    _choose(win, "scan_5")  # Open again: the same cloud, kept
     assert len(win.full_points) == 100 and len(win.groups) == 1
+
+
+def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(qapp, tmp_path):
+    """A cloud on a disk not mounted: the project still opens (groups, markers); Open loads it later."""
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
+    (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
+    win = _Harness(root)
+    assert win._ms_current == "scan_5" and len(win.full_points) == 0 and len(win.groups) == 1
+    assert any("groups only, its cloud is not found" in m for m in win.status_messages)
 
 
 def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
@@ -567,7 +579,7 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
     win = _Harness(root)
     assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == ["scan_5", "scan_6"]
-    assert win._ms_current == "scan_5" and len(win.full_points) == 0
+    assert win._ms_current == "scan_5" and len(win.full_points) == 100
 
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
@@ -739,11 +751,12 @@ def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):
 
     win.groups_panel._load_cloud = counting_load
 
+    assert len(win.full_points) == 50  # scan_5, opened with the project
+    win.scans_panel._ms_switch("scan_6", load_cloud=True)
+    assert loads["n"] == 1
     win.scans_panel._ms_switch("scan_5", load_cloud=True)
     win.scans_panel._ms_switch("scan_6", load_cloud=True)
-    assert loads["n"] == 2
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
-    assert loads["n"] == 2  # restored from RAM
+    assert loads["n"] == 1  # both restored from RAM
     assert len(win.full_points) == 50
     assert win.grid is not None
 

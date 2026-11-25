@@ -122,7 +122,9 @@ def multi_scan(tmp: Path) -> None:
     """Switch with unsaved edits, Save All, phases, delete-all, discard, reopen."""
     root = _multi_project(tmp, np.random.default_rng(1))
     win = _window(root)
-    assert win._ms_current == "scan_a" and len(win.full_points) == 0
+    # the scan shown as open is open, with its cloud (drawn in the 3D view)
+    assert win._ms_current == "scan_a" and len(win.full_points) > 0, len(win.full_points)
+    assert win._n_displayed > 0 and "scan_a  (open)" in win.tree.topLevelItem(0).text(0)
     win.scans_panel._ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
