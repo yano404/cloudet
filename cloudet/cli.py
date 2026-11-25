@@ -291,13 +291,23 @@ def build_reduce_parser() -> argparse.ArgumentParser:
             "aligned copy is added."
         ),
     )
-    p.add_argument("project_dir", help="project directory containing groups/")
+    p.add_argument("project_dir", help="project directory: a single-scan project (groups/) or a multi-scan "
+                                       "project's root (faces naming scans)")
     p.add_argument(
         "--recipe",
-        required=True,
         metavar="FILE",
-        help="reduction recipe JSON (faces + construct + export; optional frame)",
+        help="reduction recipe JSON (faces + construct + export; optional frame). Faces naming a scan "
+             '("scan": id, or "scans": [...] for one face seen by several) run across the scans in the '
+             "registered frame, with a 1σ per result",
     )
+    p.add_argument("--phase", choices=("measure", "register"), default="measure",
+                   help="multi-scan: whose groups the faces are read from (default: measure)")
+    p.add_argument("--suggest-faces", action="store_true",
+                   help="multi-scan: list faces of two scans that look like one face, as recipe snippets "
+                        "(nothing is merged)")
+    p.add_argument("--check", metavar="GEOMETRY",
+                   help="multi-scan: say whether a geometry.json is still up to date with the project "
+                        "(registration, groups used); exit 1 when not")
     p.add_argument(
         "-o",
         "--output",
@@ -412,11 +422,21 @@ def _run_reduce(argv: list[str]) -> int:
         write_geometry_summary_json,
     )
 
-    args = build_reduce_parser().parse_args(argv)
+    parser = build_reduce_parser()
+    args = parser.parse_args(argv)
     project = Path(args.project_dir)
+    if args.check or args.suggest_faces:
+        return _run_reduce_multiscan_info(project, args)
+    if not args.recipe:
+        parser.print_usage(sys.stderr)
+        print("error: --recipe is required (unless --check or --suggest-faces)", file=sys.stderr)
+        return 2
     try:
         recipe = load_recipe(args.recipe)
-        result = run_reduction(project, recipe)
+        from cloudet.reduction.multiscan import run_multiscan_reduction, scan_face_specs
+
+        multi = scan_face_specs(recipe) is not None
+        result = run_multiscan_reduction(project, recipe, phase=args.phase) if multi else run_reduction(project, recipe)
         out = write_geometry_json(args.output, result)
         summary_out = write_geometry_summary_json(
             geometry_summary_path(out), result
@@ -433,6 +453,59 @@ def _run_reduce(argv: list[str]) -> int:
         f"export={result.exported}{frame_note})"
     )
     print(f"wrote {summary_out}  (slim names + coordinates)")
+    if result.uncertainty:
+        _print_reduce_sigma(result)
+    return 0
+
+
+def _print_reduce_sigma(result) -> None:
+    """The 1σ of every result across scans and its parts (µm, or millidegrees for angles)."""
+    u = result.uncertainty
+    print(f"1σ (registration of {u['registration'].get('created')}; δ = {u['delta_mm'] * 1e3:.0f} µm"
+          f"{'; with photogrammetry' if u['photogrammetry'] else ''}):")
+    print(f"  {'':12} {'kind':8} {'total':>9} {'connection':>11} {'fit':>9} {'photo':>9}  (µm; angles: mdeg)")
+    rows = [(eid, kind, rec.get("sigma") or {}) for kind, recs in (("plane", result.planes), ("line", result.lines),
+                                                                   ("point", result.points)) for eid, rec in recs.items()]
+    rows += [(str(m["id"]), str(m["op"]), m.get("sigma") or {}) for m in result.measures or []]
+    for eid, kind, sig in rows:
+        unit = "deg" if "total_deg" in sig else "mm"
+        scale = 1e3  # µm, or millidegrees
+
+        def f(part):
+            v = sig.get(f"{part}_{unit}")
+            return f"{v * scale:9.1f}" if v is not None else f"{'—':>9}"
+
+        line = f"  {eid:12} {kind[:8]:8} {f('total')} {f('connection'):>11} {f('fit')} {f('photogrammetry')}"
+        print(line + (f"  ({sig['note']})" if sig.get("note") else ""))
+    for n in u.get("notes", []):
+        print(f"  note: {n}")
+
+
+def _run_reduce_multiscan_info(project: Path, args) -> int:
+    import json as _json
+
+    from cloudet.reduction.multiscan import reduction_registration_stale, suggest_face_merges
+
+    try:
+        if args.check:
+            doc = _json.loads(Path(args.check).read_text(encoding="utf-8"))
+            why = reduction_registration_stale(doc, project)
+            if why:
+                print(f"{args.check}: {why}")
+                return 1
+            print(f"{args.check}: up to date with {project}")
+            return 0
+        got = suggest_face_merges(project, args.phase)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if not got:
+        print("no faces of two scans look like one face")
+        return 0
+    print(f"{len(got)} pair(s) of faces that look like one face (merge them in the recipe if they are):")
+    for s in got:
+        print(f"  {s['faces'][0]}  +  {s['faces'][1]}  (gap {s['gap_mm'] * 1e3:.0f} µm)")
+        print(f"    {_json.dumps(s['spec'])}")
     return 0
 
 

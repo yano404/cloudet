@@ -280,3 +280,40 @@ def test_a_value_where_it_folds_gets_no_1sigma(tmp_path):
     r["measures"].append({"id": "flat", "op": "angle_planes", "plane_a": "Z", "plane_b": "Z2"})
     s = _measure(run_multiscan_reduction(root, r), "flat")["sigma"]
     assert s["total_deg"] is None or "fold" in s.get("note", "")
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def test_cli_reduces_across_scans_with_the_1sigma_table(tmp_path, capsys):
+    from cloudet.cli import main
+
+    root = _project(tmp_path)
+    recipe = tmp_path / "r.json"
+    recipe.write_text(json.dumps(_recipe()))
+    out = tmp_path / "g.json"
+    assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "1σ" in text and "connection" in text and " d " in text and " P " in text
+    assert json.loads(out.read_text())["measures"][0]["sigma"]["total_mm"] > 0
+    assert main(["reduce", str(root), "--check", str(out)]) == 0
+    assert "up to date" in capsys.readouterr().out
+    t = root / "registration" / "transforms.json"
+    t.write_text(t.read_text() + " ")
+    assert main(["reduce", str(root), "--check", str(out)]) == 1
+    assert "registration changed" in capsys.readouterr().out
+
+
+def test_cli_suggests_faces_to_merge(tmp_path, capsys):
+    from cloudet.cli import main
+
+    root = _project(tmp_path)
+    assert main(["reduce", str(root), "--suggest-faces"]) == 0
+    text = capsys.readouterr().out
+    assert "b/F_b1/p0" in text and "c/Z_c/p0" in text and '"scans"' in text
+
+
+def test_cli_needs_a_recipe_unless_it_checks_or_suggests(tmp_path, capsys):
+    from cloudet.cli import main
+
+    assert main(["reduce", str(tmp_path)]) == 2

@@ -143,6 +143,9 @@ Read only; set `long_sigma_mm` from it when it is well determined.
 
 ```bash
 cloudet reduce <project_dir> --recipe recipe.json [-o geometry.json]
+cloudet reduce <multi-scan project> --recipe recipe.json [--phase measure|register] [-o geometry.json]
+cloudet reduce <multi-scan project> --suggest-faces [--phase ...]
+cloudet reduce <multi-scan project> --check geometry.json
 ```
 
 | Argument | Description |
@@ -244,3 +247,17 @@ cloudet version
 |----------|---------|-------------|
 | `CLOUDET_COMPUTE_BACKEND` | `auto` | Force compute backend: `auto`, `numpy`, or `cupy` |
 | `CLOUDET_VTK_LOG` | `<project>/vtk.log` | VTK log path; set to `0` to use PyVista default |
+
+
+### Reduce across scans
+
+A recipe face may name the scan it is fitted in (`"scan": "scan_1a", "name": "G0", "plane_index": 0`) or
+several observations of one physical face (`"scans": [{"scan": …, "name": …}, …]`, merged by GLS with the
+registration's pose covariance). Then `cloudet reduce` runs on the multi-scan project's root: faces are
+read from the Measure groups (`--phase register` for Register's), moved into the registered frame, and
+every plane, line, point and measure gets a 1σ split into scan connection, plane fit and the
+photogrammetry share (written as `sigma` in geometry.json, which keeps its other keys; the registration
+and groups used are under `uncertainty`). Only planes can name scans so far. A merge whose observations
+disagree (χ² or normals) is refused. `--suggest-faces` lists faces of two scans that look like one face;
+`--check` says whether a geometry.json is still up to date (registration, groups). The 1σ omits the
+faces' normal-direction fit errors and the surface error a face shares with the ICP edge of its overlap.
