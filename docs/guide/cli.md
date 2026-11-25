@@ -253,11 +253,21 @@ cloudet version
 
 A recipe face may name the scan it is fitted in (`"scan": "scan_1a", "name": "G0", "plane_index": 0`) or
 several observations of one physical face (`"scans": [{"scan": …, "name": …}, …]`, merged by GLS with the
-registration's pose covariance). Then `cloudet reduce` runs on the multi-scan project's root: faces are
-read from the Measure groups (`--phase register` for Register's), moved into the registered frame, and
-every plane, line, point and measure gets a 1σ split into scan connection, plane fit and the
-photogrammetry share (written as `sigma` in geometry.json, which keeps its other keys; the registration
-and groups used are under `uncertainty`). Only planes can name scans so far. A merge whose observations
-disagree (χ² or normals) is refused. `--suggest-faces` lists faces of two scans that look like one face;
-`--check` says whether a geometry.json is still up to date (registration, groups). The 1σ omits the
-faces' normal-direction fit errors and the surface error a face shares with the ICP edge of its overlap.
+registration's pose covariance). Such a recipe is **version 3** (older cloudet refuses it; single-scan
+recipes stay version 2). `cloudet reduce` runs it on the multi-scan project's root: faces are read from
+the Measure groups (`--phase register` for Register's), moved into the registered frame, and every plane,
+line, point and measure gets a 1σ split into scan connection, plane fit and the photogrammetry share
+(`sigma` in geometry.json, which keeps its other keys; survey and, with a frame, aligned coordinates).
+
+- Plane fit: each face's offset error δ² + σ²/N along its normal and its tilt error, from the face cut into
+  regions of `block_mm` (their measured scatter with 6+ regions, else δ per region).
+- Photogrammetry share: from `registration/covariance_perfect_photogrammetry.npz`, written by an
+  adjustment that uses photogrammetry (the posterior conditioned on the photogrammetry's sticker layout);
+  not given when it is missing or of another adjustment.
+- Refused: a merge whose observations disagree (normals > 2° or offsets beyond their χ²), a face whose sign
+  convention flips between frames, a scan neither fixed nor in covariance.npz, registration files of
+  different adjustments.
+- Warned (`uncertainty.warnings`): faces in an accepted ICP overlap (their surface error is in the edge too;
+  the 1σ may be optimistic).
+- `--suggest-faces` lists faces of two scans that look like one face; `--check` says whether a geometry.json
+  is still up to date (registration, groups used). In the GUI: the Reduction dock's ACROSS SCANS card.
