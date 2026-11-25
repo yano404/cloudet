@@ -1578,6 +1578,9 @@ class ReductionPanel:
         """Resolve a recipe face from in-memory Groups, or None to use disk."""
         if not isinstance(spec, dict):
             raise UserError(f"faces.{alias}: expected object, got {type(spec).__name__}")
+        if "scan" in spec or "scans" in spec:  # the open scan's group of that name would be another scan's
+            raise UserError(f"faces.{alias}: names a scan: a multi-scan recipe runs with "
+                            "`cloudet reduce <project>` (not in the per-scan Reduce panel yet)")
         src = spec.get("from", "group")
         if src != "group":
             raise UserError(f"faces.{alias}: unsupported from={src!r}")

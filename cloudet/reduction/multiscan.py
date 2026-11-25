@@ -96,23 +96,84 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
     return out
 
 
-def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, list[FacePlane]]:
-    planes = load_face_planes(root, phase)
-    by_key = {(p.scan, p.group, p.plane_index): p for p in planes}
-    out: dict[str, list[FacePlane]] = {}
+@dataclass(frozen=True)
+class _Resolved:
+    face: FacePlane
+    group_json: Path  # the group's document (its hash goes in the result: a refit makes it stale)
+
+
+def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, list[_Resolved]]:
+    """Each observation's fitted plane, by the single-scan rules: a group name used twice in a scan
+    is refused, the plane is matched by its index; a plane without its inlier indices is refused (its
+    centre, point count and lever arms would be the whole group's)."""
+    from cloudet.project.group_files import scan_group_files
+    from cloudet.registration.faces import _face_planes, _groups_dir
+
+    wanted = {(o["scan"], o["name"]) for obs in specs.values() for o in obs}
+    sources: dict[tuple[str, str], list[Path]] = {}
+    for scan in {s for s, _n in wanted}:
+        found, _bad = scan_group_files(_groups_dir(root, scan, phase).parent)
+        for g in found:
+            sources.setdefault((scan, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))), []).append(g.source)
+    for key in wanted:
+        if len(sources.get(key, [])) > 1:
+            raise ValueError(f"{key[0]} ({phase}) has {len(sources[key])} groups named {key[1]!r}: rename one")
+    planes = {}
+    for p, _pts, known in _face_planes(root, phase):
+        planes[(p.scan, p.group, p.plane_index)] = (p, known)
+    out: dict[str, list[_Resolved]] = {}
     for alias, obs in specs.items():
         got = []
         for o in obs:
-            p = by_key.get((o["scan"], o["name"], o["plane_index"]))
-            if p is None:
+            hit = planes.get((o["scan"], o["name"], o["plane_index"]))
+            if hit is None:
                 raise KeyError(f"faces.{alias}: no fitted plane {o['plane_index']} of group {o['name']!r} "
                                f"in {o['scan']} ({phase})")
-            got.append(p)
+            if not hit[1]:
+                raise ValueError(f"faces.{alias}: {hit[0].label} has no inlier indices (fit it again)")
+            got.append(_Resolved(hit[0], sources[(o["scan"], o["name"])][0]))
         out[alias] = got
     return out
 
 
 # --------------------------------------------------------------------------- model
+
+
+MAX_MERGE_ANGLE_DEG = 2.0
+CHI2_PROBABILITY = 0.999
+
+
+def _chi2_quantile(dof: int, z: float = 3.090) -> float:
+    """Wilson–Hilferty approximation of the χ² quantile (z: the normal quantile; 3.09 ↔ 0.999)."""
+    k = float(dof)
+    return k * (1.0 - 2.0 / (9.0 * k) + z * np.sqrt(2.0 / (9.0 * k))) ** 3
+
+
+def _consistency(alias: str, mine: list, n: np.ndarray, C: np.ndarray, w: np.ndarray) -> dict:
+    """Whether the observations merged as one face agree: their normals within MAX_MERGE_ANGLE_DEG
+    and their offsets within their covariance (χ², m − 1 degrees of freedom, below its 0.999
+    quantile). A wrong merge (another face, a plate's other side) would otherwise only shrink the
+    1σ. Refused with the numbers; kept in the result when accepted."""
+    if len(mine) < 2:
+        return {}
+    ref = mine[0].n_world
+    angles = [float(np.degrees(np.arccos(min(1.0, abs(float(o.n_world @ ref)))))) for o in mine[1:]]
+    offs = np.array([float(n @ o.c_world) for o in mine])
+    r = offs - float(w @ offs)
+    chi2 = float(r @ np.linalg.pinv(C) @ r)
+    dof = len(mine) - 1
+    limit = _chi2_quantile(dof)
+    out = {"chi2": chi2, "dof": dof, "chi2_limit": limit, "max_angle_deg": max(angles),
+           "residuals_mm": r.tolist()}
+    labels = ", ".join(o.face.label for o in mine)
+    if max(angles) > MAX_MERGE_ANGLE_DEG:
+        raise ValueError(f"faces.{alias}: the normals of {labels} differ by {max(angles):.2f}° "
+                         f"(> {MAX_MERGE_ANGLE_DEG}°): not one face")
+    if chi2 > limit:
+        raise ValueError(f"faces.{alias}: the offsets of {labels} disagree (χ² {chi2:.1f} > {limit:.1f} for "
+                         f"{dof} dof; residuals {', '.join(f'{x * 1e3:.0f} µm' for x in r)}): not one face, "
+                         "or the registration does not hold them together")
+    return out
 
 
 def _rotation(w: np.ndarray) -> np.ndarray:
@@ -142,12 +203,14 @@ class MultiScanModel:
     pose: PoseCovariance
     faces: dict[str, list[FacePlane]]
     delta_mm: float
+    fixed: frozenset = frozenset()  # scans fixed by the registration (no pose covariance by definition)
     include_cross: bool = True
     obs: list[_Obs] = field(init=False)
     scans: list[str] = field(init=False)
     weights: dict[str, np.ndarray] = field(init=False)  # fixed GLS weights per face
     normals: dict[str, np.ndarray] = field(init=False)  # nominal merged normals
     ref_points: dict[str, np.ndarray] = field(init=False)  # GLS-weighted centroids on the merged planes
+    consistency: dict[str, dict] = field(init=False)  # merged faces: χ² of their offsets, normal angles
 
     def __post_init__(self) -> None:
         self.obs = []
@@ -155,10 +218,19 @@ class MultiScanModel:
             for p in planes:
                 if p.scan not in self.pose.transforms:
                     raise KeyError(f"faces.{alias}: {p.scan} has no registration (transforms.json)")
+                if p.scan not in self.pose.scan_columns and p.scan not in self.fixed:
+                    raise KeyError(f"faces.{alias}: {p.scan} is neither fixed nor in covariance.npz: its pose "
+                                   "uncertainty is unknown (adjust again)")
                 r = register_plane(self._observation(p), self.pose)
+                # Plane's sign rule (largest normal component positive) decides the direction of offsets,
+                # rotations and flips in the recipe: refused where it differs between the scan's frame and
+                # the registered one (the recipe would build on the other side).
+                if (Plane(p.normal, 0.0).normal @ p.normal) * (Plane(r.normal, 0.0).normal @ r.normal) < 0:
+                    raise ValueError(f"faces.{alias}: {p.label}'s normal changes sign convention in the registered "
+                                     "frame; offsets and rotations of the recipe would reverse (not supported yet)")
                 self.obs.append(_Obs(alias, p, p.scan, r.normal, r.center, r.fit_var_mm2))
         self.scans = sorted({o.scan for o in self.obs if o.scan in self.pose.scan_columns})
-        self.weights, self.normals, self.ref_points = {}, {}, {}
+        self.weights, self.normals, self.ref_points, self.consistency = {}, {}, {}, {}
         for alias in self.faces:
             mine = [o for o in self.obs if o.alias == alias]
             n = np.zeros(3)
@@ -172,6 +244,7 @@ class MultiScanModel:
             w = W @ one / float(one @ W @ one)
             self.weights[alias] = w
             self.normals[alias] = n
+            self.consistency[alias] = _consistency(alias, mine, n, C, w)
             c = sum(wi * o.c_world for wi, o in zip(w, mine))
             off = float(sum(wi * float(n @ o.c_world) for wi, o in zip(w, mine)))
             self.ref_points[alias] = c + (off - float(n @ c)) * n
@@ -271,12 +344,19 @@ def _layout(session, ref_points: dict[str, np.ndarray]) -> _Layout:
             if p is None:  # a constructed plane: measured at the projection of the faces' centre
                 p = centre - pl.signed_distances(centre[None])[0] * pl.normal
             lay.add(("plane", eid), 3, (pl.normal.copy(), np.asarray(p, float), *_perp(pl.normal)))
-        elif kind == "line":
+        elif kind == "line":  # measured where the faces are, not at its point nearest the frame's origin
             ln = session.line(eid)
             d = np.asarray(ln.direction, float)
-            lay.add(("line", eid), 4, (np.asarray(ln.point, float), d / np.linalg.norm(d), *_perp(d / np.linalg.norm(d))))
+            d = d / np.linalg.norm(d)
+            q = np.asarray(ln.point, float)
+            q = q + float((centre - q) @ d) * d
+            lay.add(("line", eid), 4, (q, d, *_perp(d)))
         elif kind == "point":
             lay.add(("point", eid), 3, (np.asarray(session.point(eid), float),))
+    frame = session.rigid_frame()
+    if frame is not None:  # the aligned frame is built from the faces too: it moves with them
+        for eid in session.ids(kind="point"):
+            lay.add(("aligned_point", eid), 3, ())
     for m in session.measures:
         lay.add(("measure", str(m["id"])), 1, ())
     return lay
@@ -306,6 +386,8 @@ def _outputs(session, lay: _Layout) -> np.ndarray:
             y[rows] = [float((q - p0) @ u1), float((q - p0) @ u2), float(d @ u1), float(d @ u2)]
         elif kind == "point":
             y[rows] = session.point(eid)
+        elif kind == "aligned_point":
+            y[rows] = session.rigid_frame().apply_points(session.point(eid))
         else:
             y[rows] = session.evaluate_measure(measures[eid])["value"]
     return y
@@ -321,6 +403,7 @@ class Uncertainty:
     layout: _Layout
     cov: dict[str, np.ndarray]
     units: dict = field(default_factory=dict)  # measures: their unit (mm, deg)
+    unstable: set = field(default_factory=set)  # outputs not differentiable here (a fold or a sign flip)
 
     def block(self, part: str, key) -> np.ndarray:
         r = self.layout.rows[key]
@@ -341,12 +424,16 @@ def _propagate(recipe, model: MultiScanModel, records, perfect: PoseCovariance |
     y0 = _outputs(nominal, lay)
     steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(model.scans)), np.full(len(model.obs), 1e-4)]
     J = np.zeros((lay.size, model.size))
+    kinked = np.zeros(lay.size, dtype=bool)
     for k in range(model.size):
         dz = np.zeros(model.size)
         dz[k] = steps[k]
         yp = _outputs(_session_for(recipe, model.planes(dz), records), lay)
         ym = _outputs(_session_for(recipe, model.planes(-dz), records), lay)
         J[:, k] = (yp - ym) / (2.0 * steps[k])
+        fwd, bwd = (yp - y0) / steps[k], (y0 - ym) / steps[k]
+        noise = 1e-11 * (np.abs(y0) + 1.0) / steps[k]  # rounding of the outputs, seen through the step
+        kinked |= np.abs(fwd - bwd) > 1e-2 * (np.abs(fwd) + np.abs(bwd)) + noise
     Jx, Je = J[:, :model.n_pose], J[:, model.n_pose:]
     conn = Jx @ model.pose_block() @ Jx.T
     fit = Je @ model.fit_block() @ Je.T
@@ -354,29 +441,46 @@ def _propagate(recipe, model: MultiScanModel, records, perfect: PoseCovariance |
     if perfect is not None:
         cov["photogrammetry"] = conn - Jx @ model.pose_block(perfect) @ Jx.T
     units = {("measure", str(m["id"])): nominal.evaluate_measure(m)["unit"] for m in nominal.measures}
-    return nominal, Uncertainty(lay, cov, units), y0
+    unstable = {key for key, rows in lay.rows.items() if kinked[rows].any()}
+    return nominal, Uncertainty(lay, cov, units, unstable), y0
 
 
-def _sigma_of(unc: Uncertainty, key) -> dict:
-    """The 1σ of an entity or measure, per part (``None`` for a part not computed): plane → offset
-    at its reference point (+ tilt); line → largest perpendicular 1σ at its point (+ tilt); point →
-    largest 1σ (+ per axis); measure → its value. The photogrammetry part is a share of the
-    connection (a difference of variances, clipped at 0)."""
-    kind = key[0]
-    head = {"plane": 1, "line": 2, "point": 3, "measure": 1}[kind]
+FOLDS = {"angle_planes": (0.0, 90.0), "angle_lines": (0.0, 90.0), "angle_line_plane": (0.0, 90.0),
+         "distance_point_plane": (0.0,), "distance_point_line": (0.0,), "distance_points": (0.0,)}
 
-    def largest(B):
-        return float(np.sqrt(max(np.linalg.eigvalsh(B[:head, :head]).max(), 0.0)))
 
-    out: dict = {}
+def _sigma_of(unc: Uncertainty, key, value: float | None = None, op: str | None = None) -> dict:
+    """The 1σ of an entity or measure and its parts. Plane: its offset at ``reference_point`` (+ its
+    tilt); line: perpendicular to it at its reference point; point: along its largest axis (+ per
+    axis); measure: its value. For lines and points the parts are taken along the total's largest
+    direction, so total² = connection² + fit² for every kind; photogrammetry is a share of the
+    connection (a difference of variances). ``covariance`` is the total in the entity's local basis
+    (plane: offset, tilt u, tilt v; line: perpendicular u, v, tilt u, v; point: x, y, z)."""
+    kind = key[0].replace("aligned_", "")
     unit = unc.units.get(key, "mm")
+    if key in unc.unstable:
+        return {f"total_{unit}": None, "note": "not differentiable here (a folded value such as an angle at 0° or "
+                                                "90°, or a sign convention flipping): no 1σ"}
+    head = {"plane": 1, "line": 2, "point": 3, "measure": 1}[kind]
+    T = unc.block("total", key)
+    vals, vecs = np.linalg.eigh(T[:head, :head])
+    v = vecs[:, -1]
+    out: dict = {}
     for part in ("total", "connection", "fit", "photogrammetry"):
-        out[f"{part}_{unit}"] = largest(unc.block(part, key)) if part in unc.cov else None
-    B = unc.block("total", key)
+        if part not in unc.cov:
+            out[f"{part}_{unit}"] = None
+            continue
+        B = unc.block(part, key)[:head, :head]
+        out[f"{part}_{unit}"] = float(np.sqrt(max(float(v @ B @ v), 0.0)))
     if kind in ("plane", "line"):
-        out["tilt_urad"] = float(np.sqrt(max(np.linalg.eigvalsh(B[head:, head:]).max(), 0.0))) * 1e6
+        out["tilt_urad"] = float(np.sqrt(max(np.linalg.eigvalsh(T[head:, head:]).max(), 0.0))) * 1e6
     if kind == "point":
-        out["axes_mm"] = [float(np.sqrt(max(v, 0.0))) for v in np.diag(B)]
+        out["axes_mm"] = [float(np.sqrt(max(x, 0.0))) for x in np.diag(T)]
+    if kind != "measure":
+        out["covariance"] = T.tolist()
+    sig = out[f"total_{unit}"]
+    if op in FOLDS and value is not None and any(abs(value - f) < 3.0 * sig for f in FOLDS[op]):
+        out["note"] = "within 3σ of where the value folds (|·| or [0, 90°]): its distribution is not normal"
     return out
 
 
@@ -404,11 +508,17 @@ def registration_record(root: str | Path) -> dict:
 
 
 def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None:
-    """Why a geometry.json made across scans no longer matches the project's registration, or None.
-    A geometry.json without a registration record (single scan) is never stale."""
-    used = ((geometry.get("uncertainty") or {}).get("registration")) if isinstance(geometry, dict) else None
+    """Why a geometry.json made across scans no longer matches the project, or None: its registration
+    changed, or a group it used was saved again (a refit). A geometry.json without these records
+    (single scan) is never stale."""
+    unc = (geometry.get("uncertainty") or {}) if isinstance(geometry, dict) else {}
+    used = unc.get("registration")
     if not used:
         return None
+    root = Path(root)
+    changed = [label for label, (rel, sha) in (unc.get("groups") or {}).items() if _sha256(root / rel) != sha]
+    if changed:
+        return f"groups saved again since: {', '.join(changed)}; run cloudet reduce again"
     now = registration_record(root)
     if now["transforms_sha256"] is None:
         return "the project has no registration any more (transforms.json missing)"
@@ -426,6 +536,8 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
     with a 1σ per result. Returns a :class:`~cloudet.reduction.session.ReductionResult` whose
     records carry ``sigma`` and whose ``uncertainty`` says what was used."""
+    import json
+
     from cloudet.project.store import load_settings
     from cloudet.reduction.session import _check_recipe, export_reduction_result
     from cloudet.registration.faces import _perfect_photogrammetry_pose
@@ -438,53 +550,69 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         raise ValueError("no face of the recipe names a scan (use run_reduction for a single-scan project)")
     params = params or load_settings(root).registration
     delta = float(params.long_sigma_mm)
-    faces = _resolve(root, specs, phase)
+    resolved = _resolve(root, specs, phase)
+    faces = {a: [r.face for r in rs] for a, rs in resolved.items()}
+    tpath = root / "registration" / "transforms.json"
+    try:
+        reg = json.loads(tpath.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
     pose = load_pose_covariance(root)
-    model = MultiScanModel(pose, faces, delta, include_cross=include_cross)
+    if not np.allclose(np.asarray(reg.get("origin", pose.origin), float), pose.origin, atol=1e-6):
+        raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): adjust again")
+    fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
+    model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross)
     if model_out is not None:
         model_out.append(model)
-    records = {}
-    for alias, planes in faces.items():
-        records[alias] = {"group_name": "+".join(f"{p.scan}/{p.group}" for p in planes), "group_id": -1,
-                          "plane_index": planes[0].plane_index, "quality": {}}
+    records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in faces}
+    notes = ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
+             "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
+             "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
+             "not modelled, so the 1σ may be optimistic: the faces' normal-direction fit errors (tilts come from "
+             "the scan poses only); the surface error δ shared by a face and the ICP edge of the same overlap"]
     perfect = None
-    import json
-
-    try:
-        reg = json.loads((root / "registration" / "transforms.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        reg = {}
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
-        perfect = _perfect_photogrammetry_pose(root, params)
-    sess, unc, _y0 = _propagate(recipe, model, records, perfect)
+        markers = root / "registration" / "markers.json"
+        if markers.is_file() and markers.stat().st_mtime > tpath.stat().st_mtime:
+            notes.append("photogrammetry share not given: markers.json changed after the registration (adjust again)")
+        else:
+            perfect = _perfect_photogrammetry_pose(root, params)
+    sess, unc, y0 = _propagate(recipe, model, records, perfect)
     result = export_reduction_result(sess, source_project=str(root.resolve()), export=recipe.get("export"),
                                      aligned_frame=sess.rigid_frame())
-    for key in unc.layout.rows:
+    measures = {str(m["id"]): m for m in result.measures or []}
+    for key, rows in unc.layout.rows.items():
         kind, eid = key
+        if kind == "measure":
+            m = measures[eid]
+            m["sigma"] = _sigma_of(unc, key, float(m["value"]), str(m["op"]))
+            continue
         sig = _sigma_of(unc, key)
         if kind == "plane":
             rec = dict(result.planes[eid])
             rec["sigma"] = {**sig, "reference_point": unc.layout.nominal[key][1].tolist()}
-            if eid in faces:
+            if eid in faces:  # where the face comes from: these, not the record's group fields
+                rec["group_id"], rec["group_name"] = None, None
                 rec["observations"] = [{"scan": p.scan, "group": p.group, "plane_index": p.plane_index,
                                         "n_points": p.n_points} for p in faces[eid]]
+                if model.consistency.get(eid):
+                    rec["merge"] = model.consistency[eid]
             result.planes[eid] = rec
         elif kind == "line":
-            result.lines[eid] = {**result.lines[eid], "sigma": sig}
+            result.lines[eid] = {**result.lines[eid],
+                                 "sigma": {**sig, "reference_point": unc.layout.nominal[key][0].tolist()}}
         elif kind == "point":
             result.points[eid] = {**result.points[eid], "sigma": sig}
-        else:
-            for m in result.measures or []:
-                if str(m["id"]) == eid:
-                    m["sigma"] = sig
+        elif kind == "aligned_point" and result.aligned and eid in result.aligned.get("points", {}):
+            result.aligned["points"][eid] = {**result.aligned["points"][eid], "sigma": sig}
     result.uncertainty = {
         "registration": registration_record(root),
+        "groups": {r.face.label: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
+                   for rs in resolved.values() for r in rs},
         "phase": phase,
         "delta_mm": delta,
         "photogrammetry": perfect is not None,
-        "notes": ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) "
-                  "and each face's offset error δ² + σ_point²/N along its normal",
-                  "the faces' normal-direction fit errors are not modelled"],
+        "notes": notes,
     }
     return result
 

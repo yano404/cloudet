@@ -31,12 +31,24 @@ EXTRA = {  # (scan, group id, name, centre, u, v): faces across x and y beside t
 }
 
 
+MERGED = {"a": (300.0, 1000.0, 700.0), "b": (1000.0, 1000.0, 700.0), "c": (1700.0, 1000.0, 700.0)}
+
+
 def _project(tmp_path, *, photo=False):
+    """tf._project plus EXTRA (in scan frames) and M_<scan>: one registered-frame face z = 700 seen by
+    a, b and c, put into each scan's frame by its transform (so the three agree)."""
     root = tf._project(tmp_path, photo=photo)
     rng = np.random.default_rng(11)
     for sid, gid, name, c, u, v in sorted(EXTRA):
         pts, plane = tf._face(rng, c, u, v)
         save_group(measure_dir(root, sid), gid, name, points=pts, indices=np.arange(len(pts)) + 100 * gid,
+                   coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+    T = load_pose_covariance(root).transforms
+    for sid, cw in MERGED.items():
+        R, tr = T[sid][:3, :3], T[sid][:3, 3]
+        c, u, v = R.T @ (np.asarray(cw) - tr), R.T @ np.array([1.0, 0, 0]), R.T @ np.array([0, 1.0, 0])
+        pts, plane = tf._face(rng, c, u, v)
+        save_group(measure_dir(root, sid), 9, f"M_{sid}", points=pts, indices=np.arange(len(pts)) + 900,
                    coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
     return root
 
@@ -48,9 +60,9 @@ def _obs(scan, name):
 def _recipe(*, merged=True):
     """Z: the z = 700 face (merged over a, b, c, or a's alone); X (b), Y (c): a corner P = Z ∩ X ∩ Y;
     measures: P to a's upper face Z2, and the angle between X and Z."""
-    z = {"from": "group", "kind": "plane", "scans": [_obs("a", "F_a1"), _obs("b", "F_b1"), _obs("c", "F_c1")]}
+    z = {"from": "group", "kind": "plane", "scans": [_obs("a", "M_a"), _obs("b", "M_b"), _obs("c", "M_c")]}
     if not merged:
-        z = {"from": "group", "kind": "plane", "scan": "a", "name": "F_a1"}
+        z = {"from": "group", "kind": "plane", "scan": "a", "name": "M_a"}
     return {
         "version": 2, "units": "mm",
         "faces": {"Z": z, "X": {"from": "group", "kind": "plane", **_obs("b", "X_b")},
@@ -103,7 +115,7 @@ def test_a_merged_face_has_the_offset_variance_of_the_gls_merge(tmp_path):
     planes = {p.label: p for p in load_face_planes(root)}
     obs = [PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, delta_mm=0.05,
                             sigma_point_mm=p.sigma_point_mm) for p in
-           (planes["a/F_a1/p0"], planes["b/F_b1/p0"], planes["c/F_c1/p0"])]
+           (planes["a/M_a/p0"], planes["b/M_b/p0"], planes["c/M_c/p0"])]
     m = merge_planes(obs, load_pose_covariance(root))
     assert sig["total_mm"] == pytest.approx(m.offset_sigma_mm, rel=1e-4)
     assert sig["connection_mm"] ** 2 == pytest.approx(m.offset_var_pose_mm2, rel=1e-3)
@@ -206,3 +218,65 @@ def test_the_recipe_is_not_modified(tmp_path):
     before = copy.deepcopy(recipe)
     run_multiscan_reduction(root, recipe)
     assert recipe == before
+
+
+def test_observations_that_are_not_one_face_are_not_merged(tmp_path):
+    """The z = 700 face of a with b's face 60 mm above it: refused with the numbers, not averaged."""
+    root = _project(tmp_path)
+    bad = _recipe()
+    bad["faces"]["Z"]["scans"][1] = _obs("b", "Z2_b")
+    with pytest.raises(ValueError, match="disagree"):
+        run_multiscan_reduction(root, bad)
+    m = run_multiscan_reduction(root, _recipe()).planes["Z"]["merge"]
+    assert m["dof"] == 2 and m["chi2"] < m["chi2_limit"] and m["max_angle_deg"] < 0.1
+
+
+def test_old_entry_points_refuse_a_face_that_names_a_scan(tmp_path):
+    """run_reduction (a scan's folder) would bind another scan's group of that name: refused."""
+    from cloudet.reduction import run_reduction
+
+    root = _project(tmp_path)
+    with pytest.raises(ValueError, match="names a scan"):
+        run_reduction(measure_dir(root, "b"), _recipe())
+
+
+def test_a_scan_without_pose_covariance_that_is_not_fixed_is_refused(tmp_path):
+    root = _project(tmp_path)
+    path = root / "registration" / "covariance.npz"
+    z = dict(np.load(path))
+    keep = [k for k, s in enumerate(z["scan_ids"]) if str(s) != "c"]
+    z["scan_ids"], z["scan_columns"] = z["scan_ids"][keep], z["scan_columns"][keep]
+    np.savez(path, **z)
+    with pytest.raises(KeyError, match="neither fixed nor in covariance"):
+        run_multiscan_reduction(root, _recipe())
+
+
+def test_a_refit_group_makes_the_result_stale(tmp_path):
+    from cloudet.reduction import write_geometry_json
+
+    root = _project(tmp_path)
+    doc = json.loads(write_geometry_json(tmp_path / "g.json", run_multiscan_reduction(root, _recipe())).read_text())
+    rel = doc["uncertainty"]["groups"]["b/X_b/p0"][0]
+    (root / rel).write_text((root / rel).read_text() + " ")
+    assert "saved again" in reduction_registration_stale(doc, root)
+
+
+def test_line_and_point_parts_add_up_and_lines_are_measured_near_the_faces(tmp_path):
+    root = _project(tmp_path)
+    r = _recipe()
+    r["construct"].append({"op": "intersect_planes", "id": "L", "plane_a": "X", "plane_b": "Z"})
+    res = run_multiscan_reduction(root, r)
+    for rec in (res.points["P"], res.lines["L"]):
+        s = rec["sigma"]
+        assert s["total_mm"] ** 2 == pytest.approx(s["connection_mm"] ** 2 + s["fit_mm"] ** 2, rel=1e-9)
+    ref = np.asarray(res.lines["L"]["sigma"]["reference_point"])
+    assert np.linalg.norm(ref - np.array([950.0, 1000.0, 700.0])) < 400.0  # by the faces, not the origin
+
+
+def test_a_value_where_it_folds_gets_no_1sigma(tmp_path):
+    """The angle of two coplanar faces sits at the fold of |·| (0°): its derivative jumps there."""
+    root = _project(tmp_path)
+    r = _recipe()
+    r["measures"].append({"id": "flat", "op": "angle_planes", "plane_a": "Z", "plane_b": "Z2"})
+    s = _measure(run_multiscan_reduction(root, r), "flat")["sigma"]
+    assert s["total_deg"] is None or "fold" in s.get("note", "")

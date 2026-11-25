@@ -251,6 +251,9 @@ def _bind_face(project_dir: Path, alias: str, spec: dict) -> tuple[str, Any, dic
     """
     if not isinstance(spec, dict):
         raise ValueError(f"faces.{alias}: expected object, got {type(spec).__name__}")
+    if "scan" in spec or "scans" in spec:  # a group of that name in this folder would be another scan's
+        raise ValueError(f"faces.{alias}: names a scan: run a multi-scan recipe on the project's root folder "
+                         "(cloudet reduce <project>), not on one scan's folder")
     src = spec.get("from", "group")
     if src != "group":
         raise ValueError(f"faces.{alias}: unsupported from={src!r}")
