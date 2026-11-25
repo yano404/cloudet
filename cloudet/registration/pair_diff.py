@@ -113,7 +113,9 @@ def words(d_um: float | None) -> str:
 def _source_path(root: Path, scan: str) -> Path:
     from cloudet.registration.scans import load_scans, resolve_cloud_path
 
-    s = next(x for x in load_scans(root).scans if x.id == scan)
+    s = next((x for x in load_scans(root).scans if x.id == scan), None)
+    if s is None:
+        raise KeyError(f"{scan} is not a scan of this project")
     return resolve_cloud_path(root, s)
 
 
@@ -341,19 +343,22 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
         out["sigma_um"] = float(np.sqrt(var)) * 1e3
         out["sigma_delta_um"] = float(np.sqrt(var + 2 * delta_mm ** 2)) * 1e3
         if "tilt_urad" in out:
+            # the fit's 3 × 3 covariance only: L (3 × N) times the bins' gap covariance, never N × N
             L = np.linalg.pinv(X[use])
             C = np.c_[cu, cv][use]
             P3 = origin + C[:, :1] * u + C[:, 1:] * v
-            o = pose.origin
-            J = np.array([np.r_[np.cross(p - o, n), n] for p in P3])
+            J = np.c_[np.cross(P3 - pose.origin, n), np.tile(n, (len(P3), 1))]  # gap per bin over the pose (6)
             Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
-            Cd = J @ Q @ J.T
+            LJ = L @ J
+            Cg = LJ @ Q @ LJ.T
+            # each scan's surface error δ, common within a block_mm square: sum L's columns per square
             cell = np.floor(C / block_mm).astype(np.int64)
-            same = np.all(cell[:, None, :] == cell[None, :, :], axis=2)
-            Cdd = Cd + 2 * delta_mm ** 2 * same
-            for name, M in (("tilt_sigma_urad", Cd), ("tilt_sigma_delta_urad", Cdd)):
-                Cg = (L @ M @ L.T)[1:, 1:]
-                out[name] = float(np.sqrt(max(np.linalg.eigvalsh(Cg).max(), 0.0))) * 1e6
+            _u, ids = np.unique(cell, axis=0, return_inverse=True)
+            W = np.zeros((3, len(_u)))
+            np.add.at(W.T, ids.ravel(), L.T)
+            Cgd = Cg + 2 * delta_mm ** 2 * (W @ W.T)
+            for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_delta_urad", Cgd)):
+                out[name] = float(np.sqrt(max(np.linalg.eigvalsh(M[1:, 1:]).max(), 0.0))) * 1e6
     return out
 
 

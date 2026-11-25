@@ -94,6 +94,8 @@ class ReviewPanel:
         self._zoom_drawn = None
         self._zoom_camera_set = False
         self._started = False
+        self._root = None  # the project the state belongs to
+        self._cand_camera = None  # (view_dir, view_up) when P found the candidates
 
     # ================================================================== Browser (Register)
 
@@ -122,7 +124,20 @@ class ReviewPanel:
             self.colours[sid] = default_colour(sid, self.win.scans_panel.project_scan_ids())
         return self.colours[sid]
 
+    def _check_project(self) -> None:
+        """Another project: nothing of the last one is kept (checks, pick, face, crops)."""
+        root = self.win._ms_root
+        if root == self._root:
+            return
+        self._root = root
+        self.checked, self.colours, self._started = set(), {}, False
+        self.face, self.gaps, self.candidates, self.cand_i, self.pick = None, {}, [], 0, None
+        self._cand_camera, self.message, self._drawn, self._fitted = None, "", None, False
+        if self._cache is not None:
+            self._cache.clear()
+
     def fill_scan_list(self) -> None:
+        self._check_project()
         t = self.scan_list
         if t is None:
             return
@@ -355,7 +370,8 @@ class ReviewPanel:
             on = [k for k, c in enumerate(cands) if c["scan"] == f.scan and f.holds(c["seed"])]
             first = on[0] if on else 0
         self.candidates, self.cand_i = cands, first
-        self._take(view_dir / np.linalg.norm(view_dir), np.asarray(cam.up, dtype=np.float64))
+        self._cand_camera = (view_dir / np.linalg.norm(view_dir), np.asarray(cam.up, dtype=np.float64))
+        self._take()
 
     def cycle(self, delta: int) -> None:
         """< >: the next candidate on the view ray (another scan's face too)."""
@@ -366,10 +382,12 @@ class ReviewPanel:
             raise UserError(f"already at the {'nearest' if delta < 0 else 'farthest'} candidate "
                             f"({len(self.candidates)})")
         self.cand_i = i
-        _x, vd, up = self.pick
-        self._take(vd, up)
+        self._take()
 
-    def _take(self, view_dir, view_up) -> None:
+    def _take(self) -> None:
+        """The chosen candidate: the section moved on the face, or a new face seen from the camera
+        the candidates were found with."""
+        view_dir, view_up = self._cand_camera
         c = self.candidates[self.cand_i]
         x = c["seed"]
         f = self.face
@@ -428,6 +446,10 @@ class ReviewPanel:
             self.message = str(e)
             self._show()
             raise UserError(str(e)) from e
+        except BaseException:
+            self.message = "the comparison failed (see the error)"
+            self._show()
+            raise
         if self.face is None:  # a new face: the section through the pick
             r = face.seed - face.origin
             i, j = face.bin_of(float(r @ face.u), float(r @ face.v))
@@ -569,6 +591,7 @@ class ReviewPanel:
         dock.setWidget(w)
         self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.win.review_dock = dock
+        dock.visibilityChanged.connect(lambda shown: None if shown or not self.swapped else self.set_swapped(False))
         dock.setVisible(False)
         self._place_plots()
         self._show()
@@ -778,6 +801,7 @@ class ReviewPanel:
         hlabel = "µm, ↑ nearer" if row else "µm, → nearer"
 
         def xy(s, h):
+            s, h = _broken(np.asarray(s, dtype=np.float64), np.asarray(h, dtype=np.float64), f.bin_mm)
             return (s, h) if row else (h, s)
 
         if self.raw == RAW_ALL:
@@ -894,6 +918,15 @@ class ReviewPanel:
             z.camera.up = (0.0, 1.0, 0.0)
             self._zoom_camera_set = True
         z.render()
+
+
+def _broken(s: np.ndarray, h: np.ndarray, bin_mm: float):
+    """A line's points with a gap (nan) where consecutive bins are not neighbours (a hole in the
+    range): the line is cut there, as where a bin has no value."""
+    if len(s) < 2:
+        return s, h
+    cut = np.flatnonzero(np.diff(s) > 1.5 * bin_mm) + 1
+    return np.insert(s, cut, np.nan), np.insert(h, cut, np.nan)
 
 
 def _squares(u, v, h, size):

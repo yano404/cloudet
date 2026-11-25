@@ -67,6 +67,8 @@ class Crop:
     cube_mm: float
     points: np.ndarray  # exported frame (as in the file)
     index: np.ndarray  # their vertex numbers in the source cloud (the acquisition order)
+    source: tuple = ()  # (path, mtime_ns, size) of the file read
+    T: np.ndarray | None = None  # the transform the cube was placed with
 
     def registered(self, T: np.ndarray) -> np.ndarray:
         return self.points @ T[:3, :3].T + T[:3, 3]
@@ -75,11 +77,22 @@ class Crop:
         """Whether a pick at x keeps its face well inside: within the cube's central half."""
         return bool(np.all(np.abs(np.asarray(x, dtype=np.float64) - self.centre) <= self.cube_mm / 4.0))
 
+    def covers(self, lo, hi) -> bool:
+        """Whether the box [lo, hi] (registered frame) lies inside the cube."""
+        half = self.cube_mm / 2.0
+        return bool(np.all(np.asarray(lo) >= self.centre - half) and np.all(np.asarray(hi) <= self.centre + half))
+
+
+def _identity(path: Path) -> tuple:
+    st = path.stat()
+    return (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+
 
 def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float = CUBE_MM) -> Crop:
     """A scan's source points in the cube about ``centre`` (registered frame), read in chunks."""
     from cloudet.core.plyio import read_ply_xyz_in_box
 
+    path = Path(path)
     T = np.asarray(T, dtype=np.float64)
     R, t = T[:3, :3], T[:3, 3]
     c = np.asarray(centre, dtype=np.float64)
@@ -95,28 +108,52 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
         return m
 
     pts, idx = read_ply_xyz_in_box(path, keep)
-    return Crop(scan, c, float(cube_mm), pts, idx.astype(np.int32 if len(idx) and idx.max() < 2**31 else np.int64))
+    return Crop(scan, c, float(cube_mm), pts, idx.astype(np.int32 if len(idx) and idx.max() < 2**31 else np.int64),
+                _identity(path), T.copy())
 
 
 class CropCache:
-    """Crops by (scan, cube): reused while a pick stays in a crop's central half; the oldest dropped
-    when all crops together hold more than ``max_points``. Not thread-safe: one reader at a time."""
+    """Crops of the scans' source clouds around picks. A crop is reused only when it was read from the
+    same file (path, mtime, size) with the same transform, and its cube holds what is asked: a pick's
+    central half (S) or a face's whole box (another scan). The crops the current computation uses
+    (since :meth:`begin`) are never dropped; others go oldest first when all together hold more than
+    ``max_points``. Not thread-safe: one reader (the window's one worker) at a time."""
 
     def __init__(self, max_points: int = MAX_CACHED_POINTS):
         self.max_points = int(max_points)
         self._crops: OrderedDict = OrderedDict()
+        self._in_use: set = set()
 
-    def get(self, root: str | Path, scan: str, T: np.ndarray, x, cube_mm: float = CUBE_MM) -> Crop:
-        for key, c in self._crops.items():
-            if c.scan == scan and c.cube_mm == cube_mm and c.holds(x):
-                self._crops.move_to_end(key)
-                return c
+    def begin(self) -> None:
+        """A new computation: nothing is in use yet."""
+        self._in_use = set()
+
+    def get(self, root: str | Path, scan: str, T: np.ndarray, x=None, cube_mm: float = CUBE_MM, *, need=None) -> Crop:
+        """The crop of ``scan`` holding a pick at ``x`` (central half) or the box ``need`` = (lo, hi)."""
         from cloudet.registration.pair_diff import _source_path
 
-        crop = read_crop(_source_path(Path(root), scan), scan, T, x, cube_mm)
-        self._crops[(scan, tuple(np.round(crop.centre, 3)), cube_mm)] = crop
-        while len(self._crops) > 1 and self.points() > self.max_points:
-            self._crops.popitem(last=False)
+        path = _source_path(Path(root), scan)
+        ident = _identity(path)
+        T = np.asarray(T, dtype=np.float64)
+        for key, c in self._crops.items():
+            if (c.scan == scan and c.source == ident and c.T is not None and np.allclose(c.T, T, atol=1e-12, rtol=0)
+                    and c.cube_mm >= cube_mm and (c.covers(*need) if need is not None else c.holds(x))):
+                self._crops.move_to_end(key)
+                self._in_use.add(key)
+                return c
+        if need is not None:
+            lo, hi = (np.asarray(v, dtype=np.float64) for v in need)
+            centre, size = (lo + hi) / 2.0, max(cube_mm, float(np.max(hi - lo)) + 10.0)
+        else:
+            centre, size = np.asarray(x, dtype=np.float64), cube_mm
+        crop = read_crop(path, scan, T, centre, size)
+        key = (scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
+        self._crops[key] = crop
+        self._in_use.add(key)
+        for old in [k for k in self._crops if k not in self._in_use]:
+            if self.points() <= self.max_points:
+                break
+            del self._crops[old]
         return crop
 
     def sizes(self) -> dict:
@@ -130,6 +167,7 @@ class CropCache:
 
     def clear(self) -> None:
         self._crops.clear()
+        self._in_use = set()
 
 
 # --------------------------------------------------------------------------- the face
@@ -162,6 +200,14 @@ class Face:
     def to_world(self, u_mm, v_mm, h_mm=0.0) -> np.ndarray:
         u_mm, v_mm, h_mm = np.broadcast_arrays(np.asarray(u_mm, float), np.asarray(v_mm, float), np.asarray(h_mm, float))
         return self.origin + u_mm[..., None] * self.u + v_mm[..., None] * self.v + h_mm[..., None] * self.n
+
+    def box(self, band_mm: float = BAND_MM) -> tuple[np.ndarray, np.ndarray]:
+        """The registered box holding every range bin within ±band of P."""
+        b = self.bin_mm
+        us = (self.bins_i.min() * b, (self.bins_i.max() + 1) * b)
+        vs = (self.bins_j.min() * b, (self.bins_j.max() + 1) * b)
+        P = np.array([self.to_world(u, v, h) for u in us for v in vs for h in (-band_mm, band_mm)])
+        return P.min(axis=0), P.max(axis=0)
 
     def holds(self, x, tol_mm: float = 3.0) -> bool:
         """Whether x lies on F: within tol of P, in a range bin."""
@@ -344,6 +390,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     if scan not in T:
         raise ValueError(f"{scan} is not in the registration")
     cache = CropCache() if cache is None else cache
+    cache.begin()
     x = np.asarray(x_reg, dtype=np.float64)
     if face is None:
         crop = cache.get(root, scan, T[scan], x, cube_mm)
@@ -361,7 +408,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
         if s in gaps:
             out[s] = gaps[s]
             continue
-        crop = cache.get(root, s, T[s], face.seed, cube_mm)
+        crop = cache.get(root, s, T[s], cube_mm=cube_mm, need=face.box())  # the whole face, whatever was read before
         out[s] = scan_gap(face, crop.registered(T[s]), crop.index, scan=s, pose=pose,
                           delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm))
     return face, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
@@ -380,7 +427,9 @@ SCAN_PALETTE = ("#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf"
 
 def default_colour(scan: str, scan_ids) -> str:
     ids = list(scan_ids)
-    k = ids.index(scan) if scan in ids else abs(hash(scan))
+    import zlib
+
+    k = ids.index(scan) if scan in ids else zlib.crc32(scan.encode())
     return SCAN_PALETTE[k % len(SCAN_PALETTE)]
 
 
@@ -458,7 +507,7 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, row: 
             ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color=colours[g.scan], alpha=0.35, lw=0))
     ax0.set_xlim(face.bins_i.min() * b - 10, (face.bins_i.max() + 1) * b + 10)
     ax0.set_ylim(face.bins_j.min() * b - 10, (face.bins_j.max() + 1) * b + 10)
-    ax0.set_aspect("equal", adjustable="datalim" if sec.along == "u" else "box")
+    ax0.set_aspect("equal", adjustable="box")  # the limits stay (datalim would widen them past the face)
     (ax0.axhline if sec.along == "u" else ax0.axvline)((sec.index + 0.5) * b, color="k", lw=1.2)
     ax0.plot([0], [0], "k+", ms=10)
     ax0.set_ylabel("v (mm), up in the view")

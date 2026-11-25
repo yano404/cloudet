@@ -1891,6 +1891,11 @@ def review_register(tmp: Path) -> None:
     gp, rp = win.groups_panel, win.review_panel
     APP.processEvents()
     groups_before = sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file())
+    if win.groups:  # an active group: Backspace would delete it, F would fit it
+        win.model.select(win.groups[0]["id"], "plane", 0)
+    model_groups = [(g["id"], len(g["indices"])) for g in win.groups]
+    mark_shown = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
+    mark_camera = tuple(win.plotter.camera.position)
     win.workspace_panel._ws_set("register", confirm=False)
     APP.processEvents()
     assert rp.scan_list.isVisible() and not gp.pick_card.isVisible() and not gp.depth_card.isVisible()
@@ -1955,18 +1960,38 @@ def review_register(tmp: Path) -> None:
     while rp.candidates[rp.cand_i]["scan"] != "a":
         rp.cycle(+1)
     assert rp.face is face
-    # group keys do nothing in Register
-    from PySide6.QtTest import QTest
+    # the camera turned below: P on the face keeps it, and < > to another face takes the camera of that P
+    cam.position, cam.up = (1000.0, 1000.0, -1100.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert rp.face is face
+    from cloudet.ui.errors import UserError
 
-    QTest.keyClick(win, Qt.Key_F)
-    QTest.keyClick(win, Qt.Key_Backspace)
+    try:
+        rp.cycle(+1)
+    except UserError:
+        rp.cycle(-1)
+    assert rp.face is not face and rp.face.n @ np.array([0, 0, 1.0]) < -0.99, rp.face.n
+    # group keys do nothing in Register
+    from PySide6.QtGui import QKeySequence, QShortcut
+
+    keys = {QKeySequence("F"), QKeySequence("Backspace"), QKeySequence("M"), QKeySequence("V")}
+    fired = [sc for sc in win.findChildren(QShortcut) if sc.key() in keys and sc.parent() is win]
+    assert len(fired) == 4
+    append, solo = win.append_cb.isChecked(), win.solo_cb.isChecked()
+    for sc in fired:  # as the keys would (a window-level shortcut needs the window active)
+        sc.activated.emit()
     APP.processEvents()
+    assert (win.append_cb.isChecked(), win.solo_cb.isChecked()) == (append, solo)
     assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before
+    assert [(g["id"], len(g["indices"])) for g in win.groups] == model_groups  # nor in the model
     # Mark as before
     win.workspace_panel._ws_set("mark", confirm=False)
     APP.processEvents()
     assert gp.pick_card.isVisible() and gp.group_list_box.isVisible() and not rp.scan_list.isVisible()
     assert not any(str(n).startswith("rv_") for n in win.plotter.actors)
+    shown = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
+    assert mark_shown <= shown, mark_shown - shown  # what Register hid is shown again
+    assert np.allclose(win.plotter.camera.position, mark_camera)  # and the camera is back
     assert not win.errors, win.errors
 
 
