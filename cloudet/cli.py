@@ -515,6 +515,68 @@ def _run_reduce_multiscan_info(project: Path, args) -> int:
     return 0
 
 
+def _run_face_gap(argv: list[str]) -> int:
+    """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
+    import time
+
+    import numpy as np
+
+    from cloudet.registration.face_gap import CUBE_MM, CropCache, default_colour, face_gap_project, save_pictures
+
+    p = argparse.ArgumentParser(
+        prog="cloudet face-gap",
+        description="Mark's pick on scan S's source points at a place of the registered frame (not saved); per 5 mm bin "
+                    "of the face, each other scan's median height above it minus S's (µm; + = nearer the camera), "
+                    "the median, spread, tilt and predicted 1σ per scan; pictures (×k surfaces, the projection with "
+                    "the gaps along one bin row or column, raw sections) and json. Reads only.")
+    p.add_argument("project_dir")
+    p.add_argument("--scan", required=True, help="S: the scan picked")
+    p.add_argument("--at", nargs=3, type=float, required=True, metavar=("X", "Y", "Z"), help="the pick (registered, mm)")
+    p.add_argument("--view-dir", nargs=3, type=float, required=True, metavar=("DX", "DY", "DZ"),
+                   help="the camera's viewing direction (camera → scene)")
+    p.add_argument("--view-up", nargs=3, type=float, default=[0.0, 0.0, 1.0], metavar=("UX", "UY", "UZ"))
+    p.add_argument("--scans", required=True, help="the other shown scans, comma-separated")
+    p.add_argument("--row", type=int, help="the section's bin row (v index; default: through the pick)")
+    p.add_argument("--col", type=int, help="a bin column (u index) instead of a row")
+    p.add_argument("--k", type=int, default=100, help="height magnification of the zoomed picture (default 100)")
+    p.add_argument("--cube", type=float, default=CUBE_MM, help=f"side of the cube read around the pick (mm, default {CUBE_MM:g})")
+    p.add_argument("--out", required=True)
+    args = p.parse_args(argv)
+    scans = [s.strip() for s in args.scans.split(",") if s.strip()]
+    try:
+        from cloudet.registration.scans import load_scans
+
+        ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
+        cache = CropCache()
+        t0 = time.perf_counter()
+        face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
+                                            cache=cache, cube_mm=args.cube)
+        dt = time.perf_counter() - t0
+        colours = {s: default_colour(s, ids) for s in [args.scan, *gaps]}
+        files = save_pictures(face, gaps.values(), args.out, colours=colours, row=args.row, col=args.col, k=args.k,
+                              stem=f"face_{args.scan}_{'_'.join(gaps)}")
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"{face.scan}: face of {face.n_points:,} points, mad {face.mad_um:.0f} µm, {len(face.bins_i):,} bins; "
+          f"n {np.round(face.n, 3).tolist()}" + ("  (the face goes beyond the range read)" if face.beyond else ""))
+    for s, g in gaps.items():
+        m = g.summary
+        if "median_um" in m:
+            print(f"  {s}: median {m['median_um']:+.0f} µm {m['words']}, {m['n_bins']} bins, spread {m['spread_um']:.0f} µm, "
+                  f"tilt {m.get('tilt_urad', float('nan')):.0f} µrad, predicted 1σ {m.get('sigma_um', float('nan')):.0f} "
+                  f"(with δ {m.get('sigma_delta_um', float('nan')):.0f}) µm" + ("  few bins" if m["few_bins"] else ""))
+        else:
+            print(f"  {s}: {m.get('note', '')}")
+    for s, why in info["skipped"].items():
+        print(f"  {s}: left out ({why})")
+    print(f"read {info['crop_points']:,} points in {args.cube:g} mm cubes ({info['crop_bytes'] / 1e6:.0f} MB) in {dt:.1f} s: "
+          + ", ".join(f"{k} {v:,}" for k, v in info["crops"].items()))
+    for f in files:
+        print(f"wrote {f}")
+    return 0
+
+
 def _run_pair_diff(argv: list[str]) -> int:
     """The gap of scan B's surface from scan A's at a place, as Register's Pair dock shows it."""
     import numpy as np
@@ -994,6 +1056,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "faces":
         return _run_faces(argv[1:])
+
+    if argv and argv[0] == "face-gap":
+        return _run_face_gap(argv[1:])
 
     if argv and argv[0] == "pair-diff":
         return _run_pair_diff(argv[1:])

@@ -110,12 +110,17 @@ def words(d_um: float | None) -> str:
 # --------------------------------------------------------------------------- datum
 
 
-def _source_cloud(root: Path, scan: str) -> np.ndarray:
-    from cloudet.core.plyio import read_ply_xyz
+def _source_path(root: Path, scan: str) -> Path:
     from cloudet.registration.scans import load_scans, resolve_cloud_path
 
     s = next(x for x in load_scans(root).scans if x.id == scan)
-    return read_ply_xyz(resolve_cloud_path(root, s))
+    return resolve_cloud_path(root, s)
+
+
+def _source_cloud(root: Path, scan: str) -> np.ndarray:
+    from cloudet.core.plyio import read_ply_xyz
+
+    return read_ply_xyz(_source_path(root, scan))
 
 
 def _mark_planes(root: Path, scan: str) -> list[dict]:
@@ -287,24 +292,41 @@ def pair_difference(datum: Datum, cloud_b_reg: np.ndarray, x_reg, view_dir, view
 
 
 def _summary(r: PairDiff, pose: PoseCovariance | None, delta_mm: float, block_mm: float) -> dict:
-    has = r.has
-    out: dict = {"n_bins": int(has.sum()), "n_footprint_bins": int(len(r.d)), "n_points_a": int(len(r.a_uvh)),
+    out: dict = {"n_footprint_bins": int(len(r.d)), "n_points_a": int(len(r.a_uvh)),
                  "n_points_b": int(len(r.b_uvh)), "datum": r.datum.label, "datum_mad_um": r.datum.mad_um,
-                 "datum_status": r.datum.status, "normal": r.n.tolist(), "few_bins": bool(has.sum() < FEW_BINS)}
+                 "datum_status": r.datum.status, "normal": r.n.tolist()}
+    out.update(gap_summary(r.d, r.bins_i, r.bins_j, r.bin_mm, r.origin, r.n, r.u, r.v, a=r.a, b=r.b, pose=pose,
+                           delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(r.b_uvh)))
+    if "note" in out and out["note"] == "this scan does not see this face":
+        out["note"] = "B does not see this face"
+    if "median_um" in out:
+        out["words"] = words(out["median_um"])
+    return out
+
+
+def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: float, origin, n, u, v, *, a: str,
+                b: str, pose: PoseCovariance | None, delta_mm: float, block_mm: float, n_points_b: int) -> dict:
+    """The summary of one gap d = h_b − h_a over the bins (mm, nan without a value): count, median,
+    spread (1.4826 MAD), the tilt difference (robust linear fit over u, v), the predicted 1σ at the
+    bins' centre along n from a's and b's relative pose covariance (cross blocks included) and with
+    each scan's surface error δ (common within a block_mm square); the same for the tilt."""
+    origin, n, u, v = (np.asarray(x, dtype=np.float64) for x in (origin, n, u, v))
+    has = np.isfinite(d)
+    out: dict = {"n_bins": int(has.sum()), "few_bins": bool(has.sum() < FEW_BINS)}
     if not has.any():
-        out["note"] = "B does not see this face" if not len(r.b_uvh) else "no bin has enough points of both"
+        out["note"] = "this scan does not see this face" if not n_points_b else "no bin has enough points of both"
         return out
-    d = r.d[has]
-    med = float(np.median(d))
-    out.update(median_um=med * 1e3, spread_um=1.4826 * float(np.median(np.abs(d - med))) * 1e3, words=words(med * 1e3))
-    cu = (r.bins_i[has] + 0.5) * r.bin_mm
-    cv = (r.bins_j[has] + 0.5) * r.bin_mm
-    X = np.c_[np.ones(len(d)), cu - cu.mean(), cv - cv.mean()]
-    use = np.ones(len(d), dtype=bool)
-    if len(d) >= 3 and np.linalg.matrix_rank(X) == 3:
+    dd = d[has]
+    med = float(np.median(dd))
+    out.update(median_um=med * 1e3, spread_um=1.4826 * float(np.median(np.abs(dd - med))) * 1e3)
+    cu = (bins_i[has] + 0.5) * bin_mm
+    cv = (bins_j[has] + 0.5) * bin_mm
+    X = np.c_[np.ones(len(dd)), cu - cu.mean(), cv - cv.mean()]
+    use = np.ones(len(dd), dtype=bool)
+    if len(dd) >= 3 and np.linalg.matrix_rank(X) == 3:
         for _ in range(3):  # robust: bins off the fitted plane by > 3 × 1.4826 MAD are left out
-            coef = np.linalg.lstsq(X[use], d[use], rcond=None)[0]
-            res = d - X @ coef
+            coef = np.linalg.lstsq(X[use], dd[use], rcond=None)[0]
+            res = dd - X @ coef
             mad = 1.4826 * float(np.median(np.abs(res[use] - np.median(res[use]))))
             new = np.abs(res) <= max(3.0 * mad, 1e-6)
             if new.sum() < 3 or np.linalg.matrix_rank(X[new]) < 3 or (new == use).all():
@@ -312,22 +334,20 @@ def _summary(r: PairDiff, pose: PoseCovariance | None, delta_mm: float, block_mm
             use = new
         out.update(tilt_u_urad=float(coef[1]) * 1e6, tilt_v_urad=float(coef[2]) * 1e6,
                    tilt_urad=float(np.hypot(coef[1], coef[2])) * 1e6, tilt_bins=int(use.sum()))
-    centre = r.origin + cu.mean() * r.u + cv.mean() * r.v
+    centre = origin + cu.mean() * u + cv.mean() * v
     out["centre"] = centre.tolist()
     if pose is not None:
-        var = gap_pose_variance(centre, centre, r.n, pose, r.b, r.a)
+        var = gap_pose_variance(centre, centre, n, pose, b, a)
         out["sigma_um"] = float(np.sqrt(var)) * 1e3
         out["sigma_delta_um"] = float(np.sqrt(var + 2 * delta_mm ** 2)) * 1e3
         if "tilt_urad" in out:
-            Xu = X[use]
-            L = np.linalg.pinv(Xu)
+            L = np.linalg.pinv(X[use])
             C = np.c_[cu, cv][use]
-            P3 = r.origin + C[:, :1] * r.u + C[:, 1:] * r.v
+            P3 = origin + C[:, :1] * u + C[:, 1:] * v
             o = pose.origin
-            J = np.array([np.r_[np.cross(p - o, r.n), r.n] for p in P3])
-            Q = scan_block(pose, r.a, r.a) + scan_block(pose, r.b, r.b) - scan_block(pose, r.a, r.b) - scan_block(pose, r.b, r.a)
+            J = np.array([np.r_[np.cross(p - o, n), n] for p in P3])
+            Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
             Cd = J @ Q @ J.T
-            # each scan's surface error δ, common within a block_mm square of the datum
             cell = np.floor(C / block_mm).astype(np.int64)
             same = np.all(cell[:, None, :] == cell[None, :, :], axis=2)
             Cdd = Cd + 2 * delta_mm ** 2 * same

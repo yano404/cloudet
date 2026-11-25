@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["read_ply_count", "read_ply_xyz", "write_ply_xyz"]
+__all__ = ["read_ply_count", "read_ply_xyz", "read_ply_xyz_in_box", "write_ply_xyz"]
 
 _PLY_TYPES = {
     "char": "i1", "int8": "i1",
@@ -202,6 +202,35 @@ def read_ply_xyz(path: str | Path) -> np.ndarray:
             return np.ascontiguousarray(data)
 
         return _read_binary_xyz(path, offset, n_vertex, props)
+
+
+def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tuple[np.ndarray, np.ndarray]:
+    """The vertices for which ``keep(xyz) -> bool mask`` holds, read in chunks (a binary file is
+    memory-mapped: only a chunk and the kept points are held at once). Returns (xyz float64, their
+    vertex indices)."""
+    path = Path(path)
+    with open(path, "rb") as f:
+        fmt, n_vertex, props, offset = _parse_header(f)
+    if fmt == "ascii":
+        xyz = read_ply_xyz(path)
+        m = np.asarray(keep(xyz), dtype=bool)
+        return xyz[m], np.flatnonzero(m)
+    dtype = _vertex_dtype(props)
+    _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
+    mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    pts, idx = [], []
+    for s0 in range(0, n_vertex, chunk):
+        rec = mm[s0:s0 + chunk]
+        xyz = np.empty((len(rec), 3), dtype=np.float64)
+        xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
+        m = np.asarray(keep(xyz), dtype=bool)
+        if m.any():
+            pts.append(xyz[m])
+            idx.append(np.flatnonzero(m) + s0)
+    del mm
+    if not pts:
+        return np.zeros((0, 3)), np.zeros(0, dtype=np.int64)
+    return np.concatenate(pts), np.concatenate(idx).astype(np.int64)
 
 
 def read_ply_count(path: str | Path) -> int:
