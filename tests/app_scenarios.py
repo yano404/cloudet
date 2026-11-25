@@ -1939,9 +1939,15 @@ def review_register(tmp: Path) -> None:
     rp.swap_btn.click()
     APP.processEvents()
     assert rp.swapped and win.centralWidget().layout().indexOf(rp.zoom) >= 0
+    assert rp.zoom.isVisible() and win.plotter.isVisible()
+    assert rp.zoom.parentWidget() is win.centralWidget() and win.plotter.parentWidget() is rp.zoom_host
+    assert rp.zoom_host_lay.indexOf(win.plotter) >= 0 and rp.zoom_host_lay.count() == 1
     rp.swap_btn.click()
     APP.processEvents()
     assert not rp.swapped and win.centralWidget().layout().indexOf(win.plotter) >= 0
+    assert rp.zoom.isVisible() and win.plotter.isVisible()
+    assert win.plotter.parentWidget() is win.centralWidget() and rp.zoom.parentWidget() is rp.zoom_host
+    assert win.centralWidget().layout().count() == 1 and rp.zoom_host_lay.count() == 1
     # P on the same face moves the section only
     face = rp.face
     rp.along_combo.setCurrentIndex(0)

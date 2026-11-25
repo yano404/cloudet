@@ -288,7 +288,7 @@ class ReviewPanel:
             drawn.add(name)
         note = ("before registration (exported coordinates): Adjust first to pick and review" if not T
                 else "registered frame")
-        plotter.add_text(note, position="upper_left", font_size=10, color="#b45309" if not T else "#555555",
+        plotter.add_text(note, position="upper_left", font_size=7, color="#b45309" if not T else "#555555",
                          name=f"{PREFIX}note")
         drawn.add(f"{PREFIX}note")
         if f is not None:
@@ -545,10 +545,9 @@ class ReviewPanel:
         self.plots.setSpacing(2)
         self.proj_plot = pg.PlotWidget()
         self.proj_plot.setBackground("w")
-        self.proj_plot.setAspectLocked(True)
+        self.proj_plot.setAspectLocked(False)  # the face fills the plot; the axes say mm (decisions D6)
         self.proj_plot.setLabel("bottom", "u (mm), right in the view")
         self.proj_plot.setLabel("left", "v (mm), up")
-        self.proj_plot.showGrid(x=True, y=True, alpha=0.25)
         self.proj_plot.setMinimumSize(200, 110)
         self.proj_plot.scene().sigMouseClicked.connect(
             lambda ev: self.win._guard(lambda: self._proj_clicked(ev), busy=False))
@@ -624,12 +623,15 @@ class ReviewPanel:
             return
         central = self.win.centralWidget().layout()
         main = self.win.plotter
-        if on:
-            central.replaceWidget(main, self.zoom)
-            self.zoom_host_lay.replaceWidget(self.zoom, main)
-        else:
-            central.replaceWidget(self.zoom, main)
-            self.zoom_host_lay.replaceWidget(main, self.zoom)
+        # out of both layouts first (adding a widget to a layout takes it from its old one), then across
+        big, small = (self.zoom, main) if on else (main, self.zoom)
+        for lay in (central, self.zoom_host_lay):
+            lay.removeWidget(main)
+            lay.removeWidget(self.zoom)
+        central.addWidget(big)
+        self.zoom_host_lay.addWidget(small)
+        main.show()  # a widget moved to another parent is hidden until shown
+        self.zoom.show()
         self.swapped = on
         self.swap_btn.setDown(on)
         self._zoom_drawn = None
@@ -751,8 +753,12 @@ class ReviewPanel:
         pos = (self.index + 0.5) * b
         plot.addItem(pg.InfiniteLine(pos=pos, angle=0 if self.along == "u" else 90, pen=pg.mkPen("k", width=1.5)))
         plot.addItem(pg.ScatterPlotItem([0.0], [0.0], symbol="+", size=12, pen=pg.mkPen("k", width=1.5)))
-        for ax in ("bottom", "left"):
-            plot.getAxis(ax).setTickSpacing(50, 5)
+        grid = pg.GridItem(textPen=None)
+        grid.setTickSpacing(x=[50.0, 5.0], y=[50.0, 5.0])
+        grid.setPen(pg.mkPen((0, 0, 0, 40)))
+        plot.addItem(grid)
+        plot.setRange(xRange=(i.min() * b - 10, (i.max() + 1) * b + 10), yRange=(j.min() * b - 10, (j.max() + 1) * b + 10),
+                      padding=0)
 
     def _draw_diff(self) -> None:
         import pyqtgraph as pg
@@ -769,7 +775,7 @@ class ReviewPanel:
         row = self.along == "u"
         where = (f"row v ∈ [{sec.index * f.bin_mm:g}, {(sec.index + 1) * f.bin_mm:g}) mm" if row
                  else f"column u ∈ [{sec.index * f.bin_mm:g}, {(sec.index + 1) * f.bin_mm:g}) mm")
-        hlabel = "µm, ↑ nearer to you" if row else "µm, → nearer to you"
+        hlabel = "µm, ↑ nearer" if row else "µm, → nearer"
 
         def xy(s, h):
             return (s, h) if row else (h, s)
@@ -778,11 +784,13 @@ class ReviewPanel:
             z = np.zeros(len(sec.bins_s))
             plot.plot(*xy(sec.bins_s, z), pen=pg.mkPen(self.colour(f.scan), width=3))
             for s, d in sec.d.items():
+                if not np.isfinite(d).any():
+                    continue
                 c = self.colour(s)
                 plot.plot(*xy(sec.bins_s, d), pen=pg.mkPen(c, width=2), connect="finite", symbol="o", symbolSize=4,
                           symbolPen=None, symbolBrush=c)
             plot.setTitle(f"gaps from {f.scan} along the {where}", size="9pt")
-            what = f"d = h − h_{f.scan} ({hlabel})"
+            what = f"gap ({hlabel})"
         else:
             s = self.raw
             rng = np.random.default_rng(0)
@@ -798,13 +806,16 @@ class ReviewPanel:
                     plot.plot(*xy(ss[k], hh[k]), pen=None, symbol="o", symbolSize=3, symbolPen=None, symbolBrush=c2)
                 plot.plot(*xy(sec.bins_s, line), pen=pg.mkPen(c, width=2.5), connect="finite")
             plot.setTitle(f"raw: {f.scan} and {s} along the {where} (lines: the bins' medians)", size="9pt")
-            what = f"height above the face ({hlabel})"
+            what = f"height ({hlabel})"
+        vb = plot.getViewBox()
         if row:
             plot.setLabel("left", what)
             plot.setLabel("bottom", "u (mm)")
+            vb.enableAutoRange(axis=vb.YAxis)
         else:
             plot.setLabel("bottom", what)
             plot.setLabel("left", "v (mm)")
+            vb.enableAutoRange(axis=vb.XAxis)
 
     def _fill_legend(self) -> None:
         from cloudet.registration.face_gap import legend_rows
@@ -852,7 +863,7 @@ class ReviewPanel:
             if not m.any():
                 continue
             z.add_mesh(_squares(cu[m], cv[m], h[m] * k, b * 0.9), color=self.colour(name), name=f"s_{name}",
-                       show_edges=False, lighting=False)
+                       show_edges=False, lighting=False, opacity=0.4 if name == f.scan else 1.0)
         lo_u, hi_u = f.bins_i.min() * b, (f.bins_i.max() + 1) * b
         lo_v, hi_v = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
         grid = []
@@ -871,15 +882,15 @@ class ReviewPanel:
         span = max(hi_u - lo_u, hi_v - lo_v)
         want_um = span / 5.0 / k * 1e3
         ruler = float(min((1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000), key=lambda r: abs(np.log(r / want_um))))
-        x0, y0 = hi_u + 0.05 * span, lo_v
+        x0, y0 = lo_u - 0.06 * span, lo_v
         z.add_mesh(pv.Line((x0, y0, 0), (x0, y0, ruler * 1e-3 * k)), color="black", line_width=5, name="ruler")
-        z.add_point_labels([(x0, y0, ruler * 1e-3 * k)], [f"{ruler:g} µm"], font_size=14, shape=None,
+        z.add_point_labels([(x0, y0, ruler * 1e-3 * k)], [f"{ruler:g} µm"], font_size=11, shape=None,
                            show_points=False, name="ruler_label", always_visible=True)
         if not self._zoom_camera_set:
             c = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
             d = span * 1.6
             z.camera.focal_point = tuple(c)
-            z.camera.position = tuple(c + d * np.array([0.0, -0.45, 1.0]) / np.linalg.norm([0.0, -0.45, 1.0]))
+            z.camera.position = tuple(c + d * np.array([0.0, 0.5, 1.0]) / np.linalg.norm([0.0, 0.5, 1.0]))
             z.camera.up = (0.0, 1.0, 0.0)
             self._zoom_camera_set = True
         z.render()
