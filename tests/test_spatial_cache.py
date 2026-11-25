@@ -69,7 +69,10 @@ def test_a_cloud_rewritten_with_the_same_size_makes_the_cache_stale(tmp_path):
     ply = _write_cloud(tmp_path, pts)
     project = tmp_path / "proj"
     save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
+    st = ply.stat()
     write_ply_xyz(ply, pts[::-1].copy())  # same size, other content
+    os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns))  # within the file system's time resolution: same mtime
+    assert ply.stat().st_mtime_ns == st.st_mtime_ns and ply.stat().st_size == st.st_size
     assert load_voxel_grid(project, pts, ply, 8.0) is None
 
 
@@ -229,6 +232,8 @@ def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch
 
     pts = np.random.default_rng(10).uniform(-10, 10, size=(5_000, 3))
     ply = _write_cloud(tmp_path, pts)
+    past = ply.stat().st_mtime_ns - 10 * 10**9
+    os.utime(ply, ns=(past, past))  # written well before it is hashed: its record can be trusted
     memo = tmp_path / "proj" / "cache"
     reads = []
     real = ci._content_sha1
@@ -238,3 +243,19 @@ def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch
     moved = tmp_path / "moved.ply"
     shutil.copy(ply, moved)  # another path, another mtime: hashed again, the same identity
     assert ci.cloud_identity(moved, memo_dir=memo) == first and len(reads) == 2
+
+
+
+def test_a_record_made_within_the_time_resolution_of_the_files_mtime_is_not_trusted(tmp_path):
+    """racy-git: a cloud hashed within RACY_NS of its mtime may be rewritten with the same size and
+    mtime; its record is not trusted until it is older than that, so the rewrite is seen."""
+    import cloudet.project.cloud_identity as ci
+
+    pts = np.random.default_rng(12).uniform(-10, 10, size=(3_000, 3))
+    ply = _write_cloud(tmp_path, pts)
+    memo = tmp_path / "proj" / "cache"
+    first = ci.cloud_identity(ply, memo_dir=memo)  # just written: a racy record
+    st = ply.stat()
+    write_ply_xyz(ply, pts[::-1].copy())
+    os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert ci.cloud_identity(ply, memo_dir=memo) != first

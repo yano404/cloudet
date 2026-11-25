@@ -65,7 +65,9 @@ its display points, pick indexes and ICP edges, and a change of any point
 makes them stale. Hashing a cloud reads it once (about 1 s per 0.4 GB on an
 SSD); the hash is remembered in `scans/<id>/cache/cloud_identity.json` with
 the file's path, size and modification time, and read again only when one of
-them changes (after a move: once). Caches written by earlier versions (by
+them changes (after a move: once). A hash taken within 2 s of the file's modification time is
+not trusted and taken again later (a cloud rewritten with the same size within the file system's time
+resolution keeps its modification time; exFAT's is 2 s). Caches written by earlier versions (by
 absolute path and modification time) still count while their clouds have not
 moved; moved, they cannot be checked and are computed again. The saved ICP
 edges are stale also when a run was cancelled before every pair was
