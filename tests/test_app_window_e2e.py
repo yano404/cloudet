@@ -40,7 +40,7 @@ PLATFORM = _platform()
         "single_scan", "multi_scan", "faces_and_features", "cylinder", "resources",
         "reduction_per_scan", "unreadable_group", "unreadable_markers", "settings_controls", "active_plane_box", "display_follows_settings", "cloud_that_does_not_fit", "groups_that_do_not_fit_the_open_cloud", "view_follows_inputs", "old_cloud_freed_during_switch", "fit_keeps_the_window_painted", "busy_input", "grid_builds", "group_display", "group_display_switch", "render_once",
         "close_during_edges", "render_hold", "group_display_scans", "group_display_error", "every_button",
-        "layout_saved_on_close", "reduce_across_scans",
+        "layout_saved_on_close", "reduce_across_scans", "overlap_check",
     ],
 )
 def test_app_window_scenario(scenario):

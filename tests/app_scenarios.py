@@ -1719,13 +1719,64 @@ def reduce_across_scans(tmp: Path) -> None:
     assert panel.recipe is None and panel.result is None and panel.table.rowCount() == 0
 
 
+def overlap_check(tmp: Path) -> None:
+    """Register's Overlap dock: a pair checked off the UI thread, its summary, the map of its cubes over
+    the 3D view (redrawn when the colour changes, removed when cleared), and a section through a cube."""
+    import test_registration_faces as tf
+
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.registration.propagate import load_pose_covariance
+    from cloudet.registration.scans import load_scans, resolve_cloud_path
+
+    root = tf._project(tmp / "proj")
+    T = load_pose_covariance(root).transforms
+    rng = np.random.default_rng(6)
+    for sid in ("a", "b", "c"):
+        xy = rng.uniform(-300, 300, (120_000, 2))
+        world = np.c_[xy, rng.normal(0, 0.01, len(xy))] + [1000.0, 1000.0, 700.0]
+        local = (world - T[sid][:3, 3]) @ T[sid][:3, :3]
+        scan = next(x for x in load_scans(root).scans if x.id == sid)
+        path = resolve_cloud_path(root, scan)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_ply_xyz(path, local)
+    win = _window(root)
+    win.show()
+    win.workspace_panel._ws_set("register", confirm=False)
+    APP.processEvents()
+    panel = win.overlap_panel
+    assert win.overlap_dock.isVisible()
+    assert [panel.a_combo.itemText(i) for i in range(panel.a_combo.count())] == ["a", "b", "c"]
+    panel.set_pair("a", "b")
+    win._guard(panel.run)
+    rows = dict(panel.summary_table.item(i, 0).text() and (panel.summary_table.item(i, 0).text(),
+                panel.summary_table.item(i, 1).text()) for i in range(panel.summary_table.rowCount()))
+    assert int(rows["cubes"]) >= 25 and "µm" in rows["median B − A"], rows
+    assert panel.cell_table.rowCount() == int(rows["cubes"])
+    APP.processEvents()
+    actor = win.plotter.actors.get("overlap_map")
+    assert actor is not None
+    panel.mode_combo.setCurrentIndex(1)  # ratio
+    APP.processEvents()
+    assert win.plotter.actors.get("overlap_map") is not actor  # redrawn for the new colouring
+    panel.cell_table.selectRow(0)
+    win._guard(panel.show_section)
+    sa, _ha = panel.last_section["a"]
+    sb, _hb = panel.last_section["b"]
+    assert len(sa) > 50 and len(sb) > 50 and panel.section_dialog.isVisible()
+    win._guard(lambda: panel.set_result(None))
+    APP.processEvents()
+    assert win.plotter.actors.get("overlap_map") is None
+    panel.section_dialog.close()
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close, reduce_across_scans,
+        layout_saved_on_close, reduce_across_scans, overlap_check,
         unguarded_slot,
     )
 }

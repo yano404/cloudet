@@ -131,8 +131,9 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
     pose covariance, for the predicted 1σ).
 
     Each point of B is compared with A's local plane where it is (as point-to-plane ICP does): A's
-    plane of the ``local_mm`` voxel holding it and its 26 neighbours, when planar (``max_rms_mm``);
-    B's points within ``overlap_mm`` of it are the overlap. Steps and edges are left out by the
+    plane of the ``local_mm`` voxel holding it and its 26 neighbours, when planar (``max_rms_mm``) and
+    B's own local plane there is planar and faces the same way (``max_angle_deg``); B's points within
+    ``overlap_mm`` of it are the overlap. Steps and edges are left out by the
     planarity, a surface near another one does not mix into it. The distances are gathered per
     ``block_mm`` cube: points whose local normal is within ``max_angle_deg`` of the cube's dominant
     one, their median, spread, count, centre and the predicted 1σ there (and with each scan's
@@ -141,9 +142,14 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
     keys, c, normal, planar = _local_planes(pts_a, local_mm, min_local_points, max_rms_mm)
+    keys_b, _cb, normal_b, planar_b = _local_planes(pts_b, local_mm, min_local_points, max_rms_mm)
     kb = _key(np.floor(pts_b / local_mm).astype(np.int64))
     pos = np.clip(np.searchsorted(keys, kb), 0, len(keys) - 1)
-    ok = (keys[pos] == kb) & planar[pos]
+    pos_b = np.searchsorted(keys_b, kb)  # every point of B is in one of B's voxels
+    # B's point is on a planar patch of B facing as A's there: a surface crossing A's (a wall meeting a
+    # floor) does not count near their intersection
+    same_way = np.abs(np.einsum("ij,ij->i", normal[pos], normal_b[pos_b])) >= np.cos(np.radians(max_angle_deg))
+    ok = (keys[pos] == kb) & planar[pos] & planar_b[pos_b] & same_way
     pos = pos[ok]
     q = pts_b[ok]
     d = np.einsum("ij,ij->i", q - c[pos], normal[pos])

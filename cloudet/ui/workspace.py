@@ -56,7 +56,7 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
         color="#6b4ea2",
         data_phase=PHASE_REGISTER,
         folder_hint="registration/",
-        docks=("registration_dock",),
+        docks=("registration_dock", "overlap_dock"),
         toolbar=(
             ("compute_edges", "Compute edges"),
             ("adjust", "Adjust"),

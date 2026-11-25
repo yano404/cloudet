@@ -96,3 +96,10 @@ class AcrossScansStandIn(StandIn):
 
     def sync_project(self):
         pass
+
+
+class OverlapStandIn(StandIn):
+    """No Overlap dock."""
+
+    def fill_scans(self):
+        pass

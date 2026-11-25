@@ -121,3 +121,18 @@ def test_cli_checks_pairs_and_all_edges(tmp_path, capsys):
     assert "a–b" in capsys.readouterr().out
     assert main(["check-overlap", str(root), "--all-edges", "--out", str(out)]) == 0  # no edges saved: says so
     assert "no ICP edges" in capsys.readouterr().out
+
+
+
+def test_a_surface_crossing_a_s_does_not_count_near_their_intersection():
+    """B sees the floor sparsely and walls standing on it densely (as scan_11 near scan_8's floor): B's
+    wall points within the overlap radius of the floor near a wall's foot are not floor points (B's
+    local plane there faces another way), so they do not move the floor's difference."""
+    rng = np.random.default_rng(7)
+    floor_a = np.c_[rng.uniform(0, 300, (200_000, 2)), rng.normal(0, 0.01, 200_000)]
+    floor_b = np.c_[rng.uniform(0, 300, (20_000, 2)), 0.05 + rng.normal(0, 0.01, 20_000)]
+    walls = [np.c_[x0 + rng.normal(0, 0.01, 150_000), rng.uniform(0, 300, 150_000), rng.uniform(0, 100, 150_000)]
+             for x0 in (50.0, 250.0)]  # walls x = x0 rising from the floor
+    res = check_overlap_points("a", "b", floor_a, np.vstack([floor_b, *walls]), _pose())
+    assert res.summary["n_cells"] >= 4
+    assert max(abs(c.median_um - 50.0) for c in res.cells) < 15.0

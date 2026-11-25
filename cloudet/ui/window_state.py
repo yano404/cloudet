@@ -290,6 +290,7 @@ class WindowState:
     uv_dock = None
     markers_dock = None
     registration_dock = None
+    overlap_dock = None
     reduction_dock = None
     measure_dock = None
     cloud_label = project_card = source_card = source_meta_label = None
