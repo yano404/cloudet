@@ -15,6 +15,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QMainWindow
 
+from cloudet.ui.across_scans_panel import AcrossScansPanel
 from cloudet.core.plane import Plane
 from cloudet.reduction import ReductionSession, export_reduction_result
 from cloudet.reduction.ops import GUI_PAGE_INDEX, MEASURE_MENU_ITEMS, REDUCTION_OPS
@@ -91,6 +92,7 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
         super().__init__()
         self.reduction_panel = _Reduction(self)
         self.frame_panel = _Frame(self)
+        self.across_scans_panel = AcrossScansPanel(self)
         self.project_dir = Path("/tmp/cloudet-reduction-gui-test")
         self._reduction = session or _beam_session()
         self._view_frame = None

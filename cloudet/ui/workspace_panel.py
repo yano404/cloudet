@@ -493,6 +493,7 @@ class WorkspacePanel:
 
     def _ws_on_project_changed(self) -> None:
         """Call after multi-scan setup / browse so combo and browser refresh."""
+        self.win.across_scans_panel.sync_project()
         if self.ws_combo is None:
             return
         self._ws_refresh_combo_items()

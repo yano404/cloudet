@@ -89,3 +89,10 @@ class WorkspaceStandIn(StandIn):
 class RegistrationStandIn(StandIn):
     def reload_registration(self):
         pass
+
+
+class AcrossScansStandIn(StandIn):
+    """No ACROSS SCANS card."""
+
+    def sync_project(self):
+        pass

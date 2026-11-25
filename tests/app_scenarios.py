@@ -1654,13 +1654,40 @@ def layout_saved_on_close(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def reduce_across_scans(tmp: Path) -> None:
+    """The Reduction dock's ACROSS SCANS card in a multi-scan project: the faces' scans (merged ones
+    with their χ²), each result's 1σ and parts, and the warning of faces in an accepted ICP overlap."""
+    import test_reduction_multiscan as trm
+
+    import cloudet.reduction.multiscan as ms
+
+    root = trm._project(tmp / "proj")
+    ms._accepted_edge_pairs = lambda _root, _params: {frozenset(("a", "b"))}
+    win = _window(root)
+    panel = win.across_scans_panel
+    assert panel.card is not None and not panel.card.isHidden()  # a multi-scan project
+    panel.set_recipe(trm._recipe())
+    win._guard(panel.run)
+    t = panel.table
+    rows = {t.item(i, 0).text(): [t.item(i, j).text() for j in range(t.columnCount())] for i in range(t.rowCount())}
+    assert "a/M_a + b/M_b + c/M_c" in rows["Z"][2] and "merged 3" in rows["Z"][2]
+    assert rows["X"][2] == "b/X_b" and float(rows["P"][3]) > 0 and float(rows["d"][4]) >= 0
+    assert not panel.warn_label.isHidden() and "faces.Z" in panel.warn_label.text()
+    assert "registration of" in panel.info_label.text()
+    win.show()
+    win.workspace_panel._ws_set("reduce", confirm=False)
+    APP.processEvents()
+    assert win.reduction_dock.isVisible() and panel.table.isVisibleTo(win) and panel.warn_label.isVisibleTo(win)
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close,
+        layout_saved_on_close, reduce_across_scans,
         unguarded_slot,
     )
 }

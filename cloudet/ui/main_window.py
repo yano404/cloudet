@@ -45,6 +45,7 @@ from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.workers import Worker
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_panel import CircularFeaturePanel
+from cloudet.ui.across_scans_panel import AcrossScansPanel
 from cloudet.ui.frame_panel import FramePanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.icons import app_icon
@@ -73,6 +74,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self)
         self.reduction_panel = ReductionPanel(self)
+        self.across_scans_panel = AcrossScansPanel(self)
         self.uv_panel = UvPanel(self)
         self.feature_panel = CircularFeaturePanel(self)
         self.scans_panel = MultiScanPanel(self)

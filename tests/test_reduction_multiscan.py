@@ -530,3 +530,18 @@ def test_aligned_1sigma_of_points_planes_and_lines_moves_with_the_frame(tmp_path
         s = al[kind][eid]["sigma"]
         assert s["total_mm"] is not None and "reference_point" in s, (kind, eid)
     assert al["planes"]["Y"]["sigma"]["total_mm"] != pytest.approx(res.planes["Y"]["sigma"]["total_mm"], rel=0.05)
+
+
+# --------------------------------------------------------------------------- GUI table
+
+
+def test_the_table_rows_say_which_scans_each_result_comes_from_and_its_1sigma(tmp_path):
+    from cloudet.ui.across_scans_panel import result_rows
+
+    root = _project(tmp_path)
+    rows = {r[0]: r for r in result_rows(run_multiscan_reduction(root, _recipe()))}
+    z = rows["Z"]
+    assert z[1] == "plane" and "a/M_a + b/M_b + c/M_c" in z[2] and "merged 3" in z[2]
+    assert float(z[3]) > 0 and float(z[4]) >= 0 and float(z[5]) > 0 and z[6] == "—"
+    assert rows["X"][2] == "b/X_b" and rows["P"][2] == "(constructed)"
+    assert rows["d"][1].startswith("distance_point_plane = ") and float(rows["d"][3]) > 0

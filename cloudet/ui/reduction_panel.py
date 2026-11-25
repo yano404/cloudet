@@ -231,6 +231,7 @@ class ReductionPanel:
         self._build_entities_card(lay)
         self.win.frame_panel.build_frame_card(lay)
         self._build_export_card(lay)
+        self.win.across_scans_panel.build_card(lay)  # multi-scan projects only
 
         scroll = QScrollArea()
         scroll.setWidget(w)
