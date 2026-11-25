@@ -119,10 +119,10 @@ def load_face_planes(root: str | Path, phase: str = "measure") -> list[FacePlane
     return [p for p, _pts, _known in _face_planes(root, phase)]
 
 
-def _face_planes(root: str | Path, phase: str) -> list[tuple[FacePlane, np.ndarray, bool]]:
+def _face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[FacePlane, np.ndarray, bool]]:
     """:func:`load_face_planes` with each plane's inlier points (scan frame)
     and whether they are its inliers (False: its inlier indices are missing,
-    the points are the whole group's)."""
+    the points are the whole group's). ``scans_only``: only these scan ids."""
     from cloudet.registration.scans import load_scans
 
     root = Path(root)
@@ -130,7 +130,10 @@ def _face_planes(root: str | Path, phase: str) -> list[tuple[FacePlane, np.ndarr
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
     out = []
+    only = None if scans_only is None else set(scans_only)
     for s in scans.enabled():
+        if only is not None and s.id not in only:
+            continue
         gdir = _groups_dir(root, s.id, phase)
         found, bad = scan_group_files(gdir.parent)
         warn_unreadable(gdir.parent, bad)

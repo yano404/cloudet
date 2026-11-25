@@ -47,6 +47,7 @@ from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.across_scans_panel import AcrossScansPanel
 from cloudet.ui.frame_panel import FramePanel
+from cloudet.ui.faces_panel import FacesPanel
 from cloudet.ui.overlap_panel import OverlapPanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.icons import app_icon
@@ -81,6 +82,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.scans_panel = MultiScanPanel(self)
         self.registration_panel = RegistrationPanel(self)
         self.overlap_panel = OverlapPanel(self)
+        self.faces_panel = FacesPanel(self)
         self.workspace_panel = WorkspacePanel(self)
         Path(project_dir).mkdir(parents=True, exist_ok=True)
         self._set_work_dir(Path(project_dir))
@@ -127,6 +129,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.uv_panel._build_uv_dock()
         self.reduction_panel._build_reduction_dock()
         self.reduction_panel._build_measure_dock()
+        self.faces_panel.build_dock()
         self.scans_panel._build_markers_dock()
         self.registration_panel._build_registration_dock()
         self.overlap_panel.build_dock()
@@ -160,6 +163,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
             self.render_panel.sync_view()
             self.scans_panel.sync_overlays()
             self.overlap_panel.sync_map()
+            self.faces_panel.sync_layer()
 
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():

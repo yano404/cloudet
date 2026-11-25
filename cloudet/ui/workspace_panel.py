@@ -46,6 +46,7 @@ _WS_RIGHT_DOCKS = (
     "registration_dock",
     "overlap_dock",
     "measure_dock",
+    "faces_dock",
     "reduction_dock",
 )
 
@@ -89,6 +90,7 @@ class WorkspacePanel:
             "registration_dock": "dockRegistration",
             "overlap_dock": "dockOverlap",
             "measure_dock": "dockMeasure",
+            "faces_dock": "dockFaces",
             "reduction_dock": "dockReduction",
         }
         for attr, name in mapping.items():
@@ -350,6 +352,7 @@ class WorkspacePanel:
             self._ws_save_layout(prev)
 
         self.win._ws_current = workspace
+        self.win.faces_panel.on_workspace(workspace)
         self._ws_sync_combo()
         self._ws_apply_toolbar()
         self._ws_apply_docks()
@@ -482,6 +485,7 @@ class WorkspacePanel:
             ("registration_dock", "Registration"),
             ("overlap_dock", "Overlap check"),
             ("measure_dock", "Measure"),
+            ("faces_dock", "Faces"),
             ("reduction_dock", "Reduction"),
         ):
             dock = getattr(self.win, attr, None)
@@ -499,6 +503,7 @@ class WorkspacePanel:
         """Call after multi-scan setup / browse so combo and browser refresh."""
         self.win.across_scans_panel.sync_project()
         self.win.overlap_panel.fill_scans()
+        self.win.faces_panel.sync_project()
         if self.ws_combo is None:
             return
         self._ws_refresh_combo_items()

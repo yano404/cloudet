@@ -515,6 +515,98 @@ def _run_reduce_multiscan_info(project: Path, args) -> int:
     return 0
 
 
+def _run_faces(argv: list[str]) -> int:
+    """Named faces of a multi-scan project (measure/faces.json): Mark's (or Measure's) planes by name."""
+    import json as _json
+
+    from cloudet.registration import named_faces as nf
+
+    p = argparse.ArgumentParser(prog="cloudet faces",
+                                description="Name the planes that are one face (measure/faces.json), list and check "
+                                            "them, compare their planes, make the Reduce recipe of the names.")
+    p.add_argument("project_dir")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="names, their planes (status, quality) and their planes' differences")
+    for name in ("add", "remove"):
+        q = sub.add_parser(name, help=f"{name} a plane to/from a name")
+        q.add_argument("name")
+        q.add_argument("scan")
+        q.add_argument("group")
+        q.add_argument("--phase", choices=nf.PHASES, default="register", help="Mark's planes: register (default)")
+        q.add_argument("--plane", type=int, default=0, help="plane index (default 0)")
+    q = sub.add_parser("rename")
+    q.add_argument("old")
+    q.add_argument("new")
+    q = sub.add_parser("recipe", help="the version-3 Reduce recipe of the names")
+    q.add_argument("--names", nargs="*")
+    q.add_argument("-o", "--output", required=True)
+    q = sub.add_parser("relation", help="distance and angle of two names with 1σ")
+    q.add_argument("a")
+    q.add_argument("b")
+    q = sub.add_parser("suggest", help="planes of two scans that look like one face (nothing is named)")
+    q.add_argument("--phase", choices=nf.PHASES + ("both",), default="both")
+    q.add_argument("--no-overlap", action="store_true",
+                   help="also one plane seen where the scans do not overlap (angle 0.5°, 1 mm)")
+    args = p.parse_args(argv)
+    root = Path(args.project_dir)
+    try:
+        faces = nf.load_faces(root)
+        if args.cmd in ("add", "remove", "list"):
+            planes = nf.current_planes(root)
+        if args.cmd == "add":
+            nf.save_faces(root, faces.with_member(args.name, nf.member_for(planes, args.scan, args.phase, args.group,
+                                                                            args.plane)))
+        elif args.cmd == "remove":
+            nf.save_faces(root, faces.without_member(args.name, (args.scan, args.phase, args.group, args.plane)))
+        elif args.cmd == "rename":
+            nf.save_faces(root, faces.renamed(args.old, args.new))
+        elif args.cmd == "recipe":
+            out = Path(args.output)
+            out.write_text(_json.dumps(nf.recipe_from_faces(faces, args.names), indent=2) + "\n", encoding="utf-8")
+            print(f"wrote {out}")
+        elif args.cmd == "list":
+            checks = nf.check_faces(faces, planes)
+            for name in faces.names():
+                print(name)
+                for c in checks[name]:
+                    q = c.quality or {}
+                    frac = q.get("inlier_fraction")
+                    print(f"  {c.member.label:36} {c.status:8}"
+                          + (f" {q['n_points']:>8,} pts  inliers {frac * 100:3.0f}%" if frac is not None else
+                             (f" {q['n_points']:>8,} pts" if q else ""))
+                          + (f"  mad {q['mad_um']:.0f} µm {q['status']}" if q else ""))
+                for r in nf.compare_members(root, faces, name, planes):
+                    flag = "  <-- over 3" if abs(r["ratio"]) > 3 else ""
+                    print(f"    {r['a']} → {r['b']}: {r['diff_um']:+.0f} µm, {r['angle_deg']:.3f}°, σ {r['sigma_um']:.0f} µm, "
+                          f"ratio {r['ratio']:+.2f}{flag}")
+        elif args.cmd == "relation":
+            from cloudet.reduction.multiscan import face_relation
+
+            r = face_relation(root, nf.recipe_from_faces(faces, [args.a, args.b]), args.a, args.b)
+            def fmt(v, unit):
+                return "—" if v is None else f"{v:.1f} {unit}"
+            print(f"distance {args.b} from {args.a}: {r['distance_um']:.0f} µm, 1σ {fmt(r['distance_sigma_total_um'], 'µm')} "
+                  f"(connection {fmt(r['distance_sigma_connection_um'], 'µm')}, fit {fmt(r['distance_sigma_fit_um'], 'µm')}, "
+                  f"photogrammetry {fmt(r['distance_sigma_photogrammetry_um'], 'µm')})")
+            print(f"angle {r['angle_deg']:.4f}°, 1σ {fmt(r['angle_sigma_total_deg'] and r['angle_sigma_total_deg'] * 1e3, 'mdeg')}")
+            for w in r["warnings"]:
+                print(f"  warning: {w}")
+        elif args.cmd == "suggest":
+            from cloudet.reduction.multiscan import suggest_face_merges
+
+            phases = nf.PHASES if args.phase == "both" else (args.phase,)
+            kw = dict(require_overlap=False, max_angle_deg=0.5, max_gap_mm=1.0) if args.no_overlap else {}
+            got = suggest_face_merges(root, phases=phases, **kw)
+            print(f"{len(got)} candidate(s) (nothing is named: add the ones that are one face)")
+            for s in got:
+                print(f"  {s['faces'][0]} + {s['faces'][1]}: {s['angle_deg']:.3f}°, {s['gap_mm'] * 1e3:+.0f} µm, "
+                      f"{s['centre_distance_mm']:.0f} mm apart, overlap {s['overlap'] * 100:.0f}%, ratio {s['ratio']:+.2f}")
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _run_check_overlap(argv: list[str]) -> int:
     """Surface differences where two registered scans overlap (read only)."""
     import json as _json
@@ -840,6 +932,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "check-overlap":
         return _run_check_overlap(argv[1:])
+
+    if argv and argv[0] == "faces":
+        return _run_faces(argv[1:])
 
     if argv and argv[0] == "migrate":
         return _run_migrate(argv[1:])

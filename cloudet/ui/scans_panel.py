@@ -162,6 +162,7 @@ class MultiScanPanel:
     _ms_marker_error: str | None = None  # why markers.json could not be read (until it is read again)
     _ms_overlay_actors: tuple = ()
     _ms_overlay_ids: frozenset = frozenset()
+    _scan_colours: dict = {}  # replaced, never changed in place (set_scan_colour)
     _ms_transforms: MappingProxyType = MappingProxyType({})
     mk_table = None
     mk_class_combo = None
@@ -318,6 +319,7 @@ class MultiScanPanel:
         """
         self.win.reduction_panel._reduction_forget_sessions()
         self._ms_overlay_ids = set()
+        self._scan_colours = {}
         self._ms_overlay_cache = {}
         self._ms_point_counts = {}
         self._ms_marker_set = None
@@ -959,7 +961,50 @@ class MultiScanPanel:
                 return False
         return ans in (QMessageBox.Save, QMessageBox.Discard)
 
+    def set_overlay(self, sid: str, shown: bool) -> None:
+        """Show or hide another scan's cloud over the open one (the scan list's checkbox)."""
+        if sid == self.win._ms_current:
+            return
+        if shown:
+            self._ms_overlay_ids.add(sid)
+        else:
+            self._ms_overlay_ids.discard(sid)
+        self._ms_fill_scan_list()
+        self.win._view_inputs_changed()
+
+    def overlay_shown(self, sid: str) -> bool:
+        return sid in self._ms_overlay_ids
+
+    def set_scan_colour(self, sid: str, colour: str | None) -> None:
+        """The colour a scan's overlay is drawn with (None: its own)."""
+        colours = {k: v for k, v in self._scan_colours.items() if k != sid}
+        if colour is not None:
+            colours[sid] = str(colour)
+        self._scan_colours = colours
+        self.win._view_inputs_changed()
+
+    def preload_overlay(self, sid: str) -> None:
+        """Read (or decimate once) a scan's display points off the UI thread, before it is shown."""
+        v = self.win.settings.view
+        cap = int(v.overlay_max_points)
+        key = (sid, float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend), cap)
+        if key in self._ms_overlay_cache:
+            return
+        root, scan = self.win._ms_root, self.win._ms_scans.get(sid)
+
+        def read():
+            xyz = scan_display_xyz(root, scan, voxel_size=key[1], max_points=key[2], backend=key[3])
+            if len(xyz) > cap:
+                keep = np.sort(np.random.default_rng(0).choice(len(xyz), size=cap, replace=False))
+                xyz = xyz[keep]
+            return xyz
+
+        self.win._status(f"{sid}: reading its display points ...")
+        self._ms_overlay_cache[key] = self.win._compute_with_pump(read)
+
     def _ms_scan_color(self, sid: str) -> str:
+        if sid in self._scan_colours:
+            return self._scan_colours[sid]
         if sid == self.win._ms_current:
             return OPEN_SCAN_COLOR
         ids = self.project_scan_ids()
@@ -1098,7 +1143,8 @@ class MultiScanPanel:
         v = self.win.settings.view
         reg = self.sc_reg_cb is not None and self.sc_reg_cb.isChecked()
         return (tuple(self.project_scan_ids()) if self.win._ms_root is not None else (), self.win._ms_current,
-                self.win._ms_phase, frozenset(self._ms_overlay_ids), reg, int(v.overlay_max_points),
+                self.win._ms_phase, frozenset(self._ms_overlay_ids), tuple(sorted(self._scan_colours.items())), reg,
+                int(v.overlay_max_points),
                 display_key(v), frame_key(self.win._view_frame), self.win._rg_doc)
 
     def _ms_overlay_sizes(self) -> tuple:

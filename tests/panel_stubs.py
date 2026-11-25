@@ -103,3 +103,16 @@ class OverlapStandIn(StandIn):
 
     def fill_scans(self):
         pass
+
+
+class FacesStandIn(StandIn):
+    """No Faces dock."""
+
+    def sync_project(self):
+        pass
+
+    def wants_pick(self):
+        return False
+
+    def on_workspace(self, workspace):
+        pass

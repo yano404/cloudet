@@ -1770,13 +1770,90 @@ def overlap_check(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def faces_named_across_scans(tmp: Path) -> None:
+    """Measure's Faces dock: scans shown in the registered frame with their planes as inliers, a plane
+    selected by a pick on another scan, named (measure/faces.json), the names' planes compared, two
+    names related, a candidate added, and a refit in Mark said."""
+    import json
+
+    import test_named_faces as tnf
+
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.registration.multiscan import scan_dir
+    from cloudet.registration.named_faces import faces_path, load_faces
+    from cloudet.registration.scans import load_scans, resolve_cloud_path
+
+    root = tnf._project(tmp / "proj")
+    rng = np.random.default_rng(3)
+    for sc in load_scans(root).scans:  # clouds: each scan's Mark planes' points
+        pts = []
+        for f in (scan_dir(root, sc.id) / "groups").glob("group_*.ply"):
+            from cloudet.core.plyio import read_ply_xyz
+
+            pts.append(read_ply_xyz(f))
+        path = resolve_cloud_path(root, sc)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_ply_xyz(path, np.vstack(pts) if pts else rng.normal(size=(100, 3)))
+    win = _window(root)
+    win.show()
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    fp = win.faces_panel
+    assert win.faces_dock.isVisible() and fp.scan_table.rowCount() == 3
+    for sid in ("b", "c"):
+        win._guard(lambda s=sid: fp.show_scan(s, True))
+    APP.processEvents()
+    assert win.plotter.actors.get("faces_layer") is not None
+    assert {k[0] for k in fp.planes} == {"a", "b", "c"} and ("b", "register", "R_b", 0) in fp.planes
+    # a pick on scan c's plane Y_c (another scan than the open one; in the view: its drawn inlier point)
+    j = fp._layer_keys.index(("c", "measure", "Y_c", 0))
+    point = fp._layer_points[int(np.flatnonzero(fp._layer_index == j)[0])]
+    fp.select_btn.setChecked(True)
+    win.groups_panel._on_pick(point + 0.5)  # routed to the dock while selecting
+    assert fp.selected == ("c", "measure", "Y_c", 0), fp.selected
+    assert "c / Y_c" in fp.selected_label.text()
+    for key in (("b", "register", "R_b", 0), ("a", "register", "R_a", 0), ("c", "register", "R_c", 0)):
+        win._guard(lambda k=key: fp.select(k))
+        fp.name_combo.setCurrentText("floor")
+        win._guard(fp.add_selected)
+    fp.select_btn.setChecked(False)
+    assert load_faces(root).names() == ["floor"] and len(load_faces(root).faces["floor"]) == 3
+    assert json.loads(faces_path(root).read_text())["faces"]["floor"][0]["fingerprint"]
+    top = fp.tree.topLevelItem(0)
+    kinds = [top.child(i).data(0, Qt.UserRole)[0] for i in range(top.childCount())]
+    assert kinds.count("member") == 3 and kinds.count("pair") == 3
+    win._guard(lambda: fp.select(("a", "register", "R2_a", 0)))
+    fp.name_combo.setCurrentText("top")
+    win._guard(fp.add_selected)
+    fp.tree.clearSelection()
+    for i in range(fp.tree.topLevelItemCount()):
+        fp.tree.topLevelItem(i).setSelected(True)
+    APP.processEvents()
+    assert "from floor" in fp.relation_label.text() and "µm" in fp.relation_label.text(), fp.relation_label.text()
+    # candidates: X_b (Measure) with nothing; R_* already named; the dock lists, a person adds
+    fp.overlap_cb.setChecked(True)
+    win._guard(fp.suggest)
+    assert fp.suggest_table.rowCount() == len(fp.suggestions)
+    # Mark refits R_b: back in Measure the dock reads b's planes again and says so
+    gdir = scan_dir(root, "b") / "groups"
+    doc_path = next(p for p in gdir.glob("group_*.json") if json.loads(p.read_text()).get("name") == "R_b")
+    doc = json.loads(doc_path.read_text())
+    doc["fit"]["planes"][0]["d"] = float(doc["fit"]["planes"][0]["d"]) + 0.05
+    doc_path.write_text(json.dumps(doc))
+    win.workspace_panel._ws_set("register", confirm=False)
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    assert not fp.warn_label.isHidden() and "R_b" in fp.warn_label.text() and "refitted" in fp.warn_label.text()
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close, reduce_across_scans, overlap_check,
+        layout_saved_on_close, reduce_across_scans, overlap_check, faces_named_across_scans,
         unguarded_slot,
     )
 }

@@ -1,0 +1,263 @@
+"""Named faces of a multi-scan project: ``measure/faces.json`` (design notes §2, §5).
+
+Measure refers to the planes fitted in Mark (Register's groups, ``scans/<id>/groups``) instead of
+copying them; Measure's own groups (``measure/<id>/groups``) hold only faces Mark has not fitted.
+A name gathers the planes that are one physical face, each as ``{scan, phase, group, plane_index}``
+with a short fingerprint of the plane's values when it was added: a plane refitted (or removed)
+in its phase since is said when the names are read (:func:`check_faces`), not silently used.
+
+The file is written to a temporary name, flushed and synced, then renamed onto the old one (safe on
+exFAT, where hard links are unavailable). GUI-independent; ``cloudet faces`` uses it, and
+:func:`recipe_from_faces` makes the version-3 Reduce recipe of the names.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.registration.faces import FacePlane
+
+__all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
+           "faces_path", "load_faces", "plane_fingerprint", "recipe_from_faces", "save_faces"]
+
+FACES_VERSION = 1
+PHASES = ("register", "measure")
+
+
+def faces_path(root: str | Path) -> Path:
+    return Path(root) / "measure" / "faces.json"
+
+
+def plane_fingerprint(normal, d: float, n_points: int) -> str:
+    """12 hex characters of the plane's values (normal to 1e-6, offset to 0.1 µm, point count)."""
+    n = np.asarray(normal, dtype=np.float64)
+    n = n / np.linalg.norm(n)
+    k = int(np.argmax(np.abs(n)))
+    if n[k] < 0:
+        n, d = -n, -float(d)
+    text = ",".join(f"{x:.6f}" for x in n) + f",{float(d):.4f},{int(n_points)}"
+    return hashlib.sha1(text.encode("ascii")).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class FaceMember:
+    scan: str
+    phase: str
+    group: str
+    plane_index: int = 0
+    fingerprint: str = ""
+
+    @property
+    def key(self) -> tuple[str, str, str, int]:
+        return (self.scan, self.phase, self.group, self.plane_index)
+
+    @property
+    def label(self) -> str:
+        base = f"{self.scan}/{self.group}/p{self.plane_index}"
+        return base if self.phase == "measure" else f"{self.phase}:{base}"
+
+    def to_json(self) -> dict:
+        return {"scan": self.scan, "phase": self.phase, "group": self.group, "plane_index": self.plane_index,
+                "fingerprint": self.fingerprint}
+
+
+@dataclass(frozen=True)
+class NamedFaces:
+    """Immutable: ``with_member`` / ``without_member`` / ``renamed`` return a new value."""
+
+    faces: dict = field(default_factory=dict)  # name -> tuple[FaceMember, ...]
+
+    def names(self) -> list[str]:
+        return sorted(self.faces)
+
+    def name_of(self, key: tuple) -> str | None:
+        return next((n for n, ms in self.faces.items() if any(m.key == key for m in ms)), None)
+
+    def with_member(self, name: str, member: FaceMember) -> "NamedFaces":
+        name = str(name).strip()
+        if not name:
+            raise ValueError("a face needs a name")
+        other = self.name_of(member.key)
+        if other is not None and other != name:
+            raise ValueError(f"{member.label} is already in face {other!r}")
+        faces = dict(self.faces)
+        kept = tuple(m for m in faces.get(name, ()) if m.key != member.key)
+        faces[name] = kept + (member,)
+        return NamedFaces(faces)
+
+    def without_member(self, name: str, key: tuple) -> "NamedFaces":
+        faces = dict(self.faces)
+        kept = tuple(m for m in faces.get(name, ()) if m.key != key)
+        if kept:
+            faces[name] = kept
+        else:
+            faces.pop(name, None)
+        return NamedFaces(faces)
+
+    def renamed(self, old: str, new: str) -> "NamedFaces":
+        new = str(new).strip()
+        if not new or new in self.faces:
+            raise ValueError(f"cannot rename {old!r} to {new!r}")
+        faces = {(new if n == old else n): ms for n, ms in self.faces.items()}
+        return NamedFaces(faces)
+
+    def to_json(self) -> dict:
+        return {"version": FACES_VERSION, "faces": {n: [m.to_json() for m in self.faces[n]] for n in self.names()}}
+
+
+def load_faces(root: str | Path) -> NamedFaces:
+    path = faces_path(root)
+    if not path.is_file():
+        return NamedFaces()
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if int(doc.get("version", 1)) > FACES_VERSION:
+        raise ValueError(f"{path}: unsupported version {doc.get('version')}")
+    faces = {}
+    for name, members in (doc.get("faces") or {}).items():
+        ms = []
+        for m in members:
+            if m.get("phase") not in PHASES:
+                raise ValueError(f"{path}: face {name!r}: phase must be one of {PHASES}")
+            ms.append(FaceMember(str(m["scan"]), str(m["phase"]), str(m["group"]), int(m.get("plane_index", 0)),
+                                 str(m.get("fingerprint", ""))))
+        if ms:
+            faces[str(name)] = tuple(ms)
+    return NamedFaces(faces)
+
+
+def save_faces(root: str | Path, faces: NamedFaces) -> Path:
+    """Write ``measure/faces.json``: to a temporary file, flushed and synced, renamed onto the old one."""
+    path = faces_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".writing")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(faces.to_json(), f, indent=2, ensure_ascii=False)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+# --------------------------------------------------------------------------- planes as they are now
+
+
+def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: bool = False) -> dict:
+    """Every fitted plane of the given phases (``scans``: of these scans only), by (scan, phase, group,
+    plane_index): the plane (scan frame) and its quality: inlier count, inlier fraction of the group,
+    mad (µm), status, fingerprint (and, ``with_points``, its inlier points under "points")."""
+    from cloudet.project.group_files import scan_group_files
+    from cloudet.registration.faces import _face_planes, _groups_dir
+    from cloudet.registration.scans import load_scans
+
+    root = Path(root)
+    out = {}
+    for ph in phases:
+        groups = {}
+        for s in load_scans(root).enabled():
+            if scans is not None and s.id not in scans:
+                continue
+            found, _bad = scan_group_files(_groups_dir(root, s.id, ph).parent)
+            for g in found:
+                groups[(s.id, str(g.doc.get("name", f"G{g.doc.get('group_id')}")))] = g.doc
+        for p, pts, known in _face_planes(root, ph, scans):
+            doc = groups.get((p.scan, p.group), {})
+            planes = (doc.get("fit") or {}).get("planes") or []
+            entry = next((x for x in planes if int(x.get("plane_index", 0)) == p.plane_index), {})
+            n_group = int(doc.get("n_points") or 0) or None
+            out[(p.scan, ph, p.group, p.plane_index)] = (p, {
+                "n_points": p.n_points, "inliers_known": bool(known),
+                "inlier_fraction": (len(pts) / n_group) if (known and n_group) else None,
+                "mad_um": float(entry.get("mad_sigma_mm") or p.sigma_point_mm) * 1e3,
+                "status": str(entry.get("status", "")),
+                "fingerprint": plane_fingerprint(entry.get("normal", p.normal), float(entry.get("d", -(p.normal @ p.center))),
+                                                 int(entry.get("n_points") or p.n_points)),
+                **({"points": pts} if with_points else {}),
+            })
+    return out
+
+
+@dataclass(frozen=True)
+class MemberCheck:
+    member: FaceMember
+    status: str  # ok | changed | missing
+    quality: dict | None = None
+
+
+def check_faces(faces: NamedFaces, planes: dict) -> dict[str, list[MemberCheck]]:
+    """Each member against its plane as it is now: ``ok``, ``changed`` (refitted since it was added:
+    another fingerprint) or ``missing`` (the group or plane is gone)."""
+    out = {}
+    for name in faces.names():
+        rows = []
+        for m in faces.faces[name]:
+            hit = planes.get(m.key)
+            if hit is None:
+                rows.append(MemberCheck(m, "missing"))
+                continue
+            q = hit[1]
+            rows.append(MemberCheck(m, "ok" if not m.fingerprint or m.fingerprint == q["fingerprint"] else "changed", q))
+        out[name] = rows
+    return out
+
+
+def member_for(planes: dict, scan: str, phase: str, group: str, plane_index: int = 0) -> FaceMember:
+    """A member for a plane as it is now (with its fingerprint)."""
+    key = (scan, phase, group, int(plane_index))
+    if key not in planes:
+        raise KeyError(f"no fitted plane {plane_index} of group {group!r} in {scan} ({phase})")
+    return FaceMember(scan, phase, group, int(plane_index), planes[key][1]["fingerprint"])
+
+
+def compare_members(root: str | Path, faces: NamedFaces, name: str, planes: dict, *, params=None) -> list[dict]:
+    """The planes of one name pairwise, in the registered frame: B's centre from A's plane along A's
+    normal, n_A · (c_B − c_A) (µm; as open-decisions §3), the angle, the predicted 1σ of that
+    distance (scan connection and plane fit, as evaluate-faces) and their ratio."""
+    from cloudet.project.store import load_settings
+    from cloudet.registration.propagate import PlaneObservation, load_pose_covariance, plane_pair_gap
+
+    params = params or load_settings(Path(root)).registration
+    pose = load_pose_covariance(root)
+    members = [m for m in faces.faces.get(name, ()) if m.key in planes and m.scan in pose.transforms]
+    out = []
+    for ma, mb in combinations(members, 2):
+        pa, pb = planes[ma.key][0], planes[mb.key][0]
+        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, delta_mm=params.long_sigma_mm,
+                              sigma_point_mm=pa.sigma_point_mm)
+        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, delta_mm=params.long_sigma_mm,
+                              sigma_point_mm=pb.sigma_point_mm)
+        # B's centre from A's plane along A's normal: n_A · (c_B − c_A), with its 1σ (B as the point side)
+        g = plane_pair_gap(ob, oa, pose)
+        na = pose.transforms[pa.scan][:3, :3] @ pa.normal
+        nb = pose.transforms[pb.scan][:3, :3] @ pb.normal
+        angle = float(np.degrees(np.arccos(min(1.0, abs(float(na @ nb))))))
+        out.append({"a": ma.label, "b": mb.label, "diff_um": g.gap_mm * 1e3, "angle_deg": angle,
+                    "sigma_um": g.sigma_mm * 1e3, "sigma_connection_um": g.sigma_pose_mm * 1e3,
+                    "sigma_fit_um": g.sigma_fit_mm * 1e3,
+                    "ratio": (g.gap_mm / g.sigma_mm) if g.sigma_mm > 0 else float("nan"),
+                    "centre_distance_mm": float(np.linalg.norm(g.point_a - g.point_b))})
+    return out
+
+
+def recipe_from_faces(faces: NamedFaces, names: list[str] | None = None) -> dict:
+    """The version-3 Reduce recipe whose faces are the names (each a merge of its members)."""
+    from cloudet.project.schema import MULTISCAN_RECIPE_VERSION
+
+    names = faces.names() if names is None else list(names)
+    missing = [n for n in names if n not in faces.faces]
+    if missing:
+        raise KeyError(f"no face named {missing}")
+    return {
+        "version": MULTISCAN_RECIPE_VERSION, "units": "mm",
+        "faces": {n: {"from": "group", "kind": "plane",
+                      "scans": [{"scan": m.scan, "phase": m.phase, "name": m.group, "plane_index": m.plane_index}
+                                for m in faces.faces[n]]} for n in names},
+        "construct": [], "export": list(names),
+    }

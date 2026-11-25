@@ -1599,6 +1599,9 @@ class GroupsPanel:
 
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
+        if self.win.faces_panel.wants_pick():  # Measure's Faces dock selects a plane of any shown scan
+            self.win._guard(lambda: self.win.faces_panel.pick_at(world), busy=False)
+            return
         self.win._guard(lambda: self._start_pick_at(world))
 
     def _start_pick_at(self, world: np.ndarray):

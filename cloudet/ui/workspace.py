@@ -69,7 +69,7 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
         color="#0d7a6f",
         data_phase=PHASE_MEASURE,
         folder_hint="measure/<id>/",
-        docks=("uv_dock", "measure_dock"),
+        docks=("uv_dock", "measure_dock", "faces_dock"),
         toolbar=(
             ("pick", "Pick"),
             ("fit", "Fit"),

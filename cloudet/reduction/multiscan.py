@@ -93,8 +93,12 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
                 raise ValueError(f"faces.{alias}: observation {k} needs a scan")
             if o.get("name") is None:
                 raise ValueError(f"faces.{alias}: observation {k} needs the group's name")
-            parsed.append({"scan": str(o["scan"]), "name": str(o["name"]), "plane_index": int(o.get("plane_index", 0))})
-        seen = [(p["scan"], p["name"], p["plane_index"]) for p in parsed]
+            ph = o.get("phase")
+            if ph is not None and ph not in ("register", "measure"):
+                raise ValueError(f"faces.{alias}: observation {k}: phase must be register or measure, not {ph!r}")
+            parsed.append({"scan": str(o["scan"]), "name": str(o["name"]), "plane_index": int(o.get("plane_index", 0)),
+                           "phase": ph})
+        seen = [(p["scan"], p["phase"], p["name"], p["plane_index"]) for p in parsed]
         if len(set(seen)) != len(seen):
             raise ValueError(f"faces.{alias}: an observation is listed twice")
         out[str(alias)] = parsed
@@ -106,42 +110,54 @@ class _Resolved:
     face: FacePlane
     group_json: Path  # the group's document (its hash goes in the result: a refit makes it stale)
     points: np.ndarray  # the plane's inlier points (scan frame)
+    phase: str = "measure"
+
+    @property
+    def key(self) -> str:
+        """The observation's label with its phase when it is Register's (Mark's planes)."""
+        return self.face.label if self.phase == "measure" else f"{self.phase}:{self.face.label}"
 
 
 def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, list[_Resolved]]:
-    """Each observation's fitted plane, by the single-scan rules: a group name used twice in a scan
-    is refused, the plane is matched by its index; a plane without its inlier indices is refused (its
-    centre, point count and lever arms would be the whole group's)."""
+    """Each observation's fitted plane, from its phase's groups (``phase``: for observations naming
+    none), by the single-scan rules: a group name used twice in a scan is refused, the plane is
+    matched by its index; a plane without its inlier indices is refused (its centre, point count and
+    lever arms would be the whole group's)."""
     from cloudet.project.group_files import scan_group_files
     from cloudet.registration.faces import _face_planes, _groups_dir
 
-    wanted = {(o["scan"], o["name"]) for obs in specs.values() for o in obs}
-    sources: dict[tuple[str, str], list[Path]] = {}
-    unreadable: dict[str, list] = {}
-    for scan in {s for s, _n in wanted}:
-        found, bad = scan_group_files(_groups_dir(root, scan, phase).parent)
-        unreadable[scan] = bad
+    for obs in specs.values():
+        for o in obs:
+            if o.get("phase") is None:
+                o["phase"] = phase
+    wanted = {(o["scan"], o["phase"], o["name"]) for obs in specs.values() for o in obs}
+    sources: dict[tuple[str, str, str], list[Path]] = {}
+    unreadable: dict[tuple[str, str], list] = {}
+    for scan, ph in {(s_, p_) for s_, p_, _n in wanted}:
+        found, bad = scan_group_files(_groups_dir(root, scan, ph).parent)
+        unreadable[(scan, ph)] = bad
         for g in found:
-            sources.setdefault((scan, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))), []).append(g.source)
+            sources.setdefault((scan, ph, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))), []).append(g.source)
     for key in wanted:
         if len(sources.get(key, [])) > 1:
-            raise ValueError(f"{key[0]} ({phase}) has {len(sources[key])} groups named {key[1]!r}: rename one")
+            raise ValueError(f"{key[0]} ({key[1]}) has {len(sources[key])} groups named {key[2]!r}: rename one")
     planes = {}
-    for p, pts, known in _face_planes(root, phase):
-        planes[(p.scan, p.group, p.plane_index)] = (p, known, pts)
+    for ph in {p_ for _s, p_, _n in wanted}:
+        for p, pts, known in _face_planes(root, ph):
+            planes[(p.scan, ph, p.group, p.plane_index)] = (p, known, pts)
     out: dict[str, list[_Resolved]] = {}
     for alias, obs in specs.items():
         got = []
         for o in obs:
-            hit = planes.get((o["scan"], o["name"], o["plane_index"]))
+            hit = planes.get((o["scan"], o["phase"], o["name"], o["plane_index"]))
             if hit is None:
-                why = (f"; {len(unreadable[o['scan']])} group file(s) of {o['scan']} cannot be read"
-                       if unreadable.get(o["scan"]) else "")
+                bad = unreadable.get((o["scan"], o["phase"]))
+                why = f"; {len(bad)} group file(s) of {o['scan']} cannot be read" if bad else ""
                 raise KeyError(f"faces.{alias}: no fitted plane {o['plane_index']} of group {o['name']!r} "
-                               f"in {o['scan']} ({phase}){why}")
+                               f"in {o['scan']} ({o['phase']}){why}")
             if not hit[1]:
                 raise ValueError(f"faces.{alias}: {hit[0].label} has no inlier indices (fit it again)")
-            got.append(_Resolved(hit[0], sources[(o["scan"], o["name"])][0], hit[2]))
+            got.append(_Resolved(hit[0], sources[(o["scan"], o["phase"], o["name"])][0], hit[2], o["phase"]))
         out[alias] = got
     return out
 
@@ -313,7 +329,7 @@ class MultiScanModel:
                                      "frame; offsets and rotations of the recipe would reverse (not supported yet)")
                 R = self.pose.transforms[p.scan][:3, :3]
                 a1, a2, _L1, _L2 = _face_axes(p)
-                tilt = np.asarray(self.tilts.get(p.label, np.zeros((2, 2))), dtype=np.float64)
+                tilt = np.asarray(self.tilts.get(id(p), self.tilts.get(p.label, np.zeros((2, 2)))), dtype=np.float64)
                 self.obs.append(_Obs(alias, p, p.scan, r.normal, r.center, r.fit_var_mm2, R @ a1, R @ a2, tilt))
         self.scans = sorted({o.scan for o in self.obs if o.scan in self.pose.scan_columns})
         self.weights, self.normals, self.ref_points, self.consistency = {}, {}, {}, {}
@@ -719,18 +735,29 @@ def _saved_perfect_photogrammetry(root: Path, reg: dict, pose: PoseCovariance) -
     return load_perfect_photogrammetry_pose(root, reg, pose)
 
 
-def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
-                            include_cross: bool = True, model_out: list | None = None,
-                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS):
-    """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
-    with a 1σ per result. Returns a :class:`~cloudet.reduction.session.ReductionResult` whose
-    records carry ``sigma`` and whose ``uncertainty`` says what was used."""
+@dataclass
+class _Setup:
+    params: object
+    delta: float
+    resolved: dict
+    faces: dict
+    pose: PoseCovariance
+    model: "MultiScanModel"
+    tilt_info: dict
+    perfect: PoseCovariance | None
+    notes: list
+    used: dict
+    warnings: list
+
+
+def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions) -> _Setup:
+    """What a reduction across scans needs: the faces resolved, the registration checked and loaded,
+    the faces' tilt errors, the model, the saved photogrammetry share, the records of what was used."""
     import json
 
     from cloudet.project.store import load_settings
-    from cloudet.reduction.session import _check_recipe, export_reduction_result
-    root = Path(root)
-    recipe = copy.deepcopy(recipe)
+    from cloudet.reduction.session import _check_recipe
+
     _check_recipe(recipe)
     specs = scan_face_specs(recipe)
     if specs is None:
@@ -758,11 +785,8 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         for r in rs:
             cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm), delta_mm=delta,
                                              max_regions=max_tilt_regions)
-            tilts[r.face.label], tilt_info[r.face.label] = cov, info
+            tilts[id(r.face)], tilt_info[r.key] = cov, info
     model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts)
-    if model_out is not None:
-        model_out.append(model)
-    records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in faces}
     notes = ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
              "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
              "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
@@ -774,9 +798,29 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         if why:
             notes.append(f"photogrammetry share not given: {why}")
     used = {"registration": registration_record(root),  # taken with the inputs, not after computing
-            "groups": {r.face.label: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
+            "groups": {r.key: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
                        for rs in resolved.values() for r in rs}}
     warnings = _icp_overlap_warnings(root, params, resolved, pose)
+    return _Setup(params, delta, resolved, faces, pose, model, tilt_info, perfect, notes, used, warnings)
+
+
+def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
+                            include_cross: bool = True, model_out: list | None = None,
+                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS):
+    """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
+    with a 1σ per result. Returns a :class:`~cloudet.reduction.session.ReductionResult` whose
+    records carry ``sigma`` and whose ``uncertainty`` says what was used. Observations may name their
+    phase (``"phase": "register"``: Mark's planes); ``phase`` is for those that do not."""
+    from cloudet.reduction.session import export_reduction_result
+
+    root = Path(root)
+    recipe = copy.deepcopy(recipe)
+    st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions)
+    params, delta, resolved, faces, model = st.params, st.delta, st.resolved, st.faces, st.model
+    tilt_info, perfect, notes, used, warnings = st.tilt_info, st.perfect, st.notes, st.used, st.warnings
+    if model_out is not None:
+        model_out.append(model)
+    records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in faces}
     sess, unc, y0 = _propagate(recipe, model, records, perfect)
     result = export_reduction_result(sess, source_project=str(root.resolve()), export=recipe.get("export"),
                                      aligned_frame=sess.rigid_frame())
@@ -793,8 +837,9 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
             rec["sigma"] = {**sig, "reference_point": unc.layout.nominal[key][1].tolist()}
             if eid in faces:  # where the face comes from: these, not the record's group fields
                 rec["group_id"], rec["group_name"] = None, None
-                rec["observations"] = [{"scan": p.scan, "group": p.group, "plane_index": p.plane_index,
-                                        "n_points": p.n_points} for p in faces[eid]]
+                rec["observations"] = [{"scan": r.face.scan, "phase": r.phase, "group": r.face.group,
+                                        "plane_index": r.face.plane_index, "n_points": r.face.n_points}
+                                       for r in resolved[eid]]
                 if model.consistency.get(eid):
                     rec["merge"] = model.consistency[eid]
             result.planes[eid] = rec
@@ -823,34 +868,115 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     return result
 
 
-def suggest_face_merges(root: str | Path, phase: str = "measure", *, max_angle_deg: float = 1.0,
-                        max_gap_mm: float = 2.0) -> list[dict]:
-    """Faces of different scans that look like one face (the rule of ``evaluate-faces
-    --estimate-delta``: normals within ``max_angle_deg``, ``max_gap_mm`` apart along the normal, each
-    centre within the other's extent), as recipe face specs to merge. Nothing is merged by this."""
-    root = Path(root)
-    pose = load_pose_covariance(root)
-    planes = [p for p in load_face_planes(root, phase) if p.scan in pose.transforms]
-    reg = {}
-    for p in planes:
-        T = pose.transforms[p.scan]
-        reg[p.label] = (T[:3, :3] @ p.normal, T[:3, :3] @ p.center + T[:3, 3], p.corners @ T[:3, :3].T + T[:3, 3])
+def suggest_face_merges(root: str | Path, phase: str = "measure", *, phases: tuple | None = None,
+                        max_angle_deg: float = 1.0, max_gap_mm: float = 2.0, require_overlap: bool = True,
+                        params=None) -> list[dict]:
+    """Faces of different scans that look like one face, as recipe face specs to merge (nothing is
+    merged by this; a person decides). The rule of ``evaluate-faces --estimate-delta``: normals within
+    ``max_angle_deg``, ``max_gap_mm`` apart along the normal and, with ``require_overlap``, each centre
+    within the other's extent; without it, one plane seen in places that do not overlap (as the
+    plane ties of open-decisions §3; then use a tighter angle and gap). ``phases``: the phases whose
+    planes are compared (default: ``phase``'s only; Mark's are "register"). Each candidate: the angle,
+    the difference n_A · (c_B − c_A) (µm), the centres' distance, the overlap (the smaller fraction of
+    one face's extent inside the other's) and the ratio of the difference to its predicted 1σ."""
+    from cloudet.project.store import load_settings
+    from cloudet.registration.propagate import PlaneObservation, plane_pair_gap
 
-    def inside(c, k):
+    root = Path(root)
+    params = params or load_settings(root).registration
+    pose = load_pose_covariance(root)
+    planes = []
+    for ph in (phases or (phase,)):
+        planes += [(p, ph) for p in load_face_planes(root, ph) if p.scan in pose.transforms]
+    reg = {}
+    for p, ph in planes:
+        T = pose.transforms[p.scan]
+        reg[id(p)] = (T[:3, :3] @ p.normal, T[:3, :3] @ p.center + T[:3, 3], p.corners @ T[:3, :3].T + T[:3, 3])
+
+    def uv(c, k):
         e1, e2 = k[1] - k[0], k[3] - k[0]
         q = c - k[0]
-        u, v = float(q @ e1) / float(e1 @ e1), float(q @ e2) / float(e2 @ e2)
+        return float(q @ e1) / float(e1 @ e1), float(q @ e2) / float(e2 @ e2)
+
+    def inside(c, k):
+        u, v = uv(c, k)
         return 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0
+
+    def fraction_in(ka, kb):
+        grid = [ka[0] + s1 * (ka[1] - ka[0]) + s2 * (ka[3] - ka[0]) for s1 in np.linspace(0.05, 0.95, 7)
+                for s2 in np.linspace(0.05, 0.95, 7)]
+        return float(np.mean([inside(g, kb) for g in grid]))
+
+    def label(p, ph):
+        return p.label if ph == "measure" else f"{ph}:{p.label}"
 
     cos_min = float(np.cos(np.radians(max_angle_deg)))
     out = []
-    for pa, pb in combinations(planes, 2):
-        na, ca, ka = reg[pa.label]
-        nb, cb, kb = reg[pb.label]
-        if pa.scan == pb.scan or abs(float(na @ nb)) < cos_min or abs(float(nb @ (ca - cb))) > max_gap_mm:
+    for (pa, pha), (pb, phb) in combinations(planes, 2):
+        na, ca, ka = reg[id(pa)]
+        nb, cb, kb = reg[id(pb)]
+        if pa.scan == pb.scan or abs(float(na @ nb)) < cos_min or abs(float(na @ (cb - ca))) > max_gap_mm:
             continue
-        if inside(ca, kb) and inside(cb, ka):
-            out.append({"faces": [pa.label, pb.label], "gap_mm": float(nb @ (ca - cb)),
-                        "spec": {"from": "group", "kind": "plane", "scans": [
-                            {"scan": p.scan, "name": p.group, "plane_index": p.plane_index} for p in (pa, pb)]}})
+        overlap = min(fraction_in(ka, kb), fraction_in(kb, ka))
+        if require_overlap and not (inside(ca, kb) and inside(cb, ka)):
+            continue
+        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, delta_mm=params.long_sigma_mm,
+                              sigma_point_mm=pa.sigma_point_mm)
+        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, delta_mm=params.long_sigma_mm,
+                              sigma_point_mm=pb.sigma_point_mm)
+        g = plane_pair_gap(ob, oa, pose)  # n_A · (c_B − c_A) and its 1σ
+        out.append({"faces": [label(pa, pha), label(pb, phb)], "gap_mm": g.gap_mm,
+                    "angle_deg": float(np.degrees(np.arccos(min(1.0, abs(float(na @ nb)))))),
+                    "centre_distance_mm": float(np.linalg.norm(cb - ca)), "overlap": overlap,
+                    "sigma_mm": g.sigma_mm, "ratio": g.gap_mm / g.sigma_mm if g.sigma_mm > 0 else float("nan"),
+                    "spec": {"from": "group", "kind": "plane", "scans": [
+                        {"scan": p.scan, "phase": ph, "name": p.group, "plane_index": p.plane_index}
+                        for p, ph in ((pa, pha), (pb, phb))]}})
+    return out
+
+
+def face_relation(root: str | Path, recipe: dict, a: str, b: str, *, phase: str = "measure", params=None,
+                  max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS) -> dict:
+    """The distance and angle between faces ``a`` and ``b`` of ``recipe`` with their 1σ, split as a
+    reduction's are (scan connection, plane fit, photogrammetry share): the distance of B's plane from
+    A's reference point (on A, along B's normal; µm) and the angle between their normals (degrees; its
+    1σ from the relative tilt's two components, the larger)."""
+    root = Path(root)
+    recipe = copy.deepcopy(recipe)
+    st = _setup(root, recipe, phase, params, True, max_tilt_regions)
+    model = st.model
+    pA = model.ref_points[a]
+    nA0, nB0 = model.normals[a], model.normals[b]
+    u, v = _perp(nA0)
+
+    def y(z):
+        P = model.planes(z)
+        A, B = P[a], P[b]
+        na, da = (A.normal, A.d) if A.normal @ nA0 >= 0 else (-A.normal, -A.d)
+        nb, db = (B.normal, B.d) if B.normal @ nB0 >= 0 else (-B.normal, -B.d)
+        p = pA - (na @ pA + da) * na  # A's point nearest its reference point
+        t = nb - (nb @ na) * na  # B's normal's part off A's
+        return np.array([nb @ p + db, t @ u, t @ v])
+
+    y0 = y(None)
+    steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(model.scans)),
+                  np.tile([1e-4, 1e-7, 1e-7], len(model.obs))]
+    J = np.zeros((3, model.size))
+    for k in range(model.size):
+        dz = np.zeros(model.size)
+        dz[k] = steps[k]
+        J[:, k] = (y(dz) - y(-dz)) / (2 * steps[k])
+    Jx, Je = J[:, :model.n_pose], J[:, model.n_pose:]
+    cov = {"connection": Jx @ model.pose_block() @ Jx.T, "fit": Je @ model.fit_block() @ Je.T}
+    cov["total"] = cov["connection"] + cov["fit"]
+    if st.perfect is not None:
+        cov["photogrammetry"] = cov["connection"] - Jx @ model.pose_block(st.perfect) @ Jx.T
+    nb = model.planes()[b].normal
+    angle = float(np.degrees(np.arccos(min(1.0, abs(float(nb @ nA0))))))
+    out = {"distance_um": float(y0[0]) * 1e3, "angle_deg": angle, "notes": st.notes, "warnings": st.warnings}
+    for part in ("total", "connection", "fit", "photogrammetry"):
+        C = cov.get(part)
+        out[f"distance_sigma_{part}_um"] = None if C is None else float(np.sqrt(max(C[0, 0], 0.0))) * 1e3
+        out[f"angle_sigma_{part}_deg"] = (None if C is None else
+                                          float(np.degrees(np.sqrt(max(np.linalg.eigvalsh(C[1:, 1:]).max(), 0.0)))))
     return out

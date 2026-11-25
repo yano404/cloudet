@@ -1,0 +1,176 @@
+"""Named faces (measure/faces.json): Measure refers to Mark's planes, names them, checks them."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.project.store import save_group
+from cloudet.reduction.multiscan import face_relation, run_multiscan_reduction, suggest_face_merges
+from cloudet.registration.multiscan import scan_dir
+from cloudet.registration.named_faces import (
+    FaceMember,
+    NamedFaces,
+    check_faces,
+    compare_members,
+    current_planes,
+    faces_path,
+    load_faces,
+    member_for,
+    recipe_from_faces,
+    save_faces,
+)
+from cloudet.registration.propagate import load_pose_covariance
+
+import test_reduction_multiscan as trm
+import test_registration_faces as tf
+
+
+def _project(tmp_path):
+    """trm's project plus Mark's planes (scans/<id>/groups): the registered face z = 700 seen by a, b
+    and c (R_<scan>), and a second face 60 mm above it in a (R2_a)."""
+    root = trm._project(tmp_path)
+    T = load_pose_covariance(root).transforms
+    rng = np.random.default_rng(21)
+    faces = [(sid, 3, f"R_{sid}", cw) for sid, cw in trm.MERGED.items()]
+    faces.append(("a", 4, "R2_a", (300.0, 1000.0, 760.0)))
+    for sid, gid, name, cw in faces:
+        R, tr = T[sid][:3, :3], T[sid][:3, 3]
+        c, u, v = R.T @ (np.asarray(cw) - tr), R.T @ np.array([1.0, 0, 0]), R.T @ np.array([0, 1.0, 0])
+        pts, plane = tf._face(rng, c, u, v)
+        save_group(scan_dir(root, sid), gid, name, points=pts, indices=np.arange(len(pts)) + 500,
+                   coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+    return root
+
+
+def _named(root):
+    planes = current_planes(root)
+    f = NamedFaces()
+    for sid in ("a", "b", "c"):
+        f = f.with_member("floor", member_for(planes, sid, "register", f"R_{sid}"))
+    f = f.with_member("top", member_for(planes, "a", "register", "R2_a"))
+    f = f.with_member("x_b", member_for(planes, "b", "measure", "X_b"))  # a Measure face Mark has not
+    return f, planes
+
+
+def test_faces_json_round_trips_and_is_written_whole(tmp_path):
+    root = _project(tmp_path)
+    f, _planes = _named(root)
+    save_faces(root, f)
+    path = faces_path(root)
+    assert path == root / "measure" / "faces.json" and not path.with_name("faces.json.writing").exists()
+    back = load_faces(root)
+    assert back == f and back.names() == ["floor", "top", "x_b"]
+    doc = json.loads(path.read_text())
+    assert doc["version"] == 1 and doc["faces"]["floor"][0] == {
+        "scan": "a", "phase": "register", "group": "R_a", "plane_index": 0,
+        "fingerprint": f.faces["floor"][0].fingerprint}
+
+
+def test_a_plane_belongs_to_one_name_and_names_change_by_new_values():
+    m = FaceMember("a", "register", "G1", 0, "x")
+    f = NamedFaces().with_member("one", m)
+    with pytest.raises(ValueError, match="already in face 'one'"):
+        f.with_member("two", m)
+    g = f.renamed("one", "uno")
+    assert f.names() == ["one"] and g.names() == ["uno"]  # values, not edits in place
+    assert g.without_member("uno", m.key).names() == []
+
+
+def test_a_refitted_or_removed_plane_is_said(tmp_path):
+    root = _project(tmp_path)
+    f, planes = _named(root)
+    assert {c.status for rows in check_faces(f, planes).values() for c in rows} == {"ok"}
+    # Mark refits R_b (another plane) and removes R2_a's group
+    gdir = scan_dir(root, "b") / "groups"
+    doc_path = next(p for p in gdir.glob("group_*.json") if json.loads(p.read_text()).get("name") == "R_b")
+    doc = json.loads(doc_path.read_text())
+    doc["fit"]["planes"][0]["d"] = float(doc["fit"]["planes"][0]["d"]) + 0.05
+    doc_path.write_text(json.dumps(doc))
+    top = next(p for p in (scan_dir(root, "a") / "groups").glob("group_*.json")
+               if json.loads(p.read_text()).get("name") == "R2_a")
+    top.unlink()
+    rows = check_faces(f, current_planes(root))
+    assert {c.member.group: c.status for c in rows["floor"]} == {"R_a": "ok", "R_b": "changed", "R_c": "ok"}
+    assert rows["top"][0].status == "missing"
+
+
+def test_same_name_planes_are_compared_in_the_registered_frame(tmp_path):
+    root = _project(tmp_path)
+    f, planes = _named(root)
+    rows = compare_members(root, f, "floor", planes)
+    assert len(rows) == 3
+    for r in rows:
+        assert abs(r["diff_um"]) < 30 and r["angle_deg"] < 0.05 and r["sigma_um"] > 0
+        assert r["ratio"] == pytest.approx(r["diff_um"] / r["sigma_um"])
+        assert r["sigma_um"] ** 2 == pytest.approx(r["sigma_connection_um"] ** 2 + r["sigma_fit_um"] ** 2, rel=1e-6)
+
+
+def test_a_recipe_from_the_names_reduces_as_a_hand_written_one(tmp_path):
+    root = _project(tmp_path)
+    f, _planes = _named(root)
+    auto = recipe_from_faces(f, ["floor", "top", "x_b"])
+    assert auto["version"] == 3 and auto["faces"]["floor"]["scans"][1] == {
+        "scan": "b", "phase": "register", "name": "R_b", "plane_index": 0}
+    hand = {"version": 3, "units": "mm", "faces": {
+        "floor": {"from": "group", "kind": "plane", "scans": [
+            {"scan": s, "phase": "register", "name": f"R_{s}"} for s in ("a", "b", "c")]},
+        "top": {"from": "group", "kind": "plane", "scan": "a", "phase": "register", "name": "R2_a"},
+        "x_b": {"from": "group", "kind": "plane", "scan": "b", "name": "X_b"}},  # measure by default
+        "construct": [], "export": ["floor", "top", "x_b"]}
+    ra, rh = run_multiscan_reduction(root, auto), run_multiscan_reduction(root, hand)
+    for name in ("floor", "top", "x_b"):
+        assert ra.planes[name]["normal"] == pytest.approx(rh.planes[name]["normal"])
+        assert ra.planes[name]["d"] == pytest.approx(rh.planes[name]["d"])
+        assert ra.planes[name]["sigma"]["total_mm"] == pytest.approx(rh.planes[name]["sigma"]["total_mm"])
+    assert [o["phase"] for o in ra.planes["floor"]["observations"]] == ["register"] * 3
+    assert ra.planes["x_b"]["observations"][0]["phase"] == "measure"
+
+
+def test_the_relation_of_two_names_has_its_1sigma_split(tmp_path):
+    root = _project(tmp_path)
+    f, _planes = _named(root)
+    rel = face_relation(root, recipe_from_faces(f, ["floor", "top"]), "floor", "top")
+    assert abs(rel["distance_um"]) == pytest.approx(60_000, abs=100)  # 60 mm apart
+    assert rel["angle_deg"] < 0.05
+    t, c, fi = (rel[f"distance_sigma_{k}_um"] for k in ("total", "connection", "fit"))
+    assert t ** 2 == pytest.approx(c ** 2 + fi ** 2, rel=1e-6) and fi > 0 and c > 0
+    assert rel["angle_sigma_total_deg"] > 0 and rel["distance_sigma_photogrammetry_um"] is None
+
+
+def test_suggestions_of_one_plane_seen_where_scans_do_not_overlap(tmp_path):
+    root = _project(tmp_path)
+    near = suggest_face_merges(root, phases=("register",))
+    far = suggest_face_merges(root, phases=("register",), require_overlap=False, max_angle_deg=0.5, max_gap_mm=1.0)
+    pairs_far = {frozenset(s["faces"]) for s in far}
+    assert frozenset(("register:a/R_a/p0", "register:c/R_c/p0")) in pairs_far  # 1.4 m apart: no overlap
+    assert len(far) > len(near)
+    s = far[0]
+    assert {"angle_deg", "gap_mm", "centre_distance_mm", "overlap", "ratio"} <= set(s)
+    assert s["spec"]["scans"][0]["phase"] == "register"
+
+
+def test_cli_names_faces_lists_them_and_makes_the_recipe(tmp_path, capsys):
+    from cloudet.cli import main
+
+    root = _project(tmp_path)
+    for sid in ("a", "b", "c"):
+        assert main(["faces", str(root), "add", "floor", sid, f"R_{sid}", "--phase", "register"]) == 0
+    assert main(["faces", str(root), "add", "top", "a", "R2_a", "--phase", "register"]) == 0
+    assert main(["faces", str(root), "add", "top", "a", "R_a", "--phase", "register"]) == 1  # already in floor
+    capsys.readouterr()
+    assert main(["faces", str(root), "list"]) == 0
+    out = capsys.readouterr().out
+    assert "floor" in out and "register:b/R_b/p0" in out and "ok" in out and "ratio" in out
+    recipe = tmp_path / "r.json"
+    assert main(["faces", str(root), "recipe", "-o", str(recipe)]) == 0
+    assert json.loads(recipe.read_text()) == recipe_from_faces(load_faces(root))
+    assert main(["faces", str(root), "relation", "floor", "top"]) == 0
+    assert "distance" in capsys.readouterr().out
+    assert main(["faces", str(root), "suggest", "--phase", "register", "--no-overlap"]) == 0
+    assert "register:a/R_a/p0" in capsys.readouterr().out
+    assert main(["faces", str(root), "rename", "top", "upper"]) == 0
+    assert main(["faces", str(root), "remove", "upper", "a", "R2_a", "--phase", "register"]) == 0
+    assert load_faces(root).names() == ["floor"]
