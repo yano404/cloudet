@@ -172,7 +172,9 @@ def _face_planes(root: str | Path, phase: str) -> list[tuple[FacePlane, np.ndarr
 
 def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
     """The pose covariance with the registration's photogrammetry made perfect
-    (its covariance ×1e-6, held), or None when it uses none."""
+    (its covariance ×1e-6, held), or None when it uses none, by adjusting again. Not used by the
+    reports any more (they read the covariance saved with the adjustment, photo_share.py); kept as
+    the independent reference the tests compare that with."""
     from cloudet.registration.adjust import adjust
     from cloudet.registration.markers import load_markers
     from cloudet.registration.photogrammetry import photogrammetry_observations
@@ -217,7 +219,11 @@ def evaluate_faces(
     perfect = None
     reg = json.loads((root / "registration" / "transforms.json").read_text(encoding="utf-8"))
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
-        perfect = _perfect_photogrammetry_pose(root, params)
+        from cloudet.registration.photo_share import load_perfect_photogrammetry_pose
+
+        perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment
+        if why:
+            notes.append(f"photogrammetry share not given: {why}")
     obs = {p.label: PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, delta_mm=delta,
                                      sigma_point_mm=p.sigma_point_mm) for p in planes}
     pairs = []

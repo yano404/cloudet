@@ -149,6 +149,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
 # --------------------------------------------------------------------------- model
 
 
+DEFAULT_MAX_TILT_REGIONS = 9  # as 3 × 3: more regions are not counted as independent (a face warps as a whole)
 MIN_REGIONS_MEASURED = 6  # regions needed to measure their scatter (K − 3 ≥ 3 degrees of freedom)
 
 
@@ -160,14 +161,18 @@ def _face_axes(plane: FacePlane) -> tuple[np.ndarray, np.ndarray, float, float]:
 
 
 def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: float, delta_mm: float,
-                         min_points: int = 50) -> tuple[np.ndarray, dict]:
+                         min_points: int = 50,
+                         max_regions: int | None = DEFAULT_MAX_TILT_REGIONS) -> tuple[np.ndarray, dict]:
     """The 2 × 2 covariance (rad²) of a face's tilt about its in-plane axes ``a1``, ``a2`` (the long
     and short sides of its inlier extent), as ``evaluate-faces --estimate-delta`` sees a face: cut
     into regions of ``region_mm`` (at least 2 along each side), each region's mean offset has an
     error of variance v + σ²/N_k independent between regions; the tilt is that of a plane fitted
     to the regions' offsets (GLS; its covariance (AᵀWA)⁻¹, A = [1, u_k, v_k] about the centroid).
     v is the regions' measured scatter about the face's own plane (K − 3 degrees of freedom, less
-    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else δ²."""
+    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else δ².
+    At most ``max_regions`` regions count as independent: with K above it the covariance is scaled
+    by K / max_regions (as many regions' worth; None: no cap). Until detector faces show how their
+    errors correlate, this keeps large faces from a tilt error that shrinks with their size."""
     pts = np.asarray(points, dtype=np.float64)
     n, c = plane.normal, plane.center
     a1, a2, L1, L2 = _face_axes(plane)
@@ -205,6 +210,10 @@ def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: flo
     W = np.diag(1.0 / (v + noise))
     cov = np.linalg.inv(A.T @ W @ A)[1:, 1:]
     cov = 0.5 * (cov + cov.T)
+    counted = K if max_regions is None else min(K, int(max_regions))
+    if counted < K:
+        cov = cov * (K / counted)
+    info["counted_regions"] = counted
     info["tilt_urad"] = [float(np.sqrt(max(x, 0.0))) * 1e6 for x in np.diag(cov)]
     return cov, info
 
@@ -704,23 +713,15 @@ def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovarian
 
 
 def _saved_perfect_photogrammetry(root: Path, reg: dict, pose: PoseCovariance) -> tuple[PoseCovariance | None, str]:
-    """The perfect-photogrammetry pose covariance saved with this registration (run.adjust_project), or
-    None and why."""
-    from cloudet.registration.run import perfect_photogrammetry_path
+    """The perfect-photogrammetry pose covariance saved with this registration, or None and why."""
+    from cloudet.registration.photo_share import load_perfect_photogrammetry_pose
 
-    path = perfect_photogrammetry_path(root)
-    if not path.is_file():
-        return None, "its covariance was not saved with the registration (adjust again)"
-    with np.load(path, allow_pickle=False) as z:
-        if "adjustment_id" not in z.files or str(z["adjustment_id"]) != str(reg.get("adjustment_id")):
-            return None, "the saved covariance is of another registration (adjust again)"
-        cols = dict(zip([str(s) for s in z["scan_ids"]], [int(c) for c in z["scan_columns"]]))
-        return PoseCovariance(np.asarray(z["covariance"], float), np.asarray(z["origin"], float), cols,
-                              pose.transforms), ""
+    return load_perfect_photogrammetry_pose(root, reg, pose)
 
 
 def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
-                            include_cross: bool = True, model_out: list | None = None):
+                            include_cross: bool = True, model_out: list | None = None,
+                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS):
     """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
     with a 1σ per result. Returns a :class:`~cloudet.reduction.session.ReductionResult` whose
     records carry ``sigma`` and whose ``uncertainty`` says what was used."""
@@ -755,7 +756,8 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     tilts, tilt_info = {}, {}
     for rs in resolved.values():
         for r in rs:
-            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm), delta_mm=delta)
+            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm), delta_mm=delta,
+                                             max_regions=max_tilt_regions)
             tilts[r.face.label], tilt_info[r.face.label] = cov, info
     model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts)
     if model_out is not None:
@@ -813,6 +815,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         "phase": phase,
         "delta_mm": delta,
         "face_tilts": tilt_info,
+        "max_tilt_regions": max_tilt_regions,
         "photogrammetry": perfect is not None,
         "warnings": warnings,
         "notes": notes,

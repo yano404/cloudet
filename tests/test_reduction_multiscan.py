@@ -549,6 +549,7 @@ def test_aligned_1sigma_of_points_planes_and_lines_moves_with_the_frame(tmp_path
 
 
 def test_the_table_rows_say_which_scans_each_result_comes_from_and_its_1sigma(tmp_path):
+    pytest.importorskip("PySide6")
     from cloudet.ui.across_scans_panel import result_rows
 
     root = _project(tmp_path)
@@ -628,3 +629,32 @@ def test_the_summary_has_each_entitys_1sigma():
                         planes={"A": {"normal": [0, 0, 1.0], "d": 0.0}})
     out = geometry_summary_dict(r)
     assert out["points"]["P"]["sigma_mm"] == 0.25 and "sigma_mm" not in out["planes"]["A"]
+
+
+def test_a_large_face_counts_at_most_max_tilt_regions_regions():
+    """Regions are not independent over a whole face (warps): a face cut into more regions than the
+    cap (default 9, as 3 × 3) has the tilt error of the cap's count, not smaller."""
+    from cloudet.reduction.multiscan import DEFAULT_MAX_TILT_REGIONS, face_tilt_covariance
+
+    rng = np.random.default_rng(6)
+    pts = tf._bumpy_face(rng, 0.05, grid=8, n=60000, noise=0.01, size=(400.0, 200.0))
+    plane = tf._face_plane_of(pts, noise=0.01)
+    free, info_free = face_tilt_covariance(pts, plane, region_mm=50.0, delta_mm=0.05, max_regions=None)
+    capped, info = face_tilt_covariance(pts, plane, region_mm=50.0, delta_mm=0.05)
+    assert DEFAULT_MAX_TILT_REGIONS == 9 and info_free["n_regions"] == 32
+    assert info["counted_regions"] == 9
+    assert capped == pytest.approx(free * 32 / 9)
+    small, info_small = face_tilt_covariance(pts, plane, region_mm=200.0, delta_mm=0.05)  # 2 × 2: under the cap
+    assert info_small["counted_regions"] == info_small["n_regions"] == 4
+
+
+def test_cli_sets_the_cap_of_tilt_regions(tmp_path):
+    from cloudet.cli import main
+
+    root = _project(tmp_path)
+    recipe = tmp_path / "r.json"
+    recipe.write_text(json.dumps(_recipe()))
+    out = tmp_path / "g.json"
+    assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(out), "--max-tilt-regions", "4"]) == 0
+    doc = json.loads(out.read_text())
+    assert doc["uncertainty"]["max_tilt_regions"] == 4

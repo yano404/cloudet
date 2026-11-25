@@ -260,10 +260,13 @@ line, point and measure gets a 1σ split into scan connection, plane fit and the
 (`sigma` in geometry.json, which keeps its other keys; survey and, with a frame, aligned coordinates).
 
 - Plane fit: each face's offset error δ² + σ²/N along its normal and its tilt error, from the face cut into
-  regions of `block_mm` (their measured scatter with 6+ regions, else δ per region).
+  regions of `block_mm` (their measured scatter with 6+ regions, else δ per region); at most
+  `--max-tilt-regions` (default 9, as 3 × 3) regions count as independent, so a large face's tilt error
+  does not shrink with its size.
 - Photogrammetry share: from `registration/covariance_perfect_photogrammetry.npz`, written by an
   adjustment that uses photogrammetry (the posterior conditioned on the photogrammetry's sticker layout);
-  not given when it is missing or of another adjustment.
+  not given when it is missing or of another adjustment. `cloudet evaluate-faces` reads the same file for its photogrammetry
+  column.
 - Refused: a merge whose observations disagree (normals > 2° or offsets beyond their χ²), a face whose sign
   convention flips between frames, a scan neither fixed nor in covariance.npz, registration files of
   different adjustments.

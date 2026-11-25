@@ -312,3 +312,26 @@ def test_regions_need_the_faces_own_inliers_and_the_delta_sigma_is_continuous(tm
     assert any("inlier indices are missing" in n for n in est.notes)
     assert len(est.regions) == 3 * 2 + 20 - 1
     assert est.multi_sigma_um is not None and est.multi_sigma_um > 0
+
+
+def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjustment(tmp_path, monkeypatch):
+    """evaluate-faces adjusts nothing: it reads covariance_perfect_photogrammetry.npz; without it the
+    share is not given and the report says why."""
+    import importlib
+
+    import cloudet.registration.run as run_mod
+
+    root = _project(tmp_path, photo=True)
+    adjust_mod = importlib.import_module("cloudet.registration.adjust")
+
+    def no_adjust(*a, **k):
+        raise AssertionError("evaluate-faces must not adjust")
+
+    monkeypatch.setattr(adjust_mod, "adjust", no_adjust)
+    monkeypatch.setattr(run_mod, "adjust", no_adjust)
+    res = evaluate_faces(root, params=PARAMS)
+    assert res.photogrammetry and any(p.photo_um for p in res.pairs)
+    (root / "registration" / "covariance_perfect_photogrammetry.npz").unlink()
+    res = evaluate_faces(root, params=PARAMS)
+    assert not res.photogrammetry and all(p.photo_um is None for p in res.pairs)
+    assert any("photogrammetry share not given" in n for n in res.notes)

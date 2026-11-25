@@ -302,6 +302,9 @@ def build_reduce_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--phase", choices=("measure", "register"), default="measure",
                    help="multi-scan: whose groups the faces are read from (default: measure)")
+    p.add_argument("--max-tilt-regions", type=int, default=9, metavar="N",
+                   help="multi-scan: at most N regions of a face count as independent for its tilt error "
+                        "(default 9, as 3 × 3)")
     p.add_argument("--suggest-faces", action="store_true",
                    help="multi-scan: list faces of two scans that look like one face, as recipe snippets "
                         "(nothing is merged)")
@@ -436,7 +439,8 @@ def _run_reduce(argv: list[str]) -> int:
         from cloudet.reduction.multiscan import run_multiscan_reduction, scan_face_specs
 
         multi = scan_face_specs(recipe) is not None
-        result = run_multiscan_reduction(project, recipe, phase=args.phase) if multi else run_reduction(project, recipe)
+        result = (run_multiscan_reduction(project, recipe, phase=args.phase, max_tilt_regions=args.max_tilt_regions)
+                  if multi else run_reduction(project, recipe))
         out = write_geometry_json(args.output, result)
         summary_out = write_geometry_summary_json(
             geometry_summary_path(out), result

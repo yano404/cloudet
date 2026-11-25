@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["perfect_photogrammetry_covariance"]
+__all__ = ["load_perfect_photogrammetry_pose", "perfect_photogrammetry_covariance"]
 
 
 def _skew(v: np.ndarray) -> np.ndarray:
@@ -48,3 +48,22 @@ def perfect_photogrammetry_covariance(adjustment) -> np.ndarray | None:
     HC = H @ C
     out = C - HC.T @ np.linalg.pinv(HC @ H.T) @ HC
     return 0.5 * (out + out.T)
+
+
+def load_perfect_photogrammetry_pose(root, reg: dict, pose):
+    """The perfect-photogrammetry pose covariance saved with the registration ``reg`` (transforms.json's
+    document; ``pose``: its PoseCovariance, for the transforms), or ``(None, why)``. Nothing is adjusted."""
+    from pathlib import Path
+
+    from cloudet.registration.propagate import PoseCovariance
+    from cloudet.registration.run import perfect_photogrammetry_path
+
+    path = perfect_photogrammetry_path(Path(root))
+    if not path.is_file():
+        return None, "its covariance was not saved with the registration (adjust again)"
+    with np.load(path, allow_pickle=False) as z:
+        if "adjustment_id" not in z.files or str(z["adjustment_id"]) != str(reg.get("adjustment_id")):
+            return None, "the saved covariance is of another registration (adjust again)"
+        cols = dict(zip([str(s) for s in z["scan_ids"]], [int(c) for c in z["scan_columns"]]))
+        return PoseCovariance(np.asarray(z["covariance"], float), np.asarray(z["origin"], float), cols,
+                              pose.transforms), ""
