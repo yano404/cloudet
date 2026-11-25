@@ -284,7 +284,7 @@ class UvPanel:
             self._uv_cmap = _rdbu_r_colormap()
             self._uv_glw = pg.GraphicsLayoutWidget()
             self._uv_glw.setBackground("#f7f7f5")
-            self._uv_glw.setMinimumHeight(420)
+            self._uv_glw.setMinimumHeight(220)  # the dock scrolls; not so tall it pushes others off
 
             vb = _UVSelectViewBox.create(self._apply_uv_rect, self._on_uv_click)
             self.win._uv_plot = self._uv_glw.addPlot(

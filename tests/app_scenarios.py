@@ -1642,7 +1642,9 @@ def layout_saved_on_close(tmp: Path) -> None:
     dock = next(d for d in win.findChildren(QDockWidget) if d.isVisible())
     dock.setFloating(True)  # a layout no workspace switch has saved
     APP.processEvents()
-    want = bytes(win.saveState())
+    from cloudet.ui.workspace import LAYOUT_VERSION
+
+    want = bytes(win.saveState(LAYOUT_VERSION))
     ws = win._ws_current
     layout = tmp / "layout.ini"
     before = layout.read_bytes() if layout.exists() else b""
@@ -1848,13 +1850,53 @@ def faces_named_across_scans(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def layout_rules(tmp: Path) -> None:
+    """Every workspace's docks: the right ones tabbed together (not stacked), the bottom ones tabbed,
+    every dock's content scrollable; a layout saved for another dock composition (or garbage) is not
+    restored; Reset layout gives the workspace's own."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QScrollArea
+
+    import cloudet.ui.workspace_panel as wsp
+    from cloudet.ui.workspace import WORKSPACE_INFO
+
+    root = _multi_project(tmp, np.random.default_rng(1))
+    settings = wsp.QSettings("x", "x")
+    settings.setValue("workspace_layout/register", b"old layout of the docks before")  # an older key
+    settings.setValue(wsp.WS_LAYOUT_KEY.format(workspace="measure"), b"garbage")
+    settings.sync()
+    win = _window(root)
+    win.resize(1240, 700)
+    win.show()
+    for ws, info in WORKSPACE_INFO.items():
+        win.workspace_panel._ws_set(ws, confirm=False)
+        APP.processEvents()
+        for group in (info.docks, info.bottom_docks):
+            docks = [getattr(win, a) for a in group if getattr(win, a, None) is not None]
+            for d in docks:
+                assert d.isVisible() and not d.isFloating(), (ws, d.objectName())
+                assert isinstance(d.widget(), QScrollArea), (ws, d.objectName())
+            for d in docks[1:]:
+                assert d in win.tabifiedDockWidgets(docks[0]), (ws, d.objectName(), "stacked, not tabbed")
+    # Measure: the user moves a dock out; Reset layout puts it back
+    win.workspace_panel._ws_set("measure", confirm=False)
+    docks = [getattr(win, a) for a in WORKSPACE_INFO["measure"].docks]
+    win.addDockWidget(Qt.LeftDockWidgetArea, docks[-1])
+    APP.processEvents()
+    assert docks[-1] not in win.tabifiedDockWidgets(docks[0])
+    win.workspace_panel.reset_layout_action.trigger()
+    APP.processEvents()
+    assert docks[-1] in win.tabifiedDockWidgets(docks[0])
+    assert QSettings is not None and not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close, reduce_across_scans, overlap_check, faces_named_across_scans,
+        layout_saved_on_close, reduce_across_scans, overlap_check, faces_named_across_scans, layout_rules,
         unguarded_slot,
     )
 }

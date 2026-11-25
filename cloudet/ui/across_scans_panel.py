@@ -118,7 +118,7 @@ class AcrossScansPanel:
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.table.setMinimumHeight(160)
+        self.table.setMinimumHeight(100)
         body.addWidget(self.table)
         self.stale_label = QLabel("")
         self.stale_label.setWordWrap(True)

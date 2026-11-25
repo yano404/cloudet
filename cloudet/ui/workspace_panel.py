@@ -29,6 +29,7 @@ from cloudet.ui.workspace import (
     SINGLE_SCAN_WORKSPACES,
     WORKSPACE_INFO,
     WORKSPACES,
+    LAYOUT_VERSION,
     WS_LAYOUT_APP,
     WS_LAYOUT_KEY,
     WS_LAYOUT_ORG,
@@ -79,6 +80,7 @@ class WorkspacePanel:
         self._build_workspace_toolbar()
         self._build_workspace_shortcuts()
         self._ws_wire_view_menu()
+        self.make_docks_scrollable()
         # First paint after docks exist; no save yet.
         self._ws_apply(self.win._ws_current, restore_layout=False, confirm=False)
 
@@ -356,8 +358,8 @@ class WorkspacePanel:
         self._ws_sync_combo()
         self._ws_apply_toolbar()
         self._ws_apply_docks()
-        if restore_layout:
-            self._ws_restore_layout(workspace)
+        if not (restore_layout and self._ws_restore_layout(workspace)):
+            self._ws_arrange()  # no saved layout of this composition: the workspace's own
         self._ws_apply_chrome()
         self._ws_fill_browser()
         self._ws_update_stale()
@@ -408,6 +410,45 @@ class WorkspacePanel:
         if self.win.ms_row is not None:
             self.win.ms_row.setVisible(False)
 
+    def _ws_arrange(self) -> None:
+        """The workspace's own layout: its right docks tabbed in the right area (the first raised), its
+        bottom docks tabbed in the bottom area, none floating, nothing stacked."""
+        info = WORKSPACE_INFO.get(self.win._ws_current, WORKSPACE_INFO[WS_MARK])
+        for area, names in ((Qt.RightDockWidgetArea, info.docks), (Qt.BottomDockWidgetArea, info.bottom_docks)):
+            docks = [d for d in (getattr(self.win, a, None) for a in names) if d is not None]
+            for d in docks:
+                d.setFloating(False)
+                self.win.addDockWidget(area, d)
+            for d in docks[1:]:
+                self.win.tabifyDockWidget(docks[0], d)
+            if docks:
+                docks[0].raise_()
+        self._ws_apply_docks()
+
+    def reset_layout(self) -> None:
+        """View → Reset layout: forget the current workspace's saved layout and take its own."""
+        ws = self.win._ws_current
+        self._ws_layouts.pop(ws, None)
+        settings = QSettings(WS_LAYOUT_ORG, WS_LAYOUT_APP)
+        settings.remove(WS_LAYOUT_KEY.format(workspace=ws))
+        settings.sync()
+        self._ws_arrange()
+
+    def make_docks_scrollable(self) -> None:
+        """Every dock's content in a scroll area (a dock never pushes the window's controls off screen)."""
+        from PySide6.QtWidgets import QFrame, QScrollArea
+
+        for attr in (*_WS_RIGHT_DOCKS, "browser_dock", "groups_dock"):
+            dock = getattr(self.win, attr, None)
+            if dock is None or dock.widget() is None or isinstance(dock.widget(), QScrollArea):
+                continue
+            inner = dock.widget()
+            scroll = QScrollArea()
+            scroll.setWidget(inner)
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            dock.setWidget(scroll)
+
     def _ws_apply_chrome(self) -> None:
         info = WORKSPACE_INFO[self.win._ws_current]
         if self.ws_badge is not None:
@@ -428,7 +469,7 @@ class WorkspacePanel:
 
     def _ws_save_layout(self, workspace: str) -> None:
         """Remember the dock layout as ``workspace``'s, written to disk now (sync)."""
-        state = self.win.saveState()
+        state = self.win.saveState(LAYOUT_VERSION)
         self._ws_layouts[workspace] = state
         settings = QSettings(WS_LAYOUT_ORG, WS_LAYOUT_APP)
         settings.setValue(WS_LAYOUT_KEY.format(workspace=workspace), state)
@@ -440,17 +481,17 @@ class WorkspacePanel:
         if self.win._ws_current in WORKSPACE_INFO:
             self._ws_save_layout(self.win._ws_current)
 
-    def _ws_restore_layout(self, workspace: str) -> None:
+    def _ws_restore_layout(self, workspace: str) -> bool:
         state = self._ws_layouts.get(workspace)
         if state is None:
             settings = QSettings(WS_LAYOUT_ORG, WS_LAYOUT_APP)
             state = settings.value(WS_LAYOUT_KEY.format(workspace=workspace))
             if state is not None:
                 self._ws_layouts[workspace] = state
-        if state is not None:
-            self.win.restoreState(state)
+        restored = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
         # restoreState can re-show docks we want hidden — re-apply visibility.
         self._ws_apply_docks()
+        return restored
 
     def _ws_update_stale(self) -> None:
         """Warn when markers.json is newer than transforms.json (non-blocking)."""
@@ -498,6 +539,11 @@ class WorkspacePanel:
             act = dock.toggleViewAction()
             act.setText(title)
             menu.addAction(act)
+        menu.addSeparator()
+        reset = menu.addAction("Reset layout")
+        reset.setToolTip("Forget this workspace's saved layout and arrange its docks as initially")
+        reset.triggered.connect(lambda: self.win._guard(self.reset_layout, busy=False))
+        self.reset_layout_action = reset
 
     def _ws_on_project_changed(self) -> None:
         """Call after multi-scan setup / browse so combo and browser refresh."""

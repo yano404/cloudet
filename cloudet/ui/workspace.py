@@ -29,8 +29,9 @@ class WorkspaceInfo:
     color: str  # accent for toolbar / window title
     data_phase: str | None  # PHASE_* or None (Reduce keeps current)
     folder_hint: str
-    docks: tuple[str, ...]  # attribute names of docks to show
+    docks: tuple[str, ...]  # attribute names of docks to show, tabbed in the right area (the first raised)
     toolbar: tuple[tuple[str, str], ...]  # (action_id, label)
+    bottom_docks: tuple[str, ...] = ()  # docks of the bottom area (tabbed)
 
 
 WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
@@ -97,4 +98,14 @@ SINGLE_SCAN_WORKSPACES = (WS_MARK, WS_MEASURE)
 # QSettings key for per-workspace QMainWindow.saveState().
 WS_LAYOUT_ORG = "cloudet"
 WS_LAYOUT_APP = "cloudet"
-WS_LAYOUT_KEY = "workspace_layout/{workspace}"
+def _layout_signature() -> str:
+    """The workspaces' dock composition: a saved layout of another composition is not restored."""
+    import hashlib
+
+    text = ";".join(f"{k}:{','.join(i.docks)}|{','.join(i.bottom_docks)}" for k, i in sorted(WORKSPACE_INFO.items()))
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+
+
+LAYOUT_SIGNATURE = _layout_signature()
+LAYOUT_VERSION = int(LAYOUT_SIGNATURE[:6], 16)  # QMainWindow.saveState / restoreState's version
+WS_LAYOUT_KEY = "workspace_layout/" + LAYOUT_SIGNATURE + "/{workspace}"
