@@ -117,8 +117,10 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
 
     wanted = {(o["scan"], o["name"]) for obs in specs.values() for o in obs}
     sources: dict[tuple[str, str], list[Path]] = {}
+    unreadable: dict[str, list] = {}
     for scan in {s for s, _n in wanted}:
-        found, _bad = scan_group_files(_groups_dir(root, scan, phase).parent)
+        found, bad = scan_group_files(_groups_dir(root, scan, phase).parent)
+        unreadable[scan] = bad
         for g in found:
             sources.setdefault((scan, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))), []).append(g.source)
     for key in wanted:
@@ -133,8 +135,10 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
         for o in obs:
             hit = planes.get((o["scan"], o["name"], o["plane_index"]))
             if hit is None:
+                why = (f"; {len(unreadable[o['scan']])} group file(s) of {o['scan']} cannot be read"
+                       if unreadable.get(o["scan"]) else "")
                 raise KeyError(f"faces.{alias}: no fitted plane {o['plane_index']} of group {o['name']!r} "
-                               f"in {o['scan']} ({phase})")
+                               f"in {o['scan']} ({phase}){why}")
             if not hit[1]:
                 raise ValueError(f"faces.{alias}: {hit[0].label} has no inlier indices (fit it again)")
             got.append(_Resolved(hit[0], sources[(o["scan"], o["name"])][0], hit[2]))
@@ -637,6 +641,25 @@ def _accepted_edge_pairs(root: Path, params) -> set[frozenset]:
     return {frozenset((e.source, e.target)) for e in use}
 
 
+def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray | None:
+    """A scan's thinned cloud from its cache when it is of the scan's cloud as it is now (its
+    record matches), else None (no cache, an older cloud's, unreadable: the check is skipped)."""
+    import json
+
+    from cloudet.registration.edge_cache import same_cloud, scan_cloud_identity
+    from cloudet.registration.scans import load_scans
+
+    cache = root / "scans" / scan / "cache"
+    npy, meta = cache / f"register_v{voxel_mm:g}.npy", cache / f"register_v{voxel_mm:g}.json"
+    try:
+        s = next(x for x in load_scans(root).scans if x.id == scan)
+        if not same_cloud(json.loads(meta.read_text(encoding="utf-8")), scan_cloud_identity(root, s), root, s):
+            return None
+        return np.load(npy)
+    except (OSError, ValueError, StopIteration, AttributeError):
+        return None
+
+
 def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovariance) -> list[str]:
     """Faces whose surface error is also in an accepted ICP edge (the model counts it twice, so their
     1σ may be optimistic; how to treat it is decided once detector faces are measured): a face merged
@@ -653,8 +676,7 @@ def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovarian
 
     def cloud_of(scan: str) -> np.ndarray | None:
         if scan not in thinned:
-            path = root / "scans" / scan / "cache" / f"register_v{params.voxel_mm:g}.npy"
-            pts = np.load(path) if path.is_file() else None
+            pts = _fresh_thinned_cloud(root, scan, params.voxel_mm)
             T = pose.transforms.get(scan)
             thinned[scan] = None if pts is None or T is None else pts @ T[:3, :3].T + T[:3, 3]
         return thinned[scan]
@@ -690,7 +712,7 @@ def _saved_perfect_photogrammetry(root: Path, reg: dict, pose: PoseCovariance) -
     if not path.is_file():
         return None, "its covariance was not saved with the registration (adjust again)"
     with np.load(path, allow_pickle=False) as z:
-        if str(z["transforms_created"]) != str(reg.get("created")):
+        if "adjustment_id" not in z.files or str(z["adjustment_id"]) != str(reg.get("adjustment_id")):
             return None, "the saved covariance is of another registration (adjust again)"
         cols = dict(zip([str(s) for s in z["scan_ids"]], [int(c) for c in z["scan_columns"]]))
         return PoseCovariance(np.asarray(z["covariance"], float), np.asarray(z["origin"], float), cols,
@@ -722,6 +744,11 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     except (OSError, ValueError) as e:
         raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
     pose = load_pose_covariance(root)
+    with np.load(root / "registration" / "covariance.npz", allow_pickle=False) as z:
+        cov_id = str(z["adjustment_id"]) if "adjustment_id" in z.files else None
+    if (cov_id is not None or reg.get("adjustment_id")) and cov_id != reg.get("adjustment_id"):
+        raise ValueError("transforms.json and covariance.npz are of different adjustments (a save cut short?): "
+                         "adjust again")
     if not np.allclose(np.asarray(reg.get("origin", pose.origin), float), pose.origin, atol=1e-6):
         raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): adjust again")
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
@@ -744,6 +771,9 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
         perfect, why = _saved_perfect_photogrammetry(root, reg, pose)
         if why:
             notes.append(f"photogrammetry share not given: {why}")
+    used = {"registration": registration_record(root),  # taken with the inputs, not after computing
+            "groups": {r.face.label: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
+                       for rs in resolved.values() for r in rs}}
     warnings = _icp_overlap_warnings(root, params, resolved, pose)
     sess, unc, y0 = _propagate(recipe, model, records, perfect)
     result = export_reduction_result(sess, source_project=str(root.resolve()), export=recipe.get("export"),
@@ -779,9 +809,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                     sig = {**sig, "reference_point": np.asarray(ref).tolist()}
                 result.aligned[group][eid] = {**result.aligned[group][eid], "sigma": sig}
     result.uncertainty = {
-        "registration": registration_record(root),
-        "groups": {r.face.label: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
-                   for rs in resolved.values() for r in rs},
+        **used,
         "phase": phase,
         "delta_mm": delta,
         "face_tilts": tilt_info,

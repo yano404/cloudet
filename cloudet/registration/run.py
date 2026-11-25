@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -400,9 +401,6 @@ class RegistrationResult:
     adjustment: Adjustment
     params: RegistrationParams
     edge_status: dict[tuple[str, str], tuple[bool, str]]
-    # The same adjustment with the photogrammetry's covariance × 1e-6 and its class held (None when the
-    # adjustment uses no photogrammetry).
-    perfect_photogrammetry: Adjustment | None = None
 
 
 def accepted_edges(edges: EdgeSet | None, params: RegistrationParams) -> tuple[list, dict]:
@@ -455,20 +453,7 @@ def adjust_project(
         fixed_variance=held_classes(params),
         photogrammetry=photo,
     )
-    perfect = None
-    if photo is not None and result.photogrammetry is not None and result.photogrammetry.covariance.size:
-        # The same inputs with a perfect photogrammetry, for the photogrammetry share of uncertainties
-        # (reduce across scans reads it instead of adjusting again).
-        perfect = adjust(
-            scans,
-            with_sticker_sigmas(markers, params),
-            use,
-            centers=edges.centers or None,
-            variance_components=params.variance_components,
-            fixed_variance=tuple(held_classes(params)) + ("photogrammetry",),
-            photogrammetry=replace(photo, covariance=photo.covariance * 1e-6),
-        )
-    out = RegistrationResult(result, params, status, perfect)
+    out = RegistrationResult(result, params, status)
     if save:
         save_registration(root, out)
     return out
@@ -592,18 +577,11 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     if a.photogrammetry is not None:
         doc["photogrammetry"] = (_photogrammetry(a.photogrammetry) if a.photogrammetry.covariance.size
                                  else {"unused": list(a.photogrammetry.unused), "points": []})
-    path = write_json_atomic(transforms_path(root, name), doc)
-    perfect_path = perfect_photogrammetry_path(root, name)
-    if res.perfect_photogrammetry is None:
-        perfect_path.unlink(missing_ok=True)  # it would belong to an earlier registration
-    else:
-        p = res.perfect_photogrammetry
-        tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
-        np.savez(tmp, covariance=p.covariance, origin=p.origin,
-                 scan_ids=np.array(list(p.scan_columns), dtype=str),
-                 scan_columns=np.array(list(p.scan_columns.values()), dtype=np.int64),
-                 transforms_created=np.array(doc["created"]))
-        os.replace(tmp, perfect_path)
+    # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
+    # readers across files refuse a mix left by a save cut short).
+    from cloudet.registration.photo_share import perfect_photogrammetry_covariance
+
+    doc["adjustment_id"] = uuid.uuid4().hex
     cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")
     np.savez(
@@ -614,8 +592,21 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
         marker_ids=np.array(list(a.marker_columns), dtype=str),
         marker_columns=np.array(list(a.marker_columns.values()), dtype=np.int64),
+        adjustment_id=np.array(doc["adjustment_id"]),
     )
     os.replace(tmp, cov)
+    perfect_path = perfect_photogrammetry_path(root, name)
+    perfect = perfect_photogrammetry_covariance(a)
+    if perfect is None:
+        perfect_path.unlink(missing_ok=True)  # it would belong to an earlier registration
+    else:
+        tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
+        np.savez(tmp, covariance=perfect, origin=a.origin,
+                 scan_ids=np.array(list(a.scan_columns), dtype=str),
+                 scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
+                 adjustment_id=np.array(doc["adjustment_id"]))
+        os.replace(tmp, perfect_path)
+    path = write_json_atomic(transforms_path(root, name), doc)
     return path
 
 

@@ -38,7 +38,7 @@ def result_rows(result) -> list[tuple[str, ...]]:
     rows = []
 
     def num(sig: dict, part: str) -> str:
-        unit = "deg" if f"total_deg" in sig else "mm"
+        unit = "deg" if "total_deg" in sig else "mm"
         v = sig.get(f"{part}_{unit}")
         return "—" if v is None else f"{v * 1e3:.1f}"
 
@@ -68,12 +68,14 @@ class AcrossScansPanel:
     phase_combo = None
     info_label = None
     warn_label = None
+    stale_label = None
 
     def __init__(self, win):
         self.win = win
         self.recipe: dict | None = None
         self.recipe_path: Path | None = None
         self.result = None
+        self._project: Path | None = None  # the project the recipe and result belong to
 
     def build_card(self, lay: QVBoxLayout) -> None:
         card, body = _make_collapsible_card("ACROSS SCANS", expanded=True)
@@ -118,6 +120,11 @@ class AcrossScansPanel:
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.setMinimumHeight(160)
         body.addWidget(self.table)
+        self.stale_label = QLabel("")
+        self.stale_label.setWordWrap(True)
+        self.stale_label.setStyleSheet("color: #b91c1c; font-weight: bold;")
+        self.stale_label.setVisible(False)
+        body.addWidget(self.stale_label)
         self.warn_label = QLabel("")
         self.warn_label.setWordWrap(True)
         self.warn_label.setStyleSheet("color: #b45309;")
@@ -134,12 +141,30 @@ class AcrossScansPanel:
     # ------------------------------------------------------------------ project
 
     def sync_project(self) -> None:
-        """Shown in a multi-scan project only; a result of another project is dropped."""
+        """Shown in a multi-scan project only; the recipe and result of another project are dropped;
+        a result the registration or the groups it used have moved past is marked stale."""
         if self.card is None:
             return
-        self.card.setVisible(self.win._ms_root is not None)
-        if self.result is not None and Path(self.result.source_project) != Path(self.win._ms_root or "").resolve():
+        root = None if self.win._ms_root is None else Path(self.win._ms_root).resolve()
+        self.card.setVisible(root is not None)
+        if root != self._project:
+            self._project = root
+            self.recipe, self.recipe_path = None, None
+            self.recipe_label.setText("no recipe")
             self.set_result(None)
+        self.refresh_stale()
+
+    def stale_reason(self) -> str | None:
+        from cloudet.reduction.multiscan import reduction_registration_stale
+
+        if self.result is None or self._project is None:
+            return None
+        return reduction_registration_stale(self.result.to_dict(), self._project)
+
+    def refresh_stale(self) -> None:
+        why = self.stale_reason()
+        self.stale_label.setText("" if why is None else f"Stale: {why}")
+        self.stale_label.setVisible(why is not None)
 
     def _root(self) -> Path:
         if self.win._ms_root is None:
@@ -176,9 +201,18 @@ class AcrossScansPanel:
     def run(self) -> None:
         from cloudet.reduction.multiscan import run_multiscan_reduction
 
+        from cloudet.reduction import load_recipe
+        from cloudet.reduction.multiscan import scan_face_specs
+
         if self.recipe is None:
             raise UserError("open a recipe across scans first")
+        if self.recipe_path is not None:  # as the file is now (it may have been edited since Open)
+            self.recipe = load_recipe(self.recipe_path)
         root, recipe, phase = self._root(), self.recipe, self._phase()
+        scans = sorted({o["scan"] for obs in (scan_face_specs(recipe) or {}).values() for o in obs})
+        dirty = sorted(set(scans) & set(self.win.model.dirty_sids(phase=phase)))
+        if dirty:
+            raise UserError(f"save the groups of {', '.join(dirty)} first: the reduction reads the saved fits")
         self.win._status("reducing across scans (1σ by propagation) ...")
         result = self.win._compute_with_pump(lambda: run_multiscan_reduction(root, recipe, phase=phase))
         self.set_result(result)
@@ -194,6 +228,7 @@ class AcrossScansPanel:
                 if 3 <= j <= 6:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(i, j, item)
+        self.refresh_stale()
         u = {} if result is None else (result.uncertainty or {})
         warnings = u.get("warnings") or []
         self.warn_label.setText("\n".join(f"⚠ {w}" for w in warnings))
@@ -212,6 +247,10 @@ class AcrossScansPanel:
 
         if self.result is None:
             raise UserError("run the recipe first")
+        self.refresh_stale()
+        why = self.stale_reason()
+        if why is not None:
+            raise UserError(f"the result is stale ({why}): run it again before exporting")
         start = str(self._root() / "reduction" / "geometry.json")
         path, _ = QFileDialog.getSaveFileName(self.win, "Export geometry across scans", start, "JSON (*.json)")
         if not path:

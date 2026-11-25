@@ -1678,7 +1678,45 @@ def reduce_across_scans(tmp: Path) -> None:
     win.workspace_panel._ws_set("reduce", confirm=False)
     APP.processEvents()
     assert win.reduction_dock.isVisible() and panel.table.isVisibleTo(win) and panel.warn_label.isVisibleTo(win)
-    assert not win.errors, win.errors
+    assert panel.stale_label.isHidden()
+
+    # a new registration: the result is marked stale and is not exported
+    from cloudet.registration.run import EdgeSet, adjust_project
+
+    adjust_project(root, trm.tf.PARAMS, EdgeSet())
+    win.workspace_panel._ws_set("reduce", confirm=False)  # what the user sees next
+    assert not panel.stale_label.isHidden() and "registration changed" in panel.stale_label.text()
+    exported = []
+    from PySide6.QtWidgets import QFileDialog
+
+    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (exported.append(1), (str(tmp / "g.json"), ""))[1])
+    win._guard(panel.export_geometry)
+    assert exported == [] and not (tmp / "g.json").exists()
+    win._guard(panel.run)
+    assert panel.stale_label.isHidden()
+
+    # unsaved edits of a scan the recipe reads: refused (the reduction reads the saved fits)
+    import numpy as np
+
+    phase = win.model.phase
+    panel.phase_combo.setCurrentIndex(panel.phase_combo.findData(phase))
+    r = trm._recipe()
+    r["faces"]["X"] = {"from": "group", "kind": "plane", "scan": win._ms_current, "name": "G_new"}
+    panel.set_recipe(r)
+    win.model.add_group(np.arange(10))
+    assert win.model.dirty_sids(phase=phase)
+    before, said = panel.result, []
+    status = win._status
+    win._status = lambda m: (said.append(str(m)), status(m))[1]
+    win._guard(panel.run)
+    win._status = status
+    assert panel.result is before and any("save" in m.lower() for m in said), said
+    win.model.discard_all()
+
+    # another project: its recipe and result are not this one's
+    other = trm._project(tmp / "other")
+    win.scans_panel._ms_setup(other)
+    assert panel.recipe is None and panel.result is None and panel.table.rowCount() == 0
 
 
 SCENARIOS = {

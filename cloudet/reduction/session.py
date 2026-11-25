@@ -1333,6 +1333,12 @@ def geometry_summary_dict(result: ReductionResult) -> dict:
         if "xyz" in rec:
             points_out[eid] = {"xyz": list(rec["xyz"])}
 
+    # across scans: each entity's total 1σ (mm) beside its coordinates, in the summary's frame
+    for out_map, src in ((planes_out, planes_src), (lines_out, lines_src), (points_out, points_src)):
+        for eid, rec in out_map.items():
+            sig = (src.get(eid) or {}).get("sigma") if isinstance(src.get(eid), dict) else None
+            if isinstance(sig, dict) and sig.get("total_mm") is not None:
+                rec["sigma_mm"] = float(sig["total_mm"])
     out: dict[str, Any] = {
         "units": "mm",
         "frame": frame_label,

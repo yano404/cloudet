@@ -342,6 +342,7 @@ class WorkspacePanel:
 
     def _ws_apply(self, workspace: str, *, restore_layout: bool, confirm: bool) -> None:
         del confirm  # reserved for future leave-hooks on Reduce
+        self.win.across_scans_panel.sync_project()  # its result may have gone stale meanwhile
         prev = self.win._ws_current
         if restore_layout and prev in WORKSPACE_INFO:
             self._ws_save_layout(prev)

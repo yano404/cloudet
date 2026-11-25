@@ -450,7 +450,7 @@ def test_without_a_saved_perfect_photogrammetry_covariance_the_share_is_not_give
     root = _project(tmp_path, photo=True)
     perfect = root / "registration" / "covariance_perfect_photogrammetry.npz"
     z = dict(np.load(perfect))
-    z["transforms_created"] = np.array("2000-01-01T00:00:00+00:00")  # saved with another registration
+    z["adjustment_id"] = np.array("another")  # saved with another registration
     np.savez(perfect, **z)
     res = run_multiscan_reduction(root, _recipe())
     assert _measure(res, "d")["sigma"]["photogrammetry_mm"] is None
@@ -496,14 +496,27 @@ def test_faces_in_an_accepted_icp_overlap_are_warned_about(tmp_path, monkeypatch
     pts_b = xb.center + grid[:, 1:2] * a1 + grid[:, 2:3] * a2
     pts_w = pts_b @ T["b"][:3, :3].T + T["b"][:3, 3]
     pts_c = (pts_w - T["c"][:3, 3]) @ T["c"][:3, :3]
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.registration.edge_cache import scan_cloud_identity
+    from cloudet.registration.scans import load_scans, resolve_cloud_path
+
+    sc = next(x for x in load_scans(root).scans if x.id == "c")
+    ply = resolve_cloud_path(root, sc)
+    ply.parent.mkdir(parents=True, exist_ok=True)
+    write_ply_xyz(ply, pts_c)
     cache = root / "scans" / "c" / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     np.save(cache / f"register_v{tf.PARAMS.voxel_mm:g}.npy", pts_c)
+    meta = cache / f"register_v{tf.PARAMS.voxel_mm:g}.json"
+    meta.write_text(json.dumps(scan_cloud_identity(root, sc)))
     res = run_multiscan_reduction(root, _recipe())
     w = res.uncertainty["warnings"]
     assert any("faces.Z" in x and "a and b" in x for x in w)  # merged over a and b, edge a–b accepted
     assert any("faces.X" in x and "b/X_b/p0" in x and "c" in x for x in w)  # c's cloud of edge b–c covers it
     assert not any("faces.Z2" in x for x in w)
+    meta.write_text(json.dumps({"size_bytes": 1, "content_sha1": "0"}))  # a cache of another cloud: not used
+    assert not any("faces.X" in x for x in run_multiscan_reduction(root, _recipe()).uncertainty["warnings"])
+    meta.write_text(json.dumps(scan_cloud_identity(root, sc)))
     recipe = tmp_path / "r.json"
     recipe.write_text(json.dumps(_recipe()))
     assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(tmp_path / "g.json")]) == 0
@@ -545,3 +558,73 @@ def test_the_table_rows_say_which_scans_each_result_comes_from_and_its_1sigma(tm
     assert float(z[3]) > 0 and float(z[4]) >= 0 and float(z[5]) > 0 and z[6] == "—"
     assert rows["X"][2] == "b/X_b" and rows["P"][2] == "(constructed)"
     assert rows["d"][1].startswith("distance_point_plane = ") and float(rows["d"][3]) > 0
+
+
+# --------------------------------------------------------------------------- perfect photogrammetry, saved files
+
+
+def test_the_saved_perfect_photogrammetry_covariance_matches_a_perfect_adjustment(tmp_path):
+    """Conditioning the posterior on the photogrammetry's marker layout (up to its similarity) is the
+    limit of an adjustment with a perfect photogrammetry: the photogrammetry share agrees with it."""
+    import cloudet.registration.faces as faces_mod
+    from cloudet.registration.propagate import PoseCovariance
+
+    root = _project(tmp_path, photo=True)
+    res = run_multiscan_reduction(root, _recipe())
+    s = _measure(res, "d")["sigma"]
+    assert s["photogrammetry_mm"] > 1e-4
+    readj = faces_mod._perfect_photogrammetry_pose(root, tf.PARAMS)
+    assert isinstance(readj, PoseCovariance)
+    import cloudet.reduction.multiscan as ms
+
+    real = ms._saved_perfect_photogrammetry
+    ms._saved_perfect_photogrammetry = lambda root, reg, pose: (PoseCovariance(readj.covariance, readj.origin,
+                                                                               readj.scan_columns, pose.transforms), "")
+    try:
+        ref = _measure(run_multiscan_reduction(root, _recipe()), "d")["sigma"]["photogrammetry_mm"]
+    finally:
+        ms._saved_perfect_photogrammetry = real
+    assert s["photogrammetry_mm"] == pytest.approx(ref, rel=0.02)
+
+
+def test_registration_files_of_different_adjustments_are_refused(tmp_path):
+    """transforms.json is written last, after the files it names by its adjustment id; a covariance
+    left from another adjustment (a save cut short) is refused, not mixed."""
+    root = _project(tmp_path, photo=True)
+    reg = json.loads((root / "registration" / "transforms.json").read_text())
+    cov = root / "registration" / "covariance.npz"
+    z = dict(np.load(cov))
+    assert str(z["adjustment_id"]) == reg["adjustment_id"]
+    z["adjustment_id"] = np.array("another")
+    np.savez(cov, **z)
+    with pytest.raises(ValueError, match="different adjustments"):
+        run_multiscan_reduction(root, _recipe())
+
+
+def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_path, monkeypatch):
+    import cloudet.registration.run as run_mod
+    from cloudet.registration.run import EdgeSet, adjust_project
+
+    root = _project(tmp_path, photo=True)
+    before = (root / "registration" / "transforms.json").read_text()
+
+    def cut(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(run_mod, "write_json_atomic", cut)
+    with pytest.raises(OSError):
+        adjust_project(root, tf.PARAMS, EdgeSet())
+    monkeypatch.undo()
+    assert (root / "registration" / "transforms.json").read_text() == before
+    with pytest.raises(ValueError, match="different adjustments"):
+        run_multiscan_reduction(root, _recipe())  # the new covariance files with the old transforms.json
+
+
+
+def test_the_summary_has_each_entitys_1sigma():
+    from cloudet.reduction.session import ReductionResult, geometry_summary_dict
+
+    r = ReductionResult(points={"P": {"xyz": [1.0, 2.0, 3.0], "sigma": {"total_mm": 0.25}}},
+                        planes={"A": {"normal": [0, 0, 1.0], "d": 0.0}})
+    out = geometry_summary_dict(r)
+    assert out["points"]["P"]["sigma_mm"] == 0.25 and "sigma_mm" not in out["planes"]["A"]
