@@ -515,6 +515,65 @@ def _run_reduce_multiscan_info(project: Path, args) -> int:
     return 0
 
 
+def _run_pair_diff(argv: list[str]) -> int:
+    """The gap of scan B's surface from scan A's at a place, as Register's Pair dock shows it."""
+    import numpy as np
+
+    from cloudet.registration.pair_diff import bin_of, pair_diff_project, save_pictures, section
+
+    p = argparse.ArgumentParser(
+        prog="cloudet pair-diff",
+        description="At a place of the registered frame: A's datum plane (Mark's, or fitted there), per 5 mm bin the "
+                    "median heights of A and B above it, their gap h_B − h_A (µm; + = B nearer the camera), its "
+                    "median, the tilt difference and the predicted 1σ; the map and one bin row's section as png, json. "
+                    "Reads only.")
+    p.add_argument("project_dir")
+    p.add_argument("--a", required=True)
+    p.add_argument("--b", required=True)
+    p.add_argument("--at", nargs=3, type=float, required=True, metavar=("X", "Y", "Z"), help="the place (registered, mm)")
+    p.add_argument("--view-dir", nargs=3, type=float, metavar=("DX", "DY", "DZ"),
+                   help="the camera's viewing direction (camera → scene); default: from the datum's normal side")
+    p.add_argument("--view-up", nargs=3, type=float, default=[0.0, 0.0, 1.0], metavar=("UX", "UY", "UZ"))
+    p.add_argument("--col", action="store_true", help="the section along v (a bin column) instead of a row")
+    p.add_argument("--lim", type=float, default=400.0, help="colour limit of the map (µm, default 400)")
+    p.add_argument("--out", required=True)
+    args = p.parse_args(argv)
+    try:
+        view_dir = args.view_dir
+        if view_dir is None:  # from the datum's normal side: look against its normal
+            from cloudet.registration.pair_diff import _mark_planes, find_datum, _source_cloud
+            from cloudet.registration.propagate import load_pose_covariance
+
+            pose = load_pose_covariance(args.project_dir)
+            d0 = find_datum(Path(args.project_dir), args.a, args.at, transforms=pose.transforms,
+                            cloud_a=_source_cloud(Path(args.project_dir), args.a),
+                            planes=_mark_planes(Path(args.project_dir), args.a))
+            n = d0.normal / np.linalg.norm(d0.normal)
+            k = int(np.argmax(np.abs(n)))
+            view_dir = list(-n if n[k] >= 0 else n)
+        r = pair_diff_project(args.project_dir, args.a, args.b, args.at, view_dir, args.view_up)
+        i, j = bin_of(r, 0.0, 0.0)
+        sec = section(r, col=i) if args.col else section(r, row=j)
+        files = save_pictures(r, sec, args.out, lim_um=args.lim)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    s = r.summary
+    print(f"datum {s['datum']} (mad {s['datum_mad_um']:.0f} µm {s['datum_status']}); n {np.round(r.n, 3).tolist()}")
+    if "median_um" in s:
+        print(f"{s['n_bins']} bins: median {s['median_um']:+.0f} µm ({s['words']}), spread {s['spread_um']:.0f} µm"
+              + ("  (few bins)" if s["few_bins"] else ""))
+        if "tilt_urad" in s:
+            print(f"tilt difference {s['tilt_urad']:.0f} µrad (u {s['tilt_u_urad']:+.0f}, v {s['tilt_v_urad']:+.0f}); "
+                  f"predicted 1σ {s.get('tilt_sigma_urad', float('nan')):.0f} (with δ {s.get('tilt_sigma_delta_urad', float('nan')):.0f}) µrad")
+        print(f"predicted 1σ of the gap {s.get('sigma_um', float('nan')):.0f} µm (with δ {s.get('sigma_delta_um', float('nan')):.0f} µm)")
+    else:
+        print(s.get("note", ""))
+    for f in files:
+        print(f"wrote {f}")
+    return 0
+
+
 def _run_faces(argv: list[str]) -> int:
     """Named faces of a multi-scan project (measure/faces.json): Mark's (or Measure's) planes by name."""
     import json as _json
@@ -935,6 +994,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "faces":
         return _run_faces(argv[1:])
+
+    if argv and argv[0] == "pair-diff":
+        return _run_pair_diff(argv[1:])
 
     if argv and argv[0] == "migrate":
         return _run_migrate(argv[1:])
