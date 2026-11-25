@@ -421,10 +421,18 @@ class WorkspacePanel:
         return f" [{info.title}]" if info else ""
 
     def _ws_save_layout(self, workspace: str) -> None:
+        """Remember the dock layout as ``workspace``'s, written to disk now (sync)."""
         state = self.win.saveState()
         self._ws_layouts[workspace] = state
         settings = QSettings(WS_LAYOUT_ORG, WS_LAYOUT_APP)
         settings.setValue(WS_LAYOUT_KEY.format(workspace=workspace), state)
+        settings.sync()
+
+    def save_current_layout(self) -> None:
+        """Keep the current workspace's dock layout (the window is closing: on disk before the
+        process ends, see main_window.exit_without_qt_teardown)."""
+        if self.win._ws_current in WORKSPACE_INFO:
+            self._ws_save_layout(self.win._ws_current)
 
     def _ws_restore_layout(self, workspace: str) -> None:
         state = self._ws_layouts.get(workspace)

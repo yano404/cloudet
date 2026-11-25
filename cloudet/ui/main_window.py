@@ -158,6 +158,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():
             self._closed = True  # deferred work queued by timers (the u-v map) does nothing now
+            self.workspace_panel.save_current_layout()  # as when switching workspaces; on disk now
             # A QThread destroyed while running aborts the process. Stop
             # wanting results, ask every worker of the window to stop, then
             # wait (workers are its children and have stop(); test_window_state).

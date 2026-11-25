@@ -344,6 +344,7 @@ def _close_window(confirm: bool, n_workers: int = 3):
 
     win = Bare()
     win.scans_panel = SimpleNamespace(confirm_close=lambda: confirm)
+    win.workspace_panel = SimpleNamespace(save_current_layout=lambda: calls.append(("layout", "")))
     for attr in _panels_with_background():
         setattr(win, attr, SimpleNamespace(_finish_background=lambda attr=attr: calls.append(("finish", attr))))
     workers = []
@@ -359,22 +360,22 @@ def _close_window(confirm: bool, n_workers: int = 3):
 
 
 def test_close_stops_every_worker_then_finishes_panels_then_waits_for_each():
-    """Closing asks every worker to stop before waiting for any (the waits
-    overlap), drops the panels' pending results in between, and waits for
-    every worker (a QThread destroyed while running aborts the process)."""
+    """Closing keeps the dock layout, asks every worker to stop before waiting for any (the waits
+    overlap), drops the panels' pending results in between, and waits for every worker (a
+    QThread destroyed while running aborts the process)."""
     calls, accepted, names = _close_window(confirm=True)
     assert accepted
     kinds = [kind for kind, _ in calls]
     n = len(names)
     m = len(_panels_with_background())
-    assert kinds == ["stop"] * n + ["finish"] * m + ["wait"] * n, calls
+    assert kinds == ["layout"] + ["stop"] * n + ["finish"] * m + ["wait"] * n, calls
     assert sorted(w for k, w in calls if k == "stop") == sorted(names)
     assert sorted(w for k, w in calls if k == "wait") == sorted(names)
     assert sorted(w for k, w in calls if k == "finish") == sorted(_panels_with_background())
 
 
 def test_cancelled_close_touches_no_worker():
-    """When the user cancels (unsaved changes), nothing is stopped or waited for."""
+    """When the user cancels (unsaved changes), nothing is stopped or waited for, nor saved."""
     calls, accepted, _ = _close_window(confirm=False)
     assert not accepted
     assert calls == []

@@ -1628,12 +1628,39 @@ def unguarded_slot(tmp: Path) -> None:
     b.click()
 
 
+def layout_saved_on_close(tmp: Path) -> None:
+    """Closing the window keeps the current workspace's dock layout, written to disk at once (the
+    process ends right after the window closes)."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QDockWidget
+
+    from cloudet.ui.workspace import WS_LAYOUT_KEY
+
+    win = _window(_multi_project(tmp, np.random.default_rng(1)))
+    win.show()
+    APP.processEvents()
+    dock = next(d for d in win.findChildren(QDockWidget) if d.isVisible())
+    dock.setFloating(True)  # a layout no workspace switch has saved
+    APP.processEvents()
+    want = bytes(win.saveState())
+    ws = win._ws_current
+    layout = tmp / "layout.ini"
+    before = layout.read_bytes() if layout.exists() else b""
+    win.close()
+    assert win.isHidden(), "the window did not close"
+    assert layout.exists() and layout.read_bytes() != before  # on disk, not only in QSettings' memory
+    got = QSettings(str(layout), QSettings.IniFormat).value(WS_LAYOUT_KEY.format(workspace=ws))
+    assert got is not None and bytes(got) == want
+    assert not win.errors, win.errors
+
+
 SCENARIOS = {
     f.__name__: f
     for f in (
         single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
         unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
         close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
+        layout_saved_on_close,
         unguarded_slot,
     )
 }
