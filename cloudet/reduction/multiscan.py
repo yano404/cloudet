@@ -655,15 +655,10 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
 
 
 def _accepted_edge_pairs(root: Path, params) -> set[frozenset]:
-    """The scan pairs whose saved ICP edge the registration's settings accept."""
-    from cloudet.registration.run import accepted_edges, load_edges
-    from cloudet.registration.scans import load_scans
+    """The scan pairs whose ICP edge the adjustment in use used."""
+    from cloudet.registration.run import edge_pairs_in_use
 
-    edges = load_edges(root, load_scans(root))
-    if edges is None:
-        return set()
-    use, _status = accepted_edges(edges, params)
-    return {frozenset((e.source, e.target)) for e in use}
+    return edge_pairs_in_use(root, params)
 
 
 def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray | None:

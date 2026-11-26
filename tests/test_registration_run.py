@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -306,6 +307,8 @@ def test_cli_leaves_kinds_and_undetermined_scans_out_and_restores_the_previous(p
     second, prev = _ids(root)
     assert prev == first and load_registration(root)["excluded_scans"] == ["c"]
     assert load_settings(root).registration == PARAMS  # the run's choice is not saved
+    assert main(["register", str(root), "--restore-previous", "--no-edges"]) == 1
+    assert "does not take --no-edges" in capsys.readouterr().err and _ids(root) == (second, first)
     assert main(["register", str(root), "--restore-previous"]) == 0
     assert "(cones, stickers, ICP edges, photogrammetry)" in capsys.readouterr().out
     assert _ids(root) == (first, second)
@@ -638,6 +641,182 @@ def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     assert not (reg / "previous.new").exists() and _ids(root) == (second, first)
 
 
+def _set_ids(reg):
+    """(transforms id, {covariance file: id}) of the set in ``reg``."""
+    import json as _json
+
+    t = _json.loads((reg / "transforms.json").read_text()).get("adjustment_id")
+    cov = {}
+    for name in ("covariance.npz", "covariance_perfect_photogrammetry.npz"):
+        if (reg / name).is_file():
+            with np.load(reg / name) as z:
+                cov[name] = str(z["adjustment_id"])
+    return t, cov
+
+
+class _Faults:
+    """Counts the file operations of run.py and raises at the n-th (0: never)."""
+
+    def __init__(self, monkeypatch, at=0):
+        import types
+
+        from cloudet.registration import run as r
+
+        self.n, self.at = 0, at
+        for mod_name, names in (("os", ("replace", "rename")), ("shutil", ("copy2", "rmtree")), ("np", ("savez",))):
+            real = getattr(r, mod_name)
+            proxy = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
+            for k in names:
+                setattr(proxy, k, self._wrap(getattr(real, k)))
+            monkeypatch.setattr(r, mod_name, proxy)
+        monkeypatch.setattr(r, "write_json_atomic", self._wrap(r.write_json_atomic))
+
+    def _wrap(self, fn):
+        def run(*a, **k):
+            self.n += 1
+            if self.n == self.at:
+                raise OSError(f"cut at operation {self.at}")
+            return fn(*a, **k)
+        return run
+
+
+@pytest.mark.parametrize("undo", [True, False])
+@pytest.mark.parametrize("what", ["adjust", "restore"])
+def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_path, monkeypatch, what, undo):
+    """A failure (undone at once) or a crash (recovered later) at each file operation: the set in use and
+    the previous one are each whole (one id across their files) and are the ones before or after."""
+    import shutil
+    from dataclasses import replace
+
+    from cloudet.registration import run as r
+
+    base = _unadjusted(_with_stickers(project, tmp_path / "base"))
+    adjust_project(base, PARAMS, project[1])
+    a, _ = _ids(base)
+    adjust_project(base, replace(PARAMS, use_edges=False), project[1])
+    b, _ = _ids(base)
+
+    def step(root):
+        if what == "adjust":
+            adjust_project(root, replace(PARAMS, use_stickers=False), project[1])
+        else:
+            r.restore_previous(root)
+
+    probe = tmp_path / "probe"
+    shutil.copytree(base, probe)
+    with monkeypatch.context() as m:
+        faults = _Faults(m)
+        step(probe)
+        total = faults.n
+    assert total >= 8
+    after = _ids(probe)
+    for at in range(1, total + 1):
+        root = tmp_path / f"cut{at}"
+        shutil.copytree(base, root)
+        with monkeypatch.context() as m:
+            if not undo:
+                m.setattr(r, "_undo", lambda root: None)
+            _Faults(m, at)
+            with pytest.raises(OSError):
+                step(root)
+        r.recover_previous(root)
+        reg = root / "registration"
+        cur, prev = _ids(root)
+        done = after if what == "restore" else (cur, b) if cur not in (a, b) else None  # a new id each run
+        assert (cur, prev) in {(b, a), done}, (at, cur, prev)
+        for d in (reg, reg / "previous"):
+            t, cov = _set_ids(d)
+            assert set(cov.values()) <= {t}, (at, d.name, t, cov)
+        assert sorted(p.name for p in reg.iterdir() if p.name.startswith("previous")) == ["previous"], at
+        assert not list(reg.glob("*.tmp")), at
+
+
+def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(project, tmp_path, monkeypatch):
+    """Adjustments saved before the id existed: a save cut after the new covariance is undone from the
+    staged copy, told by transforms.json's content."""
+    import json as _json
+
+    from cloudet.registration import run as r
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    adjust_project(root, PARAMS, project[1])
+    reg = root / "registration"
+    doc = _json.loads((reg / "transforms.json").read_text())
+    doc.pop("adjustment_id")
+    (reg / "transforms.json").write_text(_json.dumps(doc))
+    cov_before = (reg / "covariance.npz").read_bytes()
+    t_before = (reg / "transforms.json").read_bytes()
+    real = r.write_json_atomic
+    monkeypatch.setattr(r, "write_json_atomic",
+                        lambda path, *a, **k: (_ for _ in ()).throw(OSError("cut")) if Path(path).name == "transforms.json"
+                        else real(path, *a, **k))
+    monkeypatch.setattr(r, "_undo", lambda root: None)  # a crash: nothing undone now
+    with pytest.raises(OSError):
+        adjust_project(root, PARAMS, project[1])
+    monkeypatch.undo()
+    assert (reg / "covariance.npz").read_bytes() != cov_before  # the mix the crash left
+    r.recover_previous(root)
+    assert (reg / "covariance.npz").read_bytes() == cov_before and (reg / "transforms.json").read_bytes() == t_before
+
+
+def test_a_damaged_copy_is_never_installed(project, tmp_path):
+    """A staged copy whose files do not match its record (a power cut on exFAT) is dropped, the set in use
+    untouched; a damaged previous one is not restored."""
+    from cloudet.registration import run as r
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    adjust_project(root, PARAMS, project[1])
+    reg = root / "registration"
+    t_before, cov_before = (reg / "transforms.json").read_bytes(), (reg / "covariance.npz").read_bytes()
+    assert r._stage_current(root)
+    (reg / "previous.new" / "transforms.json").write_bytes(b"")  # complete.json says otherwise
+    r.recover_previous(root)
+    assert not (reg / "previous.new").exists()
+    assert (reg / "transforms.json").read_bytes() == t_before and (reg / "covariance.npz").read_bytes() == cov_before
+    adjust_project(root, PARAMS, project[1])
+    (reg / "previous" / "covariance.npz").write_bytes(b"PK")
+    t_now = (reg / "transforms.json").read_bytes()
+    with pytest.raises(ValueError, match="damaged"):
+        r.restore_previous(root)
+    with pytest.raises(ValueError, match="damaged"):
+        r.load_previous(root)
+    assert (reg / "transforms.json").read_bytes() == t_now
+
+
+def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
+    """The stale check compares transforms.json's time with the inputs': a restored one keeps its own."""
+    import time as _time
+    from dataclasses import replace
+
+    from cloudet.registration import run as r
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    adjust_project(root, PARAMS, project[1])
+    t_first = (root / "registration" / "transforms.json").stat().st_mtime_ns
+    _time.sleep(0.05)
+    adjust_project(root, replace(PARAMS, use_edges=False), project[1])
+    r.restore_previous(root)
+    assert (root / "registration" / "transforms.json").stat().st_mtime_ns == t_first
+
+
+def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, tmp_path):
+    """estimate-delta's re-adjustment (an edge left out) uses what the adjustment in use used, not the
+    settings of now: with the edges off there, dropping one changes nothing."""
+    from dataclasses import replace
+
+    from cloudet.registration.faces import _edge_pairs, _pose_without
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    used = adjust_project(root, replace(PARAMS, use_edges=False), project[1]).adjustment
+    assert _edge_pairs(root, PARAMS) == set()  # none used, though the settings of now accept them
+    pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
+    np.testing.assert_allclose(pose.covariance, used.covariance, rtol=1e-6, atol=1e-15)
+    with_edges = adjust_project(root, PARAMS, project[1]).adjustment
+    assert _edge_pairs(root, PARAMS) == {frozenset(p) for p in (("a", "b"), ("a", "c"), ("b", "c"))}
+    pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
+    assert not np.allclose(pose.covariance, with_edges.covariance)
+
+
 # ---------------------------------------------------------------- GUI
 
 pytest.importorskip("PySide6")
@@ -793,6 +972,31 @@ def test_registration_dock_uses_the_kinds_checked_leaves_out_and_restores(qapp, 
     assert "left out: c" in panel.rg_restore_btn.toolTip()  # the one swapped out, kept
     panel._rg_restore()
     assert load_registration(root)["excluded_scans"] == ["c"]
+    # a restore that fails is undone and the dock shows what is on the disk
+    from cloudet.registration import run as r
+
+    on_disk = load_registration(root)["adjustment_id"]
+    real = r._copy_synced
+
+    def cut(src, dst):  # the covariance files installed, transforms.json not
+        if Path(dst).name == "transforms.json.tmp":
+            raise OSError("disk full")
+        return real(src, dst)
+
+    r._copy_synced = cut
+    try:
+        with pytest.raises(OSError):
+            panel._rg_restore()
+    finally:
+        r._copy_synced = real
+    assert load_registration(root)["adjustment_id"] == on_disk == win._rg_doc["adjustment_id"]
+    import numpy as _np
+    with _np.load(root / "registration" / "covariance.npz") as z:
+        assert str(z["adjustment_id"]) == on_disk  # whole again
+    # a damaged previous one: Restore is off and says why
+    (root / "registration" / "previous" / "covariance.npz").write_bytes(b"PK")
+    panel.reload_registration()
+    assert not panel.rg_restore_btn.isEnabled() and "damaged" in panel.rg_restore_btn.toolTip()
 
 
 def test_compute_edges_runs_one_at_a_time(qapp, project, monkeypatch):

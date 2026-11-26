@@ -2039,6 +2039,26 @@ def review_register(tmp: Path) -> None:
     rp.on_registration_changed()
     APP.processEvents()
     assert rp.face is not None and set(rp.last_info["read"].values()) == {"blocks"}, rp.last_info["read"]
+    # a scan the adjustment left out: listed so, not drawn, not compared, counted in the legend
+    left = "b" if rp.face.scan != "b" else "c"
+    kept = ({"a", "b", "c"} - {left, rp.face.scan}).pop()
+    original = win._rg_doc
+    win._rg_doc = {**original, "excluded_scans": [left],
+                   "transforms": {k: v for k, v in original["transforms"].items() if k != left}}
+    win.scans_panel._ms_on_transforms_changed()
+    t_end = _time.time() + 60
+    while (rp.face is None or rp._recompute_queued) and _time.time() < t_end:
+        APP.processEvents()
+        _time.sleep(0.02)
+    row = {t.topLevelItem(k).data(0, Qt.UserRole): t.topLevelItem(k) for k in range(t.topLevelItemCount())}
+    assert row[left].text(3) == "left out (no position)"
+    assert f"rv_scan_{left}" not in win.plotter.actors and f"rv_scan_{kept}" in win.plotter.actors
+    assert rp.face is not None and left not in rp.gaps
+    lines = [rp.legend_list.item(i).text() for i in range(rp.legend_list.count())]
+    assert "no position (not compared): 1 scan" in lines and not any(x.startswith(f"{left}  ") for x in lines), lines
+    win._rg_doc = original
+    win.scans_panel._ms_on_transforms_changed()
+    APP.processEvents()
     # group keys do nothing in Register
     from PySide6.QtGui import QKeySequence, QShortcut
 

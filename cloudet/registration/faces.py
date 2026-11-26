@@ -175,26 +175,17 @@ def _face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[Fa
 
 def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
     """The pose covariance with the registration's photogrammetry made perfect
-    (its covariance ×1e-6, held), or None when it uses none, by adjusting again. Not used by the
-    reports any more (they read the covariance saved with the adjustment, photo_share.py); kept as
-    the independent reference the tests compare that with."""
-    from cloudet.registration.adjust import adjust
-    from cloudet.registration.markers import load_markers
-    from cloudet.registration.photogrammetry import photogrammetry_observations
-    from cloudet.registration.run import accepted_edges, held_classes, load_edges, with_sticker_sigmas
-    from cloudet.registration.scans import load_scans
+    (its covariance ×1e-6, held), or None when it uses none, by adjusting again (as the adjustment in
+    use). Not used by the reports any more (they read the covariance saved with the adjustment,
+    photo_share.py); kept as the independent reference the tests compare that with."""
+    from cloudet.registration.run import adjustment_inputs, held_classes, in_use
 
-    markers = load_markers(root)
-    photo = photogrammetry_observations(root, params, markers)
-    if photo is None:
+    used, excluded = in_use(root, params)
+    inp = adjustment_inputs(root, used, exclude=excluded)
+    if inp.photogrammetry is None:
         return None
-    scans = load_scans(root)
-    edges = load_edges(root, scans)
-    use, _status = accepted_edges(edges, params)
-    perfect = replace(photo, covariance=photo.covariance * 1e-6)
-    held = tuple(held_classes(params)) + ("photogrammetry",)
-    a = adjust(scans, with_sticker_sigmas(markers, params), use, centers=(edges.centers if edges else None) or None,
-               variance_components=params.variance_components, fixed_variance=held, photogrammetry=perfect)
+    perfect = replace(inp.photogrammetry, covariance=inp.photogrammetry.covariance * 1e-6)
+    a = inp.adjust(used, photogrammetry=perfect, fixed_variance=tuple(held_classes(used)) + ("photogrammetry",))
     return PoseCovariance(a.covariance, a.origin, a.scan_columns, a.transforms)
 
 
@@ -366,31 +357,23 @@ def region_offsets(points: np.ndarray, plane: FacePlane, *, grid: int = 3, min_p
 
 
 def _pose_without(root: Path, params, pair: frozenset) -> PoseCovariance:
-    """The registration's pose covariance with the accepted edge between the
-    two scans of ``pair`` left out (everything else as Adjust has it)."""
-    from cloudet.registration.adjust import adjust
-    from cloudet.registration.markers import load_markers
-    from cloudet.registration.photogrammetry import photogrammetry_observations
-    from cloudet.registration.run import accepted_edges, held_classes, load_edges, with_sticker_sigmas
-    from cloudet.registration.scans import load_scans
+    """The registration's pose covariance with the accepted edge between the two scans of ``pair``
+    left out, everything else as the adjustment in use has it (its kinds of observation, its scans
+    left out: :func:`cloudet.registration.run.in_use`)."""
+    from cloudet.registration.run import adjustment_inputs, in_use
 
-    scans = load_scans(root)
-    markers = load_markers(root)
-    edges = load_edges(root, scans)
-    use, _status = accepted_edges(edges, params)
-    use = [e for e in use if frozenset((e.source, e.target)) != pair]
-    a = adjust(scans, with_sticker_sigmas(markers, params), use, centers=(edges.centers if edges else None) or None,
-               variance_components=params.variance_components, fixed_variance=held_classes(params),
-               photogrammetry=photogrammetry_observations(root, params, markers))
+    used, excluded = in_use(root, params)
+    inp = adjustment_inputs(root, used, exclude=excluded)
+    inp.edges = [e for e in inp.edges if frozenset((e.source, e.target)) != pair]
+    a = inp.adjust(used)
     return PoseCovariance(a.covariance, a.origin, a.scan_columns, a.transforms)
 
 
 def _edge_pairs(root: Path, params) -> set[frozenset]:
-    from cloudet.registration.run import accepted_edges, load_edges
-    from cloudet.registration.scans import load_scans
+    """The scan pairs whose ICP edge the adjustment in use used."""
+    from cloudet.registration.run import edge_pairs_in_use
 
-    use, _status = accepted_edges(load_edges(root, load_scans(root)), params)
-    return {frozenset((e.source, e.target)) for e in use}
+    return edge_pairs_in_use(root, params)
 
 
 def estimate_delta(

@@ -623,9 +623,21 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
         adjust_project(root, tf.PARAMS, EdgeSet())
     monkeypatch.undo()
     assert (root / "registration" / "transforms.json").read_text() == before
+    # the failed save was undone at once: the covariance files are the old ones again, not a mix
+    run_multiscan_reduction(root, _recipe())
+    assert not (root / "registration" / "previous.new").exists()
+
+    # without that undo (a crash), the mix is refused, and the next recovery makes the set whole
+    from cloudet.registration.run import save_registration
+
+    monkeypatch.setattr(run_mod, "write_json_atomic", cut)
+    monkeypatch.setattr(run_mod, "_undo", lambda root: None)
+    with pytest.raises(OSError):
+        adjust_project(root, tf.PARAMS, EdgeSet())
+    monkeypatch.undo()
     with pytest.raises(ValueError, match="different adjustments"):
         run_multiscan_reduction(root, _recipe())  # the new covariance files with the old transforms.json
-    run_mod._recover_previous(root)  # what the next Adjust (or Restore) does first: the files in use made whole
+    run_mod.recover_previous(root)
     assert (root / "registration" / "transforms.json").read_text() == before
     run_multiscan_reduction(root, _recipe())
 

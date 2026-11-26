@@ -55,6 +55,8 @@ from cloudet.registration.run import (
     load_previous,
     load_registration,
     observation_kinds,
+    pending_previous,
+    recover_previous,
     restore_previous,
 )
 from cloudet.registration.photogrammetry import (
@@ -615,6 +617,11 @@ class RegistrationPanel:
             self.win.registration_dock.setVisible(register)
         self._rg_edges, self.win._rg_doc = None, None
         if multi:
+            if pending_previous(self.win._ms_root):  # a keep / restore cut short: made whole before reading
+                try:
+                    recover_previous(self.win._ms_root)
+                except OSError as e:
+                    self.win._status(f"registration: could not finish the last Adjust / Restore: {e}")
             self._rg_write_form(self.win.settings.registration)
             self._rg_edges = load_edges(self.win._ms_root, self.win._ms_scans)
             try:
@@ -632,12 +639,17 @@ class RegistrationPanel:
         n = len(self.win.scans_panel.project_scan_ids()) if self.win._ms_root is not None else 0
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
-        prev = load_previous(self.win._ms_root) if self.win._ms_root is not None else None
+        prev, problem = None, ""
+        if self.win._ms_root is not None:
+            try:
+                prev = load_previous(self.win._ms_root)
+            except (OSError, ValueError) as e:
+                problem = f"\n{e}"
         self.rg_restore_btn.setEnabled(not running and prev is not None)
         self.rg_restore_btn.setToolTip(
             "Swap the adjustment in use and the one before the last Adjust (the one replaced is kept: "
-            "press again to swap back)." + ("" if prev is None else
-                                            f"\nPrevious: {_when(prev)}, {kinds_text(prev)}" + _left_out(prev)))
+            "press again to swap back)." + problem + ("" if prev is None else
+                                                      f"\nPrevious: {_when(prev)}, {kinds_text(prev)}" + _left_out(prev)))
         self.rg_cancel_btn.setVisible(running)
         self.rg_progress.setVisible(running)
 
@@ -787,7 +799,8 @@ class RegistrationPanel:
                     self.win._status("not adjusted: some scans are not determined by the observations used")
                     return
                 res = adjust_project(self.win._ms_root, params, edges, exclude=e.scans)
-        except ValueError as e:
+        except (ValueError, OSError) as e:
+            self.reload_registration()  # what is on the disk now (a failed save was undone)
             self.rg_summary.setText(f"Adjustment failed: {e}")
             self.win._status(f"adjustment failed: {e}")
             return
@@ -819,8 +832,10 @@ class RegistrationPanel:
     def _rg_restore(self) -> None:
         if self.win._ms_root is None:
             raise UserError("not a multi-scan project")
-        doc = restore_previous(self.win._ms_root)
-        self.reload_registration()
+        try:
+            doc = restore_previous(self.win._ms_root)
+        finally:
+            self.reload_registration()  # what is on the disk, restored or not
         self.win._status(f"restored the adjustment of {_when(doc)} ({kinds_text(doc)}); "
                          "the one replaced is kept as previous")
 

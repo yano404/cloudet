@@ -866,6 +866,14 @@ def _run_register(argv: list[str]) -> int:
     if args.restore_previous:
         from cloudet.registration.run import restore_previous
 
+        others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
+                                 ("--leave-out-undetermined", args.leave_out_undetermined),
+                                 *((f"--no-{k}", getattr(args, f"no_{k}")) for k in ("cones", "stickers", "edges",
+                                                                                     "photogrammetry"))) if v]
+        if others:
+            print(f"error: --restore-previous computes nothing; it does not take {', '.join(others)}", file=sys.stderr)
+            return 1
+
         try:
             doc = restore_previous(project)
         except (OSError, ValueError) as e:

@@ -423,3 +423,22 @@ def test_an_anisotropic_residual_reports_the_sigma_it_was_weighted_with():
     ms = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.03, sigma_t=0.3, sigma=0.1, seed=5)
     for o in adjust(_scanset(ids), ms).observations:
         assert o.sigma_mm == pytest.approx(np.sqrt((0.03**2 + 2 * 0.3**2) / 3))  # not the unused 0.1
+
+
+def test_scans_the_data_do_not_determine_are_named():
+    """Not linked, or linked by collinear markers only (a rotation about their line is free): both raise
+    UndeterminedScans naming the scans, which the caller may leave out."""
+    from cloudet.registration.adjust import UndeterminedScans
+
+    line = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (250.0, 0.0, 0.0)]
+    square = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 100.0, 0.0), (0.0, 0.0, 100.0)]
+    obs = [Observation(s, f"L{k}", x, sigma_mm=0.05) for k, x in enumerate(line) for s in ("s1", "s2")]
+    obs += [Observation(s, f"Q{k}", x, sigma_mm=0.05) for k, x in enumerate(square) for s in ("s1", "s3")]
+    with pytest.raises(UndeterminedScans) as e:
+        adjust(_scanset(["s1", "s2", "s3", "s4"]), MarkerSet(obs))
+    assert e.value.scans == ("s4",)  # not linked at all
+    with pytest.raises(UndeterminedScans) as e:
+        adjust(_scanset(["s1", "s2", "s3"]), MarkerSet(obs))
+    assert e.value.scans == ("s2",)  # linked by a line of markers only
+    a = adjust(_scanset(["s1", "s2", "s3"], disabled=("s2",)), MarkerSet(obs))
+    assert set(a.transforms) == {"s1", "s3"}
