@@ -29,6 +29,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -56,6 +57,9 @@ __all__ = [
     "matches_path",
     "photogrammetry_observations",
     "parse_photogrammetry_text",
+    "photogrammetry_warnings",
+    "describe_photogrammetry",
+    "TWO_NAMES_MM",
     "photogrammetry_path",
     "read_photogrammetry_csv",
     "save_matches",
@@ -221,19 +225,33 @@ def load_photogrammetry(root: str | Path) -> PhotoSet | None:
 
 # --- CSV / pasted text -------------------------------------------------------
 
+# Accepted headers, after normalising (see _norm_header): lower case, units in
+# brackets dropped, spaces and hyphens as "_". "dx" is not a sigma: in point
+# lists it often means a coordinate difference.
 _COLUMNS = {
-    "name": ("name", "point", "id", "target", "label"),
+    "name": ("name", "point", "point_name", "point_label", "point_id", "label", "id", "target", "target_name",
+             "target_id", "marker", "marker_name"),
     "x": ("x", "x_mm"),
     "y": ("y", "y_mm"),
     "z": ("z", "z_mm"),
-    "sigma_mm": ("sigma_mm", "sigma", "s"),
-    "sx": ("sx", "sigma_x"),
-    "sy": ("sy", "sigma_y"),
-    "sz": ("sz", "sigma_z"),
+    "sigma_mm": ("sigma_mm", "sigma", "s", "std", "sd"),
+    "sx": ("sx", "sigma_x", "σx", "σ_x", "std_x", "sd_x", "stdev_x", "stddev_x", "x_sigma", "x_std", "sx_mm"),
+    "sy": ("sy", "sigma_y", "σy", "σ_y", "std_y", "sd_y", "stdev_y", "stddev_y", "y_sigma", "y_std", "sy_mm"),
+    "sz": ("sz", "sigma_z", "σz", "σ_z", "std_z", "sd_z", "stdev_z", "stddev_z", "z_sigma", "z_std", "sz_mm"),
     "use": ("use", "enabled"),
     "note": ("note", "comment"),
 }
 _NO = {"0", "no", "n", "false", "f", "off"}
+
+# Two points closer than this are taken for one point under two names.
+TWO_NAMES_MM = 1.0
+
+
+def _norm_header(h: str) -> str:
+    """``" Sigma X (mm)"`` → ``"sigma_x"``: lower case, brackets and their contents
+    dropped, spaces, dots and hyphens as one ``_``."""
+    h = re.sub(r"[\(\[\{][^)\]\}]*[\)\]\}]", " ", h.strip().lower())
+    return re.sub(r"[\s_.\-]+", "_", h.strip()).strip("_")
 
 
 def _is_number(s: str) -> bool:
@@ -246,29 +264,33 @@ def _is_number(s: str) -> bool:
 
 def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoint]:
     """Points from CSV / TSV / pasted text: ``name, x, y, z`` and optionally
-    ``sigma_mm`` (or ``sx, sy, sz``), ``use``, ``note``, by header. Without a
+    ``sigma_mm`` (or ``sx, sy, sz``), ``use``, ``note``, by header (matched
+    after :func:`_norm_header`, with the aliases in ``_COLUMNS``). Without a
     header the columns are ``name, x, y, z``. Coordinates are in ``units``
     (read in mm); sigmas in mm."""
     unit = _unit_mm(units)
-    sample = text.strip()
+    sample = text.lstrip("\ufeff").strip()
     if not sample:
         return []
     delim = "\t" if "\t" in sample.splitlines()[0] else ","
     rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO(sample), delimiter=delim) if any(c.strip() for c in r)]
-    head = [c.lower() for c in rows[0]]
-    if len(head) >= 4 and _is_number(head[1]):
+    if len(rows[0]) >= 4 and _is_number(rows[0][1]):
         cols = {"name": 0, "x": 1, "y": 2, "z": 3}
         body = rows
     else:
+        head = [_norm_header(c) for c in rows[0]]
         cols = {}
         for key, names in _COLUMNS.items():
             for i, h in enumerate(head):
-                if h in names:
+                if h in names and i not in cols.values():
                     cols[key] = i
                     break
         missing = [k for k in ("name", "x", "y", "z") if k not in cols]
         if missing:
-            raise ValueError(f"missing column(s): {', '.join(missing)}")
+            found = ", ".join(repr(c) for c in rows[0])
+            accepted = "; ".join(f"{k}: {', '.join(_COLUMNS[k])}" for k in missing)
+            raise ValueError(f"missing column(s): {', '.join(missing)}. Headers found: {found}. "
+                             f"Accepted (case, spaces and units in brackets ignored): {accepted}")
         body = rows[1:]
 
     def cell(row, key):
@@ -298,8 +320,41 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
 
 
 def read_photogrammetry_csv(path: str | Path, *, units: str = "mm") -> list[PhotoPoint]:
-    """:func:`parse_photogrammetry_text` of a CSV / TSV file."""
+    """:func:`parse_photogrammetry_text` of a CSV / TSV file (UTF-8, with or without BOM).
+    The GUI's Import CSV… and ``cloudet photogrammetry import`` both read through this."""
     return parse_photogrammetry_text(Path(path).read_text(encoding="utf-8-sig"), units=units)
+
+
+def photogrammetry_warnings(points: list[PhotoPoint], *, same_point_mm: float = TWO_NAMES_MM) -> list[str]:
+    """Warnings about read points (the read goes on): pairs closer than
+    ``same_point_mm``, most likely one point under two names."""
+    if len(points) < 2:
+        return []
+    from scipy.spatial import cKDTree
+
+    xyz = np.array([p.xyz for p in points], dtype=np.float64)
+    out = []
+    for i, j in sorted(cKDTree(xyz).query_pairs(same_point_mm)):
+        d = float(np.linalg.norm(xyz[i] - xyz[j]))
+        out.append(f"{points[i].name} and {points[j].name} are {d:.2f} mm apart: one point under two names? "
+                   "(exclude one before matching)")
+    return out
+
+
+def describe_photogrammetry(points: list[PhotoPoint], *, units: str | None = None,
+                            default_sigma_mm: float | None = None) -> list[str]:
+    """What was read, for the GUI and the CLI alike: the number of points, how
+    many have a sigma of their own (the others take the default), and the
+    warnings of :func:`photogrammetry_warnings`, one per line (``"warning: …"``)."""
+    n = len(points)
+    own = sum(1 for p in points if p.sigma_mm is not None or p.covariance is not None)
+    head = f"{n} points" + (f" ({units})" if units else "")
+    if own == n:
+        head += ", all with their own sigma"
+    else:
+        dflt = f"the default sigma ({default_sigma_mm:g} mm)" if default_sigma_mm is not None else "the default sigma"
+        head += f", {own} with their own sigma; {n - own} take {dflt}"
+    return [head] + [f"warning: {w}" for w in photogrammetry_warnings(points)]
 
 
 # --- the LLP stickers in the common frame ------------------------------------
