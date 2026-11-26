@@ -1613,7 +1613,9 @@ def every_button(tmp: Path) -> None:
         "Survey": "follows Align Z",
         "<": "needs a nearer surface on the view ray than the picked one",
     }
-    in_register = {">": "Review's next candidate: needs a pick in Register (review_register presses it)"}
+    in_register = {">": "Review's next candidate: needs a pick in Register (review_register presses it)",
+                   "Restore previous": "needs an adjustment before the one Adjust made here "
+                                       "(test_registration_run's dock test presses it)"}
     for ws, (_pressed, left) in report.items():
         allowed = cannot.keys() | (in_register.keys() if ws == "register" else set())
         assert left <= allowed, (ws, left - allowed)

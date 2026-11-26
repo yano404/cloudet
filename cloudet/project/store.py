@@ -135,7 +135,8 @@ class RegistrationParams:
     markers.json does not keep it for stickers; the starting point of
     variance component estimation), and whether estimation leaves either part as
     given (``hold_sticker_normal``, ``hold_sticker_tangent``; with both, also
-    stickers without a normal), and the photogrammetry settings below. The
+    stickers without a normal), which kinds of observation are used (``use_cones``,
+    ``use_stickers``, ``use_edges``, ``use_photogrammetry``), and the photogrammetry settings below. The
     sticker defaults were estimated from 27 stickers
     seen by several scans with cones and edges (2026-11).
     """
@@ -153,6 +154,12 @@ class RegistrationParams:
     sticker_sigma_tangent_mm: float = 0.21
     hold_sticker_normal: bool = False
     hold_sticker_tangent: bool = False
+    # The kinds of observation Adjust uses (to see which pulls the registration): cones (and
+    # other non-sticker markers), stickers, ICP edges; photogrammetry below. A kind left out
+    # gets no variance factor.
+    use_cones: bool = True
+    use_stickers: bool = True
+    use_edges: bool = True
     # Photogrammetry (registration/photogrammetry.json, matched in
     # photogrammetry_matches.json): used when both files are there.
     use_photogrammetry: bool = True

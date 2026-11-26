@@ -66,6 +66,7 @@ __all__ = [
     "PhotoResidual",
     "PhotoResult",
     "ScanDiagnostics",
+    "UndeterminedScans",
     "adjust",
     "marker_class_key",
     "point_to_plane_information",
@@ -78,6 +79,15 @@ PHOTO = "photogrammetry"
 # Relative eigenvalue (after Jacobi scaling) below which the normal matrix is
 # treated as singular: some scan / marker is not determined by the data.
 _SINGULAR_REL = 1e-12
+
+
+class UndeterminedScans(ValueError):
+    """The observations leave these scans' positions undetermined: not linked to a fixed scan,
+    or linked too weakly (``scans``: their ids). Adjusting without them is the caller's choice."""
+
+    def __init__(self, message: str, scans):
+        super().__init__(message)
+        self.scans = tuple(scans)
 
 
 @dataclass(frozen=True)
@@ -481,7 +491,7 @@ def adjust(
     hops = _hops(enabled, fixed, obs, pairs, () if ph is None else ph["markers"])
     unlinked = [s for s in enabled if s not in hops]
     if unlinked:
-        raise ValueError(f"scans not linked to a fixed scan: {', '.join(unlinked)}")
+        raise UndeterminedScans(f"scans not linked to a fixed scan: {', '.join(unlinked)}", unlinked)
 
     centers_xyz = _centers(enabled, obs, centers)
     if origin is None:
@@ -670,7 +680,7 @@ def adjust(
         iterations=iterations,
         converged=converged,
         sigma0_sq=sigma0_sq,
-        classes=stats,
+        classes={c: st for c, st in stats.items() if st.count > 0},  # only the kinds observed
         scans=scan_diag,
         edges=edge_res,
         observations=obs_res,
@@ -768,19 +778,25 @@ def _check_singular(N, free, marker_names, ph=None):
     names += [f"marker {m}[{k}]" for m in marker_names for k in "xyz"]
     if ph is not None:
         names += [f"photogrammetry[{k}]" for k in ("rx", "ry", "rz", "tx", "ty", "tz", "scale")[: ph["width"]]]
-    bad = [names[i] for i in np.flatnonzero(d <= 0)]
-    if bad:
-        raise ValueError(f"unknowns with no observation: {', '.join(bad)}")
+    zero = np.flatnonzero(d <= 0)
+    if zero.size:
+        message = f"unknowns with no observation: {', '.join(names[i] for i in zero)}"
+        weak = list(dict.fromkeys(free[i // 6] for i in zero if i < 6 * len(free)))
+        if weak:
+            raise UndeterminedScans(message, weak)
+        raise ValueError(message)
     D = 1.0 / np.sqrt(d)
     Ns = N * D[:, None] * D[None, :]
     w, v = np.linalg.eigh(Ns)
     if w[0] < _SINGULAR_REL * w[-1]:
         null = np.abs(v[:, 0])
         idx = np.flatnonzero(null > 0.3 * null.max())
-        raise ValueError(
-            "the data leave some unknowns undetermined (e.g. a scan linked only by "
-            "collinear markers or by parallel planes): " + ", ".join(names[i] for i in idx)
-        )
+        message = ("the data leave some unknowns undetermined (e.g. a scan linked only by "
+                   "collinear markers or by parallel planes): " + ", ".join(names[i] for i in idx))
+        weak = list(dict.fromkeys(free[i // 6] for i in idx if i < 6 * len(free)))
+        if weak:
+            raise UndeterminedScans(message, weak)
+        raise ValueError(message)
 
 
 def _hops(enabled, fixed, obs, pairs, photo_markers=()) -> dict[str, int]:

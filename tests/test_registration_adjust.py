@@ -331,7 +331,7 @@ def test_anisotropic_sticker_weights_estimate_the_poses_better():
         b = adjust(_scanset(ids), _sticker_markers(truth, world, sigma_n=0.03, sigma_t=0.2, **kw))
         iso.append(_max_point_error(a, truth, centers))
         aniso.append(_max_point_error(b, truth, centers))
-        assert set(b.classes) == {"markers", "markers:sticker:normal", "markers:sticker:tangent", "edges"}
+        assert set(b.classes) == {"markers:sticker:normal", "markers:sticker:tangent"}  # no cones, no edges: not reported
     assert np.mean(aniso) < 0.65 * np.mean(iso)   # 0.50 on these seeds
 
 
@@ -358,10 +358,10 @@ def test_stickers_without_a_normal_and_cones_stay_isotropic():
     plain = [Observation(o.scan, o.marker, o.xyz, kind="sticker", sigma_mm=0.1)
              for o in _markers(truth, world).observations]
     res = adjust(_scanset(ids), MarkerSet(plain))
-    assert set(res.classes) == {"markers", "markers:sticker", "edges"}
+    assert set(res.classes) == {"markers:sticker"}  # kinds not observed are not reported
     assert res.classes["markers:sticker"].dof == 3 * len(plain)
     cones = adjust(_scanset(ids), _markers(truth, world))
-    assert set(cones.classes) == {"markers", "edges"}
+    assert set(cones.classes) == {"markers"}
 
 
 def test_sticker_residuals_split_along_the_normal_and_in_the_face():

@@ -351,7 +351,7 @@ def test_sticker_class_gets_its_own_variance_factor():
                                    sigma_mm=0.05 if sticker else None))
     scans = ScanSet([Scan("s1", "a.ply", fixed=True), Scan("s2", "b.ply")])
     res = adjust(scans, MarkerSet(obs, sigma_mm=0.02), variance_components=True)
-    assert set(res.classes) == {"markers", "markers:sticker", "edges"}
+    assert set(res.classes) == {"markers", "markers:sticker"}  # no edges: not reported
     assert res.classes["markers:sticker"].count == 20
     assert res.classes["markers:sticker"].weight_scale == pytest.approx(0.25, rel=0.6)  # (0.05/0.1)^2
     assert res.classes["markers"].weight_scale == pytest.approx(1.0, rel=0.6)

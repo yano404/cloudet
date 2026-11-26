@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import copy
 import json
 
@@ -609,8 +611,12 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
     root = _project(tmp_path, photo=True)
     before = (root / "registration" / "transforms.json").read_text()
 
-    def cut(*a, **k):
-        raise OSError("disk full")
+    real = run_mod.write_json_atomic
+
+    def cut(path, *a, **k):
+        if Path(path).name == "transforms.json":
+            raise OSError("disk full")
+        return real(path, *a, **k)
 
     monkeypatch.setattr(run_mod, "write_json_atomic", cut)
     with pytest.raises(OSError):
@@ -619,6 +625,9 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
     assert (root / "registration" / "transforms.json").read_text() == before
     with pytest.raises(ValueError, match="different adjustments"):
         run_multiscan_reduction(root, _recipe())  # the new covariance files with the old transforms.json
+    run_mod._recover_previous(root)  # what the next Adjust (or Restore) does first: the files in use made whole
+    assert (root / "registration" / "transforms.json").read_text() == before
+    run_multiscan_reduction(root, _recipe())
 
 
 

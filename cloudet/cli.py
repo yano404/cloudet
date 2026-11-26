@@ -3,7 +3,7 @@
 Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
-    cloudet register <project> [--force] [--adjust-only] [--[no-]hold-sticker-normal] …
+    cloudet register <project> [--force] [--adjust-only] [--no-cones|--no-stickers|--no-edges|--no-photogrammetry] [--leave-out-undetermined] [--restore-previous] [--[no-]hold-sticker-normal] …
     cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …] | compare-centres [--json FILE]
     cloudet evaluate-faces <project> [--phase measure] [--limit-um 100] [--json FILE]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
@@ -95,6 +95,19 @@ def build_register_parser() -> argparse.ArgumentParser:
               "Alone it computes nothing (it says so, and warns when the saved ICP edges no longer "
               "match the clouds or the ICP settings); with --adjust-only / --force it reports after them"),
     )
+    k = p.add_argument_group(
+        "kinds of observation",
+        "leave a kind out of this run (settings.json unchanged; recorded in transforms.json)",
+    )
+    for kind, what in (("cones", "the cones (and other non-sticker markers)"), ("stickers", "the stickers"),
+                       ("edges", "the ICP edges"), ("photogrammetry", "the photogrammetry points")):
+        k.add_argument(f"--no-{kind}", action="store_true", help=f"adjust without {what}")
+    k.add_argument("--leave-out-undetermined", action="store_true",
+                   help="when the kinds used leave some scans undetermined, adjust without them "
+                        "(they get no transform); otherwise they are listed and nothing is written")
+    p.add_argument("--restore-previous", action="store_true",
+                   help="swap the adjustment in use and the one before the last Adjust (registration/previous/); "
+                        "nothing is computed")
     g = p.add_argument_group(
         "sticker noise",
         "override the settings for this run (recorded in transforms.json, settings.json unchanged)",
@@ -842,12 +855,25 @@ def _run_register(argv: list[str]) -> int:
     import numpy as np
 
     from cloudet.project.store import load_settings
-    from cloudet.registration.run import adjust_project, compute_edges, transforms_path
+    from cloudet.registration.run import (
+        UndeterminedScans, adjust_project, compute_edges, kinds_text, observation_kinds, transforms_path,
+    )
 
     from dataclasses import replace
 
     args = build_register_parser().parse_args(argv)
     project = Path(args.project_dir)
+    if args.restore_previous:
+        from cloudet.registration.run import restore_previous
+
+        try:
+            doc = restore_previous(project)
+        except (OSError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        print(f"restored the adjustment of {doc.get('created', '?')} "
+              f"({kinds_text(doc)}); the one replaced is kept as previous")
+        return 0
     params = load_settings(project).registration
     overrides = {
         key: value
@@ -859,6 +885,8 @@ def _run_register(argv: list[str]) -> int:
         )
         if value is not None
     }
+    overrides |= {f"use_{kind}": False for kind in ("cones", "stickers", "edges", "photogrammetry")
+                  if getattr(args, f"no_{kind}")}
     for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"):
         if key in overrides and not overrides[key] > 0:
             print(f"error: {key} must be positive", file=sys.stderr)
@@ -880,10 +908,21 @@ def _run_register(argv: list[str]) -> int:
                 force=args.force,
                 progress=lambda msg, frac: print(f"[{frac:4.0%}] {msg}", flush=True),
             )
-        res = adjust_project(project, params, edges)
+        try:
+            res = adjust_project(project, params, edges)
+        except UndeterminedScans as e:
+            if not args.leave_out_undetermined:
+                print(f"error: with these kinds of observation ({kinds_text({'used_observations': observation_kinds(params)})}) "
+                      f"the positions of {', '.join(e.scans)} are not determined; nothing was written. "
+                      "--leave-out-undetermined adjusts without them.", file=sys.stderr)
+                return 1
+            print(f"leaving out {', '.join(e.scans)} (not determined by these kinds of observation)")
+            res = adjust_project(project, params, edges, exclude=e.scans)
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
+          + (f"; left out (no transform): {', '.join(res.excluded)}" if res.excluded else ""))
     for (a, b), (ok, why) in res.edge_status.items():
         print(f"  edge {a} -> {b}: {'used' if ok else 'not used (' + why + ')'}")
     adj = res.adjustment

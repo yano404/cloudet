@@ -44,11 +44,18 @@ from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.workers import Worker
 from cloudet.registration.run import (
     EDGE_KEYS,
+    OBSERVATION_KINDS,
     EdgeSet,
+    UndeterminedScans,
     adjust_project,
     compute_edges,
+    has_previous,
+    kinds_text,
     load_edges,
+    load_previous,
     load_registration,
+    observation_kinds,
+    restore_previous,
 )
 from cloudet.registration.photogrammetry import (
     UNITS,
@@ -89,8 +96,15 @@ PHOTO_NUMBER_FIELDS = (
     ("photogrammetry_match_mm", "Match within mm", 2, 0.01, 1000.0,
      "A photogrammetry point and a sticker farther apart than this (after the similarity) are not paired."),
 )
+# The kinds of observation Adjust uses (the "Use" row): field -> tooltip.
+USE_TIPS = {
+    "use_cones": "Adjust with the cones (and other markers that are not stickers).",
+    "use_stickers": "Adjust with the stickers. The photogrammetry is tied to the scans through them: "
+                    "without stickers it has nothing to hold on to.",
+    "use_edges": "Adjust with the used ICP edges.",
+    "use_photogrammetry": "Adjust with the matched photogrammetry points (when there are any).",
+}
 PHOTO_CHECK_FIELDS = (
-    ("use_photogrammetry", "Use photogrammetry", "Adjust with the matched photogrammetry points (when there are any)."),
     ("photogrammetry_fixed_scale", "Hold photo scale",
      "Hold the photogrammetry scale at 1 (same units as the scans); otherwise it is estimated."),
     ("hold_photogrammetry", "Hold photo σ", "Variance components leave the photogrammetry noise as given."),
@@ -251,6 +265,20 @@ class RegistrationPanel:
             grid.addWidget(cb, row + k // 2, 2 * (k % 2), 1, 2)
             self.rg_inputs[name] = cb
         lay.addLayout(grid)
+        use = QHBoxLayout()
+        use.setSpacing(8)
+        lab = QLabel("Use")
+        lab.setToolTip("The kinds of observation Adjust uses: leave one out to see what it pulls. "
+                       "A kind left out gets no variance factor.")
+        use.addWidget(lab)
+        for _key, name, label in OBSERVATION_KINDS:
+            cb = QCheckBox(label[0].upper() + label[1:])
+            cb.setToolTip(USE_TIPS[name])
+            cb.toggled.connect(lambda _=None: self._rg_on_form_changed())
+            use.addWidget(cb)
+            self.rg_inputs[name] = cb
+        use.addStretch(1)
+        lay.addLayout(use)
         note = QLabel("* recomputes the ICP edges; the others apply at Adjust.")
         note.setObjectName("muted")
         lay.addWidget(note)
@@ -279,6 +307,12 @@ class RegistrationPanel:
         )
         self.rg_adjust_btn.clicked.connect(lambda: self.win._guard(self._rg_adjust))
         btns.addWidget(self.rg_adjust_btn)
+        self.rg_restore_btn = QPushButton("Restore previous")
+        self.rg_restore_btn.setObjectName("secondaryBtn")
+        self.rg_restore_btn.setToolTip("Swap the adjustment in use and the one before the last Adjust "
+                                       "(the one replaced is kept: press again to swap back).")
+        self.rg_restore_btn.clicked.connect(lambda: self.win._guard(self._rg_restore))
+        btns.addWidget(self.rg_restore_btn)
         btns.addStretch(1)
         lay.addLayout(btns)
         self.rg_progress = QProgressBar()
@@ -598,6 +632,12 @@ class RegistrationPanel:
         n = len(self.win.scans_panel.project_scan_ids()) if self.win._ms_root is not None else 0
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
+        prev = load_previous(self.win._ms_root) if self.win._ms_root is not None else None
+        self.rg_restore_btn.setEnabled(not running and prev is not None)
+        self.rg_restore_btn.setToolTip(
+            "Swap the adjustment in use and the one before the last Adjust (the one replaced is kept: "
+            "press again to swap back)." + ("" if prev is None else
+                                            f"\nPrevious: {_when(prev)}, {kinds_text(prev)}" + _left_out(prev)))
         self.rg_cancel_btn.setVisible(running)
         self.rg_progress.setVisible(running)
 
@@ -635,7 +675,9 @@ class RegistrationPanel:
         for i, sid in enumerate(sids):
             d = diag.get(sid)
             if d is None:
-                cells = (sid, "", "", "", "not in the last adjustment" if doc else "")
+                why = ("left out: not determined by the observations used" if sid in doc.get("excluded_scans", [])
+                       else "not in the last adjustment" if doc else "")
+                cells = (sid, "", "", "", why)
                 grey = True
             elif d.get("fixed"):
                 cells = (sid, "0", "fixed", "", "")
@@ -670,9 +712,8 @@ class RegistrationPanel:
                 + (f" (w÷{c['weight_scale']:.2f})" if abs(c.get("weight_scale", 1.0) - 1.0) > 1e-6 else "")
                 for k, c in doc.get("classes", {}).items()
             )
-            when = doc.get("created", "").replace("T", " ")[:16]
             conv = "" if doc.get("converged", True) else "  NOT CONVERGED"
-            parts.append(f"Last adjustment {when}: {cls}{conv}")
+            parts.append(f"Last adjustment {_when(doc)} with {kinds_text(doc)}{_left_out(doc)}: {cls}{conv}")
             if doc.get("params") and self._rg_changed_since(doc["params"]):
                 parts.append("(settings changed since; Adjust again)")
         self.rg_summary.setText("  ".join(parts))
@@ -737,7 +778,15 @@ class RegistrationPanel:
         self._rg_save_params(params)
         edges = self._rg_edges if self._rg_edges is not None else EdgeSet()
         try:
-            res = adjust_project(self.win._ms_root, params, edges)
+            try:
+                res = adjust_project(self.win._ms_root, params, edges)
+            except UndeterminedScans as e:
+                if not self._rg_ask_leave_out(e.scans, params):
+                    self.rg_summary.setText(f"Not adjusted: with {kinds_text({'used_observations': observation_kinds(params)})} "
+                                            f"the positions of {', '.join(e.scans)} are not determined.")
+                    self.win._status("not adjusted: some scans are not determined by the observations used")
+                    return
+                res = adjust_project(self.win._ms_root, params, edges, exclude=e.scans)
         except ValueError as e:
             self.rg_summary.setText(f"Adjustment failed: {e}")
             self.win._status(f"adjustment failed: {e}")
@@ -747,5 +796,39 @@ class RegistrationPanel:
         n_obs = len(res.adjustment.observations)
         note = ("; hand-entered markers not exported yet are not used (Export markers…)"
                 if self.win.scans_panel.markers_unexported() else "")
+        left = f"; left out (no position): {', '.join(res.excluded)}" if res.excluded else ""
         self.win._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations "
-                         f"and {n_used} edges{note}")
+                         f"and {n_used} edges{left}{note}")
+
+    def _rg_ask_leave_out(self, scans, params) -> bool:
+        """Ask whether to adjust without the scans the observations used leave undetermined."""
+        box = QMessageBox(self.win)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Scans not determined")
+        box.setText(f"With {kinds_text({'used_observations': observation_kinds(params)})}, the positions of "
+                    f"{', '.join(scans)} are not determined (nothing links them to the fixed scan, "
+                    "or too weakly).")
+        box.setInformativeText("Adjust without them? They get no position in this result "
+                               "(the scan table and Review say so). Nothing has been written yet.")
+        go = box.addButton("Adjust without them", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(go)
+        box.exec()
+        return box.clickedButton() is go
+
+    def _rg_restore(self) -> None:
+        if self.win._ms_root is None:
+            raise UserError("not a multi-scan project")
+        doc = restore_previous(self.win._ms_root)
+        self.reload_registration()
+        self.win._status(f"restored the adjustment of {_when(doc)} ({kinds_text(doc)}); "
+                         "the one replaced is kept as previous")
+
+
+def _when(doc: dict) -> str:
+    return doc.get("created", "").replace("T", " ")[:16]
+
+
+def _left_out(doc: dict) -> str:
+    left = doc.get("excluded_scans") or []
+    return f"; left out: {', '.join(left)}" if left else ""

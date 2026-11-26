@@ -1035,6 +1035,7 @@ class MultiScanPanel:
         t.clear()
         shown = self._ms_overlay_ids
         sids = self.project_scan_ids() if self.win._ms_root is not None else []
+        left_out = set((self.win._rg_doc or {}).get("excluded_scans") or [])
         if self.win._ms_root is not None and not sids:
             item = QTreeWidgetItem(["No scans yet: Add scans →", "", ""])
             item.setFlags(Qt.NoItemFlags)
@@ -1063,6 +1064,11 @@ class MultiScanPanel:
             else:
                 item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.Checked if sid in shown else Qt.Unchecked)
+            if sid in left_out:
+                item.setText(0, item.text(0) + "  (no position)")
+                item.setForeground(0, QColor("#b45309"))
+                item.setToolTip(0, "The last adjustment left this scan out: the observations it used do not "
+                                   "determine its position (Registration dock).")
             t.addTopLevelItem(item)
             if sid == selected:
                 item.setSelected(True)
@@ -1088,6 +1094,7 @@ class MultiScanPanel:
             {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()} if doc else {}
         )
         self._ms_sync_phase_ui()
+        self._ms_fill_scan_list()  # scans the adjustment left out are marked
         self._ms_draw_overlays()
         self._markers_fill()  # the residual columns
         self.win.review_panel.on_registration_changed()

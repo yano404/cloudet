@@ -282,7 +282,33 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
 
     save_settings(root, CloudetSettings(registration=replace(PARAMS, min_blocks=10**6)))
     assert main(["register", str(root), "--adjust-only"]) == 1
-    assert "not linked" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "positions of b, c are not determined; nothing was written" in err and "--leave-out-undetermined" in err
+
+
+def test_cli_leaves_kinds_and_undetermined_scans_out_and_restores_the_previous(project, tmp_path, capsys):
+    from cloudet.cli import main
+    from cloudet.project.store import CloudetSettings
+
+    root = _with_stickers(project, tmp_path)
+    _stickers_of(root, lambda o: o.scan != "c")
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    assert main(["register", str(root), "--adjust-only"]) == 0
+    first, before = _ids(root)
+    capsys.readouterr()
+    assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 1
+    assert "positions of c are not determined" in capsys.readouterr().err
+    assert _ids(root) == (first, before)  # nothing moved
+    assert main(["register", str(root), "--adjust-only", "--no-edges", "--leave-out-undetermined"]) == 0
+    out = capsys.readouterr().out
+    assert "leaving out c" in out and "observations: cones, stickers, photogrammetry; left out (no transform): c" in out
+    assert "edge a -> b: not used (edges not used)" in out
+    second, prev = _ids(root)
+    assert prev == first and load_registration(root)["excluded_scans"] == ["c"]
+    assert load_settings(root).registration == PARAMS  # the run's choice is not saved
+    assert main(["register", str(root), "--restore-previous"]) == 0
+    assert "(cones, stickers, ICP edges, photogrammetry)" in capsys.readouterr().out
+    assert _ids(root) == (first, second)
 
 
 def test_edges_left_after_a_cancelled_run_are_stale(project, tmp_path):
@@ -480,6 +506,138 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
     assert rec.acceptance(PARAMS) == (False, "no overlap")
 
 
+# ---------------------------------------------------------------- the kinds used, scans left out, the previous one
+
+
+def _stickers_of(root, keep):
+    """Keep only the sticker observations ``keep(obs)`` says to."""
+    from dataclasses import replace
+
+    from cloudet.registration.markers import load_markers, save_markers
+
+    ms = load_markers(root)
+    save_markers(root, replace(ms, observations=[o for o in ms.observations if keep(o)]))
+
+
+def test_kinds_of_observation_left_out_are_not_used_nor_reported(project, tmp_path):
+    from dataclasses import replace
+
+    root = _with_stickers(project, tmp_path)
+    no_edges = adjust_project(root, replace(PARAMS, use_edges=False), project[1], save=False)
+    assert set(no_edges.adjustment.classes) == {"markers:sticker:normal", "markers:sticker:tangent"}
+    assert no_edges.adjustment.edges == []
+    assert {why for _, why in no_edges.edge_status.values()} == {"edges not used"}
+    no_stickers = adjust_project(root, replace(PARAMS, use_stickers=False), project[1], save=False)
+    assert set(no_stickers.adjustment.classes) == {"edges"} and no_stickers.adjustment.observations == []
+    both = adjust_project(root, PARAMS, project[1])
+    assert set(both.adjustment.classes) == {"markers:sticker:normal", "markers:sticker:tangent", "edges"}
+    doc = load_registration(root)
+    assert doc["used_observations"] == {"cones": True, "stickers": True, "edges": True, "photogrammetry": True}
+    assert doc["excluded_scans"] == []
+
+
+def test_scans_the_kinds_used_leave_undetermined_are_named_and_can_be_left_out(project, tmp_path):
+    from dataclasses import replace
+
+    from cloudet.registration.run import UndeterminedScans
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    _stickers_of(root, lambda o: o.scan != "c")  # c is linked by its edges only
+    p = replace(PARAMS, use_edges=False)
+    with pytest.raises(UndeterminedScans) as e:
+        adjust_project(root, p, project[1])
+    assert e.value.scans == ("c",)
+    assert not transforms_path(root).exists()  # nothing written
+    res = adjust_project(root, p, project[1], exclude=["c"])
+    assert res.excluded == ("c",) and set(res.adjustment.transforms) == {"a", "b"}
+    doc = load_registration(root)
+    assert doc["excluded_scans"] == ["c"] and set(doc["transforms"]) == {"a", "b"}
+    assert doc["used_observations"]["edges"] is False
+    with_edges = adjust_project(root, PARAMS, project[1], exclude=["c"], save=False)
+    assert {p: why for p, (ok, why) in with_edges.edge_status.items() if "c" in p} == {
+        ("a", "c"): "scan left out", ("b", "c"): "scan left out"}
+    with pytest.raises(ValueError, match="fixed"):
+        adjust_project(root, PARAMS, project[1], exclude=["a"], save=False)
+
+
+def _unadjusted(root):
+    """``root`` without the adjustment the module's earlier tests saved in the shared project."""
+    import shutil
+
+    reg = root / "registration"
+    for f in list(reg.glob("transforms*.json")) + list(reg.glob("covariance*.npz")):
+        f.unlink()
+    shutil.rmtree(reg / "previous", ignore_errors=True)
+    return root
+
+
+def _ids(root):
+    from cloudet.registration.run import load_previous
+
+    cur, prev = load_registration(root), load_previous(root)
+    return (cur or {}).get("adjustment_id"), (prev or {}).get("adjustment_id")
+
+
+def test_adjust_keeps_the_one_before_and_restore_swaps_them(project, tmp_path):
+    from dataclasses import replace
+
+    from cloudet.registration.run import has_previous, previous_dir, restore_previous
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    adjust_project(root, PARAMS, project[1])
+    first, prev = _ids(root)
+    assert prev is None and not has_previous(root)
+    adjust_project(root, replace(PARAMS, use_edges=False), project[1])
+    second, prev = _ids(root)
+    assert prev == first and second != first
+    assert (previous_dir(root) / "covariance.npz").is_file()
+    doc = restore_previous(root)
+    assert doc["adjustment_id"] == first and _ids(root) == (first, second)
+    assert load_registration(root)["used_observations"]["edges"] is True
+    import numpy as np  # the covariance in use is the restored one's
+    with np.load(root / "registration" / "covariance.npz") as z:
+        assert str(z["adjustment_id"]) == first
+    restore_previous(root)
+    assert _ids(root) == (second, first)
+    reg = root / "registration"
+    assert sorted(p.name for p in reg.iterdir() if p.name.startswith("previous")) == ["previous"]
+
+
+def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
+    import shutil
+    from dataclasses import replace
+
+    from cloudet.registration import run as r
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    adjust_project(root, PARAMS, project[1])
+    first, _ = _ids(root)
+    reg = root / "registration"
+    # 1. cut after the new covariance was written, before transforms.json: the one in use is put back whole
+    other = adjust_project(root, replace(PARAMS, use_edges=False), project[1], save=False)
+    assert r._stage_current(root)
+    np.savez(reg / "covariance.npz", covariance=np.zeros((1, 1)), adjustment_id=np.array("mixed"))
+    r._recover_previous(root)
+    with np.load(reg / "covariance.npz") as z:
+        assert str(z["adjustment_id"]) == first
+    assert not (reg / "previous.new").exists() and _ids(root) == (first, None)
+    # 2. cut after the new one was written, before previous.new/ replaced previous/: finished
+    assert r._stage_current(root)
+    r.save_registration(root, other)
+    second, _ = _ids(root)
+    r._recover_previous(root)
+    assert _ids(root) == (second, first)
+    # 3. cut between the two renames of the commit: previous.old/ is put back
+    os.rename(reg / "previous", reg / "previous.old")
+    r._recover_previous(root)
+    assert _ids(root) == (second, first)
+    # 4. staging cut short (no complete.json): dropped, nothing else touched
+    (reg / "previous.new").mkdir()
+    shutil.copyfile(reg / "transforms.json", reg / "previous.new" / "transforms.json")
+    r._recover_previous(root)
+    assert not (reg / "previous.new").exists() and _ids(root) == (second, first)
+
+
 # ---------------------------------------------------------------- GUI
 
 pytest.importorskip("PySide6")
@@ -562,8 +720,11 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     win.registration_panel.rg_inputs["min_inliers"].setValue(10**8 - 1)
     assert {win.registration_panel.rg_edge_table.item(i, 2).text() for i in range(3)} == {"no"}
     assert "0 used" in win.registration_panel.rg_summary.text()
+    asked = []
+    win.registration_panel._rg_ask_leave_out = lambda scans, params: asked.append(scans) or False
     win.registration_panel._rg_adjust()
-    assert "Adjustment failed" in win.registration_panel.rg_summary.text() and "not linked" in win.registration_panel.rg_summary.text()
+    assert asked == [("b", "c")]
+    assert "Not adjusted" in win.registration_panel.rg_summary.text() and "b, c" in win.registration_panel.rg_summary.text()
     assert load_settings(root).registration.min_inliers == 10**8 - 1
 
     win.registration_panel.rg_inputs["min_inliers"].setValue(PARAMS.min_inliers)
@@ -594,6 +755,44 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert win.scans_panel.sc_reg_cb.isChecked() and not win.scans_panel.sc_reg_cb.isEnabled()
     assert win.registration_dock.isHidden() and win.markers_dock.isHidden()
     np.testing.assert_allclose(win.scans_panel._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
+
+
+def test_registration_dock_uses_the_kinds_checked_leaves_out_and_restores(qapp, project, tmp_path):
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    _stickers_of(root, lambda o: o.scan != "c")  # c: linked by its edges only
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    win = _Harness(root)
+    panel = win.registration_panel
+    for name in ("use_cones", "use_stickers", "use_edges", "use_photogrammetry"):
+        assert panel.rg_inputs[name].isChecked()
+    assert not panel.rg_restore_btn.isEnabled()
+    panel._rg_adjust()
+    first = load_registration(root)["adjustment_id"]
+    assert "with cones, stickers, ICP edges, photogrammetry:" in panel.rg_summary.text()
+    assert panel.rg_restore_btn.isEnabled() is False  # nothing before it
+
+    panel.rg_inputs["use_edges"].setChecked(False)
+    assert load_settings(root).registration.use_edges is False  # a setting, saved
+    panel._rg_ask_leave_out = lambda scans, params: scans == ("c",)
+    panel._rg_adjust()
+    doc = load_registration(root)
+    assert doc["excluded_scans"] == ["c"] and "c" not in doc["transforms"]
+    assert "with cones, stickers, photogrammetry; left out: c:" in panel.rg_summary.text()
+    assert "edges" not in panel.rg_summary.text().split(":", 2)[-1]  # no variance factor for edges
+    row = {panel.rg_scan_table.item(i, 0).text(): i for i in range(panel.rg_scan_table.rowCount())}["c"]
+    assert panel.rg_scan_table.item(row, 4).text() == "left out: not determined by the observations used"
+    assert "c" not in win.scans_panel._ms_transforms
+    tree = {win.scans_panel.sc_tree.topLevelItem(i).data(0, Qt.UserRole): win.scans_panel.sc_tree.topLevelItem(i)
+            for i in range(win.scans_panel.sc_tree.topLevelItemCount())}
+    assert tree["c"].text(0).endswith("(no position)") and not tree["b"].text(0).endswith("(no position)")
+    assert panel.rg_restore_btn.isEnabled() and "ICP edges" in panel.rg_restore_btn.toolTip()
+
+    panel._rg_restore()
+    assert load_registration(root)["adjustment_id"] == first and "c" in win.scans_panel._ms_transforms
+    assert "with cones, stickers, ICP edges, photogrammetry:" in panel.rg_summary.text()
+    assert "left out: c" in panel.rg_restore_btn.toolTip()  # the one swapped out, kept
+    panel._rg_restore()
+    assert load_registration(root)["excluded_scans"] == ["c"]
 
 
 def test_compute_edges_runs_one_at_a_time(qapp, project, monkeypatch):
