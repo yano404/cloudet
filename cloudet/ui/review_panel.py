@@ -135,6 +135,7 @@ class ReviewPanel:
         self._recompute_queued = False
         self._zoom_drawn = None
         self._zoom_camera_set = False
+        self._zoom_refit = False
         self._started = False
         self._root = None  # the project the state belongs to
         self._cand_camera = None  # (view_dir, view_up) when P found the candidates
@@ -717,6 +718,7 @@ class ReviewPanel:
 
     def _k_changed(self) -> None:
         self.k = int(self.k_combo.currentData())
+        self._zoom_refit = True  # the heights changed scale: fit them again (the direction is kept)
         self._draw_zoom()
 
     def _bins_toggled(self, on: bool) -> None:
@@ -1039,6 +1041,12 @@ class ReviewPanel:
             z.camera.position = tuple(c + d * look)
             z.camera.up = (0.0, 0.0, 1.0)
             self._zoom_camera_set = True
+            self._zoom_refit = True
+        if self._zoom_refit:  # fit the face and most heights (a few stray points do not count)
+            hz = [g.uvh[:, 2] for g in drawn if len(g.uvh)]
+            lo_h, hi_h = (np.quantile(np.concatenate(hz), [0.002, 0.998]) * k) if hz else (0.0, 0.0)
+            z.reset_camera(bounds=(lo_u, hi_u, lo_v, hi_v, min(lo_h, 0.0), max(hi_h, 0.0)))
+            self._zoom_refit = False
         z.render()
 
 
