@@ -1071,6 +1071,37 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     assert not next(p for p in load_matches(root).pairs if p.photo == photo).excluded
 
 
+def test_registration_dock_import_shows_what_the_cli_prints(qapp, tmp_path, capsys):
+    """Import CSV… and `cloudet photogrammetry import` read through the same function and
+    describe the points alike: count, own sigmas, and two names on one point."""
+    from cloudet.cli import main
+    from cloudet.registration.photogrammetry import load_photogrammetry
+
+    root, _truth, win, csv = _photo_dock(tmp_path)
+    rows = csv.read_text().splitlines()[1:]
+    q = rows[0].split(",")
+    dup = ["DUP", q[1], q[2], str(float(q[3]) + 0.0003)]     # 0.3 mm from the first point (m)
+    text = "Point Label,X (m),Y (m),Z (m),Sigma X,Sigma Y,Sigma Z\n"
+    text += "".join(r + (",0.1,0.1,0.2" if k % 2 else "") + "\n" for k, r in enumerate(rows)) + ",".join(dup) + "\n"
+    real = tmp_path / "photo_points.csv"
+    real.write_text(text)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel.rg_inputs["photogrammetry_sigma_mm"].setValue(0.2)
+    panel._rg_photo_import(real)
+    assert len(load_photogrammetry(root).points) == 31
+    summary = panel.rg_photo_summary.text()
+    assert "31 points, 15 with their own sigma; 16 take the default sigma (0.2 mm)." in summary
+    assert f"⚠ {q[0]} and DUP are 0.30 mm apart" in summary
+    assert "1 warning(s)" in win.messages[-1] and "31 points (m)" in win.messages[-1]
+
+    capsys.readouterr()
+    assert main(["photogrammetry", str(root), "import", str(real), "--units", "m"]) == 0
+    out = capsys.readouterr().out
+    assert "read 31 points (m), 15 with their own sigma; 16 take the default sigma" in out
+    assert f"  warning: {q[0]} and DUP are 0.30 mm apart" in out
+
+
 def test_registration_dock_matches_from_three_pairs_given_by_hand(qapp, tmp_path):
     from cloudet.registration.photogrammetry import load_matches
 

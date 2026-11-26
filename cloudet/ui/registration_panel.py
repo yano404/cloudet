@@ -53,6 +53,7 @@ from cloudet.registration.run import (
 from cloudet.registration.photogrammetry import (
     UNITS,
     PhotoSet,
+    describe_photogrammetry,
     load_matches,
     load_photogrammetry,
     match_project,
@@ -414,8 +415,11 @@ class RegistrationPanel:
         save_photogrammetry(root, PhotoSet(points))
         self._rg_fill_photo()
         stale = load_matches(root) is not None
-        self.win._status(f"photogrammetry: {len(points)} points read ({params.photogrammetry_units}); press Match"
-                         + (" (pairs of points that changed stop Adjust until then)" if stale else ""))
+        lines = describe_photogrammetry(points, units=params.photogrammetry_units,
+                                        default_sigma_mm=params.photogrammetry_sigma_mm)
+        n_warn = len(lines) - 1
+        self.win._status(f"photogrammetry: {lines[0]} read" + (f"; {n_warn} warning(s)" if n_warn else "")
+                         + "; press Match" + (" (pairs of points that changed stop Adjust until then)" if stale else ""))
 
     def _rg_photo_match(self, pairs=None) -> None:
         root = self.win._ms_root
@@ -473,7 +477,11 @@ class RegistrationPanel:
         if points is None:
             parts.append("No photogrammetry points (Import CSV…).")
         else:
-            parts.append(f"{len(points.points)} points.")
+            # the same lines as `cloudet photogrammetry import` prints, from the saved points
+            box = (self.rg_inputs or {}).get("photogrammetry_sigma_mm")
+            lines = describe_photogrammetry(points.points, default_sigma_mm=None if box is None else box.value())
+            parts.append(lines[0] + ".")
+            parts += [f"⚠ {w.removeprefix('warning: ')}" for w in lines[1:]]
         if res is not None:
             used = res.used_pairs()
             parts.append(f"{len(used)} matched (RMS {res.rms_mm * 1e3:.0f} µm, max {res.max_mm * 1e3:.0f} µm; "

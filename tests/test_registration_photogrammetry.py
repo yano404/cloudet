@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,9 +11,12 @@ import pytest
 from cloudet.registration.photogrammetry import (
     PhotoPoint,
     PhotoSet,
+    describe_photogrammetry,
     load_photogrammetry,
     parse_photogrammetry_text,
     photogrammetry_path,
+    photogrammetry_warnings,
+    read_photogrammetry_csv,
     save_photogrammetry,
 )
 
@@ -78,6 +82,104 @@ def test_points_from_csv_text_with_sigmas_use_and_note():
     assert d.xyz == (1500.0, 2500.0, 3500.0)
     with pytest.raises(ValueError, match="units"):
         parse_photogrammetry_text("D,1,2,3\n", units="parsec")
+
+
+REAL_HEADER = "Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z"
+REAL_CSV = Path("/example/projects/survey/photogrammetry/photo_points.csv")
+
+
+def _real_like(n=80, header=REAL_HEADER, sep=","):
+    rng = np.random.default_rng(3)
+    xyz = rng.uniform(-3000, 3000, (n, 3))
+    sig = rng.uniform(0.05, 0.4, (n, 3))
+    rows = [sep.join([f"ZPN1L{10 + k}", *(f"{v:.3f}" for v in xyz[k]), *(f"{v:.3f}" for v in sig[k])]) for k in range(n)]
+    return header.replace(",", sep) + "\n" + "\n".join(rows) + "\n", xyz, sig
+
+
+def test_the_photogrammetry_header_point_label_and_sigma_x_reads_with_sigmas(tmp_path):
+    """The delivered file's header (Point Label, X, Y, Z, Sigma X, Sigma Y, Sigma Z): all 80 with their own sigmas."""
+    text, xyz, sig = _real_like()
+    path = tmp_path / "photo_points.csv"
+    path.write_text(text)
+    pts = read_photogrammetry_csv(path)
+    assert len(pts) == 80 and pts[0].name == "ZPN1L10"
+    np.testing.assert_allclose([p.xyz for p in pts], np.round(xyz, 3))
+    np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
+    assert describe_photogrammetry(pts, units="mm", default_sigma_mm=0.2) == ["80 points (mm), all with their own sigma"]
+
+
+@pytest.mark.parametrize("header", [
+    "Point Label,X (mm),Y (mm),Z (mm),Sigma X (mm),Sigma Y (mm),Sigma Z (mm)",
+    "point-name, x [mm] , y [mm] , z [mm] ,std x,std y,std z",
+    "LABEL,X,Y,Z,SD_X,SD_Y,SD_Z",
+    "Point ID,X,Y,Z,σx,σy,σz",
+    "Target,X,Y,Z,Std. X,Std. Y,Std. Z",
+])
+def test_headers_with_units_case_and_spaces_are_recognised(header):
+    text, xyz, sig = _real_like(5, header)
+    pts = parse_photogrammetry_text(text)
+    np.testing.assert_allclose([p.xyz for p in pts], np.round(xyz, 3))
+    np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
+
+
+def test_tabs_and_a_utf8_bom_read_like_commas(tmp_path):
+    text, xyz, sig = _real_like(6, sep="\t")
+    path = tmp_path / "points.tsv"
+    path.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+    pts = read_photogrammetry_csv(path)
+    assert [p.name for p in pts][:2] == ["ZPN1L10", "ZPN1L11"]
+    np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
+    assert [p.name for p in parse_photogrammetry_text("﻿" + text)] == [p.name for p in pts]  # pasted, BOM kept
+
+
+def test_without_a_name_column_the_error_lists_the_headers_found_and_accepted():
+    with pytest.raises(ValueError) as e:
+        parse_photogrammetry_text("Nr.,X,Y,Z,Sigma X\n1,1,2,3,0.1\n")
+    msg = str(e.value)
+    assert "missing column(s): name" in msg
+    assert "'Nr.', 'X', 'Y', 'Z', 'Sigma X'" in msg       # what was found
+    assert "point_label" in msg and "label" in msg      # what is accepted
+
+
+def test_dx_is_not_taken_for_a_sigma():
+    (p,) = parse_photogrammetry_text("name,x,y,z,dx,dy,dz\nA,1,2,3,0.5,0.5,0.5\n")
+    assert p.covariance is None and p.sigma_mm is None
+
+
+def test_points_closer_than_1_mm_are_warned_and_still_read():
+    """ZBOXU15 / ZBOXR17 in the delivered file: one point, two names, 0.17 mm apart."""
+    text = (REAL_HEADER + "\n"
+            "ZBOXR17,-504.799,2.845,-3507.639,0.203,0.121,0.196\n"
+            "ZBOXU14,-465.088,1.012,-3532.997,0.172,0.123,0.501\n"
+            "ZBOXU15,-504.927,2.805,-3507.742,0.421,0.167,0.26\n"
+            "FAR,0,0,0\n")
+    pts = parse_photogrammetry_text(text)
+    assert len(pts) == 4
+    (w,) = photogrammetry_warnings(pts)
+    assert "ZBOXR17 and ZBOXU15" in w and "0.17 mm" in w
+    assert photogrammetry_warnings(pts, same_point_mm=0.1) == []
+    lines = describe_photogrammetry(pts, default_sigma_mm=0.2)
+    assert lines[0] == "4 points, 3 with their own sigma; 1 take the default sigma (0.2 mm)"
+    assert lines[1:] == [f"warning: {w}"]
+
+
+def test_the_old_forms_still_read():
+    text = "name,x,y,z,sx,sy,sz,use,note\nA,1,2,3,0.1,0.2,0.3,no,bar\n"
+    (a,) = parse_photogrammetry_text(text)
+    assert (a.name, a.xyz, a.use, a.note) == ("A", (1.0, 2.0, 3.0), False, "bar")
+    np.testing.assert_allclose(np.diag(a.covariance), [0.01, 0.04, 0.09])
+    (b,) = parse_photogrammetry_text("B,1,2,3\n")
+    assert (b.name, b.xyz, b.covariance) == ("B", (1.0, 2.0, 3.0), None)
+    (c,) = parse_photogrammetry_text("point,x_mm,y_mm,z_mm,sigma\nC,1,2,3,0.3\n")
+    assert c.sigma_mm == 0.3
+
+
+@pytest.mark.skipif(not REAL_CSV.is_file(), reason="the delivered photogrammetry file is not mounted")
+def test_the_delivered_file_reads_as_it_is():
+    pts = read_photogrammetry_csv(REAL_CSV)
+    lines = describe_photogrammetry(pts, units="mm")
+    assert lines[0] == "80 points (mm), all with their own sigma"
+    assert len(lines) == 2 and "ZBOXR17 and ZBOXU15" in lines[1]
 
 
 # ---------------------------------------------------------------- matching to the LLP stickers
@@ -529,7 +631,7 @@ def test_cli_imports_matches_and_adjusts_with_photogrammetry(tmp_path, capsys):
     assert main(["register", str(root), "--adjust-only"]) == 0
     capsys.readouterr()
     assert main(["photogrammetry", str(root), "import", str(csv), "--units", "m"]) == 0
-    assert "30 points" in capsys.readouterr().out
+    assert "30 points (m), all with their own sigma" in capsys.readouterr().out
     assert load_photogrammetry(root).points[0].xyz[0] == pytest.approx(points[0].xyz[0])
     assert main(["photogrammetry", str(root), "match"]) == 0
     out = capsys.readouterr().out
