@@ -233,6 +233,28 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
     return np.concatenate(pts), np.concatenate(idx).astype(np.int64)
 
 
+def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):
+    """The vertices in chunks: yields (first vertex number, xyz float64 of the chunk). A binary file is
+    memory-mapped (only a chunk is held at once); an ASCII file is read whole (one chunk)."""
+    path = Path(path)
+    with open(path, "rb") as f:
+        fmt, n_vertex, props, offset = _parse_header(f)
+    if fmt == "ascii":
+        yield 0, read_ply_xyz(path)
+        return
+    dtype = _vertex_dtype(props)
+    _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
+    mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    try:
+        for s0 in range(0, n_vertex, chunk):
+            rec = mm[s0:s0 + chunk]
+            xyz = np.empty((len(rec), 3), dtype=np.float64)
+            xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
+            yield s0, xyz
+    finally:
+        del mm
+
+
 def read_ply_count(path: str | Path) -> int:
     """Number of vertices of a PLY file, from its header only."""
     with open(path, "rb") as f:

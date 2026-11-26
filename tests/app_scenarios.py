@@ -1985,6 +1985,25 @@ def review_register(tmp: Path) -> None:
     except UserError:
         rp.cycle(-1)
     assert rp.face is not face and rp.face.n @ np.array([0, 0, 1.0]) < -0.99, rp.face.n
+    # the clouds were read whole: their block caches are built in the background, one at a time; the next
+    # pick reads only the blocks it needs, and only the clouds whose shown points see the face
+    import time as _time
+
+    from cloudet.registration.block_cache import load_blocks
+    from cloudet.registration.pair_diff import _source_path
+
+    t_end = _time.time() + 60
+    while (rp._blocks_worker is not None or rp._blocks_queue) and _time.time() < t_end:
+        APP.processEvents()
+        _time.sleep(0.02)
+    assert rp._blocks_worker is None and not rp._blocks_queue
+    for sid in ("a", "b", "c"):
+        assert load_blocks(root, sid, _source_path(root, sid)) is not None, sid
+    assert set(rp.last_info["screen"]) == {"a", "b", "c"} - {rp.face.scan}
+    rp._cache.clear()  # nothing held: the pick reads again
+    rp.on_registration_changed()
+    APP.processEvents()
+    assert rp.face is not None and set(rp.last_info["read"].values()) == {"blocks"}, rp.last_info["read"]
     # group keys do nothing in Register
     from PySide6.QtGui import QKeySequence, QShortcut
 

@@ -172,8 +172,73 @@ def test_the_crop_reads_only_the_cube_and_keeps_vertex_numbers(tmp_path):
     reg = pts + [100.0, 0.0, 0.0]
     want = np.flatnonzero(np.all(np.abs(reg - [600.0, 0.0, 0.0]) <= 750.0, axis=1))
     np.testing.assert_array_equal(c.index, want)
-    np.testing.assert_array_equal(c.points, pts[want])
+    assert c.points.dtype == np.float32 and c.via == "file"
+    np.testing.assert_allclose(c.exported(), pts[want], rtol=0, atol=1e-4)  # float32 about the centre: < 0.1 µm
+    np.testing.assert_allclose(c.registered(T), reg[want], rtol=0, atol=1e-4)
     assert c.holds([700.0, 100.0, 0.0]) and not c.holds([1000.0, 0.0, 0.0])
+
+
+def test_the_block_cache_gives_the_same_crop_as_the_file(tmp_path):
+    from cloudet.registration.block_cache import blocks_dir, build_blocks, load_blocks
+
+    rng = np.random.default_rng(31)
+    pts = rng.uniform(-1200, 1800, (300_000, 3))
+    path = tmp_path / "c.ply"
+    write_ply_xyz(path, pts)
+    assert load_blocks(tmp_path, "s", path) is None
+    assert not (blocks_dir(tmp_path, "s").parent / "cloud_identity.json").exists()  # nothing hashed or written
+    b = build_blocks(tmp_path, "s", path, chunk=70_000)
+    assert b is not None and b.n_points == len(pts) and b.block_mm == 250.0
+    assert np.all(np.diff(b.keys) > 0) and b.counts.sum() == len(pts)
+    # every point once, in its block, in vertex order within a block
+    assert np.array_equal(np.sort(np.asarray(b.index)), np.arange(len(pts)))
+    for q in (0, len(b.keys) // 2, len(b.keys) - 1):
+        a, n = b.starts[q], b.counts[q]
+        ix = np.asarray(b.index[a:a + n])
+        assert np.all(np.diff(ix) > 0)
+        rel = np.asarray(b.xyz[a:a + n], dtype=np.float64)
+        assert rel.min() >= 0 and rel.max() < 250.0
+        np.testing.assert_allclose(rel + b.corner(q), pts[ix], rtol=0, atol=2e-5)
+    T = np.eye(4)
+    T[:3, :3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]  # turned 90° about z
+    T[:3, 3] = [50.0, -20.0, 5.0]
+    for centre, cube in (([300.0, 100.0, -40.0], 1500.0), ([-800.0, 900.0, 600.0], 400.0)):
+        via_file = read_crop(path, "s", T, centre, cube)
+        via_blocks = read_crop(path, "s", T, centre, cube, blocks=b)
+        assert via_blocks.via == "blocks" and len(via_blocks.index) > 500
+        np.testing.assert_array_equal(np.sort(via_blocks.index), via_file.index)
+        o = np.argsort(via_blocks.index)
+        np.testing.assert_allclose(via_blocks.registered(T)[o], via_file.registered(T), rtol=0, atol=1e-4)
+
+
+def test_the_block_cache_is_stale_when_the_cloud_changes_and_a_stopped_build_leaves_nothing(tmp_path):
+    import os
+
+    from cloudet.project.osfiles import list_dir
+    from cloudet.registration.block_cache import blocks_dir, build_blocks, load_blocks
+
+    rng = np.random.default_rng(32)
+    path = tmp_path / "c.ply"
+    write_ply_xyz(path, rng.uniform(-500, 500, (50_000, 3)))
+    st = path.stat()
+    assert build_blocks(tmp_path, "s", path) is not None
+    write_ply_xyz(path, rng.uniform(-500, 500, (50_000, 3)))  # the same size, the old mtime
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert load_blocks(tmp_path, "s", path) is None
+    calls = []
+
+    def stop():
+        calls.append(1)
+        return len(calls) > 3  # during the second pass
+
+    assert build_blocks(tmp_path, "s", path, chunk=10_000, should_stop=stop) is None
+    left = sorted(p.name for p in list_dir(blocks_dir(tmp_path, "s")))
+    assert not any(n.endswith(".writing") for n in left), left
+    assert load_blocks(tmp_path, "s", path) is None  # the old header still names the old cloud
+    b = build_blocks(tmp_path, "s", path)
+    assert b is not None and load_blocks(tmp_path, "s", path) is not None
+    npy = [p.name for p in list_dir(blocks_dir(tmp_path, "s")) if p.name.endswith(".npy")]
+    assert len(npy) == 2, npy  # the first build's data files went
 
 
 def test_the_cache_reuses_a_crop_and_drops_the_oldest(tmp_path, monkeypatch):
@@ -307,3 +372,81 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert peak < 200e6
+
+
+def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeypatch):
+    """The display points decide which clouds are read: one seeing the face is read and compared,
+    one away from it is not read and "does not see this face" (with the count it was judged by)."""
+    import cloudet.project.store as store
+    import cloudet.registration.face_gap as fg
+    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.propagate as prop
+
+    rng = np.random.default_rng(33)
+    clouds = {"ref": _plane(rng, 300_000), "near": _plane(rng, 200_000, z=0.4), "away": _plane(rng, 200_000, z=40.0)}
+    for k, v in clouds.items():
+        write_ply_xyz(tmp_path / f"{k}.ply", v)
+    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    ids = {"ref": 0, "near": 6, "away": 12}
+    pose = prop.PoseCovariance(np.eye(18) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
+    monkeypatch.setattr(prop, "load_pose_covariance", lambda root: pose)
+    monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
+    reads = []
+    real = fg.read_crop
+    monkeypatch.setattr(fg, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    display = {k: v[::100] for k, v in clouds.items()}  # 1 in 100, as decimated display points
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["near", "away"],
+                                           display=display)
+    assert reads == ["ref", "near"]
+    assert info["screen"]["near"] > 1000 and info["screen"]["away"] == 0
+    assert gaps["near"].summary["median_um"] == pytest.approx(400.0, abs=5.0)
+    assert gaps["away"].summary["n_points"] == 0 and gaps["away"].summary["screened"] == 0
+    assert "does not see this face" in legend_rows(face, gaps.values())[2][1]
+
+
+def test_the_dense_grid_sums_are_the_sorted_ones():
+    """The face's local normals and bin medians on a dense grid give exactly what pair_diff's sorted
+    versions give (a step, a wall and an edge in the points)."""
+    from cloudet.registration.face_gap import _bin_medians_dense, _local_normals_ok_dense
+    from cloudet.registration.pair_diff import _bin_medians, _local_normals_ok
+
+    rng = np.random.default_rng(34)
+    flat = _plane(rng, 200_000, size=400.0)
+    flat[flat[:, 0] > 60, 2] += 1.5  # a step
+    wall = np.c_[rng.normal(0, 0.01, 30_000), rng.uniform(-200, 200, 30_000), rng.uniform(0, 40, 30_000)]
+    pts = np.vstack([flat, wall, rng.uniform(-200, 200, (3_000, 3))]) + [812.3, -455.1, 1290.7]
+    n = np.array([0.0, 0.0, 1.0])
+    np.testing.assert_array_equal(_local_normals_ok_dense(pts, n, 10.0), _local_normals_ok(pts, n, 10.0))
+    i, j = np.floor(pts[:, 0] / 5.0).astype(np.int64), np.floor(pts[:, 1] / 5.0).astype(np.int64)
+    keys, pos = np.unique(i * 2_000_003 + j, return_inverse=True)
+    first = np.unique(pos.ravel(), return_index=True)[1]  # one point of each bin: its (i, j)
+    bi, bj = i[first], j[first]
+    np.testing.assert_array_equal(_bin_medians_dense(pos.ravel(), pts[:, 2], len(keys), 10),
+                                  _bin_medians(i, j, pts[:, 2], bi, bj, 10))
+
+
+def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path, monkeypatch):
+    """With a block cache another scan's points are read as the face's slab only; its points on the face,
+    bins and summary are those of the whole crop."""
+    import cloudet.registration.pair_diff as pd
+    from cloudet.registration.block_cache import build_blocks
+
+    rng = np.random.default_rng(35)
+    S = _plane(rng, 300_000)
+    other = np.vstack([_plane(rng, 300_000, size=600.0, z=0.4), rng.uniform(-400, 400, (200_000, 3))])
+    T = np.eye(4)
+    T[:3, :3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+    T[:3, 3] = [120.0, -40.0, 3.0]
+    write_ply_xyz(tmp_path / "other.ply", (other - T[:3, 3]) @ T[:3, :3])  # its file frame
+    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    face = pick_face(S, np.arange(len(S)), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
+    build_blocks(tmp_path, "other", tmp_path / "other.ply")
+    whole = CropCache(use_blocks=False).get_face(tmp_path, "other", T, face)
+    slab = CropCache().get_face(tmp_path, "other", T, face)
+    assert whole.via == "file" and slab.via == "blocks" and len(slab.index) < len(whole.index) / 2
+    a = scan_gap(face, whole.registered(T), whole.index, scan="other")
+    b = scan_gap(face, slab.registered(T), slab.index, scan="other")
+    np.testing.assert_array_equal(np.sort(a.index), np.sort(b.index))
+    np.testing.assert_allclose(a.h, b.h, rtol=0, atol=2e-5, equal_nan=True)  # 20 nm: float32 about another centre
+    assert a.summary["n_bins"] == b.summary["n_bins"] > 1000
+    assert a.summary["median_um"] == pytest.approx(b.summary["median_um"], abs=1e-3)

@@ -27,7 +27,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -49,11 +49,38 @@ from PySide6.QtWidgets import (
 
 from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import UI_STYLE
+from cloudet.ui.workers import Worker
 
 WS = "register"
 PREFIX = "rv_"
 SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect (open-decisions §4)
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)
+
+
+class _BlocksWorker(Worker):
+    """Build one scan's block cache off the UI thread (the one worker of this kind); always reports once."""
+
+    built = Signal(object, str)  # job (root, scan, path), error text ("" when built, "stopped")
+
+    def __init__(self, job, parent=None):
+        super().__init__(parent)
+        self.job = job
+        self._stop = False
+
+    def stop(self) -> None:
+        """Asks the build to end after the chunk it is on (it leaves nothing behind)."""
+        self._stop = True
+
+    def run(self) -> None:
+        from cloudet.registration.block_cache import build_blocks
+
+        root, scan, path = self.job
+        try:
+            done = build_blocks(root, scan, path, should_stop=lambda: self._stop)
+            error = "" if done is not None else "stopped"
+        except Exception as e:  # reported on the UI thread
+            error = f"{type(e).__name__}: {e}"
+        self.built.emit(self.job, error)
 
 
 def _swatch(colour: str) -> QIcon:
@@ -73,6 +100,7 @@ class ReviewPanel:
     zoom = None  # the second 3D view (pyvistaqt)
     proj_plot = None
     section_plot = None
+    last_info = None  # the last computation's info (what was read, how, how long)
 
     def __init__(self, win):
         self.win = win
@@ -102,6 +130,8 @@ class ReviewPanel:
         self._started = False
         self._root = None  # the project the state belongs to
         self._cand_camera = None  # (view_dir, view_up) when P found the candidates
+        self._blocks_queue: list = []  # (root, scan, path) whose block cache is to be built, one at a time
+        self._blocks_worker = None
 
     # ================================================================== Browser (Register)
 
@@ -141,6 +171,7 @@ class ReviewPanel:
         self._cand_camera, self.message, self._drawn, self._fitted = None, "", None, False
         if self._cache is not None:
             self._cache.clear()
+        self._blocks_queue = []  # the running build (of the last project) ends on its own
 
     def fill_scan_list(self) -> None:
         self._check_project()
@@ -443,12 +474,13 @@ class ReviewPanel:
         if self._cache is None:
             self._cache = CropCache()
         root, cache, face, gaps = Path(self.win._ms_root), self._cache, self.face, dict(self.gaps)
+        display = {s: self._display(s) for s in others}  # which clouds to read: those whose shown points see F
         self.message = f"reading around the pick and comparing {S} with {', '.join(others) or 'no other scan'} ..."
         self._show_band()
         self.win._status(self.message)
         try:
             face, new, info = self.win._compute_with_pump(
-                lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps))
+                lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps, display=display))
         except ValueError as e:
             self.face, self.gaps = None, {}
             self.message = str(e)
@@ -464,9 +496,51 @@ class ReviewPanel:
         self.face = face
         self.gaps.update(new)
         self.message = ("the face goes beyond the range read (only a part is used)" if face.beyond else "")
-        self.win._status(f"face of {S}: {face.n_points:,} points; read {info['crop_points']:,} points "
-                         f"({info['crop_bytes'] / 1e6:.0f} MB)")
+        self.last_info = info
+        skipped = [s for s, n in info.get("screen", {}).items() if s not in info.get("read", {})]
+        secs = sum(info.get("seconds", {}).values())
+        self.win._status(f"face of {S}: {face.n_points:,} points; {secs:.1f} s; read "
+                         + (", ".join(f"{s} ({v})" for s, v in info.get("read", {}).items()) or "nothing")
+                         + (f"; not read (their shown points miss the face): {', '.join(skipped)}" if skipped else "")
+                         + f"; {info['crop_points']:,} points held ({info['crop_bytes'] / 1e6:.0f} MB)")
+        self._queue_blocks(root, [s for s, v in info.get("read", {}).items() if v == "file"])
         self._show()
+
+    # ------------------------------------------------------------------ block caches (one build at a time)
+
+    def _queue_blocks(self, root: Path, scans) -> None:
+        """Scans read through their whole cloud: build their block caches in the background, one at
+        a time, so the next pick reads only the blocks it needs."""
+        from cloudet.registration.pair_diff import _source_path
+
+        for s in scans:
+            try:
+                job = (root, s, _source_path(root, s))
+            except (KeyError, OSError):
+                continue
+            running = self._blocks_worker.job if self._blocks_worker is not None else None
+            if job != running and job not in self._blocks_queue:
+                self._blocks_queue.append(job)
+        self._start_blocks()
+
+    def _start_blocks(self) -> None:
+        if self._blocks_worker is not None or not self._blocks_queue or self.win._closed:
+            return
+        job = self._blocks_queue.pop(0)
+        worker = _BlocksWorker(job, parent=self.win)
+        worker.built.connect(self._on_blocks_built)
+        worker.finished.connect(worker.deleteLater)
+        self._blocks_worker = worker
+        self.win._status(f"{job[1]}: building its block cache in the background (picks read faster after) ...")
+        worker.start()
+
+    def _on_blocks_built(self, job, error: str) -> None:
+        self._blocks_worker = None
+        if error and error != "stopped":
+            self.win._status(f"{job[1]}: block cache not built: {error}")
+        elif not error:
+            self.win._status(f"{job[1]}: block cache built")
+        self._start_blocks()
 
     # ================================================================== dock (§4.3)
 

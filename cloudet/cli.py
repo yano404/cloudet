@@ -515,6 +515,30 @@ def _run_reduce_multiscan_info(project: Path, args) -> int:
     return 0
 
 
+def _display_points(root: Path, scans) -> dict:
+    """The scans' display points as the GUI holds them (registered; capped as overlays), from their caches."""
+    import numpy as np
+
+    from cloudet.project.store import load_settings
+    from cloudet.registration.multiscan import scan_display_xyz
+    from cloudet.registration.propagate import load_pose_covariance
+    from cloudet.registration.scans import load_scans
+
+    v = load_settings(root).view
+    T = load_pose_covariance(root).transforms
+    by_id = {s.id: s for s in load_scans(root).scans}
+    out = {}
+    for sid in scans:
+        if sid not in T or sid not in by_id:
+            continue
+        xyz = scan_display_xyz(root, by_id[sid], voxel_size=v.display_voxel_size_mm, max_points=v.display_max_points,
+                               backend=v.display_downsample_backend)
+        if len(xyz) > v.overlay_max_points:
+            xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=v.overlay_max_points, replace=False))]
+        out[sid] = xyz @ T[sid][:3, :3].T + T[sid][:3, 3]
+    return out
+
+
 def _run_face_gap(argv: list[str]) -> int:
     """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
     import time
@@ -553,6 +577,10 @@ def _run_face_gap(argv: list[str]) -> int:
                    help=f"window of the section's moving median (mm, default {SMOOTH_MM:g})")
     p.add_argument("--k", type=int, default=100, help="height magnification of the zoomed picture (default 100)")
     p.add_argument("--cube", type=float, default=CUBE_MM, help=f"side of the cube read around the pick (mm, default {CUBE_MM:g})")
+    p.add_argument("--screen", action="store_true",
+                   help="as the GUI: read only the scans whose display points (their cached display cloud) lie on "
+                        "the face (may write the clouds' hash memo, scans/<id>/cache/cloud_identity.json)")
+    p.add_argument("--no-blocks", action="store_true", help="read the whole clouds even where a block cache exists")
     p.add_argument("--out", required=True)
     args = p.parse_args(argv)
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
@@ -560,10 +588,13 @@ def _run_face_gap(argv: list[str]) -> int:
         from cloudet.registration.scans import load_scans
 
         ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
-        cache = CropCache()
+        cache = CropCache(use_blocks=not args.no_blocks)
+        display = None
+        if args.screen:
+            display = _display_points(Path(args.project_dir), scans)
         t0 = time.perf_counter()
         face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
-                                            cache=cache, cube_mm=args.cube)
+                                            cache=cache, cube_mm=args.cube, display=display)
         dt = time.perf_counter() - t0
         colours = {s: default_colour(s, ids) for s in gaps}
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)
@@ -588,8 +619,12 @@ def _run_face_gap(argv: list[str]) -> int:
             print(f"  {s}: {m.get('note', '')}")
     for s, why in info["skipped"].items():
         print(f"  {s}: left out ({why})")
-    print(f"read {info['crop_points']:,} points in {args.cube:g} mm cubes ({info['crop_bytes'] / 1e6:.0f} MB) in {dt:.1f} s: "
-          + ", ".join(f"{k} {v:,}" for k, v in info["crops"].items()))
+    print(f"{dt:.1f} s; read " + ", ".join(f"{k} ({v})" for k, v in info["read"].items())
+          + (f"; not read (display points on the face: " + ", ".join(f"{k} {n}" for k, n in info["screen"].items()
+                                                                     if k not in info["read"]) + ")"
+             if any(k not in info["read"] for k in info["screen"]) else "")
+          + f"; {info['crop_points']:,} points held ({info['crop_bytes'] / 1e6:.0f} MB)")
+    print("  " + ", ".join(f"{k} {v:.1f} s" for k, v in info["seconds"].items()))
     for f in files:
         print(f"wrote {f}")
     return 0
