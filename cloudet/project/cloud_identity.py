@@ -37,10 +37,12 @@ RACY_NS = 2 * 10**9  # mtime resolution to allow for (exFAT: 2 s)
 _CHUNK = 8 << 20
 
 
-def _content_sha1(path: Path) -> str:
+def _content_sha1(path: Path, should_stop=None) -> str:
     h = hashlib.sha1()
     with open(path, "rb") as f:
         while chunk := f.read(_CHUNK):
+            if should_stop is not None and should_stop():
+                raise InterruptedError(f"hashing {path} was stopped")
             h.update(chunk)
     return h.hexdigest()
 
@@ -53,9 +55,11 @@ def _read_memo(memo: Path) -> dict:
         return {}
 
 
-def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None) -> dict:
+def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, write_memo: bool = True,
+                   should_stop=None) -> dict:
     """``{"size_bytes", "content_sha1"}`` of the cloud file ``path``. With ``memo_dir``, the hash
-    is taken from (and written to) its memo while the file's path, size and mtime are the same."""
+    is taken from (and, with ``write_memo``, written to) its memo while the file's path, size and
+    mtime are the same. ``should_stop()`` is asked between chunks of the hash (InterruptedError)."""
     path = Path(path).expanduser()
     resolved = path.resolve()
     st = resolved.stat()
@@ -67,8 +71,8 @@ def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None) -> d
                 and int(entry.get("hashed_ns", 0)) - state["mtime_ns"] >= RACY_NS):
             return {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
     hashed_ns = time.time_ns()  # before reading: a rewrite during the read leaves the record racy
-    sha1 = _content_sha1(resolved)
-    if memo is not None:  # a cache of the hash: failing to write it changes nothing but speed
+    sha1 = _content_sha1(resolved, should_stop)
+    if memo is not None and write_memo:  # a cache of the hash: failing to write it changes nothing but speed
         try:
             doc = _read_memo(memo)
             doc[str(resolved)] = {**state, "content_sha1": sha1, "hashed_ns": hashed_ns}

@@ -9,6 +9,7 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.fit.picking import PickParams
 from cloudet.registration.face_gap import (
     CropCache,
+    band_points,
     legend_rows,
     moving_median,
     pick_face,
@@ -450,3 +451,59 @@ def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path,
     np.testing.assert_allclose(a.h, b.h, rtol=0, atol=2e-5, equal_nan=True)  # 20 nm: float32 about another centre
     assert a.summary["n_bins"] == b.summary["n_bins"] > 1000
     assert a.summary["median_um"] == pytest.approx(b.summary["median_um"], abs=1e-3)
+
+
+def test_a_build_sweeps_what_crashed_builds_left_and_stops_while_hashing(tmp_path):
+    from cloudet.project.osfiles import list_dir
+    from cloudet.registration.block_cache import blocks_dir, build_blocks, load_blocks
+
+    rng = np.random.default_rng(36)
+    path = tmp_path / "c.ply"
+    write_ply_xyz(path, rng.uniform(-500, 500, (20_000, 3)))
+    d = blocks_dir(tmp_path, "s")
+    d.mkdir(parents=True)
+    for junk in ("xyz.0181aa.npy.65868.1.writing", "index.0181aa.npy.65868.1.writing", "blocks.json.9.9.writing",
+                 "xyz.78d9bb.npy", "index.78d9bb.npy"):  # a crashed build's temporaries and unnamed data
+        (d / junk).write_bytes(b"x" * 100)
+    (d / "._xyz.78d9bb.npy").write_bytes(b"x")  # the OS's AppleDouble file: not ours
+    assert build_blocks(tmp_path, "s", path, should_stop=lambda: True) is None  # stopped in the hash
+    assert not (d / "blocks.json").exists()
+    b = build_blocks(tmp_path, "s", path)
+    names = sorted(p.name for p in list_dir(d))
+    from pathlib import Path
+
+    assert names == sorted(["blocks.json", Path(b.xyz.filename).name, Path(b.index.filename).name]), names
+    assert (d / "._xyz.78d9bb.npy").exists()
+    # read only: nothing written, not even the hash memo
+    memo = d.parent / "cloud_identity.json"
+    memo.unlink()
+    assert load_blocks(tmp_path, "s", path, write_memo=False) is not None and not memo.exists()
+
+
+def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp_path, monkeypatch):
+    """A face tilted in the cloud's frame (a general rotation) crossing block edges: the slab's points on
+    the face are the whole crop's."""
+    import cloudet.registration.pair_diff as pd
+    from cloudet.registration.block_cache import build_blocks
+    from cloudet.registration.se3 import so3_exp
+
+    rng = np.random.default_rng(37)
+    R = so3_exp(np.array([0.5, -0.7, 0.3]))
+    n = R @ np.array([0.0, 0.0, 1.0])
+    base = _plane(rng, 400_000, size=500.0)
+    face_pts = base @ R.T + [240.0, 260.0, 255.0]  # near the corner of blocks (250 mm)
+    noise = rng.uniform(-100, 600, (300_000, 3))
+    T = np.eye(4)
+    T[:3, :3] = so3_exp(np.array([-0.2, 0.4, 1.1]))
+    T[:3, 3] = [33.0, -71.0, 12.0]
+    write_ply_xyz(tmp_path / "o.ply", (np.vstack([face_pts + 0.3 * n, noise]) - T[:3, 3]) @ T[:3, :3])
+    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    up = R @ np.array([0.0, 1.0, 0.0])
+    face = pick_face(face_pts, np.arange(len(face_pts)), face_pts[0], -n, up, PickParams(), scan="S")
+    build_blocks(tmp_path, "o", tmp_path / "o.ply")
+    whole = CropCache(use_blocks=False).get_face(tmp_path, "o", T, face)
+    slab = CropCache().get_face(tmp_path, "o", T, face)
+    a = band_points(face, whole.registered(T), whole.index)[1]
+    b = band_points(face, slab.registered(T), slab.index)[1]
+    assert len(a) > 100_000
+    np.testing.assert_array_equal(np.sort(a), np.sort(b))

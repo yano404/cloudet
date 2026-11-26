@@ -54,10 +54,11 @@ def blocks_dir(root: str | Path, scan_id: str) -> Path:
     return scan_dir(root, scan_id) / "cache" / "blocks"
 
 
-def _identity(root: str | Path, scan_id: str, path: Path) -> dict:
+def _identity(root: str | Path, scan_id: str, path: Path, *, write_memo: bool = True, should_stop=None) -> dict:
     from cloudet.project.cloud_identity import cloud_identity
 
-    return cloud_identity(path, memo_dir=blocks_dir(root, scan_id).parent)
+    return cloud_identity(path, memo_dir=blocks_dir(root, scan_id).parent, write_memo=write_memo,
+                          should_stop=should_stop)
 
 
 @dataclass
@@ -115,9 +116,10 @@ class Blocks:
         return self.read_positions(self.positions(lo, hi), offset)
 
 
-def load_blocks(root: str | Path, scan_id: str, path: str | Path) -> Blocks | None:
+def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = True) -> Blocks | None:
     """The scan's block cache when it exists and was made from the cloud at ``path`` as it is now;
-    else None. Without a header nothing is read or hashed (no file is written)."""
+    else None. Without a header nothing is read or hashed (no file is written); with
+    ``write_memo=False`` nothing is written at all (the hash memo is only read)."""
     d = blocks_dir(root, scan_id)
     head = d / HEADER
     if not head.is_file():
@@ -126,7 +128,7 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path) -> Blocks | No
         doc = json.loads(head.read_text(encoding="utf-8"))
         if int(doc.get("version", 0)) != VERSION:
             return None
-        if doc.get("source") != _identity(root, scan_id, Path(path)):
+        if doc.get("source") != _identity(root, scan_id, Path(path), write_memo=write_memo):
             return None
         xyz = np.load(d / doc["files"]["xyz"], mmap_mode="r")
         index = np.load(d / doc["files"]["index"], mmap_mode="r")
@@ -138,6 +140,25 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path) -> Blocks | No
                       np.asarray(doc["counts"], dtype=np.int64), xyz, index)
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _sweep(d: Path) -> None:
+    """Remove everything in the cache folder its header does not name: data and temporary files of
+    earlier, stopped or crashed builds (there is one build at a time; the OS's ._ files are not ours)."""
+    from cloudet.project.osfiles import list_dir
+
+    keep = {HEADER}
+    try:
+        doc = json.loads((d / HEADER).read_text(encoding="utf-8"))
+        keep |= set(doc.get("files", {}).values())
+    except (OSError, ValueError, AttributeError):
+        pass
+    for f in list_dir(d):
+        if f.is_file() and f.name not in keep and (f.name.endswith(".writing") or f.name.endswith(".npy")):
+            try:
+                f.unlink()
+            except OSError:
+                pass
 
 
 class Stopped(Exception):
@@ -153,9 +174,13 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
     path = Path(path)
     d = blocks_dir(root, scan_id)
     d.mkdir(parents=True, exist_ok=True)
-    identity = _identity(root, scan_id, path)  # before reading: a change during the build makes it stale
-    origin = np.zeros(3)
+    _sweep(d)  # what a crashed build left
     stop = should_stop or (lambda: False)
+    try:
+        identity = _identity(root, scan_id, path, should_stop=stop)  # before reading: a change during the build makes it stale
+    except InterruptedError:
+        return None
+    origin = np.zeros(3)
 
     def keys_of(xyz):
         return _key(np.floor((xyz - origin) / block_mm).astype(np.int64))
@@ -211,10 +236,15 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
                "source": identity, "files": names, "keys": keys.tolist(), "starts": starts.tolist(),
                "counts": counts.tolist()}
         head_tmp = d / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
+        tmp["header"] = head_tmp
         head_tmp.write_text(json.dumps(doc), encoding="utf-8")
         os.replace(head_tmp, d / HEADER)
     except Stopped:
+        _sweep(d)
         return None
+    except BaseException:
+        _sweep(d)  # data renamed before a failed header write: not named by any header
+        raise
     finally:
         for t in tmp.values():
             if t.exists():
@@ -222,12 +252,5 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
                     t.unlink()
                 except OSError:
                     pass
-    from cloudet.project.osfiles import list_dir
-
-    for old in list_dir(d):  # the data files of earlier headers (not the OS's ._ files)
-        if old.name.endswith(".npy") and old.name.split(".")[0] in names and old.name not in names.values():
-            try:
-                old.unlink()
-            except OSError:
-                pass
+    _sweep(d)  # the data files of earlier headers
     return load_blocks(root, scan_id, path)

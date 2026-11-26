@@ -578,8 +578,9 @@ def _run_face_gap(argv: list[str]) -> int:
     p.add_argument("--k", type=int, default=100, help="height magnification of the zoomed picture (default 100)")
     p.add_argument("--cube", type=float, default=CUBE_MM, help=f"side of the cube read around the pick (mm, default {CUBE_MM:g})")
     p.add_argument("--screen", action="store_true",
-                   help="as the GUI: read only the scans whose display points (their cached display cloud) lie on "
-                        "the face (may write the clouds' hash memo, scans/<id>/cache/cloud_identity.json)")
+                   help="as the GUI: read only the scans whose display points lie on the face. WRITES to the project "
+                        "where they are missing: a scan's display cache (its cloud read whole) and the clouds' hash "
+                        "memo (scans/<id>/cache/). Not for a project that must stay untouched")
     p.add_argument("--no-blocks", action="store_true", help="read the whole clouds even where a block cache exists")
     p.add_argument("--out", required=True)
     args = p.parse_args(argv)
@@ -588,7 +589,7 @@ def _run_face_gap(argv: list[str]) -> int:
         from cloudet.registration.scans import load_scans
 
         ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
-        cache = CropCache(use_blocks=not args.no_blocks)
+        cache = CropCache(use_blocks=not args.no_blocks, read_only=True)  # reads only: not even a hash memo
         display = None
         if args.screen:
             display = _display_points(Path(args.project_dir), scans)

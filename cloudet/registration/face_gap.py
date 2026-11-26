@@ -47,6 +47,7 @@ __all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points",
 
 CUBE_MM = 1500.0  # the cube read around a pick (a side)
 MAX_CACHED_POINTS = 60_000_000  # all crops held together
+MAX_BLOCK_CROP_POINTS = 25_000_000  # crops read from block caches (cheap to read again) held beyond those in use
 EDGE_MM = 10.0  # F within this of the cube's faces: "the face goes beyond the range read"
 ZOOMS = (10, 30, 100, 300, 1000)
 SECTION_BAND_MM = 1.0  # the section's points: within this of its line
@@ -187,9 +188,12 @@ class CropCache:
     (since :meth:`begin`) are never dropped; others go oldest first when all together hold more than
     ``max_points``. Not thread-safe: one reader (the window's one worker) at a time."""
 
-    def __init__(self, max_points: int = MAX_CACHED_POINTS, *, use_blocks: bool = True):
+    def __init__(self, max_points: int = MAX_CACHED_POINTS, *, use_blocks: bool = True, read_only: bool = False,
+                 max_block_points: int = MAX_BLOCK_CROP_POINTS):
         self.max_points = int(max_points)
+        self.max_block_points = int(max_block_points)
         self.use_blocks = bool(use_blocks)  # read through each scan's block cache when it has a valid one
+        self.read_only = bool(read_only)  # write nothing (not even a cloud's hash memo) while reading
         self._crops: OrderedDict = OrderedDict()
         self._in_use: set = set()
 
@@ -212,7 +216,7 @@ class CropCache:
                 return c
         from cloudet.registration.block_cache import load_blocks
 
-        blocks = load_blocks(root, scan, path) if self.use_blocks else None
+        blocks = load_blocks(root, scan, path, write_memo=not self.read_only) if self.use_blocks else None
         if need is not None:  # the box (with blocks: only it, they are cheap to read again; else a cube to reuse)
             lo, hi = (np.asarray(v, dtype=np.float64) for v in need)
             span = float(np.max(hi - lo)) + 10.0
@@ -223,11 +227,24 @@ class CropCache:
         key = (scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
         self._crops[key] = crop
         self._in_use.add(key)
-        for old in [k for k in self._crops if k not in self._in_use]:
-            if self.points() <= self.max_points:
+        self._evict()
+        return crop
+
+    def _evict(self) -> None:
+        """Oldest first, never one in use: crops read from block caches beyond ``max_block_points`` (they
+        are cheap to read again, and held memory is taken from the system's file cache), then any beyond
+        ``max_points``."""
+        def total(via=None):
+            return sum(len(c.points) for c in self._crops.values() if via is None or c.via == via)
+
+        for old in [k for k, c in self._crops.items() if k not in self._in_use and c.via == "blocks"]:
+            if total("blocks") <= self.max_block_points:
                 break
             del self._crops[old]
-        return crop
+        for old in [k for k in self._crops if k not in self._in_use]:
+            if total() <= self.max_points:
+                break
+            del self._crops[old]
 
     def get_face(self, root: str | Path, scan: str, T: np.ndarray, face, cube_mm: float = CUBE_MM) -> Crop:
         """Another scan's points for a face: from its block cache, the face's slab only (read each
@@ -236,7 +253,7 @@ class CropCache:
         from cloudet.registration.pair_diff import _source_path
 
         path = _source_path(Path(root), scan)
-        blocks = load_blocks(root, scan, path) if self.use_blocks else None
+        blocks = load_blocks(root, scan, path, write_memo=not self.read_only) if self.use_blocks else None
         if blocks is None:
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box())
         return read_face_slab(path, scan, T, face, blocks)
@@ -721,8 +738,11 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
             crop = cache.get_face(root, s, T[s], face, cube_mm)  # the whole face, whatever was read before
             read[s] = crop.via
             secs[f"read {s}"] = time.perf_counter() - t0
-            jobs[s] = timed(f"points {s}", scan_gap, face, crop.registered(T[s]), crop.index, scan=s, pose=pose,
-                            delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm))
+            # the registered (float64) points are made in the job and dropped there: at most max_workers at once
+            jobs[s] = timed(f"points {s}", lambda c, Ts, name: scan_gap(face, c.registered(Ts), c.index, scan=name,
+                                                                        pose=pose, delta_mm=float(reg.long_sigma_mm),
+                                                                        block_mm=float(reg.block_mm)),
+                            crop, T[s], s)
         for s, fut in jobs.items():
             out[s] = fut.result()
             if s in screen:

@@ -237,7 +237,7 @@ def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch
     memo = tmp_path / "proj" / "cache"
     reads = []
     real = ci._content_sha1
-    monkeypatch.setattr(ci, "_content_sha1", lambda p: (reads.append(p), real(p))[1])
+    monkeypatch.setattr(ci, "_content_sha1", lambda p, *a: (reads.append(p), real(p, *a))[1])
     first = ci.cloud_identity(ply, memo_dir=memo)
     assert ci.cloud_identity(ply, memo_dir=memo) == first and len(reads) == 1
     moved = tmp_path / "moved.ply"

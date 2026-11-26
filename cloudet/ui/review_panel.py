@@ -83,6 +83,14 @@ class _BlocksWorker(Worker):
         self.built.emit(self.job, error)
 
 
+def _stat(path) -> tuple | None:
+    try:
+        st = Path(path).stat()
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+
+
 def _swatch(colour: str) -> QIcon:
     pix = QPixmap(14, 14)
     pix.fill(QColor(colour))
@@ -132,6 +140,7 @@ class ReviewPanel:
         self._cand_camera = None  # (view_dir, view_up) when P found the candidates
         self._blocks_queue: list = []  # (root, scan, path) whose block cache is to be built, one at a time
         self._blocks_worker = None
+        self._blocks_failed: dict = {}  # (root, scan, path) → the cloud's (mtime, size) when its build failed
 
     # ================================================================== Browser (Register)
 
@@ -171,7 +180,9 @@ class ReviewPanel:
         self._cand_camera, self.message, self._drawn, self._fitted = None, "", None, False
         if self._cache is not None:
             self._cache.clear()
-        self._blocks_queue = []  # the running build (of the last project) ends on its own
+        self._blocks_queue = []
+        if self._blocks_worker is not None:
+            self._blocks_worker.stop()  # the last project's build: stopped (it leaves nothing behind)
 
     def fill_scan_list(self) -> None:
         self._check_project()
@@ -478,6 +489,9 @@ class ReviewPanel:
         self.message = f"reading around the pick and comparing {S} with {', '.join(others) or 'no other scan'} ..."
         self._show_band()
         self.win._status(self.message)
+        import time
+
+        t_start = time.perf_counter()
         try:
             face, new, info = self.win._compute_with_pump(
                 lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps, display=display))
@@ -498,7 +512,7 @@ class ReviewPanel:
         self.message = ("the face goes beyond the range read (only a part is used)" if face.beyond else "")
         self.last_info = info
         skipped = [s for s, n in info.get("screen", {}).items() if s not in info.get("read", {})]
-        secs = sum(info.get("seconds", {}).values())
+        secs = time.perf_counter() - t_start  # elapsed (the steps partly run side by side)
         self.win._status(f"face of {S}: {face.n_points:,} points; {secs:.1f} s; read "
                          + (", ".join(f"{s} ({v})" for s, v in info.get("read", {}).items()) or "nothing")
                          + (f"; not read (their shown points miss the face): {', '.join(skipped)}" if skipped else "")
@@ -519,6 +533,8 @@ class ReviewPanel:
             except (KeyError, OSError):
                 continue
             running = self._blocks_worker.job if self._blocks_worker is not None else None
+            if job in self._blocks_failed and self._blocks_failed[job] == _stat(job[2]):
+                continue  # it failed on this very cloud: not again until the cloud changes
             if job != running and job not in self._blocks_queue:
                 self._blocks_queue.append(job)
         self._start_blocks()
@@ -537,6 +553,7 @@ class ReviewPanel:
     def _on_blocks_built(self, job, error: str) -> None:
         self._blocks_worker = None
         if error and error != "stopped":
+            self._blocks_failed[job] = _stat(job[2])
             self.win._status(f"{job[1]}: block cache not built: {error}")
         elif not error:
             self.win._status(f"{job[1]}: block cache built")
@@ -779,8 +796,8 @@ class ReviewPanel:
         g.addWidget(self.proj_plot, 0, 0)
         if self.along == "u":
             g.addWidget(self.section_plot, 1, 0)
-            g.setRowStretch(0, 3)
-            g.setRowStretch(1, 2)
+            g.setRowStretch(0, 1)  # the section is where heights are read: as tall as the projection
+            g.setRowStretch(1, 1)
             g.setColumnStretch(0, 1)
             g.setColumnStretch(1, 0)
             self.section_plot.setXLink(self.proj_plot)
@@ -788,8 +805,8 @@ class ReviewPanel:
             g.addWidget(self.section_plot, 0, 1)
             g.setRowStretch(0, 1)
             g.setRowStretch(1, 0)
-            g.setColumnStretch(0, 3)
-            g.setColumnStretch(1, 2)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(1, 1)
             self.section_plot.setYLink(self.proj_plot)
 
     # ------------------------------------------------------------------ drawing the dock
@@ -1014,12 +1031,13 @@ class ReviewPanel:
         z.add_mesh(pv.Line((x0, y0, 0), (x0, y0, ruler * 1e-3 * k)), color="black", line_width=5, name="ruler")
         z.add_point_labels([(x0, y0, ruler * 1e-3 * k)], [f"{ruler:g} µm"], font_size=11, shape=None,
                            show_points=False, name="ruler_label", always_visible=True)
-        if not self._zoom_camera_set:
+        if not self._zoom_camera_set:  # low along the face from its lower edge: heights up, layers one above another
             c = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
-            d = span * 1.6
+            d = span * 1.3
+            look = np.array([0.0, -np.cos(np.radians(20.0)), np.sin(np.radians(20.0))])
             z.camera.focal_point = tuple(c)
-            z.camera.position = tuple(c + d * np.array([0.0, 0.5, 1.0]) / np.linalg.norm([0.0, 0.5, 1.0]))
-            z.camera.up = (0.0, 1.0, 0.0)
+            z.camera.position = tuple(c + d * look)
+            z.camera.up = (0.0, 0.0, 1.0)
             self._zoom_camera_set = True
         z.render()
 
