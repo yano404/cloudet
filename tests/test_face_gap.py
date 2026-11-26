@@ -113,6 +113,27 @@ def test_the_reference_scans_own_points_show_how_far_they_lie_from_the_plane():
     rows = legend_rows(face, [ref, _gap(face, S + [0, 0, 0.3], "s")])
     assert rows[0][0] == "S" and f"mad {ref.summary['mad_um']:.0f} µm" in rows[0][1]
     assert "median of its gaps to S in the same 5 mm bins" in rows[1][1]
+    from cloudet.registration.face_gap import legend_entries
+
+    s_gap = _gap(face, S + [0, 0, 0.3], "s")
+    entries, unseen = legend_entries(face, [ref, s_gap])
+    assert unseen == [] and [e.scan for e in entries] == ["S", "s"] and entries[0].reference
+    assert entries[0].short == f"reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
+    m = s_gap.summary["median_um"]
+    assert entries[1].short == f"{m:+.0f} µm {'in front' if m > 0 else 'behind'} · {s_gap.summary['n_bins']:,} bins"
+    assert "median of its gaps to S in the same 5 mm bins" in entries[1].detail  # the rest: on hovering
+
+
+def test_the_planes_spacing_is_round_and_readable():
+    from cloudet.registration.face_gap import PLANE_STEPS_UM, plane_step_um
+
+    assert plane_step_um(-600, 200, 100, 600) == 100.0  # 8 intervals over the heights
+    assert plane_step_um(-600, 200, 30, 600) == 200.0  # 100 µm × 30 = 3 mm: too close on a 600 mm face
+    assert plane_step_um(-40, 30, 1000, 300) == 10.0
+    assert plane_step_um(-1e6, 0, 100, 600) == PLANE_STEPS_UM[-1]
+    for lo, hi, k in ((-600, 200, 100), (-50, 400, 1000), (-3000, 10, 10)):
+        st = plane_step_um(lo, hi, k, 500)
+        assert st in PLANE_STEPS_UM and (max(hi, 0) - min(lo, 0)) / st <= 8 or st == PLANE_STEPS_UM[-1]
 
 
 def test_moving_median_and_thinning():
@@ -403,6 +424,8 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     assert gaps["near"].summary["median_um"] == pytest.approx(400.0, abs=5.0)
     assert gaps["away"].summary["n_points"] == 0 and gaps["away"].summary["screened"] == 0
     assert "does not see this face" in legend_rows(face, gaps.values())[2][1]
+    rows, unseen = fg.legend_entries(face, [ref_gap for ref_gap in gaps.values()])
+    assert [e.scan for e in rows if not e.reference] == ["near"] and unseen == ["away"]  # no row for "away"
 
 
 def test_the_dense_grid_sums_are_the_sorted_ones():

@@ -53,6 +53,7 @@ ZOOMS = (10, 30, 100, 300, 1000)
 SECTION_BAND_MM = 1.0  # the section's points: within this of its line
 SMOOTH_MM = 5.0  # the section's moving median: window along the line
 SHOWN_POINTS = 300_000  # the zoomed view draws at most this many points per scan
+PLANE_STEPS_UM = (10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0)  # the zoomed view's planes: spacings
 SCREEN_MIN = 20  # a scan with fewer display points on the face is taken not to see it (its cloud is not read)
 SCREEN_MARGIN_MM = 10.0  # the range's box is widened by this for that count
 
@@ -635,6 +636,18 @@ def step_line(face: Face, along: str, at_mm: float, delta: int) -> float:
     return float(np.clip(at_mm + delta * b, other.min() * b, (other.max() + 1) * b))
 
 
+def plane_step_um(lo_um: float, hi_um: float, k: float, span_mm: float, *, planes: int = 8,
+                  min_gap: float = 0.01) -> float:
+    """The zoomed view's plane spacing (µm): the smallest round value of PLANE_STEPS_UM that puts at
+    most about ``planes`` intervals over the heights [lo, hi] (and 0), and keeps neighbouring planes at
+    least ``min_gap`` of the face's size apart once magnified k times."""
+    rng = max(hi_um, 0.0) - min(lo_um, 0.0)
+    for st in PLANE_STEPS_UM:
+        if rng / st <= planes and st * 1e-3 * k >= min_gap * span_mm:
+            return st
+    return PLANE_STEPS_UM[-1]
+
+
 def thin(n: int, cap: int, key: str = "") -> np.ndarray:
     """At most ``cap`` of ``n`` indices (sorted), the same each time for the same key."""
     if n <= cap:
@@ -795,6 +808,52 @@ def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
                              f"same {face.bin_mm:g} mm bins ({s['n_bins']:,} bins{sig})"
                      + ("  few bins" if s["few_bins"] else ""), bool(s["few_bins"])))
     return rows
+
+
+@dataclass(frozen=True)
+class LegendEntry:
+    """One legend row: ``short`` is what the row says, ``detail`` the rest (shown on hovering)."""
+
+    scan: str
+    short: str
+    detail: str
+    warn: bool = False
+    reference: bool = False
+
+
+def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
+    """The legend: one row per scan that sees the face (the reference first: its points and the mad of
+    their heights from the plane; every other scan: the median of its gaps to the reference in words,
+    and its bins), and the scans that do not see the face (not given rows)."""
+    gaps = list(gaps)
+    ref = next((g for g in gaps if g.reference), None)
+    if ref is not None and "mad_um" in ref.summary:
+        n, mad = ref.summary["n_points"], ref.summary["mad_um"]
+        detail = (f"{face.scan}, the reference: {n:,} of its points on the face (within ±3 mm of the plane, normals "
+                  f"within 10°); mad of their heights from the plane {mad:.0f} µm. The plane is fitted to Mark's "
+                  f"pick ({face.n_points:,} points, mad {face.mad_um:.0f} µm).")
+    else:
+        n, mad = face.n_points, face.mad_um
+        detail = f"{face.scan}, the reference: Mark's pick of {n:,} points, mad {mad:.0f} µm about its plane."
+    rows = [LegendEntry(face.scan, f"reference · {n / 1e6:.2f} M points · mad {mad:.0f} µm", detail, reference=True)]
+    unseen = []
+    for g in gaps:
+        if g.reference:
+            continue
+        s = g.summary
+        if "median_um" not in s:
+            unseen.append(g.scan)
+            continue
+        side = "behind" if s["median_um"] < 0 else "in front"
+        sig = (f" Predicted 1σ of the gap from the registration: {s['sigma_um']:.0f} µm "
+               f"(with δ {s['sigma_delta_um']:.0f} µm)." if "sigma_um" in s else "")
+        few = " Few bins: the number is not reliable." if s["few_bins"] else ""
+        rows.append(LegendEntry(
+            g.scan, f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins",
+            f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median of its gaps to {face.scan} in the same "
+            f"{face.bin_mm:g} mm bins ({s['n_bins']:,} bins, {len(g.uvh):,} points).{sig}{few}",
+            warn=bool(s["few_bins"])))
+    return rows, unseen
 
 
 def _draw_section(ax, sec: PointSection, colours: dict, order, *, rotated: bool, cap: int = 20_000) -> None:

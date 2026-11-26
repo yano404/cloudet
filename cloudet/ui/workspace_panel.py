@@ -430,7 +430,9 @@ class WorkspacePanel:
             if docks:
                 docks[0].raise_()
             if docks and area == Qt.BottomDockWidgetArea:  # the bottom band: about 40 % of the window
-                self.win.resizeDocks([docks[0]], [max(220, int(self.win.height() * 0.4))], Qt.Vertical)
+                # (Review: 55 %: its projection, two sections and zoomed view are what Register is read on)
+                share = 0.55 if docks[0] is self.win.review_dock else 0.4
+                self.win.resizeDocks([docks[0]], [max(220, int(self.win.height() * share))], Qt.Vertical)
         self._ws_apply_docks()
 
     def reset_layout(self) -> None:

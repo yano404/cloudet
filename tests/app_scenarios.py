@@ -1832,6 +1832,7 @@ def layout_rules(tmp: Path) -> None:
                 if d.objectName() == "dockReview":  # its plots keep the band's size: they fit at the smallest size
                     rp = win.review_panel
                     assert rp.proj_plot.height() >= 100 and rp.section_plot.height() >= 80 and rp.zoom.height() >= 120
+                    assert rp.vsection_plot.width() >= 100 and rp.legend_list.height() >= 60
                 else:
                     assert isinstance(d.widget(), QScrollArea), (ws, d.objectName())
             for d in docks[1:]:
@@ -1924,34 +1925,67 @@ def review_register(tmp: Path) -> None:
     gb, gc = rp.gaps["b"].summary, rp.gaps["c"].summary
     assert abs(gb["median_um"] - 400.0) < 15.0 and gb["words"] == "in front (nearer)", gb
     assert abs(gc["median_um"]) < 15.0
-    assert "+400" in rp.legend_label.text() or "+39" in rp.legend_label.text() or "+40" in rp.legend_label.text()
+    legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
+    assert set(legend) == {"a", "b", "c"}  # one row per scan that sees the face
+    assert legend["b"].text().startswith(f"b  {gb['median_um']:+.0f} µm in front · ") and " bins" in legend["b"].text()
+    assert "median of its gaps to a in the same 5 mm bins" in legend["b"].toolTip()
     assert "Pick: " in rp.pick_label.text() and " a</b>" in rp.pick_label.text().replace(">a<", " a<")
     assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before  # no group was made
     # every scan's points, S's too: S's heights about its plane, the others' gaps in the legend
     ref = rp.reference()
     assert ref is not None and ref.scan == "a" and ref.summary["n_points"] > 50_000
     assert abs(ref.summary["mad_um"] - 10.0) < 3.0
-    assert f"mad {ref.summary['mad_um']:.0f} µm" in rp.legend_label.text()
-    assert "median of its gaps to a in the same 5 mm bins" in rp.legend_label.text()
+    assert legend["a"].text() == f"a  reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
+    # the zoomed view: S and the scan with the most bins by default; a legend row chooses the other; "all"
+    first = rp.compared()
+    assert first in ("b", "c") and {"p_a", f"p_{first}"} == {n for n in rp.zoom.actors if n.startswith("p_")}
+    other = "c" if first == "b" else "b"
+    rp.choose(other)
+    assert rp.compared() == other and {"p_a", f"p_{other}"} == {n for n in rp.zoom.actors if n.startswith("p_")}
+    rp.all_cb.setChecked(True)
     assert {"p_a", "p_b", "p_c"} <= set(rp.zoom.actors)
-    # the section: the projection's click, ▲ ▼, band, column, ×k
-    v0 = rp.at_mm
-    rp.select_at(0.0, v0 + 25.0)
-    assert rp.at_mm == v0 + 25.0
-    sec = rp.current_section()
-    assert set(sec.points) == {"a", "b", "c"}
+    rp.all_cb.setChecked(False)
+    rp.choose("b")
+    # the planes parallel to P: 0 and round heights reaching b's +400 µm, labelled; switched off
+    step = rp.plane_step()
+    assert step in (50.0, 100.0, 200.0) and "plane_0" in rp.zoom.actors and f"plane_{step:g}" in rp.zoom.actors
+    assert any(n.startswith("plane_") and float(n[6:]) >= 380 for n in rp.zoom.actors if n != "plane_labels")
+    assert rp.zoom.camera.parallel_projection and rp.zoom.camera.up == (0.0, 0.0, 1.0)
+    cam_z = rp.zoom.camera  # the camera kept within 0–30° looking down, the normal up
+    cam_z.elevation = 70
+    rp._clamp_zoom_camera()
+    d = np.asarray(cam_z.position) - np.asarray(cam_z.focal_point)
+    assert abs(np.degrees(np.arctan2(d[2], np.hypot(d[0], d[1]))) - 30.0) < 1e-6 and cam_z.up == (0.0, 0.0, 1.0)
+    rp.step_combo.setCurrentIndex(rp.step_combo.findData(50.0))
+    assert rp.plane_step() == 50.0 and "plane_50" in rp.zoom.actors
+    rp.planes_cb.setChecked(False)
+    assert not any(n.startswith(("plane_", "rim_")) for n in rp.zoom.actors)
+    rp.planes_cb.setChecked(True)
+    rp.step_combo.setCurrentIndex(0)
+    # the cross: both sections at once; the projection's click; ▲ ▼ ◀ ▶; band
+    assert rp.plots.getItemPosition(rp.plots.indexOf(rp.section_plot))[:2] == (1, 0)
+    assert rp.plots.getItemPosition(rp.plots.indexOf(rp.vsection_plot))[:2] == (0, 1)
+    assert rp.plots.getItemPosition(rp.plots.indexOf(rp.legend_list))[:2] == (1, 1)
+    assert rp.proj_plot.getViewBox().state["aspectLocked"]
+    u0, v0 = rp.cross_u, rp.cross_v
+    rp.select_at(u0 + 10.0, v0 + 25.0)
+    assert (rp.cross_u, rp.cross_v) == (u0 + 10.0, v0 + 25.0)
+    sec, vsec = rp.current_section("u"), rp.current_section("v")
+    assert set(sec.points) == set(vsec.points) == {"a", "b", "c"}
     hb = rp.gaps["b"].uvh
     m = np.abs(hb[:, 1] - (v0 + 25.0)) <= rp.band_mm
     np.testing.assert_array_equal(sec.points["b"][1], hb[m, 2] * 1e3)  # the same points as the zoomed view
+    m = np.abs(hb[:, 0] - (u0 + 10.0)) <= rp.band_mm
+    np.testing.assert_array_equal(vsec.points["b"][1], hb[m, 2] * 1e3)
     assert abs(np.nanmedian(sec.smooth["b"][1]) - np.nanmedian(sec.smooth["a"][1]) - 400.0) < 20.0
-    rp.step(+1)
-    assert rp.at_mm == v0 + 30.0
+    assert {"rv_line_u", "rv_line_v"} <= set(win.plotter.actors) and {"line_u", "line_v"} <= set(rp.zoom.actors)
+    rp.step("v", +1)
+    assert rp.cross_v == v0 + 30.0 and rp.cross_u == u0 + 10.0
+    rp.step("u", -1)
+    assert rp.cross_u == u0 + 5.0
     n1 = len(rp.current_section().points["a"][0])
     rp.band_spin.setValue(3.0)
     assert rp.band_mm == 3.0 and len(rp.current_section().points["a"][0]) > 2 * n1
-    rp.along_combo.setCurrentIndex(1)
-    APP.processEvents()
-    assert rp.along == "v" and rp.plots.getItemPosition(rp.plots.indexOf(rp.section_plot))[:2] == (0, 1)
     rp.bins_cb.setChecked(True)
     assert rp.show_bins and "s_a" in rp.zoom.actors
     rp.k_combo.setCurrentIndex(rp.k_combo.findData(1000))
@@ -1971,7 +2005,6 @@ def review_register(tmp: Path) -> None:
     assert win.centralWidget().layout().count() == 1 and rp.zoom_host_lay.count() == 1
     # P on the same face moves the section only
     face = rp.face
-    rp.along_combo.setCurrentIndex(0)
     gp._on_pick(np.array([1000.0, 1040.0, 700.0]))
     while rp.candidates[rp.cand_i]["scan"] != "a":
         rp.cycle(+1)

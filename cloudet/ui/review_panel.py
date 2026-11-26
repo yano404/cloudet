@@ -8,14 +8,15 @@
   source points there gives the face F (not saved), and every other checked, registered scan's
   surface is set against it (:mod:`cloudet.registration.face_gap`, off the UI thread). P again on the
   same face moves the section only.
-* The Review dock (bottom), one quantity throughout (v2.1): each point's height from the face's plane
-  P. The pick's row; the zoomed 3D view (every scan's points on the face, S's included, at (u, v,
-  k × h) in the scan's colour; its own camera; ⤢ swaps it with the main view); the projection (u
-  right, v up; the range grey, each scan's bins in its colour, the section's band; a click moves the
-  section; row / column; ▲ ▼); the section (every scan's points within ±band of its line, height
-  from P, with a moving median per scan; below the projection sharing u for a row, right of it
-  sharing v for a column); the legend (S: the spread of its points' heights; every other scan: the
-  median of its gaps to S in the same bins, in words, bins, predicted 1σ).
+* The Review dock (bottom), one quantity throughout: each point's height from the face's plane P.
+  The pick's row; the zoomed 3D view (v2.2: parallel projection, the normal always up on the screen,
+  turned about it and looking down 0–30°; S's points and one other scan's, the one chosen in the
+  legend, or every seeing scan with "all", at (u, v, k × h); planes parallel to P at round heights,
+  labelled; ⤢ swaps it with the main view); the projection (u and v at one scale; the range grey,
+  each scan's bins in its colour; the cross: a click puts it there, ▲ ▼ ◀ ▶ move it); both sections
+  always (the horizontal one below the projection sharing u, the vertical one right of it sharing v:
+  every scan's points within ±band of the line, with a moving median per scan); the legend in the
+  free corner (one row per scan that sees the face; the details on hovering; the others counted).
 
 This is no edit state: the panel holds it and calls no ProjectModel command. The main view's part is
 drawn by the window's view listener (:meth:`sync_review_view`), which runs last and, while Register
@@ -28,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QColorDialog,
     QCheckBox,
@@ -39,6 +40,8 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QSizePolicy,
     QTreeWidget,
@@ -55,6 +58,8 @@ WS = "register"
 PREFIX = "rv_"
 SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect (open-decisions §4)
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)
+ZOOM_ELEVATION = (0.0, 30.0)  # the zoomed view looks down on the face within these angles (degrees)
+ZOOM_START_ELEVATION = 12.0
 
 
 class _BlocksWorker(Worker):
@@ -103,7 +108,8 @@ class ReviewPanel:
     scan_list = None
     stale_label = None
     pick_label = None
-    legend_label = None
+    legend_list = None
+    vsection_plot = None
     _restore_camera = None
     zoom = None  # the second 3D view (pyvistaqt)
     proj_plot = None
@@ -115,8 +121,12 @@ class ReviewPanel:
         self.checked: set[str] = set()
         self.colours: dict[str, str] = {}
         self.k = 100
-        self.along = "u"
-        self.at_mm = 0.0  # the section's line: v (along u) or u (along v), mm on the face
+        self.cross_u = 0.0  # the cross on the face (mm): the vertical section's line is at u = cross_u,
+        self.cross_v = 0.0  # the horizontal section's at v = cross_v
+        self.compare = None  # the scan drawn with S in the zoomed view (None: the one with the most bins)
+        self.all_scans = False  # the zoomed view: every scan that sees the face, not S and one other
+        self.show_planes = True  # the zoomed view: planes parallel to P at round heights
+        self.plane_step_um = None  # their spacing (None: chosen from the heights and k)
         self.band_mm = 1.0
         self.smooth_mm = 5.0
         self.show_bins = False  # the zoomed view: also each bin's median as a square
@@ -162,6 +172,10 @@ class ReviewPanel:
 
     def registered(self) -> dict:
         return self.win.scans_panel._ms_transforms or {}
+
+    def left_out(self) -> set[str]:
+        """Scans the last adjustment left out (their positions are not determined by it)."""
+        return set((self.win._rg_doc or {}).get("excluded_scans") or [])
 
     def colour(self, sid: str) -> str:
         from cloudet.registration.face_gap import default_colour
@@ -209,7 +223,10 @@ class ReviewPanel:
             if not T:
                 item.setText(3, "")
             elif sid not in T:
-                item.setText(3, "not registered")
+                left = sid in (doc.get("excluded_scans") or [])
+                item.setText(3, "left out (no position)" if left else "not registered")
+                item.setToolTip(3, "The last adjustment left this scan out: the observations it used do not "
+                                   "determine its position. It is not compared." if left else "")
                 item.setForeground(3, QColor("#b45309"))
             else:
                 s = info.get(sid) or {}
@@ -335,7 +352,7 @@ class ReviewPanel:
         shown = self.shown()
         f = self.face
         key = (tuple(shown), tuple(self.colours.get(s) for s in shown), id(T), float(self.win.settings.view.base_point_size),
-               id(f), self.along, self.at_mm, self.message)
+               id(f), self.cross_u, self.cross_v, self.message)
         if key == self._drawn:
             return
         self._drawn = key
@@ -345,7 +362,9 @@ class ReviewPanel:
         for sid in shown:
             name = f"{PREFIX}scan_{sid}"
             if T and sid not in T:
-                pass  # shown as exported: it is "not registered" (in the list)
+                if sid in self.left_out():
+                    continue  # no position in this registration: not drawn, not compared
+                # otherwise shown as exported: it is "not registered" (in the list)
             plotter.add_points(self._display(sid), name=name, color=self.colour(sid),
                                point_size=float(self.win.settings.view.base_point_size),
                                render_points_as_spheres=False, reset_camera=False, pickable=True)
@@ -364,10 +383,11 @@ class ReviewPanel:
                 plotter.add_mesh(lines, name=f"{PREFIX}outline", color="#333333", line_width=2, reset_camera=False,
                                  pickable=False)
                 drawn.add(f"{PREFIX}outline")
-            a, b = self._line_ends()
-            plotter.add_mesh(pv.Line(f.to_world(*a, 0.5), f.to_world(*b, 0.5)), name=f"{PREFIX}line", color="black",
-                             line_width=4, reset_camera=False, pickable=False)
-            drawn.add(f"{PREFIX}line")
+            for along in ("u", "v"):  # the cross
+                a, b = self._line_ends(along)
+                plotter.add_mesh(pv.Line(f.to_world(*a, 0.5), f.to_world(*b, 0.5)), name=f"{PREFIX}line_{along}",
+                                 color="black", line_width=3, reset_camera=False, pickable=False)
+                drawn.add(f"{PREFIX}line_{along}")
         for name in [n for n in plotter.actors if str(n).startswith(PREFIX) and n not in drawn]:
             plotter.remove_actor(name, render=False)
         if shown and not self._fitted:
@@ -376,17 +396,18 @@ class ReviewPanel:
             plotter.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
             self._fitted = True
 
-    def _line_ends(self):
+    def _line_ends(self, along: str):
+        """The ends (u, v) of the cross's line along u (the horizontal one, at v = cross_v) or along v."""
         from cloudet.registration.face_gap import line_extent
 
-        e0, e1 = line_extent(self.face, self.along, self.at_mm)
-        c = self.at_mm
-        return ((e0, c), (e1, c)) if self.along == "u" else ((c, e0), (c, e1))
+        c = self.cross_v if along == "u" else self.cross_u
+        e0, e1 = line_extent(self.face, along, c)
+        return ((e0, c), (e1, c)) if along == "u" else ((c, e0), (c, e1))
 
-    def _through(self, f, x) -> float:
-        """The line's place through x on face f (v for a row, u for a column)."""
+    def _through(self, f, x) -> tuple[float, float]:
+        """The cross's place (u, v) through x on face f."""
         r = np.asarray(x, dtype=np.float64) - f.origin
-        return float(r @ (f.v if self.along == "u" else f.u))
+        return float(r @ f.u), float(r @ f.v)
 
     # ================================================================== Pick (§4.2)
 
@@ -446,7 +467,7 @@ class ReviewPanel:
         f = self.face
         if f is not None and f.scan == c["scan"] and f.holds(x):  # the same face: move the section only
             self.pick = (x, f.camera[0], f.camera[1])
-            self.at_mm = self._through(f, x)
+            self.cross_u, self.cross_v = self._through(f, x)
             self.message = ""
             self._show()
             return
@@ -505,9 +526,10 @@ class ReviewPanel:
             self.message = "the comparison failed (see the error)"
             self._show()
             raise
-        if self.face is None:  # a new face: the section through the pick
-            self.at_mm = self._through(face, face.seed)
+        if self.face is None:  # a new face: the cross through the pick
+            self.cross_u, self.cross_v = self._through(face, face.seed)
             self._zoom_camera_set = False
+            self.compare = None
         self.face = face
         self.gaps.update(new)
         self.message = ("the face goes beyond the range read (only a part is used)" if face.beyond else "")
@@ -599,7 +621,7 @@ class ReviewPanel:
         self.stale_label.setVisible(False)
         band.addWidget(self.stale_label)
         outer.addLayout(band)
-        # the zoomed view | the projection and the gaps
+        # the zoomed view | the projection, its two sections and the legend
         body = QHBoxLayout()
         body.setSpacing(8)
         left = QVBoxLayout()
@@ -609,15 +631,32 @@ class ReviewPanel:
         zh.addWidget(zt)
         zh.addStretch(1)
         self.k_combo = QComboBox()
-        from cloudet.registration.face_gap import ZOOMS
+        from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
 
         for k in ZOOMS:
-            self.k_combo.addItem(f"×{k}", k)
+            self.k_combo.addItem(f"heights ×{k}", k)
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
-        self.k_combo.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.k_combo.setToolTip("Heights magnified k times in the zoomed view")
         self.k_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._k_changed, busy=False))
         zh.addWidget(self.k_combo)
+        self.planes_cb = QCheckBox("planes")
+        self.planes_cb.setChecked(self.show_planes)
+        self.planes_cb.setToolTip("Thin planes parallel to the face's plane at round heights (0 darker), each "
+                                  "labelled in µm: read a scan's height, and its tilt, against them")
+        self.planes_cb.toggled.connect(lambda on: self.win._guard(lambda: self._planes_toggled(on), busy=False))
+        zh.addWidget(self.planes_cb)
+        self.step_combo = QComboBox()
+        self.step_combo.addItem("auto", None)
+        for st in PLANE_STEPS_UM:
+            self.step_combo.addItem(f"{st:g} µm", st)
+        self.step_combo.setToolTip("The planes' spacing (auto: from the heights and k)")
+        self.step_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._step_changed, busy=False))
+        zh.addWidget(self.step_combo)
+        self.all_cb = QCheckBox("all")
+        self.all_cb.setToolTip("Draw every scan that sees the face (otherwise the reference and the scan chosen "
+                               "in the legend)")
+        self.all_cb.toggled.connect(lambda on: self.win._guard(lambda: self._all_toggled(on), busy=False))
+        zh.addWidget(self.all_cb)
         self.bins_cb = QCheckBox("bins")
         self.bins_cb.setToolTip("Also draw each 5 mm bin's median height as a square")
         self.bins_cb.toggled.connect(lambda on: self.win._guard(lambda: self._bins_toggled(on), busy=False))
@@ -634,6 +673,7 @@ class ReviewPanel:
         self.zoom = QtInteractor(self.zoom_host)
         self.zoom.set_background("white")
         self.zoom.setMinimumSize(200, 140)
+        self._zoom_style()
         self.zoom_host_lay.addWidget(self.zoom)
         left.addWidget(self.zoom_host, 1)
         body.addLayout(left, 2)
@@ -643,22 +683,15 @@ class ReviewPanel:
         pt.setObjectName("sectionTitle")
         ph.addWidget(pt)
         ph.addStretch(1)
-        self.along_combo = QComboBox()
-        self.along_combo.addItem("row", "u")
-        self.along_combo.addItem("column", "v")
-        self.along_combo.setToolTip("Cut along a bin row (u) or a column (v)")
-        self.along_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._along_changed, busy=False))
-        ph.addWidget(self.along_combo)
-        up = QPushButton("▲")
-        up.setFixedWidth(32)
-        up.setToolTip("Move the section's line 5 mm up (a row) or right (a column)")
-        up.clicked.connect(lambda: self.win._guard(lambda: self.step(+1), busy=False))
-        down = QPushButton("▼")
-        down.setFixedWidth(32)
-        down.setToolTip("Move the section's line 5 mm down (a row) or left (a column)")
-        down.clicked.connect(lambda: self.win._guard(lambda: self.step(-1), busy=False))
-        ph.addWidget(up)
-        ph.addWidget(down)
+        for text, axis, delta, tip in (("▲", "v", +1, "Move the horizontal line 5 mm up"),
+                                       ("▼", "v", -1, "Move the horizontal line 5 mm down"),
+                                       ("◀", "u", -1, "Move the vertical line 5 mm left"),
+                                       ("▶", "u", +1, "Move the vertical line 5 mm right")):
+            b = QPushButton(text)
+            b.setFixedWidth(30)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, a=axis, d=delta: self.win._guard(lambda: self.step(a, d), busy=False))
+            ph.addWidget(b)
         ph.addWidget(QLabel("band ±"))
         self.band_spin = QDoubleSpinBox()
         self.band_spin.setRange(0.1, 20.0)
@@ -666,7 +699,7 @@ class ReviewPanel:
         self.band_spin.setDecimals(1)
         self.band_spin.setSuffix(" mm")
         self.band_spin.setValue(self.band_mm)
-        self.band_spin.setToolTip("The section shows every scan's points within this distance of its line")
+        self.band_spin.setToolTip("The sections show every scan's points within this distance of their lines")
         self.band_spin.valueChanged.connect(lambda v: self.win._guard(lambda: self._band_changed(v), busy=False))
         ph.addWidget(self.band_spin)
         ph.addWidget(QLabel("median over"))
@@ -676,7 +709,7 @@ class ReviewPanel:
         self.smooth_spin.setDecimals(1)
         self.smooth_spin.setSuffix(" mm")
         self.smooth_spin.setValue(self.smooth_mm)
-        self.smooth_spin.setToolTip("Each scan's line in the section: the moving median of its points over this "
+        self.smooth_spin.setToolTip("Each scan's line in the sections: the moving median of its points over this "
                                     "length along the line")
         self.smooth_spin.valueChanged.connect(lambda v: self.win._guard(lambda: self._smooth_changed(v), busy=False))
         ph.addWidget(self.smooth_spin)
@@ -685,34 +718,77 @@ class ReviewPanel:
         self.plots.setSpacing(2)
         self.proj_plot = pg.PlotWidget()
         self.proj_plot.setBackground("w")
-        self.proj_plot.setAspectLocked(False)  # the face fills the plot; the axes say mm (decisions D6)
+        self.proj_plot.setAspectLocked(True)  # u and v at one scale (v2.2): the face as it is
         self.proj_plot.setLabel("bottom", "u (mm), right in the view")
         self.proj_plot.setLabel("left", "v (mm), up")
-        self.proj_plot.setMinimumSize(200, 110)
+        self.proj_plot.setMinimumSize(160, 110)
         self.proj_plot.scene().sigMouseClicked.connect(
             lambda ev: self.win._guard(lambda: self._proj_clicked(ev), busy=False))
-        self.section_plot = pg.PlotWidget()
+        self.section_plot = pg.PlotWidget()  # horizontal: below the projection, sharing u
         self.section_plot.setBackground("w")
         self.section_plot.showGrid(x=True, y=True, alpha=0.3)
-        self.section_plot.setMinimumSize(160, 100)
+        self.section_plot.setMinimumSize(160, 80)
+        self.section_plot.getViewBox().disableAutoRange(pg.ViewBox.XAxis)  # u: the projection's, not its points'
+        self.vsection_plot = pg.PlotWidget()  # vertical: right of the projection, sharing v (turned 90°)
+        self.vsection_plot.setBackground("w")
+        self.vsection_plot.showGrid(x=True, y=True, alpha=0.3)
+        self.vsection_plot.setMinimumSize(100, 110)
+        self.vsection_plot.getViewBox().disableAutoRange(pg.ViewBox.YAxis)  # v: the projection's
+        # The shared axes follow the projection's range in values (pyqtgraph's links align pixels, which the
+        # projection's one scale breaks); equal axis sizes keep them in line on the screen too.
+        self.proj_plot.getViewBox().sigRangeChanged.connect(lambda *_: self._share_ranges())
+        for plot in (self.proj_plot, self.section_plot):
+            plot.getAxis("left").setWidth(56)
+        for plot in (self.proj_plot, self.vsection_plot):
+            plot.getAxis("bottom").setHeight(42)
+        self.legend_list = QListWidget()
+        self.legend_list.setMinimumSize(100, 60)
+        self.legend_list.setFrameShape(QFrame.NoFrame)
+        self.legend_list.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 1px 2px; }")
+        self.legend_list.setToolTip("")
+        self.legend_list.itemClicked.connect(lambda it: self.win._guard(lambda: self._legend_clicked(it), busy=False))
+        self.plots.addWidget(self.proj_plot, 0, 0)
+        self.plots.addWidget(self.vsection_plot, 0, 1)
+        self.plots.addWidget(self.section_plot, 1, 0)
+        self.plots.addWidget(self.legend_list, 1, 1)
+        self.plots.setRowStretch(0, 5)
+        self.plots.setRowStretch(1, 4)
+        self.plots.setColumnStretch(0, 3)
+        self.plots.setColumnStretch(1, 2)
         right.addLayout(self.plots, 1)
         body.addLayout(right, 3)
         outer.addLayout(body, 1)
-        self.legend_label = QLabel("")
-        self.legend_label.setTextFormat(Qt.RichText)
-        self.legend_label.setWordWrap(True)
-        self.legend_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        outer.addWidget(self.legend_label)
-        frame = QFrame()
-        frame.setLayout(QVBoxLayout())
-        frame.layout().setContentsMargins(0, 0, 0, 0)
         dock.setWidget(w)
         self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.win.review_dock = dock
         dock.visibilityChanged.connect(lambda shown: None if shown or not self.swapped else self.set_swapped(False))
         dock.setVisible(False)
-        self._place_plots()
         self._show()
+
+    def _zoom_style(self) -> None:
+        """The zoomed view: parallel projection; the face's normal stays up on the screen; the mouse turns
+        it about the normal and tilts it between ZOOM_ELEVATION (0–30°)."""
+        z = self.zoom
+        z.enable_parallel_projection()
+        z.enable_terrain_style(mouse_wheel_zooms=True)
+        style = z.iren.interactor.GetInteractorStyle()
+        style.AddObserver("InteractionEvent", lambda *_: self._clamp_zoom_camera())
+
+    def _clamp_zoom_camera(self) -> None:
+        """Keep the normal (z) up on the screen and the look down within ZOOM_ELEVATION."""
+        cam = self.zoom.camera
+        f = np.asarray(cam.focal_point, dtype=np.float64)
+        d = np.asarray(cam.position, dtype=np.float64) - f
+        r = float(np.linalg.norm(d))
+        if r == 0:
+            return
+        flat = np.hypot(d[0], d[1])
+        az = np.arctan2(d[1], d[0]) if flat > 1e-12 * r else np.arctan2(*cam.up[1::-1]) + np.pi
+        el = np.degrees(np.arctan2(d[2], flat))
+        lo, hi = ZOOM_ELEVATION
+        el = float(np.radians(np.clip(el, lo, hi)))
+        cam.position = tuple(f + r * np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]))
+        cam.up = (0.0, 0.0, 1.0)
 
     # ------------------------------------------------------------------ controls
 
@@ -725,6 +801,19 @@ class ReviewPanel:
         self.show_bins = bool(on)
         self._draw_zoom()
 
+    def _planes_toggled(self, on: bool) -> None:
+        self.show_planes = bool(on)
+        self._draw_zoom()
+
+    def _step_changed(self) -> None:
+        self.plane_step_um = self.step_combo.currentData()
+        self._draw_zoom()
+
+    def _all_toggled(self, on: bool) -> None:
+        self.all_scans = bool(on)
+        self._zoom_refit = True
+        self._draw_zoom()
+
     def _band_changed(self, v: float) -> None:
         self.band_mm = float(v)
         self._show()
@@ -733,29 +822,33 @@ class ReviewPanel:
         self.smooth_mm = float(v)
         self._draw_section()
 
-    def _along_changed(self) -> None:
-        new = str(self.along_combo.currentData())
-        if new == self.along:
-            return
-        if self.face is not None:  # the new line through the old line's middle
-            a, e = self._line_ends()
-            mid = (np.asarray(a) + np.asarray(e)) / 2.0
-            self.at_mm = float(mid[0] if new == "v" else mid[1])
-        self.along = new
-        self._place_plots()
-        self._show()
+    def _legend_clicked(self, item) -> None:
+        self.choose(item.data(Qt.UserRole))
 
-    def step(self, delta: int) -> None:
+    def choose(self, sid) -> None:
+        """The scan drawn with S in the zoomed view (a legend row's click)."""
+        if sid is None or self.face is None or sid == self.face.scan:
+            return
+        self.compare = sid
+        self._zoom_refit = True
+        self._fill_legend()
+        self._draw_zoom()
+
+    def step(self, axis: str, delta: int) -> None:
+        """▲ ▼ move the horizontal line (axis "v"), ◀ ▶ the vertical one (axis "u"), 5 mm (a bin) a press."""
         from cloudet.registration.face_gap import step_line
 
         if self.face is None:
             return
-        self.at_mm = step_line(self.face, self.along, self.at_mm, delta)
+        if axis == "v":
+            self.cross_v = step_line(self.face, "u", self.cross_v, delta)
+        else:
+            self.cross_u = step_line(self.face, "v", self.cross_u, delta)
         self._show()
 
     def select_at(self, u_mm: float, v_mm: float) -> None:
-        """The section's line through (u, v) on the face (a click on the projection)."""
-        self.at_mm = float(v_mm if self.along == "u" else u_mm)
+        """The cross through (u, v) on the face (a click on the projection)."""
+        self.cross_u, self.cross_v = float(u_mm), float(v_mm)
         self._show()
 
     def _proj_clicked(self, ev) -> None:
@@ -787,29 +880,6 @@ class ReviewPanel:
         self._zoom_drawn = None
         self._draw_zoom()
         self.win.plotter.render()
-
-    def _place_plots(self) -> None:
-        """The section below the projection (a row: sharing u) or right of it (a column: sharing v)."""
-        g = self.plots
-        for wdg in (self.proj_plot, self.section_plot):
-            g.removeWidget(wdg)
-        self.section_plot.setXLink(None)
-        self.section_plot.setYLink(None)
-        g.addWidget(self.proj_plot, 0, 0)
-        if self.along == "u":
-            g.addWidget(self.section_plot, 1, 0)
-            g.setRowStretch(0, 1)  # the section is where heights are read: as tall as the projection
-            g.setRowStretch(1, 1)
-            g.setColumnStretch(0, 1)
-            g.setColumnStretch(1, 0)
-            self.section_plot.setXLink(self.proj_plot)
-        else:
-            g.addWidget(self.section_plot, 0, 1)
-            g.setRowStretch(0, 1)
-            g.setRowStretch(1, 0)
-            g.setColumnStretch(0, 1)
-            g.setColumnStretch(1, 1)
-            self.section_plot.setYLink(self.proj_plot)
 
     # ------------------------------------------------------------------ drawing the dock
 
@@ -849,21 +919,43 @@ class ReviewPanel:
         f = self.face
         return [self.gaps[s] for s in self.shown() if s in self.gaps and (f is None or s != f.scan)]
 
+    def seeing_gaps(self) -> list:
+        """The other shown scans that see the face (their gaps have a number)."""
+        return [g for g in self.visible_gaps() if "median_um" in g.summary]
+
     def reference(self):
         """S's own points on the face (``Gap`` with ``reference``), when computed."""
         return None if self.face is None else self.gaps.get(self.face.scan)
 
     def drawn_gaps(self) -> list:
-        """What the pictures draw: S's own points first, then every other shown scan's."""
+        """What the projection and the sections draw: S's own points first, then every other shown scan's."""
         ref = self.reference()
         return ([ref] if ref is not None else []) + self.visible_gaps()
 
-    def current_section(self):
+    def compared(self) -> str | None:
+        """The scan drawn with S in the zoomed view: the one chosen in the legend, else the one with the
+        most bins."""
+        seeing = self.seeing_gaps()
+        if not seeing:
+            return None
+        if self.compare in {g.scan for g in seeing}:
+            return self.compare
+        return max(seeing, key=lambda g: g.summary.get("n_bins", 0)).scan
+
+    def zoom_gaps(self) -> list:
+        """What the zoomed view draws: S and the compared scan (every seeing scan with "all")."""
+        ref = self.reference()
+        others = self.seeing_gaps() if self.all_scans else [g for g in self.seeing_gaps() if g.scan == self.compared()]
+        return ([ref] if ref is not None else []) + others
+
+    def current_section(self, along: str = "u"):
+        """The section along u (the horizontal one, at v = cross_v) or along v (at u = cross_u)."""
         from cloudet.registration.face_gap import point_section
 
         if self.face is None:
             return None
-        return point_section(self.face, self.drawn_gaps(), along=self.along, at_mm=self.at_mm, band_mm=self.band_mm,
+        return point_section(self.face, self.drawn_gaps(), along=along,
+                             at_mm=self.cross_v if along == "u" else self.cross_u, band_mm=self.band_mm,
                              smooth_mm=self.smooth_mm)
 
     def _draw_proj(self) -> None:
@@ -892,12 +984,12 @@ class ReviewPanel:
 
         self._proj_items = [image(np.ones(len(i), dtype=bool), "#d9d9d9", 1.0)]
         for g in self.visible_gaps():
-            self._proj_items.append(image(g.has, self.colour(g.scan), 0.35))
-        band = pg.LinearRegionItem(values=(self.at_mm - self.band_mm, self.at_mm + self.band_mm),
-                                   orientation="horizontal" if self.along == "u" else "vertical", movable=False,
-                                   brush=pg.mkBrush(0, 0, 0, 60), pen=pg.mkPen((0, 0, 0, 160), width=1))
-        plot.addItem(band)
-        plot.addItem(pg.InfiniteLine(pos=self.at_mm, angle=0 if self.along == "u" else 90, pen=pg.mkPen("k", width=1)))
+            self._proj_items.append(image(g.has, self.colour(g.scan), 0.7))
+        for at, orient, angle in ((self.cross_v, "horizontal", 0), (self.cross_u, "vertical", 90)):  # the cross
+            plot.addItem(pg.LinearRegionItem(values=(at - self.band_mm, at + self.band_mm), orientation=orient,
+                                             movable=False, brush=pg.mkBrush(0, 0, 0, 50),
+                                             pen=pg.mkPen((0, 0, 0, 140), width=1)))
+            plot.addItem(pg.InfiniteLine(pos=at, angle=angle, pen=pg.mkPen("k", width=1)))
         plot.addItem(pg.ScatterPlotItem([0.0], [0.0], symbol="+", size=12, pen=pg.mkPen("k", width=1.5)))
         grid = pg.GridItem(textPen=None)
         grid.setTickSpacing(x=[50.0, 5.0], y=[50.0, 5.0])
@@ -905,23 +997,46 @@ class ReviewPanel:
         plot.addItem(grid)
         plot.setRange(xRange=(i.min() * b - 10, (i.max() + 1) * b + 10), yRange=(j.min() * b - 10, (j.max() + 1) * b + 10),
                       padding=0)
+        self._share_columns(ni * b + 20, nj * b + 20)
+
+    def _share_ranges(self) -> None:
+        """The horizontal section's u and the vertical one's v: the projection's."""
+        (x0, x1), (y0, y1) = self.proj_plot.getViewBox().viewRange()
+        self.section_plot.setXRange(x0, x1, padding=0)
+        self.vsection_plot.setYRange(y0, y1, padding=0)
+
+    def _share_columns(self, face_w: float, face_h: float) -> None:
+        """The projection's column as wide as the face at one scale needs (the vertical section and the
+        legend take the rest, at least a fifth): the face fills the projection, not a corner of it."""
+        width = self.proj_plot.width() + self.vsection_plot.width()
+        if width < 100 or self.proj_plot.height() < 50:
+            return
+        axes = 70  # the projection's axis and labels (px)
+        want = (self.proj_plot.height() - 50) * face_w / max(face_h, 1.0) + axes
+        want = float(np.clip(want, 0.45 * width, 0.8 * width))
+        self.plots.setColumnStretch(0, int(want))
+        self.plots.setColumnStretch(1, int(width - want))
 
     def _draw_section(self) -> None:
-        """Every scan's points within ±band of the line: along it (mm) against their height from P
-        (µm, + nearer), in the scan's colour, with each scan's moving median as a line."""
+        """Both sections: every scan's points within ±band of the cross's lines, against their height
+        from P (µm, + nearer) in the scan's colour, with each scan's moving median as a line. The
+        horizontal one below the projection (u across, height up), the vertical one right of it (height
+        across, v up)."""
+        for along, plot in (("u", self.section_plot), ("v", self.vsection_plot)):
+            if plot is not None:
+                self._draw_one_section(plot, along)
+
+    def _draw_one_section(self, plot, along: str) -> None:
         import pyqtgraph as pg
 
         from cloudet.registration.face_gap import height_range, thin
 
-        plot = self.section_plot
-        if plot is None:
-            return
         plot.clear()
-        sec = self.current_section()
+        sec = self.current_section(along)
         if sec is None:
             plot.setTitle("")
             return
-        row = self.along == "u"
+        row = along == "u"
         for g in self.drawn_gaps():
             ss, hh = sec.points.get(g.scan, (np.zeros(0), np.zeros(0)))
             if not len(ss):
@@ -934,46 +1049,79 @@ class ReviewPanel:
             plot.addItem(pg.ScatterPlotItem(x, y, size=2.5, pen=None, brush=dots, pxMode=True))
             gs, gm = sec.smooth[g.scan]
             plot.plot(*((gs, gm) if row else (gm, gs)), pen=pg.mkPen(c, width=2.5), connect="finite")
-        where = f"line v = {sec.at_mm:.1f} mm" if row else f"line u = {sec.at_mm:.1f} mm"
-        plot.setTitle(f"every scan's points within ±{sec.band_mm:g} mm of the {where}; "
-                      f"lines: moving median over {sec.smooth_mm:g} mm of the same points", size="9pt")
-        what = "height from the plane (µm, " + ("↑ nearer)" if row else "→ nearer)")
+        if row:
+            plot.setTitle(f"line v = {sec.at_mm:.0f} mm", size="8pt")  # short: a title sets the plot's least width
+        else:
+            plot.setTitle("")  # its top in line with the projection's
+            plot.getAxis("bottom").setLabel(f"µm → nearer · line u = {sec.at_mm:.0f} mm")
+        plot.setToolTip(f"Every scan's points within ±{sec.band_mm:g} mm of the {'horizontal' if row else 'vertical'} "
+                        f"line ({'v' if row else 'u'} = {sec.at_mm:.0f} mm), their heights from the face's plane; "
+                        f"the lines: each scan's moving median over {sec.smooth_mm:g} mm.")
         hr = height_range(sec)  # a few stray points do not squash the rest
         if row:
-            plot.setLabel("left", what)
-            plot.setLabel("bottom", "u (mm)")
+            plot.setLabel("left", "µm ↑ nearer")
             if hr is not None:
                 plot.setYRange(*hr, padding=0)
-        else:
-            plot.setLabel("bottom", what)
-            plot.setLabel("left", "v (mm)")
-            if hr is not None:
-                plot.setXRange(*hr, padding=0)
+        elif hr is not None:
+            plot.setXRange(*hr, padding=0)
+        self._share_ranges()
 
     def _fill_legend(self) -> None:
-        from cloudet.registration.face_gap import legend_rows
+        """One row per scan that sees the face (click: draw it with S in the zoomed view; hover: the
+        details); the others counted in one line."""
+        from cloudet.registration.face_gap import legend_entries
 
-        f = self.face
-        if f is None or self.legend_label is None:
-            if self.legend_label is not None:
-                self.legend_label.setText("")
+        lst = self.legend_list
+        if lst is None:
             return
-        parts = []
-        for sid, text, warn in legend_rows(f, self.drawn_gaps()):
-            c = self.colour(sid)
-            t = text.replace(f"{sid}: ", "", 1) if sid != f.scan else text.replace(f"{sid} ", "", 1)
-            t = f"<span style='color:#b45309'>{t}</span>" if warn else t
-            parts.append(f"<span style='color:{c}; font-size:16px'>■</span> <b>{sid}</b> {t}")
-        for s in self.shown():
-            if s != f.scan and s not in self.registered():
-                parts.append(f"<span style='color:{self.colour(s)}; font-size:16px'>■</span> <b>{s}</b> "
-                             "<span style='color:#b45309'>not registered: left out</span>")
-        self.legend_label.setText(" &nbsp;&nbsp; ".join(parts))
+        lst.clear()
+        f = self.face
+        if f is None:
+            return
+        rows, unseen = legend_entries(f, self.drawn_gaps())
+        chosen = self.compared()
+        bold = QFont(lst.font())
+        bold.setBold(True)
+        for e in rows:
+            it = QListWidgetItem(_swatch(self.colour(e.scan)), f"{e.scan}  {e.short}")
+            it.setData(Qt.UserRole, e.scan)
+            it.setToolTip(e.detail + ("" if e.reference else "\nClick: draw it with the reference in the zoomed view."))
+            if e.warn:
+                it.setForeground(QColor("#b45309"))
+            if e.reference or e.scan == chosen:
+                it.setFont(bold)
+            if e.scan == chosen and not self.all_scans:
+                it.setBackground(QColor(0, 0, 0, 22))
+            lst.addItem(it)
+        no_pos = [s for s in self.shown() if s != f.scan and s not in self.registered()]
+        for text, names in (("not seeing the face", unseen), ("no position (not compared)", no_pos)):
+            if names:
+                it = QListWidgetItem(f"{text}: {len(names)} scan{'s' if len(names) > 1 else ''}")
+                it.setToolTip(", ".join(names))
+                it.setForeground(QColor("#777777"))
+                it.setFlags(Qt.ItemIsEnabled)
+                lst.addItem(it)
+
+    def plane_step(self) -> float:
+        """The reference planes' spacing (µm): the one chosen, else a round value that puts about six
+        planes over the heights drawn and keeps them apart on the screen."""
+        from cloudet.registration.face_gap import plane_step_um
+
+        if self.plane_step_um:
+            return float(self.plane_step_um)
+        f = self.face
+        hz = [g.uvh[:, 2] for g in self.zoom_gaps() if len(g.uvh)]
+        if f is None or not hz:
+            return 100.0
+        lo, hi = np.quantile(np.concatenate(hz), [0.002, 0.998]) * 1e3
+        b = f.bin_mm
+        span = max((f.bins_i.max() - f.bins_i.min() + 1) * b, (f.bins_j.max() - f.bins_j.min() + 1) * b)
+        return plane_step_um(float(lo), float(hi), self.k, span)
 
     def _draw_zoom(self) -> None:
-        """The zoomed points: every scan's points on the face (S's included) at (u, v, k × h) in its
-        colour (at most SHOWN_POINTS per scan; the counts are written), optionally each bin's median as
-        a square; the face's grid at height 0, the section's line, a µm ruler, a large ×k."""
+        """The zoomed points: S's points and the compared scan's (every seeing scan's with "all") at
+        (u, v, k × h) in their colours (at most SHOWN_POINTS per scan; the counts are written); planes
+        parallel to P at round heights, labelled; the cross at height 0; optionally each bin's median."""
         import pyvista as pv
 
         from cloudet.registration.face_gap import SHOWN_POINTS, thin
@@ -982,14 +1130,14 @@ class ReviewPanel:
         if z is None:
             return
         f = self.face
-        drawn = self.drawn_gaps()
-        key = (id(f), tuple((id(g), self.colour(g.scan)) for g in drawn), self.k, self.along, self.at_mm,
-               self.show_bins, float(self.win.settings.view.base_point_size))
+        drawn = self.zoom_gaps()
+        step = self.plane_step() if f is not None else None
+        key = (id(f), tuple((id(g), self.colour(g.scan)) for g in drawn), self.k, self.cross_u, self.cross_v,
+               self.show_bins, self.show_planes, step, float(self.win.settings.view.base_point_size))
         if key == self._zoom_drawn:
             return
         self._zoom_drawn = key
         z.clear()
-        z.add_text(f"×{self.k}", position="upper_right", font_size=28, color="black", name="k")
         if f is None:
             z.render()
             return
@@ -1010,44 +1158,85 @@ class ReviewPanel:
                     z.add_mesh(_squares(cu, cv, g.h[m] * k, b * 0.9), color=self.colour(g.scan), name=f"s_{g.scan}",
                                show_edges=False, lighting=False, opacity=0.5)
         if counts:
-            z.add_text("\n".join(counts), position="lower_left", font_size=8, color="#444444", name="counts")
+            z.add_text("\n".join(counts) + (f"\nplanes every {step:g} µm" if self.show_planes else ""),
+                       position="lower_left", font_size=8, color="#444444", name="counts")
         lo_u, hi_u = f.bins_i.min() * b, (f.bins_i.max() + 1) * b
         lo_v, hi_v = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
-        grid = []
-        for u in np.arange(np.floor(lo_u / 50) * 50, hi_u + 1, 50):
-            grid.append(((u, lo_v, 0), (u, hi_v, 0)))
-        for v in np.arange(np.floor(lo_v / 50) * 50, hi_v + 1, 50):
-            grid.append(((lo_u, v, 0), (hi_u, v, 0)))
-        if grid:
-            P = np.asarray(grid, dtype=np.float64).reshape(-1, 3)
-            lines = pv.PolyData(P)
-            lines.lines = np.hstack([[2, 2 * q, 2 * q + 1] for q in range(len(grid))])
-            z.add_mesh(lines, color="#bbbbbb", line_width=1, name="grid")
-        a, e = self._line_ends()
-        z.add_mesh(pv.Line((a[0], a[1], 0), (e[0], e[1], 0)), color="black", line_width=4, name="line")
-        # the ruler: a round number of µm about a fifth of the face's size on screen
+        hz = [g.uvh[:, 2] for g in drawn if len(g.uvh)]
+        lo_h, hi_h = (np.quantile(np.concatenate(hz), [0.002, 0.998])) if hz else (0.0, 0.0)
+        if self.show_planes:
+            self._draw_planes(f, step, float(lo_h) * 1e3, float(hi_h) * 1e3)
+        for along in ("u", "v"):  # the cross at height 0
+            a, e = self._line_ends(along)
+            z.add_mesh(pv.Line((a[0], a[1], 0), (e[0], e[1], 0)), color="black", line_width=3, name=f"line_{along}")
         span = max(hi_u - lo_u, hi_v - lo_v)
-        want_um = span / 5.0 / k * 1e3
-        ruler = float(min((1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000), key=lambda r: abs(np.log(r / want_um))))
-        x0, y0 = lo_u - 0.06 * span, lo_v
-        z.add_mesh(pv.Line((x0, y0, 0), (x0, y0, ruler * 1e-3 * k)), color="black", line_width=5, name="ruler")
-        z.add_point_labels([(x0, y0, ruler * 1e-3 * k)], [f"{ruler:g} µm"], font_size=11, shape=None,
-                           show_points=False, name="ruler_label", always_visible=True)
-        if not self._zoom_camera_set:  # low along the face from its lower edge: heights up, layers one above another
+        if not self._zoom_camera_set:  # from the pick's lower edge (u right as at the pick), looking down a little
             c = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
-            d = span * 1.3
-            look = np.array([0.0, -np.cos(np.radians(20.0)), np.sin(np.radians(20.0))])
+            el = np.radians(ZOOM_START_ELEVATION)
             z.camera.focal_point = tuple(c)
-            z.camera.position = tuple(c + d * look)
+            z.camera.position = tuple(c + span * 2.0 * np.array([0.0, -np.cos(el), np.sin(el)]))
             z.camera.up = (0.0, 0.0, 1.0)
             self._zoom_camera_set = True
             self._zoom_refit = True
         if self._zoom_refit:  # fit the face and most heights (a few stray points do not count)
-            hz = [g.uvh[:, 2] for g in drawn if len(g.uvh)]
-            lo_h, hi_h = (np.quantile(np.concatenate(hz), [0.002, 0.998]) * k) if hz else (0.0, 0.0)
-            z.reset_camera(bounds=(lo_u, hi_u, lo_v, hi_v, min(lo_h, 0.0), max(hi_h, 0.0)))
+            self._fit_zoom((lo_u, hi_u, lo_v, hi_v, min(lo_h * k, 0.0), max(hi_h * k, 0.0)))
             self._zoom_refit = False
         z.render()
+
+    def _fit_zoom(self, bounds) -> None:
+        """Fill the zoomed view with the box (parallel projection), the direction kept: its corners
+        projected on the screen's axes give the scale."""
+        z = self.zoom
+        cam = z.camera
+        b = np.asarray(bounds, dtype=np.float64).reshape(3, 2)
+        c = b.mean(axis=1)
+        d = np.asarray(cam.position, dtype=np.float64) - np.asarray(cam.focal_point, dtype=np.float64)
+        dist = float(np.linalg.norm(d)) or 1.0
+        d /= dist
+        right = np.cross(-d, (0.0, 0.0, 1.0))
+        right = right / (np.linalg.norm(right) or 1.0)
+        up = np.cross(right, -d)
+        corners = np.array([[x, y, w] for x in b[0] for y in b[1] for w in b[2]]) - c
+        hw = float(np.abs(corners @ right).max())
+        hh = float(np.abs(corners @ up).max())
+        aspect = max(z.width(), 1) / max(z.height(), 1)
+        span = float(np.ptp(b[:2], axis=1).max())
+        cam.focal_point = tuple(c)
+        cam.position = tuple(c + d * max(dist, 3.0 * span))
+        cam.up = (0.0, 0.0, 1.0)
+        cam.parallel_scale = max(hh * 1.06, hw * 1.2 / aspect)  # room for the planes' labels at the right
+        z.renderer.ResetCameraClippingRange()
+
+    def _draw_planes(self, f, step_um: float, lo_um: float, hi_um: float) -> None:
+        """Planes parallel to P every ``step_um`` over the heights drawn (and 0), the shape of the face's
+        range, translucent (0 darker), each labelled at its right front corner."""
+        import pyvista as pv
+
+        z, k, b = self.zoom, self.k, f.bin_mm
+        levels = np.arange(np.floor(min(lo_um, 0.0) / step_um), np.ceil(max(hi_um, 0.0) / step_um) + 1) * step_um
+        levels = levels[np.abs(levels) <= 50 * step_um]  # no more than a hundred
+        base = _squares((f.bins_i + 0.5) * b, (f.bins_j + 0.5) * b, np.zeros(len(f.bins_i)), b)
+        u0, u1 = f.bins_i.min() * b, (f.bins_i.max() + 1) * b  # each plane's edge: a crisp line at its height
+        v0, v1 = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
+        rim = pv.PolyData(np.array([[u0, v0, 0], [u1, v0, 0], [u1, v1, 0], [u0, v1, 0]], dtype=np.float64))
+        rim.lines = np.array([5, 0, 1, 2, 3, 0])
+        corner = (float((f.bins_i.max() + 1) * b), float(f.bins_j.min() * b))
+        pts, labels = [], []
+        for lev in levels:
+            m = base.copy()
+            m.points[:, 2] = lev * 1e-3 * k
+            zero = abs(lev) < 1e-9
+            z.add_mesh(m, color="#4a6fa5" if not zero else "#222222", opacity=0.12 if zero else 0.04,
+                       show_edges=False, lighting=False, name=f"plane_{lev:g}", pickable=False)
+            r = rim.copy()
+            r.points[:, 2] = lev * 1e-3 * k
+            z.add_mesh(r, color="#222222" if zero else "#4a6fa5", opacity=0.9 if zero else 0.55,
+                       line_width=2 if zero else 1, lighting=False, name=f"rim_{lev:g}", pickable=False)
+            pts.append((corner[0], corner[1], lev * 1e-3 * k))
+            labels.append(f"{lev:+g} µm" if not zero else "0 (P)")
+        if pts:
+            z.add_point_labels(pts, labels, font_size=10, shape=None, show_points=False, name="plane_labels",
+                               always_visible=True, text_color="#334466")
 
 
 def _squares(u, v, h, size):
