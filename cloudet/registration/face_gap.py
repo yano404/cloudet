@@ -1,4 +1,4 @@
-"""Register: how the surfaces of the shown scans lie against one picked face (design notes §3, §5).
+"""Register: how the surfaces of the shown scans lie against one picked face (design notes §3, §5, v2.1).
 
 For a pick on the registered view (read only: source clouds, ``transforms.json``, ``covariance.npz``):
 
@@ -10,16 +10,16 @@ For a pick on the registered view (read only: source clouds, ``transforms.json``
   v = n × u (the screen's up); origin: the pick's foot on P;
 * bins of 5 mm in u, v; the range: the bins with F's points; h_S: per bin, the median height of F's
   points above P (n); bins with fewer than 10 points: no value;
-* for each shown scan s (not S, registered): its points in the range's bins, within ±3 mm of P, whose
-  local surface is within 10° of n; h_s per bin; d_s = h_s − h_S. P is the ruler: its errors and S's
-  own unevenness enter h_S and h_s alike and leave d_s;
-* each s's summary (:func:`cloudet.registration.pair_diff.gap_summary`): median, bins, spread, tilt,
-  predicted 1σ (with δ);
-* sections: one bin row (along u) or column (along v): every s's d_s on it; for one s, the raw points
-  of S and s in those bins with the bins' medians (their gap is d_s, the same numbers).
+* every scan seeing the face, S included (v2.1): its points in the range's bins, within ±3 mm of P,
+  whose local surface is within 10° of n (:func:`band_points`). Each point's height h above P is
+  what the pictures show (the zoomed points at k × h, the section's points);
+* for each scan s other than S: h_s per bin; d_s = h_s − h_S, and its summary
+  (:func:`cloudet.registration.pair_diff.gap_summary`): the median of the gaps to S in the same bins,
+  bins, spread, tilt, predicted 1σ (with δ). For S: the spread (mad) of its points' heights;
+* a section (:func:`point_section`): every scan's points within ±band of a line along u or v,
+  their heights, and a moving median along the line of the same points.
 
-Every picture (the zoomed surfaces, the projection, the section lines, the legend) is made from these
-same h values. GUI-independent; ``cloudet face-gap`` writes json and pictures with the same functions.
+GUI-independent; ``cloudet face-gap`` writes json and pictures with the same functions.
 """
 
 from __future__ import annotations
@@ -41,13 +41,17 @@ from cloudet.registration.pair_diff import (
     gap_summary,
 )
 
-__all__ = ["CUBE_MM", "CropCache", "Face", "FaceSection", "Gap", "face_gap_project", "pick_face", "scan_gap",
-           "section", "words", "ZOOMS"]
+__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "face_gap_project", "line_extent",
+           "height_range", "moving_median", "pick_face", "point_section", "reference_points", "scan_gap", "step_line", "thin", "words",
+           "ZOOMS"]
 
 CUBE_MM = 1500.0  # the cube read around a pick (a side)
 MAX_CACHED_POINTS = 60_000_000  # all crops held together
 EDGE_MM = 10.0  # F within this of the cube's faces: "the face goes beyond the range read"
 ZOOMS = (10, 30, 100, 300, 1000)
+SECTION_BAND_MM = 1.0  # the section's points: within this of its line
+SMOOTH_MM = 5.0  # the section's moving median: window along the line
+SHOWN_POINTS = 300_000  # the zoomed view draws at most this many points per scan
 
 
 def words(d_um: float | None) -> str:
@@ -282,28 +286,32 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
 
 @dataclass(frozen=True)
 class Gap:
-    """One shown scan s against the face."""
+    """One scan's points on the face: s against S, or S itself (``summary["reference"]``)."""
 
     scan: str
     h: np.ndarray  # h_s per range bin (mm; nan without a value)
     d: np.ndarray  # h_s − h_S (mm; nan where either has none)
-    uvh: np.ndarray  # s's points used: u, v, h (mm)
-    index: np.ndarray  # their vertex numbers in s's source cloud (the acquisition order)
+    uvh: np.ndarray  # the scan's points used: u, v, h (mm)
+    index: np.ndarray  # their vertex numbers in the scan's source cloud (the acquisition order)
     summary: dict = field(default_factory=dict)
 
     @property
     def has(self) -> np.ndarray:
         return np.isfinite(self.d)
 
+    @property
+    def reference(self) -> bool:
+        return bool(self.summary.get("reference"))
 
-def scan_gap(face: Face, points_reg: np.ndarray, index: np.ndarray, *, scan: str, pose=None, delta_mm: float = 0.05,
-             block_mm: float = 100.0, band_mm: float = BAND_MM, max_angle_deg: float = MAX_ANGLE_DEG,
-             min_points: int = MIN_POINTS) -> Gap:
-    """s's surface against the face (§3): its points near P in the range, facing as n; h_s, d_s, summary.
-    Depends on the face and s only (adding another scan leaves it as it is)."""
-    P = np.asarray(points_reg, dtype=np.float64)
-    near = np.abs((P - face.origin) @ face.n) <= band_mm
-    P, idx = P[near], np.asarray(index)[near]
+
+def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
+                max_angle_deg: float = MAX_ANGLE_DEG) -> tuple[np.ndarray, np.ndarray]:
+    """A scan's points on the face (§3): in the range's bins, within ±band of P, local surface within
+    max_angle of n. Returns (u, v, h in mm; their vertex numbers)."""
+    P = np.asarray(points_reg)
+    h_all = (P - face.origin) @ face.n
+    near = np.abs(h_all) <= band_mm
+    P, idx = np.asarray(P[near], dtype=np.float64), np.asarray(index)[near]
     r = P - face.origin
     uvh = np.c_[r @ face.u, r @ face.v, r @ face.n]
     i, j = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64), np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64)
@@ -311,10 +319,23 @@ def scan_gap(face: Face, points_reg: np.ndarray, index: np.ndarray, *, scan: str
     kb = i * 2_000_003 + j
     pos = np.clip(np.searchsorted(fkeys, kb), 0, max(len(fkeys) - 1, 0))
     inside = fkeys[pos] == kb if len(fkeys) else np.zeros(len(kb), dtype=bool)
-    P, idx, uvh, i, j = P[inside], idx[inside], uvh[inside], i[inside], j[inside]
+    P, idx, uvh = P[inside], idx[inside], uvh[inside]
     ok = _local_normals_ok(P, face.n, max_angle_deg)
-    idx, uvh, i, j = idx[ok], uvh[ok], i[ok], j[ok]
-    h = _bin_medians(i, j, uvh[:, 2], face.bins_i, face.bins_j, min_points)
+    return uvh[ok], idx[ok]
+
+
+def _bins_of(face: Face, uvh: np.ndarray, min_points: int) -> np.ndarray:
+    i, j = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64), np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64)
+    return _bin_medians(i, j, uvh[:, 2], face.bins_i, face.bins_j, min_points)
+
+
+def scan_gap(face: Face, points_reg: np.ndarray, index: np.ndarray, *, scan: str, pose=None, delta_mm: float = 0.05,
+             block_mm: float = 100.0, band_mm: float = BAND_MM, max_angle_deg: float = MAX_ANGLE_DEG,
+             min_points: int = MIN_POINTS) -> Gap:
+    """s's surface against the face (§3): its points near P in the range, facing as n; h_s, d_s, summary.
+    Depends on the face and s only (adding another scan leaves it as it is)."""
+    uvh, idx = band_points(face, points_reg, index, band_mm=band_mm, max_angle_deg=max_angle_deg)
+    h = _bins_of(face, uvh, min_points)
     d = h - face.h
     s = gap_summary(d, face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v, a=face.scan, b=scan,
                     pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh))
@@ -324,52 +345,114 @@ def scan_gap(face: Face, points_reg: np.ndarray, index: np.ndarray, *, scan: str
     return Gap(scan, h, d, uvh, idx, s)
 
 
-# --------------------------------------------------------------------------- sections
+def reference_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
+                     max_angle_deg: float = MAX_ANGLE_DEG, min_points: int = MIN_POINTS) -> Gap:
+    """S's own points on the face, chosen as every other scan's (:func:`band_points`): how far they lie
+    from P (unevenness, layers, steps). Summary: their number and the spread (1.4826 MAD) of their heights."""
+    from cloudet.core.plane import mad_sigma
+
+    uvh, idx = band_points(face, points_reg, index, band_mm=band_mm, max_angle_deg=max_angle_deg)
+    h = _bins_of(face, uvh, min_points)
+    s = {"reference": True, "n_points": int(len(uvh))}
+    if len(uvh):
+        s["mad_um"] = float(mad_sigma(uvh[:, 2])) * 1e3
+        s["median_um"] = float(np.median(uvh[:, 2])) * 1e3
+    return Gap(face.scan, h, h - face.h, uvh, idx, s)
+
+
+# --------------------------------------------------------------------------- sections (points)
 
 
 @dataclass(frozen=True)
-class FaceSection:
-    along: str  # "u": a bin row (index = its j); "v": a column (index = its i)
-    index: int
-    bins_s: np.ndarray  # the bins' centres along the line (mm)
-    h_face: np.ndarray  # h_S on those bins (µm)
-    d: dict  # scan → d_s on those bins (µm; nan: none) — the same numbers as the gaps' d
-    raw: dict  # scan → (s along the line mm, h µm) of the bins' raw points (S's under face.scan)
-    h: dict  # scan → h_s on those bins (µm)
+class PointSection:
+    """Every scan's points near a line on the face: along u (a line at v = ``at_mm``) or along v (at u)."""
+
+    along: str  # "u" or "v"
+    at_mm: float
+    band_mm: float
+    smooth_mm: float
+    points: dict  # scan → (s along the line mm, h µm), the points within ±band of the line
+    smooth: dict  # scan → (s mm, moving median of h µm over smooth_mm)
+    extent: tuple  # the range along the line (mm)
 
 
-def section(face: Face, gaps, *, row: int | None = None, col: int | None = None) -> FaceSection:
-    if (row is None) == (col is None):
-        raise ValueError("give a row or a column")
-    along = "u" if row is not None else "v"
-    k = int(row if row is not None else col)
+def moving_median(s: np.ndarray, h: np.ndarray, width_mm: float, *, step_mm: float | None = None,
+                  min_points: int = 5) -> tuple[np.ndarray, np.ndarray]:
+    """The median of h over a window ``width_mm`` wide sliding along s (every ``step_mm``, default a
+    fifth of the width); nan where the window holds fewer than ``min_points``."""
+    s, h = np.asarray(s, dtype=np.float64), np.asarray(h, dtype=np.float64)
+    if not len(s):
+        return np.zeros(0), np.zeros(0)
+    o = np.argsort(s, kind="stable")
+    s, h = s[o], h[o]
+    step = float(step_mm) if step_mm else width_mm / 5.0
+    grid = np.arange(np.floor(s[0] / step) * step, s[-1] + step / 2, step)
+    lo = np.searchsorted(s, grid - width_mm / 2.0, side="left")
+    hi = np.searchsorted(s, grid + width_mm / 2.0, side="right")
+    med = np.full(len(grid), np.nan)
+    for k in np.flatnonzero(hi - lo >= min_points):
+        med[k] = np.median(h[lo[k]:hi[k]])
+    return grid, med
+
+
+def line_extent(face: Face, along: str, at_mm: float) -> tuple[float, float]:
+    """The range along a line: the bins of its row (column), else the whole range."""
+    b = face.bin_mm
+    k = int(np.floor(at_mm / b))
     sel = (face.bins_j == k) if along == "u" else (face.bins_i == k)
-    other = face.bins_i[sel] if along == "u" else face.bins_j[sel]
-    order = np.argsort(other)
-    bins_s = (other[order] + 0.5) * face.bin_mm
+    other = face.bins_i if along == "u" else face.bins_j
+    o = other[sel] if sel.any() else other
+    return float(o.min() * b), float((o.max() + 1) * b)
 
-    def raw(uvh):
-        m = np.floor(uvh[:, 1 if along == "u" else 0] / face.bin_mm).astype(np.int64) == k
-        return uvh[m, 0 if along == "u" else 1], uvh[m, 2] * 1e3
 
-    d, h, rw = {}, {}, {face.scan: raw(face.uvh)}
+def point_section(face: Face, gaps, *, along: str, at_mm: float, band_mm: float = SECTION_BAND_MM,
+                  smooth_mm: float = SMOOTH_MM) -> PointSection:
+    """Every given scan's points (S's among them when given) within ±band_mm of the line, with their
+    heights (µm) and a moving median of them along the line."""
+    if along not in ("u", "v"):
+        raise ValueError("along must be 'u' or 'v'")
+    a, c = (1, 0) if along == "u" else (0, 1)  # across, along
+    pts, smooth = {}, {}
     for g in gaps:
-        d[g.scan] = g.d[sel][order] * 1e3
-        h[g.scan] = g.h[sel][order] * 1e3
-        rw[g.scan] = raw(g.uvh)
-    return FaceSection(along, k, bins_s, face.h[sel][order] * 1e3, d, rw, h)
+        m = np.abs(g.uvh[:, a] - at_mm) <= band_mm
+        ss, hh = g.uvh[m, c], g.uvh[m, 2] * 1e3
+        pts[g.scan] = (ss, hh)
+        smooth[g.scan] = moving_median(ss, hh, smooth_mm)
+    return PointSection(along, float(at_mm), float(band_mm), float(smooth_mm), pts, smooth,
+                        line_extent(face, along, at_mm))
 
 
-def step_bins(face: Face, along: str, index: int, delta: int) -> int:
-    """The next row (column) with range bins, ``delta`` steps away (stays at the ends)."""
-    have = np.unique(face.bins_j if along == "u" else face.bins_i)
-    pos = int(np.searchsorted(have, index))
-    if pos < len(have) and have[pos] == index:
-        pos += delta
-    else:
-        pos = pos + delta - 1 if delta > 0 else pos + delta
-    pos = int(np.clip(pos, 0, len(have) - 1))
-    return int(have[pos])
+def height_range(sec: PointSection, *, keep: float = 0.995, margin: float = 0.1) -> tuple[float, float] | None:
+    """The heights (µm) to show for a section: from the lowest to the highest of each scan's
+    (1 − keep, keep) quantiles, with a margin, so that a few stray points do not squash the rest."""
+    lo, hi = [], []
+    for _ss, hh in sec.points.values():
+        if len(hh):
+            q = np.quantile(hh, [1.0 - keep, keep])
+            lo.append(q[0])
+            hi.append(q[1])
+    if not lo:
+        return None
+    a, b = float(min(lo)), float(max(hi))
+    pad = max(margin * (b - a), 20.0)
+    return a - pad, b + pad
+
+
+def step_line(face: Face, along: str, at_mm: float, delta: int) -> float:
+    """The line moved by ``delta`` bins, kept within the range."""
+    b = face.bin_mm
+    other = face.bins_j if along == "u" else face.bins_i
+    return float(np.clip(at_mm + delta * b, other.min() * b, (other.max() + 1) * b))
+
+
+def thin(n: int, cap: int, key: str = "") -> np.ndarray:
+    """At most ``cap`` of ``n`` indices (sorted), the same each time for the same key."""
+    if n <= cap:
+        return np.arange(n)
+    import zlib
+
+    rng = np.random.default_rng(zlib.crc32(key.encode()))
+    return np.sort(rng.choice(n, size=cap, replace=False))
 
 
 # --------------------------------------------------------------------------- the whole computation
@@ -377,9 +460,10 @@ def step_bins(face: Face, along: str, index: int, delta: int) -> int:
 
 def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None):
-    """S's face at x and every shown scan's gap (read only). ``face``: reuse it (same pick);
-    ``gaps``: already computed gaps for this face (by scan), reused. Returns (face, {scan: Gap},
-    info: {"crop_points", "crop_bytes", "skipped": {scan: why}})."""
+    """S's face at x, S's own points on it and every shown scan's gap (read only). ``face``: reuse it
+    (same pick); ``gaps``: already computed gaps for this face (by scan, S's own under S), reused.
+    Returns (face, {scan: Gap} with S's (reference) first, info: {"crop_points", "crop_bytes",
+    "skipped": {scan: why}})."""
     from cloudet.project.store import load_settings
     from cloudet.registration.propagate import load_pose_covariance
 
@@ -392,12 +476,18 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     cache = CropCache() if cache is None else cache
     cache.begin()
     x = np.asarray(x_reg, dtype=np.float64)
-    if face is None:
-        crop = cache.get(root, scan, T[scan], x, cube_mm)
-        face = pick_face(crop.registered(T[scan]), crop.index, x, view_dir, view_up, settings.detection, scan=scan,
-                         crop_centre=crop.centre, cube_mm=cube_mm)
-    out, skipped = {}, {}
     gaps = gaps or {}
+    out, skipped = {}, {}
+    if face is None or scan not in gaps:
+        crop = cache.get(root, scan, T[scan], x, cube_mm)
+        P = crop.registered(T[scan])
+        if face is None:
+            face = pick_face(P, crop.index, x, view_dir, view_up, settings.detection, scan=scan,
+                             crop_centre=crop.centre, cube_mm=cube_mm)
+        out[scan] = reference_points(face, P, crop.index)
+        del P
+    else:
+        out[scan] = gaps[scan]
     reg = settings.registration
     for s in scans:
         if s == scan:
@@ -415,7 +505,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
                        "skipped": skipped}
 
 
-__all__ += ["FEW_BINS", "step_bins"]
+__all__ += ["FEW_BINS"]
 
 
 # --------------------------------------------------------------------------- colours, legend, pictures (CLI)
@@ -434,25 +524,54 @@ def default_colour(scan: str, scan_ids) -> str:
 
 
 def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
-    """(scan, text, warn) per scan: the reference first, then each shown scan's median in words, bins,
-    predicted 1σ; "does not see this face"; "few bins"."""
-    rows = [(face.scan, f"{face.scan} (reference): {face.n_points:,} points, mad {face.mad_um:.0f} µm", False)]
+    """(scan, text, warn) per scan: the reference first (the spread of its points' heights from the
+    plane), then each other scan's summary number: the median of its gaps to the reference in the same
+    bins, in words, bins, predicted 1σ; "does not see this face"; "few bins"."""
+    gaps = list(gaps)
+    ref = next((g for g in gaps if g.reference), None)
+    if ref is not None and "mad_um" in ref.summary:
+        rows = [(face.scan, f"{face.scan} (reference): {ref.summary['n_points']:,} points on the face, their heights "
+                            f"from the plane: mad {ref.summary['mad_um']:.0f} µm", False)]
+    else:
+        rows = [(face.scan, f"{face.scan} (reference): face of {face.n_points:,} points, mad {face.mad_um:.0f} µm", False)]
     for g in gaps:
+        if g.reference:
+            continue
         s = g.summary
         if "median_um" not in s:
             rows.append((g.scan, f"{g.scan}: {'does not see this face' if s.get('n_points', 0) == 0 else s.get('note', '')}",
                          True))
             continue
         sig = (f", predicted 1σ {s['sigma_um']:.0f} µm (with δ {s['sigma_delta_um']:.0f})" if "sigma_um" in s else "")
-        rows.append((g.scan, f"{g.scan}: {s['median_um']:+.0f} µm {s['words']} ({s['n_bins']:,} bins{sig})"
+        rows.append((g.scan, f"{g.scan}: {s['median_um']:+.0f} µm {s['words']} — median of its gaps to {face.scan} in the "
+                             f"same {face.bin_mm:g} mm bins ({s['n_bins']:,} bins{sig})"
                      + ("  few bins" if s["few_bins"] else ""), bool(s["few_bins"])))
     return rows
 
 
-def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, row: int | None = None,
-                  col: int | None = None, k: int = 100, stem: str | None = None) -> list[Path]:
-    """The zoomed surfaces (heights × k), the projection with the section's line and the gaps along
-    it (sharing the axis), each scan's raw section, and json — all from the same h."""
+def _draw_section(ax, sec: PointSection, colours: dict, order, *, rotated: bool, cap: int = 20_000) -> None:
+    """The section's points (thinned to ``cap`` per scan for drawing) and each scan's moving median."""
+    for name in order:
+        if name not in sec.points:
+            continue
+        ss, hh = sec.points[name]
+        k = thin(len(ss), cap, name)
+        gs, gm = sec.smooth[name]
+        if rotated:
+            ax.scatter(hh[k], ss[k], s=1.5, c=colours[name], alpha=0.3, lw=0, rasterized=True)
+            ax.plot(gm, gs, "-", color=colours[name], lw=1.8, label=name)
+        else:
+            ax.scatter(ss[k], hh[k], s=1.5, c=colours[name], alpha=0.3, lw=0, rasterized=True)
+            ax.plot(gs, gm, "-", color=colours[name], lw=1.8, label=name)
+
+
+def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along: str = "u", at_mm: float | None = None,
+                  band_mm: float = SECTION_BAND_MM, smooth_mm: float = SMOOTH_MM, k: int = 100,
+                  stem: str | None = None, shown_points: int = 60_000) -> list[Path]:
+    """The pictures of the GUI's Review: the zoomed points (every scan's, S's included, heights × k), the
+    projection with the section's band and the section's points along it (sharing the axis), and json.
+    ``gaps``: every scan's :class:`Gap`, S's (reference) among them; ``at_mm``: the line's place
+    (default: through the pick)."""
     import json
 
     import matplotlib
@@ -464,104 +583,94 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, row: 
     out.mkdir(parents=True, exist_ok=True)
     stem = stem or f"face_{face.scan}"
     gaps = list(gaps)
-    if row is None and col is None:
-        row = face.bin_of(0.0, 0.0)[1]
-    sec = section(face, gaps, row=row, col=col)
+    order = [g.scan for g in gaps if g.reference] + [g.scan for g in gaps if not g.reference]
+    if at_mm is None:
+        r = face.seed - face.origin
+        at_mm = float(r @ (face.v if along == "u" else face.u))
+    sec = point_section(face, gaps, along=along, at_mm=at_mm, band_mm=band_mm, smooth_mm=smooth_mm)
     legend = legend_rows(face, gaps)
     files = []
     b = face.bin_mm
-    cu, cv = (face.bins_i + 0.5) * b, (face.bins_j + 0.5) * b
-    # 1. zoomed surfaces
+    lo_u, hi_u = face.bins_i.min() * b, (face.bins_i.max() + 1) * b
+    lo_v, hi_v = face.bins_j.min() * b, (face.bins_j.max() + 1) * b
+    e0, e1 = sec.extent
+    line_u, line_v = ((e0, e1), (at_mm, at_mm)) if along == "u" else ((at_mm, at_mm), (e0, e1))
+    # 1. the zoomed points
     fig = plt.figure(figsize=(9, 7))
     ax = fig.add_subplot(projection="3d")
-    for name, h in [(face.scan, face.h)] + [(g.scan, g.h) for g in gaps]:
-        m = np.isfinite(h)
-        ax.scatter(cu[m], cv[m], h[m] * 1e3 * k / 1e3, s=2, c=colours[name], marker="s", depthshade=False,
-                   label=name)
-    if sec.along == "u":
-        line_u, line_v = sec.bins_s, np.full(len(sec.bins_s), (sec.index + 0.5) * b)
-    else:
-        line_u, line_v = np.full(len(sec.bins_s), (sec.index + 0.5) * b), sec.bins_s
-    ax.plot(line_u, line_v, np.zeros(len(line_u)), "k-", lw=1.5)
+    for g in sorted(gaps, key=lambda g: order.index(g.scan)):
+        q = thin(len(g.uvh), shown_points, g.scan)
+        if len(q):
+            ax.scatter(g.uvh[q, 0], g.uvh[q, 1], g.uvh[q, 2] * k, s=0.3, c=colours[g.scan], depthshade=False,
+                       label=f"{g.scan} ({len(q):,} of {len(g.uvh):,} points)", rasterized=True)
+    ax.plot(line_u, line_v, (0, 0), "k-", lw=1.5)
+    hz = [g.uvh[:, 2] * k for g in gaps if len(g.uvh)]
+    hz = np.concatenate(hz) if hz else np.zeros(1)
+    zl, zh = np.quantile(hz, [0.002, 0.998])
+    ax.set_zlim(zl, zh)
+    ax.set_box_aspect((hi_u - lo_u, hi_v - lo_v, max(zh - zl, 0.05 * (hi_u - lo_u))))  # mm on screen, as in the GUI
     ax.set_xlabel("u (mm), right in the view")
     ax.set_ylabel("v (mm), up in the view")
     ax.set_zlabel(f"height × {k} (mm on screen = µm × {k}/1000)")
-    ax.set_title(f"×{k}: each scan's surface over {face.scan}'s face (5 mm bins; up = nearer to you)\n"
-                 + "\n".join(t for _s, t, _w in legend), fontsize=8)
-    ax.view_init(elev=25, azim=-75)
-    ax.legend(fontsize=7, loc="upper left")
+    ax.set_title(f"×{k}: every scan's points on {face.scan}'s face, height from the plane × {k} (up = nearer to you)\n"
+                 + "\n".join(t for _s, t, _w in legend), fontsize=7)
+    ax.view_init(elev=10, azim=-80)  # low: the layers lie one above another on the picture
+    ax.legend(fontsize=7, loc="upper left", markerscale=10)
     fig.tight_layout()
     files.append(out / f"{stem}_zoom.png")
     fig.savefig(files[-1], dpi=110)
     plt.close(fig)
-    # 2. projection and the gaps along the section (sharing the axis)
-    if sec.along == "u":
+    # 2. the projection with the band, and the section's points along it (sharing the axis)
+    if along == "u":
         fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     else:
         fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(13, 7), sharey=True, gridspec_kw={"width_ratios": [3, 2]})
     for i0, j0 in zip(face.bins_i, face.bins_j):
         ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color="#dddddd", lw=0))
     for g in gaps:
+        if g.reference:
+            continue
         m = g.has
         for i0, j0 in zip(face.bins_i[m], face.bins_j[m]):
             ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color=colours[g.scan], alpha=0.35, lw=0))
-    ax0.set_xlim(face.bins_i.min() * b - 10, (face.bins_i.max() + 1) * b + 10)
-    ax0.set_ylim(face.bins_j.min() * b - 10, (face.bins_j.max() + 1) * b + 10)
+    ax0.set_xlim(lo_u - 10, hi_u + 10)
+    ax0.set_ylim(lo_v - 10, hi_v + 10)
     ax0.set_aspect("equal", adjustable="box")  # the limits stay (datalim would widen them past the face)
-    (ax0.axhline if sec.along == "u" else ax0.axvline)((sec.index + 0.5) * b, color="k", lw=1.2)
+    (ax0.axhspan if along == "u" else ax0.axvspan)(at_mm - band_mm, at_mm + band_mm, color="k", alpha=0.25, lw=0)
+    (ax0.axhline if along == "u" else ax0.axvline)(at_mm, color="k", lw=0.8)
     ax0.plot([0], [0], "k+", ms=10)
     ax0.set_ylabel("v (mm), up in the view")
-    if sec.along == "v":
+    if along == "v":
         ax0.set_xlabel("u (mm), right in the view")
-    ax0.set_title(f"{face.scan}'s face seen as at the pick (grey: its range; colour: bins a scan sees)", fontsize=9)
-    zero = dict(color=colours[face.scan], lw=2)
-    if sec.along == "u":
-        ax1.axhline(0.0, **zero, label=f"{face.scan} (reference)")
-        for g in gaps:
-            ax1.plot(sec.bins_s, sec.d[g.scan], "-o", ms=2, color=colours[g.scan], label=g.scan)
+    ax0.set_title(f"{face.scan}'s face seen as at the pick (grey: its range; colour: bins a scan sees; "
+                  f"band: the section ±{band_mm:g} mm)", fontsize=9)
+    _draw_section(ax1, sec, colours, order, rotated=along == "v")
+    if along == "u":
         ax1.set_xlabel("u (mm), right in the view")
-        ax1.set_ylabel("d = h_s − h_ref (µm), ↑ nearer to you")
+        ax1.set_ylabel("height from the plane (µm), ↑ nearer to you")
     else:
-        ax1.axvline(0.0, **zero, label=f"{face.scan} (reference)")
-        for g in gaps:
-            ax1.plot(sec.d[g.scan], sec.bins_s, "-o", ms=2, color=colours[g.scan], label=g.scan)
-        ax1.set_xlabel("d (µm), → nearer to you")
+        ax1.set_xlabel("height from the plane (µm), → nearer to you")
+    hr = height_range(sec)
+    if hr is not None:
+        (ax1.set_ylim if along == "u" else ax1.set_xlim)(*hr)
     ax1.grid(alpha=0.3)
-    ax1.legend(fontsize=7)
-    where = (f"row v ∈ [{sec.index * b:g}, {(sec.index + 1) * b:g}) mm" if sec.along == "u"
-             else f"column u ∈ [{sec.index * b:g}, {(sec.index + 1) * b:g}) mm")
-    ax1.set_title(f"the gaps along the {where}\n" + "\n".join(t for _s, t, _w in legend[1:]), fontsize=8)
+    ax1.legend(fontsize=7, title=f"lines: moving median over {smooth_mm:g} mm of the same points", title_fontsize=7)
+    where = (f"line v = {at_mm:.1f} mm" if along == "u" else f"line u = {at_mm:.1f} mm") + f" (±{band_mm:g} mm)"
+    ax1.set_title(f"every scan's points near the {where}\n" + "\n".join(t for _s, t, _w in legend), fontsize=7)
     fig.tight_layout()
     files.append(out / f"{stem}_projection.png")
     fig.savefig(files[-1], dpi=110)
     plt.close(fig)
-    # 3. raw sections, one per scan
-    rng = np.random.default_rng(0)
-    for g in gaps:
-        fig, ax = plt.subplots(figsize=(10, 4.5))
-        for name, (ss, hh), line in ((face.scan, sec.raw[face.scan], sec.h_face), (g.scan, sec.raw[g.scan], sec.h[g.scan])):
-            if len(ss):
-                pick = rng.choice(len(ss), min(len(ss), 6000), replace=False)
-                ax.scatter(ss[pick], hh[pick], s=1.5, c=colours[name], alpha=0.35, rasterized=True)
-            ax.plot(sec.bins_s, line, "-", color=colours[name], lw=2, label=f"{name}: median per bin")
-        d = sec.d[g.scan]
-        med = float(np.nanmedian(d)) if np.isfinite(d).any() else float("nan")
-        ax.set_title(f"raw: {face.scan} and {g.scan} on the {where}; gap median {med:+.0f} µm {words(med)}", fontsize=9)
-        ax.set_xlabel(f"{sec.along} (mm)")
-        ax.set_ylabel("height above the face (µm), ↑ nearer")
-        ax.grid(alpha=0.3)
-        ax.legend(fontsize=8)
-        fig.tight_layout()
-        files.append(out / f"{stem}_raw_{g.scan}.png")
-        fig.savefig(files[-1], dpi=110)
-        plt.close(fig)
     files.append(out / f"{stem}.json")
     files[-1].write_text(json.dumps({
         "scan": face.scan, "seed": face.seed.tolist(), "origin": face.origin.tolist(), "n": face.n.tolist(),
         "u": face.u.tolist(), "v": face.v.tolist(), "bin_mm": b, "n_points": face.n_points, "mad_um": face.mad_um,
         "beyond_the_range_read": face.beyond, "n_range_bins": int(len(face.bins_i)),
         "scans": {g.scan: g.summary for g in gaps},
-        "section": {"along": sec.along, "index": sec.index, "bins_mm": sec.bins_s.tolist(),
-                    "d_um": {s: [None if not np.isfinite(x) else float(x) for x in v] for s, v in sec.d.items()}},
+        "section": {"along": along, "at_mm": at_mm, "band_mm": band_mm, "smooth_mm": smooth_mm,
+                    "n_points": {s: int(len(v[0])) for s, v in sec.points.items()},
+                    "moving_median_um": {s: {"s_mm": v[0].tolist(), "h_um": [None if not np.isfinite(x) else float(x)
+                                                                             for x in v[1]]}
+                                         for s, v in sec.smooth.items()}},
     }, indent=1), encoding="utf-8")
     return files

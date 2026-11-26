@@ -521,14 +521,23 @@ def _run_face_gap(argv: list[str]) -> int:
 
     import numpy as np
 
-    from cloudet.registration.face_gap import CUBE_MM, CropCache, default_colour, face_gap_project, save_pictures
+    from cloudet.registration.face_gap import (
+        CUBE_MM,
+        SECTION_BAND_MM,
+        SMOOTH_MM,
+        CropCache,
+        default_colour,
+        face_gap_project,
+        save_pictures,
+    )
 
     p = argparse.ArgumentParser(
         prog="cloudet face-gap",
-        description="Mark's pick on scan S's source points at a place of the registered frame (not saved); per 5 mm bin "
-                    "of the face, each other scan's median height above it minus S's (µm; + = nearer the camera), "
-                    "the median, spread, tilt and predicted 1σ per scan; pictures (×k surfaces, the projection with "
-                    "the gaps along one bin row or column, raw sections) and json. Reads only.")
+        description="Mark's pick on scan S's source points at a place of the registered frame (not saved); every "
+                    "scan's points on the face (S's too) and their heights from its plane (µm; + = nearer the camera); "
+                    "per other scan, the median of its gaps to S in the same 5 mm bins, spread, tilt and predicted 1σ; "
+                    "pictures (the points with heights × k, the projection with the section's band and every scan's "
+                    "points near the section's line) and json. Reads only.")
     p.add_argument("project_dir")
     p.add_argument("--scan", required=True, help="S: the scan picked")
     p.add_argument("--at", nargs=3, type=float, required=True, metavar=("X", "Y", "Z"), help="the pick (registered, mm)")
@@ -536,8 +545,12 @@ def _run_face_gap(argv: list[str]) -> int:
                    help="the camera's viewing direction (camera → scene)")
     p.add_argument("--view-up", nargs=3, type=float, default=[0.0, 0.0, 1.0], metavar=("UX", "UY", "UZ"))
     p.add_argument("--scans", required=True, help="the other shown scans, comma-separated")
-    p.add_argument("--row", type=int, help="the section's bin row (v index; default: through the pick)")
-    p.add_argument("--col", type=int, help="a bin column (u index) instead of a row")
+    p.add_argument("--row", type=float, metavar="V_MM", help="the section along u at v = V_MM (default: through the pick)")
+    p.add_argument("--col", type=float, metavar="U_MM", help="the section along v at u = U_MM instead")
+    p.add_argument("--band", type=float, default=SECTION_BAND_MM,
+                   help=f"the section's points: within this of its line (mm, default {SECTION_BAND_MM:g})")
+    p.add_argument("--smooth", type=float, default=SMOOTH_MM,
+                   help=f"window of the section's moving median (mm, default {SMOOTH_MM:g})")
     p.add_argument("--k", type=int, default=100, help="height magnification of the zoomed picture (default 100)")
     p.add_argument("--cube", type=float, default=CUBE_MM, help=f"side of the cube read around the pick (mm, default {CUBE_MM:g})")
     p.add_argument("--out", required=True)
@@ -552,9 +565,11 @@ def _run_face_gap(argv: list[str]) -> int:
         face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
                                             cache=cache, cube_mm=args.cube)
         dt = time.perf_counter() - t0
-        colours = {s: default_colour(s, ids) for s in [args.scan, *gaps]}
-        files = save_pictures(face, gaps.values(), args.out, colours=colours, row=args.row, col=args.col, k=args.k,
-                              stem=f"face_{args.scan}_{'_'.join(gaps)}")
+        colours = {s: default_colour(s, ids) for s in gaps}
+        along, at = ("v", args.col) if args.col is not None else ("u", args.row)
+        files = save_pictures(face, gaps.values(), args.out, colours=colours, along=along, at_mm=at, band_mm=args.band,
+                              smooth_mm=args.smooth, k=args.k,
+                              stem=f"face_{args.scan}_{'_'.join(s for s in gaps if s != args.scan)}")
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -562,7 +577,10 @@ def _run_face_gap(argv: list[str]) -> int:
           f"n {np.round(face.n, 3).tolist()}" + ("  (the face goes beyond the range read)" if face.beyond else ""))
     for s, g in gaps.items():
         m = g.summary
-        if "median_um" in m:
+        if g.reference:
+            print(f"  {s} (reference): {m['n_points']:,} points on the face, heights from the plane: mad "
+                  f"{m.get('mad_um', float('nan')):.0f} µm, median {m.get('median_um', float('nan')):+.0f} µm")
+        elif "median_um" in m:
             print(f"  {s}: median {m['median_um']:+.0f} µm {m['words']}, {m['n_bins']} bins, spread {m['spread_um']:.0f} µm, "
                   f"tilt {m.get('tilt_urad', float('nan')):.0f} µrad, predicted 1σ {m.get('sigma_um', float('nan')):.0f} "
                   f"(with δ {m.get('sigma_delta_um', float('nan')):.0f}) µm" + ("  few bins" if m["few_bins"] else ""))

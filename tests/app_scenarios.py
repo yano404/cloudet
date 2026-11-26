@@ -1829,7 +1829,7 @@ def layout_rules(tmp: Path) -> None:
                 # every dock scrolls; the Pair dock scrolls its controls itself (its plots keep the dock's size)
                 if d.objectName() == "dockReview":  # its plots keep the band's size: they fit at the smallest size
                     rp = win.review_panel
-                    assert rp.proj_plot.height() >= 100 and rp.diff_plot.height() >= 80 and rp.zoom.height() >= 120
+                    assert rp.proj_plot.height() >= 100 and rp.section_plot.height() >= 80 and rp.zoom.height() >= 120
                 else:
                     assert isinstance(d.widget(), QScrollArea), (ws, d.objectName())
             for d in docks[1:]:
@@ -1882,8 +1882,9 @@ def _pair_project(tmp: Path) -> Path:
 def review_register(tmp: Path) -> None:
     """Register (review-design §4): the Browser is a scan list; checked scans are drawn in the registered
     frame and nothing else; P picks a face (no group is made), < > step to another scan's face, each
-    shown scan's gap comes with its sign from the camera; the projection moves the section; row /
-    column, ▲ ▼, raw, ×k and ⤢ work; Mark is as before."""
+    shown scan's gap comes with its sign from the camera; every scan's points (S's too) are drawn with
+    their heights from the plane; the projection moves the section; row / column, ▲ ▼, band, bins, ×k
+    and ⤢ work; Mark is as before."""
     root = _pair_project(tmp)
     win = _window(root)
     win.resize(1440, 900)
@@ -1924,20 +1925,33 @@ def review_register(tmp: Path) -> None:
     assert "+400" in rp.legend_label.text() or "+39" in rp.legend_label.text() or "+40" in rp.legend_label.text()
     assert "Pick: " in rp.pick_label.text() and " a</b>" in rp.pick_label.text().replace(">a<", " a<")
     assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before  # no group was made
-    # the section: the projection's click, ▲ ▼, column, raw, ×k
-    j0 = rp.index
-    rp.select_bin(0, j0 + 5)
-    assert rp.index == j0 + 5
+    # every scan's points, S's too: S's heights about its plane, the others' gaps in the legend
+    ref = rp.reference()
+    assert ref is not None and ref.scan == "a" and ref.summary["n_points"] > 50_000
+    assert abs(ref.summary["mad_um"] - 10.0) < 3.0
+    assert f"mad {ref.summary['mad_um']:.0f} µm" in rp.legend_label.text()
+    assert "median of its gaps to a in the same 5 mm bins" in rp.legend_label.text()
+    assert {"p_a", "p_b", "p_c"} <= set(rp.zoom.actors)
+    # the section: the projection's click, ▲ ▼, band, column, ×k
+    v0 = rp.at_mm
+    rp.select_at(0.0, v0 + 25.0)
+    assert rp.at_mm == v0 + 25.0
     sec = rp.current_section()
-    sel = rp.face.bins_j == j0 + 5
-    np.testing.assert_array_equal(sec.d["b"], rp.gaps["b"].d[sel][np.argsort(rp.face.bins_i[sel])] * 1e3)
+    assert set(sec.points) == {"a", "b", "c"}
+    hb = rp.gaps["b"].uvh
+    m = np.abs(hb[:, 1] - (v0 + 25.0)) <= rp.band_mm
+    np.testing.assert_array_equal(sec.points["b"][1], hb[m, 2] * 1e3)  # the same points as the zoomed view
+    assert abs(np.nanmedian(sec.smooth["b"][1]) - np.nanmedian(sec.smooth["a"][1]) - 400.0) < 20.0
     rp.step(+1)
-    assert rp.index == j0 + 6
+    assert rp.at_mm == v0 + 30.0
+    n1 = len(rp.current_section().points["a"][0])
+    rp.band_spin.setValue(3.0)
+    assert rp.band_mm == 3.0 and len(rp.current_section().points["a"][0]) > 2 * n1
     rp.along_combo.setCurrentIndex(1)
     APP.processEvents()
-    assert rp.along == "v" and rp.plots.getItemPosition(rp.plots.indexOf(rp.diff_plot))[:2] == (0, 1)
-    rp.raw_combo.setCurrentIndex(rp.raw_combo.findData("b"))
-    assert rp.raw == "b"
+    assert rp.along == "v" and rp.plots.getItemPosition(rp.plots.indexOf(rp.section_plot))[:2] == (0, 1)
+    rp.bins_cb.setChecked(True)
+    assert rp.show_bins and "s_a" in rp.zoom.actors
     rp.k_combo.setCurrentIndex(rp.k_combo.findData(1000))
     assert rp.k == 1000
     # ⤢: the zoomed view in the main view's place, and back
