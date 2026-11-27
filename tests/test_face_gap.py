@@ -562,3 +562,20 @@ def test_p_as_the_mean_of_every_scans_plane_keeps_the_gaps_between_scans(scene):
     # a scan that does not see the face gives no plane
     gaps["off"] = _gap(face, s["par"] + [0, 0, 10.0], "off")
     assert mean_plane(face, gaps)[2] == ("S", "par", "tilt")
+
+
+def test_the_points_kept_do_not_depend_on_the_frame(scene):
+    """Turning everything (the points and the face) keeps the same points: the local-plane test's
+    voxels run along the face, not the frame's axes (v2.3 C: the reference frame changes nothing)."""
+    from dataclasses import replace
+
+    from cloudet.registration.se3 import so3_exp
+
+    _S, _s, face = scene
+    pts = _plane(np.random.default_rng(3), 150_000)
+    pts[pts[:, 0] > 23.0, 2] += 2.0  # a 2 mm step: which 10 mm voxels straddle it (and fail) depends on the grid
+    Q, t = so3_exp([0.5, -0.9, 0.3]), np.array([300.0, -40.0, 1200.0])
+    turned = replace(face, seed=Q @ face.seed + t, origin=Q @ face.origin + t, n=Q @ face.n, u=Q @ face.u, v=Q @ face.v)
+    a_uvh, a_idx = band_points(face, pts, np.arange(len(pts)))
+    b_uvh, b_idx = band_points(turned, pts @ Q.T + t, np.arange(len(pts)))
+    np.testing.assert_array_equal(np.sort(a_idx), np.sort(b_idx))

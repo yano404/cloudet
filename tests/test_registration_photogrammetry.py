@@ -550,8 +550,9 @@ def test_photogrammetry_settings_reach_the_adjustment(tmp_path):
     assert adjust_project(root, vc, EdgeSet(), save=False).adjustment.classes["photogrammetry"].weight_scale == 1.0
     loose = replace(PARAMS, photogrammetry_sigma_mm=0.5)  # used where the file gives none
     save_photogrammetry(root, replace(load_photogrammetry(root), sigma_mm=None))
-    r = adjust_project(root, loose, EdgeSet(), save=False).adjustment.photogrammetry.residuals[0]
-    np.testing.assert_allclose(r.covariance, 0.25 * np.eye(3))
+    ph = adjust_project(root, loose, EdgeSet(), save=False).adjustment.photogrammetry
+    # as the residual: in the common frame (s R C Rᵀ s; isotropic here, so only the scale shows)
+    np.testing.assert_allclose(ph.residuals[0].covariance, 0.25 * ph.similarity.scale ** 2 * np.eye(3), atol=1e-15)
 
 
 def test_three_pairs_by_hand_in_a_project(tmp_path):

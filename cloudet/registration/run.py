@@ -530,9 +530,15 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
         doc = load_registration(root)
     except (OSError, ValueError):
         doc = None
-    S = photo.initial
+    S = photo.initial  # the matching's: photogrammetry → the frame of the adjustment it was matched in
     sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
-    if sim:
+    from cloudet.registration.photogrammetry import matches_path
+
+    try:  # matched since the adjustment in use (another CSV, other pairs): the matching's is the newer
+        newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
+    except OSError:
+        newer = False
+    if sim and not newer:
         S = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float), float(sim["scale"]))
     T = ((doc or {}).get("transforms") or {}).get(anchor)
     if T is not None:
@@ -618,7 +624,8 @@ def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationPa
     saved = {k: v for k, v in (doc.get("params") or {}).items() if k in names}
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used
         saved.setdefault(name, True)
-    saved.setdefault("reference", "")  # adjusted before the reference was a choice: scans.json's fixed scan
+    if "reference" not in saved:  # adjusted before the reference was a choice: the scan it held fixed
+        saved["reference"] = next((s for s, d in (doc.get("scans") or {}).items() if d.get("fixed")), "")
     return replace(params, **saved), tuple(doc.get("excluded_scans") or ())
 
 
@@ -1061,6 +1068,39 @@ def _prediction_test(b: Adjustment, gap: np.ndarray, J_cols: dict, C_obs: np.nda
     return OutlierTest(x2, 3, float(chi2_dist.sf(x2, 3)))
 
 
+def _same_as_saved(a: Adjustment, doc: dict, tol_mm: float = 1e-5) -> None:
+    """Raise unless adjusting the inputs on the disk now gives the saved adjustment ``doc``: markers,
+    matches or edges changed since (a pair excluded, a marker moved, Match) would be judged under its id."""
+    saved = {s: np.asarray(T, dtype=np.float64) for s, T in (doc.get("transforms") or {}).items()}
+    why = ""
+    if set(saved) != set(a.transforms):
+        why = "other scans"
+    else:
+        for s, T in saved.items():
+            c = np.asarray((doc.get("scans") or {}).get(s, {}).get("center") or a.scans[s].center, dtype=np.float64)
+            moved = float(np.linalg.norm((a.transforms[s] - T)[:3, :3] @ c + (a.transforms[s] - T)[:3, 3]))
+            if moved > tol_mm:
+                why = f"{s} moves by {moved * 1e3:.3g} µm"
+                break
+    if why:
+        raise ValueError(f"adjusting again does not give this adjustment ({why}): the markers, photogrammetry "
+                         "matches or edges changed since, or an earlier cloudet made it. Adjust again, then Check")
+
+
+def _photo_block(photo, j: int, S) -> np.ndarray:
+    """Point j's covariance in the common frame of an adjustment whose similarity is S (s R C Rᵀ s)."""
+    R = np.asarray(S.rotation, dtype=np.float64)
+    return S.scale ** 2 * R @ photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3] @ R.T
+
+
+def _block_diagonal(C: np.ndarray) -> bool:
+    """Whether a 3N×3N covariance has no correlation between points."""
+    off = np.array(C, dtype=np.float64)
+    for i in range(off.shape[0] // 3):
+        off[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] = 0.0
+    return not np.any(off)
+
+
 def _similarity_columns(b: Adjustment) -> int:
     """How many columns the photogrammetry similarity has in ``b`` (0: held, the photogrammetry frame)."""
     return b.covariance.shape[0] - 6 * len(b.scan_columns) - 3 * len(b.marker_columns)
@@ -1084,12 +1124,15 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photo
     used, excluded = in_use(root, params)
     inp = adjustment_inputs(root, used, exclude=excluded)
     full = inp.adjust(used)
+    _same_as_saved(full, doc)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
     start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner
     testable = {(o.scan, o.marker) for o in full.observations if o.test is not None}
     photo = inp.photogrammetry
     jobs = []
-    if "photogrammetry" in kinds and photo is not None and full.photogrammetry is not None:
+    # with correlated points, leaving one out is not the group test: those keep Adjust's (Baarda's) test
+    if ("photogrammetry" in kinds and photo is not None and full.photogrammetry is not None
+            and _block_diagonal(photo.covariance)):
         jobs += [("photogrammetry", i) for i, r in enumerate(full.photogrammetry.residuals)]
     if inp.markers is not None:
         for i, o in enumerate(inp.markers.observations):
@@ -1130,7 +1173,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photo
                 cols[c0] = blk
             scale = b.classes["photogrammetry"].weight_scale if "photogrammetry" in b.classes else 1.0
             t = _prediction_test(b, S.apply(p) - b.markers[r.marker], cols,
-                                 photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3] / scale)
+                                 _photo_block(photo, j, S) / scale)
             out["photogrammetry"][r.name] = {**_test(t), "exact": True}
         else:
             o = inp.markers.observations[i]
@@ -1160,7 +1203,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photo
                 p = photo.xyz[j]
                 pred = S.apply(p)
                 ws = b.classes["photogrammetry"].weight_scale if "photogrammetry" in b.classes else 1.0
-                C_pred = photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3] / ws
+                C_pred = _photo_block(photo, j, S) / ws
                 w = _similarity_columns(b)
                 if w:
                     Y = S.scale * S.rotation @ (p - ph.centroid)

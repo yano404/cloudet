@@ -27,7 +27,7 @@ from dataclasses import asdict, fields
 
 import numpy as np
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -1244,9 +1244,30 @@ class RegistrationPanel:
         self._rg_worker = None
         self._rg_sync_buttons()
 
-    def _rg_on_edges(self, edges: EdgeSet) -> None:
-        cancelled = self._rg_worker is not None and self._rg_worker.cancel
+    def _rg_finish_later(self, fn, *args) -> bool:
+        """A worker's end arriving inside another action's pump (its processEvents) waits until that
+        action is over: the handlers reload state the action is in the middle of."""
+        if self.win._pumping:
+            QTimer.singleShot(50, self.win, lambda: fn(*args))
+            return True
+        return False
+
+    def _rg_finish(self) -> bool:
+        """End the worker; False when its project is no longer the one open (its result is dropped:
+        it was saved, if at all, in its own project)."""
+        w = self._rg_worker
+        same = w is None or w.root == self.win._ms_root
         self._rg_done()
+        if not same:
+            self.win._status("a computation of the project closed meanwhile ended: its result is not shown here")
+        return same
+
+    def _rg_on_edges(self, edges: EdgeSet) -> None:
+        if self._rg_finish_later(self._rg_on_edges, edges):
+            return
+        cancelled = self._rg_worker is not None and self._rg_worker.cancel
+        if not self._rg_finish():
+            return
         self._rg_edges = edges
         self._rg_fill_edges()
         n_ok = len(edges.accepted(self._rg_params()))
@@ -1256,8 +1277,11 @@ class RegistrationPanel:
         )
 
     def _rg_on_failed(self, msg: str) -> None:
+        if self._rg_finish_later(self._rg_on_failed, msg):
+            return
         what = "Check" if isinstance(self._rg_worker, _CheckWorker) else "Compute edges"
-        self._rg_done()
+        if not self._rg_finish():
+            return
         self.rg_summary.setText(f"{what} failed: {msg}")
         self.win._status(f"error: {msg}")
 
@@ -1277,11 +1301,18 @@ class RegistrationPanel:
             worker.wait()
 
     def _rg_on_checked(self, res) -> None:
-        self._rg_done()
+        if self._rg_finish_later(self._rg_on_checked, res):
+            return
+        if not self._rg_finish():
+            return
         if res is None:
             self.win._status("check cancelled: nothing saved")
             return
-        self.reload_registration()
+        # the adjustment is unchanged: only its judgements are new
+        self._rg_loo = load_leave_one_out(self.win._ms_root, self.win._rg_doc)
+        self._rg_fill_cones()
+        self._rg_fill_stickers()
+        self._rg_sync_buttons()
         c = tables.test_counts(self._rg_tested_doc())
         self.win._status("checked (each observation left out, adjusted again): photogrammetry "
                          f"{_suspects(c['photogrammetry'])}, cones {_suspects(c['cones'])}, "

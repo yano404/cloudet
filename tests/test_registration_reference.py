@@ -234,7 +234,7 @@ def test_the_photogrammetry_frame_is_refused_with_the_reason(tmp_path):
         adjust_project(root, replace(HELD, reference="zz"), EdgeSet(), save=False)
 
 
-def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_as_scans_json(tmp_path):
+def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_fixed_scan(tmp_path):
     root = _project(tmp_path)
     path = root / "registration" / "transforms.json"
     import json
@@ -243,7 +243,7 @@ def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_as_scans_
     doc["params"].pop("reference")
     doc.pop("reference")
     path.write_text(json.dumps(doc))
-    assert in_use(root, replace(HELD, reference="photogrammetry"))[0].reference == ""
+    assert in_use(root, replace(HELD, reference="photogrammetry"))[0].reference == "a"  # the scan it held fixed
 
 
 def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
@@ -306,3 +306,131 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     res = leave_one_out(root, vc, kinds=("photogrammetry",), progress=lambda m, f: seen.append(f))
     assert len(res["photogrammetry"]) == 30 and not res["observations"] and seen[-1] == 1.0
     assert leave_one_out(root, vc, cancelled=lambda: True) is None
+
+
+# ---------------------------------------------------------------- after the independent review
+
+
+def test_an_anisotropic_photogrammetry_weighs_along_its_own_axes_whatever_its_frame():
+    """The photogrammetry frame turned (points and covariance alike) changes nothing: the weight is
+    turned into the common frame with the points (before, the relative positions moved by 56 µm)."""
+    from cloudet.registration.se3 import so3_exp
+
+    scans, markers, names, xyz, edges = _case()
+    k = len(names)
+    C = np.kron(np.eye(k), np.diag([0.22, 0.10, 0.18]) ** 2)
+    base = replace(_photo(names, xyz, fixed_scale=True), covariance=C)
+    Q = so3_exp([0.7, -0.4, 1.9])
+    turned = replace(base, xyz=xyz @ Q.T, covariance=np.kron(np.eye(k), Q) @ C @ np.kron(np.eye(k), Q).T,
+                     initial=replace(base.initial, rotation=base.initial.rotation @ Q.T))
+    for datum in (False, True):
+        a = adjust(scans, markers, edges, photogrammetry=base, photogrammetry_datum=datum)
+        b = adjust(scans, markers, edges, photogrammetry=turned, photogrammetry_datum=datum)
+        for s1, s2 in (("a", "b"), ("a", "c")):
+            ra = np.linalg.inv(a.transforms[s1]) @ a.transforms[s2]
+            rb = np.linalg.inv(b.transforms[s1]) @ b.transforms[s2]
+            np.testing.assert_allclose(rb, ra, atol=1e-4)
+        assert b.classes["photogrammetry"].chi2 == pytest.approx(a.classes["photogrammetry"].chi2, rel=1e-5)
+        for ra_, rb_ in zip(a.photogrammetry.residuals, b.photogrammetry.residuals):
+            assert rb_.test.chi2 == pytest.approx(ra_.test.chi2, rel=1e-4, abs=1e-6)
+
+
+def _total_chi2(a):
+    return sum(c.chi2 for c in a.classes.values())
+
+
+def test_the_quick_test_is_the_drop_in_chi2_when_the_point_gets_a_bias_of_its_own():
+    """Baarda's group test, correlated points too: the test of point i is how much the fit improves
+    when point i alone is let go (its block's variance made huge): the same as freeing a bias for it."""
+    scans, markers, names, xyz, edges = _case()
+    xyz = xyz.copy()
+    xyz[4] += [0.9, -0.5, 0.3]
+    k = len(names)
+    C = np.kron(np.eye(k), 0.1 ** 2 * np.eye(3)) + 0.05 ** 2 * np.kron(np.ones((k, k)), np.eye(3))  # correlated
+    photo = replace(_photo(names, xyz), covariance=C)
+    a = adjust(scans, markers, edges, photogrammetry=photo)
+    for i in (4, 9):
+        Ci = C.copy()
+        Ci[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] += 1e8 * np.eye(3)
+        b = adjust(scans, markers, edges, photogrammetry=replace(photo, covariance=Ci))
+        assert a.photogrammetry.residuals[i].test.chi2 == pytest.approx(_total_chi2(a) - _total_chi2(b), rel=2e-3), i
+
+
+def test_marker_residuals_are_given_in_the_photogrammetry_frame_there():
+    scans, markers, names, xyz, edges = _case()
+    photo = _photo(names, xyz, fixed_scale=True)
+    by_scan = adjust(scans, markers, edges, photogrammetry=photo)
+    by_photo = adjust(scans, markers, edges, photogrammetry=photo, photogrammetry_datum=True)
+    R = by_scan.photogrammetry.similarity.rotation
+    for o1, o2 in zip(by_scan.observations, by_photo.observations):
+        np.testing.assert_allclose(R @ o2.residual_mm, o1.residual_mm, atol=1e-5)
+        if o1.normal is not None:
+            np.testing.assert_allclose(R @ o2.normal, o1.normal, atol=1e-8)
+            assert o2.residual_normal_mm == pytest.approx(o1.residual_normal_mm, abs=1e-5)
+
+
+def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
+    """Check adjusts the adjustment in use again: markers or matches changed since (a pair excluded,
+    a marker moved) would judge other data under its id. Nothing is saved; Adjust again."""
+    from cloudet.registration import load_markers
+    from cloudet.registration.run import leave_one_out, leave_one_out_path
+
+    root = _project(tmp_path)
+    adjust_project(root, HELD, EdgeSet())
+    m = load_markers(root)
+    i = next(k for k, o in enumerate(m.observations) if o.kind != "sticker" and o.scan == "b")
+    obs = list(m.observations)
+    obs[i] = replace(obs[i], xyz=tuple(np.asarray(obs[i].xyz) + [4.0, 0, 0]))
+    save_markers(root, replace(m, observations=obs))
+    with pytest.raises(ValueError, match="Adjust again"):
+        leave_one_out(root, HELD)
+    assert not leave_one_out_path(root).exists()
+
+
+def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_path):
+    from cloudet.registration.run import leave_one_out, leave_one_out_path
+
+    root = _project(tmp_path)
+    adjust_project(root, HELD, EdgeSet())
+    seen = []
+
+    def progress(msg, frac):  # another Adjust lands while the check runs
+        if not seen:
+            seen.append(1)
+            adjust_project(root, HELD, EdgeSet())
+
+    with pytest.raises(ValueError, match="changed during the check"):
+        leave_one_out(root, HELD, kinds=("photogrammetry",), progress=progress)
+    assert not leave_one_out_path(root).exists()
+
+
+def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):
+    """Without a recorded reference, an adjustment is read with the scan it held fixed (its own
+    record), not with whatever scans.json marks now."""
+    import json
+
+    root = _project(tmp_path)
+    adjust_project(root, replace(HELD, reference="b"), EdgeSet())
+    path = root / "registration" / "transforms.json"
+    doc = json.loads(path.read_text())
+    doc["params"].pop("reference")
+    doc.pop("reference")
+    path.write_text(json.dumps(doc))
+    assert in_use(root, HELD)[0].reference == "b"
+
+
+def test_a_photogrammetry_matched_again_in_another_frame_starts_from_the_new_matching(tmp_path):
+    """Re-imported in another frame and matched again: the photogrammetry frame starts from the new
+    matching (not the old adjustment's similarity), so the scans are solved near their exported frames."""
+    from cloudet.registration.photogrammetry import load_photogrammetry
+    from cloudet.registration.se3 import so3_exp
+
+    root = _project(tmp_path)
+    photo = replace(HELD, reference="photogrammetry")
+    adjust_project(root, photo, EdgeSet())
+    pts = load_photogrammetry(root)
+    Q, t = so3_exp([1.2, 0.3, -2.0]), np.array([500.0, -9000.0, 40.0])
+    save_photogrammetry(root, replace(pts, points=[replace(p, xyz=tuple(Q @ np.asarray(p.xyz) + t)) for p in pts.points]))
+    match_project(root, HELD)
+    a = adjust_project(root, photo, EdgeSet()).adjustment
+    assert max(float(np.linalg.norm(d.displacement)) for d in a.scans.values()) < 5.0

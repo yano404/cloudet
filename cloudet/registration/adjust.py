@@ -745,7 +745,7 @@ def adjust(
             if d is not None:
                 normals.setdefault(m, []).append(T[s][:3, :3] @ d[0])
         Y = ph["s"] * ph["P"] @ ph["R"].T + ph["t"]
-        C_used = ph["C"] / scale[PHOTO]
+        C_used = _photo_covariance(ph) / scale[PHOTO]  # in the common frame, as the residuals
         residuals = []
         for i, (name, m) in enumerate(zip(ph["names"], ph["markers"])):
             nm = None
@@ -753,7 +753,7 @@ def adjust(
                 v = np.sum(normals[m], axis=0)
                 nm = Rg.T @ v / np.linalg.norm(v) if np.linalg.norm(v) > 0 else None
             residuals.append(PhotoResidual(name, m, Rg.T @ (Y[i] - X[m]),
-                                           C_used[3 * i : 3 * i + 3, 3 * i : 3 * i + 3], nm, photo_tests[i]))
+                                           Rg.T @ C_used[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] @ Rg, nm, photo_tests[i]))
         R, sph = ph["R"], ph["s"]
         if photogrammetry_datum:  # held at the identity: known exactly
             sim, cov_sim = Similarity(np.eye(3), np.zeros(3), 1.0), np.zeros((6, 6))
@@ -793,6 +793,25 @@ def adjust(
         scan_columns=dict(scan_col),
         marker_columns=dict(marker_col),
     )
+
+
+def _rotate_blocks(M: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """``B M Bᵀ`` with B = blockdiag(R, R, …): a 3N×3N matrix of N points turned by R."""
+    n = M.shape[0] // 3
+    T = M.reshape(n, 3, n, 3)
+    return np.einsum("ab,ibjc,dc->iajd", R, T, R).reshape(M.shape)
+
+
+def _photo_covariance(ph) -> np.ndarray:
+    """The photogrammetry points' covariance in the common frame, where their residuals are
+    (``s R p``: the covariance given in the photogrammetry frame, turned and scaled)."""
+    return ph["s"] ** 2 * _rotate_blocks(ph["C"], ph["R"])
+
+
+def _photo_weight(ph) -> np.ndarray:
+    """The inverse of :func:`_photo_covariance` (the photogrammetry frame's weight turned into the
+    common frame): an anisotropic σ weighs the residual along the photogrammetry's own axes."""
+    return _rotate_blocks(ph["W"], ph["R"]) / ph["s"] ** 2
 
 
 def _group_test(M: np.ndarray, v: np.ndarray, W: np.ndarray) -> OutlierTest | None:
@@ -851,7 +870,7 @@ def _photo_tests(Ninv, X, ph, marker_col, scale) -> list:
         if ph["width"] == 7:
             J[rows, where[c0 + 6]] = Y[i]
         J[rows, where[marker_col[m]] : where[marker_col[m]] + 3] = -np.eye(3)
-    W = scale[PHOTO] * ph["W"]
+    W = scale[PHOTO] * _photo_weight(ph)
     WJ = W @ J
     v = W @ r
     out = []
@@ -921,7 +940,7 @@ def _normal_equations(n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, mar
                 J[rows, c + 6] = Y[i]
             k = marker_col[m]
             J[rows, k : k + 3] = -np.eye(3)
-        W = scale[PHOTO] * ph["W"]
+        W = scale[PHOTO] * _photo_weight(ph)
         JW = J.T @ W
         blk = JW @ J
         N += blk

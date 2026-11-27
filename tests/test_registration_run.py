@@ -1646,3 +1646,33 @@ def test_points_matched_to_no_sticker_stay_last_whatever_the_sorting(qapp, tmp_p
     ch = last.child(0)
     assert ch.text(SC["Photogrammetry point"]) == "ZZ_FAR" and ch.text(SC["Sticker"]) == truth[pts.points[0].name]
     assert 49_000 < float(ch.text(SC["Distance at match µm"])) < 51_000  # µm to the nearest sticker
+
+
+def test_a_check_ending_inside_a_pump_waits_and_one_of_a_closed_project_is_dropped(qapp, tmp_path):
+    import time
+
+    root, _truth, win, csv = _photo_dock(tmp_path)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel.rg_inputs["variance_components"].setChecked(False)
+    panel._rg_photo_import(csv)
+    panel._rg_adjust()
+    # ends while another action pumps: handled once it is over
+    panel._rg_check(wait=True)
+    win._pumping += 1
+    qapp.processEvents()
+    assert panel._rg_worker is not None and panel._rg_loo is None
+    win._pumping -= 1
+    t_end = time.time() + 5
+    while panel._rg_worker is not None and time.time() < t_end:
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert panel._rg_worker is None and panel._rg_loo is not None
+    # ends after another project was opened: dropped there (saved in its own)
+    other, _t, _w, _c = _photo_dock(tmp_path / "other")
+    panel._rg_adjust()
+    panel._rg_check(wait=True)
+    win.scans_panel._ms_setup(other)
+    qapp.processEvents()
+    assert panel._rg_worker is None and panel._rg_loo is None
+    assert any("closed meanwhile" in m for m in win.messages)
