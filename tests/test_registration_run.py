@@ -827,7 +827,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QPlain
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
 from cloudet.ui.edit_state import EditStateMixin  # noqa: E402
-from cloudet.ui.registration_panel import RegistrationPanel  # noqa: E402
+from cloudet.ui.registration_panel import SC, SCAN_COLUMNS, RegistrationPanel  # noqa: E402
 from cloudet.ui.scans_panel import MultiScanPanel  # noqa: E402
 from panel_stubs import (  # noqa: E402
     GroupsStandIn,
@@ -898,7 +898,7 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
 
     win.registration_panel.rg_inputs["min_inliers"].setValue(10**8 - 1)
     assert {win.registration_panel.rg_edge_table.item(i, 2).text() for i in range(3)} == {"no"}
-    assert "0 used" in win.registration_panel.rg_summary.text()
+    assert "0 used" in win.registration_panel.rg_edge_summary.text()
     asked = []
     win.registration_panel._rg_ask_leave_out = lambda scans, params: asked.append(scans) or False
     win.registration_panel._rg_adjust()
@@ -911,8 +911,10 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     win.registration_panel._rg_adjust()
     assert load_settings(root).registration == replace(PARAMS, hold_sticker_tangent=True)
     assert load_registration(root)["params"]["hold_sticker_tangent"] is True
-    texts = {win.registration_panel.rg_scan_table.item(i, 0).text(): win.registration_panel.rg_scan_table.item(i, 2).text() for i in range(3)}
-    assert texts["a"] == "fixed" and float(texts["b"]) > 0.1
+    st = win.registration_panel.rg_scan_table
+    texts = {st.item(i, 0).data(Qt.UserRole): (st.item(i, 0).text(), st.item(i, 2).text(), st.item(i, 3).text())
+             for i in range(3)}
+    assert texts["a"][0] == "a  ★" and texts["a"][2] == "0 (fixed)" and float(texts["b"][1]) > 0.1
     assert "Last adjustment" in win.registration_panel.rg_summary.text()
     assert win.scans_panel.sc_reg_cb.isEnabled()
 
@@ -959,7 +961,7 @@ def test_registration_dock_uses_the_kinds_checked_leaves_out_and_restores(qapp, 
     assert "with cones, stickers, photogrammetry; left out: c:" in panel.rg_summary.text()
     assert "edges" not in panel.rg_summary.text().split(":", 2)[-1]  # no variance factor for edges
     row = {panel.rg_scan_table.item(i, 0).text(): i for i in range(panel.rg_scan_table.rowCount())}["c"]
-    assert panel.rg_scan_table.item(row, 4).text() == "left out: not determined by the observations used"
+    assert panel.rg_scan_table.item(row, len(SCAN_COLUMNS) - 1).text() == "left out: not determined by the observations used"
     assert "c" not in win.scans_panel._ms_transforms
     tree = {win.scans_panel.sc_tree.topLevelItem(i).data(0, Qt.UserRole): win.scans_panel.sc_tree.topLevelItem(i)
             for i in range(win.scans_panel.sc_tree.topLevelItemCount())}
@@ -1457,22 +1459,35 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     panel._rg_photo_match()
     assert {p.photo: p.marker for p in load_matches(root).pairs} == truth
     assert "30 matched" in panel.rg_photo_summary.text()
-    t = panel.rg_photo_table
-    assert t.rowCount() == 30
+    t = panel.rg_photo_tree                 # one row per sticker, its photogrammetry point on it
+    assert t.topLevelItemCount() == 30
+    assert "30 matched" in panel.rg_tabs.tabText(2)
     panel._rg_adjust()
     assert win._rg_doc.get("photogrammetry") is not None
-    cols = [t.horizontalHeaderItem(j).text() for j in range(t.columnCount())]
-    row = {c: t.item(0, j).text() for j, c in enumerate(cols)}
-    assert row["res n µm"] != "" and row["State"] == "auto"
-    assert "scale" in panel.rg_photo_summary.text()
+    cols = [t.headerItem().text(j) for j in range(t.columnCount())]
+    assert all(t.headerItem().toolTip(j) for j in range(t.columnCount()))  # every header says what it holds
+    top = t.topLevelItem(0)
+    row = {c: top.text(j) for j, c in enumerate(cols)}
+    assert row["Photogrammetry residual normal µm"] != "" and row["State"] == "auto"
+    assert row["Judgement"] in ("ok (quick)", "suspect (quick)", "strongly suspect (quick)")  # Adjust's update formula
+    panel._rg_check(wait=True)              # the exact test, in the background
+    qapp.processEvents()
+    assert panel._rg_worker is None and panel._rg_loo is not None and panel.rg_check_btn.text() == "Check ✓"
+    assert any("checked (each observation left out" in m for m in win.messages)
+    top = t.topLevelItem(0)
+    assert top.text(SC["Judgement"]) in ("ok", "suspect", "strongly suspect") and "Adjusted again without it" in top.toolTip(SC["Judgement"])
+    assert "Leave-one-out (exact" in panel.rg_photo_summary.text()
+    assert top.childCount() == 1 and top.child(0).text(SC["Seen by"]) in ("a", "b", "c")  # its scan's observation
+    assert "scale" in panel.rg_photo_summary.text() and "Leave-one-out" in panel.rg_photo_summary.text()
 
-    photo = t.item(0, 0).text()
-    t.cellDoubleClicked.emit(0, 0)          # exclude it
+    photo = top.text(SC["Photogrammetry point"])
+    t.itemDoubleClicked.emit(top, 0)        # exclude it
     assert next(p for p in load_matches(root).pairs if p.photo == photo).excluded
     panel._rg_adjust()
     assert photo not in {d["name"] for d in win._rg_doc["photogrammetry"]["points"]}
-    i = next(k for k in range(t.rowCount()) if t.item(k, 0).text() == photo)
-    t.cellDoubleClicked.emit(i, 0)          # and back
+    item = next(t.topLevelItem(k) for k in range(t.topLevelItemCount()) if t.topLevelItem(k).text(SC["Photogrammetry point"]) == photo)
+    assert item.text(SC["State"]) == "excluded" and item.text(SC["Judgement"]) == ""
+    t.itemDoubleClicked.emit(item, 0)       # and back
     assert not next(p for p in load_matches(root).pairs if p.photo == photo).excluded
 
 
@@ -1529,8 +1544,105 @@ def test_registration_dock_matches_from_three_pairs_given_by_hand(qapp, tmp_path
     res = load_matches(root)
     assert {p.photo: p.marker for p in res.pairs} == truth
     assert {(p.marker, p.photo) for p in res.pairs if p.fixed} == set(hand)
-    i = next(k for k in range(panel.rg_photo_table.rowCount()) if panel.rg_photo_table.item(k, 0).text() == hand[0][1])
-    panel.rg_photo_table.cellDoubleClicked.emit(i, 0)   # exclude a fixed pair ...
-    panel.rg_photo_table.cellDoubleClicked.emit(i, 0)   # ... and use it again: still fixed
+    t = panel.rg_photo_tree
+
+    def row():
+        return next(t.topLevelItem(k) for k in range(t.topLevelItemCount()) if t.topLevelItem(k).text(SC["Photogrammetry point"]) == hand[0][1])
+
+    assert row().text(SC["State"]) == "by hand"
+    t.itemDoubleClicked.emit(row(), 0)   # exclude a fixed pair ...
+    t.itemDoubleClicked.emit(row(), 0)   # ... and use it again: still fixed
     p = next(q for q in load_matches(root).pairs if q.photo == hand[0][1])
     assert p.fixed and not p.excluded
+
+
+def test_registration_dock_chooses_the_reference_sorts_and_shows_rows_in_3d(qapp, tmp_path):
+    from cloudet.registration.photogrammetry import load_matches
+
+    root, truth, win, csv = _photo_dock(tmp_path)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel.rg_inputs["variance_components"].setChecked(False)
+    combo = panel.rg_inputs["reference"]
+    assert [combo.itemData(i) for i in range(combo.count())] == ["", "a", "b", "c", "photogrammetry"]
+    photo_i = combo.findData("photogrammetry")
+    assert not combo.model().item(photo_i).isEnabled()           # no photogrammetry yet: not offered
+    assert "Import CSV" in combo.model().item(photo_i).toolTip()
+    panel._rg_photo_import(csv)
+    panel._rg_adjust()
+    panel._rg_photo_match()
+    assert not combo.model().item(photo_i).isEnabled() and "scale" in combo.model().item(photo_i).toolTip()
+    panel.rg_inputs["photogrammetry_fixed_scale"].setChecked(True)
+    assert combo.model().item(photo_i).isEnabled()
+    combo.setCurrentIndex(photo_i)
+    assert load_settings(root).registration.reference == "photogrammetry"   # a setting, saved
+    panel._rg_adjust()
+    doc = load_registration(root)
+    assert doc["reference"] == {"kind": "photogrammetry"}
+    assert "(the photogrammetry frame)" in panel.rg_summary.text() and "√VF" in panel.rg_summary.text()
+    st = panel.rg_scan_table
+    assert not any("★" in st.item(i, 0).text() for i in range(st.rowCount()))
+    assert "Reference: the photogrammetry frame" in panel.rg_scan_note.text()
+    combo.setCurrentIndex(combo.findData("b"))
+    panel._rg_adjust()
+    assert {st.item(i, 0).data(Qt.UserRole): st.item(i, 0).text() for i in range(3)}["b"] == "b  ★"
+    assert "Previous: " in panel.rg_restore_btn.toolTip() and "photogrammetry frame" in panel.rg_restore_btn.toolTip()
+
+    # the tab names count; every column's header says what it holds; numbers sort as numbers
+    assert panel.rg_tabs.tabText(0) == "Scans (3)" and panel.rg_tabs.tabText(1).startswith("Cones (")
+    for w in (st, panel.rg_edge_table):
+        assert all(w.horizontalHeaderItem(j).toolTip() for j in range(w.columnCount()))
+    st.sortItems(4, Qt.DescendingOrder)  # rotation 1σ
+    vals = [st.item(i, 4).data(Qt.UserRole + 1) for i in range(3)]
+    assert vals == sorted(vals, key=lambda v: -1 if v is None else v, reverse=True)
+
+    # rows → where they are: a scan, a sticker with its photogrammetry point joined, a cone; nothing → back
+    panel.rg_tabs.setCurrentIndex(0)
+    st.selectRow(0)
+    assert win.review_panel.focus["fit"] == "scans" and win.review_panel.focus["scans"] == [st.item(0, 0).data(Qt.UserRole)]
+    st.clearSelection()
+    assert win.review_panel.focus is None
+    panel.rg_tabs.setCurrentIndex(2)
+    t = panel.rg_photo_tree
+    top = t.topLevelItem(0)
+    t.setCurrentItem(top)
+    f = win.review_panel.focus
+    assert [c for _p, c, _l in f["points"]] == ["#ea580c", "#c026d3"] and len(f["lines"]) == 1
+    assert f["scans"] == [top.child(0).text(SC["Seen by"])]
+    gap = np.linalg.norm(f["lines"][0][0] - f["lines"][0][1])
+    assert gap < 1.0  # the sticker and its point, a fraction of a mm apart
+    t.setCurrentItem(top.child(0))
+    assert win.review_panel.focus["scans"] == [top.child(0).text(SC["Seen by"])]
+    panel.rg_tabs.setCurrentIndex(1)  # another tab: the view given back
+    assert win.review_panel.focus is None
+    ct = panel.rg_cone_tree
+    ct.setCurrentItem(ct.topLevelItem(0))
+    f = win.review_panel.focus
+    assert len(f["points"]) == 1 and set(f["scans"]) == {"a", "b", "c"} and f["fit"] == "points"
+
+
+def test_points_matched_to_no_sticker_stay_last_whatever_the_sorting(qapp, tmp_path):
+    from cloudet.registration.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
+
+    root, truth, win, csv = _photo_dock(tmp_path)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel.rg_inputs["variance_components"].setChecked(False)
+    panel._rg_photo_import(csv)
+    panel._rg_adjust()
+    panel._rg_photo_match()
+    pts = load_photogrammetry(root)
+    far = PhotoPoint("ZZ_FAR", tuple(np.asarray(pts.points[0].xyz) + [0, 0, 50.0]))
+    from dataclasses import replace
+
+    save_photogrammetry(root, replace(pts, points=[*pts.points, far]))
+    panel.reload_registration()
+    t = panel.rg_photo_tree
+    for col in (SC["Sticker"], SC["Distance at match µm"], SC["Judgement"]):
+        for order in (Qt.AscendingOrder, Qt.DescendingOrder):
+            t.sortItems(col, order)
+            last = t.topLevelItem(t.topLevelItemCount() - 1)
+            assert last.text(0) == "Not matched (1)", (col, order)
+    ch = last.child(0)
+    assert ch.text(SC["Photogrammetry point"]) == "ZZ_FAR" and ch.text(SC["Sticker"]) == truth[pts.points[0].name]
+    assert 49_000 < float(ch.text(SC["Distance at match µm"])) < 51_000  # µm to the nearest sticker

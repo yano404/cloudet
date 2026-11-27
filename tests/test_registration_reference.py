@@ -1,0 +1,308 @@
+"""The reference of an adjustment (a fixed scan or the photogrammetry frame) and the leave-one-out
+test of every observation (design notes, v2.3 C and E)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from cloudet.registration import adjust
+from cloudet.registration.adjust import PairEdge
+from cloudet.registration.markers import MarkerSet
+from cloudet.registration.se3 import skew
+from test_registration_photogrammetry import TRUE_PHOTO, TRUE_POSES, _network, _photo
+
+
+def _edges(rng):
+    """ICP-like edges a→b, b→c from the true poses, with a little noise."""
+    out = []
+    for s, t in (("a", "b"), ("b", "c")):
+        Tij = np.linalg.inv(TRUE_POSES[t]) @ TRUE_POSES[s]
+        noise = np.eye(4)
+        noise[:3, 3] = rng.normal(scale=0.01, size=3)
+        A = rng.normal(size=(6, 6))
+        H = A @ A.T + np.diag([1e7, 1e7, 1e7, 1e3, 1e3, 1e3])
+        out.append(PairEdge(s, t, noise @ Tij, H, information_origin=(1000.0, 1000.0, 700.0)))
+    return out
+
+
+def _case(seed=0):
+    scans, markers, names, xyz = _network(seed)
+    xyz = xyz * TRUE_PHOTO.scale  # same units as the scans: the scale can be held
+    return scans, markers, names, xyz, _edges(np.random.default_rng(seed + 7))
+
+
+def _diff_cov(a, s1, s2, x):
+    """Covariance of T_s2 @ x − T_s1 @ x (x registered, a: the adjustment) from its joint covariance."""
+    J = np.zeros((3, a.covariance.shape[0]))
+    for s, sign in ((s1, -1.0), (s2, 1.0)):
+        if s in a.scan_columns:
+            k = a.scan_columns[s]
+            J[:, k : k + 6] += sign * np.hstack([-skew(x - a.origin), np.eye(3)])
+    return J @ a.covariance @ J.T
+
+
+def test_the_photogrammetry_frame_keeps_the_scans_relative_positions_and_their_errors():
+    scans, markers, names, xyz, edges = _case()
+    photo = _photo(names, xyz, fixed_scale=True)
+    by_scan = adjust(scans, markers, edges, photogrammetry=photo)
+    by_photo = adjust(scans, markers, edges, photogrammetry=photo, photogrammetry_datum=True)
+    S = by_scan.photogrammetry.similarity  # photogrammetry → scan a's frame
+    G = np.eye(4)
+    G[:3, :3], G[:3, 3] = S.rotation, S.translation
+    # the photogrammetry frame: the similarity is the identity, every scan carried by S⁻¹
+    assert by_photo.photogrammetry.similarity.scale == 1.0
+    np.testing.assert_array_equal(by_photo.photogrammetry.similarity.rotation, np.eye(3))
+    for s in TRUE_POSES:  # within 0.1 µm (the edges' linearisation differs a little between the two)
+        np.testing.assert_allclose(G @ by_photo.transforms[s], by_scan.transforms[s], atol=1e-4)
+    # relative positions and their covariance unchanged (turned by S's rotation)
+    probe = np.array([900.0, 1000.0, 700.0])
+    for s1, s2 in (("a", "b"), ("b", "c"), ("a", "c")):
+        rel_s = np.linalg.inv(by_scan.transforms[s1]) @ by_scan.transforms[s2]
+        rel_p = np.linalg.inv(by_photo.transforms[s1]) @ by_photo.transforms[s2]
+        np.testing.assert_allclose(rel_p, rel_s, atol=1e-4)
+        x_s = by_scan.transforms[s1][:3, :3] @ probe + by_scan.transforms[s1][:3, 3]
+        x_p = by_photo.transforms[s1][:3, :3] @ probe + by_photo.transforms[s1][:3, 3]
+        C_s = _diff_cov(by_scan, s1, s2, x_s)
+        C_p = S.rotation @ _diff_cov(by_photo, s1, s2, x_p) @ S.rotation.T
+        np.testing.assert_allclose(C_p, C_s, rtol=1e-4, atol=1e-5 * np.trace(C_s))
+    # the fit is the same; each scan's own position 1σ is not (scan a is no longer exact)
+    for k, c in by_scan.classes.items():
+        assert by_photo.classes[k].chi2 == pytest.approx(c.chi2, rel=1e-4)
+    assert by_scan.scans["a"].fixed and by_scan.scans["a"].translation_std_max_mm == 0.0
+    assert not by_photo.scans["a"].fixed and by_photo.scans["a"].translation_std_max_mm > 0.0
+    assert all(d.hops == 1 for d in by_photo.scans.values())  # every scan sees a photogrammetry sticker
+    # the tests do not depend on the reference
+    for o1, o2 in zip(by_scan.observations, by_photo.observations):
+        assert (o1.test is None) == (o2.test is None)
+        if o1.test is not None:
+            assert o2.test.chi2 == pytest.approx(o1.test.chi2, rel=1e-4, abs=1e-6)
+    for r1, r2 in zip(by_scan.photogrammetry.residuals, by_photo.photogrammetry.residuals):
+        assert r2.test.chi2 == pytest.approx(r1.test.chi2, rel=1e-4, abs=1e-6)
+        np.testing.assert_allclose(S.rotation @ r2.residual_mm, r1.residual_mm, atol=1e-5)
+
+
+def test_the_photogrammetry_frame_needs_the_photogrammetry_with_its_scale_held():
+    scans, markers, names, xyz, edges = _case()
+    with pytest.raises(ValueError, match="photogrammetry points"):
+        adjust(scans, markers, edges, photogrammetry_datum=True)
+    with pytest.raises(ValueError, match="scale held"):
+        adjust(scans, markers, edges, photogrammetry=_photo(names, xyz), photogrammetry_datum=True)
+
+
+def _photo_prediction(a, k_name, p_xyz, C_k):
+    """The gap of photogrammetry point (p_xyz, its sticker's estimate) in adjustment ``a`` (made
+    without it) and its predicted covariance: C_k plus that of the prediction."""
+    ph = a.photogrammetry
+    S = ph.similarity
+    m = k_name
+    Y = S.scale * S.rotation @ (p_xyz - ph.centroid)
+    gap = S.apply(p_xyz) - a.markers[m]
+    n = a.covariance.shape[0]
+    w = ph.covariance.shape[0]
+    J = np.zeros((3, n))
+    J[:, n - w : n - w + 3] = -skew(Y)
+    J[:, n - w + 3 : n - w + 6] = np.eye(3)
+    if w == 7:
+        J[:, n - 1] = Y
+    k = a.marker_columns[m]
+    J[:, k : k + 3] = -np.eye(3)
+    return gap, C_k + J @ a.covariance @ J.T
+
+
+def test_the_photogrammetry_test_is_the_gap_to_the_adjustment_without_the_point():
+    scans, markers, names, xyz, edges = _case()
+    xyz = xyz.copy()
+    bad = 4
+    xyz[bad] += np.array([1.2, -0.8, 0.5])  # a wrong point (or a wrong pair)
+    photo = _photo(names, xyz, fixed_scale=False)
+    a = adjust(scans, markers, edges, photogrammetry=photo)
+    for i in (bad, 11):
+        keep = [j for j in range(len(names)) if j != i]
+        rows = [3 * j + c for j in keep for c in range(3)]
+        without = replace(photo, names=tuple(photo.names[j] for j in keep),
+                          markers=tuple(photo.markers[j] for j in keep), xyz=photo.xyz[keep],
+                          covariance=photo.covariance[np.ix_(rows, rows)])
+        b = adjust(scans, markers, edges, photogrammetry=without)
+        gap, C = _photo_prediction(b, names[i], photo.xyz[i], photo.covariance[3 * i : 3 * i + 3, 3 * i : 3 * i + 3])
+        chi2 = float(gap @ np.linalg.solve(C, gap))
+        t = a.photogrammetry.residuals[i].test
+        assert t.dof == 3
+        assert t.chi2 == pytest.approx(chi2, rel=2e-3), i
+    assert a.photogrammetry.residuals[bad].test.level == "strong"
+    assert sum(r.test.level != "ok" for r in a.photogrammetry.residuals) <= 2  # the other 29: ~1 % chance each
+
+
+def test_a_cone_observations_test_is_its_gap_to_the_adjustment_without_it():
+    scans, markers, names, xyz, edges = _case()
+    obs = list(markers.observations)
+    i = next(k for k, o in enumerate(obs) if o.scan == "b" and o.kind == "cone")
+    obs[i] = replace(obs[i], xyz=tuple(np.asarray(obs[i].xyz) + np.array([2.5, 0.0, -1.5])))
+    markers = MarkerSet(obs)
+    a = adjust(scans, markers, edges)
+    o = obs[i]
+    b = adjust(scans, MarkerSet(obs[:i] + obs[i + 1 :]), edges)
+    T = b.transforms["b"]
+    y = T[:3, :3] @ np.asarray(o.xyz) + T[:3, 3]
+    gap = y - b.markers[o.marker]
+    n = b.covariance.shape[0]
+    J = np.zeros((3, n))
+    k = b.scan_columns["b"]
+    J[:, k : k + 6] = np.hstack([-skew(y - b.origin), np.eye(3)])
+    k = b.marker_columns[o.marker]
+    J[:, k : k + 3] = -np.eye(3)
+    C = o.sigma_mm**2 * np.eye(3) + J @ b.covariance @ J.T
+    chi2 = float(gap @ np.linalg.solve(C, gap))
+    r = next(r for r in a.observations if r.scan == "b" and r.marker == o.marker)
+    assert r.test.chi2 == pytest.approx(chi2, rel=2e-3)
+    assert r.test.level == "strong"
+
+
+def test_an_observation_nothing_else_checks_is_not_tested():
+    """A sticker seen by one scan, without photogrammetry: its observation decides its position alone."""
+    scans, markers, names, xyz, edges = _case()
+    a = adjust(scans, markers, edges)
+    once = [r for r in a.observations if r.kind == "sticker"]
+    assert once and all(r.test is None for r in once)
+    cones = [r for r in a.observations if r.kind == "cone"]
+    assert all(r.test is not None and r.test.dof == 3 for r in cones)
+
+
+# ---------------------------------------------------------------- in a project
+
+
+from cloudet.project.store import RegistrationParams  # noqa: E402
+from cloudet.registration import save_markers  # noqa: E402
+from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, match_project, save_photogrammetry  # noqa: E402
+from cloudet.registration.run import (  # noqa: E402
+    EdgeSet, adjust_project, in_use, load_registration, photogrammetry_reference_problem,
+)
+from cloudet.registration.scans import save_scans  # noqa: E402
+
+HELD = RegistrationParams(variance_components=False, photogrammetry_fixed_scale=True)
+
+
+def _project(root):
+    scans, markers, names, xyz, _edges_ = _case()
+    save_scans(root, scans)
+    save_markers(root, markers)
+    save_photogrammetry(root, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p)) for k, p in enumerate(xyz)], sigma_mm=0.1))
+    adjust_project(root, HELD, EdgeSet())  # the stickers' frame, for matching
+    match_project(root, HELD)
+    return root
+
+
+def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_result(tmp_path):
+    root = _project(tmp_path)
+    by_scan = adjust_project(root, HELD, EdgeSet()).adjustment
+    photo = replace(HELD, reference="photogrammetry")
+    assert photogrammetry_reference_problem(root, photo) == ""
+    by_photo = adjust_project(root, photo, EdgeSet()).adjustment
+    doc = load_registration(root)
+    assert doc["reference"] == {"kind": "photogrammetry"}
+    assert not any(d["fixed"] for d in doc["scans"].values()) and doc["scans"]["a"]["translation_std_max_mm"] > 0
+    assert doc["photogrammetry"]["similarity"]["scale"] == 1.0
+    np.testing.assert_allclose(doc["photogrammetry"]["similarity"]["rotation"], np.eye(3), atol=1e-12)
+    for s1, s2 in (("a", "b"), ("b", "c")):
+        rel = [np.linalg.inv(a.transforms[s1]) @ a.transforms[s2] for a in (by_scan, by_photo)]
+        np.testing.assert_allclose(rel[1], rel[0], atol=1e-4)
+    # the stickers now sit on the photogrammetry's coordinates
+    pts = {p.name: np.asarray(p.xyz) for p in __import__("cloudet.registration.photogrammetry", fromlist=["x"])
+           .load_photogrammetry(root).points}
+    for p in doc["photogrammetry"]["points"][:5]:
+        assert np.linalg.norm(np.asarray(doc["markers"][p["marker"]]) - pts[p["name"]]) < 1.0
+    assert in_use(root, RegistrationParams())[0].reference == "photogrammetry"
+    # and back to a scan: b fixed
+    by_b = adjust_project(root, replace(HELD, reference="b"), EdgeSet()).adjustment
+    assert by_b.scans["b"].fixed and not by_b.scans["a"].fixed
+    assert load_registration(root)["reference"] == {"kind": "scan", "scan": "b"}
+    rel = [np.linalg.inv(a.transforms["a"]) @ a.transforms["c"] for a in (by_scan, by_b)]
+    np.testing.assert_allclose(rel[1], rel[0], atol=1e-4)
+
+
+def test_the_photogrammetry_frame_is_refused_with_the_reason(tmp_path):
+    root = _project(tmp_path)
+    for params, why in ((replace(HELD, photogrammetry_fixed_scale=False), "scale"),
+                        (replace(HELD, use_photogrammetry=False), "not used"),
+                        (replace(HELD, use_stickers=False), "stickers")):
+        assert why in photogrammetry_reference_problem(root, params)
+        with pytest.raises(ValueError, match="cannot be the reference"):
+            adjust_project(root, replace(params, reference="photogrammetry"), EdgeSet(), save=False)
+    with pytest.raises(ValueError, match="no such scan"):
+        adjust_project(root, replace(HELD, reference="zz"), EdgeSet(), save=False)
+
+
+def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_as_scans_json(tmp_path):
+    root = _project(tmp_path)
+    path = root / "registration" / "transforms.json"
+    import json
+
+    doc = json.loads(path.read_text())
+    doc["params"].pop("reference")
+    doc.pop("reference")
+    path.write_text(json.dumps(doc))
+    assert in_use(root, replace(HELD, reference="photogrammetry"))[0].reference == ""
+
+
+def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
+    from cloudet.cli import main
+    from cloudet.project.store import load_settings, save_settings
+    from cloudet.registration.photogrammetry import load_photogrammetry
+
+    root = _project(tmp_path)
+    pts = load_photogrammetry(root)
+    bad = pts.points[3]
+    pts = replace(pts, points=[replace(p, xyz=tuple(np.asarray(p.xyz) + [1.5, 0, -1.0])) if p is bad else p
+                               for p in pts.points])
+    save_photogrammetry(root, pts)
+    s = load_settings(root)
+    s.registration = HELD
+    save_settings(root, s)
+    # the pair now points at a moved point: matched again (it stays paired, 1.8 mm off)
+    match_project(root, replace(HELD, photogrammetry_match_mm=5.0))
+    capsys.readouterr()
+    assert main(["register", str(root), "--adjust-only", "--reference", "photogrammetry"]) == 0
+    out = capsys.readouterr().out
+    assert "reference: the photogrammetry frame" in out
+    assert "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested (quick" in out
+    assert f"strongly suspect  {bad.name} (sticker" in out
+    doc = load_registration(root)
+    t = next(p["test"] for p in doc["photogrammetry"]["points"] if p["name"] == bad.name)
+    assert t["level"] == "strong" and t["dof"] == 3 and t["p"] < 1e-3
+    before = path_mtime = (root / "registration" / "transforms.json").stat().st_mtime_ns
+    assert main(["register", str(root), "--check"]) == 0
+    out = capsys.readouterr().out
+    assert "exact check" in out and "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested\n" in out
+    assert "leave-one-out, cones" in out and f"strongly suspect  {bad.name} (sticker" in out
+    assert "leave_one_out.json" in out and (root / "registration" / "leave_one_out.json").is_file()
+    assert (root / "registration" / "transforms.json").stat().st_mtime_ns == before == path_mtime  # not adjusted
+
+
+def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
+    """Without variance components the exact check is the update formula Adjust saved; with them it
+    re-estimates the factors without the observation. Saved with the adjustment's id: another
+    adjustment does not read it."""
+    from cloudet.registration.run import leave_one_out, load_leave_one_out
+
+    root = _project(tmp_path)
+    adjust_project(root, HELD, EdgeSet())
+    doc = load_registration(root)
+    res = leave_one_out(root, HELD)
+    assert load_leave_one_out(root, doc) == res
+    quick = {p["name"]: p["test"] for p in doc["photogrammetry"]["points"]}
+    assert set(res["photogrammetry"]) == set(quick)
+    for name, t in res["photogrammetry"].items():
+        assert t["exact"] and t["chi2"] == pytest.approx(quick[name]["chi2"], rel=3e-3, abs=1e-3), name
+    quick_obs = {f"{o['scan']}/{o['marker']}": o["test"] for o in doc["observations"] if o["test"]}
+    assert set(res["observations"]) == set(quick_obs)  # the cones; a sticker seen once is not tested
+    for k, t in res["observations"].items():
+        assert t["chi2"] == pytest.approx(quick_obs[k]["chi2"], rel=3e-3, abs=1e-3), k
+    vc = replace(HELD, variance_components=True)
+    adjust_project(root, vc, EdgeSet())
+    assert load_leave_one_out(root, load_registration(root)) is None  # it was the other adjustment's
+    seen = []
+    res = leave_one_out(root, vc, kinds=("photogrammetry",), progress=lambda m, f: seen.append(f))
+    assert len(res["photogrammetry"]) == 30 and not res["observations"] and seen[-1] == 1.0
+    assert leave_one_out(root, vc, cancelled=lambda: True) is None

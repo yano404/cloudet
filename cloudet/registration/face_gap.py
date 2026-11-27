@@ -41,7 +41,8 @@ from cloudet.registration.pair_diff import (
     gap_summary,
 )
 
-__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "face_gap_project", "line_extent",
+__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "datum_words", "face_gap_project",
+           "line_extent", "mean_plane", "on_mean_plane", "scan_plane",
            "height_range", "moving_median", "pick_face", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
            "ZOOMS"]
 
@@ -368,6 +369,7 @@ class Face:
     uvh: np.ndarray  # F's points: u, v, h (mm)
     index: np.ndarray  # F's vertex numbers in S's source cloud
     camera: tuple = ()  # (view_dir, view_up) at the pick
+    datum: tuple = ()  # the scans whose planes P is the mean of (v2.3 D); () = S's own plane (Mark's pick)
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
@@ -506,7 +508,9 @@ def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_m
     pos[ok] = grid[i[ok], j[ok]]
     inside = pos >= 0
     P, idx, uvh, pos = P[inside], idx[inside], uvh[inside], pos[inside]
-    keep = _local_normals_ok_dense(P, face.n, max_angle_deg)
+    # the local planes in voxels laid along the face (u, v, h), not the frame's axes: which points are
+    # kept depends on the face alone, whatever frame the registration is in (v2.3 C)
+    keep = _local_normals_ok_dense(uvh, np.array([0.0, 0.0, 1.0]), max_angle_deg)
     if with_bins:
         return uvh[keep], idx[keep], pos[keep]
     return uvh[keep], idx[keep]
@@ -549,6 +553,122 @@ def reference_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, b
         s["mad_um"] = float(mad_sigma(uvh[:, 2])) * 1e3
         s["median_um"] = float(np.median(uvh[:, 2])) * 1e3
     return Gap(face.scan, h, h - face.h, uvh, idx, s)
+
+
+# --------------------------------------------------------------------------- P from every scan (v2.3 D)
+
+MEAN_PLANE_MIN_POINTS = 200  # a scan with fewer points on the face has no plane of its own in the mean
+
+
+def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
+    """One scan's points on the face (u, v, h) fitted robustly (Mark's fit: refit on the points within
+    3 × 1.4826 MAD until stable): its unit normal (+h side) and its height at u = v = 0, in the face's
+    coordinates; None with too few points."""
+    from cloudet.core.plane import robust_fit_plane
+
+    if len(uvh) < MEAN_PLANE_MIN_POINTS:
+        return None
+    pl = robust_fit_plane(np.asarray(uvh, dtype=np.float64)).plane
+    nrm = np.asarray(pl.normal, dtype=np.float64)
+    k = float(np.linalg.norm(nrm))
+    nrm, d = nrm / k, float(pl.d) / k
+    if nrm[2] < 0:
+        nrm, d = -nrm, -d
+    return nrm, -d / nrm[2]
+
+
+def mean_plane(face: Face, gaps: dict) -> tuple[np.ndarray, np.ndarray, tuple[str, ...], dict]:
+    """P as the mean of the planes of every scan that sees the face, S included, each fitted to its
+    own points (never one fit to them all: an offset scan's points would be thrown out as outliers),
+    each scan weighing the same. Returns (P's normal and a point on it at the range's centre, both in
+    the face's u, v, h; the scans; {scan: (its tilt from P in µrad, its height at the centre in µm)})."""
+    c_u = float((face.bins_i.mean() + 0.5) * face.bin_mm)
+    c_v = float((face.bins_j.mean() + 0.5) * face.bin_mm)
+    planes = {}
+    for sid, g in gaps.items():
+        if g.summary.get("screened") is not None and not len(g.uvh):
+            continue
+        fit = scan_plane(g.uvh)
+        if fit is not None:
+            planes[sid] = fit
+    if not planes:
+        raise ValueError("no scan has enough points on the face for a plane of its own")
+    heights = {sid: h0 - (nrm[0] * c_u + nrm[1] * c_v) / nrm[2] for sid, (nrm, h0) in planes.items()}
+    n = np.sum([nrm for nrm, _ in planes.values()], axis=0)
+    n /= np.linalg.norm(n)
+    point = np.array([c_u, c_v, float(np.mean(list(heights.values())))])
+    info = {sid: (float(np.arccos(min(1.0, float(nrm @ n)))) * 1e6,
+                  (heights[sid] - point[2]) * 1e3) for sid, (nrm, _h) in planes.items()}
+    return n, point, tuple(planes), info
+
+
+def on_mean_plane(face: Face, gaps: dict, *, pose=None, delta_mm: float = 0.05, block_mm: float = 100.0,
+                  min_points: int = MIN_POINTS) -> tuple[Face, dict, dict]:
+    """The face and every scan's gap with P the mean plane (:func:`mean_plane`) instead of S's: the
+    same points (S's pick, each scan's points on the face) measured from the new P, u kept as near
+    the old as P allows, the origin the old one's foot on P; the range and h_S binned again from S's
+    points; every gap's heights, d and summary made again. Returns (face, gaps, {scan: (tilt µrad,
+    height µm)} of each scan's own plane from P)."""
+    from cloudet.core.plane import mad_sigma
+
+    n_l, c_l, used, info = mean_plane(face, gaps)
+    u_l = np.array([1.0, 0.0, 0.0]) - n_l[0] * n_l
+    u_l /= np.linalg.norm(u_l)
+    v_l = np.cross(n_l, u_l)
+    R = np.vstack([u_l, v_l, n_l])  # rows: the new axes in the old u, v, h
+    o_l = float(c_l @ n_l) * n_l  # the old origin's foot on the new P
+
+    def moved(uvh):
+        return (np.asarray(uvh, dtype=np.float64) - o_l) @ R.T
+
+    axes = np.vstack([face.u, face.v, face.n])  # old u, v, h → world
+    n_w, u_w = n_l @ axes, u_l @ axes
+    v_w = np.cross(n_w, u_w)
+    F = moved(face.uvh)
+    b = face.bin_mm
+    i, j = np.floor(F[:, 0] / b).astype(np.int64), np.floor(F[:, 1] / b).astype(np.int64)
+    off = 1 << 20
+    keys, pos = np.unique((i + off) << 32 | (j + off), return_inverse=True)
+    h = _bin_medians_dense(pos.ravel(), F[:, 2], len(keys), min_points)
+    # mad_um stays the pick's spread about its own plane (what "suspect" judges), not about the mean P
+    new = Face(face.scan, face.seed, face.to_world(*o_l), n_w, u_w, v_w, b, face.n_points, face.mad_um, face.beyond, (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, h, F,
+               face.index, face.camera, used)
+    grid, i0, j0 = _range_grid(new)
+    out = {}
+    for sid, g in gaps.items():
+        q = moved(g.uvh) if len(g.uvh) else np.zeros((0, 3))
+        gi = np.floor(q[:, 0] / b).astype(np.int64) - i0
+        gj = np.floor(q[:, 1] / b).astype(np.int64) - j0
+        ok = (gi >= 0) & (gi < grid.shape[0]) & (gj >= 0) & (gj < grid.shape[1])
+        p = np.full(len(q), -1, dtype=np.int64)
+        p[ok] = grid[gi[ok], gj[ok]]
+        keep = p >= 0
+        q, idx, p = q[keep], np.asarray(g.index)[keep], p[keep]
+        hs = _bin_medians_dense(p, q[:, 2], len(new.bins_i), min_points)
+        if g.reference:
+            summ = {"reference": True, "n_points": int(len(q))}
+            if len(q):
+                summ["mad_um"] = float(mad_sigma(q[:, 2])) * 1e3
+                summ["median_um"] = float(np.median(q[:, 2])) * 1e3
+            out[sid] = Gap(sid, hs, hs - new.h, q, idx, summ)
+            continue
+        d = hs - new.h
+        summ = gap_summary(d, new.bins_i, new.bins_j, b, new.origin, new.n, new.u, new.v, a=new.scan, b=sid,
+                           pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(q))
+        if "median_um" in summ:
+            summ["words"] = words(summ["median_um"])
+        summ["n_points"] = int(len(q))
+        if "screened" in g.summary:
+            summ["screened"] = g.summary["screened"]
+        out[sid] = Gap(sid, hs, d, q, idx, summ)
+    return new, out, info
+
+
+def datum_words(face: Face) -> str:
+    """Which plane P is, in words."""
+    if not face.datum:
+        return f"P: {face.scan}'s plane"
+    return f"P: the mean of {len(face.datum)} scans' planes ({', '.join(face.datum)})"
 
 
 # --------------------------------------------------------------------------- sections (points)
@@ -835,7 +955,12 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
     else:
         n, mad = face.n_points, face.mad_um
         detail = f"{face.scan}, the reference: Mark's pick of {n:,} points, mad {mad:.0f} µm about its plane."
-    rows = [LegendEntry(face.scan, f"reference · {n / 1e6:.2f} M points · mad {mad:.0f} µm", detail, reference=True)]
+    short = f"reference · {n / 1e6:.2f} M points · mad {mad:.0f} µm"
+    if face.datum and ref is not None and "median_um" in ref.summary:  # P is the mean plane: S sits off it
+        short = f"reference · {ref.summary['median_um']:+.0f} µm from P · mad {mad:.0f} µm"
+        detail += (f" P is the mean of {len(face.datum)} scans' planes ({', '.join(face.datum)}), each fitted to "
+                   f"its own points; {face.scan}'s points lie {ref.summary['median_um']:+.0f} µm from it (median).")
+    rows = [LegendEntry(face.scan, short, detail, reference=True)]
     unseen = []
     for g in gaps:
         if g.reference:

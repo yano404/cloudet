@@ -3,7 +3,7 @@
 Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
-    cloudet register <project> [--force] [--adjust-only] [--no-cones|--no-stickers|--no-edges|--no-photogrammetry] [--leave-out-undetermined] [--restore-previous] [--[no-]hold-sticker-normal] …
+    cloudet register <project> [--force] [--adjust-only] [--no-cones|--no-stickers|--no-edges|--no-photogrammetry] [--leave-out-undetermined] [--reference SCAN|photogrammetry] [--check] [--restore-previous] [--[no-]hold-sticker-normal] …
     cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …] | compare-centres [--json FILE]
     cloudet evaluate-faces <project> [--phase measure] [--limit-um 100] [--json FILE]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
@@ -105,6 +105,15 @@ def build_register_parser() -> argparse.ArgumentParser:
     k.add_argument("--leave-out-undetermined", action="store_true",
                    help="when the kinds used leave some scans undetermined, adjust without them "
                         "(they get no transform); otherwise they are listed and nothing is written")
+    p.add_argument("--reference", metavar="SCAN|photogrammetry", default=None,
+                   help="the reference for this run: a scan (held fixed) or 'photogrammetry' (no scan fixed; the "
+                        "photogrammetry frame, its scale held). Default: the setting ('reference'; scans.json's "
+                        "fixed scan when empty). Recorded in transforms.json")
+    p.add_argument("--check", action="store_true",
+                   help="the leave-one-out test, exactly: adjust the registration in use again without each "
+                        "photogrammetry point and marker observation (variance components estimated again) and "
+                        "list the suspect ones (registration/leave_one_out.json; a minute or two). After an "
+                        "adjustment the quick test (every weight kept) is listed anyway")
     p.add_argument("--restore-previous", action="store_true",
                    help="swap the adjustment in use and the one before the last Adjust (registration/previous/); "
                         "nothing is computed")
@@ -868,6 +877,7 @@ def _run_register(argv: list[str]) -> int:
 
         others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
                                  ("--leave-out-undetermined", args.leave_out_undetermined),
+                                 ("--reference", args.reference), ("--check", args.check),
                                  *((f"--no-{k}", getattr(args, f"no_{k}")) for k in ("cones", "stickers", "edges",
                                                                                      "photogrammetry"))) if v]
         if others:
@@ -882,6 +892,8 @@ def _run_register(argv: list[str]) -> int:
         print(f"restored the adjustment of {doc.get('created', '?')} "
               f"({kinds_text(doc)}); the one replaced is kept as previous")
         return 0
+    if args.check and not (args.adjust_only or args.force):
+        return _run_check(project)
     params = load_settings(project).registration
     overrides = {
         key: value
@@ -895,6 +907,8 @@ def _run_register(argv: list[str]) -> int:
     }
     overrides |= {f"use_{kind}": False for kind in ("cones", "stickers", "edges", "photogrammetry")
                   if getattr(args, f"no_{kind}")}
+    if args.reference is not None:
+        overrides["reference"] = "" if args.reference in ("", "scans.json") else args.reference
     for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"):
         if key in overrides and not overrides[key] > 0:
             print(f"error: {key} must be positive", file=sys.stderr)
@@ -929,6 +943,9 @@ def _run_register(argv: list[str]) -> int:
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    from cloudet.registration.run import load_registration, reference_text
+
+    print(f"  reference: {reference_text(params.reference)}")
     print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
           + (f"; left out (no transform): {', '.join(res.excluded)}" if res.excluded else ""))
     for (a, b), (ok, why) in res.edge_status.items():
@@ -950,9 +967,69 @@ def _run_register(argv: list[str]) -> int:
     elif ph is not None:
         print(f"  photogrammetry: none of its {len(ph.unused)} matched points is on a sticker a scan observes")
     print(f"wrote {transforms_path(project)}")
+    _print_suspects(load_registration(project) or {}, all_kinds=False)
+    if args.check:
+        code = _run_check(project)
+        if code:
+            return code
     if args.report:
         return _write_register_report(project, params, args.report)
     return 0
+
+
+def _run_check(project: Path) -> int:
+    """The exact leave-one-out check of the registration in use, saved and listed."""
+    from cloudet.project.store import load_settings
+    from cloudet.registration.run import leave_one_out, leave_one_out_path, load_registration
+    from cloudet.registration.tables import with_exact
+
+    try:
+        doc = load_registration(project)
+        if doc is None:
+            print(f"error: no registration in {project} (adjust first)", file=sys.stderr)
+            return 1
+        last = [-1.0]
+
+        def progress(msg, frac):
+            if frac - last[0] >= 0.1 or frac >= 1.0:
+                last[0] = frac
+                print(f"[{frac:4.0%}] {msg}", flush=True)
+
+        res = leave_one_out(project, load_settings(project).registration, progress=progress)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print("  exact check (each observation left out, adjusted again):")
+    _print_suspects(with_exact(doc, res), all_kinds=True)
+    print(f"wrote {leave_one_out_path(project)}")
+    return 0
+
+
+def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
+    """The leave-one-out test of the registration ``doc``: a summary per kind and the suspect
+    observations, most suspect first (photogrammetry points; with ``all_kinds`` also cones and stickers)."""
+    from cloudet.registration.tables import LEVEL_WORDS, test_counts
+
+    counts = test_counts(doc)
+    kinds = ("photogrammetry", "cones", "stickers") if all_kinds else ("photogrammetry",)
+    rows = []
+    for p in (doc.get("photogrammetry") or {}).get("points", []):
+        rows.append(("photogrammetry", f"{p['name']} (sticker {p['marker']})", p.get("test")))
+    if all_kinds:
+        for o in doc.get("observations", []):
+            kind = "stickers" if o.get("kind") == "sticker" else "cones"
+            rows.append((kind, f"{o['scan']} / {o['marker']}", o.get("test")))
+    for kind in kinds:
+        c = counts[kind]
+        if not c["tested"]:
+            continue
+        n = c["strong"] + c["suspect"]
+        how = "" if all_kinds else " (quick: every weight kept; --check for the exact test)"
+        print(f"  leave-one-out, {kind}: {n} suspect ({c['strong']} strongly) of {c['tested']} tested{how}")
+        bad = sorted((r for r in rows if r[0] == kind and r[2] and r[2]["level"] != "ok"),
+                     key=lambda r: -r[2]["chi2"])
+        for _k, what, t in bad:
+            print(f"    {LEVEL_WORDS[t['level']]:17s} {what}: chi2 {t['chi2']:.1f} ({t['dof']} dof), p {t['p']:.2g}")
 
 
 def _warn_stale_edges(project: Path, params) -> None:

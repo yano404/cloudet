@@ -470,10 +470,82 @@ def accepted_edges(edges: EdgeSet | None, params: RegistrationParams) -> tuple[l
     return use, status
 
 
+PHOTO_REFERENCE = "photogrammetry"
+
+
+def reference_text(doc_or_reference) -> str:
+    """The reference frame in words: of an adjustment document (its ``reference``) or a settings value."""
+    if isinstance(doc_or_reference, dict):
+        ref = doc_or_reference.get("reference") or {}
+        if ref.get("kind") == PHOTO_REFERENCE:
+            return "the photogrammetry frame"
+        fixed = ref.get("scan") or next((s for s, d in (doc_or_reference.get("scans") or {}).items()
+                                         if d.get("fixed")), None)
+        return f"{fixed} fixed" if fixed else "?"
+    if doc_or_reference == PHOTO_REFERENCE:
+        return "the photogrammetry frame"
+    return f"{doc_or_reference} fixed" if doc_or_reference else "the scan scans.json marks fixed"
+
+
+def photogrammetry_reference_problem(root: str | Path, params: RegistrationParams) -> str:
+    """Why the photogrammetry frame cannot be the reference with these settings ("" when it can)."""
+    from cloudet.registration.photogrammetry import load_matches, load_photogrammetry
+
+    if not params.use_photogrammetry:
+        return "the photogrammetry is not used (Use)"
+    if not params.use_stickers:
+        return "the stickers are not used (Use): the photogrammetry is tied to the scans through them"
+    try:
+        points, matches = load_photogrammetry(root), load_matches(root)
+    except (OSError, ValueError) as e:
+        return f"the photogrammetry cannot be read ({e})"
+    if points is None:
+        return "no photogrammetry points (Import CSV…)"
+    if matches is None or len(matches.used_pairs()) < 3:
+        return "fewer than 3 photogrammetry points matched to stickers (Match)"
+    if not params.photogrammetry_fixed_scale:
+        return "its scale is not held (Hold scale): a frame needs the scans' scale"
+    return ""
+
+
+def _resolve_reference(scans: ScanSet, reference: str) -> ScanSet:
+    """The scans with only the reference scan fixed (``reference`` a scan id; "" keeps scans.json's)."""
+    if not reference or reference == PHOTO_REFERENCE:
+        return scans
+    s = scans.get(reference) if reference in {x.id for x in scans.scans} else None
+    if s is None:
+        raise ValueError(f"reference {reference!r}: no such scan")
+    if not s.enabled:
+        raise ValueError(f"reference {reference}: the scan is disabled")
+    return ScanSet([replace(x, fixed=x.id == reference) for x in scans.scans])
+
+
+def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
+    """``photo`` starting (or, in the photogrammetry frame, held) at the similarity photogrammetry →
+    the anchor scan's exported frame: the one the adjustment in use estimated, carried by the
+    inverse of the anchor's transform (the matching's when that adjustment has none)."""
+    from cloudet.registration.photogrammetry import Similarity
+
+    try:
+        doc = load_registration(root)
+    except (OSError, ValueError):
+        doc = None
+    S = photo.initial
+    sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
+    if sim:
+        S = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float), float(sim["scale"]))
+    T = ((doc or {}).get("transforms") or {}).get(anchor)
+    if T is not None:
+        K = np.linalg.inv(np.asarray(T, dtype=np.float64))
+        S = Similarity(K[:3, :3] @ S.rotation, K[:3, :3] @ S.translation + K[:3, 3], S.scale)
+    return replace(photo, initial=S)
+
+
 @dataclass
 class AdjustmentInputs:
     """What an adjustment is computed from: the one choice of observations (the kinds the settings
-    use, the scans left out, the accepted edges) shared by Adjust and every re-adjustment."""
+    use, the scans left out, the accepted edges) and the reference, shared by Adjust and every
+    re-adjustment."""
 
     scans: ScanSet
     markers: MarkerSet | None
@@ -482,10 +554,12 @@ class AdjustmentInputs:
     photogrammetry: object | None
     edge_status: dict
     excluded: tuple[str, ...]
+    photogrammetry_datum: bool = False
 
     def adjust(self, params: RegistrationParams, **overrides) -> Adjustment:
         kw = dict(centers=self.centers, variance_components=params.variance_components,
-                  fixed_variance=held_classes(params), photogrammetry=self.photogrammetry)
+                  fixed_variance=held_classes(params), photogrammetry=self.photogrammetry,
+                  photogrammetry_datum=self.photogrammetry_datum)
         kw.update(overrides)
         return adjust(self.scans, self.markers, self.edges, **kw)
 
@@ -498,10 +572,17 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
     scans = load_scans(root)
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
+    datum = params.reference == PHOTO_REFERENCE
+    if datum:
+        why = photogrammetry_reference_problem(root, params)
+        if why:
+            raise ValueError(f"the photogrammetry frame cannot be the reference: {why}")
+    scans = _resolve_reference(scans, params.reference)
+    anchor = next((s.id for s in scans.enabled() if s.fixed), None) or next((s.id for s in scans.enabled()), None)
     excluded = tuple(s.id for s in scans.enabled() if s.id in set(exclude))
     if excluded:
-        if any(s.fixed for s in scans.enabled() if s.id in excluded):
-            raise ValueError("the fixed scan cannot be left out")
+        if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
+            raise ValueError("the reference (fixed) scan cannot be left out")
         scans = ScanSet([replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
     markers = load_markers(root)
     edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
@@ -518,8 +599,10 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
         from cloudet.registration.photogrammetry import photogrammetry_observations
 
         photo = photogrammetry_observations(root, params, markers)  # its pairs checked against every sticker
+        if photo is not None:
+            photo = _photo_initial(root, scans, photo, anchor)
     return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), use,
-                            edges.centers or None, photo, status, excluded)
+                            edges.centers or None, photo, status, excluded, datum)
 
 
 def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationParams, tuple[str, ...]]:
@@ -535,6 +618,7 @@ def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationPa
     saved = {k: v for k, v in (doc.get("params") or {}).items() if k in names}
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used
         saved.setdefault(name, True)
+    saved.setdefault("reference", "")  # adjusted before the reference was a choice: scans.json's fixed scan
     return replace(params, **saved), tuple(doc.get("excluded_scans") or ())
 
 
@@ -791,6 +875,13 @@ def _vec(v, nd: int = 6) -> list[float]:
     return [round(float(x), nd) for x in np.asarray(v).ravel()]
 
 
+def _test(t) -> dict | None:
+    """A leave-one-out test (:class:`cloudet.registration.adjust.OutlierTest`) as saved."""
+    if t is None:
+        return None
+    return {"chi2": round(float(t.chi2), 4), "dof": int(t.dof), "p": float(f"{t.p:.4g}"), "level": t.level}
+
+
 def _observation(o) -> dict:
     d = {
         "scan": o.scan,
@@ -799,6 +890,7 @@ def _observation(o) -> dict:
         "residual_mm": _vec(o.residual_mm, 5),
         "sigma_mm": float(o.sigma_mm),
         "normalized": round(o.normalized, 3),
+        "test": _test(o.test),
     }
     if o.sigma_normal_mm is not None:
         d.update(
@@ -825,7 +917,8 @@ def _photogrammetry(ph) -> dict:
             {"name": r.name, "marker": r.marker, "residual_mm": _vec(r.residual_mm, 5),
              "residual_normal_mm": None if r.normal is None else round(r.residual_normal_mm, 5),
              "residual_tangent_mm": None if r.normal is None else round(r.residual_tangent_mm, 5),
-             "normalized": round(r.normalized, 3)}
+             "normalized": round(r.normalized, 3), "sigma_mm": round(float(np.sqrt(np.trace(r.covariance) / 3)), 6),
+             "test": _test(r.test)}
             for r in ph.residuals
         ],
     }
@@ -848,6 +941,8 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         "sigma0_sq": float(a.sigma0_sq),
         "used_observations": observation_kinds(res.params),
         "excluded_scans": list(res.excluded),
+        "reference": ({"kind": PHOTO_REFERENCE} if res.params.reference == PHOTO_REFERENCE else
+                      {"kind": "scan", "scan": next((s for s, d in a.scans.items() if d.fixed), None)}),
         "transforms": {sid: [_vec(row, 9) for row in T] for sid, T in a.transforms.items()},
         "scans": {
             sid: {
@@ -877,6 +972,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
             for p, (ok, why) in res.edge_status.items()
         ],
         "observations": [_observation(o) for o in a.observations],
+        "markers": {m: _vec(x, 5) for m, x in a.markers.items()},  # the estimated positions (common frame)
     }
     if a.photogrammetry is not None:
         doc["photogrammetry"] = (_photogrammetry(a.photogrammetry) if a.photogrammetry.covariance.size
@@ -931,3 +1027,178 @@ def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
     if doc is None:
         return None
     return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
+
+
+# ---------------------------------------------------------------- the leave-one-out check (exact)
+#
+# Adjust saves each observation's test from the update formula (the observation left out with every
+# weight kept: instant). The check adjusts again without each observation, variance components
+# estimated again (an outlier inflates its kind's variance factor and so hides itself: without it, the
+# factor is the others'), and compares the observation with that prediction. Saved in
+# leave_one_out.json with the adjustment's id: it belongs to that adjustment only.
+
+LEAVE_ONE_OUT_FILE = "leave_one_out.json"
+LEAVE_ONE_OUT_VERSION = 1
+
+
+def leave_one_out_path(root: str | Path) -> Path:
+    return registration_dir(root) / LEAVE_ONE_OUT_FILE
+
+
+def _prediction_test(b: Adjustment, gap: np.ndarray, J_cols: dict, C_obs: np.ndarray):
+    """``gap`` (observation − prediction of adjustment ``b``, made without it) over its predicted
+    covariance: ``C_obs`` plus J Q Jᵀ (``J_cols``: {first column: 3×k block})."""
+    from scipy.stats import chi2 as chi2_dist
+
+    from cloudet.registration.adjust import OutlierTest
+
+    n = b.covariance.shape[0]
+    J = np.zeros((3, n))
+    for c, blk in J_cols.items():
+        J[:, c : c + blk.shape[1]] += blk
+    C = C_obs + J @ b.covariance @ J.T
+    x2 = float(gap @ np.linalg.solve(C, gap))
+    return OutlierTest(x2, 3, float(chi2_dist.sf(x2, 3)))
+
+
+def _similarity_columns(b: Adjustment) -> int:
+    """How many columns the photogrammetry similarity has in ``b`` (0: held, the photogrammetry frame)."""
+    return b.covariance.shape[0] - 6 * len(b.scan_columns) - 3 * len(b.marker_columns)
+
+
+def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photogrammetry", "cones", "stickers"),
+                  progress: Callable[[str, float], None] | None = None,
+                  cancelled: Callable[[], bool] | None = None, save: bool = True) -> dict | None:
+    """The exact leave-one-out test of every observation of the adjustment in use (its settings and
+    scans left out, :func:`in_use`): adjusted again without it, variance components estimated again.
+    Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test}}
+    (tests as saved: chi2, dof, p, level, "exact": true) and saves it; None when cancelled."""
+    from dataclasses import replace as dc_replace
+
+    from cloudet.registration.se3 import skew
+
+    root = Path(root)
+    doc = load_registration(root)
+    if doc is None:
+        raise ValueError("no registration to check (Adjust first)")
+    used, excluded = in_use(root, params)
+    inp = adjustment_inputs(root, used, exclude=excluded)
+    full = inp.adjust(used)
+    w0 = {k: c.weight_scale for k, c in full.classes.items()}
+    start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner
+    testable = {(o.scan, o.marker) for o in full.observations if o.test is not None}
+    photo = inp.photogrammetry
+    jobs = []
+    if "photogrammetry" in kinds and photo is not None and full.photogrammetry is not None:
+        jobs += [("photogrammetry", i) for i, r in enumerate(full.photogrammetry.residuals)]
+    if inp.markers is not None:
+        for i, o in enumerate(inp.markers.observations):
+            if not o.use or o.scan not in full.transforms:
+                continue
+            k = "stickers" if o.kind == STICKER_CLASS else "cones"
+            if k in kinds and (o.scan, o.marker) in testable:  # nothing else checks the others
+                jobs.append((k, i))
+    out = {"version": LEAVE_ONE_OUT_VERSION, "adjustment_id": doc.get("adjustment_id"), "photogrammetry": {},
+           "observations": {}}
+    for step, (kind, i) in enumerate(jobs):
+        if cancelled is not None and cancelled():
+            return None
+        if kind == "photogrammetry":
+            r = full.photogrammetry.residuals[i]
+            j = photo.names.index(r.name)
+            keep = [q for q in range(len(photo.names)) if q != j]
+            rows = [3 * q + c for q in keep for c in range(3)]
+            sub = dc_replace(photo, names=tuple(photo.names[q] for q in keep),
+                             markers=tuple(photo.markers[q] for q in keep), xyz=photo.xyz[keep],
+                             covariance=photo.covariance[np.ix_(rows, rows)])
+            if progress is not None:
+                progress(f"photogrammetry {r.name} left out", step / len(jobs))
+            try:
+                b = dc_replace(inp, photogrammetry=sub).adjust(used, **start)
+            except ValueError:
+                continue  # without it something is undetermined: not tested
+            if r.marker not in b.markers or b.photogrammetry is None:
+                continue
+            S, ph = b.photogrammetry.similarity, b.photogrammetry
+            p = photo.xyz[j]
+            Y = S.scale * S.rotation @ (p - ph.centroid)
+            cols = {b.marker_columns[r.marker]: -np.eye(3)}
+            w = _similarity_columns(b)
+            if w:
+                c0 = b.covariance.shape[0] - w
+                blk = np.hstack([-skew(Y), np.eye(3)] + ([Y[:, None]] if w == 7 else []))
+                cols[c0] = blk
+            scale = b.classes["photogrammetry"].weight_scale if "photogrammetry" in b.classes else 1.0
+            t = _prediction_test(b, S.apply(p) - b.markers[r.marker], cols,
+                                 photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3] / scale)
+            out["photogrammetry"][r.name] = {**_test(t), "exact": True}
+        else:
+            o = inp.markers.observations[i]
+            if progress is not None:
+                progress(f"{o.scan}/{o.marker} left out", step / len(jobs))
+            rest = dc_replace(inp.markers, observations=inp.markers.observations[:i] + inp.markers.observations[i + 1:])
+            try:
+                b = dc_replace(inp, markers=rest).adjust(used, **start)
+            except ValueError:
+                continue
+            if o.scan not in b.transforms:
+                continue
+            T = b.transforms[o.scan]
+            x = np.asarray(o.xyz, dtype=np.float64)
+            y = T[:3, :3] @ x + T[:3, 3]
+            cols = {}
+            if o.scan in b.scan_columns:
+                cols[b.scan_columns[o.scan]] = np.hstack([-skew(y - b.origin), np.eye(3)])
+            C_pred = np.zeros((3, 3))
+            if o.marker in b.markers:
+                pred = b.markers[o.marker]
+                cols[b.marker_columns[o.marker]] = -np.eye(3)
+            elif photo is not None and o.marker in photo.markers and b.photogrammetry is not None:
+                # no other scan sees the sticker: its photogrammetry point, moved by the similarity, predicts it
+                j = photo.markers.index(o.marker)
+                S, ph = b.photogrammetry.similarity, b.photogrammetry
+                p = photo.xyz[j]
+                pred = S.apply(p)
+                ws = b.classes["photogrammetry"].weight_scale if "photogrammetry" in b.classes else 1.0
+                C_pred = photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3] / ws
+                w = _similarity_columns(b)
+                if w:
+                    Y = S.scale * S.rotation @ (p - ph.centroid)
+                    cols[b.covariance.shape[0] - w] = -np.hstack([-skew(Y), np.eye(3)] + ([Y[:, None]] if w == 7 else []))
+            else:
+                continue  # nothing else observes it: not tested
+            from cloudet.registration.adjust import marker_class_key
+
+            key = marker_class_key(o.kind)
+            if o.normal is not None and o.sigma_n_mm is not None:
+                nr = T[:3, :3] @ np.asarray(o.normal, dtype=np.float64)
+                P = np.outer(nr, nr)
+                sn = b.classes.get(f"{key}:normal")
+                st = b.classes.get(f"{key}:tangent")
+                C = (o.sigma_n_mm ** 2 / (sn.weight_scale if sn else 1.0)) * P + (
+                    o.sigma_t_mm ** 2 / (st.weight_scale if st else 1.0)) * (np.eye(3) - P)
+            else:
+                sig = inp.markers.sigma_of(o)
+                c = b.classes.get(key)
+                C = (sig ** 2 / (c.weight_scale if c else 1.0)) * np.eye(3)
+            t = _prediction_test(b, y - pred, cols, C + C_pred)
+            out["observations"][f"{o.scan}/{o.marker}"] = {**_test(t), "exact": True}
+    if progress is not None:
+        progress("done", 1.0)
+    if save:
+        if (load_registration(root) or {}).get("adjustment_id") != out["adjustment_id"]:
+            raise ValueError("the registration changed during the check: its result is not saved")
+        write_json_atomic(leave_one_out_path(root), out)
+    return out
+
+
+def load_leave_one_out(root: str | Path, doc: dict | None) -> dict | None:
+    """The saved exact check of the adjustment ``doc`` (None when there is none, or it is another's)."""
+    path = leave_one_out_path(root)
+    if doc is None or not path.is_file():
+        return None
+    try:
+        res = read_json(path)
+    except (OSError, ValueError):
+        return None
+    return res if res.get("adjustment_id") == doc.get("adjustment_id") and res.get("version") == 1 else None

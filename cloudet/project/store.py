@@ -136,7 +136,8 @@ class RegistrationParams:
     variance component estimation), and whether estimation leaves either part as
     given (``hold_sticker_normal``, ``hold_sticker_tangent``; with both, also
     stickers without a normal), which kinds of observation are used (``use_cones``,
-    ``use_stickers``, ``use_edges``, ``use_photogrammetry``), and the photogrammetry settings below. The
+    ``use_stickers``, ``use_edges``, ``use_photogrammetry``), the reference frame (``reference``), and the
+    photogrammetry settings below. The
     sticker defaults were estimated from 27 stickers
     seen by several scans with cones and edges (2026-11).
     """
@@ -168,6 +169,9 @@ class RegistrationParams:
     hold_photogrammetry: bool = False  # variance components leave its noise as given
     photogrammetry_match_mm: float = 2.0  # a point and a sticker farther apart are not paired
     photogrammetry_units: str = "mm"  # of the coordinates in an imported CSV
+    # The reference frame: "" the scan scans.json marks fixed, a scan id (that scan fixed), or
+    # "photogrammetry" (no scan fixed; the photogrammetry frame, its similarity held at the identity).
+    reference: str = ""
 
 
 @dataclass(frozen=True)

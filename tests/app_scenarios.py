@@ -1926,7 +1926,8 @@ def review_register(tmp: Path) -> None:
     assert abs(gb["median_um"] - 400.0) < 15.0 and gb["words"] == "in front (nearer)", gb
     assert abs(gc["median_um"]) < 15.0
     legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
-    assert set(legend) == {"a", "b", "c"}  # one row per scan that sees the face
+    assert set(legend) == {None, "a", "b", "c"}  # which plane P is, then one row per scan that sees the face
+    assert legend[None].text() == "P: a's plane" and "P = a's plane" in rp.pick_label.text()
     assert legend["b"].text().startswith(f"b  {gb['median_um']:+.0f} µm in front · ") and " bins" in legend["b"].text()
     assert "median of its gaps to a in the same 5 mm bins" in legend["b"].toolTip()
     assert "Pick: " in rp.pick_label.text() and " a</b>" in rp.pick_label.text().replace(">a<", " a<")
@@ -1936,6 +1937,16 @@ def review_register(tmp: Path) -> None:
     assert ref is not None and ref.scan == "a" and ref.summary["n_points"] > 50_000
     assert abs(ref.summary["mad_um"] - 10.0) < 3.0
     assert legend["a"].text() == f"a  reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
+    # P from every scan (v2.3 D): the mean of a's, b's (+400 µm) and c's planes; the gaps between scans kept
+    rp.mean_cb.setChecked(True)
+    assert rp.face.datum == ("a", "b", "c") and rp.face is not rp._s_face
+    assert abs(rp.gaps["b"].summary["median_um"] - gb["median_um"]) < 5.0
+    assert abs(rp.gaps["a"].summary["median_um"] + 133.0) < 15.0  # a lies a third of 400 µm below P
+    legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
+    assert legend[None].text() == "P: the mean of 3 scans' planes (a, b, c)" and "from P" in legend["a"].text()
+    assert "b: " in legend[None].toolTip() and "mean of 3" in rp.pick_label.text()
+    rp.mean_cb.setChecked(False)
+    assert rp.face is rp._s_face and rp.face.datum == ()
     # the zoomed view: S and the scan with the most bins by default; a legend row chooses the other; "all"
     first = rp.compared()
     assert first in ("b", "c") and {"p_a", f"p_{first}"} == {n for n in rp.zoom.actors if n.startswith("p_")}
@@ -2059,6 +2070,32 @@ def review_register(tmp: Path) -> None:
     win._rg_doc = original
     win.scans_panel._ms_on_transforms_changed()
     APP.processEvents()
+    # a Registration row shows where it is (v2.3 B): its scans only, the camera on them; nothing selected: back
+    reg = win.registration_panel
+    cam_before = (tuple(cam.position), tuple(cam.focal_point))
+    reg.rg_tabs.setCurrentIndex(0)
+    st = reg.rg_scan_table
+    row_c = next(i for i in range(st.rowCount()) if st.item(i, 0).data(Qt.UserRole) == "c")
+    st.selectRow(row_c)
+    APP.processEvents()
+    shown_now = {n for n, act in win.plotter.actors.items() if n.startswith("rv_scan_")}
+    assert shown_now == {"rv_scan_c"} and "rv_focus_note" in win.plotter.actors, shown_now
+    assert (tuple(cam.position), tuple(cam.focal_point)) != cam_before
+    st.clearSelection()
+    APP.processEvents()
+    assert {n for n in win.plotter.actors if n.startswith("rv_scan_")} == {"rv_scan_a", "rv_scan_b", "rv_scan_c"}
+    assert "rv_focus_note" not in win.plotter.actors
+    np.testing.assert_allclose(cam.position, cam_before[0]) and np.testing.assert_allclose(cam.focal_point, cam_before[1])
+    reg.rg_tabs.setCurrentIndex(1)  # a cone: its point marked, its scans shown
+    ct = reg.rg_cone_tree
+    if ct.topLevelItemCount():
+        ct.setCurrentItem(ct.topLevelItem(0))
+        APP.processEvents()
+        assert "rv_focus_pt0" in win.plotter.actors
+        ct.clearSelection()
+        APP.processEvents()
+        assert "rv_focus_pt0" not in win.plotter.actors
+    reg.rg_tabs.setCurrentIndex(0)
     # group keys do nothing in Register
     from PySide6.QtGui import QKeySequence, QShortcut
 
@@ -2072,9 +2109,16 @@ def review_register(tmp: Path) -> None:
     assert (win.append_cb.isChecked(), win.solo_cb.isChecked()) == (append, solo)
     assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before
     assert [(g["id"], len(g["indices"])) for g in win.groups] == model_groups  # nor in the model
+    # Register's layout (v2.3): the Registration dock runs the full height, Review lies under the view
+    win.workspace_panel.reset_layout()
+    APP.processEvents()
+    assert win.corner(Qt.BottomRightCorner) == Qt.RightDockWidgetArea
+    assert win.registration_dock.height() > 0.8 * win.centralWidget().height() + win.review_dock.height() * 0.8
+    assert win.width() <= 1440 or win.review_dock.x() + win.review_dock.width() <= win.registration_dock.x() + 2
     # Mark as before
     win.workspace_panel._ws_set("mark", confirm=False)
     APP.processEvents()
+    assert win.corner(Qt.BottomRightCorner) == Qt.BottomDockWidgetArea
     assert gp.pick_card.isVisible() and gp.group_list_box.isVisible() and not rp.scan_list.isVisible()
     assert not any(str(n).startswith("rv_") for n in win.plotter.actors)
     shown = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}

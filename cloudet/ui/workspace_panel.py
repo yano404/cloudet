@@ -420,6 +420,10 @@ class WorkspacePanel:
         """The workspace's own layout: its right docks tabbed in the right area (the first raised), its
         bottom docks tabbed in the bottom area, none floating, nothing stacked."""
         info = WORKSPACE_INFO.get(self.win._ws_current, WORKSPACE_INFO[WS_MARK])
+        review = self.win.review_dock is not None and "review_dock" in info.bottom_docks
+        # Register (v2.3): the right docks run the window's full height (the Registration dock's tables
+        # take its rest), the Review band lies under the Browser and the view
+        self.win.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea if review else Qt.BottomDockWidgetArea)
         for area, names in ((Qt.RightDockWidgetArea, info.docks), (Qt.BottomDockWidgetArea, info.bottom_docks)):
             docks = [d for d in (getattr(self.win, a, None) for a in names) if d is not None]
             for d in docks:
@@ -433,6 +437,10 @@ class WorkspacePanel:
                 # (Review: 55 %: its projection, two sections and zoomed view are what Register is read on)
                 share = 0.55 if docks[0] is self.win.review_dock else 0.4
                 self.win.resizeDocks([docks[0]], [max(220, int(self.win.height() * share))], Qt.Vertical)
+            if docks and area == Qt.RightDockWidgetArea and review:
+                # a third of the width, as far as the Review band keeps its own minimum beside it
+                room = self.win.width() - self.win.review_dock.minimumSizeHint().width() - 8
+                self.win.resizeDocks([docks[0]], [max(320, min(int(self.win.width() * 0.33), room))], Qt.Horizontal)
         self._ws_apply_docks()
 
     def reset_layout(self) -> None:

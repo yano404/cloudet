@@ -57,6 +57,8 @@ from cloudet.ui.workers import Worker
 WS = "register"
 PREFIX = "rv_"
 SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect (open-decisions §4)
+FOCUS_HALF_MM = 80.0  # a Registration row's marker: the camera takes in this much around it
+_COLOUR_WORDS = {"#ea580c": "orange", "#c026d3": "purple", "#0f766e": "green"}
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)
 ZOOM_ELEVATION = (0.0, 30.0)  # the zoomed view looks down on the face within these angles (degrees)
 ZOOM_START_ELEVATION = 12.0
@@ -130,8 +132,13 @@ class ReviewPanel:
         self.band_mm = 1.0
         self.smooth_mm = 5.0
         self.show_bins = False  # the zoomed view: also each bin's median as a square
-        self.face = None
-        self.gaps: dict = {}  # scan → Gap, for the face
+        self.face = None  # the face as drawn: P S's plane, or the mean of every scan's (mean_plane)
+        self.gaps: dict = {}  # scan → Gap, for the face as drawn
+        self._s_face = None  # the face with P S's plane (Mark's pick): what the gaps are computed against
+        self._s_gaps: dict = {}
+        self.mean_plane = False  # v2.3 D: P the mean of the planes of every scan that sees the face
+        self.plane_info: dict = {}  # scan → (its own plane's tilt from P µrad, its height at the centre µm)
+        self._pose = None  # the registration's pose covariance (for the gaps' 1σ on the mean plane)
         self.candidates: list[dict] = []
         self.cand_i = 0
         self.pick = None  # (world point, view_dir, view_up) of the last pick
@@ -152,6 +159,9 @@ class ReviewPanel:
         self._blocks_queue: list = []  # (root, scan, path) whose block cache is to be built, one at a time
         self._blocks_worker = None
         self._blocks_failed: dict = {}  # (root, scan, path) → the cloud's (mtime, size) when its build failed
+        self._focus = None  # a Registration row shown in the main view (show_focus), or None
+        self._focus_camera = None  # the camera before it, given back when the row is let go
+        self._focus_fit = False
 
     # ================================================================== Browser (Register)
 
@@ -192,7 +202,9 @@ class ReviewPanel:
         self._root = root
         self.checked, self.colours, self._started = set(), {}, False
         self.face, self.gaps, self.candidates, self.cand_i, self.pick = None, {}, [], 0, None
+        self._s_face, self._s_gaps, self.plane_info, self._pose = None, {}, {}, None
         self._cand_camera, self.message, self._drawn, self._fitted = None, "", None, False
+        self._focus = self._focus_camera = None
         if self._cache is not None:
             self._cache.clear()
         self._blocks_queue = []
@@ -286,6 +298,7 @@ class ReviewPanel:
                 self.win.scans_panel.preload_overlay(sid)
             self._fitted = False
         elif self._camera is not None:
+            self._focus = self._focus_camera = None  # a Registration row's view ends with Register
             if self.swapped:
                 self.set_swapped(False)
             self._restore_camera = self._camera
@@ -302,12 +315,10 @@ class ReviewPanel:
         notification or a pump."""
         self.fill_scan_list()
         self._drawn = None
-        self.gaps = {}
+        self._set_base(None, {})
+        self._pose = None
         if self.pick is not None and self.active():
-            self.face = None
             self._queue_compute()
-        else:
-            self.face = None
         self.sync_stale()
         self._show()
 
@@ -330,6 +341,88 @@ class ReviewPanel:
         ids = self.win.scans_panel.project_scan_ids() if self.win._ms_root is not None else []
         return [s for s in ids if s in self.checked]
 
+    # ------------------------------------------------------------------ a Registration row in the view
+
+    def show_focus(self, spec: dict | None) -> None:
+        """Show where a Registration row is (v2.3 B): only its scans, its points marked and joined, the
+        camera on them; ``None`` gives back the scans checked and the camera as they were. ``spec``: see
+        :meth:`RegistrationPanel.focus_of_selection`."""
+        if spec is None or not self.active():
+            if self._focus is None:
+                return
+            self._focus, self._drawn = None, None
+            self.win._view_inputs_changed()
+            if self._focus_camera is not None and self.win.plotter is not None:
+                cam = self.win.plotter.camera
+                cam.position, cam.focal_point, cam.up = self._focus_camera
+                self.win.plotter.render()
+            self._focus_camera = None
+            return
+        if self._focus is None and self.win.plotter is not None:
+            cam = self.win.plotter.camera
+            self._focus_camera = (cam.position, cam.focal_point, cam.up)
+        T = self.registered()
+        spec = dict(spec, scans=[s for s in spec.get("scans", []) if not T or s in T])
+        for sid in spec["scans"]:
+            self.win.scans_panel.preload_overlay(sid)
+        self._focus, self._focus_fit, self._drawn = spec, True, None
+        self.win._view_inputs_changed()
+
+    def _focus_bounds(self, spec) -> tuple | None:
+        """What the camera takes in for a focus: the scans, their overlap, or the marked points (±150 mm)."""
+        fit = spec.get("fit")
+        pts = [np.asarray(p, dtype=np.float64) for p, _c, _l in spec.get("points", [])]
+        if fit == "points" and pts:
+            c = np.mean(pts, axis=0)
+            lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
+            return lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]
+        clouds = [self._display(s) for s in spec.get("scans", [])]
+        clouds = [P for P in clouds if len(P)]
+        if not clouds:
+            return None
+        P = np.vstack(clouds)
+        if fit == "overlap" and len(clouds) == 2:
+            from scipy.spatial import cKDTree
+
+            rng = np.random.default_rng(0)
+            a, b = (X[rng.choice(len(X), size=min(len(X), 60_000), replace=False)] for X in clouds)
+            near_a = cKDTree(b).query(a, distance_upper_bound=15.0)[0] < np.inf
+            near_b = cKDTree(a).query(b, distance_upper_bound=15.0)[0] < np.inf
+            both = np.vstack([a[near_a], b[near_b]])
+            if len(both) >= 20:
+                P = both
+        lo, hi = np.percentile(P, 1, axis=0), np.percentile(P, 99, axis=0)
+        return lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]
+
+    def _draw_focus(self, plotter, drawn: set) -> None:
+        import pyvista as pv
+
+        spec = self._focus
+        pts = spec.get("points", [])
+        for k, (p, colour, label) in enumerate(pts):
+            name = f"{PREFIX}focus_pt{k}"
+            plotter.add_points(np.asarray(p, dtype=np.float64)[None], name=name, color=colour, point_size=26,
+                               render_points_as_spheres=True, reset_camera=False, pickable=False)
+            drawn.add(name)
+        if pts:
+            name = f"{PREFIX}focus_labels"
+            plotter.add_point_labels(np.array([p for p, _c, _l in pts], dtype=np.float64), [l for _p, _c, l in pts],
+                                     name=name, font_size=11, point_size=1, shape_opacity=0.6,
+                                     always_visible=True, reset_camera=False)
+            drawn.add(name)
+        for k, (a, b) in enumerate(spec.get("lines", [])):
+            name = f"{PREFIX}focus_line{k}"
+            plotter.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=name, color="black",
+                             line_width=3, reset_camera=False, pickable=False)
+            drawn.add(name)
+        name = f"{PREFIX}focus_note"
+        marks = " · ".join(f"{label} ({_COLOUR_WORDS.get(c, c)})" for _p, c, label in pts)
+        if len(pts) == 2:
+            marks += f", {np.linalg.norm(np.asarray(pts[0][0]) - np.asarray(pts[1][0])) * 1e3:.0f} µm apart"
+        plotter.add_text(f"Registration: {spec.get('label', '')}" + (f" — {marks}" if marks else "")
+                         + " (select nothing to go back)", position="lower_left", font_size=9, color="#333333", name=name)
+        drawn.add(name)
+
     def sync_review_view(self) -> None:
         plotter = self.win.plotter
         if plotter is None:
@@ -349,10 +442,11 @@ class ReviewPanel:
                 actor.SetVisibility(False)
                 self._hidden.append(actor)
         T = self.registered()
-        shown = self.shown()
-        f = self.face
+        focus = self._focus
+        shown = focus["scans"] if focus is not None else self.shown()
+        f = self.face if focus is None else None
         key = (tuple(shown), tuple(self.colours.get(s) for s in shown), id(T), float(self.win.settings.view.base_point_size),
-               id(f), self.cross_u, self.cross_v, self.message)
+               id(f), self.cross_u, self.cross_v, self.message, id(focus))
         if key == self._drawn:
             return
         self._drawn = key
@@ -388,8 +482,17 @@ class ReviewPanel:
                 plotter.add_mesh(pv.Line(f.to_world(*a, 0.5), f.to_world(*b, 0.5)), name=f"{PREFIX}line_{along}",
                                  color="black", line_width=3, reset_camera=False, pickable=False)
                 drawn.add(f"{PREFIX}line_{along}")
+        if focus is not None:
+            self._draw_focus(plotter, drawn)
         for name in [n for n in plotter.actors if str(n).startswith(PREFIX) and n not in drawn]:
             plotter.remove_actor(name, render=False)
+        if focus is not None:
+            if self._focus_fit:
+                self._focus_fit = False
+                bounds = self._focus_bounds(focus)
+                if bounds is not None:
+                    plotter.reset_camera(bounds=bounds)
+            return
         if shown and not self._fitted:
             P = np.vstack([self._display(s) for s in shown])
             lo, hi = P.min(axis=0), P.max(axis=0)
@@ -472,8 +575,47 @@ class ReviewPanel:
             self._show()
             return
         self.pick = (x, view_dir, view_up)
-        self.face, self.gaps = None, {}
+        self._set_base(None, {})
         self.compute()
+
+    def _set_base(self, face, gaps: dict) -> None:
+        """The face and gaps against S's plane (computed), and so the ones drawn."""
+        self._s_face, self._s_gaps = face, dict(gaps)
+        self._derive()
+
+    def _derive(self) -> None:
+        """The face and gaps drawn: as computed (P S's plane), or with P the mean of the planes of the
+        shown scans that see the face (:func:`cloudet.registration.face_gap.on_mean_plane`)."""
+        base, self.plane_info = self._s_face, {}
+        if base is None or not self.mean_plane:
+            self.face, self.gaps = base, dict(self._s_gaps)
+            return
+        from cloudet.registration.face_gap import on_mean_plane
+        from cloudet.registration.propagate import load_pose_covariance
+
+        keep = {base.scan, *self.shown()}
+        gaps = {s: g for s, g in self._s_gaps.items() if s in keep}
+        reg = self.win.settings.registration
+        try:
+            if self._pose is None:
+                self._pose = load_pose_covariance(Path(self.win._ms_root))
+            face, new, info = self.win._compute_with_pump(lambda: on_mean_plane(
+                base, gaps, pose=self._pose, delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm)))
+        except (ValueError, OSError) as e:
+            self.face, self.gaps = base, dict(self._s_gaps)
+            self.message = f"P from every scan: {e} (P is {base.scan}'s plane)"
+            return
+        self.face, self.gaps, self.plane_info = face, {**self._s_gaps, **new}, info
+
+    def set_mean_plane(self, on: bool) -> None:
+        """P from S's plane, or the mean of every seeing scan's plane (the switch in the pick's row)."""
+        self.mean_plane = bool(on)
+        if self.message.startswith("P from every scan"):
+            self.message = ""
+        self._derive()
+        self._zoom_refit = True
+        self._drawn = None
+        self._show()
 
     def _queue_compute(self) -> None:
         if not self._recompute_queued:
@@ -501,12 +643,13 @@ class ReviewPanel:
         if S not in self.registered():
             raise UserError(f"{S} is not registered: it cannot be picked")
         others = [s for s in self.shown() if s != S and s in self.registered()]
-        if self.face is not None and all(s in self.gaps for s in [S, *others]):
+        if self._s_face is not None and all(s in self._s_gaps for s in [S, *others]):
+            self._derive()  # the scans shown changed: the mean plane is theirs
             self._show()
             return
         if self._cache is None:
             self._cache = CropCache()
-        root, cache, face, gaps = Path(self.win._ms_root), self._cache, self.face, dict(self.gaps)
+        root, cache, face, gaps = Path(self.win._ms_root), self._cache, self._s_face, dict(self._s_gaps)
         display = {s: self._display(s) for s in others}  # which clouds to read: those whose shown points see F
         self.message = f"reading around the pick and comparing {S} with {', '.join(others) or 'no other scan'} ..."
         self._show_band()
@@ -518,7 +661,7 @@ class ReviewPanel:
             face, new, info = self.win._compute_with_pump(
                 lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps, display=display))
         except ValueError as e:
-            self.face, self.gaps = None, {}
+            self._set_base(None, {})
             self.message = str(e)
             self._show()
             raise UserError(str(e)) from e
@@ -526,13 +669,14 @@ class ReviewPanel:
             self.message = "the comparison failed (see the error)"
             self._show()
             raise
-        if self.face is None:  # a new face: the cross through the pick
+        if self._s_face is None:  # a new face: the cross through the pick
             self.cross_u, self.cross_v = self._through(face, face.seed)
             self._zoom_camera_set = False
             self.compare = None
-        self.face = face
-        self.gaps.update(new)
+        self._s_face = face
+        self._s_gaps.update(new)
         self.message = ("the face goes beyond the range read (only a part is used)" if face.beyond else "")
+        self._derive()
         self.last_info = info
         skipped = [s for s, n in info.get("screen", {}).items() if s not in info.get("read", {})]
         secs = time.perf_counter() - t_start  # elapsed (the steps partly run side by side)
@@ -613,8 +757,18 @@ class ReviewPanel:
         band.addWidget(self.prev_btn)
         band.addWidget(self.depth_label)
         band.addWidget(self.next_btn)
+        self.mean_cb = QCheckBox("P from all scans")
+        self.mean_cb.setToolTip("The datum plane P: off, the plane of Mark's pick on the picked scan; on, the mean of "
+                                "the planes of every shown scan that sees the face, each fitted to its own points "
+                                "(robustly, as Mark) and each weighing the same. The scans' gaps to each other "
+                                "hardly change; their heights move.")
+        self.mean_cb.toggled.connect(lambda on: self.win._guard(lambda: self.set_mean_plane(on), busy=False))
+        band.addWidget(self.mean_cb)
+        band.addSpacing(12)
         self.pick_label = QLabel("")
         self.pick_label.setTextFormat(Qt.RichText)
+        self.pick_label.setMinimumWidth(0)  # the band may be narrow (Register's right docks run the full height)
+        self.pick_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         band.addWidget(self.pick_label, 1)
         self.stale_label = QLabel("Registration may be stale")
         self.stale_label.setObjectName("badgeWarn")
@@ -626,15 +780,16 @@ class ReviewPanel:
         body.setSpacing(8)
         left = QVBoxLayout()
         zh = QHBoxLayout()
-        zt = QLabel("Zoomed heights")
+        zt = QLabel("Zoomed")
         zt.setObjectName("sectionTitle")
+        zt.setToolTip("The zoomed 3D view: the face's points at their heights from P, magnified k times")
         zh.addWidget(zt)
         zh.addStretch(1)
         self.k_combo = QComboBox()
         from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
 
         for k in ZOOMS:
-            self.k_combo.addItem(f"heights ×{k}", k)
+            self.k_combo.addItem(f"×{k}", k)
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
         self.k_combo.setToolTip("Heights magnified k times in the zoomed view")
         self.k_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._k_changed, busy=False))
@@ -679,8 +834,9 @@ class ReviewPanel:
         body.addLayout(left, 2)
         right = QVBoxLayout()
         ph = QHBoxLayout()
-        pt = QLabel("Projection (as seen at the pick)")
+        pt = QLabel("Projection")
         pt.setObjectName("sectionTitle")
+        pt.setToolTip("The face as seen at the pick (u right, v up, one scale), with its two sections")
         ph.addWidget(pt)
         ph.addStretch(1)
         for text, axis, delta, tip in (("▲", "v", +1, "Move the horizontal line 5 mm up"),
@@ -688,27 +844,33 @@ class ReviewPanel:
                                        ("◀", "u", -1, "Move the vertical line 5 mm left"),
                                        ("▶", "u", +1, "Move the vertical line 5 mm right")):
             b = QPushButton(text)
-            b.setFixedWidth(30)
+            b.setFixedWidth(26)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, a=axis, d=delta: self.win._guard(lambda: self.step(a, d), busy=False))
             ph.addWidget(b)
-        ph.addWidget(QLabel("band ±"))
+        lab = QLabel("±")
+        lab.setToolTip("The sections' band: every scan's points within this distance of their lines")
+        ph.addWidget(lab)
         self.band_spin = QDoubleSpinBox()
         self.band_spin.setRange(0.1, 20.0)
         self.band_spin.setSingleStep(0.5)
         self.band_spin.setDecimals(1)
         self.band_spin.setSuffix(" mm")
         self.band_spin.setValue(self.band_mm)
+        self.band_spin.setMaximumWidth(78)
         self.band_spin.setToolTip("The sections show every scan's points within this distance of their lines")
         self.band_spin.valueChanged.connect(lambda v: self.win._guard(lambda: self._band_changed(v), busy=False))
         ph.addWidget(self.band_spin)
-        ph.addWidget(QLabel("median over"))
+        lab = QLabel("median")
+        lab.setToolTip("Each scan's line in the sections: the moving median over this length")
+        ph.addWidget(lab)
         self.smooth_spin = QDoubleSpinBox()
         self.smooth_spin.setRange(0.5, 100.0)
         self.smooth_spin.setSingleStep(1.0)
         self.smooth_spin.setDecimals(1)
         self.smooth_spin.setSuffix(" mm")
         self.smooth_spin.setValue(self.smooth_mm)
+        self.smooth_spin.setMaximumWidth(84)
         self.smooth_spin.setToolTip("Each scan's line in the sections: the moving median of its points over this "
                                     "length along the line")
         self.smooth_spin.valueChanged.connect(lambda v: self.win._guard(lambda: self._smooth_changed(v), busy=False))
@@ -905,13 +1067,19 @@ class ReviewPanel:
         if f is not None:
             warn = f.mad_um > SUSPECT_MAD_UM
             mad = f"mad {f.mad_um:.0f} µm" + (" (suspect)" if warn else "")
+            from cloudet.registration.face_gap import datum_words
+
             parts.append(f"Pick: <b style='color:{self.colour(f.scan)}'>{f.scan}</b> · {f.n_points / 1e6:.1f} M points · "
-                         + (f"<span style='color:#b45309'><b>{mad}</b></span>" if warn else mad))
+                         + (f"<span style='color:#b45309'><b>{mad}</b></span>" if warn else mad)
+                         + f" · <b>{datum_words(f).replace('P: ', 'P = ')}</b>")
         if self.message:
             parts.append(f"<span style='color:#b45309'>{self.message}</span>")
         if not parts:
             parts.append("<span style='color:#666'>Check scans in the Browser, then press P on a surface in the view.</span>")
         self.pick_label.setText(" · ".join(parts))
+        import re
+
+        self.pick_label.setToolTip(re.sub("<[^>]+>", "", " · ".join(parts)))  # the whole line, when the band cuts it
         self.sync_stale()
 
     def visible_gaps(self) -> list:
@@ -1078,10 +1246,22 @@ class ReviewPanel:
         f = self.face
         if f is None:
             return
+        from cloudet.registration.face_gap import datum_words
+
         rows, unseen = legend_entries(f, self.drawn_gaps())
         chosen = self.compared()
         bold = QFont(lst.font())
         bold.setBold(True)
+        head = QListWidgetItem(datum_words(f))
+        head.setFlags(Qt.ItemIsEnabled)
+        head.setForeground(QColor("#333333"))
+        if self.plane_info:
+            head.setToolTip("Each scan's own plane against P (tilt; height at the range's centre):\n" + "\n".join(
+                f"{s}: {t:.0f} µrad, {h:+.0f} µm" for s, (t, h) in self.plane_info.items()))
+        else:
+            head.setToolTip("P is the plane of Mark's pick on the picked scan (P from all scans: the mean of every "
+                            "seeing scan's plane).")
+        lst.addItem(head)
         for e in rows:
             it = QListWidgetItem(_swatch(self.colour(e.scan)), f"{e.scan}  {e.short}")
             it.setData(Qt.UserRole, e.scan)

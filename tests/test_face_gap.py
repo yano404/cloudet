@@ -530,3 +530,35 @@ def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp
     b = band_points(face, slab.registered(T), slab.index)[1]
     assert len(a) > 100_000
     np.testing.assert_array_equal(np.sort(a), np.sort(b))
+
+
+def test_p_as_the_mean_of_every_scans_plane_keeps_the_gaps_between_scans(scene):
+    """v2.3 D: each scan's own plane, the mean of them (each the same weight) as P; the scans' gaps to
+    S stay as they were, their heights move by the mean's offset and tilt."""
+    from cloudet.registration.face_gap import datum_words, mean_plane, on_mean_plane
+
+    S, s, face = scene
+    tilt = s["tilt"].copy()
+    tilt[:, 2] += 0.3  # +300 µm and 200 µrad about u
+    gaps = {"S": reference_points(face, S, np.arange(len(S))), "par": _gap(face, s["par"], "par"),
+            "tilt": _gap(face, tilt, "tilt")}
+    n, point, used, info = mean_plane(face, gaps)
+    assert used == ("S", "par", "tilt")
+    # the mean of three planes: heights 0, 400, 300 µm (at the centre) → 233 µm; normals tilted 0, 0, 200 µrad
+    assert point[2] * 1e3 == pytest.approx((0 + 400 + 300 + 2e-4 * point[1] * 1e3) / 3, abs=4.0)
+    assert np.degrees(np.arctan2(n[1], n[2])) == pytest.approx(-np.degrees(2e-4 / 3), abs=np.degrees(5e-6))
+    assert info["S"][1] == pytest.approx(-point[2] * 1e3, abs=4.0) and info["tilt"][0] == pytest.approx(133, abs=8)
+    face2, gaps2, _ = on_mean_plane(face, gaps)
+    assert face2.datum == ("S", "par", "tilt") and "mean of 3 scans" in datum_words(face2)
+    assert datum_words(face) == "P: S's plane"
+    for k in ("par", "tilt"):
+        assert gaps2[k].summary["median_um"] == pytest.approx(gaps[k].summary["median_um"], abs=3.0)
+        assert gaps2[k].summary["tilt_v_urad"] == pytest.approx(gaps[k].summary["tilt_v_urad"], abs=3.0)
+    # the heights now from the mean plane: S lies ~233 µm below it, par above, all with the mean tilt gone
+    assert gaps2["S"].summary["median_um"] == pytest.approx(-point[2] * 1e3, abs=5.0)
+    assert np.nanmedian(gaps2["par"].h) * 1e3 == pytest.approx(400 - point[2] * 1e3, abs=5.0)
+    assert face2.n @ face.n == pytest.approx(1.0, abs=1e-8) and face2.u @ face.u == pytest.approx(1.0, abs=1e-8)
+    assert len(face2.bins_i) == pytest.approx(len(face.bins_i), rel=0.01)
+    # a scan that does not see the face gives no plane
+    gaps["off"] = _gap(face, s["par"] + [0, 0, 10.0], "off")
+    assert mean_plane(face, gaps)[2] == ("S", "par", "tilt")

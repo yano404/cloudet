@@ -119,6 +119,11 @@ class ReviewStandIn(StandIn):
     def sync_stale(self):
         pass
 
+    focus = None  # the last Registration row shown (show_focus's spec)
+
+    def show_focus(self, spec):
+        self.focus = spec
+
 
 class FacesStandIn(StandIn):
     """No Faces dock."""
