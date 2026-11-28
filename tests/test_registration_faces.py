@@ -257,6 +257,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     registration their gaps are residuals; δ comes from the adjustment
     without the a–b edge (with it, δ is too small)."""
     import cloudet.registration.faces as faces_mod
+    import cloudet.registration.inputs as inputs_mod
     import cloudet.registration.run as run_mod
     from cloudet.registration.faces import estimate_delta
     from cloudet.registration.icp import IcpResult
@@ -319,6 +320,7 @@ def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjus
     share is not given and the report says why."""
     import importlib
 
+    import cloudet.registration.inputs as inputs_mod
     import cloudet.registration.run as run_mod
 
     root = _project(tmp_path, photo=True)
@@ -328,7 +330,7 @@ def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjus
         raise AssertionError("evaluate-faces must not adjust")
 
     monkeypatch.setattr(adjust_mod, "adjust", no_adjust)
-    monkeypatch.setattr(run_mod, "adjust", no_adjust)
+    monkeypatch.setattr(inputs_mod, "adjust", no_adjust)
     res = evaluate_faces(root, params=PARAMS)
     assert res.photogrammetry and any(p.photo_um for p in res.pairs)
     (root / "registration" / "covariance_perfect_photogrammetry.npz").unlink()

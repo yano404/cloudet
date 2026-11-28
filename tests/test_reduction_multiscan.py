@@ -181,7 +181,8 @@ def test_the_photogrammetry_share_of_the_connection(tmp_path, monkeypatch):
     import importlib
 
     import cloudet.registration.faces as faces_mod
-    import cloudet.registration.run as run_mod
+    import cloudet.registration.inputs as inputs_mod
+    import cloudet.registration.results as run_mod
 
     adjust_mod = importlib.import_module("cloudet.registration.adjust")  # the package exports a function of that name
 
@@ -193,7 +194,7 @@ def test_the_photogrammetry_share_of_the_connection(tmp_path, monkeypatch):
         raise AssertionError("Reduce must not adjust")
 
     monkeypatch.setattr(adjust_mod, "adjust", no_adjust)
-    monkeypatch.setattr(run_mod, "adjust", no_adjust)
+    monkeypatch.setattr(inputs_mod, "adjust", no_adjust)
     monkeypatch.setattr(faces_mod, "_perfect_photogrammetry_pose", no_adjust)
     res = run_multiscan_reduction(root, _recipe())
     s = _measure(res, "d")["sigma"]
@@ -605,7 +606,8 @@ def test_registration_files_of_different_adjustments_are_refused(tmp_path):
 
 
 def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_path, monkeypatch):
-    import cloudet.registration.run as run_mod
+    import cloudet.registration.inputs as inputs_mod
+    import cloudet.registration.results as run_mod
     from cloudet.registration.run import EdgeSet, adjust_project
 
     root = _project(tmp_path, photo=True)

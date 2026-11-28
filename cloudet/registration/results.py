@@ -1,0 +1,398 @@
+"""Adjusting and saving: :func:`adjust_project`, ``transforms.json`` / ``covariance.npz``, and the
+previous adjustment kept whole in ``previous/`` (Restore swaps them)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.project.store import RegistrationParams
+from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.registration.adjust import Adjustment
+
+from cloudet.registration.edges import EdgeSet
+from cloudet.registration.files import TRANSFORMS_VERSION, covariance_path, load_registration, perfect_photogrammetry_path, registration_dir, transforms_path
+from cloudet.registration.inputs import PHOTO_REFERENCE, adjustment_inputs, observation_kinds
+
+__all__ = [
+    "RegistrationResult",
+    "adjust_project",
+    "previous_dir",
+    "pending_previous",
+    "recover_previous",
+    "has_previous",
+    "load_previous",
+    "restore_previous",
+    "save_registration",
+]
+
+
+# ---------------------------------------------------------------- adjustment
+
+
+@dataclass
+class RegistrationResult:
+    """Adjustment plus which edges were used (``edge_status[(a, b)] = (used, reason)``) and the scans
+    left out of it (``excluded``: their positions are not determined by this adjustment)."""
+
+    adjustment: Adjustment
+    params: RegistrationParams
+    edge_status: dict[tuple[str, str], tuple[bool, str]]
+    excluded: tuple[str, ...] = ()
+
+
+def adjust_project(
+    root: str | Path,
+    params: RegistrationParams | None = None,
+    edges: EdgeSet | None = None,
+    *,
+    save: bool = True,
+    exclude: tuple[str, ...] | list[str] = (),
+) -> RegistrationResult:
+    """Joint adjustment of the enabled scans from the kinds of observation the settings use
+    (cones, stickers, accepted edges, photogrammetry; :func:`adjustment_inputs`).
+
+    ``edges`` defaults to the cached ones (none: markers only). ``exclude``: scans left out of
+    this adjustment (they get no transform). Raises :class:`UndeterminedScans` when the
+    observations leave some scans undetermined: the caller may adjust again without them. With
+    ``save`` the adjustment in use is kept in ``previous/`` and the new one is written
+    (``transforms.json`` and ``covariance.npz``); a save that fails is undone at once.
+    """
+    root = Path(root)
+    params = params or RegistrationParams()
+    inp = adjustment_inputs(root, params, edges, exclude=exclude)
+    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded)
+    if save:
+        recover_previous(root)
+        try:
+            staged = _stage_current(root)
+            save_registration(root, out)
+            if staged:
+                _commit_previous(root)
+        except BaseException:
+            _undo(root)
+            raise
+    return out
+
+
+# ---------------------------------------------------------------- the previous adjustment
+#
+# previous/ holds a copy of the adjustment that was in use before the last Adjust (or Restore).
+# Every step leaves the adjustment in use whole: a copy of it is staged in previous.new/, each file
+# synced, then complete.json (written last, synced) names each file's SHA-256; then the new one is
+# written as always (covariance files first, transforms.json last); then previous.new/ replaces
+# previous/. A copy is used only when its files match complete.json; whether the set in use was
+# replaced is told by its transforms.json's content, not by an id it may lack. recover_previous
+# finishes or undoes a sequence cut short; a failure undoes it at once.
+
+_SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
+_COMPLETE = "complete.json"
+
+
+def previous_dir(root: str | Path) -> Path:
+    return registration_dir(root) / "previous"
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _sync(path: Path) -> None:
+    with open(path, "rb+") as f:
+        os.fsync(f.fileno())
+
+
+def _copy_synced(src: Path, dst: Path) -> None:
+    """``src`` to ``dst`` with its modification time (the stale check compares it), on the disk."""
+    shutil.copy2(src, dst)
+    _sync(dst)
+
+
+def _verified(d: Path) -> dict | None:
+    """``{file: sha256}`` of the set in ``d`` when complete.json names a transforms.json and every
+    file it names is there with that content; else None."""
+    try:
+        files = read_json(d / _COMPLETE)["files"]
+        if "transforms.json" not in files:
+            return None
+        for name, digest in files.items():
+            if name not in _SET or _sha256(d / name) != digest:
+                return None
+        return files
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _stage_current(root: Path) -> bool:
+    """Copy the adjustment in use into previous.new/ (False: there is none)."""
+    reg = registration_dir(root)
+    if not (reg / "transforms.json").is_file():
+        return False
+    new = reg / "previous.new"
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir()
+    files = {}
+    for name in _SET:
+        if (reg / name).is_file():
+            _copy_synced(reg / name, new / name)
+            files[name] = _sha256(new / name)
+    write_json_atomic(new / _COMPLETE, {"files": files})
+    _sync(new / _COMPLETE)
+    return True
+
+
+def _commit_previous(root: Path) -> None:
+    reg = registration_dir(root)
+    new, prev, old = reg / "previous.new", reg / "previous", reg / "previous.old"
+    shutil.rmtree(old, ignore_errors=True)
+    if prev.exists():
+        os.rename(prev, old)
+    os.rename(new, prev)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def _install(src: Path, reg: Path, files: dict) -> None:
+    """Make the verified set in ``src`` the one in use (covariance files first, transforms.json last:
+    readers refuse a mix until then)."""
+    for name in _SET[1:] + _SET[:1]:
+        target = reg / name
+        if name in files:
+            tmp = target.with_name(target.name + ".tmp")
+            _copy_synced(src / name, tmp)
+            os.replace(tmp, target)
+        else:
+            target.unlink(missing_ok=True)
+
+
+def pending_previous(root: str | Path) -> bool:
+    """Whether a keep / restore was cut short (recover_previous has something to do)."""
+    reg = registration_dir(root)
+    return (reg / "previous.new").exists() or (reg / "previous.old").exists()
+
+
+def recover_previous(root: str | Path) -> None:
+    """Finish or undo a keep / restore cut short (before the next one, after a failure, and when the
+    dock opens the project)."""
+    reg = registration_dir(Path(root))
+    new, prev, old = reg / "previous.new", reg / "previous", reg / "previous.old"
+    if old.exists():
+        if prev.exists():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            os.rename(old, prev)  # cut between the two renames
+    if not new.exists():
+        return
+    files = _verified(new)
+    if files is None:
+        shutil.rmtree(new, ignore_errors=True)  # staging cut short: nothing after it ran; the set in use stands
+        return
+    cur = reg / "transforms.json"
+    if cur.is_file() and _sha256(cur) == files["transforms.json"]:
+        _install(new, reg, files)  # its replacement was cut short: put back the files it may have mixed
+        shutil.rmtree(new, ignore_errors=True)
+    else:
+        _commit_previous(Path(root))  # the replacement was written: the staged copy is the previous one
+
+
+_recover_previous = recover_previous  # the name the tests and older callers use
+
+
+def _undo(root: Path) -> None:
+    """After a failed keep / restore: back to a whole set at once (best effort; the next one retries)."""
+    try:
+        recover_previous(root)
+    except Exception:  # noqa: BLE001 - the first error is the one raised
+        pass
+
+
+def has_previous(root: str | Path) -> bool:
+    return (previous_dir(root) / "transforms.json").is_file()
+
+
+def load_previous(root: str | Path) -> dict | None:
+    """The previous adjustment's ``transforms.json`` document, or ``None`` when there is none.
+    Raises ValueError when it is there but damaged (its files do not match its record)."""
+    d = previous_dir(root)
+    if not (d / "transforms.json").is_file():
+        return None
+    if _verified(d) is None:
+        raise ValueError("the previous adjustment is damaged (its files do not match their record)")
+    return read_json(d / "transforms.json")
+
+
+def restore_previous(root: str | Path) -> dict:
+    """Swap the adjustment in use and the previous one (the one replaced is kept as previous).
+    Returns the restored document. A failure is undone at once."""
+    root = Path(root)
+    reg = registration_dir(root)
+    recover_previous(root)
+    prev = previous_dir(root)
+    if not (prev / "transforms.json").is_file():
+        raise ValueError("there is no previous adjustment")
+    files = _verified(prev)
+    if files is None:
+        raise ValueError("the previous adjustment is damaged (its files do not match their record); "
+                         "nothing was changed")
+    try:
+        staged = _stage_current(root)
+        _install(prev, reg, files)
+        if staged:
+            _commit_previous(root)
+        else:
+            shutil.rmtree(prev, ignore_errors=True)
+    except BaseException:
+        _undo(root)
+        raise
+    return load_registration(root)
+
+
+def _vec(v, nd: int = 6) -> list[float]:
+    return [round(float(x), nd) for x in np.asarray(v).ravel()]
+
+
+def saved_test(t) -> dict | None:
+    """A leave-one-out test (:class:`cloudet.registration.adjust.OutlierTest`) as saved."""
+    if t is None:
+        return None
+    return {"chi2": round(float(t.chi2), 4), "dof": int(t.dof), "p": float(f"{t.p:.4g}"), "level": t.level}
+
+
+def _observation(o) -> dict:
+    d = {
+        "scan": o.scan,
+        "marker": o.marker,
+        "kind": o.kind,
+        "residual_mm": _vec(o.residual_mm, 5),
+        "sigma_mm": float(o.sigma_mm),
+        "normalized": round(o.normalized, 3),
+        "test": saved_test(o.test),
+    }
+    if o.sigma_normal_mm is not None:
+        d.update(
+            normal=_vec(o.normal, 6),
+            sigma_normal_mm=float(o.sigma_normal_mm),
+            sigma_tangent_mm=float(o.sigma_tangent_mm),
+            residual_normal_mm=round(float(o.residual_normal_mm), 5),
+            residual_tangent_mm=round(float(o.residual_tangent_mm), 5),
+        )
+    return d
+
+
+def _photogrammetry(ph) -> dict:
+    S = ph.similarity
+    return {
+        "similarity": {"rotation": [_vec(row, 12) for row in S.rotation], "translation": _vec(S.translation, 6),
+                       "scale": round(float(S.scale), 12)},
+        "centroid": _vec(ph.centroid, 6),
+        "std": {"rotation_urad": round(ph.rotation_std_rad * 1e6, 3),
+                "translation_mm": round(ph.translation_std_mm, 6),
+                "scale_ppm": None if ph.scale_std is None else round(ph.scale_std * 1e6, 3)},
+        "unused": list(ph.unused),
+        "points": [
+            {"name": r.name, "marker": r.marker, "residual_mm": _vec(r.residual_mm, 5),
+             "residual_normal_mm": None if r.normal is None else round(r.residual_normal_mm, 5),
+             "residual_tangent_mm": None if r.normal is None else round(r.residual_tangent_mm, 5),
+             "normalized": round(r.normalized, 3), "sigma_mm": round(float(np.sqrt(np.trace(r.covariance) / 3)), 6),
+             "test": saved_test(r.test)}
+            for r in ph.residuals
+        ],
+    }
+
+
+def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
+    """Write ``transforms.json`` and ``covariance.npz`` (``name``: the
+    ``_<name>`` pair kept for comparison; the registration in use is unchanged)."""
+    root = Path(root)
+    a = res.adjustment
+    used = {(e.source, e.target): e for e in a.edges}
+    doc = {
+        "version": TRANSFORMS_VERSION,
+        "units": "mm",
+        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "params": asdict(res.params),
+        "origin": _vec(a.origin),
+        "converged": bool(a.converged),
+        "iterations": int(a.iterations),
+        "sigma0_sq": float(a.sigma0_sq),
+        "used_observations": observation_kinds(res.params),
+        "excluded_scans": list(res.excluded),
+        "reference": ({"kind": PHOTO_REFERENCE} if res.params.reference == PHOTO_REFERENCE else
+                      {"kind": "scan", "scan": next((s for s, d in a.scans.items() if d.fixed), None)}),
+        "transforms": {sid: [_vec(row, 9) for row in T] for sid, T in a.transforms.items()},
+        "scans": {
+            sid: {
+                "fixed": bool(d.fixed),
+                "hops": int(d.hops),
+                "center": _vec(d.center, 3),
+                "displacement_mm": _vec(d.displacement, 4),
+                "rotation_urad": round(float(d.rotation_rad) * 1e6, 2),
+                "translation_std_max_mm": round(float(d.translation_std_max_mm), 5),
+                "translation_weak_direction": _vec(d.translation_weak_direction, 3),
+                "rotation_std_max_urad": round(float(d.rotation_std_max_rad) * 1e6, 3),
+            }
+            for sid, d in a.scans.items()
+        },
+        "classes": {
+            k: {f: (round(float(v), 6) if isinstance(v, float) else int(v)) for f, v in asdict(c).items()}
+            for k, c in a.classes.items()
+        },
+        "edges": [
+            {
+                "source": p[0],
+                "target": p[1],
+                "used": ok,
+                **({"reason": why} if why else {}),
+                **({"chi2": round(float(used[p].chi2), 4), "dof": int(used[p].dof),
+                    "test": saved_test(used[p].test)} if p in used else {}),
+            }
+            for p, (ok, why) in res.edge_status.items()
+        ],
+        "observations": [_observation(o) for o in a.observations],
+        "markers": {m: _vec(x, 5) for m, x in a.markers.items()},  # the estimated positions (common frame)
+    }
+    if a.photogrammetry is not None:
+        doc["photogrammetry"] = (_photogrammetry(a.photogrammetry) if a.photogrammetry.covariance.size
+                                 else {"unused": list(a.photogrammetry.unused), "points": []})
+    # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
+    # readers across files refuse a mix left by a save cut short).
+    from cloudet.registration.photo_share import perfect_photogrammetry_covariance
+
+    doc["adjustment_id"] = uuid.uuid4().hex
+    cov = covariance_path(root, name)
+    tmp = cov.with_name(cov.name + ".tmp.npz")
+    np.savez(
+        tmp,
+        covariance=a.covariance,
+        origin=a.origin,
+        scan_ids=np.array(list(a.scan_columns), dtype=str),
+        scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
+        marker_ids=np.array(list(a.marker_columns), dtype=str),
+        marker_columns=np.array(list(a.marker_columns.values()), dtype=np.int64),
+        adjustment_id=np.array(doc["adjustment_id"]),
+    )
+    os.replace(tmp, cov)
+    perfect_path = perfect_photogrammetry_path(root, name)
+    perfect = perfect_photogrammetry_covariance(a)
+    if perfect is None:
+        perfect_path.unlink(missing_ok=True)  # it would belong to an earlier registration
+    else:
+        tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
+        np.savez(tmp, covariance=perfect, origin=a.origin,
+                 scan_ids=np.array(list(a.scan_columns), dtype=str),
+                 scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
+                 adjustment_id=np.array(doc["adjustment_id"]))
+        os.replace(tmp, perfect_path)
+    path = write_json_atomic(transforms_path(root, name), doc)
+    return path

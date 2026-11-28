@@ -1,0 +1,286 @@
+"""What an adjustment is computed from: the kinds of observation the settings use, the accepted
+edges, the reference, the scans left out (:class:`AdjustmentInputs`)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.project.store import RegistrationParams
+from cloudet.registration.adjust import Adjustment, adjust
+from cloudet.registration.markers import MarkerSet, load_markers
+from cloudet.registration.scans import ScanSet, load_scans
+from cloudet.registration.stickers import STICKER_CLASS
+
+from cloudet.registration.edges import EdgeSet, load_edges
+from cloudet.registration.files import load_registration, transforms_path
+
+__all__ = [
+    "STICKER_CLASS_KEY",
+    "OBSERVATION_KINDS",
+    "observation_kinds",
+    "kinds_text",
+    "accepted_edges",
+    "PHOTO_REFERENCE",
+    "reference_text",
+    "photogrammetry_reference_problem",
+    "AdjustmentInputs",
+    "adjustment_inputs",
+    "in_use",
+    "edge_pairs_in_use",
+    "with_sticker_sigmas",
+    "held_classes",
+]
+
+
+STICKER_CLASS_KEY = "markers:sticker"
+
+
+# The kinds of observation, in the order shown: (key, params field, label).
+OBSERVATION_KINDS = (
+    ("cones", "use_cones", "cones"),
+    ("stickers", "use_stickers", "stickers"),
+    ("edges", "use_edges", "ICP edges"),
+    ("photogrammetry", "use_photogrammetry", "photogrammetry"),
+)
+
+
+def observation_kinds(params: RegistrationParams) -> dict[str, bool]:
+    """``{kind: used}`` of the settings (keys of :data:`OBSERVATION_KINDS`)."""
+    return {key: bool(getattr(params, name)) for key, name, _ in OBSERVATION_KINDS}
+
+
+def kinds_text(doc: dict) -> str:
+    """The kinds of observation an adjustment document used, as words ("cones, stickers, ICP edges")."""
+    used = doc.get("used_observations")
+    if used is None:
+        return "all kinds"
+    names = [label for key, _, label in OBSERVATION_KINDS if used.get(key)]
+    text = ", ".join(names) if names else "nothing"
+    if used.get("photogrammetry") and not used.get("stickers"):
+        text += " (the photogrammetry has no stickers to hold on to)"
+    return text
+
+
+def _markers_in_use(markers: MarkerSet | None, params: RegistrationParams) -> MarkerSet | None:
+    """``markers`` with only the kinds the settings use (stickers / everything else = cones)."""
+    if markers is None or (params.use_cones and params.use_stickers):
+        return markers
+    keep = [o for o in markers.observations
+            if (params.use_stickers if o.kind == STICKER_CLASS else params.use_cones)]
+    return replace(markers, observations=keep)
+
+
+def accepted_edges(edges: EdgeSet | None, params: RegistrationParams) -> tuple[list, dict]:
+    """The adjustment's edges from the accepted pairwise results (with the
+    surface-correlated ``long_sigma_mm`` in their information), and
+    ``{pair: (accepted, why)}`` for every pair."""
+    status: dict[tuple[str, str], tuple[bool, str]] = {}
+    use = []
+    for p, rec in (edges.records.items() if edges else ()):
+        ok, why = rec.acceptance(params)
+        status[p] = (ok, why)
+        if ok:
+            r = rec.result
+            info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
+            use.append(r.to_edge(rec.source, rec.target, information=info))
+    return use, status
+
+
+PHOTO_REFERENCE = "photogrammetry"
+
+
+def reference_text(doc_or_reference) -> str:
+    """The reference frame in words: of an adjustment document (its ``reference``) or a settings value."""
+    if isinstance(doc_or_reference, dict):
+        ref = doc_or_reference.get("reference") or {}
+        if ref.get("kind") == PHOTO_REFERENCE:
+            return "the photogrammetry frame"
+        fixed = ref.get("scan") or next((s for s, d in (doc_or_reference.get("scans") or {}).items()
+                                         if d.get("fixed")), None)
+        return f"{fixed} fixed" if fixed else "?"
+    if doc_or_reference == PHOTO_REFERENCE:
+        return "the photogrammetry frame"
+    return f"{doc_or_reference} fixed" if doc_or_reference else "the scan scans.json marks fixed"
+
+
+def photogrammetry_reference_problem(root: str | Path, params: RegistrationParams) -> str:
+    """Why the photogrammetry frame cannot be the reference with these settings ("" when it can)."""
+    from cloudet.registration.photogrammetry import load_matches, load_photogrammetry
+
+    if not params.use_photogrammetry:
+        return "the photogrammetry is not used (Use)"
+    if not params.use_stickers:
+        return "the stickers are not used (Use): the photogrammetry is tied to the scans through them"
+    try:
+        points, matches = load_photogrammetry(root), load_matches(root)
+    except (OSError, ValueError) as e:
+        return f"the photogrammetry cannot be read ({e})"
+    if points is None:
+        return "no photogrammetry points (Import CSV…)"
+    if matches is None or len(matches.used_pairs()) < 3:
+        return "fewer than 3 photogrammetry points matched to stickers (Match)"
+    if not params.photogrammetry_fixed_scale:
+        return "its scale is not held (Hold scale): a frame needs the scans' scale"
+    return ""
+
+
+def _resolve_reference(scans: ScanSet, reference: str) -> ScanSet:
+    """The scans with only the reference scan fixed (``reference`` a scan id; "" keeps scans.json's)."""
+    if not reference or reference == PHOTO_REFERENCE:
+        return scans
+    s = scans.get(reference) if reference in {x.id for x in scans.scans} else None
+    if s is None:
+        raise ValueError(f"reference {reference!r}: no such scan")
+    if not s.enabled:
+        raise ValueError(f"reference {reference}: the scan is disabled")
+    return ScanSet([replace(x, fixed=x.id == reference) for x in scans.scans])
+
+
+def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
+    """``photo`` starting (or, in the photogrammetry frame, held) at the similarity photogrammetry →
+    the anchor scan's exported frame: the one the adjustment in use estimated, carried by the
+    inverse of the anchor's transform (the matching's when that adjustment has none)."""
+    from cloudet.registration.photogrammetry import Similarity
+
+    try:
+        doc = load_registration(root)
+    except (OSError, ValueError):
+        doc = None
+    S = photo.initial  # the matching's: photogrammetry → the frame of the adjustment it was matched in
+    sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
+    from cloudet.registration.photogrammetry import matches_path
+
+    try:  # matched since the adjustment in use (another CSV, other pairs): the matching's is the newer
+        newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
+    except OSError:
+        newer = False
+    if sim and not newer:
+        S = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float), float(sim["scale"]))
+    T = ((doc or {}).get("transforms") or {}).get(anchor)
+    if T is not None:
+        K = np.linalg.inv(np.asarray(T, dtype=np.float64))
+        S = Similarity(K[:3, :3] @ S.rotation, K[:3, :3] @ S.translation + K[:3, 3], S.scale)
+    return replace(photo, initial=S)
+
+
+@dataclass
+class AdjustmentInputs:
+    """What an adjustment is computed from: the one choice of observations (the kinds the settings
+    use, the scans left out, the accepted edges) and the reference, shared by Adjust and every
+    re-adjustment."""
+
+    scans: ScanSet
+    markers: MarkerSet | None
+    edges: list
+    centers: dict | None
+    photogrammetry: object | None
+    edge_status: dict
+    excluded: tuple[str, ...]
+    photogrammetry_datum: bool = False
+
+    def adjust(self, params: RegistrationParams, **overrides) -> Adjustment:
+        kw = dict(centers=self.centers, variance_components=params.variance_components,
+                  fixed_variance=held_classes(params), photogrammetry=self.photogrammetry,
+                  photogrammetry_datum=self.photogrammetry_datum)
+        kw.update(overrides)
+        return adjust(self.scans, self.markers, self.edges, **kw)
+
+
+def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeSet | None = None, *,
+                      exclude=()) -> AdjustmentInputs:
+    """The adjustment's inputs from the project: the kinds of observation ``params`` uses, the
+    accepted edges (``edges`` defaults to the cached ones), without the scans in ``exclude``."""
+    root = Path(root)
+    scans = load_scans(root)
+    if scans is None:
+        raise FileNotFoundError(f"no scans.json in {root}")
+    datum = params.reference == PHOTO_REFERENCE
+    if datum:
+        why = photogrammetry_reference_problem(root, params)
+        if why:
+            raise ValueError(f"the photogrammetry frame cannot be the reference: {why}")
+    scans = _resolve_reference(scans, params.reference)
+    anchor = next((s.id for s in scans.enabled() if s.fixed), None) or next((s.id for s in scans.enabled()), None)
+    excluded = tuple(s.id for s in scans.enabled() if s.id in set(exclude))
+    if excluded:
+        if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
+            raise ValueError("the reference (fixed) scan cannot be left out")
+        scans = ScanSet([replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
+    markers = load_markers(root)
+    edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
+    use, status = accepted_edges(edges, params)
+    if not params.use_edges:
+        use = []
+        status = {p: (False, "edges not used") if ok else (ok, why) for p, (ok, why) in status.items()}
+    if excluded:
+        use = [e for e in use if e.source not in excluded and e.target not in excluded]
+        status = {p: (False, "scan left out") if ok and set(p) & set(excluded) else (ok, why)
+                  for p, (ok, why) in status.items()}
+    photo = None
+    if params.use_stickers:  # it is tied to the scans through the stickers only
+        from cloudet.registration.photogrammetry import photogrammetry_observations
+
+        photo = photogrammetry_observations(root, params, markers)  # its pairs checked against every sticker
+        if photo is not None:
+            photo = _photo_initial(root, scans, photo, anchor)
+    return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), use,
+                            edges.centers or None, photo, status, excluded, datum)
+
+
+def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationParams, tuple[str, ...]]:
+    """The settings and the scans left out of the adjustment in use (``transforms.json``), for the
+    computations that adjust it again; ``params`` where it records none."""
+    try:
+        doc = load_registration(root)
+    except (OSError, ValueError):
+        doc = None
+    if not doc:
+        return params, ()
+    names = {f.name for f in fields(RegistrationParams)}
+    saved = {k: v for k, v in (doc.get("params") or {}).items() if k in names}
+    for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used
+        saved.setdefault(name, True)
+    if "reference" not in saved:  # adjusted before the reference was a choice: the scan it held fixed
+        saved["reference"] = next((s for s, d in (doc.get("scans") or {}).items() if d.get("fixed")), "")
+    return replace(params, **saved), tuple(doc.get("excluded_scans") or ())
+
+
+def edge_pairs_in_use(root: str | Path, params: RegistrationParams) -> set[frozenset]:
+    """The scan pairs whose ICP edge the adjustment in use used (its ``transforms.json`` says;
+    without one, those ``params`` would accept)."""
+    try:
+        doc = load_registration(root)
+    except (OSError, ValueError):
+        doc = None
+    if doc and "edges" in doc:
+        return {frozenset((e["source"], e["target"])) for e in doc["edges"] if e.get("used")}
+    return {frozenset((e.source, e.target)) for e in adjustment_inputs(root, params).edges}
+
+
+def with_sticker_sigmas(markers: MarkerSet | None, params: RegistrationParams) -> MarkerSet | None:
+    """``markers`` with the settings' sticker noise (along the normal, in the
+    face) on every sticker that has a normal: the settings are the one source
+    of it (markers.json does not keep it for stickers)."""
+    if markers is None:
+        return None
+    sn, st = float(params.sticker_sigma_normal_mm), float(params.sticker_sigma_tangent_mm)
+    return replace(markers, observations=[
+        replace(o, sigma_n_mm=sn, sigma_t_mm=st)
+        if o.kind == STICKER_CLASS and o.normal is not None else o
+        for o in markers.observations
+    ])
+
+
+def held_classes(params: RegistrationParams) -> tuple[str, ...]:
+    """Variance classes that estimation leaves as given (both parts held:
+    the whole sticker class, stickers without a normal too)."""
+    if not params.variance_components:
+        return ()
+    photo = ("photogrammetry",) if params.hold_photogrammetry else ()
+    if params.hold_sticker_normal and params.hold_sticker_tangent:
+        return (STICKER_CLASS_KEY,) + photo
+    return tuple(f"{STICKER_CLASS_KEY}:{part}" for part, held in
+                 (("normal", params.hold_sticker_normal), ("tangent", params.hold_sticker_tangent)) if held) + photo

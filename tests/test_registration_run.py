@@ -63,6 +63,7 @@ def test_the_old_hold_sticker_sigma_setting_holds_both_parts(tmp_path, held):
 
 pytest.importorskip("open3d")
 
+from cloudet.registration import edges as edges_mod  # noqa: E402
 from cloudet.registration import run as run_mod  # noqa: E402
 from cloudet.registration.run import (  # noqa: E402
     adjust_project,
@@ -149,13 +150,13 @@ def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, m
 
     root, _ = project
     calls = []
-    real = run_mod.pair_icp
+    real = edges_mod.pair_icp
 
     def counting(*a, **k):
         calls.append(1)
         return real(*a, **k)
 
-    monkeypatch.setattr(run_mod, "pair_icp", counting)
+    monkeypatch.setattr(edges_mod, "pair_icp", counting)
 
     again = compute_edges(root, replace(PARAMS, long_sigma_mm=0.01, min_blocks=3))
     assert calls == [] and len(again.accepted(PARAMS)) == 3
@@ -214,8 +215,8 @@ def test_edges_are_not_computed_again_when_the_project_and_its_clouds_move(proje
         st = ply.stat()
         os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns + 7_000_000_000))
     calls = []
-    real = run_mod.pair_icp
-    monkeypatch.setattr(run_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = edges_mod.pair_icp
+    monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     moved = compute_edges(copy, PARAMS)
     assert calls == []
     assert sorted(moved.records) == sorted(edges.records)
@@ -243,8 +244,8 @@ def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project,
     f = edge_freshness(moved, PARAMS)
     assert f.stale and f.legacy_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
     calls = []
-    real = run_mod.pair_icp
-    monkeypatch.setattr(run_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = edges_mod.pair_icp
+    monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     compute_edges(copy, PARAMS)
     assert calls == []
     from cloudet.core.plyio import read_ply_xyz
@@ -610,7 +611,7 @@ def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     import shutil
     from dataclasses import replace
 
-    from cloudet.registration import run as r
+    from cloudet.registration import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -655,12 +656,12 @@ def _set_ids(reg):
 
 
 class _Faults:
-    """Counts the file operations of run.py and raises at the n-th (0: never)."""
+    """Counts the file operations of results.py (saving, the previous adjustment) and raises at the n-th (0: never)."""
 
     def __init__(self, monkeypatch, at=0):
         import types
 
-        from cloudet.registration import run as r
+        from cloudet.registration import results as r
 
         self.n, self.at = 0, at
         for mod_name, names in (("os", ("replace", "rename")), ("shutil", ("copy2", "rmtree")), ("np", ("savez",))):
@@ -688,7 +689,7 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
     import shutil
     from dataclasses import replace
 
-    from cloudet.registration import run as r
+    from cloudet.registration import results as r
 
     base = _unadjusted(_with_stickers(project, tmp_path / "base"))
     adjust_project(base, PARAMS, project[1])
@@ -736,7 +737,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
     staged copy, told by transforms.json's content."""
     import json as _json
 
-    from cloudet.registration import run as r
+    from cloudet.registration import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -762,7 +763,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
 def test_a_damaged_copy_is_never_installed(project, tmp_path):
     """A staged copy whose files do not match its record (a power cut on exFAT) is dropped, the set in use
     untouched; a damaged previous one is not restored."""
-    from cloudet.registration import run as r
+    from cloudet.registration import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -788,7 +789,7 @@ def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     import time as _time
     from dataclasses import replace
 
-    from cloudet.registration import run as r
+    from cloudet.registration import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -994,7 +995,7 @@ def test_registration_dock_uses_the_kinds_checked_leaves_out_and_restores(qapp, 
     panel._rg_restore()
     assert load_registration(root)["excluded_scans"] == ["c"]
     # a restore that fails is undone and the dock shows what is on the disk
-    from cloudet.registration import run as r
+    from cloudet.registration import results as r
 
     on_disk = load_registration(root)["adjustment_id"]
     real = r._copy_synced

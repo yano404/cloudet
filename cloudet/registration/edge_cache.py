@@ -84,12 +84,12 @@ class EdgeFreshness:
 def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
     """Whether :func:`~cloudet.registration.run.compute_edges` would compute anything, by its own rule
     (:func:`reusable_edges`); nothing is computed or written but the clouds' remembered hashes."""
-    from cloudet.registration.run import _edge_key, _read_index
+    from cloudet.registration.edges import edge_key, read_index
 
     root = Path(root)
     params = params or RegistrationParams()
     scans = load_scans(root)
-    index = None if scans is None else _read_index(root)
+    index = None if scans is None else read_index(root)
     if scans is None or index is None:
         return EdgeFreshness(computed=False)
     enabled = scans.enabled()
@@ -100,7 +100,7 @@ def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -
             fps[s.id] = scan_cloud_identity(root, s)
         except OSError:  # the cloud is missing: it cannot match
             fps[s.id] = {"missing": str(resolve_cloud_path(root, s))}
-    key = _edge_key(params)
+    key = edge_key(params)
     r = reusable_edges(index, fps, key, root, by_id)
     params_changed = index.get("params") != key
     stale = [] if params_changed else [sid for sid in fps if sid not in r.fresh]
