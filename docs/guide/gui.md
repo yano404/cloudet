@@ -51,8 +51,7 @@ it is next saved.
 ## Workflow
 
 1. Open or create the project folder under **PROJECT** (**Browse…**)
-2. **Add scans**, then open a scan in the **PROJECT** scan list
-   (double-click; older single-scan projects: load the cloud under **SOURCE**)
+2. **Add scans**, then open a scan in the **PROJECT** scan list (double-click)
 3. **Pick** faces on the 3D view — each click seeds a connected planar region
 4. **Fit** to compute the plane equation
 5. Inspect the residual u–v map and histogram in the **Face** dock
@@ -77,12 +76,12 @@ geometry / quality columns as before). Double-click a scan to open it; groups
 of the open scan hang under that row. Pick / Fit / Save stay below the tree.
 **PROJECT** / **SOURCE** cards are hidden (open a project from the **Project**
 menu). Per-workspace dock layouts are remembered (`QMainWindow` saveState).
-Toolbar buttons are placeholders until the next migration step. Single-scan
-projects offer Mark and Measure only.
+Toolbar buttons are placeholders until the next migration step. Every project
+offers the four workspaces; a project of one scan has nothing to register.
 
 ## Multi-scan projects
 
-A new project is a multi-scan project, also with a single scan. A folder
+Every project is a multi-scan project, also with a single scan. A folder
 opens as one when it contains `scans.json` (see [Registration inputs](registration.md))
 or is new (no `manifest.json` or saved groups):
 
@@ -229,7 +228,10 @@ or is new (no `manifest.json` or saved groups):
   registration puts them relative to the open scan; off, as exported.
 
 A folder of the older single-scan layout (`manifest.json` or saved groups,
-no `scans.json`) still opens as a single-scan project.
+no `scans.json`) is not read: the window says so, and its `groups/` stay where
+they are. **Add scans** there asks first (it makes the folder a multi-scan
+project); `--cloud` does not add a scan to it. To keep its groups, make a
+multi-scan project and use **Project → Import single-scan project into a scan…**.
 
 ## Residual QC
 
