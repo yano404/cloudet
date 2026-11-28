@@ -11,7 +11,7 @@ declared here and that each has one writer module.
 
 The open scan's point cloud and what is derived from it (display points, pick
 index) are one :class:`LoadedCloud`, replaced only by :meth:`_set_cloud` and
-extended only by :meth:`_attach_to_cloud`, which refuses results computed from
+extended only by :meth:`attach_to_cloud`, which refuses results computed from
 a cloud that is no longer open (a background index build finishing after a
 scan switch).
 """
@@ -128,7 +128,7 @@ class WindowState:
     registration_doc: Any = None
     workspace: str = ""
     reduction: Any = None
-    _view_frame: Any = None
+    view_frame: Any = None
     _vtk_log_path: Path | None = None
     _fit_log_path: Path | None = None
     cloud_edit_path: str = ""  # the cloud chosen to load (SOURCE card / open scan)
@@ -174,7 +174,7 @@ class WindowState:
         return self._cloud.grid
 
     @property
-    def _base_display_xyz(self) -> np.ndarray | None:
+    def base_display_xyz(self) -> np.ndarray | None:
         """Display points of the open cloud made with the current display settings (else None)."""
         c = self._cloud
         if c.display is None or self.settings is None or c.display_key != display_key(self.settings.view):
@@ -236,7 +236,7 @@ class WindowState:
                                       grid=grid)
         self.view_inputs_changed()
 
-    def _attach_to_cloud(self, points, **derived) -> bool:
+    def attach_to_cloud(self, points, **derived) -> bool:
         """Store ``display=`` / ``grid=`` computed from ``points``.
 
         Returns False (and stores nothing) when ``points`` is not the open
@@ -316,7 +316,7 @@ class WindowState:
         else:
             self._run_after_view_sync()
 
-    def _after_view_sync(self, fn) -> None:
+    def after_view_sync(self, fn) -> None:
         """Run ``fn`` once the view shows the current inputs (camera reset, counts of drawn points)."""
         if self._view_batch_depth or self._view_running:
             self._view_after = (*self._view_after, fn)

@@ -127,11 +127,11 @@ class RenderPanel:
             self.win._n_displayed = 0
             self._base_key = None
             return True
-        display = self.win._base_display_xyz
+        display = self.win.base_display_xyz
         if display is None:  # not prepared yet (win._view_prepare makes it): what is drawn stays
             return False
         v = self.win.settings.view
-        frame = self.win._view_frame
+        frame = self.win.view_frame
         key = (_ref(points), _ref(display), frame_key(frame), float(v.base_point_size))
         old = self._base_key
         if old is not None and old[0]() is points and old[1]() is display and old[2] == key[2]:
@@ -158,15 +158,15 @@ class RenderPanel:
 
     def _sync_active_box(self) -> bool:
         """The active fitted entity's outline, keyed by everything :meth:`_draw_active_box` reads."""
-        g = self.win._active_group()
+        g = self.win.active_group()
         points = self.win.full_points
         key = None
         if g is not None and len(points) and len(g.get("indices", [])):
             p = self.win.uv_panel.active_plane_entry()
-            basis = None if p is None else self.win._aux_peek(p).get("uv_basis")
+            basis = None if p is None else self.win.aux_peek(p).get("uv_basis")
             key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
                    (self.win._tree_focus, self.win._active_plane_index, self.win._active_cylinder_index,
-                    self.win._active_circle_index), frame_key(self.win._view_frame))
+                    self.win._active_circle_index), frame_key(self.win.view_frame))
         old = self._box_key
         if old is None and key is None:
             return False
@@ -212,8 +212,8 @@ class RenderPanel:
                 p0 = cyl.point + t0 * cyl.direction
                 p1 = cyl.point + t1 * cyl.direction
                 mesh = line_tube_mesh(p0, p1, max(cyl.diameter_mm, 1.0))
-                if self.win._view_frame is not None:
-                    mesh.points = to_view_points(self.win._view_frame, 
+                if self.win.view_frame is not None:
+                    mesh.points = to_view_points(self.win.view_frame, 
                         np.asarray(mesh.points, dtype=np.float64)
                     )
                 self.win.plotter.add_mesh(
@@ -252,8 +252,8 @@ class RenderPanel:
                 ring = cir.center + r * (
                     np.cos(theta)[:, None] * u + np.sin(theta)[:, None] * v
                 )
-                if self.win._view_frame is not None:
-                    ring = to_view_points(self.win._view_frame, ring)
+                if self.win.view_frame is not None:
+                    ring = to_view_points(self.win.view_frame, ring)
                 poly = pv.lines_from_points(ring, close=True)
                 is_active = ci == active_ci
                 # Active: tube (VTK ignores line_width on polylines). Inactive: thin ring.
@@ -282,7 +282,7 @@ class RenderPanel:
         p = self.win.uv_panel.active_plane_entry()
         if p is None:
             return
-        basis = self.win._aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
+        basis = self.win.aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
         if basis.get("basis") != "minrect" or "lo" not in basis or "hi" not in basis:
             return
         u_ax = np.asarray(basis["u"], dtype=np.float64)
@@ -310,8 +310,8 @@ class RenderPanel:
         tf[:3, 2] = n_ax
         tf[:3, 3] = center
         box.transform(tf, inplace=True)
-        if self.win._view_frame is not None:
-            box.points = to_view_points(self.win._view_frame, np.asarray(box.points, dtype=np.float64))
+        if self.win.view_frame is not None:
+            box.points = to_view_points(self.win.view_frame, np.asarray(box.points, dtype=np.float64))
         self.win.plotter.add_mesh(
             box,
             name="active_plane_bbox",
@@ -342,7 +342,7 @@ class RenderPanel:
         v = self.win.settings.view
         settings = self._group_display_settings()
         sizes = (float(v.active_point_size), float(v.inactive_point_size))
-        frame = frame_key(self.win._view_frame)
+        frame = frame_key(self.win.view_frame)
         actors = getattr(self.win.plotter, "actors", None) or {}
         for g in self.win.groups:
             active = g["id"] == self.win.active_group_id
@@ -391,7 +391,7 @@ class RenderPanel:
         """Whether ``(gid, indices, points)`` is a group of the open scan as shown now."""
         if points is not self.win.full_points:
             return False
-        g = self.win._get_group(gid)
+        g = self.win.get_group(gid)
         return g is not None and g["indices"] is indices
 
     def _group_display_settings(self) -> tuple:
@@ -466,7 +466,7 @@ class RenderPanel:
             self._remember_group_xyz(g["id"], g["indices"], self.win.full_points, settings, xyz)
         self.win.plotter.remove_actor(name, render=False)
         v = self.win.settings.view
-        xyz = to_view_points(self.win._view_frame, xyz)
+        xyz = to_view_points(self.win.view_frame, xyz)
         active = g["id"] == self.win.active_group_id
         color = tuple(float(c) for c in g["color"])
         self.win.plotter.add_points(

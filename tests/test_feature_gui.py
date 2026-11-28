@@ -96,7 +96,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         return self.groups[0]["fit"].get("circles") or []
 
     def to_uv(self, xyz):
-        b = self._aux(self.groups[0]["fit"]["planes"][0])["uv_basis"]
+        b = self.aux(self.groups[0]["fit"]["planes"][0])["uv_basis"]
         w = np.asarray(xyz, float) - b["center"]
         return float(w @ b["u"]), float(w @ b["v"])
 
@@ -251,7 +251,7 @@ def test_residual_map_includes_sticker_tops(qapp):
     """Plane inliers (~tens of µm) must not hide sticker faces on the u–v map."""
     cx, cy, h = -25.0, -20.0, 0.31
     w = _window(qapp, [(cx, cy, h)], [0, 0, 1])
-    uv = w._aux(w.groups[0]["fit"]["planes"][0])["uv"]
+    uv = w.aux(w.groups[0]["fit"]["planes"][0])["uv"]
     assert uv["map_band_mm"] >= h
     # Sticker tops must appear somewhere on the map (not only fit inliers).
     assert float(np.nanmax(np.abs(uv["mean"]))) == pytest.approx(h, abs=0.08)
@@ -588,8 +588,8 @@ def test_a_new_display_range_rebuilds_the_histogram_with_it(qapp):
     p = w.groups[0]["fit"]["planes"][0]
     w.uv_panel.uv_range_spin.setValue(200)
     w.uv_panel._apply_uv_display_settings()
-    assert w._aux(p)["residual_hist"]["threshold_mm"] == pytest.approx(0.2)
-    assert w._aux(p)["uv"]["vlim_mm"] == pytest.approx(0.2)
+    assert w.aux(p)["residual_hist"]["threshold_mm"] == pytest.approx(0.2)
+    assert w.aux(p)["uv"]["vlim_mm"] == pytest.approx(0.2)
 
 
 def test_map_input_is_refused_while_the_map_is_not_the_active_entitys(qapp):
@@ -646,12 +646,12 @@ def _refit_off_centre(w):
     """A plane refitted on an off-centre, elongated selection: its own axes would differ (centre,
     orientation) from the ones it keeps, those of the face it was selected on."""
     p = w.groups[0]["fit"]["planes"][0]
-    b = dict(w._aux(p)["uv_basis"])  # axes no fresh map would choose: rotated 30 deg, centre moved
+    b = dict(w.aux(p)["uv_basis"])  # axes no fresh map would choose: rotated 30 deg, centre moved
     c, sn = np.cos(np.radians(30)), np.sin(np.radians(30))
     b["u"], b["v"], b["center"] = c * b["u"] + sn * b["v"], -sn * b["u"] + c * b["v"], b["center"] + 7.0 * b["u"]
-    w._aux(p)["uv_basis"] = b
+    w.aux(p)["uv_basis"] = b
     w.uv_panel._apply_uv_display_settings()  # the face's map in those axes
-    basis = {k: np.array(w._aux(p)["uv_basis"][k]) for k in ("u", "v", "center")}
+    basis = {k: np.array(w.aux(p)["uv_basis"][k]) for k in ("u", "v", "center")}
     w.uv_panel._apply_uv_rect(5.0, 25.0, -40.0, 40.0)
     w.uv_panel._refit_uv_selection()
     new = w.groups[0]["fit"]["planes"][-1]
@@ -660,7 +660,7 @@ def _refit_off_centre(w):
 
 
 def _same_axes(w, entry, basis):
-    return all(np.allclose(w._aux(entry)["uv_basis"][k], v, atol=1e-3) for k, v in basis.items())
+    return all(np.allclose(w.aux(entry)["uv_basis"][k], v, atol=1e-3) for k, v in basis.items())
 
 
 def test_the_maps_axes_outlive_a_failed_map(qapp, monkeypatch):
@@ -676,7 +676,7 @@ def test_the_maps_axes_outlive_a_failed_map(qapp, monkeypatch):
         w.uv_panel.run_pending_uv()
     monkeypatch.setattr(uv_mod, "plane_uv_data", real)
     w.uv_panel._apply_uv_display_settings()  # Apply tries the failed map again
-    assert w._aux(new).get("uv") is not None and _same_axes(w, new, basis)
+    assert w.aux(new).get("uv") is not None and _same_axes(w, new, basis)
 
 
 @pytest.mark.parametrize("change", ["bin", "range", "band", "backend", "cloud", "group size"])

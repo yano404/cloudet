@@ -389,7 +389,7 @@ class UvPanel:
 
     def _apply_uv_display_settings(self):
         """Rebuild residual plots using the current bin size / range controls."""
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
         target = self._uv_target()
@@ -401,11 +401,11 @@ class UvPanel:
             f"rebuilding {'cylinder ' if kind == 'cylinder' else ''}residual display "
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
-        self.win._aux(entry).pop("uv_key", None)  # Apply tries again what failed or had no map
+        self.win.aux(entry).pop("uv_key", None)  # Apply tries again what failed or had no map
         uv = self.ensure_uv(g, entry, kind)
         self.show_uv_for_selection()
         if uv is None:
-            self.win.status(str(self.win._aux_peek(entry).get("uv_none") or "no residual map"))
+            self.win.status(str(self.win.aux_peek(entry).get("uv_none") or "no residual map"))
             return
         self.win.status(f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm")
 
@@ -424,7 +424,7 @@ class UvPanel:
     def _uv_state(self, g: dict, entry: dict, kind: str) -> str:
         """``"fresh"`` (the slot holds the map for the current key), ``"none"`` (it holds that
         there is no map, or that computing it failed) or ``"missing"``."""
-        slot = self.win._aux_peek(entry)
+        slot = self.win.aux_peek(entry)
         if slot.get("uv_key") != self._uv_key(g, entry, kind):
             return "missing"
         if slot.get("uv_none"):
@@ -436,7 +436,7 @@ class UvPanel:
     def _store_uv(self, entry: dict, key: tuple, data: dict | None, none_reason: str = "") -> None:
         """Put the map of ``entry`` (or that it has none: ``none_reason``) in its slot under ``key``;
         its u-v axes are replaced only by a new map's."""
-        slot = self.win._aux(entry)
+        slot = self.win.aux(entry)
         for k in _UV_DERIVED_KEYS:
             slot.pop(k, None)
         slot["uv_key"] = key
@@ -466,7 +466,7 @@ class UvPanel:
             return lambda: cylinder_uv_data(pts, entry, mask, bin_mm=bin_mm, vlim_mm=vlim)
         vlim = float(self._uv_vlim_mm())
         band = float(self._plane_map_band_mm(entry))
-        basis = self.win._aux_peek(entry).get("uv_basis")
+        basis = self.win.aux_peek(entry).get("uv_basis")
         basis = None if basis is None else dict(basis)
         backend = self.win.settings.detection.compute_backend
 
@@ -488,7 +488,7 @@ class UvPanel:
         what the slot holds."""
         state = self._uv_state(g, entry, kind)
         if state == "fresh":
-            return self.win._aux(entry)["uv"]
+            return self.win.aux(entry)["uv"]
         if state == "none":
             return None
         key = self._uv_key(g, entry, kind)
@@ -513,20 +513,20 @@ class UvPanel:
 
     def _ensure_uv_samples(self, g: dict, plane_entry: dict) -> dict | None:
         """Build per-point u/v/r samples on demand (selection / refit)."""
-        samples = self.win._aux(plane_entry).get("uv_samples")
+        samples = self.win.aux(plane_entry).get("uv_samples")
         if (
             samples is not None
             and "local_idx" in samples
             and samples.get("basis") == "minrect"
         ):
             return samples
-        local = self.win._aux(plane_entry).get("uv_local_idx")
-        basis = self.win._aux(plane_entry).get("uv_basis")
+        local = self.win.aux(plane_entry).get("uv_local_idx")
+        basis = self.win.aux(plane_entry).get("uv_basis")
         if local is None or len(local) == 0:
             if self.ensure_plane_uv(g, plane_entry) is None:
                 return None
-            local = self.win._aux(plane_entry).get("uv_local_idx")
-            basis = self.win._aux(plane_entry).get("uv_basis")
+            local = self.win.aux(plane_entry).get("uv_local_idx")
+            basis = self.win.aux(plane_entry).get("uv_basis")
         if local is None or len(local) == 0 or self.win.full_points.size == 0:
             return None
         pts = np.asarray(self.win.full_points[g["indices"]][local], dtype=np.float64)
@@ -548,14 +548,14 @@ class UvPanel:
                 compute_backend=self.win.settings.detection.compute_backend,
             )
             uu, vv, r = uv["u"], uv["v"], uv["r"]
-        self.win._aux(plane_entry)["uv_samples"] = {
+        self.win.aux(plane_entry)["uv_samples"] = {
             "u": np.asarray(uu, dtype=np.float32),
             "v": np.asarray(vv, dtype=np.float32),
             "r": np.asarray(r, dtype=np.float32),
             "local_idx": np.asarray(local, dtype=np.int32),
             "basis": "minrect",
         }
-        return self.win._aux(plane_entry)["uv_samples"]
+        return self.win.aux(plane_entry)["uv_samples"]
 
     @staticmethod
     def _residual_hist_from_r(r: np.ndarray, *, threshold_mm: float, mad_mm: float | None = None) -> dict | None:
@@ -564,15 +564,15 @@ class UvPanel:
     def _hist_for_current_uv_rect(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
         if self._uv_rect is None:
-            hist = self.win._aux(plane_entry).get("residual_hist")
+            hist = self.win.aux(plane_entry).get("residual_hist")
             if hist is not None:
                 return hist
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None:
-            return self.win._aux(plane_entry).get("residual_hist")
+            return self.win.aux(plane_entry).get("residual_hist")
         samples = self._ensure_uv_samples(g, plane_entry)
         if samples is None:
-            return self.win._aux(plane_entry).get("residual_hist")
+            return self.win.aux(plane_entry).get("residual_hist")
         u = samples["u"]
         v = samples["v"]
         r = samples["r"]
@@ -599,7 +599,7 @@ class UvPanel:
 
     def active_plane_entry(self) -> dict | None:
         """The active group's current plane (its first when none is chosen), or None without a fitted plane."""
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             return None
         planes = g["fit"].get("planes") or []
@@ -622,7 +622,7 @@ class UvPanel:
         )
 
     def _active_cylinder_entry(self) -> dict | None:
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             return None
         cylinders = g["fit"].get("cylinders") or []
@@ -652,7 +652,7 @@ class UvPanel:
         """Group-local indices of points inside the current u–v rectangle."""
         if self._uv_rect is None:
             raise UserError("no u–v rectangle selected")
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None:
             raise UserError("no active group")
         samples = self._ensure_uv_samples(g, plane_entry)
@@ -669,7 +669,7 @@ class UvPanel:
 
     def _sync_uv_action_buttons(self):
         has_rect = self._uv_rect is not None
-        g = self.win._active_group()
+        g = self.win.active_group()
         cyl_mode = self.residual_map_prefers_cylinder(g)
         p = None if cyl_mode else self.active_plane_entry()
         has_promoted = bool(
@@ -722,7 +722,7 @@ class UvPanel:
 
     def _active_uv_map(self, plane_entry: dict) -> dict | None:
         thr = float(self._uv_vlim_mm())
-        uv = self.win._aux(plane_entry).get("uv")
+        uv = self.win.aux(plane_entry).get("uv")
         if uv is not None:
             uv["vlim_mm"] = thr
         return uv
@@ -743,10 +743,10 @@ class UvPanel:
         p = self.active_plane_entry()
         if p is None:
             return
-        self.win._aux(p)["uv_rect"] = None if self._uv_rect is None else tuple(self._uv_rect)
+        self.win.aux(p)["uv_rect"] = None if self._uv_rect is None else tuple(self._uv_rect)
 
     def _restore_uv_rect_from_plane(self, plane_entry: dict):
-        stored = self.win._aux(plane_entry).get("uv_rect")
+        stored = self.win.aux(plane_entry).get("uv_rect")
         self._uv_rect = None if stored is None else tuple(stored)
 
     def _uv_meta_text(
@@ -841,7 +841,7 @@ class UvPanel:
         self._uv_rect = (float(u0), float(u1), float(v0), float(v1))
         p = self.active_plane_entry()
         if p is not None:
-            self.win._aux(p)["uv_rect"] = self._uv_rect
+            self.win.aux(p)["uv_rect"] = self._uv_rect
         if not from_roi:
             self._sync_uv_roi_item()
         self._sync_uv_action_buttons()
@@ -863,7 +863,7 @@ class UvPanel:
     def _clear_uv_rect(self):
         p = self.active_plane_entry()
         if p is not None:
-            self.win._aux(p)["uv_rect"] = None
+            self.win.aux(p)["uv_rect"] = None
         self._uv_rect = None
         self._remove_uv_roi()
         self._sync_uv_action_buttons()
@@ -872,7 +872,7 @@ class UvPanel:
 
     def _clear_uv_refit(self):
         """Remove the last plane added by Refit selection on this group."""
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             return
         planes = g["fit"].get("planes") or []
@@ -927,13 +927,13 @@ class UvPanel:
         ``local``: group-local indices of the u–v map points; ``pts``: the
         group's points.
         """
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
         p = self.active_plane_entry()
         if p is None:
             raise UserError("no supporting plane; Fit a plane first")
-        if self.win._aux(p).get("uv") is None and self.ensure_plane_uv(g, p) is None:
+        if self.win.aux(p).get("uv") is None and self.ensure_plane_uv(g, p) is None:
             raise UserError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
@@ -967,7 +967,7 @@ class UvPanel:
             local = band
         except ValueError as e:
             raise UserError(f"no rim around the selection's circle: {e}") from e
-        self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
+        self.win.aux(p)["uv_rect"] = tuple(self._uv_rect)
         if self._store_rim_fit(g, p, pts, local, cir_res, "uv_selection", time.perf_counter() - t0,
                                note="marker on selection"):
             self._clear_uv_rect()  # pressing Fit marker again does not fit the same points again
@@ -979,7 +979,7 @@ class UvPanel:
         sticker centre (real stickers); the status says how far it moved.
         """
         g, p, local, pts, plane, diam = self._marker_target()
-        b = self.win._aux(p)["uv_basis"]
+        b = self.win.aux(p)["uv_basis"]
         click = np.asarray(b["center"], float) + u * np.asarray(b["u"], float) + v * np.asarray(b["v"], float)
         R = 0.5 * diam
         near = self._precise_circle_near(g, p, plane, click, 1.5 * R)
@@ -1049,7 +1049,7 @@ class UvPanel:
             "wall_s": fit_s,
             "circles": [circle_entry],
         }
-        self.win._log_fit_timing(timing, kind="uv_circle")
+        self.win.log_fit_timing(timing, kind="uv_circle")
         mad = float(cir_res.stats_inliers.get("mad_sigma") or 0.0)
         extra = "" if csig is None else f" center σ≈{csig*1e3:.0f}um"
         extra += "" if h is None else f" height {h*1e3:+.0f}um"
@@ -1065,7 +1065,7 @@ class UvPanel:
         """Fit the u–v selection and append it as the next plane (p1, p2, …)."""
         if self._uv_rect is None:
             raise UserError("select a u–v rectangle first")
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
         planes = g["fit"].get("planes") or []
@@ -1074,7 +1074,7 @@ class UvPanel:
         p = self.active_plane_entry()
         if p is None:
             raise UserError("no planes to refit")
-        if self.win._aux(p).get("uv") is None and self.ensure_plane_uv(g, p) is None:
+        if self.win.aux(p).get("uv") is None and self.ensure_plane_uv(g, p) is None:
             raise UserError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
@@ -1135,9 +1135,9 @@ class UvPanel:
             "n_selected": n_sel,
             "inlier_local": inlier_local,
         }
-        self.win._aux(p)["uv_rect"] = tuple(self._uv_rect)
+        self.win.aux(p)["uv_rect"] = tuple(self._uv_rect)
         # the new plane's map keeps the u-v axes of the one it was selected on
-        self.win._aux(entry)["uv_basis"] = self.win._aux(p).get("uv_basis")
+        self.win.aux(entry)["uv_basis"] = self.win.aux(p).get("uv_basis")
         self.ensure_uv(g, entry, "plane")
         t_end = time.perf_counter()
         timing = {
@@ -1158,7 +1158,7 @@ class UvPanel:
                 "bimodal": bimodal,
             }],
         }
-        self.win._log_fit_timing(timing, kind="selection_refit")
+        self.win.log_fit_timing(timing, kind="selection_refit")
         fit = self.win._group_fit(g["id"])
         fit["planes"] = [*fit.get("planes", []), entry]
         with self.win.model.transaction():
@@ -1404,7 +1404,7 @@ class UvPanel:
 
     def _uv_target(self):
         """``(group, entry, kind)`` whose map the dock shows, or the message to show instead."""
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             return "Fit a plane or cylinder to see residuals."
         if self.residual_map_prefers_cylinder(g):
@@ -1471,9 +1471,9 @@ class UvPanel:
             self._schedule_uv()
             return
         if state == "none":
-            self._clear_uv_plot(str(self.win._aux_peek(entry).get("uv_none")))
+            self._clear_uv_plot(str(self.win.aux_peek(entry).get("uv_none")))
             return
-        slot = self.win._aux(entry)
+        slot = self.win.aux(entry)
         if kind == "cylinder":
             uv, hist = slot["uv"], slot.get("residual_hist")
             mad_um = float(entry.get("mad_sigma_mm") or 0.0) * 1e3

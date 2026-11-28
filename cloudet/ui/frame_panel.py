@@ -267,7 +267,7 @@ class FramePanel:
         if self.win.rd_frame_status is not None:
             self.win.rd_frame_status.setText(self.win._frame_status_text())
         if self.win.rd_frame_survey_btn is not None:
-            self.win.rd_frame_survey_btn.setEnabled(self.win._view_frame is not None)
+            self.win.rd_frame_survey_btn.setEnabled(self.win.view_frame is not None)
         self.sync_frame_align_enabled()
         self._refresh_frame_overlay()
 
@@ -283,12 +283,12 @@ class FramePanel:
             self.win.reduction_panel.refresh_reduction_actors(render=False)
             self.win.reduction_panel.reduction_update_live_preview()
         if reset_camera:
-            self.win._after_view_sync(self.win.plotter.reset_camera)
+            self.win.after_view_sync(self.win.plotter.reset_camera)
         self.win.plotter.render()
 
     def replace_view_frame(self, frame: RigidFrame | None) -> None:
-        """The only writer of ``_view_frame`` (controls and status follow)."""
-        self.win._view_frame = frame
+        """The only writer of ``view_frame`` (controls and status follow)."""
+        self.win.view_frame = frame
         self.update_frame_controls()
         self.win._rebuild_status_default()
         self.win.view_inputs_changed()
@@ -317,7 +317,7 @@ class FramePanel:
         self.win.status(self.win._frame_status_text())
 
     def _frame_survey(self) -> None:
-        if self.win._view_frame is None:
+        if self.win.view_frame is None:
             return
         self.set_view_frame(None, reset_camera=True)
         self.win.status("frame: survey")

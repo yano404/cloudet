@@ -214,7 +214,7 @@ def faces_and_features(tmp: Path) -> None:
     win.groups_panel._handle_pick(np.array([0.0, 0.0, 0.0]))
     gid = win.groups[0]["id"]
     win.model.select(gid, "plane", 0)
-    assert win._aux(win.uv_panel.active_plane_entry()).get("uv") is not None
+    assert win.aux(win.uv_panel.active_plane_entry()).get("uv") is not None
 
     win.feature_panel._detect_features()
     assert len(win.feature_panel._feat_candidates) == 2
@@ -331,7 +331,7 @@ def resources(tmp: Path) -> None:
 
     pts_a = win.full_points
     win.scans_panel.ms_choose("scan_b")
-    assert not win._attach_to_cloud(pts_a, grid=object())
+    assert not win.attach_to_cloud(pts_a, grid=object())
     assert win.grid is None
     win.groups_panel._ensure_grid()
     assert win.grid is not None
@@ -440,7 +440,7 @@ def display_follows_settings(tmp: Path) -> None:
     win = _window(_multi_project(tmp, np.random.default_rng(6)))
     gp = win.groups_panel
     win.scans_panel.ms_choose("scan_a")
-    n_old = len(win._base_display_xyz)
+    n_old = len(win.base_display_xyz)
     win.scans_panel.ms_choose("scan_b")  # scan_a's cloud and display points stay in RAM
     gp.s_voxel.setValue(gp.s_voxel.value() + 2.0)
     gp._apply_settings()
@@ -451,7 +451,7 @@ def display_follows_settings(tmp: Path) -> None:
                            backend=v.display_downsample_backend))
     assert want != n_old
     base = win.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints()
-    assert len(win._base_display_xyz) == want and base == want, (n_old, len(win._base_display_xyz), base, want)
+    assert len(win.base_display_xyz) == want and base == want, (n_old, len(win.base_display_xyz), base, want)
     assert not win.errors, win.errors
 
 
@@ -608,9 +608,9 @@ def view_follows_inputs(tmp: Path) -> None:
     gp._apply_settings()
     check("point sizes with an overlay")
     p = win.uv_panel.active_plane_entry()  # the outline follows the u-v basis it is drawn from
-    basis = dict(win._aux(p)["uv_basis"])
+    basis = dict(win.aux(p)["uv_basis"])
     basis["lo"] = list(np.asarray(basis["lo"], dtype=np.float64) - 5.0)
-    win._aux(p)["uv_basis"] = basis
+    win.aux(p)["uv_basis"] = basis
     win.uv_panel.show_uv_for_selection()
     check("u-v basis")
     gp.s_voxel.setValue(gp.s_voxel.value() + 1.0)
@@ -644,7 +644,7 @@ def view_follows_inputs(tmp: Path) -> None:
     win.model.delete_groups([1])
     check("delete")
     assert renders_of(win.view_inputs_changed) == 0  # nothing changed: nothing drawn
-    assert renders_of(lambda: win._attach_to_cloud(win.full_points, grid=None)) == 0  # the index draws nothing
+    assert renders_of(lambda: win.attach_to_cloud(win.full_points, grid=None)) == 0  # the index draws nothing
     assert not win.errors, win.errors
 
 

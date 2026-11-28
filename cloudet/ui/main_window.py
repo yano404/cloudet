@@ -92,7 +92,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.settings = load_settings(self.project_dir, warn=self.status)
         set_default_backend(self.settings.detection.compute_backend)
 
-        # The open cloud is WindowState._cloud (_set_cloud / _attach_to_cloud).
+        # The open cloud is WindowState._cloud (_set_cloud / attach_to_cloud).
         self._n_displayed = 0
 
         # Edit state (groups, active group, tree focus) is ``self.model``
@@ -103,7 +103,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._uv_plot = None
         self._uv_view: dict | None = None
         self.reduction = ReductionSession()
-        self._view_frame: RigidFrame | None = None
+        self.view_frame: RigidFrame | None = None
 
         self.setWindowTitle(f"cloudet - {self.project_dir.name}")
         self.resize(1760, 980)
@@ -157,7 +157,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
     def _prepare_view_inputs(self) -> None:
         """Derived data the 3D view draws: the open cloud's display points for the current settings
         (read from the cache or made; may pump)."""
-        if len(self.full_points) and self._base_display_xyz is None:
+        if len(self.full_points) and self.base_display_xyz is None:
             self.groups_panel._ensure_base_display_xyz()
 
     def _sync_view_listeners(self) -> None:

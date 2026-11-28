@@ -515,7 +515,7 @@ class FacesPanel:
         shown = self.shown_scans() if on else []
         keys = sorted(k for k in self.planes if k[0] in shown and k[0] in tf)
         key = None if not keys or cur not in tf else (tuple(keys), id(self.faces), cur, id(tf),
-                                                      None if self.win._view_frame is None else id(self.win._view_frame))
+                                                      None if self.win.view_frame is None else id(self.win.view_frame))
         if key == self._layer_key:
             return
         self._layer_key = key
@@ -542,7 +542,7 @@ class FacesPanel:
                       else self.win.scans_panel.ms_scan_color(k[0]))
             cols.append(np.tile(_rgb(colour), (len(p), 1)))
             idx.append(np.full(len(p), j))
-        P = to_view_points(self.win._view_frame, np.vstack(pts))
+        P = to_view_points(self.win.view_frame, np.vstack(pts))
         cloud = pv.PolyData(P)
         cloud["rgb"] = np.vstack(cols)
         v = self.win.settings.view

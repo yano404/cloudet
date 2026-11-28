@@ -626,7 +626,7 @@ class MultiScanPanel:
             sid,
             {
                 "points": self.win.full_points,
-                "display": self.win._base_display_xyz,
+                "display": self.win.base_display_xyz,
                 "display_key": display_key(self.win.settings.view),
                 "grid": self.win.grid,
                 "path": path,
@@ -653,7 +653,7 @@ class MultiScanPanel:
         )
         self.win._set_cloud_source(str(cloud))
         self.win.uv_panel.show_uv_for_selection()
-        self.win._after_view_sync(self.win._update_source_meta)  # counts what is drawn
+        self.win.after_view_sync(self.win._update_source_meta)  # counts what is drawn
         self.win.sync_action_states()
         n = len(self.win.full_points)
         cached = " + index" if self.win.grid is not None else ""
@@ -715,9 +715,9 @@ class MultiScanPanel:
         else:
             self.win._set_cloud_source(str(cloud), note=" (not loaded)")
             self.win._update_source_meta()  # the base goes with the cloud (the batch's sync)
-        self.win._after_view_sync(self.win.groups_panel.update_project_labels)  # counts what is drawn
+        self.win.after_view_sync(self.win.groups_panel.update_project_labels)  # counts what is drawn
         self.win.reduction_panel.enter_scan((self.win.phase, sid))
-        self.win._after_view_sync(lambda: self._ms_set_camera(cam))  # after load_cloud's reset
+        self.win.after_view_sync(lambda: self._ms_set_camera(cam))  # after load_cloud's reset
         self._markers_refresh(reload_disk=False)
         phase = "measure" if self.ms_is_measure() else "register"
         if load_cloud:
@@ -739,7 +739,7 @@ class MultiScanPanel:
         self.win.signals.notify(self.win.signals.open_scan_changed)
 
     def _ms_camera(self):
-        if self.win._view_frame is not None or not len(self.win.full_points):
+        if self.win.view_frame is not None or not len(self.win.full_points):
             return None
         try:
             return self.win.plotter.camera_position
@@ -1121,7 +1121,7 @@ class MultiScanPanel:
         return (tuple(self.project_scan_ids()), self.win.open_scan,
                 self.win.phase, frozenset(self._ms_overlay_ids), tuple(sorted(self._scan_colours.items())), reg,
                 int(v.overlay_max_points),
-                display_key(v), frame_key(self.win._view_frame), self.win.registration_doc)
+                display_key(v), frame_key(self.win.view_frame), self.win.registration_doc)
 
     def _ms_overlay_sizes(self) -> tuple:
         v = self.win.settings.view
@@ -1190,7 +1190,7 @@ class MultiScanPanel:
                 continue
 
             def place(xyz, M=M):
-                return to_view_points(self.win._view_frame, 
+                return to_view_points(self.win.view_frame, 
                     xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3]
                 )
 
@@ -1211,7 +1211,7 @@ class MultiScanPanel:
                         unplaced.append(sid)
 
                 def place(xyz, M=M):
-                    return to_view_points(self.win._view_frame, 
+                    return to_view_points(self.win.view_frame, 
                         xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3]
                     )
 
@@ -1562,7 +1562,7 @@ class MultiScanPanel:
             raise UserError(f"{r.scan} {r.source}: not found in the scan's groups")
         if self.win.open_scan != r.scan:
             self.ms_choose(r.scan)
-        if self.win._get_group(r.group_id) is None:
+        if self.win.get_group(r.group_id) is None:
             raise UserError(f"{r.scan} {r.source}: the circle is gone (Refresh)")
         self.win.model.select(r.group_id, "circle", r.circle_index)
 

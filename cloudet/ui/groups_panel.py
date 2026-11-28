@@ -1174,7 +1174,7 @@ class GroupsPanel:
         set_default_backend(new_det.compute_backend)
 
         if effects.invalidate_grid:
-            self.win._attach_to_cloud(self.win.full_points, grid=None)
+            self.win.attach_to_cloud(self.win.full_points, grid=None)
 
         # Fast path: Detection (and/or axis-only view) — never touch the plotter.
         if not effects.refresh_display and not effects.update_point_sizes:
@@ -1338,7 +1338,7 @@ class GroupsPanel:
             set_default_backend(self.win.settings.detection.compute_backend)
             self._write_form_from_settings()
             self.win.view_inputs_changed()  # the display settings may differ
-            self.win._attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
+            self.win.attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
 
             # Prefer the cloud recorded in the new project's manifest when present.
             manifest = load_manifest(self.win.project_dir)
@@ -1347,7 +1347,7 @@ class GroupsPanel:
                 self.win._set_cloud_source(src)
 
             self.win.scans_panel.ms_setup(self.win.project_dir)  # new model
-            self.win._after_view_sync(self.update_project_labels)  # counts what is drawn
+            self.win.after_view_sync(self.update_project_labels)  # counts what is drawn
             self.win._rebuild_status_default()
 
     def _browse_cloud(self):
@@ -1373,7 +1373,7 @@ class GroupsPanel:
         backend = resolve_display_backend(
             self.win.settings.view.display_downsample_backend
         )
-        self.win._after_view_sync(self.win.plotter.reset_camera)
+        self.win.after_view_sync(self.win.plotter.reset_camera)
         self.win.uv_panel.show_uv_for_selection()
 
         def loaded() -> None:
@@ -1383,7 +1383,7 @@ class GroupsPanel:
             )
             self.win._update_source_meta()
 
-        self.win._after_view_sync(loaded)
+        self.win.after_view_sync(loaded)
         self.win.sync_action_states()
         # the pick index is built on the first P (switching scans is mostly for viewing)
         if ensure_grid:
@@ -1423,7 +1423,7 @@ class GroupsPanel:
         cached = load_voxel_grid(self.win.scans_panel.scan_cache_dir(), job.points, source, job.cell)
         if cached is None:
             return False
-        self.win._attach_to_cloud(job.points, grid=cached)
+        self.win.attach_to_cloud(job.points, grid=cached)
         self.win.status("spatial index ready (cached)")
         return True
 
@@ -1455,7 +1455,7 @@ class GroupsPanel:
             self._grid_error = error
             self.win.status(f"spatial index failed: {error}")
             return
-        if not self.win._attach_to_cloud(job.points, grid=grid):
+        if not self.win.attach_to_cloud(job.points, grid=grid):
             return  # built for a cloud that is no longer open
         source = self.source_cloud_path()
         if source:
@@ -1496,8 +1496,8 @@ class GroupsPanel:
     # ------------------------------------------------------------------
 
     def _ensure_base_display_xyz(self) -> np.ndarray:
-        if self.win._base_display_xyz is not None:
-            return self.win._base_display_xyz
+        if self.win.base_display_xyz is not None:
+            return self.win.base_display_xyz
         v = self.win.settings.view
         voxel = float(v.display_voxel_size_mm)
         max_points = int(v.display_max_points)
@@ -1514,9 +1514,9 @@ class GroupsPanel:
                 backend=backend,
             )
             if cached is not None:
-                self.win._attach_to_cloud(self.win.full_points, display=cached, display_key=display_key(v))
+                self.win.attach_to_cloud(self.win.full_points, display=cached, display_key=display_key(v))
                 self.win.status("display ready (cached)")
-                return self.win._base_display_xyz
+                return self.win.base_display_xyz
         resolved = resolve_display_backend(backend)
         self.win.status(
             f"decimating {len(self.win.full_points):,} points for display "
@@ -1529,7 +1529,7 @@ class GroupsPanel:
             max_points,
             backend=backend,
         )
-        self.win._attach_to_cloud(self.win.full_points, display=xyz, display_key=display_key(v))
+        self.win.attach_to_cloud(self.win.full_points, display=xyz, display_key=display_key(v))
         if source:
             save_display_xyz(
                 cache_dir,
@@ -1540,7 +1540,7 @@ class GroupsPanel:
                 max_points=max_points,
                 backend=backend,
             )
-        return self.win._base_display_xyz
+        return self.win.base_display_xyz
 
     def camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (camera_origin, unit direction toward ``world``)."""
@@ -1569,7 +1569,7 @@ class GroupsPanel:
         # may hold too few points to seed from. Widen only until the front
         # layer is solid: a wider cylinder also sweeps in neighbouring
         # geometry and invents surfaces that are not under the cursor.
-        xyz = to_view_points(self.win._view_frame, self._ensure_base_display_xyz())
+        xyz = to_view_points(self.win.view_frame, self._ensure_base_display_xyz())
         base_r = max(self.win.settings.detection.local_radius_mm * 0.3, 2.0)
         best: list[dict] = []
         for scale in (1.0, 2.0, 4.0, 8.0):
@@ -1719,12 +1719,12 @@ class GroupsPanel:
                 depth_tag += f", snapped {moved:.0f} mm nearer"
         if n_layers > 1:
             depth_tag += " (> farther / < nearer)"
-        world = to_survey_point(self.win._view_frame, world_view)
+        world = to_survey_point(self.win.view_frame, world_view)
 
         # Depth cycling replaces the group it just made (same id, no id burnt).
         reuse_gid = None
         if replace and self._pick_replace_gid is not None:
-            if self.win._get_group(self._pick_replace_gid) is not None:
+            if self.win.get_group(self._pick_replace_gid) is not None:
                 reuse_gid = self._pick_replace_gid
 
         t_pick0 = time.perf_counter()
@@ -1801,7 +1801,7 @@ class GroupsPanel:
 
         gid, action = self._store_picked(np.asarray(indices, dtype=np.int64), plane, world,
                                          replace=replace, reuse_gid=reuse_gid)
-        g = self.win._get_group(gid)
+        g = self.win.get_group(gid)
 
         pts = self.win.full_points[g["indices"]]
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
@@ -1818,14 +1818,14 @@ class GroupsPanel:
             self.win.pump()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
-            g = self.win._get_group(gid)
+            g = self.win.get_group(gid)
             timing["pick_s"] = pick_s
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["post_s"] = time.perf_counter() - t_post0
             timing["wall_s"] = time.perf_counter() - flow_t0
             timing["pick_detail"] = pick_detail
-            self.win._log_fit_timing(timing, kind="pick+fit")
+            self.win.log_fit_timing(timing, kind="pick+fit")
             fit = g.get("fit") or {}
             fit_kind = timing.get("fit_kind") or "plane"
             if fit_kind == "cylinder" and fit.get("cylinders"):
@@ -1870,7 +1870,7 @@ class GroupsPanel:
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
-            self.win._log_fit_timing(timing, kind="pick")
+            self.win.log_fit_timing(timing, kind="pick")
             self.win.status(
                 f"{coarse_msg}  |  pick {pick_s:.2f}s"
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
@@ -1885,7 +1885,7 @@ class GroupsPanel:
             and self.win.append_cb.isChecked()
             and self.win.active_group_id is not None
         ):
-            old = self.win._active_group()
+            old = self.win.active_group()
             gid = old["id"]
             merged = np.union1d(old["indices"], indices)
             self.win.model.update_group(
@@ -1902,11 +1902,11 @@ class GroupsPanel:
                 gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
             self.win.model.select(gid)
-            action = f"replaced {self.win._get_group(gid)['name']} with {len(indices):,} points"
+            action = f"replaced {self.win.get_group(gid)['name']} with {len(indices):,} points"
         else:
             gid = self.win.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
             self._pick_replace_gid = gid
-            action = f"added {self.win._get_group(gid)['name']} with {len(indices):,} points"
+            action = f"added {self.win.get_group(gid)['name']} with {len(indices):,} points"
         return gid, action
 
     def _handle_pick(self, world: np.ndarray):
@@ -1955,7 +1955,7 @@ class GroupsPanel:
         r = max(2.0, 0.04 * float(self.win.settings.detection.local_radius_mm))
         colors = ("#e67e22", "#f39c12", "#d35400")
         for i, pt in enumerate(seeds):
-            center = to_view_point(self.win._view_frame, pt).tolist()
+            center = to_view_point(self.win.view_frame, pt).tolist()
             self.win.plotter.add_mesh(
                 pv.Sphere(radius=r, center=center),
                 color=colors[i % len(colors)],
@@ -1971,7 +1971,7 @@ class GroupsPanel:
         self._update_depth_controls()
         layer = self._pick_layers[self._pick_layer_i]
         world_view = np.asarray(layer["seed"], dtype=np.float64)
-        world = to_survey_point(self.win._view_frame, world_view)
+        world = to_survey_point(self.win.view_frame, world_view)
         n_layers = len(self._pick_layers)
         depth_tag = f"surface {self._pick_layer_i + 1}/{n_layers}"
         if n_layers > 1:
@@ -2070,7 +2070,7 @@ class GroupsPanel:
             coarse_plane=plane.as_array(),
             extras={"_fit_cylinder_init": cyl0},
         )
-        g = self.win._get_group(gid)
+        g = self.win.get_group(gid)
         self._pick_replace_gid = None
         action = f"added {g['name']} with {len(indices):,} points (3-pt seed)"
 
@@ -2093,14 +2093,14 @@ class GroupsPanel:
             self.win.pump()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
-            g = self.win._get_group(gid)
+            g = self.win.get_group(gid)
             timing["pick_s"] = pick_s
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["post_s"] = time.perf_counter() - t_post0
             timing["wall_s"] = time.perf_counter() - flow_t0
             timing["pick_detail"] = pick_detail
-            self.win._log_fit_timing(timing, kind="pick+fit")
+            self.win.log_fit_timing(timing, kind="pick+fit")
             fit = g.get("fit") or {}
             c = (fit.get("cylinders") or [None])[0]
             if c:
@@ -2135,7 +2135,7 @@ class GroupsPanel:
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
-            self.win._log_fit_timing(timing, kind="pick")
+            self.win.log_fit_timing(timing, kind="pick")
             self.win.status(f"{coarse_msg}  |  autofit off")
 
     def _fit_group(self, g, *, log: bool = True) -> dict:
@@ -2153,7 +2153,7 @@ class GroupsPanel:
         fit_one = self._fit_cylinder_group if kind == "cylinder" else self._fit_plane_group
         timing = fit_one(g, pts, t0=t0, n_pts=n_pts, backend=backend, compute=compute)
         if log:
-            self.win._log_fit_timing(timing)
+            self.win.log_fit_timing(timing)
         return timing
 
     def _fit_cylinder_group(self, g, pts, *, t0, n_pts, backend, compute) -> dict:
@@ -2303,7 +2303,7 @@ class GroupsPanel:
         return timing
 
     def _fit_active(self):
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None:
             raise UserError("no active group")
         n_pts = len(g["indices"])
@@ -2315,10 +2315,10 @@ class GroupsPanel:
         self.win.pump()
         timing = self._fit_group(g, log=False)
         t_post0 = time.perf_counter()
-        g = self.win._get_group(g["id"])
+        g = self.win.get_group(g["id"])
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
-        self.win._log_fit_timing(timing)
+        self.win.log_fit_timing(timing)
         fit = g.get("fit") or {}
         fit_kind = timing.get("fit_kind") or "plane"
         if fit_kind == "cylinder" and fit.get("cylinders"):
@@ -2359,7 +2359,7 @@ class GroupsPanel:
             wall_t0 = time.perf_counter()
             timing = self._fit_group(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
-            self.win._log_fit_timing(timing)
+            self.win.log_fit_timing(timing)
             totals.append(timing)
         total_s = sum(t["wall_s"] for t in totals)
         self.win._append_fit_log(
@@ -2411,8 +2411,8 @@ class GroupsPanel:
             raise UserError(
                 "select two or more groups in the tree (Ctrl/Shift+click) to merge"
             )
-        target = self.win._get_group(ids[0])
-        others = [g for g in (self.win._get_group(gid) for gid in ids[1:]) if g is not None]
+        target = self.win.get_group(ids[0])
+        others = [g for g in (self.win.get_group(gid) for gid in ids[1:]) if g is not None]
         merged = target["indices"]
         for other in others:
             merged = np.union1d(merged, other["indices"])
@@ -2463,7 +2463,7 @@ class GroupsPanel:
         labels = []
         with self.win.model.transaction():
             for gid, cis in by_group.items():
-                g = self.win._get_group(gid)
+                g = self.win.get_group(gid)
                 if g is None or not g.get("fit"):
                     continue
                 gone = self.win._remove_entities(gid, "circle", sorted(cis))
@@ -2482,7 +2482,7 @@ class GroupsPanel:
         labels = []
         with self.win.model.transaction():
             for gid, pis in by_group.items():
-                g = self.win._get_group(gid)
+                g = self.win.get_group(gid)
                 if g is None or not g.get("fit"):
                     continue
                 gone = self.win._remove_entities(gid, "plane", sorted(pis))
@@ -2493,10 +2493,10 @@ class GroupsPanel:
             self.win.status("deleted " + ", ".join(labels))
 
     def _delete_groups(self, gids: list[int]):
-        gids = sorted({gid for gid in gids if self.win._get_group(gid) is not None})
+        gids = sorted({gid for gid in gids if self.win.get_group(gid) is not None})
         if not gids:
             raise UserError("no active group")
-        names = [self.win._get_group(gid)["name"] for gid in gids]
+        names = [self.win.get_group(gid)["name"] for gid in gids]
         self.win.model.delete_groups(gids)
         self.win.status("deleted " + ", ".join(names))
 
@@ -2613,9 +2613,9 @@ class GroupsPanel:
         abcd = plane_from_json(p).as_array()
         # When Align Z is active, rewrite the plane equation into the
         # current view frame so n,d match what the user sees.
-        if self.win._view_frame is not None:
+        if self.win.view_frame is not None:
             plane = Plane.from_array(abcd)
-            plane = self.win._view_frame.apply_plane(plane)
+            plane = self.win.view_frame.apply_plane(plane)
             abcd = plane.as_array()
         label = plane_label(p)
         nxyz = (
@@ -2661,9 +2661,9 @@ class GroupsPanel:
         direction = np.asarray(
             c.get("direction", [0, 0, 1]), dtype=np.float64
         ).reshape(3)
-        if self.win._view_frame is not None:
-            pt = to_view_point(self.win._view_frame, pt)
-            direction = self.win._view_frame.apply_direction(direction)
+        if self.win.view_frame is not None:
+            pt = to_view_point(self.win.view_frame, pt)
+            direction = self.win.view_frame.apply_direction(direction)
         geom = (
             f"Φ={diam:.3f}  "
             f"p=({pt[0]:+.1f}, {pt[1]:+.1f}, {pt[2]:+.1f})  "
@@ -2711,8 +2711,8 @@ class GroupsPanel:
         center = np.asarray(
             c.get("center", [0, 0, 0]), dtype=np.float64
         ).reshape(3)
-        if self.win._view_frame is not None:
-            center = to_view_point(self.win._view_frame, center)
+        if self.win.view_frame is not None:
+            center = to_view_point(self.win.view_frame, center)
         geom = (
             f"Φ={diam:.3f}  "
             f"c=({center[0]:+.3f}, {center[1]:+.3f}, {center[2]:+.3f})"
@@ -2832,7 +2832,7 @@ class GroupsPanel:
 
     def _rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""
-        g = self.win._get_group(group_id)
+        g = self.win.get_group(group_id)
         c = None if g is None else self.win.model.group(group_id).entity("circle", circle_index)
         if c is None:
             return
@@ -2857,7 +2857,7 @@ class GroupsPanel:
         self.win.status(f"circle {default} → {new_name}")
 
     def _rename_plane(self, text: str, group_id, plane_index: int):
-        g = self.win._get_group(group_id)
+        g = self.win.get_group(group_id)
         p = self.win.uv_panel.find_plane(g, plane_index)
         if g is None or p is None:
             return
@@ -2900,7 +2900,7 @@ class GroupsPanel:
             )
 
     def _edit_group_row(self, gid: int, visible: bool, new_name: str) -> None:
-        g = self.win._get_group(gid)
+        g = self.win.get_group(gid)
         if g is None:
             return
         with self.win.model.transaction():

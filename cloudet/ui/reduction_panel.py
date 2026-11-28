@@ -775,9 +775,9 @@ class ReductionPanel:
                     self.win.rd_frame_yaw_kind.setCurrentIndex(idx)
                     self.win.rd_frame_yaw_kind.blockSignals(False)
                 self.win.frame_panel.fill_frame_yaw_ref(keep=keep.get("frame_yaw"))
-            if rename and self.win._view_frame is not None:
+            if rename and self.win.view_frame is not None:
                 old, new = rename
-                self.win.frame_panel.replace_view_frame(self.win._view_frame.relabel(old, new))
+                self.win.frame_panel.replace_view_frame(self.win.view_frame.relabel(old, new))
             self.win.frame_panel.sync_frame_align_enabled()
         if self.rd_measure_a is not None:
             kinds, _labels = self._measure_operand_meta()
@@ -1117,7 +1117,7 @@ class ReductionPanel:
                 center=preview.anchor,
                 size_mm=preview.overlay_mm,
             )
-            corners = to_view_points(self.win._view_frame, corners)
+            corners = to_view_points(self.win.view_frame, corners)
             faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
             mesh = pv.PolyData(corners, faces=faces)
             self.win.plotter.add_mesh(
@@ -1147,7 +1147,7 @@ class ReductionPanel:
                 half_length_mm=float(preview.overlay_mm),
                 center=center,
             )
-            seg = to_view_points(self.win._view_frame, seg)
+            seg = to_view_points(self.win.view_frame, seg)
             self.win.plotter.add_mesh(
                 line_tube_mesh(seg[0], seg[1], preview.overlay_width_mm),
                 name="rd_preview_axis",
@@ -1166,8 +1166,8 @@ class ReductionPanel:
                 )
                 self.win.plotter.add_mesh(
                     line_tube_mesh(
-                        to_view_point(self.win._view_frame, end_a),
-                        to_view_point(self.win._view_frame, end_b),
+                        to_view_point(self.win.view_frame, end_a),
+                        to_view_point(self.win.view_frame, end_b),
                         diam,
                     ),
                     name="rd_preview_axis",
@@ -1183,7 +1183,7 @@ class ReductionPanel:
                                 float(self.win.reduction.display_default_mm.get("point", 4.0)),
                                 0.5,
                             ),
-                            center=to_view_point(self.win._view_frame, pt).tolist(),
+                            center=to_view_point(self.win.view_frame, pt).tolist(),
                         ),
                         name=f"rd_preview_end{i}",
                         color="#27ae60",
@@ -1193,7 +1193,7 @@ class ReductionPanel:
                     )
             r = max(float(self.win.reduction.display_default_mm.get("point", 4.0)), 0.5)
             self.win.plotter.add_mesh(
-                pv.Sphere(radius=r * 1.4, center=to_view_point(self.win._view_frame, preview.point).tolist()),
+                pv.Sphere(radius=r * 1.4, center=to_view_point(self.win.view_frame, preview.point).tolist()),
                 name="rd_preview_point",
                 color="#2ecc71",
                 reset_camera=False,
@@ -1267,7 +1267,7 @@ class ReductionPanel:
         else:
             raise ValueError(f"bad Groups fit key: {key!r}")
         kind = kind.lower()
-        g = self.win._get_group(int(gid_s))
+        g = self.win.get_group(int(gid_s))
         if g is None or g.get("fit") is None:
             raise UserError("that Groups fit is no longer available; Fit again")
         idx = int(idx_s or 0)
@@ -1362,7 +1362,7 @@ class ReductionPanel:
 
     def _reduction_clear(self):
         self.win.reduction.clear()
-        if self.win._view_frame is not None:
+        if self.win.view_frame is not None:
             self.win.frame_panel.set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
         self.win.frame_panel.restore_frame_combos()
@@ -1533,7 +1533,7 @@ class ReductionPanel:
         return None
 
     def _add_measure_segment(self, name: str, p0, p1, *, color: str, diameter: float) -> None:
-        seg = to_view_points(self.win._view_frame, np.stack([p0, p1], axis=0))
+        seg = to_view_points(self.win.view_frame, np.stack([p0, p1], axis=0))
         if float(np.linalg.norm(seg[1] - seg[0])) < 1e-9:
             return
         mesh = line_tube_mesh(seg[0], seg[1], diameter)
@@ -1599,7 +1599,7 @@ class ReductionPanel:
             if len(matches) == 1:
                 g = matches[0]
         else:
-            g = self.win._get_group(int(group_id))
+            g = self.win.get_group(int(group_id))
         if g is None or not g.get("fit"):
             return None
 
@@ -1804,7 +1804,7 @@ class ReductionPanel:
             project_dir=self.win.project_dir,
             bind_face=self._reduction_try_bind_face,
         )
-        if self.win._view_frame is not None:
+        if self.win.view_frame is not None:
             self.win.frame_panel.set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
         self.win.frame_panel.restore_frame_combos()
@@ -2254,8 +2254,8 @@ class ReductionPanel:
     def _reduction_detail_text(self, eid: str) -> str:
         rec = self.win.reduction.record_of(eid)
         kind = self.win.reduction.kind_of(eid)
-        if self.win._view_frame is not None:
-            rec = transform_record(kind, rec, self.win._view_frame)
+        if self.win.view_frame is not None:
+            rec = transform_record(kind, rec, self.win.view_frame)
         if kind == "plane" and "distance_mm" in rec:
             return f"offset {rec['distance_mm']:g} mm"
         if kind == "line":
@@ -2330,8 +2330,8 @@ class ReductionPanel:
         line = self.win.reduction.line(eid)
         length = max(self.win.reduction.overlay_mm(eid), 1.0)
         origin, tip = axis_arrow_points(line, length)
-        origin_v = to_view_point(self.win._view_frame, origin)
-        tip_v = to_view_point(self.win._view_frame, tip)
+        origin_v = to_view_point(self.win.view_frame, origin)
+        tip_v = to_view_point(self.win.view_frame, tip)
         d = tip_v - origin_v
         n = float(np.linalg.norm(d))
         if n < 1e-9:
@@ -2389,7 +2389,7 @@ class ReductionPanel:
             self._reduction_actor_names.append(cname)
 
     def _add_aligned_origin_overlay(self, eid: str, *, selected: bool) -> None:
-        pt = to_view_point(self.win._view_frame, self.win.reduction.point(eid))
+        pt = to_view_point(self.win.view_frame, self.win.reduction.point(eid))
         r = max(self.win.reduction.overlay_mm(eid), 6.0)
         if selected:
             r *= 1.4
@@ -2424,7 +2424,7 @@ class ReductionPanel:
         origin = self.win.reduction.point(ALIGNED_ORIGIN_ID)
         size = max(self.win.reduction.overlay_mm(eid), 1.0)
         corners_s = plane_patch_corners(plane, center=origin, size_mm=size)
-        corners = to_view_points(self.win._view_frame, corners_s)
+        corners = to_view_points(self.win.view_frame, corners_s)
         faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
         mesh = pv.PolyData(corners, faces=faces)
         color = RD_ALIGNED.get(eid, RD_PLANE_OFFSET)
@@ -2476,7 +2476,7 @@ class ReductionPanel:
                 corners_s = plane_patch_corners(
                     plane, center=anchor, size_mm=size
                 )
-                corners = to_view_points(self.win._view_frame, corners_s)
+                corners = to_view_points(self.win.view_frame, corners_s)
                 faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
                 mesh = pv.PolyData(corners, faces=faces)
                 rec = self.win.reduction.record_of(eid)
@@ -2510,7 +2510,7 @@ class ReductionPanel:
                 )
                 self._reduction_actor_names.extend([name, edge_name])
                 center = corners.mean(axis=0)
-                tip = to_view_point(self.win._view_frame, 
+                tip = to_view_point(self.win.view_frame, 
                     corners_s.mean(axis=0) + plane.normal * (size * 0.2)
                 )
                 nar = pv.Line(center, tip)
@@ -2530,7 +2530,7 @@ class ReductionPanel:
                 seg = line_segment_points(
                     line, half_length_mm=size, center=anchor
                 )
-                seg = to_view_points(self.win._view_frame, seg)
+                seg = to_view_points(self.win.view_frame, seg)
                 diam = self.win.reduction.overlay_width_mm(eid)
                 if selected:
                     diam *= 1.25
@@ -2561,7 +2561,7 @@ class ReductionPanel:
                         )
                         self._reduction_actor_names.append(cname)
             elif kind == "point":
-                pt = to_view_point(self.win._view_frame, self.win.reduction.point(eid))
+                pt = to_view_point(self.win.view_frame, self.win.reduction.point(eid))
                 r = size * (1.4 if selected else 1.0)
                 mesh = pv.Sphere(radius=r, center=pt.tolist())
                 self.win.plotter.add_mesh(
@@ -2623,7 +2623,7 @@ class ReductionPanel:
             except Exception as e:
                 report_exception(e, "reduction label")
         if label_pts:
-            pts = to_view_points(self.win._view_frame, np.stack(label_pts, axis=0))
+            pts = to_view_points(self.win.view_frame, np.stack(label_pts, axis=0))
             self.win.plotter.add_point_labels(
                 pts,
                 label_text,

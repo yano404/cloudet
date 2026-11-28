@@ -95,7 +95,7 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.across_scans_panel = AcrossScansPanel(self)
         self.project_dir = Path("/tmp/cloudet-reduction-gui-test")
         self.reduction = session or _beam_session()
-        self._view_frame = None
+        self.view_frame = None
         self.status_messages: list[str] = []
         self._status_default = "Ready"
         self.reduction_panel._build_reduction_dock()
@@ -223,7 +223,7 @@ def test_export_aligned_without_view_frame(gui, tmp_path):
     gui._set_combo(gui.rd_frame_axis, "beam_axis")
     gui._set_combo(gui.rd_frame_origin, "beam_on_target")
     gui.reduction_panel.rd_export_frame_cb.setChecked(True)
-    assert gui._view_frame is None
+    assert gui.view_frame is None
     result = gui._build_export_result()
     assert result.aligned is not None
     assert result.frame is not None

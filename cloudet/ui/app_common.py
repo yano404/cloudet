@@ -170,7 +170,7 @@ class AppCommonMixin(WindowState):
         return "compute: numpy"
 
     def _frame_status_text(self) -> str:
-        fr = self._view_frame
+        fr = self.view_frame
         if fr is None:
             return "frame: survey"
         axis = fr.axis_id or "?"
@@ -353,7 +353,7 @@ class AppCommonMixin(WindowState):
             f"= {timing['total_s']:.2f}s"
         )
 
-    def _log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
+    def log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
         self._append_fit_log(self._format_fit_log_line(timing, kind=kind))
 
     def set_settings_dirty(self, dirty: bool):
@@ -386,7 +386,7 @@ class AppCommonMixin(WindowState):
             return
         has_groups = bool(self.groups)
         has_cloud = len(self.full_points) > 0
-        active = self._active_group() is not None
+        active = self.active_group() is not None
         selected = len(self.groups_panel._selected_group_ids()) if self.tree is not None else 0
         self.fit_btn.setEnabled(active and has_cloud)
         self.fit_all_btn.setEnabled(has_groups and has_cloud)

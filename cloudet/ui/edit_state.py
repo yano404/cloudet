@@ -155,15 +155,15 @@ class EditStateMixin(WindowState):
         dirty = sorted({sid for ph in PHASES for sid in model.dirty_sids(phase=ph)})
         return dirty
 
-    def _get_group(self, gid):
+    def get_group(self, gid):
         for g in self.groups:
             if g["id"] == gid:
                 return g
         return None
 
-    def _active_group(self):
+    def active_group(self):
         gid = self.active_group_id
-        return None if gid is None else self._get_group(gid)
+        return None if gid is None else self.get_group(gid)
 
     # ------------------------------------------------------------------
     # fit edits (each is one model command)
@@ -236,7 +236,7 @@ class EditStateMixin(WindowState):
     # GUI-only derived data
     # ------------------------------------------------------------------
 
-    def _aux(self, entry: Mapping) -> dict:
+    def aux(self, entry: Mapping) -> dict:
         """Mutable GUI slot (u–v cache, rectangle …) for a fitted entity."""
         if self._entity_aux is None:
             self._entity_aux = EntityAux()
@@ -244,8 +244,8 @@ class EditStateMixin(WindowState):
         scope = None if model is None else (model.phase, model.open_sid)
         return self._entity_aux.slot(scope, entry)
 
-    def _aux_peek(self, entry: Mapping) -> Mapping:
-        """:meth:`_aux` for reading only: no slot is made, no other slot is pushed out."""
+    def aux_peek(self, entry: Mapping) -> Mapping:
+        """:meth:`aux` for reading only: no slot is made, no other slot is pushed out."""
         if self._entity_aux is None:
             return {}
         model = self.model

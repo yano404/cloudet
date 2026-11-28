@@ -14,7 +14,7 @@ that way, statically:
   each attribute has one writer module;
 - no ``hasattr`` / ``getattr(self, "x")`` probing;
 - the open cloud is replaced only by ``WindowState._set_cloud`` /
-  ``_attach_to_cloud``; docks the workspace finds by name live on the window.
+  ``attach_to_cloud``; docks the workspace finds by name live on the window.
 """
 
 from __future__ import annotations
@@ -210,7 +210,7 @@ def test_no_attribute_probing_on_self():
 
 
 def test_open_cloud_has_one_owner():
-    owned = {"_cloud", "full_points", "grid", "_base_display_xyz", "cloud_path"}
+    owned = {"_cloud", "full_points", "grid", "base_display_xyz", "cloud_path"}
     bad = []
     for path, tree in _modules():
         if path.name == "window_state.py":
@@ -218,7 +218,7 @@ def test_open_cloud_has_one_owner():
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and node.attr in owned:
                 bad.append(f"{path.name}:{node.lineno} .{node.attr} =")
-    assert not bad, "use _set_cloud / _attach_to_cloud:\n" + "\n".join(bad)
+    assert not bad, "use _set_cloud / attach_to_cloud:\n" + "\n".join(bad)
 
 
 def test_docks_named_by_the_workspace_live_on_the_window():
@@ -417,13 +417,13 @@ def test_view_notifications_inside_a_batch_sync_once_at_its_end_then_what_waited
     w = _view_state(log)
     with w._view_batch():
         w.view_inputs_changed()
-        w._after_view_sync(lambda: log.append("camera"))
+        w.after_view_sync(lambda: log.append("camera"))
         w.view_inputs_changed()
         assert log == []
     assert log == ["prepare", "sync", "camera"]
     log.clear()
     with w._view_batch():
-        w._after_view_sync(lambda: log.append("labels"))  # nothing changed: what waited still runs
+        w.after_view_sync(lambda: log.append("labels"))  # nothing changed: what waited still runs
     assert log == ["labels"]
 
 
@@ -438,7 +438,7 @@ def test_a_notification_during_a_sync_syncs_again_and_none_nests():
         if n["sync"] == 1:
             w.view_inputs_changed()  # e.g. display points attached while preparing
             with w._view_batch():
-                w._after_view_sync(lambda: log.append("after"))
+                w.after_view_sync(lambda: log.append("after"))
         log.append(f"sync{n['sync']}-end")
 
     w._view_sync = sync
@@ -457,7 +457,7 @@ def test_a_failed_sync_drops_what_waited_for_it_and_a_batch_raises_its_own_error
     with pytest.raises(RuntimeError, match="drawing failed"):
         with w._view_batch():
             w.view_inputs_changed()
-            w._after_view_sync(lambda: log.append("camera"))
+            w.after_view_sync(lambda: log.append("camera"))
     assert not w._view_running and w._view_after == () and "camera" not in log
     with pytest.raises(KeyError, match="the batch's own"):  # not the sync's failure
         with w._view_batch():

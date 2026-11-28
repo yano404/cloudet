@@ -159,7 +159,7 @@ class CircularFeaturePanel:
     def sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
             return
-        g = self.win._active_group()
+        g = self.win.active_group()
         ok = (
             g is not None
             and not self.win.uv_panel.residual_map_prefers_cylinder(g)
@@ -175,9 +175,9 @@ class CircularFeaturePanel:
 
     def _feature_face(self, g: dict, p: dict, side: int):
         """``(frame, cloud)`` for the active face in its u–v map frame."""
-        if self.win._aux(p).get("uv") is None and self.win.uv_panel.ensure_plane_uv(g, p) is None:
+        if self.win.aux(p).get("uv") is None and self.win.uv_panel.ensure_plane_uv(g, p) is None:
             raise UserError("u–v map missing; Fit the plane again first")
-        basis = self.win._aux(p)["uv_basis"]
+        basis = self.win.aux(p)["uv_basis"]
         plane = plane_from_json(p)
         center = np.asarray(basis["center"], dtype=np.float64)
         origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
@@ -215,7 +215,7 @@ class CircularFeaturePanel:
         return res, s, frame
 
     def _feature_target(self) -> tuple[dict, dict]:
-        g = self.win._active_group()
+        g = self.win.active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
         if self.win.uv_panel.residual_map_prefers_cylinder(g):
@@ -361,7 +361,7 @@ class CircularFeaturePanel:
         """The group and plane the candidates were found on (not the active
         ones: the user may have selected another face meanwhile)."""
         sid, gid, plane_index = self._feat_target
-        g = self.win._get_group(gid) if sid == self.win.open_scan else None
+        g = self.win.get_group(gid) if sid == self.win.open_scan else None
         p = None if g is None else next(
             (x for x in (g.get("fit") or {}).get("planes") or [] if int(x.get("plane_index", 0)) == plane_index), None
         )
@@ -508,11 +508,11 @@ class CircularFeaturePanel:
         view = self.win._uv_view
         if view is None or view.get("kind") != "plane":
             return
-        g = self.win._active_group()
+        g = self.win.active_group()
         p = self.win.uv_panel.active_plane_entry()
-        if g is None or p is None or self.win._aux(p).get("uv_basis") is None:
+        if g is None or p is None or self.win.aux(p).get("uv_basis") is None:
             return
-        basis = self.win._aux(p)["uv_basis"]
+        basis = self.win.aux(p)["uv_basis"]
         c0 = np.asarray(basis["center"], dtype=np.float64)
         bu = np.asarray(basis["u"], dtype=np.float64)
         bv = np.asarray(basis["v"], dtype=np.float64)

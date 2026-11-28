@@ -1,4 +1,4 @@
-"""Survey ↔ view coordinates (stateless; the frame is ``win._view_frame``, set by the FRAME card).
+"""Survey ↔ view coordinates (stateless; the frame is ``win.view_frame``, set by the FRAME card).
 
 The 3D view may show the survey data in an aligned frame (Reduction FRAME →
 Align Z). Data stays in survey coordinates; what is drawn, and what a click
