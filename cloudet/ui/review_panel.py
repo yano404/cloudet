@@ -744,7 +744,7 @@ class ReviewPanel:
 
     def build_dock(self) -> None:
         import pyqtgraph as pg
-        from pyvistaqt import QtInteractor
+        from cloudet.ui.qt_helpers import make_vtk_view
 
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         dock = QDockWidget("Review", self.win)
@@ -838,7 +838,7 @@ class ReviewPanel:
         self.zoom_host = QWidget()
         self.zoom_host_lay = QVBoxLayout(self.zoom_host)
         self.zoom_host_lay.setContentsMargins(0, 0, 0, 0)
-        self.zoom = QtInteractor(self.zoom_host)
+        self.zoom = make_vtk_view(self.zoom_host)
         self.zoom.set_background("white")
         self.zoom.setMinimumSize(200, 140)
         self._zoom_style()

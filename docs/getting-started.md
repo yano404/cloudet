@@ -27,33 +27,18 @@ cloudet --version                   # print version
 cloudet --cloud /path/to/scan.ply   # launch the GUI
 ```
 
-`pytest` includes real-window scenarios (`tests/test_app_window_e2e.py`) on
-macOS (`QT_QPA_PLATFORM=cocoa`) or Linux with a display; `CLOUDET_GUI_E2E=0`
-skips them.
+`pytest` includes real-window scenarios (`tests/test_app_window_e2e.py`): the whole window (every
+dock, the VTK views, the dialogs) is built and driven with Qt's `offscreen` platform, VTK drawing off
+screen (`cloudet.ui.qt_helpers.make_vtk_view`). Nothing is shown on any screen, so they run while you work
+and on machines without a display; `CLOUDET_GUI_E2E=0` skips them. A GitHub Actions workflow
+(`.github/workflows/tests.yml`) runs the unit tests on Windows and macOS for pushes to `main` and for pull
+requests.
 
-### Real windows without taking your focus (macOS)
-
-The real-window scenarios open dozens of windows. They run with
-`CLOUDET_BACKGROUND=1` (set by the test itself), so you can keep working in
-another application meanwhile: Qt does not turn the Python process into a
-foreground application, its activation policy is *accessory*, every
-top-level window is shown without activating, and NSApplication's activation
-calls do nothing (a modal dialog asks Cocoa to activate the process, which
-succeeds when the terminal that launched it is the active application; see
-`cloudet/ui/background.py`; `CLOUDET_BACKGROUND_LOG=1` reports each blocked call).
-VTK still renders and windows can still be grabbed.
-
-- Everyday runs (while editing): `CLOUDET_GUI_E2E=0 python -m pytest tests -q`.
-- The real-window scenarios once, at a checkpoint (before a commit):
-  `python -m pytest tests/test_app_window_e2e.py -q`.
-- A screenshot script, or the app itself, without taking the focus:
-  `CLOUDET_BACKGROUND=1 QT_QPA_PLATFORM=cocoa python script.py` (the script
-  calls `prepare_background()` before making its `QApplication` and
-  `keep_in_background(app)` right after, as `tests/app_scenarios.py` does).
-- To check that nothing took the focus, watch the frontmost application
-  meanwhile: `lsappinfo info -only name "$(lsappinfo front)"`. A GitHub Actions workflow (`.github/workflows/tests.yml`) runs
-the unit tests on Windows and macOS for pushes to `main` and for pull
-requests; the real-window scenarios run locally only.
+A script that builds the window (a screenshot, a benchmark) runs the same way:
+`QT_QPA_PLATFORM=offscreen python script.py`; grab the window with `win.grab()` and each VTK view with
+`view.screenshot(...)`. Qt's offscreen platform draws widgets with its own fonts and style, not macOS's:
+for judging how the screen looks on a Mac, take the screenshot with `QT_QPA_PLATFORM=cocoa` (its window
+is shown while it runs).
 
 ## GPU setup (optional)
 

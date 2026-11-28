@@ -17,9 +17,6 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from cloudet.ui.background import keep_in_background, prepare_background
-
-prepare_background()  # before Qt makes the application
 from PySide6.QtWidgets import QApplication
 
 from cloudet.core.plyio import write_ply_xyz
@@ -28,7 +25,6 @@ from cloudet.registration.multiscan import load_phase_docs
 from cloudet.registration.scans import save_scans
 
 APP = QApplication.instance() or QApplication([])
-keep_in_background(APP)  # CLOUDET_BACKGROUND=1 (tests/test_app_window_e2e.py): never the user's focus
 
 
 def _window(project: Path, cloud: Path | None = None):
@@ -1626,6 +1622,8 @@ def every_button(tmp: Path) -> None:
         "Align Z": "needs an axis line, built by a reduction step",
         "Survey": "follows Align Z",
         "<": "needs a nearer surface on the view ray than the picked one",
+        "ScrollLeftButton": "a tab bar's scroll arrow (Qt's own): there only when the tabs do not fit (Qt "
+                            "offscreen's fonts are wider), and the left one is disabled at the first tab",
     }
     in_register = {">": "Review's next candidate: needs a pick in Register (review_register presses it)",
                    "Restore previous": "needs an adjustment before the one Adjust made here "

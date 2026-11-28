@@ -1,9 +1,8 @@
 """Real-window scenarios (tests/app_scenarios.py), each in its own process.
 
-The full window needs a Qt platform that can host the VTK widget, so these run
-only where one is available: macOS (``cocoa``) or Linux with a display
-(``xcb``). Set ``CLOUDET_GUI_E2E=0`` to skip them. They run with ``CLOUDET_BACKGROUND=1``
-(cloudet/ui/background.py): the windows open without taking the user's focus.
+The whole window (every dock, the VTK views, the dialogs) is built and driven with Qt's ``offscreen``
+platform: nothing is shown on any screen, so they run while you work and on machines without a display.
+VTK draws off screen (cloudet.ui.qt_helpers.make_vtk_view). Set ``CLOUDET_GUI_E2E=0`` to skip them.
 """
 
 from __future__ import annotations
@@ -21,19 +20,7 @@ pytest.importorskip("pyvistaqt")
 SCRIPT = Path(__file__).with_name("app_scenarios.py")
 
 
-def _platform() -> str | None:
-    if os.environ.get("CLOUDET_GUI_E2E") == "0":
-        return None
-    if sys.platform == "darwin":
-        return "cocoa"
-    if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
-        return "xcb"
-    return None
-
-
-PLATFORM = _platform()
-# passed on to the scenarios: the autouse fixture clears CLOUDET_* from this process before each test
-_PASS_ON = {k: os.environ[k] for k in ("CLOUDET_FOCUS_TRACE", "CLOUDET_BACKGROUND_LOG") if k in os.environ}
+PLATFORM = None if os.environ.get("CLOUDET_GUI_E2E") == "0" else "offscreen"
 
 
 @pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
@@ -48,7 +35,7 @@ _PASS_ON = {k: os.environ[k] for k in ("CLOUDET_FOCUS_TRACE", "CLOUDET_BACKGROUN
     ],
 )
 def test_app_window_scenario(scenario):
-    env = {**os.environ, **_PASS_ON, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
+    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM}
     proc = subprocess.run(
         [sys.executable, "-X", "faulthandler", str(SCRIPT), scenario],
         env=env,
@@ -65,7 +52,7 @@ def test_app_window_scenario(scenario):
 @pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
 def test_a_scenario_fails_on_an_exception_outside_guard():
     """The scenarios' own process installs the same hooks as tests/conftest.py."""
-    env = {**os.environ, **_PASS_ON, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
+    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM}
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "unguarded_slot"], env=env, capture_output=True, text=True, timeout=300
     )

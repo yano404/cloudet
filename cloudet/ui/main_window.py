@@ -35,7 +35,6 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget
 
-from pyvistaqt import QtInteractor
 
 from cloudet.core.array_backend import set_default_backend
 from cloudet.reduction.frame import RigidFrame
@@ -51,7 +50,7 @@ from cloudet.ui.faces_panel import FacesPanel
 from cloudet.ui.review_panel import ReviewPanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.icons import app_icon
-from cloudet.ui.qt_helpers import install_qt_message_filter
+from cloudet.ui.qt_helpers import install_qt_message_filter, make_vtk_view
 from cloudet.ui.reduction_panel import ReductionPanel
 from cloudet.ui.registration_panel import RegistrationPanel
 from cloudet.ui.render_panel import RenderPanel
@@ -113,7 +112,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         central = QWidget()
         vlay = QVBoxLayout(central)
         vlay.setContentsMargins(0, 0, 0, 0)
-        self.plotter = QtInteractor(central)
+        self.plotter = make_vtk_view(central)
         self._install_render_hold()
         vlay.addWidget(self.plotter)
         self.setCentralWidget(central)
@@ -190,12 +189,8 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
 
 def run_cloudet_qt(project_dir: str, cloud_path: str | None = None) -> None:
     """Launch the cloudet Qt application."""
-    from cloudet.ui.background import keep_in_background, prepare_background
-
     install_qt_message_filter()
-    prepare_background()  # CLOUDET_BACKGROUND=1: screenshots and tests never take the user's focus
     app = QApplication.instance() or QApplication([])
-    keep_in_background(app)
     app.setApplicationName("cloudet")
     app.setApplicationDisplayName("cloudet")
     icon = app_icon()

@@ -58,3 +58,28 @@ def route_vtk_messages_to_file(path: Path) -> Path | None:
     except Exception:
         return None
     return path
+
+
+def make_vtk_view(parent):
+    """The VTK view (pyvistaqt QtInteractor) for ``parent``.
+
+    With Qt's ``offscreen`` platform (tests, screenshots: nothing is shown on the screen) there is no
+    native window to draw into: VTK renders off screen, into a render window that does not take Qt's
+    window id (pyvistaqt hands it to VTK, which would read it as a Cocoa view and crash).
+    """
+    from PySide6.QtGui import QGuiApplication
+    from pyvistaqt import QtInteractor
+
+    if QGuiApplication.platformName() != "offscreen":
+        return QtInteractor(parent)
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow
+
+    class _OffscreenRenderWindow(vtkRenderWindow):
+        def SetWindowInfo(self, info):  # noqa: N802 (VTK's name): no native window to take
+            pass
+
+    rw = _OffscreenRenderWindow()
+    rw.SetOffScreenRendering(1)  # the interactor is set up as usual (picking needs it), only drawing is off screen
+    view = QtInteractor(parent, rw=rw)
+    view.ren_win.SetOffScreenRendering(1)
+    return view
