@@ -93,8 +93,9 @@ def _exact(case, full, **kw):
         out["edge 0"] = edge_prediction_test(b, case["edges"][0], scales(b).get("edges", 1.0))
     obs = case["markers"].observations
     cone = next(i for i, o in enumerate(obs) if o.kind != "sticker")
-    for label, i in (("a cone", cone),) + ((("a sticker", next(i for i, o in enumerate(obs) if o.kind == "sticker")),)
-                                          if case["photo"] is not None else ()):
+    # a sticker of scan b (moved by a large rotation in the moved-frame test: its normal must turn with it)
+    sticker = next((i for i, o in enumerate(obs) if o.kind == "sticker" and o.scan == "b"), None)
+    for label, i in (("a cone", cone),) + ((("a sticker", sticker),) if case["photo"] is not None else ()):
         o = obs[i]
         b = _adjust(dict(case, markers=replace(case["markers"], observations=obs[:i] + obs[i + 1:])), **dict(kw))
         k = next(k for k in full.kinds if isinstance(k, MarkerObservation) and (k.scan, k.marker) == (o.scan, o.marker))
@@ -144,3 +145,65 @@ def test_the_frame_and_the_origin_change_nothing(kind):
         for key, t0 in _exact(case, a, **dict(kw)).items():
             r0 = ref_exact[key]
             assert t0.chi2 == pytest.approx(r0.chi2, rel=tol["chi2"], abs=tol["chi2"]) and t0.dof == r0.dof, (label, key)
+
+
+# --------------------------------------------------------------------------- each scan's own frame moved
+
+
+def _move_scans(case, D: dict):
+    """The same survey with scan s's exported frame moved by D[s] (x' = D x): its points and normals,
+    the edges' transforms and information (target frame about its origin). Scan a (fixed) is not moved,
+    so the common frame and the photogrammetry's start stay."""
+    from cloudet.registration.adjust import PairEdge
+
+    def moved_obs(o):
+        M = D.get(o.scan, np.eye(4))
+        R = M[:3, :3]
+
+        def pt(x):
+            return None if x is None else tuple(R @ np.asarray(x, float) + M[:3, 3])
+
+        return replace(o, xyz=pt(o.xyz), face_xyz=pt(o.face_xyz), xyz_detect=pt(o.xyz_detect),
+                       normal=None if o.normal is None else tuple(R @ np.asarray(o.normal, float)))
+
+    markers = replace(case["markers"], observations=[moved_obs(o) for o in case["markers"].observations])
+    edges = []
+    for e in case["edges"]:
+        Ds, Dt = D.get(e.source, np.eye(4)), D.get(e.target, np.eye(4))
+        B = np.zeros((6, 6))
+        B[:3, :3] = B[3:, 3:] = Dt[:3, :3]  # a twist about the origin, in the target's frame, turned with it
+        p = np.asarray(e.information_origin)
+        edges.append(PairEdge(e.source, e.target, Dt @ e.transform @ np.linalg.inv(Ds), B @ e.information @ B.T,
+                              information_origin=tuple(Dt[:3, :3] @ p + Dt[:3, 3])))
+    return dict(case, markers=markers, edges=edges)
+
+
+@pytest.mark.parametrize("kind", ["cones", "stickers", "edges", "photogrammetry"])
+def test_moving_one_scans_own_frame_changes_nothing(kind):
+    """Large rotations and shifts of the scans' own frames (the frames really differ, unlike the
+    synthetic survey's 0.03°): every relative pose (brought back) and every quick and exact test
+    stays. A Jacobian taken in the wrong scan's frame or a normal not turned with its scan shows."""
+    from test_registration_photogrammetry import TRUE_POSES
+
+    from cloudet.registration.se3 import make_transform, so3_exp
+
+    case = _kinds()[kind]
+    D = {"b": make_transform(so3_exp([0.6, -0.9, 0.4]), [3000.0, -1200.0, 800.0]),
+         "c": make_transform(so3_exp([-1.1, 0.3, 0.8]), [-2500.0, 900.0, 4000.0])}
+    moved = _move_scans(case, D)
+    start = {s: T @ np.linalg.inv(D.get(s, np.eye(4))) for s, T in TRUE_POSES.items()}  # near the answer
+    a0 = _adjust(case, scans=case["scans"])
+    a1 = _adjust(moved, scans=case["scans"], initial_transforms=start)
+    for s1, s2 in (("a", "b"), ("b", "c"), ("a", "c")):
+        back = np.linalg.inv(D.get(s1, np.eye(4))) @ _relative(a1, s1, s2) @ D.get(s2, np.eye(4))
+        np.testing.assert_allclose(back[:3, :3], _relative(a0, s1, s2)[:3, :3], atol=TOL["rotation"])
+        np.testing.assert_allclose(back[:3, 3], _relative(a0, s1, s2)[:3, 3], atol=TOL["translation_mm"])
+    q0, q1 = _quick(a0), _quick(a1)
+    assert q0.keys() == q1.keys()
+    for key, t0 in q0.items():
+        if t0 is not None:
+            assert q1[key].chi2 == pytest.approx(t0.chi2, rel=TOL["chi2"], abs=TOL["chi2"]) and q1[key].dof == t0.dof, key
+    e0 = _exact(case, a0, scans=case["scans"])
+    e1 = _exact(moved, a1, scans=case["scans"], initial_transforms=start)
+    for key, t0 in e0.items():
+        assert e1[key].chi2 == pytest.approx(t0.chi2, rel=TOL["chi2"], abs=TOL["chi2"]) and e1[key].dof == t0.dof, key

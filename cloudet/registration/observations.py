@@ -36,6 +36,7 @@ from cloudet.registration.se3 import (
     shift_information,
     skew,
     so3_exp,
+    translate,
 )
 
 __all__ = [
@@ -96,6 +97,12 @@ class Linear:
     J: np.ndarray
     weights: list
     units: list
+
+    def __post_init__(self) -> None:
+        # the normal equations add J's columns at cols with fancy indexing: a column twice would be
+        # overwritten, not added (two parts of one kind on the same unknowns must be summed first)
+        if len(set(self.cols)) != len(self.cols):
+            raise ValueError("an observation's Jacobian names an unknown twice")
 
     @property
     def W(self) -> np.ndarray:
@@ -373,19 +380,31 @@ class EdgeObservation(_Kind):
                                          _rank(self.H), test))
 
     def prediction_test(self, b: Solution, weight_scale: float):
-        """Against adjustment ``b`` made without the edge, only in the directions it observes (the rank
-        of its information); its covariance ``information⁻¹ / weight_scale``. None when a scan is not
-        in ``b`` or the edge observes nothing."""
+        """Against adjustment ``b`` made without the edge, in the frame its information is given in: the
+        target's exported frame about the edge's information origin p (there the information applies as
+        given, and its rank is read reliably), only in the directions it observes; its covariance
+        ``information⁻¹ / weight_scale``. None when a scan is not in ``b`` or the edge observes nothing."""
+        from cloudet.registration.se3 import pose_from_shifted_frames
+
         if self.source not in b.T or self.target not in b.T:
             return None
-        Tij = pose_in_shifted_frames(self.edge.transform, b.o)
-        H = weight_scale * shift_information(self.edge.information, self.edge.information_origin, b.o)
+        p = np.asarray(self.edge.information_origin, dtype=np.float64)
+        Ti = pose_in_shifted_frames(pose_from_shifted_frames(b.T[self.source], b.o), p)
+        Tj = pose_in_shifted_frames(pose_from_shifted_frames(b.T[self.target], b.o), p)
+        gap = relative_pose_residual(Ti, pose_in_shifted_frames(self.edge.transform, p), Tj)
+        H = weight_scale * self.edge.information
         w, U = np.linalg.eigh(0.5 * (H + H.T))
         seen = w > w.max() * 1e-12 if w.size and w.max() > 0 else np.zeros(6, dtype=bool)
         if not seen.any():
             return None
-        gap = relative_pose_residual(b.T[self.source], Tij, b.T[self.target])
-        cols, J = _dense(self._blocks(b))
+        # a correction twist (about b's origin, b's frame) seen in the target's frame about p
+        A = adjoint_of(translate(-p) @ np.linalg.inv(pose_from_shifted_frames(b.T[self.target], b.o)) @ translate(b.o))
+        blocks = []
+        if self.source in b.scan_col:
+            blocks.append((b.scan_col[self.source], A))
+        if self.target in b.scan_col:
+            blocks.append((b.scan_col[self.target], -A))
+        cols, J = _dense(blocks)
         Us = U[:, seen]
         C_obs = Us @ np.diag(1.0 / w[seen]) @ Us.T
         return prediction_test(gap, J, cols, C_obs, b.Ninv, observed=Us)

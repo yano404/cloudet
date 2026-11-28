@@ -184,11 +184,14 @@ from cloudet.registration.scans import save_scans  # noqa: E402
 HELD = RegistrationParams(variance_components=False, photogrammetry_fixed_scale=True)
 
 
-def _project(root):
+def _project(root, photo_covariance=None):
+    """``photo_covariance``: every point's 3×3 covariance (default: σ 0.1 mm in each axis)."""
     scans, markers, names, xyz, _edges_ = _case()
     save_scans(root, scans)
     save_markers(root, markers)
-    save_photogrammetry(root, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p)) for k, p in enumerate(xyz)], sigma_mm=0.1))
+    cov = None if photo_covariance is None else tuple(map(tuple, np.asarray(photo_covariance, float)))
+    save_photogrammetry(root, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p), covariance=cov) for k, p in enumerate(xyz)],
+                                       sigma_mm=0.1))
     adjust_project(root, HELD, EdgeSet())  # the stickers' frame, for matching
     match_project(root, HELD)
     return root
@@ -448,3 +451,42 @@ def test_a_photogrammetry_matched_again_in_another_frame_starts_from_the_new_mat
     match_project(root, HELD)
     a = adjust_project(root, photo, EdgeSet()).adjustment
     assert max(float(np.linalg.norm(d.displacement)) for d in a.scans.values()) < 5.0
+
+
+def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
+    """The exact check's values with variance components (photogrammetry, stickers normal / in face,
+    cones each weighed ≠ 1): the photogrammetry points, the stickers no other scan sees (predicted by
+    their point, its weight scaled) and the cones. Pinned at the refactor of the observations
+    (decisions D56): a weight scale left out or a point's covariance not turned changes them."""
+    from cloudet.registration.run import leave_one_out
+
+    root = _project(tmp_path)
+    vc = replace(HELD, variance_components=True)
+    a = adjust_project(root, vc, EdgeSet()).adjustment
+    scales = {k: c.weight_scale for k, c in a.classes.items()}
+    assert all(abs(s - 1.0) > 0.05 for s in scales.values()), scales  # every class weighs ≠ 1 here
+    res = leave_one_out(root, vc)
+    got = {**{k: v["chi2"] for k, v in res["photogrammetry"].items()},
+           **{k: v["chi2"] for k, v in res["observations"].items()}}
+    pinned = {"P00": 1.6384, "P01": 3.5835, "P02": 1.8633, "P03": 1.2072, "P04": 3.2788, "a/Sa5": 3.542,
+              "a/T0": 8.7991, "a/T1": 4.0727, "b/Sb3": 1.8507, "b/T0": 5.1159, "b/T1": 0.3475, "c/Sc7": 1.231,
+              "c/T0": 2.3649, "c/T1": 4.9769}
+    for k, v in pinned.items():
+        assert got[k] == pytest.approx(v, abs=2e-4), k
+
+
+def test_the_exact_check_turns_an_anisotropic_point_into_the_common_frame(tmp_path):
+    """The same with each photogrammetry point's σ different along its axes (as the delivered CSV): its
+    covariance must be turned into the common frame where it is compared (pinned, D56)."""
+    from cloudet.registration.run import leave_one_out
+
+    root = _project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
+    vc = replace(HELD, variance_components=True)
+    adjust_project(root, vc, EdgeSet())
+    res = leave_one_out(root, vc)
+    got = {**{k: v["chi2"] for k, v in res["photogrammetry"].items()},
+           **{k: v["chi2"] for k, v in res["observations"].items()}}
+    pinned = {"P00": 1.665, "P01": 3.575, "P02": 1.842, "P03": 1.2074, "P04": 3.2907, "a/Sa5": 3.5467,
+              "a/T0": 8.7867, "b/Sb3": 1.8618, "b/T0": 5.1118, "c/Sc7": 1.2217, "c/T0": 2.3648}
+    for k, v in pinned.items():
+        assert got[k] == pytest.approx(v, abs=2e-4), k
