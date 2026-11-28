@@ -8,7 +8,8 @@ import pytest
 pytest.importorskip("open3d")
 
 from cloudet.registration import Scan, ScanSet  # noqa: E402
-from cloudet.registration.adjust import _rank, adjust  # noqa: E402
+from cloudet.registration.adjust import adjust  # noqa: E402
+from cloudet.registration.se3 import information_rank as _rank  # noqa: E402
 from cloudet.registration.icp import pair_icp  # noqa: E402
 from cloudet.registration.se3 import apply, make_transform, so3_exp, so3_log  # noqa: E402
 

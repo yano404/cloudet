@@ -30,6 +30,7 @@ import numpy as np
 from cloudet.registration.markers import DEFAULT_CLASS
 from cloudet.registration.se3 import (
     adjoint_of,
+    information_rank,
     pose_in_shifted_frames,
     relative_pose_residual,
     rotate_point_blocks,
@@ -346,9 +347,7 @@ class EdgeObservation(_Kind):
         return self.edge.target
 
     def classes(self) -> list:
-        from cloudet.registration.adjust import _rank
-
-        return [(EDGES, 1, _rank(self.edge.information))]  # the rank does not depend on the origin
+        return [(EDGES, 1, information_rank(self.edge.information))]  # the rank does not depend on the origin
 
     def ties(self, by_marker: dict) -> list:
         return [{self.source, self.target}]
@@ -372,12 +371,11 @@ class EdgeObservation(_Kind):
         return Linear(e, cols, J, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
     def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
-        from cloudet.registration.adjust import EdgeResidual, _rank
-
+        from cloudet.registration.adjust import EdgeResidual
         test = tests[0] if tests else None
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
         ctx["edges"].append(EdgeResidual(self.source, self.target, e, float(e @ (sol.scale[EDGES] * self.H) @ e),
-                                         _rank(self.H), test))
+                                         information_rank(self.H), test))
 
     def prediction_test(self, b: Solution, weight_scale: float):
         """Against adjustment ``b`` made without the edge, in the frame its information is given in: the

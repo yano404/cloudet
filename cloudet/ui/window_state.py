@@ -46,6 +46,34 @@ class WindowSignals(QObject):
     reduction_changed = Signal()
     edit_state_changed = Signal(object)
 
+    # A listener's exception would stop at Qt (sys.excepthook) and the action that changed the state
+    # would carry on as if it had succeeded. Panels connect with listen() and the state's owner emits
+    # with notify(): every listener runs, then the first exception is raised again in the notifier,
+    # where guard reports it like any error of the action (the review of stage 3).
+    _caught: list | None = None
+
+    def listen(self, signal, slot) -> None:
+        """Connect ``slot`` to ``signal`` (one of the above) so that its errors reach :meth:`notify`."""
+        def run(*args):
+            try:
+                slot(*args)
+            except BaseException as e:  # noqa: BLE001 - handed to the notifier, raised there
+                if self._caught is None:
+                    raise
+                self._caught.append(e)
+
+        signal.connect(run)
+
+    def notify(self, signal, *args) -> None:
+        """Emit ``signal``; raise the first exception any listener raised (after all have run)."""
+        outer, self._caught = self._caught, []
+        try:
+            signal.emit(*args)
+        finally:
+            caught, self._caught = self._caught, outer
+        if caught:
+            raise caught[0]
+
 
 def _no_points() -> np.ndarray:
     a = np.zeros((0, 3))
@@ -95,6 +123,7 @@ class WindowState:
     settings: Any = None
     model: Any = None  # ProjectModel (EditStateMixin)
     project_root: Path | None = None
+    old_single_project: bool = False  # the folder is an older single-scan project (not read; D57)
     scans: Any = None
     registration_doc: Any = None
     workspace: str = ""
@@ -106,7 +135,7 @@ class WindowState:
 
     @property
     def open_scan(self) -> str | None:
-        """The open scan of a multi-scan project (None in a single-scan project)."""
+        """The open scan (None before the project's model exists, or with no scan)."""
         if self.model is None:
             return None
         return self.model.open_sid

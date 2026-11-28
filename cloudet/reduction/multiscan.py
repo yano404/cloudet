@@ -644,9 +644,12 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
         return f"groups saved again since: {', '.join(changed)}; run cloudet reduce again"
     now = registration_record(root)
     if used.get("transforms_sha256") is None:  # made without a registration (one scan, held fixed)
-        if now["transforms_sha256"] is None:
-            return None
-        return f"a registration was made since ({now['created']}); run cloudet reduce again"
+        if now["transforms_sha256"] is not None:
+            return f"a registration was made since ({now['created']}); run cloudet reduce again"
+        lone = unc.get("lone_scan")
+        if lone is not None and _lone_scan(root) != lone:
+            return f"the scan held fixed ({lone}) is no longer the project's only enabled scan; run cloudet reduce again"
+        return None
     if now["transforms_sha256"] is None:
         return "the project has no registration any more (transforms.json missing)"
     if (used.get("transforms_sha256"), used.get("covariance_sha256")) != (now["transforms_sha256"], now["covariance_sha256"]):
@@ -814,6 +817,7 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
         if why:
             notes.append(f"photogrammetry share not given: {why}")
     used = {"registration": registration_record(root),  # taken with the inputs, not after computing
+            **({"lone_scan": lone} if lone is not None else {}),
             "groups": {r.key: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
                        for rs in resolved.values() for r in rs}}
     warnings = _icp_overlap_warnings(root, params, resolved, pose)

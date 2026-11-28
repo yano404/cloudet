@@ -153,7 +153,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         if cloud_path:
             self.guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
         self.groups_panel.update_project_labels()
-        self.signals.project_changed.emit()
+        self.signals.notify(self.signals.project_changed)
 
     def _prepare_view_inputs(self) -> None:
         """Derived data the 3D view draws: the open cloud's display points for the current settings

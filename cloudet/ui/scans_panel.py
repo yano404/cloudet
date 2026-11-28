@@ -174,8 +174,8 @@ class MultiScanPanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
-        win.signals.registration_changed.connect(self.ms_on_transforms_changed)
-        win.signals.edit_state_changed.connect(self._ms_on_edit_state_changed)
+        win.signals.listen(win.signals.registration_changed, self.ms_on_transforms_changed)
+        win.signals.listen(win.signals.edit_state_changed, self._ms_on_edit_state_changed)
 
     # At most one decoded cloud besides the open scan (point-budget capped).
     _MS_CLOUD_CACHE_MAX = 1
@@ -329,6 +329,7 @@ class MultiScanPanel:
         )
         detection = lambda: self.win.settings.detection  # noqa: E731
         old_single = not (is_multiscan(path) or is_new_project(path))  # an older single-scan project: not read
+        self.win.old_single_project = old_single
         self.win.project_root = Path(path)
         self.win.scans = load_scans(path) or ScanSet()
         repo = DiskGroupRepository(
@@ -362,7 +363,7 @@ class MultiScanPanel:
             self.win.status("new project: add point clouds under PROJECT → Add scans")
         self._markers_refresh(reload_disk=True)
         self.win.registration_panel.reload_registration()
-        self.win.signals.project_changed.emit()
+        self.win.signals.notify(self.win.signals.project_changed)
 
     def _ms_open_first_scan(self, n: int) -> None:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
@@ -526,7 +527,9 @@ class MultiScanPanel:
             self._ms_fill_scan_list()
             self._ms_draw_overlays()
         if phase == PHASE_MEASURE:
-            if not self.ms_transforms:
+            if not self.ms_transforms and len(self.project_scan_ids()) == 1:
+                self.win.status("Measure — one scan: it is the frame (no registration needed)")
+            elif not self.ms_transforms:
                 self.win.status(
                     "Measure — no registration yet; overlays stay as exported. "
                     "Align in Register first."
@@ -733,7 +736,7 @@ class MultiScanPanel:
                 f"{sid} ({phase}): {len(self.win.groups)} groups (index only; "
                 f"Open to load {cloud.name})"
             )
-        self.win.signals.open_scan_changed.emit()
+        self.win.signals.notify(self.win.signals.open_scan_changed)
 
     def _ms_camera(self):
         if self.win._view_frame is not None or not len(self.win.full_points):
@@ -806,6 +809,7 @@ class MultiScanPanel:
             if not proposed:
                 return []
         self.win.scans = add_scans(self.win.project_root, proposed)
+        self.win.old_single_project = False  # it is a multi-scan project now (the user added scans)
         self._ms_fill_scan_list()
         self._ms_sync_actions()
         self.win.registration_panel.reload_registration()
@@ -814,6 +818,7 @@ class MultiScanPanel:
         self.win.status(f"added {len(ids)} scans: {', '.join(ids)}")
         if self.win.open_scan is None:
             self._ms_switch(ids[0])
+        self.win.signals.notify(self.win.signals.project_changed)  # its scans changed
         return ids
 
     def _ms_edit_scans(self, proposed):
@@ -822,7 +827,10 @@ class MultiScanPanel:
         dlg.setWindowTitle("Add scans")
         lay = QVBoxLayout(dlg)
         note = QLabel(
-            "The clouds are referenced where they are (paths relative to the project folder "
+            ("This folder is an older single-scan project: adding scans makes it a multi-scan project "
+             "(its groups/ stay where they are and are not read; Import copies them into a scan).\n"
+             if self.win.old_single_project else "")
+            + "The clouds are referenced where they are (paths relative to the project folder "
             "are written to scans.json). Edit an id by double-clicking it."
         )
         note.setWordWrap(True)
@@ -853,7 +861,12 @@ class MultiScanPanel:
         return None
 
     def _ms_open_cloud(self, cloud: str | Path) -> None:
-        """Startup ``--cloud`` in a multi-scan project: open its scan, adding it if new."""
+        """Startup ``--cloud``: open its scan, adding it if new. Not in an older single-scan project's
+        folder: that would make it a multi-scan project unasked (Add scans asks)."""
+        if self.win.old_single_project:
+            self.win.status(f"{Path(cloud).name} not added: this folder is an older single-scan project (its groups "
+                            "are not read); open another folder, or add the cloud under PROJECT → Add scans")
+            return
         target = Path(cloud).expanduser().resolve()
         sid = next(
             (s.id for s in self.win.scans if resolve_cloud_path(self.win.project_root, s).resolve() == target), None

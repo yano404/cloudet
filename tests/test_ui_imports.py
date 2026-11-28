@@ -75,6 +75,8 @@ def _imported_names(path: Path) -> set[str]:
             defined.add(node.name)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             defined.add(node.id)  # local variables holding callables
+        elif isinstance(node, ast.arg):
+            defined.add(node.arg)  # a function's argument that is a callable (a listener, a slot)
     imported |= defined
     return imported
 

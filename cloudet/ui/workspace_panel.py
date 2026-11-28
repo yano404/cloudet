@@ -66,7 +66,7 @@ class WorkspacePanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
-        win.signals.project_changed.connect(self.ws_on_project_changed)
+        win.signals.listen(win.signals.project_changed, self.ws_on_project_changed)
 
     workspace: str = WS_MARK
     _ws_switching: bool = False

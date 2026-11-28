@@ -274,7 +274,7 @@ class EditStateMixin(WindowState):
         self.view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
         self.reduction_panel.fill_bind_combo()
         self.sync_action_states()
-        self.signals.edit_state_changed.emit(change)
+        self.signals.notify(self.signals.edit_state_changed, change)
         self._report_unreadable_groups()
 
     def _report_unreadable_groups(self) -> None:

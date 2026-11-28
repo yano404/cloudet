@@ -431,24 +431,6 @@ def point_to_plane_information(
     return (J.T @ J) / float(sigma_mm) ** 2
 
 
-def _block_rank(H) -> int:
-    w = np.linalg.eigvalsh(H)
-    top = float(w.max()) if w.size else 0.0
-    return int(np.sum(w > top * 1e-9)) if top > 0 else 0
-
-
-def _rank(H) -> int:
-    """Rank of a twist information matrix, independent of its origin.
-
-    Counted as translation block + rotation after eliminating translation;
-    both are unchanged by :func:`shift_information`, unlike the eigenvalue
-    spread of the full matrix far from the data.
-    """
-    Hrr, Hrt, Htt = H[:3, :3], H[:3, 3:], H[3:, 3:]
-    schur = Hrr - Hrt @ np.linalg.pinv(Htt, rcond=1e-9, hermitian=True) @ Hrt.T
-    return _block_rank(Htt) + _block_rank(0.5 * (schur + schur.T))
-
-
 def adjust(
     scans: ScanSet,
     markers: MarkerSet | None = None,

@@ -137,7 +137,7 @@ class AcrossScansPanel:
         lay.addWidget(card)
         self.card = card
         card.setVisible(False)  # until a project is open (project_changed)
-        self.win.signals.project_changed.connect(self.sync_project)
+        self.win.signals.listen(self.win.signals.project_changed, self.sync_project)
 
     # ------------------------------------------------------------------ project
 

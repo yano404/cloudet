@@ -674,6 +674,14 @@ def test_an_older_single_scan_folder_opens_as_a_project_without_scans(qapp, tmp_
     assert not win.scans_panel.ms_dirty()
     assert any("older single-scan project" in m for m in win.status_messages)
     assert sorted(str(p.relative_to(d)) for p in d.rglob("*")) == before
+    # --cloud does not turn it into a multi-scan project unasked
+    ply = tmp_path / "x.ply"
+    from cloudet.core.plyio import write_ply_xyz
+
+    write_ply_xyz(ply, np.zeros((10, 3)))
+    win.scans_panel._ms_open_cloud(ply)
+    assert sorted(str(p.relative_to(d)) for p in d.rglob("*")) == before
+    assert win.scans_panel.project_scan_ids() == [] and "not added" in win.status_messages[-1]
 
 
 def test_clear_all_stays_empty_across_switch(qapp, tmp_path):

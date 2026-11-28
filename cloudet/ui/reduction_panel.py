@@ -1739,11 +1739,12 @@ class ReductionPanel:
         self._reduction_key = key
         if kept is not None:
             self.win.reduction, self._reduction_saved_fp, self._reduction_folder = kept
+            self.win.signals.notify(self.win.signals.reduction_changed)
             self._reduction_refresh_view()
             self.win.frame_panel.restore_frame_combos()
             return ""
         self.win.reduction = ReductionSession()
-        self.win.signals.reduction_changed.emit()
+        self.win.signals.notify(self.win.signals.reduction_changed)
         self._reduction_folder = self.win.project_dir
         note = ""
         recipe = self.win.project_dir / "recipe.json"

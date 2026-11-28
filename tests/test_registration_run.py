@@ -1765,3 +1765,23 @@ def test_the_window_says_when_the_registration_and_the_project_change(qapp, proj
     assert heard.count("registration") >= 1 and followed
     win.scans_panel.ms_setup(root)
     assert "project" in heard
+
+
+
+def test_an_error_in_a_listener_reaches_the_action_that_changed_the_state(qapp, project):
+    """A panel that fails while following a change (here: the registration re-read) must not let the
+    action report success: every listener still runs, then the error is raised in the notifier, where
+    guard reports it (the review of stage 3)."""
+    root, _ = project
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    win = _Harness(root)
+    ran = []
+
+    def failing():
+        raise OSError("the volume went away")
+
+    win.signals.listen(win.signals.registration_changed, failing)
+    win.signals.listen(win.signals.registration_changed, lambda: ran.append("after"))
+    with pytest.raises(OSError, match="volume went away"):
+        win.registration_panel._rg_adjust()
+    assert ran == ["after"]  # the listeners after it still ran

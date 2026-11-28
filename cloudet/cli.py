@@ -64,8 +64,8 @@ def build_app_parser() -> argparse.ArgumentParser:
         dest="cloud",
         default=None,
         metavar="FILE",
-        help="point cloud to load at startup; in a new or multi-scan project it is "
-             "opened as a scan (added if new) (--pcd is an alias)",
+        help="point cloud to load at startup: opened as a scan of the project (added if new; not in an "
+             "older single-scan project's folder, which is not read) (--pcd is an alias)",
     )
     return p
 

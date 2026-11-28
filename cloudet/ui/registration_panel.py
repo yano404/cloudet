@@ -936,7 +936,7 @@ class RegistrationPanel:
         self._rg_fill_stickers()
         self._rg_fill_summary()
         self._rg_sync_buttons()
-        self.win.signals.registration_changed.emit()
+        self.win.signals.notify(self.win.signals.registration_changed)
 
     def _rg_sync_buttons(self) -> None:
         running = self._rg_worker is not None

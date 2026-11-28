@@ -712,7 +712,13 @@ def test_a_project_of_one_scan_reduces_across_scans_without_a_registration(tmp_p
     (root / "registration" / "transforms.json").write_text("{}")
     assert "registration was made since" in reduction_registration_stale(res.to_dict(), root)
     (root / "registration" / "transforms.json").unlink()
-    # two scans and no registration: refused as before
+    # a second scan, disabled: still the lone enabled scan (up to date); enabled instead of it: stale
+    save_scans(root, ScanSet([Scan("only", "only.ply"), Scan("other", "other.ply", enabled=False)]))
+    assert reduction_registration_stale(res.to_dict(), root) is None
+    assert run_multiscan_reduction(root, recipe).points["P"]["sigma"]["connection_mm"] == pytest.approx(0.0, abs=1e-12)
+    save_scans(root, ScanSet([Scan("only", "only.ply", enabled=False), Scan("other", "other.ply")]))
+    assert "no longer the project's only enabled scan" in reduction_registration_stale(res.to_dict(), root)
+    # two scans enabled and no registration: refused as before
     save_scans(root, ScanSet([Scan("only", "only.ply"), Scan("other", "other.ply")]))
     with pytest.raises(FileNotFoundError, match="no readable registration"):
         run_multiscan_reduction(root, recipe)

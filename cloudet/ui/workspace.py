@@ -94,7 +94,6 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
 }
 
 # Single-scan projects: only Mark + Measure (no multi-scan registration).
-SINGLE_SCAN_WORKSPACES = (WS_MARK, WS_MEASURE)
 
 # QSettings key for per-workspace QMainWindow.saveState().
 WS_LAYOUT_ORG = "cloudet"
