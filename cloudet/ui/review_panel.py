@@ -11,8 +11,9 @@
 * The Review dock (bottom), one quantity throughout: each point's height from the face's plane P.
   The pick's row; the zoomed 3D view (v2.2: parallel projection, the normal always up on the screen,
   turned about it and looking down 0–30°; S's points and one other scan's, the one chosen in the
-  legend, or every seeing scan with "all", at (u, v, k × h); planes parallel to P at round heights,
-  labelled; ⤢ swaps it with the main view); the projection (u and v at one scale; the range grey,
+  legend, or every seeing scan with "all", at (u, v, k × h), "heights ×k"; the "height grid": planes
+  parallel to P at round heights, labelled, "every" a chosen spacing or auto; ⤢ swaps it with the main
+  view); the projection — the 2D map, twice its sections down and across (u and v at one scale; the range grey,
   each scan's bins in its colour; the cross: a click puts it there, ▲ ▼ ◀ ▶ move it); both sections
   always (the horizontal one below the projection sharing u, the vertical one right of it sharing v:
   every scan's points within ±band of the line, with a moving median per scan); the legend in the
@@ -62,6 +63,7 @@ _COLOUR_WORDS = {"#ea580c": "orange", "#c026d3": "purple", "#0f766e": "green"}
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)
 ZOOM_ELEVATION = (0.0, 30.0)  # the zoomed view looks down on the face within these angles (degrees)
 ZOOM_START_ELEVATION = 12.0
+MAP_SHARE = (2, 1)  # the 2D map against its sections, down and across (u and v stay shared)
 
 
 class _BlocksWorker(Worker):
@@ -143,6 +145,7 @@ class ReviewPanel:
         self.all_scans = False  # the zoomed view: every scan that sees the face, not S and one other
         self.show_planes = True  # the zoomed view: planes parallel to P at round heights
         self.plane_step_um = None  # their spacing (None: chosen from the heights and k)
+        self.zoom_note = ""  # the zoomed view's lower-left note (the counts drawn, the height grid's spacing)
         self.band_mm = 1.0
         self.smooth_mm = 5.0
         self.show_bins = False  # the zoomed view: also each bin's median as a square
@@ -794,29 +797,30 @@ class ReviewPanel:
         body = QHBoxLayout()
         body.setSpacing(8)
         left = QVBoxLayout()
-        zh = QHBoxLayout()  # no section titles: the controls sit above their views (Review fits beside the
-        zh.setSpacing(4)    # Registration dock at 1240 px, v2.3)
+        zh = QHBoxLayout()  # the zoomed view's controls, right-aligned above it, in the smaller text (1a7a920)
+        zh.setSpacing(4)
+        zh.addStretch(1)
         self.k_combo = QComboBox()
         from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
 
         for k in ZOOMS:
-            self.k_combo.addItem(f"×{k}", k)
+            self.k_combo.addItem(f"heights ×{k}", k)
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
-        self.k_combo.setToolTip("The zoomed 3D view (below): the face's points at their heights from P, magnified "
-                                "k times")
+        self.k_combo.setToolTip("Heights magnified k times in the zoomed view")
         self.k_combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._k_changed, busy=False))
         zh.addWidget(self.k_combo)
-        self.planes_cb = QCheckBox("planes")
+        self.planes_cb = QCheckBox("height grid")
         self.planes_cb.setChecked(self.show_planes)
         self.planes_cb.setToolTip("Thin planes parallel to the face's plane at round heights (0 darker), each "
                                   "labelled in µm: read a scan's height, and its tilt, against them")
         self.planes_cb.toggled.connect(lambda on: self.win.guard(lambda: self._planes_toggled(on), busy=False))
         zh.addWidget(self.planes_cb)
+        zh.addWidget(QLabel("every"))
         self.step_combo = QComboBox()
         self.step_combo.addItem("auto", None)
         for st in PLANE_STEPS_UM:
             self.step_combo.addItem(f"{st:g} µm", st)
-        self.step_combo.setToolTip("The planes' spacing (auto: from the heights and k)")
+        self.step_combo.setToolTip("The height grid's spacing (auto: from the heights and k)")
         self.step_combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._step_changed, busy=False))
         zh.addWidget(self.step_combo)
         self.all_cb = QCheckBox("all")
@@ -833,8 +837,13 @@ class ReviewPanel:
         self.swap_btn.setFixedWidth(36)
         self.swap_btn.clicked.connect(lambda: self.win.guard(lambda: self.set_swapped(not self.swapped), busy=False))
         zh.addWidget(self.swap_btn)
-        zh.addStretch(1)
-        left.addLayout(zh)
+        self.zoom_controls = QWidget()
+        self.zoom_controls.setObjectName("zoomControls")
+        self.zoom_controls.setLayout(zh)
+        zh.setContentsMargins(0, 0, 0, 0)
+        self.zoom_controls.setStyleSheet("#zoomControls QComboBox, #zoomControls QCheckBox, #zoomControls QLabel,"
+                                         " #zoomControls QPushButton { font-size: 11px; }")
+        left.addWidget(self.zoom_controls)
         self.zoom_host = QWidget()
         self.zoom_host_lay = QVBoxLayout(self.zoom_host)
         self.zoom_host_lay.setContentsMargins(0, 0, 0, 0)
@@ -930,10 +939,11 @@ class ReviewPanel:
         self.plots.addWidget(self.vsection_plot, 0, 1)
         self.plots.addWidget(self.section_plot, 1, 0)
         self.plots.addWidget(self.legend_list, 1, 1)
-        self.plots.setRowStretch(0, 5)
-        self.plots.setRowStretch(1, 4)
-        self.plots.setColumnStretch(0, 3)
-        self.plots.setColumnStretch(1, 2)
+        # the 2D map (the projection) twice its sections: 2:1 down and across (v2.4)
+        self.plots.setRowStretch(0, MAP_SHARE[0])
+        self.plots.setRowStretch(1, MAP_SHARE[1])
+        self.plots.setColumnStretch(0, MAP_SHARE[0])
+        self.plots.setColumnStretch(1, MAP_SHARE[1])
         right.addLayout(self.plots, 1)
         body.addLayout(right, 3)
         outer.addLayout(body, 1)
@@ -1182,25 +1192,12 @@ class ReviewPanel:
         plot.addItem(grid)
         plot.setRange(xRange=(i.min() * b - 10, (i.max() + 1) * b + 10), yRange=(j.min() * b - 10, (j.max() + 1) * b + 10),
                       padding=0)
-        self._share_columns(ni * b + 20, nj * b + 20)
 
     def _share_ranges(self) -> None:
         """The horizontal section's u and the vertical one's v: the projection's."""
         (x0, x1), (y0, y1) = self.proj_plot.getViewBox().viewRange()
         self.section_plot.setXRange(x0, x1, padding=0)
         self.vsection_plot.setYRange(y0, y1, padding=0)
-
-    def _share_columns(self, face_w: float, face_h: float) -> None:
-        """The projection's column as wide as the face at one scale needs (the vertical section and the
-        legend take the rest, at least a fifth): the face fills the projection, not a corner of it."""
-        width = self.proj_plot.width() + self.vsection_plot.width()
-        if width < 100 or self.proj_plot.height() < 50:
-            return
-        axes = 70  # the projection's axis and labels (px)
-        want = (self.proj_plot.height() - 50) * face_w / max(face_h, 1.0) + axes
-        want = float(np.clip(want, 0.45 * width, 0.8 * width))
-        self.plots.setColumnStretch(0, int(want))
-        self.plots.setColumnStretch(1, int(width - want))
 
     def _draw_section(self) -> None:
         """Both sections: every scan's points within ±band of the cross's lines, against their height
@@ -1357,8 +1354,8 @@ class ReviewPanel:
                     z.add_mesh(_squares(cu, cv, g.h[m] * k, b * 0.9), color=self.colour(g.scan), name=f"s_{g.scan}",
                                show_edges=False, lighting=False, opacity=0.5)
         if counts:
-            z.add_text("\n".join(counts) + (f"\nplanes every {step:g} µm" if self.show_planes else ""),
-                       position="lower_left", font_size=8, color="#444444", name="counts")
+            self.zoom_note = "\n".join(counts) + (f"\nheight grid every {step:g} µm" if self.show_planes else "")
+            z.add_text(self.zoom_note, position="lower_left", font_size=8, color="#444444", name="counts")
         lo_u, hi_u = f.bins_i.min() * b, (f.bins_i.max() + 1) * b
         lo_v, hi_v = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
         hz = [g.uvh[:, 2] for g in drawn if len(g.uvh)]

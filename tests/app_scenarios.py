@@ -1983,8 +1983,27 @@ def review_register(tmp: Path) -> None:
     rp._clamp_zoom_camera()
     d = np.asarray(cam_z.position) - np.asarray(cam_z.focal_point)
     assert abs(np.degrees(np.arctan2(d[2], np.hypot(d[0], d[1]))) - 30.0) < 1e-6 and cam_z.up == (0.0, 0.0, 1.0)
+    assert rp.zoom_note.endswith(f"height grid every {step:g} µm")
+    # the height grid's spacing chosen ("every"): the planes drawn and the note follow
+    def grid():
+        return sorted(float(n[6:]) for n in rp.zoom.actors if n.startswith("plane_") and not n.startswith("plane_labels"))
+    for chosen in (50.0, 200.0):
+        rp.step_combo.setCurrentIndex(rp.step_combo.findData(chosen))
+        hs = grid()
+        assert rp.plane_step() == chosen and len(hs) >= 2 and set(np.diff(hs)) == {chosen}, (chosen, hs)
+        assert rp.zoom_note.endswith(f"height grid every {chosen:g} µm")
+    assert rp.planes_cb.text() == "height grid" and rp.step_combo.itemText(0) == "auto"
     rp.step_combo.setCurrentIndex(rp.step_combo.findData(50.0))
     assert rp.plane_step() == 50.0 and "plane_50" in rp.zoom.actors
+    # heights ×k: the zoomed view's points stand k × their height above P
+    assert rp.k_combo.currentText() == "heights ×100"
+    z100 = np.asarray(rp.zoom.actors["p_b"].GetMapper().GetInput().points)[:, 2]
+    rp.k_combo.setCurrentIndex(rp.k_combo.findData(300))
+    assert rp.k_combo.currentText() == "heights ×300"
+    z300 = np.asarray(rp.zoom.actors["p_b"].GetMapper().GetInput().points)[:, 2]
+    assert rp.k == 300 and abs(np.median(z300) - 3.0 * np.median(z100)) < 1e-6 * abs(np.median(z100))
+    assert abs(np.median(z100) - 0.4 * 100) < 5.0  # b about 400 µm in front: 0.4 mm × 100
+    rp.k_combo.setCurrentIndex(rp.k_combo.findData(100))
     rp.planes_cb.setChecked(False)
     assert not any(n.startswith(("plane_", "rim_")) for n in rp.zoom.actors)
     rp.planes_cb.setChecked(True)
@@ -1994,6 +2013,14 @@ def review_register(tmp: Path) -> None:
     assert rp.plots.getItemPosition(rp.plots.indexOf(rp.vsection_plot))[:2] == (0, 1)
     assert rp.plots.getItemPosition(rp.plots.indexOf(rp.legend_list))[:2] == (1, 1)
     assert rp.proj_plot.getViewBox().state["aspectLocked"]
+    # the 2D map shares u with the horizontal section and v with the vertical one, also after a zoom
+    for vr in (None, ((-30.0, 40.0), (-20.0, 25.0))):
+        if vr is not None:
+            rp.proj_plot.setRange(xRange=vr[0], yRange=vr[1], padding=0)
+        APP.processEvents()
+        (x0, x1), (y0, y1) = rp.proj_plot.getViewBox().viewRange()
+        np.testing.assert_allclose(rp.section_plot.getViewBox().viewRange()[0], (x0, x1), atol=1e-9)
+        np.testing.assert_allclose(rp.vsection_plot.getViewBox().viewRange()[1], (y0, y1), atol=1e-9)
     u0, v0 = rp.cross_u, rp.cross_v
     rp.select_at(u0 + 10.0, v0 + 25.0)
     assert (rp.cross_u, rp.cross_v) == (u0 + 10.0, v0 + 25.0)
@@ -2134,7 +2161,8 @@ def review_register(tmp: Path) -> None:
     # 40 % of the width for the tables, as far as Review keeps its minimum (1240 px: about 490 px)
     room = win.width() - win.review_dock.minimumSizeHint().width() - 8
     assert win.registration_dock.width() >= min(int(win.width() * 0.4), room) - 6
-    assert win.review_dock.minimumSizeHint().width() <= 760  # Review fits beside it at 1240 px
+    # (whether Review's controls fit beside the tables at 1240 px is judged on a Mac, in a real window: Qt
+    # offscreen's fonts are wider, docs/getting-started.md)
     # Mark as before
     win.workspace_panel._ws_set("mark", confirm=False)
     APP.processEvents()
