@@ -45,7 +45,7 @@ def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
     return rng.choice(n, size=size, replace=False).astype(np.int64, copy=False)
 
 
-def _uv_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def plane_uv_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     n = np.asarray(normal, dtype=np.float64).reshape(3)
     n = n / np.linalg.norm(n)
     tmp = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
@@ -146,7 +146,7 @@ class Circle:
     def residuals(self, points: np.ndarray) -> np.ndarray:
         """In-plane radial residual (ignores out-of-plane for the signed value)."""
         pts = np.asarray(points, dtype=np.float64)
-        u, v = _uv_basis(self.normal)
+        u, v = plane_uv_basis(self.normal)
         xy = _to_uv(pts, self.center, u, v)
         return np.linalg.norm(xy, axis=1) - self.radius_mm
 
@@ -210,7 +210,7 @@ def marker_circle_stats(
     """
     pts = np.asarray(points, dtype=np.float64)
     mask = np.asarray(inlier_mask, dtype=bool)
-    u, v = _uv_basis(circle.normal)
+    u, v = plane_uv_basis(circle.normal)
     xy = _to_uv(pts, circle.center, u, v)
     R = circle.radius_mm
 
@@ -253,7 +253,7 @@ def sticker_height(
     A quality value: the marker point uses the silver dot (:func:`marker_dot`).
     """
     hp = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    u, v = _uv_basis(circle.normal)
+    u, v = plane_uv_basis(circle.normal)
     R = circle.radius_mm
     h = (hp - circle.center) @ circle.normal
     near = np.abs(h) <= slab_mm
@@ -290,7 +290,7 @@ def ransac_circle(
 
     if plane is None:
         plane = fit_plane_lsq(pts)
-    u, v = _uv_basis(plane.normal)
+    u, v = plane_uv_basis(plane.normal)
     origin = -plane.d * plane.normal
     xy = _to_uv(pts, origin, u, v)
 
@@ -427,7 +427,7 @@ def robust_fit_circle(
     mask = mask0
     thresh = float(threshold) if threshold is not None else None
     converged = False
-    u, v = _uv_basis(plane.normal)
+    u, v = plane_uv_basis(plane.normal)
     origin = -plane.d * plane.normal
 
     for it in range(int(max_iterations)):
@@ -688,7 +688,7 @@ def marker_dot(
     }
     h0 = (pts - c0) @ cn
     near = pts[np.abs(h0) <= slab_mm]
-    u, v = _uv_basis(cn)
+    u, v = plane_uv_basis(cn)
     xy = _to_uv(near, c0, u, v)
     r = np.linalg.norm(xy, axis=1)
     in_ring = (r >= ring[0] * R) & (r <= ring[1] * R)
@@ -758,7 +758,7 @@ def scan_line_coverage(
     R = circle.radius_mm
     out = {"line_step_mm": None, "line_spacing_mm": None, "line_gap_mm": None, "line_direction": None,
            "n_lines": 0}
-    u, v = _uv_basis(circle.normal)
+    u, v = plane_uv_basis(circle.normal)
     h = (pts - circle.center) @ circle.normal
     xy = _to_uv(pts, circle.center, u, v)
     sel = (np.abs(h) <= slab_mm) & (np.linalg.norm(xy, axis=1) < radius_ratio * R)

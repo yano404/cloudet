@@ -107,7 +107,7 @@ class FaceReport:
         }
 
 
-def _groups_dir(root: Path, scan: str, phase: str) -> Path:
+def scan_groups_dir(root: Path, scan: str, phase: str) -> Path:
     from cloudet.registration.multiscan import phase_dir
 
     return phase_dir(root, scan, phase) / "groups"
@@ -116,10 +116,10 @@ def _groups_dir(root: Path, scan: str, phase: str) -> Path:
 def load_face_planes(root: str | Path, phase: str = "measure") -> list[FacePlane]:
     """Every fitted plane of the ``phase`` groups of every enabled scan (read
     only: group JSON, the group's point file and the plane's inlier indices)."""
-    return [p for p, _pts, _known in _face_planes(root, phase)]
+    return [p for p, _pts, _known in face_planes(root, phase)]
 
 
-def _face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[FacePlane, np.ndarray, bool]]:
+def face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[FacePlane, np.ndarray, bool]]:
     """:func:`load_face_planes` with each plane's inlier points (scan frame)
     and whether they are its inliers (False: its inlier indices are missing,
     the points are the whole group's). ``scans_only``: only these scan ids."""
@@ -134,7 +134,7 @@ def _face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[Fa
     for s in scans.enabled():
         if only is not None and s.id not in only:
             continue
-        gdir = _groups_dir(root, s.id, phase)
+        gdir = scan_groups_dir(root, s.id, phase)
         found, bad = scan_group_files(gdir.parent)
         warn_unreadable(gdir.parent, bad)
         for g in found:
@@ -402,7 +402,7 @@ def estimate_delta(
 
     root = Path(root)
     params = params or load_settings(root).registration
-    faces = _face_planes(root, phase)
+    faces = face_planes(root, phase)
     pose = load_pose_covariance(root)
     notes: list[str] = []
     reg = {}

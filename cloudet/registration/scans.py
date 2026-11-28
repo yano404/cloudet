@@ -264,7 +264,7 @@ def _auto_ids(stems: Sequence[str]) -> list[str]:
     return ids
 
 
-def _natural_key(path: Path):
+def natural_key(path: Path):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path.name)]
 
 
@@ -290,7 +290,7 @@ def scan_set_from_files(
     if len({f.resolve() for f in files}) != len(files):
         raise ValueError("the same point cloud file was given more than once")
     if sort:
-        files = sorted(files, key=_natural_key)
+        files = sorted(files, key=natural_key)
     ids = _auto_ids([f.stem for f in files])
     scans = [
         Scan(

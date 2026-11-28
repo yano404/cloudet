@@ -39,13 +39,13 @@ import numpy as np
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
-from cloudet.project.store import _jsonable_fit_summary, load_group_docs, load_manifest
+from cloudet.project.store import jsonable_fit_summary, load_group_docs, load_manifest
 from cloudet.project.group_files import scan_group_docs
 from cloudet.registration.markers import MarkerSet, load_markers, markers_path, save_markers
 from cloudet.registration.scans import (
     Scan,
     ScanSet,
-    _natural_key,
+    natural_key,
     load_scans,
     resolve_cloud_path,
     save_scans,
@@ -121,7 +121,7 @@ def is_new_project(root: str | Path) -> bool:
 def ply_files_in(folder: str | Path) -> list[Path]:
     """The ``*.ply`` files directly in ``folder``, in natural order."""
     files = [p for p in list_dir(folder) if p.is_file() and p.suffix.lower() == ".ply"]
-    return sorted(files, key=_natural_key)
+    return sorted(files, key=natural_key)
 
 
 def propose_scans(
@@ -283,7 +283,7 @@ def groups_fingerprint(groups: Sequence[dict]) -> str:
         h.update(json.dumps([int(g["id"]), str(g["name"])]).encode())
         idx = g.get("indices")
         h.update(np.asarray([] if idx is None else idx, dtype=np.int64).tobytes())
-        fit = _jsonable_fit_summary(g.get("fit"))
+        fit = jsonable_fit_summary(g.get("fit"))
         h.update(json.dumps(fit, sort_keys=True, default=_json_default).encode())
     return h.hexdigest()
 

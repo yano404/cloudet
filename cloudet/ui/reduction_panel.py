@@ -108,7 +108,7 @@ from cloudet.ui.plane_labels import (
     plane_id_token,
     plane_label,
 )
-from cloudet.ui.widgets import UI_STYLE, _line_tube_mesh, _make_collapsible_card, _reset_combo, _reset_tree_widget, combo_id
+from cloudet.ui.widgets import UI_STYLE, line_tube_mesh, make_collapsible_card, reset_combo, reset_tree_widget, combo_id
 from cloudet.ui.view_coords import to_view_point, to_view_points
 
 
@@ -252,7 +252,7 @@ class ReductionPanel:
 
     def _build_operation_card(self, lay: QVBoxLayout) -> None:
         """OPERATION: the operation, its inputs (one page per operation), the mode and Apply."""
-        op_card, op_lay = _make_collapsible_card("OPERATION", expanded=True)
+        op_card, op_lay = make_collapsible_card("OPERATION", expanded=True)
         self.rd_op_combo = QComboBox()
         for label, key in GUI_MENU_ITEMS:
             self.rd_op_combo.addItem(label, key)
@@ -347,7 +347,7 @@ class ReductionPanel:
 
     def _build_reduction_display_card(self, lay: QVBoxLayout) -> None:
         """DISPLAY: overlay sizes (spin box + slider per entity type)."""
-        disp_card, disp_lay = _make_collapsible_card("DISPLAY", expanded=False)
+        disp_card, disp_lay = make_collapsible_card("DISPLAY", expanded=False)
         disp_form = QFormLayout()
         disp_form.setContentsMargins(0, 0, 0, 0)
         disp_form.setSpacing(4)
@@ -453,7 +453,7 @@ class ReductionPanel:
 
     def _build_entities_card(self, lay: QVBoxLayout) -> None:
         """ENTITIES: the reduction's entities, Delete and Clear session."""
-        tree_card, tree_lay = _make_collapsible_card("ENTITIES", expanded=True)
+        tree_card, tree_lay = make_collapsible_card("ENTITIES", expanded=True)
         self.rd_selection_label = QLabel("Operands: (none)")
         self.rd_selection_label.setObjectName("muted")
         self.rd_selection_label.setWordWrap(True)
@@ -495,7 +495,7 @@ class ReductionPanel:
 
     def _build_export_card(self, lay: QVBoxLayout) -> None:
         """EXPORT: aligned-frame option, Load / Save recipe, Export geometry."""
-        exp_card, exp_lay = _make_collapsible_card("EXPORT", expanded=True)
+        exp_card, exp_lay = make_collapsible_card("EXPORT", expanded=True)
         self.rd_export_frame_cb = QCheckBox("Also write aligned-frame coordinates")
         self.rd_export_frame_cb.setChecked(True)
         self.rd_export_frame_cb.setToolTip(
@@ -648,7 +648,7 @@ class ReductionPanel:
         if allowed is not None:
             ids = [eid for eid in ids if eid in allowed]
         combo.blockSignals(True)
-        _reset_combo(combo)
+        reset_combo(combo)
         combo.addItem(placeholder, None)
         if include_aligned and kind in ("line", "plane", "point"):
             extras = self.win._reduction.available_aligned_ids(
@@ -674,7 +674,7 @@ class ReductionPanel:
         keep = combo_id(self.rd_bind_combo)
         combo = self.rd_bind_combo
         combo.blockSignals(True)
-        _reset_combo(combo)
+        reset_combo(combo)
         combo.addItem("(choose a fitted Groups entity)", None)
         for g in self.win.groups:
             fit = g.get("fit") or {}
@@ -1149,7 +1149,7 @@ class ReductionPanel:
             )
             seg = to_view_points(self.win._view_frame, seg)
             self.win.plotter.add_mesh(
-                _line_tube_mesh(seg[0], seg[1], preview.overlay_width_mm),
+                line_tube_mesh(seg[0], seg[1], preview.overlay_width_mm),
                 name="rd_preview_axis",
                 color="#2ecc71",
                 reset_camera=False,
@@ -1165,7 +1165,7 @@ class ReductionPanel:
                     or self.win._reduction.display_default_mm.get("line_diameter", 1.0)
                 )
                 self.win.plotter.add_mesh(
-                    _line_tube_mesh(
+                    line_tube_mesh(
                         to_view_point(self.win._view_frame, end_a),
                         to_view_point(self.win._view_frame, end_b),
                         diam,
@@ -1483,7 +1483,7 @@ class ReductionPanel:
             if item.data(0, Qt.UserRole)
         }
         self.win.rd_measure_tree.blockSignals(True)
-        _reset_tree_widget(self.win.rd_measure_tree)
+        reset_tree_widget(self.win.rd_measure_tree)
         labels = {
             "distance_points": "point - point",
             "distance_point_plane": "point - plane",
@@ -1536,7 +1536,7 @@ class ReductionPanel:
         seg = to_view_points(self.win._view_frame, np.stack([p0, p1], axis=0))
         if float(np.linalg.norm(seg[1] - seg[0])) < 1e-9:
             return
-        mesh = _line_tube_mesh(seg[0], seg[1], diameter)
+        mesh = line_tube_mesh(seg[0], seg[1], diameter)
         self.win.plotter.add_mesh(
             mesh,
             name=name,
@@ -1892,7 +1892,7 @@ class ReductionPanel:
         prev_tree = set(self._reduction_tree_selected_ids())
         prev_sel = set(self._reduction_selected_ids())
         self.win.rd_tree.blockSignals(True)
-        _reset_tree_widget(self.win.rd_tree)
+        reset_tree_widget(self.win.rd_tree)
         bold = QFont()
         bold.setBold(True)
         for eid in self.win._reduction.ids():
@@ -2345,7 +2345,7 @@ class ReductionPanel:
         color = RD_ALIGNED.get(eid, RD_AXIS)
         name = self._reduction_actor_name(eid)
         self.win.plotter.add_mesh(
-            _line_tube_mesh(origin_v, shaft_end, diam),
+            line_tube_mesh(origin_v, shaft_end, diam),
             name=name,
             color=color,
             reset_camera=False,
@@ -2532,7 +2532,7 @@ class ReductionPanel:
                 diam = self.win._reduction.overlay_width_mm(eid)
                 if selected:
                     diam *= 1.25
-                mesh = _line_tube_mesh(seg[0], seg[1], diam)
+                mesh = line_tube_mesh(seg[0], seg[1], diam)
                 self.win.plotter.add_mesh(
                     mesh,
                     name=name,

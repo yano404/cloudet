@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-def _rdbu_r_colormap():
+def rdbu_r_colormap():
     """Diverging blue–white–red map matching the former matplotlib RdBu_r."""
     import pyqtgraph as pg
 
@@ -22,7 +22,7 @@ def _rdbu_r_colormap():
     return pg.ColorMap(pos, colors)
 
 
-class _UVSelectViewBox:
+class UVSelectViewBox:
     """Factory: Cmd/Ctrl+drag selects a rectangle; otherwise normal pan/zoom.
 
     On macOS the Command key is Qt.MetaModifier; Control is still accepted.

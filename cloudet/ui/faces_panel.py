@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card
+from cloudet.ui.widgets import UI_STYLE, make_collapsible_card
 
 LAYER_ACTOR = "faces_layer"
 NAME_COLOURS = ("#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#bcf60c",
@@ -138,7 +138,7 @@ class FacesPanel:
         dock.setVisible(False)
 
     def _build_scans_card(self, lay) -> None:
-        card, body = _make_collapsible_card("SCANS (registered frame)", expanded=True)
+        card, body = make_collapsible_card("SCANS (registered frame)", expanded=True)
         self.scan_table = QTableWidget(0, 3)
         self.scan_table.setHorizontalHeaderLabels(["scan", "show", "colour"])
         self.scan_table.verticalHeader().setVisible(False)
@@ -165,7 +165,7 @@ class FacesPanel:
         lay.addWidget(card)
 
     def _build_select_card(self, lay) -> None:
-        card, body = _make_collapsible_card("SELECT AND NAME", expanded=True)
+        card, body = make_collapsible_card("SELECT AND NAME", expanded=True)
         self.select_btn = QPushButton("Select a plane by pick")
         self.select_btn.setCheckable(True)
         self.select_btn.setToolTip("While on, a pick on any shown scan selects the plane there (its scan and "
@@ -192,7 +192,7 @@ class FacesPanel:
         lay.addWidget(card)
 
     def _build_names_card(self, lay) -> None:
-        card, body = _make_collapsible_card("NAMES", expanded=True)
+        card, body = make_collapsible_card("NAMES", expanded=True)
         self.tree = QTreeWidget()
         self.tree.setColumnCount(6)
         self.tree.setHeaderLabels(["name / plane", "points", "inliers", "mad µm", "status", "Δ µm / σ / ratio"])
@@ -208,7 +208,7 @@ class FacesPanel:
         lay.addWidget(card)
 
     def _build_suggest_card(self, lay) -> None:
-        card, body = _make_collapsible_card("CANDIDATES (one face across scans)", expanded=False)
+        card, body = make_collapsible_card("CANDIDATES (one face across scans)", expanded=False)
         row = QHBoxLayout()
         btn = QPushButton("Find candidates")
         btn.setObjectName("secondaryBtn")

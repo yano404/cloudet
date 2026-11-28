@@ -39,7 +39,7 @@ from cloudet.registration.faces import FacePlane, load_face_planes
 from cloudet.registration.propagate import (
     PlaneObservation,
     PoseCovariance,
-    _observation_offset_covariance,
+    observation_offset_covariance,
     load_pose_covariance,
     register_plane,
 )
@@ -124,7 +124,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
     matched by its index; a plane without its inlier indices is refused (its centre, point count and
     lever arms would be the whole group's)."""
     from cloudet.project.group_files import scan_group_files
-    from cloudet.registration.faces import _face_planes, _groups_dir
+    from cloudet.registration.faces import face_planes, scan_groups_dir
 
     for obs in specs.values():
         for o in obs:
@@ -134,7 +134,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
     sources: dict[tuple[str, str, str], list[Path]] = {}
     unreadable: dict[tuple[str, str], list] = {}
     for scan, ph in {(s_, p_) for s_, p_, _n in wanted}:
-        found, bad = scan_group_files(_groups_dir(root, scan, ph).parent)
+        found, bad = scan_group_files(scan_groups_dir(root, scan, ph).parent)
         unreadable[(scan, ph)] = bad
         for g in found:
             sources.setdefault((scan, ph, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))), []).append(g.source)
@@ -143,7 +143,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
             raise ValueError(f"{key[0]} ({key[1]}) has {len(sources[key])} groups named {key[2]!r}: rename one")
     planes = {}
     for ph in {p_ for _s, p_, _n in wanted}:
-        for p, pts, known in _face_planes(root, ph):
+        for p, pts, known in face_planes(root, ph):
             planes[(p.scan, ph, p.group, p.plane_index)] = (p, known, pts)
     out: dict[str, list[_Resolved]] = {}
     for alias, obs in specs.items():
@@ -340,7 +340,7 @@ class MultiScanModel:
                 n += o.n_world if o.n_world @ mine[0].n_world >= 0 else -o.n_world
             n /= np.linalg.norm(n)
             regs = [register_plane(self._observation(o.face), self.pose) for o in mine]
-            C = _observation_offset_covariance(regs, self.pose, n, include_cross=self.include_cross)
+            C = observation_offset_covariance(regs, self.pose, n, include_cross=self.include_cross)
             W = np.linalg.pinv(C)
             one = np.ones(len(mine))
             w = W @ one / float(one @ W @ one)
@@ -751,9 +751,9 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
     import json
 
     from cloudet.project.store import load_settings
-    from cloudet.reduction.session import _check_recipe
+    from cloudet.reduction.session import check_recipe
 
-    _check_recipe(recipe)
+    check_recipe(recipe)
     specs = scan_face_specs(recipe)
     if specs is None:
         raise ValueError("no face of the recipe names a scan (use run_reduction for a single-scan project)")

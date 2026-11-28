@@ -818,7 +818,7 @@ def _anchor_from_project(project_dir: Path, group_id: int | None) -> np.ndarray 
     return arr
 
 
-def _check_recipe(recipe: dict) -> None:
+def check_recipe(recipe: dict) -> None:
     if not isinstance(recipe, dict):
         raise ValueError("recipe must be an object")
     if "faces" not in recipe and "planes" in recipe:
@@ -1855,7 +1855,7 @@ class ReductionSession:
         ``bind_face(alias, spec)`` may return ``(plane, record, anchor)`` or
         ``None`` to fall back to ``project_dir`` (saved ``groups/``).
         """
-        _check_recipe(recipe)
+        check_recipe(recipe)
         if bind_face is None and project_dir is None:
             raise ValueError("apply_recipe needs project_dir or bind_face")
         project_path = None if project_dir is None else Path(project_dir)

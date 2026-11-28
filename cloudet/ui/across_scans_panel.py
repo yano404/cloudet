@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import _make_collapsible_card
+from cloudet.ui.widgets import make_collapsible_card
 
 COLUMNS = ("Entity", "Kind", "Faces (scan/group)", "1σ", "connection", "fit", "photo", "Note")
 
@@ -78,7 +78,7 @@ class AcrossScansPanel:
         self._project: Path | None = None  # the project the recipe and result belong to
 
     def build_card(self, lay: QVBoxLayout) -> None:
-        card, body = _make_collapsible_card("ACROSS SCANS", expanded=True)
+        card, body = make_collapsible_card("ACROSS SCANS", expanded=True)
         hint = QLabel("A recipe whose faces name scans (\"scan\" / \"scans\"), run on the whole project in the "
                       "registered frame, with a 1σ per result (µm; angles: mdeg).")
         hint.setObjectName("muted")

@@ -1293,7 +1293,7 @@ def test_replay_warns_when_measure_becomes_invalid(tmp_path):
 
 
 def test_check_recipe_rejects_unknown_construct_op():
-    from cloudet.reduction.session import _check_recipe
+    from cloudet.reduction.session import check_recipe
 
     recipe = {
         "version": 1,
@@ -1302,11 +1302,11 @@ def test_check_recipe_rejects_unknown_construct_op():
         "construct": [{"id": "x", "op": "not_real", "a": "wall"}],
     }
     with pytest.raises(ValueError, match="unknown op"):
-        _check_recipe(recipe)
+        check_recipe(recipe)
 
 
 def test_check_recipe_rejects_duplicate_construct_id():
-    from cloudet.reduction.session import _check_recipe
+    from cloudet.reduction.session import check_recipe
 
     recipe = {
         "version": 1,
@@ -1318,7 +1318,7 @@ def test_check_recipe_rejects_duplicate_construct_id():
         ],
     }
     with pytest.raises(ValueError, match="duplicate id"):
-        _check_recipe(recipe)
+        check_recipe(recipe)
 
 
 def test_apply_recipe_validates_construct_operand_kind(tmp_path):

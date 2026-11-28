@@ -154,7 +154,7 @@ def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: 
     plane_index): the plane (scan frame) and its quality: inlier count, inlier fraction of the group,
     mad (µm), status, fingerprint (and, ``with_points``, its inlier points under "points")."""
     from cloudet.project.group_files import scan_group_files
-    from cloudet.registration.faces import _face_planes, _groups_dir
+    from cloudet.registration.faces import face_planes, scan_groups_dir
     from cloudet.registration.scans import load_scans
 
     root = Path(root)
@@ -164,7 +164,7 @@ def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: 
         for s in load_scans(root).enabled():
             if scans is not None and s.id not in scans:
                 continue
-            found, _bad = scan_group_files(_groups_dir(root, s.id, ph).parent)
+            found, _bad = scan_group_files(scan_groups_dir(root, s.id, ph).parent)
             for g in found:
                 n_group = None
                 if g.indices is not None:  # the group's point count, without reading its points
@@ -173,7 +173,7 @@ def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: 
                     except (OSError, ValueError):
                         n_group = None
                 groups[(s.id, str(g.doc.get("name", f"G{g.doc.get('group_id')}")))] = (g.doc, n_group)
-        for p, pts, known in _face_planes(root, ph, scans):
+        for p, pts, known in face_planes(root, ph, scans):
             doc, n_group = groups.get((p.scan, p.group), ({}, None))
             planes = (doc.get("fit") or {}).get("planes") or []
             entry = next((x for x in planes if int(x.get("plane_index", 0)) == p.plane_index), {})

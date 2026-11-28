@@ -32,7 +32,7 @@ import numpy as np
 from cloudet.project.group_files import PartialCommit, commit_groups, scan_group_files, warn_unreadable
 from cloudet.project.store import (
     SourceInfo,
-    _jsonable_fit_summary,
+    jsonable_fit_summary,
     load_group_fit,
     load_group_indices,
     save_manifest,
@@ -251,7 +251,7 @@ class Group:
         h.update(self.indices.tobytes())
         for a in (self.clicked, self.coarse_plane):
             h.update(b"-" if a is None else a.tobytes())
-        fit = None if self.fit is None else _jsonable_fit_summary(thaw(self.fit))
+        fit = None if self.fit is None else jsonable_fit_summary(thaw(self.fit))
         h.update(json.dumps(fit, sort_keys=True, default=_json_default).encode())
         return h.hexdigest()
 

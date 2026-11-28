@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QPush
 from cloudet.reduction.frame import RigidFrame, transform_record, with_aligned_copy
 from cloudet.reduction import build_frame_spec
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import _make_collapsible_card, _reset_combo, combo_id
+from cloudet.ui.widgets import make_collapsible_card, reset_combo, combo_id
 
 
 class FramePanel:
@@ -20,7 +20,7 @@ class FramePanel:
     def build_frame_card(self, lay: QVBoxLayout) -> None:
         """Add the FRAME card (display frame: axis, origin, +Z, XY; Align Z, Survey) to ``lay``
         (the Reduction dock places it among its cards; this panel handles its controls)."""
-        frame_card, frame_lay = _make_collapsible_card("FRAME", expanded=True)
+        frame_card, frame_lay = make_collapsible_card("FRAME", expanded=True)
         frame_form = QFormLayout()
         frame_form.setContentsMargins(0, 0, 0, 0)
         frame_form.setSpacing(4)

@@ -171,7 +171,7 @@ QToolTip {
 """
 
 
-def _make_collapsible_card(
+def make_collapsible_card(
     heading: str,
     *,
     expanded: bool = True,
@@ -230,7 +230,7 @@ def group_color(gid: int) -> np.ndarray:
     return np.asarray(GROUP_COLORS[gid % len(GROUP_COLORS)], dtype=np.float64)
 
 
-def _reset_tree_widget(tree: QTreeWidget) -> None:
+def reset_tree_widget(tree: QTreeWidget) -> None:
     """Empty a tree without leaving macOS accessibility on a deleted row.
 
     ``QTreeWidget.clear()`` can make Qt log
@@ -254,13 +254,13 @@ def combo_id(combo: QComboBox | None) -> str | None:
     return str(data)
 
 
-def _reset_combo(combo: QComboBox) -> None:
+def reset_combo(combo: QComboBox) -> None:
     """Clear a combo after dropping the current index (same a11y issue)."""
     combo.setCurrentIndex(-1)
     combo.clear()
 
 
-def _line_tube_mesh(p0, p1, diameter_mm: float) -> pv.PolyData:
+def line_tube_mesh(p0, p1, diameter_mm: float) -> pv.PolyData:
     """Finite tube along p0→p1. Diameter is in the same mm units as the cloud."""
     radius = max(0.5 * float(diameter_mm), 0.05)
     return pv.Line(p0, p1).tube(radius=radius, n_sides=10)

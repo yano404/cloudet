@@ -14,7 +14,7 @@ from cloudet.project.schema import plane_from_json
 from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
-from cloudet.ui.widgets import _line_tube_mesh
+from cloudet.ui.widgets import line_tube_mesh
 from cloudet.ui.view_coords import to_view_points
 from cloudet.ui.window_state import frame_key
 
@@ -211,7 +211,7 @@ class RenderPanel:
                     t0, t1 = -50.0, 50.0
                 p0 = cyl.point + t0 * cyl.direction
                 p1 = cyl.point + t1 * cyl.direction
-                mesh = _line_tube_mesh(p0, p1, max(cyl.diameter_mm, 1.0))
+                mesh = line_tube_mesh(p0, p1, max(cyl.diameter_mm, 1.0))
                 if self.win._view_frame is not None:
                     mesh.points = to_view_points(self.win._view_frame, 
                         np.asarray(mesh.points, dtype=np.float64)

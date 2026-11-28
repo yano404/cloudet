@@ -283,7 +283,7 @@ def _offset_pose_jacobian(center_world, normal, origin) -> np.ndarray:
     return (np.asarray(normal, dtype=np.float64).reshape(3) @ G).reshape(1, 6)
 
 
-def _observation_offset_covariance(
+def observation_offset_covariance(
     registered: list[RegisteredPlane],
     pose: PoseCovariance,
     normal: np.ndarray,
@@ -339,13 +339,13 @@ def merge_planes(
         n = n / np.linalg.norm(n)
 
     offsets = np.array([float(n @ r.center) for r in registered], dtype=np.float64)
-    C = _observation_offset_covariance(
+    C = observation_offset_covariance(
         registered, pose, n, include_cross=include_cross
     )
-    C_pose = _observation_offset_covariance(
+    C_pose = observation_offset_covariance(
         registered, pose, n, include_cross=include_cross, include_fit=False
     )
-    C_fit = _observation_offset_covariance(
+    C_fit = observation_offset_covariance(
         registered, pose, n, include_cross=include_cross, include_pose=False
     )
 

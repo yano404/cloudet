@@ -31,7 +31,7 @@ from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
-from cloudet.core.circle import _uv_basis, marker_circle_stats, marker_dot, rim_fit_finish, scan_line_coverage
+from cloudet.core.circle import plane_uv_basis, marker_circle_stats, marker_dot, rim_fit_finish, scan_line_coverage
 from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
 from cloudet.project.schema import circle_from_json, circle_to_json, plane_from_json
 from cloudet.project.store import load_group_docs
@@ -197,7 +197,7 @@ def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, fea
     circle = circle_from_json(dict(c))
     out = scan_line_coverage(group_points, group_order, circle)
     p = features or CircularFeatureParams()
-    u, v = _uv_basis(circle.normal)
+    u, v = plane_uv_basis(circle.normal)
     best = None
     for side in (1.0, -1.0):
         frame = FeatureFrame.from_axes(circle.center, u, side * v, side * circle.normal)

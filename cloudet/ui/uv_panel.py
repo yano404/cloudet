@@ -39,8 +39,8 @@ from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
 from cloudet.ui.uv_data import cylinder_uv_data, plane_uv_data, residual_hist_from_r
-from cloudet.ui.uv_plot import _UVSelectViewBox, _rdbu_r_colormap
-from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card
+from cloudet.ui.uv_plot import UVSelectViewBox, rdbu_r_colormap
+from cloudet.ui.widgets import UI_STYLE, make_collapsible_card
 
 
 class _Same:
@@ -142,7 +142,7 @@ class UvPanel:
 
     def _build_uv_display_card(self, lay: QVBoxLayout) -> None:
         """DISPLAY: residual-map bin size and range, Apply display."""
-        disp_card, disp_lay = _make_collapsible_card("DISPLAY", expanded=True)
+        disp_card, disp_lay = make_collapsible_card("DISPLAY", expanded=True)
         disp_form = QFormLayout()
         disp_form.setContentsMargins(0, 0, 0, 0)
         disp_form.setSpacing(4)
@@ -197,7 +197,7 @@ class UvPanel:
 
     def _build_uv_selection_card(self, lay: QVBoxLayout, dock: QDockWidget) -> None:
         """SELECTION: refit / clear on the u-v rectangle, Φ, Fit marker and the circular-feature controls."""
-        sel_card, sel_lay = _make_collapsible_card("SELECTION", expanded=True)
+        sel_card, sel_lay = make_collapsible_card("SELECTION", expanded=True)
         sel_hint = QLabel(
             "Cmd/Ctrl+drag on the map to select; handles resize the rectangle. "
             "Markers: set Φ, then Fit marker on a selected rim band, or Fit "
@@ -281,12 +281,12 @@ class UvPanel:
             import pyqtgraph as pg
 
             pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
-            self._uv_cmap = _rdbu_r_colormap()
+            self._uv_cmap = rdbu_r_colormap()
             self._uv_glw = pg.GraphicsLayoutWidget()
             self._uv_glw.setBackground("#f7f7f5")
             self._uv_glw.setMinimumHeight(220)  # the dock scrolls; not so tall it pushes others off
 
-            vb = _UVSelectViewBox.create(self._apply_uv_rect, self._on_uv_click)
+            vb = UVSelectViewBox.create(self._apply_uv_rect, self._on_uv_click)
             self.win._uv_plot = self._uv_glw.addPlot(
                 row=0, col=0, viewBox=vb, title="u–v map"
             )
@@ -1260,7 +1260,7 @@ class UvPanel:
             counts = np.asarray(hist["counts"], dtype=np.float64)
             centers = 0.5 * (edges_um[:-1] + edges_um[1:])
             width = float(edges_um[1] - edges_um[0]) if len(edges_um) > 1 else 1.0
-            cmap = self._uv_cmap or _rdbu_r_colormap()
+            cmap = self._uv_cmap or rdbu_r_colormap()
             brushes = []
             pens = []
             for c in centers:

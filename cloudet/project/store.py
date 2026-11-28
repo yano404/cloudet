@@ -290,7 +290,7 @@ def load_manifest(project_dir: str | Path) -> dict | None:
         return json.load(f)
 
 
-def _jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
+def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
     """Drop GUI-only numpy caches; keep plane/cylinder/circle equations."""
     if not fit_summary:
         return fit_summary
@@ -570,7 +570,7 @@ def _write_fit_inlier_files(writer: GroupWriter, group_indices: np.ndarray | Non
                             fit_summary: dict | None) -> dict | None:
     """Write each entity's inliers through ``writer``; return the JSON-safe fit naming them
     (``inlier_indices_file`` null for an entity without inliers)."""
-    summary = _jsonable_fit_summary(fit_summary)
+    summary = jsonable_fit_summary(fit_summary)
     if not summary or not isinstance(summary, dict):
         return summary
     gidx = None if group_indices is None else np.asarray(group_indices, dtype=np.int64)

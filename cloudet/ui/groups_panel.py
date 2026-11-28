@@ -93,7 +93,7 @@ from cloudet.ui.feature_panel import feature_quality_text
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
 from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
-from cloudet.ui.widgets import UI_STYLE, _make_collapsible_card, _reset_tree_widget
+from cloudet.ui.widgets import UI_STYLE, make_collapsible_card, reset_tree_widget
 from cloudet.ui.view_coords import to_survey_point, to_view_point, to_view_points
 from cloudet.ui.window_state import display_key
 
@@ -203,7 +203,7 @@ def _ispin(value, lo=0, hi=100_000_000, tip_text=""):
     return w
 
 def _settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QFormLayout]:
-    frame, vbox = _make_collapsible_card(title)
+    frame, vbox = make_collapsible_card(title)
     if blurb:
         note = QLabel(blurb)
         note.setObjectName("muted")
@@ -297,7 +297,7 @@ class GroupsPanel:
 
     def _build_project_card(self, gl: QVBoxLayout) -> None:
         """PROJECT: the project folder and the scan row."""
-        project_card, pr_lay = _make_collapsible_card("PROJECT")
+        project_card, pr_lay = make_collapsible_card("PROJECT")
         self.win.project_card = project_card
         self.project_label = QLabel(self.win.project_dir.name)
         self.project_label.setWordWrap(True)
@@ -324,7 +324,7 @@ class GroupsPanel:
 
     def _build_source_card(self, gl: QVBoxLayout) -> None:
         """SOURCE: the loaded cloud, Open and Load."""
-        source_card, s_lay = _make_collapsible_card("SOURCE")
+        source_card, s_lay = make_collapsible_card("SOURCE")
         self.win.cloud_label = QLabel("(no cloud loaded)")
         self.win.cloud_label.setWordWrap(True)
         s_lay.addWidget(self.win.cloud_label)
@@ -346,7 +346,7 @@ class GroupsPanel:
 
     def _build_pick_card(self, gl: QVBoxLayout) -> None:
         """PICK: pick mode, auto-fit, fit kind and the cylinder diameter."""
-        pick_card, p_lay = _make_collapsible_card("PICK")
+        pick_card, p_lay = make_collapsible_card("PICK")
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
         self.mode_new_rb = QCheckBox("New")
@@ -467,7 +467,7 @@ class GroupsPanel:
             "font-size: 10px; font-weight: 600;"
         )
         pick_badge.setToolTip("Hover the 3D view and press P")
-        depth_card, depth_box = _make_collapsible_card(
+        depth_card, depth_box = make_collapsible_card(
             "DEPTH", header_extra=pick_badge
         )
         depth_card.setToolTip(DEPTH_TIP)
@@ -2536,7 +2536,7 @@ class GroupsPanel:
     def refresh_tree(self):
         """Rebuild the group tree (the Browser in a multi-scan project) from the model; selection kept."""
         self.win.tree.blockSignals(True)
-        _reset_tree_widget(self.win.tree)
+        reset_tree_widget(self.win.tree)
         # Multi-scan Browser: one tree scan → group → plane/circle.
         open_parent = self._add_scan_items()
         for g in sorted(self.win.groups, key=lambda x: x["id"]):
