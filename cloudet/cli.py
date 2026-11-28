@@ -1191,8 +1191,16 @@ def main(argv=None) -> int:
     if argv and argv[0] == "cache":
         return _run_cache(argv[1:])
 
+    if argv and argv[0] in REMOVED_COMMANDS:
+        print(f"error: 'cloudet {argv[0]}' was removed: {REMOVED_COMMANDS[argv[0]]}", file=sys.stderr)
+        return 2
+
     args = build_app_parser().parse_args(argv)
     return _run_app(args)
+
+
+# subcommands that are gone, with what replaces them (never read as a project folder to open)
+REMOVED_COMMANDS = {"pair-diff": "use the Review dock in Register (the gap between scans at a picked face)"}
 
 
 if __name__ == "__main__":

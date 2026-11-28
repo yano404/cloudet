@@ -163,3 +163,13 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     finally:
         multiscan.save_display_xyz = real_save
     assert "could not write the display points" in capsys.readouterr().err
+
+
+def test_a_removed_command_says_so_and_opens_nothing(tmp_path, monkeypatch, capsys):
+    """'cloudet pair-diff' (removed) is refused, never read as a project folder for the GUI to open."""
+    import cloudet.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "_run_app", lambda args: pytest.fail("the GUI was started"))
+    assert cli.main(["pair-diff"]) == 2
+    assert "was removed" in capsys.readouterr().err and not (tmp_path / "pair-diff").exists()

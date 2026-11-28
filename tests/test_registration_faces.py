@@ -284,7 +284,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
                     shape_information=np.eye(6))
     edges = run_mod.EdgeSet({("a", "b"): EdgeRecord("a", "b", "ok", 10 ** 5, result=res)})
     adjust_project(root, params, edges)
-    monkeypatch.setattr(run_mod, "load_edges", lambda root, scans=None: edges)
+    monkeypatch.setattr(inputs_mod, "load_edges", lambda root, scans=None: edges)  # what adjustment_inputs reads
 
     def ab_rms(e):
         g = [p.gap_um for p in e.pairs if {p.a[0], p.b[0]} == {"a", "b"}]
