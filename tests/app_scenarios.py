@@ -23,8 +23,6 @@ prepare_background()  # before Qt makes the application
 from PySide6.QtWidgets import QApplication
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.fit.picking import PickParams
-from cloudet.project.store import SourceInfo, save_manifest
 from cloudet.registration import Scan, ScanSet
 from cloudet.registration.multiscan import load_phase_docs
 from cloudet.registration.scans import save_scans
@@ -64,12 +62,23 @@ def _sticker_edge(rng, cx, cy, z, n=1500):
 
 
 def _single_project(tmp: Path, pts: np.ndarray) -> tuple[Path, Path]:
+    """A project of one scan (every project is a multi-scan project: one scan skips Mark and Register)."""
     ply = tmp / "scan.ply"
     write_ply_xyz(ply, pts)
     proj = tmp / "proj"
     proj.mkdir()
-    save_manifest(proj, SourceInfo(path=str(ply), n_points=len(pts)), PickParams(), n_groups=0)
+    save_scans(proj, ScanSet([Scan(ONE, str(ply), fixed=True)]))
     return proj, ply
+
+
+ONE = "scan"  # the scan of _single_project
+
+
+def _groups_dir(proj: Path) -> Path:
+    """Where a project of one scan keeps the open scan's groups (Mark: the Register phase)."""
+    from cloudet.project.layout import scan_dir
+
+    return scan_dir(proj, ONE) / "groups"
 
 
 def _multi_project(tmp: Path, rng) -> Path:
@@ -114,11 +123,11 @@ def single_scan(tmp: Path) -> None:
     assert win.groups[0]["fit"]["planes"]
     win.groups_panel._save_all()
     assert not win.model.is_dirty()
-    assert (proj / "groups" / "group_000.json").is_file()
+    assert (_groups_dir(proj) / "group_000.json").is_file()
 
     win.groups_panel._delete_groups([win.groups[0]["id"]])
     win.groups_panel._save_all()
-    assert not list((proj / "groups").iterdir())
+    assert not list(_groups_dir(proj).iterdir())
     assert not win.errors, win.errors
 
 
@@ -479,8 +488,9 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
 
 
 def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
-    """Opening a project whose groups do not fit the cloud still loaded (another project's) sets the
-    cloud aside: its groups open without a cloud, nothing is drawn or saved with the wrong points."""
+    """Opening a project while another project's cloud is loaded never puts its groups under that cloud:
+    every project is a multi-scan project (D57), so its scan opens with its own cloud and its groups fit
+    it; nothing is drawn or saved with the wrong points."""
     (tmp / "b").mkdir()
     (tmp / "a").mkdir()
     proj_b, ply_b = _single_project(tmp / "b", _floor_and_wall(np.random.default_rng(0)))
@@ -496,11 +506,11 @@ def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
     shown = []
     status = win.status
     win.status = lambda msg: (shown.append(str(msg)), status(msg))
-    win.groups_panel._set_project_dir(proj_b)  # B's groups under A's cloud
+    win.groups_panel._set_project_dir(proj_b)  # B again, A's cloud loaded: B's scan opens with B's cloud
     APP.processEvents()
-    assert len(win.groups) == 1 and len(win.full_points) == 0, (len(win.groups), len(win.full_points))
-    assert not [n for n in win.plotter.actors if str(n).startswith("group_")]
-    assert any("cloud unloaded" in m for m in shown), shown[-5:]
+    assert len(win.groups) == 1 and len(win.full_points) == 80000, (len(win.groups), len(win.full_points))
+    assert int(np.max(win.groups[0]["indices"])) < len(win.full_points)  # its indices are into its own cloud
+    assert not any("cloud unloaded" in m for m in shown), shown[-5:]
 
 
 def _view_dump(win) -> dict:

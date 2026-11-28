@@ -1233,22 +1233,18 @@ class GroupsPanel:
             return
         resolved = str(self.win.project_dir.resolve())
         label = self.win.scans_panel.ms_project_label() or self.win.project_dir.name
-        if self.win.project_root is None:
-            label = f"{label}{self.win.workspace_panel.title_suffix()}"
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
-        meta = resolved
-        if self.win.project_root is not None:
-            # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
-            meta = str(self.win.project_root.resolve())
-            cloud = Path(self.source_cloud_path()).name if self.source_cloud_path() else ""
-            if len(self.win.full_points):
-                meta = (
-                    f"{cloud}\n"
-                    f"{len(self.win.full_points):,} pts loaded  |  {self.win._n_displayed:,} displayed"
-                )
-            elif cloud:
-                meta = f"{cloud}\nindex only — Open to load the PLY"
+        # the open scan's cloud (the SOURCE card is hidden)
+        meta = str(self.win.project_root.resolve())
+        cloud = Path(self.source_cloud_path()).name if self.source_cloud_path() else ""
+        if len(self.win.full_points):
+            meta = (
+                f"{cloud}\n"
+                f"{len(self.win.full_points):,} pts loaded  |  {self.win._n_displayed:,} displayed"
+            )
+        elif cloud:
+            meta = f"{cloud}\nindex only — Open to load the PLY"
         self.project_meta_label.setText(meta)
         self.project_meta_label.setToolTip(resolved)
         self.win.setWindowTitle(f"cloudet - {label}")
@@ -1350,11 +1346,9 @@ class GroupsPanel:
             if src:
                 self.win._set_cloud_source(src)
 
-            self.win.scans_panel.ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
+            self.win.scans_panel.ms_setup(self.win.project_dir)  # new model
             self.win._after_view_sync(self.update_project_labels)  # counts what is drawn
             self.win._rebuild_status_default()
-            if self.win.project_root is None:
-                self.win.status(f"project set to {self.win.project_dir.resolve()}")
 
     def _browse_cloud(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1391,10 +1385,7 @@ class GroupsPanel:
 
         self.win._after_view_sync(loaded)
         self.win.sync_action_states()
-        # Multi-scan: build the pick index on first P (switching is mostly for
-        # viewing). Single-scan still builds here so the first pick is snappy.
-        if ensure_grid is None:
-            ensure_grid = self.win.project_root is None
+        # the pick index is built on the first P (switching scans is mostly for viewing)
         if ensure_grid:
             self._ensure_grid()
 
@@ -2388,15 +2379,7 @@ class GroupsPanel:
         if self.win.model is None or self.win.model.open_sid is None:
             raise UserError("open a scan first")
         self._fit_unfitted_groups()
-        if self.win.project_root is not None:
-            self.win.scans_panel.ms_save_all_scans()
-            return
-        if not self.win.model.is_dirty():
-            self.win.status("nothing to save")
-            return
-        n = len(self.win.groups)
-        self.win.model.save()
-        self.win.status(f"saved {n} groups to {self.win.project_dir / 'groups'}")
+        self.win.scans_panel.ms_save_all_scans()
 
     def _fit_unfitted_groups(self) -> None:
         if not len(self.win.full_points):
@@ -2557,10 +2540,8 @@ class GroupsPanel:
     def _add_scan_items(self):
         """Multi-scan Browser: a row per scan (closed ones with their saved groups); returns the open scan's row."""
         open_parent = None
-        multi = (
-            self.win.project_root is not None
-            and self.win.browser_dock is not None
-        )
+        # the Browser's scan rows (harnesses without it: none), once the project's edit model exists
+        multi = self.win.browser_dock is not None and self.win.model is not None
         if multi:
             accent = None
             try:

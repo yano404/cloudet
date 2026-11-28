@@ -136,17 +136,18 @@ class AcrossScansPanel:
         body.addWidget(self.info_label)
         lay.addWidget(card)
         self.card = card
-        self.sync_project()
+        card.setVisible(False)  # until a project is open (project_changed)
+        self.win.signals.project_changed.connect(self.sync_project)
 
     # ------------------------------------------------------------------ project
 
     def sync_project(self) -> None:
-        """Shown in a multi-scan project only; the recipe and result of another project are dropped;
-        a result the registration or the groups it used have moved past is marked stale."""
+        """Shown once a project is open; the recipe and result of another project are dropped; a result
+        the registration or the groups it used have moved past is marked stale."""
         if self.card is None:
             return
-        root = None if self.win.project_root is None else Path(self.win.project_root).resolve()
-        self.card.setVisible(root is not None)
+        root = Path(self.win.project_root).resolve()
+        self.card.setVisible(True)
         if root != self._project:
             self._project = root
             self.recipe, self.recipe_path = None, None
@@ -167,8 +168,6 @@ class AcrossScansPanel:
         self.stale_label.setVisible(why is not None)
 
     def _root(self) -> Path:
-        if self.win.project_root is None:
-            raise UserError("open a multi-scan project first")
         return Path(self.win.project_root)
 
     def _phase(self) -> str:

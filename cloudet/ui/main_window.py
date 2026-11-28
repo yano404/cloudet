@@ -57,6 +57,7 @@ from cloudet.ui.registration_panel import RegistrationPanel
 from cloudet.ui.render_panel import RenderPanel
 from cloudet.ui.scans_panel import MultiScanPanel
 from cloudet.ui.uv_panel import UvPanel
+from cloudet.registration.scans import ScanSet, load_scans
 from cloudet.ui.workspace_panel import WorkspacePanel
 
 
@@ -86,6 +87,9 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.workspace_panel = WorkspacePanel(self)
         Path(project_dir).mkdir(parents=True, exist_ok=True)
         self._set_work_dir(Path(project_dir))
+        # the project from the start (every project is a multi-scan project; ms_setup opens it below)
+        self.project_root = Path(project_dir)
+        self.scans = load_scans(project_dir) or ScanSet()
         self.settings = load_settings(self.project_dir, warn=self.status)
         set_default_backend(self.settings.detection.compute_backend)
 
@@ -146,7 +150,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._set_cloud_source(cloud_path or manifest.get("source", {}).get("path", ""))
         self._update_source_meta()
         self.scans_panel.ms_setup(self.project_dir)
-        if cloud_path and self.project_root is not None:
+        if cloud_path:
             self.guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
         self.groups_panel.update_project_labels()
         self.signals.project_changed.emit()

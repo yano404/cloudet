@@ -745,6 +745,15 @@ class _Setup:
     warnings: list
 
 
+def _lone_scan(root: Path) -> str | None:
+    """The project's scan when it has exactly one enabled scan, else None."""
+    from cloudet.registration.scans import load_scans
+
+    scans = load_scans(root)
+    enabled = [] if scans is None else [s.id for s in scans.enabled()]
+    return enabled[0] if len(enabled) == 1 else None
+
+
 def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions) -> _Setup:
     """What a reduction across scans needs: the faces resolved, the registration checked and loaded,
     the faces' tilt errors, the model, the saved photogrammetry share, the records of what was used."""
@@ -762,18 +771,24 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
     resolved = _resolve(root, specs, phase)
     faces = {a: [r.face for r in rs] for a, rs in resolved.items()}
     tpath = root / "registration" / "transforms.json"
-    try:
-        reg = json.loads(tpath.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
-    pose = load_pose_covariance(root)
-    with np.load(root / "registration" / "covariance.npz", allow_pickle=False) as z:
-        cov_id = str(z["adjustment_id"]) if "adjustment_id" in z.files else None
-    if (cov_id is not None or reg.get("adjustment_id")) and cov_id != reg.get("adjustment_id"):
-        raise ValueError("transforms.json and covariance.npz are of different adjustments (a save cut short?): "
-                         "adjust again")
-    if not np.allclose(np.asarray(reg.get("origin", pose.origin), float), pose.origin, atol=1e-6):
-        raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): adjust again")
+    lone = None if tpath.exists() else _lone_scan(root)
+    if lone is not None:  # one scan and no registration: it is the frame, held fixed, known exactly
+        reg = {"scans": {lone: {"fixed": True}}}
+        pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
+    else:
+        try:
+            reg = json.loads(tpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
+        pose = load_pose_covariance(root)
+        with np.load(root / "registration" / "covariance.npz", allow_pickle=False) as z:
+            cov_id = str(z["adjustment_id"]) if "adjustment_id" in z.files else None
+        if (cov_id is not None or reg.get("adjustment_id")) and cov_id != reg.get("adjustment_id"):
+            raise ValueError("transforms.json and covariance.npz are of different adjustments (a save cut short?): "
+                             "adjust again")
+        if not np.allclose(np.asarray(reg.get("origin", pose.origin), float), pose.origin, atol=1e-6):
+            raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): "
+                             "adjust again")
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
     tilts, tilt_info = {}, {}
     for rs in resolved.values():
@@ -782,7 +797,9 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
                                              max_regions=max_tilt_regions)
             tilts[id(r.face)], tilt_info[r.key] = cov, info
     model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts)
-    notes = ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
+    notes = ([f"one scan ({lone}) and no registration: it is the frame, held fixed (transform the identity, "
+              "no pose uncertainty)"] if lone is not None else [])
+    notes += ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
              "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
              "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
              "plane fit: offset δ² + σ_point²/N along the normal, and tilt from the face's regions (block_mm; "

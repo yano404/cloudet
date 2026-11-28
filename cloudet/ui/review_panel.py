@@ -230,7 +230,7 @@ class ReviewPanel:
         t = self.scan_list
         if t is None:
             return
-        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        ids = self.win.scans_panel.project_scan_ids()
         if not self._started and self.win.open_scan in ids:
             self.checked.add(self.win.open_scan)  # the first time: the open scan
             self._started = True
@@ -291,7 +291,7 @@ class ReviewPanel:
     # ================================================================== workspace
 
     def active(self) -> bool:
-        return self.win.workspace == WS and self.win.project_root is not None
+        return self.win.workspace == WS
 
     def on_workspace(self, workspace: str) -> None:
         """Register shows its scan list instead of Mark's pick and group controls (§4.4)."""
@@ -352,7 +352,7 @@ class ReviewPanel:
 
     def shown(self) -> list[str]:
         """The checked scans drawn (registered ones once an adjustment exists)."""
-        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        ids = self.win.scans_panel.project_scan_ids()
         return [s for s in ids if s in self.checked]
 
     # ------------------------------------------------------------------ a Registration row in the view

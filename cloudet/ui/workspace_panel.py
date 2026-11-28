@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
 
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workspace import (
-    SINGLE_SCAN_WORKSPACES,
     WORKSPACE_INFO,
     WORKSPACES,
     LAYOUT_VERSION,
@@ -183,9 +182,8 @@ class WorkspacePanel:
             self.win.guard(lambda: self._ws_set(str(key)), busy=False)
 
     def _ws_refresh_combo_items(self) -> None:
-        """Multi-scan: all four. Single-scan: Mark + Measure only."""
-        multi = self.win.project_root is not None
-        allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
+        """All four workspaces (a project of one scan simply skips Mark and Register)."""
+        allowed = WORKSPACES
         self._ws_switching = True
         try:
             current = self.ws_combo.currentData()
@@ -296,8 +294,7 @@ class WorkspacePanel:
     def ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
         if self.ws_add_btn is not None:
-            multi = self.win.project_root is not None
-            self.ws_add_btn.setVisible(multi)
+            self.ws_add_btn.setVisible(True)
         if self.win.tree is not None:
             self.win.groups_panel.refresh_tree()
 
@@ -327,10 +324,6 @@ class WorkspacePanel:
     def _ws_set(self, workspace: str, *, confirm: bool = True) -> None:
         if workspace not in WORKSPACE_INFO:
             return
-        multi = self.win.project_root is not None
-        allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
-        if workspace not in allowed:
-            workspace = WS_MARK
         if workspace == self.win.workspace and confirm:
             # Still refresh chrome (e.g. after project open).
             self._ws_apply(workspace, restore_layout=False, confirm=False)
@@ -574,7 +567,4 @@ class WorkspacePanel:
         if self.ws_combo is None:
             return
         self._ws_refresh_combo_items()
-        multi = self.win.project_root is not None
-        if not multi and self.win.workspace not in SINGLE_SCAN_WORKSPACES:
-            self.win.workspace = WS_MARK
         self._ws_apply(self.win.workspace, restore_layout=False, confirm=False)

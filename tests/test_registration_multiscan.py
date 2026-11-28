@@ -663,12 +663,17 @@ def test_scans_list_toggles_overlays_and_opens_scans(qapp, tmp_path):
     assert win.scans_panel._ms_overlay_ids == set()
 
 
-def test_single_project_folder_hides_scan_row(qapp, tmp_path):
+def test_an_older_single_scan_folder_opens_as_a_project_without_scans(qapp, tmp_path):
+    """Every project is a multi-scan project (decisions D57): an older single-scan folder (groups/ at
+    its root, no scans.json) opens with no scan, says its groups are not read, and writes nothing."""
     d = tmp_path / "single"
     _save_project(d, [])
+    before = sorted(str(p.relative_to(d)) for p in d.rglob("*"))
     win = _Harness(d)
-    assert not win.ms_row.isVisibleTo(win)
+    assert win.project_root == d and win.scans_panel.project_scan_ids() == []
     assert not win.scans_panel.ms_dirty()
+    assert any("older single-scan project" in m for m in win.status_messages)
+    assert sorted(str(p.relative_to(d)) for p in d.rglob("*")) == before
 
 
 def test_clear_all_stays_empty_across_switch(qapp, tmp_path):

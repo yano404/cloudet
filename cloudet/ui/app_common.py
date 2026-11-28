@@ -379,8 +379,7 @@ class AppCommonMixin(WindowState):
             self.source_meta_label.setText(
                 f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
             )
-        if self.project_root is not None:
-            self.groups_panel.update_project_labels()
+        self.groups_panel.update_project_labels()
 
     def sync_action_states(self):
         if self.fit_btn is None:

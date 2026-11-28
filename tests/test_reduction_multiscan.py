@@ -681,3 +681,33 @@ def test_cli_sets_the_cap_of_tilt_regions(tmp_path):
     assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(out), "--max-tilt-regions", "4"]) == 0
     doc = json.loads(out.read_text())
     assert doc["uncertainty"]["max_tilt_regions"] == 4
+
+
+def test_a_project_of_one_scan_reduces_across_scans_without_a_registration(tmp_path):
+    """One scan, never registered (Mark and Register skipped): Reduce across scans holds it fixed — the
+    identity, no pose uncertainty — and the results are the faces' own, with only the fit's 1σ."""
+    from cloudet.registration.scans import Scan, ScanSet, save_scans
+
+    root = tmp_path / "proj"
+    root.mkdir()
+    save_scans(root, ScanSet([Scan("only", "only.ply", fixed=False)]))
+    rng = np.random.default_rng(3)
+    for gid, name, c, u, v in ((0, "Z", (0.0, 0.0, 700.0), (1, 0, 0), (0, 1, 0)),
+                               (1, "X", (200.0, 0.0, 700.0), (0, 1, 0), (0, 0, 1)),
+                               (2, "Y", (0.0, 200.0, 700.0), (0, 0, 1), (1, 0, 0))):
+        pts, plane = tf._face(rng, c, u, v)
+        save_group(measure_dir(root, "only"), gid, name, points=pts, indices=np.arange(len(pts)) + 100 * gid,
+                   coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+    recipe = {"version": 3, "units": "mm",
+              "faces": {k: {"from": "group", "kind": "plane", "scan": "only", "name": k} for k in ("Z", "X", "Y")},
+              "construct": [{"op": "intersect_three_planes", "id": "P", "plane_a": "Z", "plane_b": "X",
+                             "plane_c": "Y"}]}
+    assert not (root / "registration").exists()
+    res = run_multiscan_reduction(root, recipe)
+    sig = res.points["P"]["sigma"]
+    assert sig["connection_mm"] == pytest.approx(0.0, abs=1e-12) and sig["total_mm"] > 0
+    assert any("no registration" in n for n in res.uncertainty["notes"])
+    # two scans and no registration: refused as before
+    save_scans(root, ScanSet([Scan("only", "only.ply"), Scan("other", "other.ply")]))
+    with pytest.raises(FileNotFoundError, match="no readable registration"):
+        run_multiscan_reduction(root, recipe)

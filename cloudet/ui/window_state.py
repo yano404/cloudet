@@ -36,13 +36,15 @@ class WindowSignals(QObject):
     * ``project_changed``: another project (``project_root``, ``scans``) or its scans changed;
     * ``registration_changed``: the adjustment in use (``registration_doc``) was read again;
     * ``open_scan_changed``: another scan is open (``open_scan``, ``phase``);
-    * ``reduction_changed``: a new Reduce session (``reduction``).
+    * ``reduction_changed``: a new Reduce session (``reduction``);
+    * ``edit_state_changed(change)``: the model's edit state changed (after the window has followed it).
     """
 
     project_changed = Signal()
     registration_changed = Signal()
     open_scan_changed = Signal()
     reduction_changed = Signal()
+    edit_state_changed = Signal(object)
 
 
 def _no_points() -> np.ndarray:
@@ -105,7 +107,7 @@ class WindowState:
     @property
     def open_scan(self) -> str | None:
         """The open scan of a multi-scan project (None in a single-scan project)."""
-        if self.project_root is None or self.model is None:
+        if self.model is None:
             return None
         return self.model.open_sid
 

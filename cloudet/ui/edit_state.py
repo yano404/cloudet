@@ -153,8 +153,6 @@ class EditStateMixin(WindowState):
         if model is None:
             return []
         dirty = sorted({sid for ph in PHASES for sid in model.dirty_sids(phase=ph)})
-        if dirty and self.project_root is None:
-            return [self.project_dir.name]
         return dirty
 
     def _get_group(self, gid):
@@ -276,8 +274,7 @@ class EditStateMixin(WindowState):
         self.view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
         self.reduction_panel.fill_bind_combo()
         self.sync_action_states()
-        if self.project_root is not None:
-            self.scans_panel._ms_on_edit_state_changed(change)
+        self.signals.edit_state_changed.emit(change)
         self._report_unreadable_groups()
 
     def _report_unreadable_groups(self) -> None:

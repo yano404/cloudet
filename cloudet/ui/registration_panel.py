@@ -800,7 +800,7 @@ class RegistrationPanel:
 
     def _rg_photo_toggle(self, photo: str) -> None:
         """Exclude a pair, or use an excluded one again (saved at once)."""
-        res = load_matches(self.win.project_root) if self.win.project_root is not None else None
+        res = load_matches(self.win.project_root)
         if res is None or not any(p.photo == photo for p in res.pairs):
             return
         from dataclasses import replace as dc_replace
@@ -839,7 +839,7 @@ class RegistrationPanel:
         combo = self.rg_inputs["reference"]
         combo.blockSignals(True)
         combo.clear()
-        scans = self.win.scans if self.win.project_root is not None else None
+        scans = self.win.scans
         enabled = list(scans.enabled()) if scans is not None else []
         fixed = next((s.id for s in enabled if s.fixed), None)
         combo.addItem(f"{fixed} fixed (scans.json)" if fixed else "scans.json's fixed scan", "")
@@ -856,7 +856,7 @@ class RegistrationPanel:
     def _rg_sync_reference(self) -> None:
         """The photogrammetry frame offered only when the settings and files allow it."""
         combo = (self.rg_inputs or {}).get("reference")
-        if combo is None or self.win.project_root is None:
+        if combo is None:
             return
         i = combo.findData(PHOTO_REFERENCE)
         why = photogrammetry_reference_problem(self.win.project_root, self._rg_params(reference=""))
@@ -913,24 +913,22 @@ class RegistrationPanel:
         """Re-read the cached edges and the last adjustment of the project."""
         if self.rg_inputs is None:
             return
-        multi = self.win.project_root is not None
-        register = multi and not self.win.scans_panel.ms_is_measure()
+        register = not self.win.scans_panel.ms_is_measure()
         if self.win.registration_dock is not None:
             self.win.registration_dock.setVisible(register)
         self._rg_edges, self.win.registration_doc = None, None
-        if multi:
-            if pending_previous(self.win.project_root):  # a keep / restore cut short: made whole before reading
-                try:
-                    recover_previous(self.win.project_root)
-                except OSError as e:
-                    self.win.status(f"registration: could not finish the last Adjust / Restore: {e}")
-            self._rg_write_form(self.win.settings.registration)
-            self._rg_edges = load_edges(self.win.project_root, self.win.scans)
+        if pending_previous(self.win.project_root):  # a keep / restore cut short: made whole before reading
             try:
-                self.win.registration_doc = load_registration(self.win.project_root)
-            except (OSError, ValueError) as e:
-                self.win.status(f"registration: {e}")
-        self._rg_loo = load_leave_one_out(self.win.project_root, self.win.registration_doc, old=True) if multi else None
+                recover_previous(self.win.project_root)
+            except OSError as e:
+                self.win.status(f"registration: could not finish the last Adjust / Restore: {e}")
+        self._rg_write_form(self.win.settings.registration)
+        self._rg_edges = load_edges(self.win.project_root, self.win.scans)
+        try:
+            self.win.registration_doc = load_registration(self.win.project_root)
+        except (OSError, ValueError) as e:
+            self.win.status(f"registration: {e}")
+        self._rg_loo = load_leave_one_out(self.win.project_root, self.win.registration_doc, old=True)
         self._rg_unfocus()
         self._rg_fill_edges()
         self._rg_fill_scans()
@@ -942,17 +940,16 @@ class RegistrationPanel:
 
     def _rg_sync_buttons(self) -> None:
         running = self._rg_worker is not None
-        n = len(self.win.scans_panel.project_scan_ids()) if self.win.project_root is not None else 0
+        n = len(self.win.scans_panel.project_scan_ids())
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
         self.rg_check_btn.setEnabled(not running and self.win.registration_doc is not None)
         self.rg_check_btn.setText({"exact": "Check ✓", "old": "Check (old)"}.get(self._rg_check_state(), "Check"))
         prev, problem = None, ""
-        if self.win.project_root is not None:
-            try:
-                prev = load_previous(self.win.project_root)
-            except (OSError, ValueError) as e:
-                problem = f"\n{e}"
+        try:
+            prev = load_previous(self.win.project_root)
+        except (OSError, ValueError) as e:
+            problem = f"\n{e}"
         self.rg_restore_btn.setEnabled(not running and prev is not None)
         self.rg_restore_btn.setToolTip(
             "Swap the adjustment in use and the one before the last Adjust (the one replaced is kept: "
@@ -966,7 +963,7 @@ class RegistrationPanel:
         from cloudet.registration.markers import load_markers
 
         try:
-            return load_markers(self.win.project_root) if self.win.project_root is not None else None
+            return load_markers(self.win.project_root)
         except (OSError, ValueError):
             return None
 
@@ -1029,7 +1026,7 @@ class RegistrationPanel:
     def _rg_fill_scans(self) -> None:
         t = self.rg_scan_table
         doc = self.win.registration_doc
-        sids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        sids = self.win.scans_panel.project_scan_ids()
         rows = tables.scan_rows(doc, sids)
         t.setSortingEnabled(False)
         t.clearContents()
@@ -1315,7 +1312,7 @@ class RegistrationPanel:
     # ------------------------------------------------------------------ actions
 
     def _rg_compute(self, *, force: bool = False, wait: bool = False) -> None:
-        if self.win.project_root is None or self._rg_worker is not None:
+        if self._rg_worker is not None:
             return
         params = self._rg_params()
         self._rg_save_params(params)
@@ -1389,7 +1386,7 @@ class RegistrationPanel:
         self.win.status(f"error: {msg}")
 
     def _rg_check(self, *, wait: bool = False) -> None:
-        if self.win.project_root is None or self._rg_worker is not None or self.win.registration_doc is None:
+        if self._rg_worker is not None or self.win.registration_doc is None:
             return
         worker = _CheckWorker(self.win.project_root, self._rg_params(), self.win)
         worker.progress.connect(self._rg_on_progress)
@@ -1424,8 +1421,6 @@ class RegistrationPanel:
                          f"stickers {_suspects(c['stickers'])}, ICP edges {_suspects(c['edges'])}")
 
     def _rg_adjust(self) -> None:
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         params = self._rg_params()
         self._rg_save_params(params)
         edges = self._rg_edges if self._rg_edges is not None else EdgeSet()
@@ -1475,8 +1470,6 @@ class RegistrationPanel:
         return box.clickedButton() is go
 
     def _rg_restore(self) -> None:
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         try:
             doc = restore_previous(self.win.project_root)
         finally:

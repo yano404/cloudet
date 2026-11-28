@@ -98,7 +98,6 @@ MARKER_COLUMNS = ("Class", "Scan", "Name", "Export as", "Scans", "Use", "x", "y"
 ALL_CLASSES = "All"
 OVERLAY_COLORS = ("#e07b39", "#3a8fd6", "#4f9e4f", "#a85aa8", "#c9a227", "#d65a7a", "#3fa8a0", "#8a6d3b")
 OPEN_SCAN_COLOR = "#d1d1d1"  # the base cloud's grey
-SINGLE_SCAN_ID = "."  # model key of the one scan of a single-scan project
 
 
 def _rings(circles: list[dict], n: int = 64):
@@ -176,6 +175,7 @@ class MultiScanPanel:
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
         win.signals.registration_changed.connect(self.ms_on_transforms_changed)
+        win.signals.edit_state_changed.connect(self._ms_on_edit_state_changed)
 
     # At most one decoded cloud besides the open scan (point-budget capped).
     _MS_CLOUD_CACHE_MAX = 1
@@ -304,17 +304,15 @@ class MultiScanPanel:
         self._ms_sync_actions()
 
     def _ms_sync_actions(self) -> None:
-        multi = self.win.project_root is not None
         for name in ("ms_add_files_act", "ms_add_folder_act"):
             if hasattr(self, name):
-                getattr(self, name).setEnabled(multi)
+                getattr(self, name).setEnabled(True)
         if self.ms_import_act is not None:
-            self.ms_import_act.setEnabled(
-                multi and not self.ms_is_measure() and bool(self.project_scan_ids())
-            )
+            self.ms_import_act.setEnabled(not self.ms_is_measure() and bool(self.project_scan_ids()))
 
     def ms_setup(self, path: Path) -> None:
-        """Multi-scan mode for a folder with scans.json or a new folder, else single-scan.
+        """Open the project at ``path`` (a folder with scans.json, or a new one: every project is a
+        multi-scan project; one scan is one that skips Mark and Register).
 
         Starts a fresh edit model for the project and opens a scan (index only).
         """
@@ -330,30 +328,19 @@ class MultiScanPanel:
             max_points=self._ms_cloud_cache_budget(),
         )
         detection = lambda: self.win.settings.detection  # noqa: E731
-        if is_multiscan(path) or is_new_project(path):
-            self.win.project_root = Path(path)
-            self.win.scans = load_scans(path) or ScanSet()
-            repo = DiskGroupRepository(
-                root=self.win.project_root,
-                points_for=self._ms_points_for,
-                source_for=self._ms_source_for,
-                detection_for=detection,
-            )
-        else:
-            self.win.project_root = None
-            self.win.scans = None
-            repo = DiskGroupRepository(
-                dir_for=lambda _phase, _sid: self.win.project_dir,
-                points_for=self._single_points_for,
-                source_for=self._single_source_for,
-                detection_for=detection,
-            )
+        old_single = not (is_multiscan(path) or is_new_project(path))  # an older single-scan project: not read
+        self.win.project_root = Path(path)
+        self.win.scans = load_scans(path) or ScanSet()
+        repo = DiskGroupRepository(
+            root=self.win.project_root,
+            points_for=self._ms_points_for,
+            source_for=self._ms_source_for,
+            detection_for=detection,
+        )
         self.win._init_edit_state(repo)
-        multi = self.win.project_root is not None
         if self.win.ms_row is not None:
-            # Workspace Browser replaces this list; keep it only for harnesses
-            # without a Browser dock (and even then only when multi-scan).
-            self.win.ms_row.setVisible(multi and self.win.browser_dock is None)
+            # Workspace Browser replaces this list; keep it only for harnesses without a Browser dock.
+            self.win.ms_row.setVisible(self.win.browser_dock is None)
         if self.ms_register_btn is not None:
             self.ms_register_btn.setChecked(True)
         self._ms_fill_scan_list()
@@ -361,19 +348,19 @@ class MultiScanPanel:
         self._ms_sync_phase_ui()
         for name in ("open_cloud_btn", "load_cloud_btn"):
             if hasattr(self, name):
-                getattr(self, name).setEnabled(not multi)
+                getattr(self, name).setEnabled(False)
         if self.win.source_card is not None:
-            self.win.source_card.setVisible(not multi)
+            self.win.source_card.setVisible(False)
         self._ms_draw_overlays()
-        if multi:
-            n = len(self.project_scan_ids())
-            if n:
-                self._ms_open_first_scan(n)
-            else:
-                self.win.status("new project: add point clouds under PROJECT → Add scans")
-            self._markers_refresh(reload_disk=True)
+        n = len(self.project_scan_ids())
+        if n:
+            self._ms_open_first_scan(n)
+        elif old_single:
+            self.win.status("an older single-scan project: its groups are not read; add its cloud under "
+                            "PROJECT → Add scans (Import copies its groups into a scan)")
         else:
-            self._open_single_scan()
+            self.win.status("new project: add point clouds under PROJECT → Add scans")
+        self._markers_refresh(reload_disk=True)
         self.win.registration_panel.reload_registration()
         self.win.signals.project_changed.emit()
 
@@ -399,29 +386,6 @@ class MultiScanPanel:
             return
         self.win.status(f"multi-scan project: {n} scans; {sid} open "
                          f"({len(self.win.full_points):,} points)")
-
-    def _open_single_scan(self) -> None:
-        """Open the groups of a single-scan project (``project_dir/groups``)."""
-        self.win.groups_panel.reset_scan_view()
-        misfit = self.win._open_groups_under_cloud(lambda: self.win.model.open_scan(SINGLE_SCAN_ID))
-        if misfit is not None:  # the 3D view follows (no cloud)
-            self.win.status(f"cloud unloaded: {misfit}")
-        note = self.win.reduction_panel.enter_scan((PHASE_REGISTER, SINGLE_SCAN_ID))
-        if self.win.groups or note:
-            self.win.status(f"loaded {len(self.win.groups)} groups{note}")
-
-    def _single_points_for(self, _sid: str) -> np.ndarray:
-        if len(self.win.full_points) == 0:
-            raise UserError("load the point cloud before saving")
-        return self.win.full_points
-
-    def _single_source_for(self, _sid: str) -> SourceInfo:
-        path = self.win.groups_panel.source_cloud_path()
-        return SourceInfo(
-            path=path,
-            n_points=len(self.win.full_points),
-            size_bytes=Path(path).stat().st_size if path and Path(path).is_file() else None,
-        )
 
     def _ms_points_for(self, sid: str) -> np.ndarray:
         """Source cloud of ``sid`` for saving its groups (open scan, RAM cache, else the PLY)."""
@@ -455,7 +419,7 @@ class MultiScanPanel:
 
     def scan_cache_dir(self) -> Path:
         """Folder whose ``cache/`` display and pick indexes use (always Register's)."""
-        if self.win.project_root is not None and self.win.open_scan is not None:
+        if self.win.open_scan is not None:
             return scan_dir(self.win.project_root, self.win.open_scan)
         return self.win.project_dir
 
@@ -470,8 +434,6 @@ class MultiScanPanel:
         or an older version with stickers: ``cloudet migrate``) is said once and leaves the
         markers empty; the project still opens and the queries never raise."""
         self._ms_marker_set, self._ms_marker_error = None, None
-        if self.win.project_root is None:
-            return
         try:
             self._ms_marker_set = load_markers(self.win.project_root)
         except ValueError as e:
@@ -480,7 +442,7 @@ class MultiScanPanel:
 
     def _ms_cone_observations(self, sid: str) -> list:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
-        if self.ms_is_measure() or self.win.project_root is None:
+        if self.ms_is_measure():
             return []
         if self._mk_manual_pending is not None:  # entered, not exported yet: shown as the table shows them
             return [o for o in self._mk_manual_pending if o.scan == sid and o.kind == "cone"]
@@ -500,9 +462,8 @@ class MultiScanPanel:
         return n_stickers + len(self._ms_cone_observations(sid))
 
     def _ms_sync_phase_ui(self) -> None:
-        multi = self.win.project_root is not None
-        measure = multi and self.ms_is_measure()
-        register = multi and not measure
+        measure = self.ms_is_measure()
+        register = not measure
         self.win.workspace_panel.ws_apply_docks()  # dock visibility is the workspace's
         if self.win.project_card is not None and hasattr(self.win.project_card, "_section_toggle"):
             self.win.project_card._section_toggle.setText("PROJECT")
@@ -518,7 +479,7 @@ class MultiScanPanel:
             )
         if self.sc_names_cb is not None:
             # Marker name labels only apply while editing scans/<id>/.
-            self.sc_names_cb.setVisible(register or not multi)
+            self.sc_names_cb.setVisible(register)
         if self.sc_reg_cb is not None:
             has_tf = bool(self.ms_transforms)
             if measure and has_tf:
@@ -535,7 +496,7 @@ class MultiScanPanel:
                     "Show the checked scans placed by the last registration "
                     "(relative to the open scan), instead of in their exported coordinates."
                 )
-                self.sc_reg_cb.setEnabled(multi and has_tf)
+                self.sc_reg_cb.setEnabled(has_tf)
                 if not has_tf:
                     self.sc_reg_cb.setChecked(False)
         if self.ms_import_act is not None:
@@ -544,7 +505,7 @@ class MultiScanPanel:
         self.win.groups_panel.update_project_labels()
 
     def ms_set_phase(self, phase: str) -> None:
-        if self.win.project_root is None or phase == self.win.phase:
+        if phase == self.win.phase:
             if self.ms_register_btn is not None:
                 (self.ms_measure_btn if self.ms_is_measure() else self.ms_register_btn).setChecked(True)
             return
@@ -580,7 +541,7 @@ class MultiScanPanel:
 
     def _ms_dirty_sids(self) -> list[str]:
         """Scan ids in the current phase with groups that differ from disk."""
-        if self.win.project_root is None or self.win.model is None:
+        if self.win.model is None:
             return []
         return self.win.model.dirty_sids()
 
@@ -607,8 +568,6 @@ class MultiScanPanel:
 
     def ms_save_all_scans(self) -> None:
         """Write every dirty scan in this phase (closed scans read their cloud to save)."""
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         saved = self.win.model.save_all()
         if not saved:
             self.win.status("nothing to save")
@@ -794,8 +753,6 @@ class MultiScanPanel:
             pass
 
     def _ms_import(self) -> None:
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         if self.ms_is_measure():
             raise UserError("import into Register phase only (switch Phase → Register)")
         ids = self.project_scan_ids()
@@ -823,8 +780,6 @@ class MultiScanPanel:
         self.win.status(f"imported {src} into {dest}")
 
     def ms_add_files(self) -> None:
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         files, _ = QFileDialog.getOpenFileNames(
             self.win, "Add scans: point clouds", str(self.win.project_root), "Point clouds (*.ply);;All files (*)"
         )
@@ -832,8 +787,6 @@ class MultiScanPanel:
             self._ms_add([Path(f) for f in files])
 
     def ms_add_folder(self) -> None:
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         folder = QFileDialog.getExistingDirectory(self.win, "Add scans: folder of PLY files", str(self.win.project_root))
         if not folder:
             return
@@ -901,8 +854,6 @@ class MultiScanPanel:
 
     def _ms_open_cloud(self, cloud: str | Path) -> None:
         """Startup ``--cloud`` in a multi-scan project: open its scan, adding it if new."""
-        if self.win.project_root is None:
-            return
         target = Path(cloud).expanduser().resolve()
         sid = next(
             (s.id for s in self.win.scans if resolve_cloud_path(self.win.project_root, s).resolve() == target), None
@@ -913,8 +864,6 @@ class MultiScanPanel:
             self._ms_switch(sid)
 
     def ms_project_label(self) -> str | None:
-        if self.win.project_root is None:
-            return None
         return f"{self.win.project_root.name} / {self.win.open_scan or '(no scan)'}{self.win.workspace_panel.title_suffix()}"
 
     def confirm_close(self) -> bool:
@@ -1036,9 +985,9 @@ class MultiScanPanel:
         t.blockSignals(True)
         t.clear()
         shown = self._ms_overlay_ids
-        sids = self.project_scan_ids() if self.win.project_root is not None else []
+        sids = self.project_scan_ids()
         left_out = set((self.win.registration_doc or {}).get("excluded_scans") or [])
-        if self.win.project_root is not None and not sids:
+        if not sids:
             item = QTreeWidgetItem(["No scans yet: Add scans →", "", ""])
             item.setFlags(Qt.NoItemFlags)
             t.addTopLevelItem(item)
@@ -1156,7 +1105,7 @@ class MultiScanPanel:
         """What the overlay clouds (and their markers' placement) are drawn from (besides point sizes)."""
         v = self.win.settings.view
         reg = self.sc_reg_cb is not None and self.sc_reg_cb.isChecked()
-        return (tuple(self.project_scan_ids()) if self.win.project_root is not None else (), self.win.open_scan,
+        return (tuple(self.project_scan_ids()), self.win.open_scan,
                 self.win.phase, frozenset(self._ms_overlay_ids), tuple(sorted(self._scan_colours.items())), reg,
                 int(v.overlay_max_points),
                 display_key(v), frame_key(self.win._view_frame), self.win.registration_doc)
@@ -1204,10 +1153,6 @@ class MultiScanPanel:
             if name not in kept:
                 self.win.plotter.remove_actor(name, render=False)
         self._ms_overlay_actors = list(kept)
-        if self.win.project_root is None:
-            if render:
-                self.win.plotter.render()
-            return
         checked = self._ms_overlay_ids
         cloud_sids = [
             s for s in self.project_scan_ids()
@@ -1455,8 +1400,6 @@ class MultiScanPanel:
 
         ``clouds=False`` keeps the overlay clouds and redraws only the markers.
         """
-        if self.win.project_root is None:
-            return
         if reload_disk or (self._ms_marker_set is None and self._ms_marker_error is None):
             self._ms_reload_marker_set()
         if self._ms_marker_error is not None:  # nothing to build the table from: say why
@@ -1611,8 +1554,6 @@ class MultiScanPanel:
         self.win.model.select(r.group_id, "circle", r.circle_index)
 
     def _markers_export(self) -> None:
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         if self.ms_dirty():
             box = QMessageBox(self.win)
             box.setWindowTitle("Unsaved groups")
@@ -1665,8 +1606,6 @@ class MultiScanPanel:
     def _markers_edit_manual(self, select: tuple[str, str, str] | None = None) -> None:
         """Open the dialog for hand-entered markers (cones, …) of this project
         (``select``: the (scan, marker, class) row to select)."""
-        if self.win.project_root is None:
-            raise UserError("not a multi-scan project")
         all_ids = [s.id for s in self.win.scans.scans] if self.win.scans is not None else []
         dlg = ManualMarkersDialog(self.win, all_ids, self._markers_manual(), self._markers_save_manual)
         if select is not None:
@@ -1682,7 +1621,7 @@ class MultiScanPanel:
         """The hand-entered observations as the table shows them."""
         if self._mk_manual_pending is not None:
             return list(self._mk_manual_pending)
-        return [] if self.win.project_root is None else manual_observations(self.win.project_root)
+        return manual_observations(self.win.project_root)
 
     def _markers_ask_unexported(self, action: str) -> str:
         """"export" / "discard" / "cancel" for hand-entered markers not exported."""

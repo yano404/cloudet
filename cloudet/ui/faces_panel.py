@@ -237,8 +237,6 @@ class FacesPanel:
     # ------------------------------------------------------------------ project
 
     def _root(self) -> Path:
-        if self.win.project_root is None:
-            raise UserError("open a multi-scan project first")
         return Path(self.win.project_root)
 
     def sync_project(self) -> None:
@@ -249,7 +247,7 @@ class FacesPanel:
             return
         self.planes, self._signatures, self.selected, self.suggestions = {}, {}, None, []
         try:
-            self.faces = load_faces(self.win.project_root) if self.win.project_root is not None else NamedFaces()
+            self.faces = load_faces(self.win.project_root)
         except ValueError as e:
             self.faces = NamedFaces()
             self._warn([f"measure/faces.json cannot be read: {e}"])
@@ -259,7 +257,7 @@ class FacesPanel:
 
     def fill_scans(self) -> None:
         t = self.scan_table
-        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        ids = self.win.scans_panel.project_scan_ids()
         t.blockSignals(True)
         t.setRowCount(len(ids))
         for i, sid in enumerate(ids):
@@ -277,7 +275,7 @@ class FacesPanel:
         t.blockSignals(False)
 
     def shown_scans(self) -> list[str]:
-        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        ids = self.win.scans_panel.project_scan_ids()
         return [s for s in ids if s == self.win.open_scan or self.win.scans_panel.overlay_shown(s)]
 
     # ------------------------------------------------------------------ actions
@@ -442,22 +440,21 @@ class FacesPanel:
                     child.setForeground(4, QBrush(QColor("#b91c1c")))
                     warnings.append(f"{name}: {m.label} {'was refitted since it was named' if status == 'changed' else 'is gone'}")
                 top.addChild(child)
-            if self.win.project_root is not None:
-                try:
-                    rows = compare_members(self.win.project_root, faces, name, self.planes)
-                except (OSError, ValueError, KeyError):
-                    rows = []
-                for r in rows:
-                    pair = QTreeWidgetItem([f"{r['a']} → {r['b']}", "", "", "", f"{r['angle_deg']:.3f}°",
-                                            f"{r['diff_um']:+.0f} / {r['sigma_um']:.0f} / {r['ratio']:+.2f}"])
-                    pair.setData(0, Qt.UserRole, ("pair", name))
-                    if abs(r["ratio"]) > 3:
-                        for col in (0, 5):
-                            pair.setForeground(col, QBrush(QColor("#b91c1c")))
-                            f = pair.font(col)
-                            f.setBold(True)
-                            pair.setFont(col, f)
-                    top.addChild(pair)
+            try:
+                rows = compare_members(self.win.project_root, faces, name, self.planes)
+            except (OSError, ValueError, KeyError):
+                rows = []
+            for r in rows:
+                pair = QTreeWidgetItem([f"{r['a']} → {r['b']}", "", "", "", f"{r['angle_deg']:.3f}°",
+                                        f"{r['diff_um']:+.0f} / {r['sigma_um']:.0f} / {r['ratio']:+.2f}"])
+                pair.setData(0, Qt.UserRole, ("pair", name))
+                if abs(r["ratio"]) > 3:
+                    for col in (0, 5):
+                        pair.setForeground(col, QBrush(QColor("#b91c1c")))
+                        f = pair.font(col)
+                        f.setBold(True)
+                        pair.setFont(col, f)
+                top.addChild(pair)
             self.tree.addTopLevelItem(top)
             top.setExpanded(True)
         self.tree.blockSignals(False)
@@ -556,7 +553,7 @@ class FacesPanel:
     def on_workspace(self, workspace: str) -> None:
         """Back in Measure: the planes of shown scans whose groups changed (a refit in Mark) are read
         again and the names checked against them (once the dock has read any)."""
-        if workspace == "measure" and self._signatures and self.win.project_root is not None:
+        if workspace == "measure" and self._signatures:
             self.refresh()
 
     def wants_pick(self) -> bool:
