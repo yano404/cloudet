@@ -79,7 +79,6 @@ __all__ = [
     "import_single_project",
     "is_multiscan",
     "is_new_project",
-    "live_group_docs",
     "load_phase_docs",
     "load_scan_docs",
     "measure_dir",
@@ -267,14 +266,6 @@ def load_phase_docs(root: str | Path, scan_id: str, phase: str) -> list[dict]:
     if not (d / "groups").is_dir():
         return []
     return load_group_docs(d)
-
-
-def live_group_docs(groups: Sequence[dict]) -> list[dict]:
-    """GUI groups as group documents (what Save All would write, minus files)."""
-    return [
-        {"group_id": int(g["id"]), "name": str(g["name"]), "fit": _jsonable_fit_summary(g.get("fit"))}
-        for g in groups
-    ]
 
 
 def _json_default(v):

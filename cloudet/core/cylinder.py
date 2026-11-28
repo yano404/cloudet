@@ -202,18 +202,6 @@ class CylinderFitResult:
         return int(np.count_nonzero(self.inlier_mask))
 
 
-def _axis_through_centroid(
-    points: np.ndarray, direction: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Unit direction (signed) and axis point at the cloud centroid projection."""
-    pts = np.asarray(points, dtype=np.float64)
-    u = np.asarray(direction, dtype=np.float64).reshape(3)
-    u = u / np.linalg.norm(u)
-    centroid = pts.mean(axis=0)
-    # Keep a point on the axis nearest the centroid.
-    return centroid, u
-
-
 def refine_cylinder(
     points: np.ndarray,
     init: Cylinder,

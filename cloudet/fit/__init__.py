@@ -10,7 +10,6 @@ from cloudet.fit.mainplane import (
 from cloudet.fit.multiplane import MultiPlaneParams, bimodality_flag, extract_planes
 from cloudet.fit.picking import (
     PickParams,
-    pick_ball_region,
     pick_cylinder_region,
     pick_cylinder_region_from_cylinder,
     pick_plane_region,
@@ -28,7 +27,6 @@ __all__ = [
     "extract_planes",
     "inplane_basis",
     "label_components",
-    "pick_ball_region",
     "pick_cylinder_region",
     "pick_cylinder_region_from_cylinder",
     "pick_plane_region",

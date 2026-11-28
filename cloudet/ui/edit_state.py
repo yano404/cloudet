@@ -303,11 +303,4 @@ class EditStateMixin(WindowState):
         QTimer.singleShot(0, lambda: QMessageBox.warning(self, "Unreadable groups", msg))
 
 
-def groups_from_dicts(dicts) -> list:
-    """Model groups from GUI-style dicts (tests, imports)."""
-    from cloudet.project.model import Group
-
-    return [Group.from_dict(d) for d in dicts]
-
-
-__all__ = ["AUX_KEYS", "EditStateMixin", "EntityAux", "entity_signature", "groups_from_dicts", "thaw"]
+__all__ = ["AUX_KEYS", "EditStateMixin", "EntityAux", "entity_signature", "thaw"]

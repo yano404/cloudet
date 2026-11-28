@@ -28,7 +28,6 @@ from cloudet.core.plane import Plane, fit_plane_lsq, run_ransac
 __all__ = [
     "PickParams",
     "pick_plane_region",
-    "pick_ball_region",
     "pick_cylinder_region",
     "pick_cylinder_region_from_cylinder",
     "resolve_cylinder_shell_mm",
@@ -587,43 +586,6 @@ def _accumulate_with_refit(
         if pool is not None:
             timings["accumulate_full_scans"] = pool.n_full_scans
     return idx, plane
-
-
-def pick_ball_region(
-    points: np.ndarray,
-    clicked: np.ndarray,
-    ball_idx: np.ndarray,
-    *,
-    timings: dict | None = None,
-) -> tuple[np.ndarray, Plane]:
-    """Keep points in a ball around the click (legacy cylinder seed).
-
-    Prefer ``pick_cylinder_region`` for ducts/pipes (radial shell filter).
-    """
-    points = np.asarray(points, dtype=np.float64)
-    ball_idx = np.asarray(ball_idx, dtype=np.int64)
-    clicked = np.asarray(clicked, dtype=np.float64).reshape(3)
-    t0 = time.perf_counter()
-    if len(ball_idx) < 3:
-        raise ValueError(
-            f"cylinder pick: too few points in seed ball ({len(ball_idx)}; "
-            "increase Pick local radius or click a denser area)"
-        )
-    rng = np.random.default_rng(0)
-    if len(ball_idx) > 5000:
-        sample = ball_idx[rng.choice(len(ball_idx), size=5000, replace=False)]
-    else:
-        sample = ball_idx
-    plane = fit_plane_lsq(points[sample])
-    if timings is not None:
-        timings.update({
-            "local_fit_s": time.perf_counter() - t0,
-            "progressive_s": 0.0,
-            "accumulate_s": 0.0,
-            "n_candidates": int(len(ball_idx)),
-            "pick_mode": "ball",
-        })
-    return ball_idx.astype(np.int64, copy=False), plane
 
 
 def pick_cylinder_region(

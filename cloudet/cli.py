@@ -422,11 +422,6 @@ def build_convert_parser() -> argparse.ArgumentParser:
     return p
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """App parser (default entry). Kept for callers/tests."""
-    return build_app_parser()
-
-
 def _run_app(args: argparse.Namespace) -> int:
     try:
         from cloudet.app_window import run_cloudet_qt
