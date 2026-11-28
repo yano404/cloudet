@@ -145,7 +145,6 @@ class ReviewPanel:
         self.all_scans = False  # the zoomed view: every scan that sees the face, not S and one other
         self.show_planes = True  # the zoomed view: planes parallel to P at round heights
         self.plane_step_um = None  # their spacing (None: chosen from the heights and k)
-        self.zoom_note = ""  # the zoomed view's lower-left note (the counts drawn, the height grid's spacing)
         self.band_mm = 1.0
         self.smooth_mm = 5.0
         self.show_bins = False  # the zoomed view: also each bin's median as a square
@@ -1354,8 +1353,8 @@ class ReviewPanel:
                     z.add_mesh(_squares(cu, cv, g.h[m] * k, b * 0.9), color=self.colour(g.scan), name=f"s_{g.scan}",
                                show_edges=False, lighting=False, opacity=0.5)
         if counts:
-            self.zoom_note = "\n".join(counts) + (f"\nheight grid every {step:g} µm" if self.show_planes else "")
-            z.add_text(self.zoom_note, position="lower_left", font_size=8, color="#444444", name="counts")
+            z.add_text("\n".join(counts) + (f"\nheight grid every {step:g} µm" if self.show_planes else ""),
+                       position="lower_left", font_size=8, color="#444444", name="counts")
         lo_u, hi_u = f.bins_i.min() * b, (f.bins_i.max() + 1) * b
         lo_v, hi_v = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
         hz = [g.uvh[:, 2] for g in drawn if len(g.uvh)]

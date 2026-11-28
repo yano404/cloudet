@@ -3,21 +3,25 @@
 Each scenario builds the full window (VTK view included), drives it through
 the same methods the buttons and the tree call, and asserts on the model and
 on disk. Run one directly: ``python tests/app_scenarios.py single_scan``.
-The window is never shown; it needs a Qt platform that can create the VTK
-widget (``cocoa`` on macOS, ``xcb`` with a display on Linux; ``offscreen``
-crashes inside pyvistaqt).
+The window is never shown: run with ``QT_QPA_PLATFORM=offscreen`` (VTK draws off
+screen, cloudet.ui.qt_helpers.make_vtk_view). A scenario is any public function
+of ``tmp`` below.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
 import sys
 import tempfile
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # run directly too: never a window on the screen
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.registration import Scan, ScanSet
@@ -86,6 +90,20 @@ def _multi_project(tmp: Path, rng) -> Path:
     return root
 
 
+def _open_scan_cloud(win) -> None:
+    """Read the open scan's cloud as the user does: the scan chosen in the Browser (its PLY read)."""
+    sid = win.open_scan
+    assert sid is not None, "no scan open"
+    win.scans_panel.ms_choose(sid)
+    assert len(win.full_points), "the scan's cloud was not read"
+
+
+def _zoom_note(rp) -> str:
+    """The zoomed view's lower-left note, as drawn (the counts, the height grid's spacing)."""
+    actor = rp.zoom.actors.get("counts")
+    return "" if actor is None else actor.GetText(0)  # vtkCornerAnnotation: 0 is lower left
+
+
 def _rows(win):
     return list(win.groups_panel._iter_group_tree_items())
 
@@ -94,7 +112,7 @@ def single_scan(tmp: Path) -> None:
     """Pick, tree select / rename / hide, merge, fit, save, delete, save."""
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(0)))
     win = _window(proj, ply)
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     assert [len(g["indices"]) for g in win.groups] == [40000, 40000]
@@ -192,7 +210,7 @@ def faces_and_features(tmp: Path) -> None:
         edges.append(_sticker_edge(rng, cx, cy, 0.0))
     proj, ply = _single_project(tmp, np.vstack([np.c_[xy[keep], z[keep]], *edges]))
     win = _window(proj, ply)
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel._handle_pick(np.array([0.0, 0.0, 0.0]))
     gid = win.groups[0]["id"]
     win.model.select(gid, "plane", 0)
@@ -247,7 +265,7 @@ def cylinder(tmp: Path) -> None:
     r = radius + rng.normal(0, 0.02, n)
     proj, ply = _single_project(tmp, np.c_[r * np.cos(th), r * np.sin(th), zz])
     win = _window(proj, ply)
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel.fit_kind_cb.setCurrentIndex(win.groups_panel.fit_kind_cb.findData("cylinder"))
     win.groups_panel._cyl_seed_points = [np.array([radius, 0, 150.0]), np.array([0, radius, 150.0])]
     win.groups_panel._pick_layers = [{"seed": np.array([-radius, 0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
@@ -491,13 +509,13 @@ def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
     (tmp / "a").mkdir()
     proj_b, ply_b = _single_project(tmp / "b", _floor_and_wall(np.random.default_rng(0)))
     win = _window(proj_b, ply_b)
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall: indices up to 79999
     win.groups_panel._save_all()
     proj_a, ply_a = _single_project(tmp / "a", _floor_and_wall(np.random.default_rng(1), n=10000))
     win.groups_panel._set_project_dir(proj_a)
     win._set_cloud_source(str(ply_a))
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     assert len(win.full_points) == 20000
     shown = []
     status = win.status
@@ -1032,7 +1050,7 @@ def group_display(tmp: Path) -> None:
     render_panel.SYNC_GROUP_DISPLAY_POINTS = 0  # every group goes to the background
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(11)))
     win = _window(proj, ply)
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel.autofit_cb.setChecked(False)
     rp = win.render_panel
     starts = []
@@ -1161,7 +1179,7 @@ def render_hold(tmp: Path) -> None:
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(14)))
     win = _window(proj, ply)
     win.show()
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     renders = []
     real = win._render_now
     win._render_now = lambda *a, **k: (renders.append(1), real(*a, **k))[1]
@@ -1273,7 +1291,7 @@ def group_display_error(tmp: Path) -> None:
     render_panel.SYNC_GROUP_DISPLAY_POINTS = 0
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(15)))
     win = _window(proj, ply)
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel.autofit_cb.setChecked(False)
     rp = win.render_panel
     messages = []
@@ -1983,7 +2001,7 @@ def review_register(tmp: Path) -> None:
     rp._clamp_zoom_camera()
     d = np.asarray(cam_z.position) - np.asarray(cam_z.focal_point)
     assert abs(np.degrees(np.arctan2(d[2], np.hypot(d[0], d[1]))) - 30.0) < 1e-6 and cam_z.up == (0.0, 0.0, 1.0)
-    assert rp.zoom_note.endswith(f"height grid every {step:g} µm")
+    assert _zoom_note(rp).endswith(f"height grid every {step:g} µm")
     # the height grid's spacing chosen ("every"): the planes drawn and the note follow
     def grid():
         return sorted(float(n[6:]) for n in rp.zoom.actors if n.startswith("plane_") and not n.startswith("plane_labels"))
@@ -1991,7 +2009,7 @@ def review_register(tmp: Path) -> None:
         rp.step_combo.setCurrentIndex(rp.step_combo.findData(chosen))
         hs = grid()
         assert rp.plane_step() == chosen and len(hs) >= 2 and set(np.diff(hs)) == {chosen}, (chosen, hs)
-        assert rp.zoom_note.endswith(f"height grid every {chosen:g} µm")
+        assert _zoom_note(rp).endswith(f"height grid every {chosen:g} µm")
     assert rp.planes_cb.text() == "height grid" and rp.step_combo.itemText(0) == "auto"
     rp.step_combo.setCurrentIndex(rp.step_combo.findData(50.0))
     assert rp.plane_step() == 50.0 and "plane_50" in rp.zoom.actors
@@ -2195,7 +2213,7 @@ def one_scan_measure_reduce(tmp: Path) -> None:
     win.workspace_panel._ws_set("measure", confirm=False)
     APP.processEvents()
     assert win.scans_panel.ms_is_measure() and win.open_scan == ONE
-    win.groups_panel.load_cloud()
+    _open_scan_cloud(win)
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))    # the floor
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall
     names = [g["name"] for g in win.groups]
@@ -2225,17 +2243,9 @@ def one_scan_measure_reduce(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
-SCENARIOS = {
-    f.__name__: f
-    for f in (
-        single_scan, multi_scan, faces_and_features, cylinder, resources, reduction_per_scan,
-        unreadable_group, unreadable_markers, settings_controls, active_plane_box, display_follows_settings, cloud_that_does_not_fit, groups_that_do_not_fit_the_open_cloud, view_follows_inputs, old_cloud_freed_during_switch, fit_keeps_the_window_painted, busy_input, grid_builds, group_display, group_display_switch, render_once,
-        close_during_edges, render_hold, group_display_scans, group_display_error, every_button,
-        layout_saved_on_close, reduce_across_scans, faces_named_across_scans, layout_rules, review_register,
-        one_scan_measure_reduce, unguarded_slot,
-    )
-}
+from scenario_names import scenario_names  # noqa: E402 (tests/ is on the path: this file's folder)
 
+SCENARIOS = {name: globals()[name] for name in scenario_names()}
 
 if __name__ == "__main__":
     from ui_test_hooks import catch_gui_exceptions, isolate_user_state

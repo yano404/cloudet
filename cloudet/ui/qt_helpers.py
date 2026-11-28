@@ -70,7 +70,7 @@ def make_vtk_view(parent):
     from PySide6.QtGui import QGuiApplication
     from pyvistaqt import QtInteractor
 
-    if QGuiApplication.platformName() != "offscreen":
+    if QGuiApplication.platformName() not in ("offscreen", "minimal"):  # platforms without native windows
         return QtInteractor(parent)
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
