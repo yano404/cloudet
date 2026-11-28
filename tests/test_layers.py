@@ -1,0 +1,61 @@
+"""The packages' layers (docs/dev/architecture.md): each imports only the layers below it, and nothing
+below cloudet.ui imports Qt or the 3D widgets. Lazy imports inside functions count too."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "cloudet"
+
+ALLOWED = {
+    "core": {"core"},
+    "fit": {"core", "fit"},
+    "project": {"core", "fit", "project"},
+    "registration": {"core", "fit", "project", "registration"},
+    "reduction": {"core", "fit", "project", "registration", "reduction"},
+}
+# Known exceptions, each with its reason. Do not add to this without one.
+EXCEPTIONS = {
+    # migrating an old project's markers file when the project is opened (lazy: no import cycle)
+    ("project/schema.py", "registration"),
+}
+GUI = ("PySide6", "pyvistaqt", "pyqtgraph", "shiboken6")
+
+
+def _imports(path: Path):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            yield from (a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            yield node.module
+
+
+def test_each_layer_imports_only_the_layers_below():
+    bad = []
+    for layer, allowed in ALLOWED.items():
+        for path in sorted((ROOT / layer).rglob("*.py")):
+            rel = str(path.relative_to(ROOT))
+            for mod in _imports(path):
+                parts = mod.split(".")
+                if mod.startswith(GUI):
+                    bad.append(f"{rel}: {mod} (Qt below cloudet.ui)")
+                elif parts[0] == "cloudet" and len(parts) > 1:
+                    target = parts[1]
+                    if target not in allowed and (rel, target) not in EXCEPTIONS:
+                        bad.append(f"{rel}: {mod}")
+    assert not bad, "imports across layers:\n" + "\n".join(bad)
+
+
+def test_the_exceptions_are_still_needed():
+    for rel, target in EXCEPTIONS:
+        assert any(m.startswith(f"cloudet.{target}") for m in _imports(ROOT / rel)), (rel, target)
+
+
+def test_the_command_line_opens_the_window_only_when_asked():
+    """cloudet.cli imports the GUI lazily (cloudet.app_window, inside the command that opens it)."""
+    tree = ast.parse((ROOT / "cli.py").read_text(encoding="utf-8"))
+    top = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    names = [a.name for n in top if isinstance(n, ast.Import) for a in n.names]
+    names += [n.module for n in top if isinstance(n, ast.ImportFrom) and n.module]
+    assert not [m for m in names if m.startswith(("cloudet.ui", "cloudet.app_window") + GUI)], names
