@@ -86,7 +86,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.workspace_panel = WorkspacePanel(self)
         Path(project_dir).mkdir(parents=True, exist_ok=True)
         self._set_work_dir(Path(project_dir))
-        self.settings = load_settings(self.project_dir, warn=self._status)
+        self.settings = load_settings(self.project_dir, warn=self.status)
         set_default_backend(self.settings.detection.compute_backend)
 
         # The open cloud is WindowState._cloud (_set_cloud / _attach_to_cloud).
@@ -99,7 +99,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._status_default: str = "Ready"
         self._uv_plot = None
         self._uv_view: dict | None = None
-        self._reduction = ReductionSession()
+        self.reduction = ReductionSession()
         self._view_frame: RigidFrame | None = None
 
         self.setWindowTitle(f"cloudet - {self.project_dir.name}")
@@ -146,8 +146,8 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._set_cloud_source(cloud_path or manifest.get("source", {}).get("path", ""))
         self._update_source_meta()
         self.scans_panel._ms_setup(self.project_dir)
-        if cloud_path and self._ms_root is not None:
-            self._guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
+        if cloud_path and self.project_root is not None:
+            self.guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
         self.groups_panel.update_project_labels()
         self.workspace_panel._ws_on_project_changed()
 
@@ -167,7 +167,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802
         if self.scans_panel.confirm_close():
-            self._closed = True  # deferred work queued by timers (the u-v map) does nothing now
+            self.closed = True  # deferred work queued by timers (the u-v map) does nothing now
             self.workspace_panel.save_current_layout()  # as when switching workspaces; on disk now
             # A QThread destroyed while running aborts the process. Stop
             # wanting results, ask every worker of the window to stop, then

@@ -194,7 +194,7 @@ class ReductionPanel:
         self._rd_loading_step = False
         self._rd_form_entity_id: str | None = None
 
-    # Reduction steps of the open scan are self._reduction; those of scans
+    # Reduction steps of the open scan are self.reduction; those of scans
     # visited earlier wait in _reduction_sessions, keyed (phase, scan id).
     _reduction_sessions: dict = {}  # replaced by a fresh dict per project
     _reduction_key = None
@@ -332,7 +332,7 @@ class ReductionPanel:
         self.rd_apply_btn = QPushButton("Apply")
         self.rd_apply_btn.setObjectName("primaryBtn")
         self.rd_apply_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_apply, busy=False)
+            lambda: self.win.guard(self._reduction_apply, busy=False)
         )
         op_lay.addWidget(self.rd_apply_btn)
         lay.addWidget(op_card)
@@ -481,13 +481,13 @@ class ReductionPanel:
             "Double-click an id to rename. Backspace/Delete when the list is focused."
         )
         self.rd_delete_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_delete_selected, busy=False)
+            lambda: self.win.guard(self._reduction_delete_selected, busy=False)
         )
         ent_btn_row.addWidget(self.rd_delete_btn)
         clear_btn = QPushButton("Clear session")
         clear_btn.setObjectName("dangerBtn")
         clear_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_clear, busy=False)
+            lambda: self.win.guard(self._reduction_clear, busy=False)
         )
         ent_btn_row.addWidget(clear_btn)
         tree_lay.addLayout(ent_btn_row)
@@ -514,19 +514,19 @@ class ReductionPanel:
             "Opening a project also restores project_dir/recipe.json when groups load."
         )
         load_recipe_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_load_recipe, busy=False)
+            lambda: self.win.guard(self._reduction_load_recipe, busy=False)
         )
         exp_row.addWidget(load_recipe_btn)
         save_recipe_btn = QPushButton("Save recipe…")
         save_recipe_btn.setObjectName("secondaryBtn")
         save_recipe_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_save_recipe, busy=False)
+            lambda: self.win.guard(self._reduction_save_recipe, busy=False)
         )
         exp_row.addWidget(save_recipe_btn)
         save_geom_btn = QPushButton("Export geometry…")
         save_geom_btn.setObjectName("primaryBtn")
         save_geom_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_export_geometry, busy=False)
+            lambda: self.win.guard(self._reduction_export_geometry, busy=False)
         )
         exp_row.addWidget(save_geom_btn)
         exp_lay.addLayout(exp_row)
@@ -586,7 +586,7 @@ class ReductionPanel:
         self.rd_measure_add_btn.setObjectName("primaryBtn")
         self.rd_measure_add_btn.setEnabled(False)
         self.rd_measure_add_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_add_measure, busy=False)
+            lambda: self.win.guard(self._reduction_add_measure, busy=False)
         )
         lay.addWidget(self.rd_measure_add_btn)
 
@@ -604,7 +604,7 @@ class ReductionPanel:
         self.rd_measure_del_btn.setObjectName("dangerBtn")
         self.rd_measure_del_btn.setEnabled(False)
         self.rd_measure_del_btn.clicked.connect(
-            lambda: self.win._guard(self._reduction_delete_measures, busy=False)
+            lambda: self.win.guard(self._reduction_delete_measures, busy=False)
         )
         lay.addWidget(self.rd_measure_del_btn)
 
@@ -629,10 +629,10 @@ class ReductionPanel:
     def _reduction_new_id(self, prefix: str) -> str:
         typed = self.rd_id_edit.text().strip() if self.rd_id_edit is not None else ""
         if typed:
-            if typed in self.win._reduction.ids():
+            if typed in self.win.reduction.ids():
                 raise UserError(f"id {typed!r} already exists")
             return typed
-        return self.win._reduction.unique_id(prefix)
+        return self.win.reduction.unique_id(prefix)
 
     def _reduction_fill_combo(
         self,
@@ -644,14 +644,14 @@ class ReductionPanel:
         allowed: set[str] | None = None,
         include_aligned: bool = True,
     ) -> None:
-        ids = self.win._reduction.ids(kind=kind) if kind else self.win._reduction.ids()
+        ids = self.win.reduction.ids(kind=kind) if kind else self.win.reduction.ids()
         if allowed is not None:
             ids = [eid for eid in ids if eid in allowed]
         combo.blockSignals(True)
         reset_combo(combo)
         combo.addItem(placeholder, None)
         if include_aligned and kind in ("line", "plane", "point"):
-            extras = self.win._reduction.available_aligned_ids(
+            extras = self.win.reduction.available_aligned_ids(
                 kind=kind, before=None if allowed is None else allowed
             )
             for eid in ALIGNED_ENTITY_IDS:
@@ -659,7 +659,7 @@ class ReductionPanel:
                     continue
                 combo.addItem(ALIGNED_LABELS.get(eid, eid), eid)
         for eid in ids:
-            tag = RD_KIND_LABEL.get(self.win._reduction.kind_of(eid), "")
+            tag = RD_KIND_LABEL.get(self.win.reduction.kind_of(eid), "")
             combo.addItem(f"{eid}  ({tag})" if tag else eid, eid)
         if keep:
             idx = combo.findData(keep)
@@ -767,7 +767,7 @@ class ReductionPanel:
                 include_aligned=False,
             )
             if self.win.rd_frame_yaw_ref is not None:
-                spec = self.win._reduction.frame_spec or {}
+                spec = self.win.reduction.frame_spec or {}
                 yaw_kind = "plane" if spec.get("yaw_plane") else "line"
                 idx = self.win.rd_frame_yaw_kind.findData(yaw_kind)
                 if idx >= 0:
@@ -813,7 +813,7 @@ class ReductionPanel:
         if len(ids) != 1:
             return None
         eid = ids[0]
-        step = self.win._reduction.construct_step(eid)
+        step = self.win.reduction.construct_step(eid)
         if step is None:
             return None
         if step.get("op") not in RD_RECIPE_TO_GUI_OP:
@@ -826,8 +826,8 @@ class ReductionPanel:
         eid = self._reduction_editing_id()
         if eid is None:
             return None
-        allowed = self.win._reduction.operand_ids_before(eid)
-        allowed.update(self.win._reduction.available_aligned_ids(before=allowed))
+        allowed = self.win.reduction.operand_ids_before(eid)
+        allowed.update(self.win.reduction.available_aligned_ids(before=allowed))
         return allowed
 
     def _reduction_set_combo(self, combo: QComboBox | None, eid: str | None) -> None:
@@ -878,7 +878,7 @@ class ReductionPanel:
         if eid is None:
             self._reduction_sync_apply_button()
             return
-        step = self.win._reduction.construct_step(eid)
+        step = self.win.reduction.construct_step(eid)
         if step is None:
             self._reduction_sync_apply_button()
             return
@@ -1011,7 +1011,7 @@ class ReductionPanel:
             return
         parts = []
         for eid in ids:
-            kind = self.win._reduction.kind_of(eid)
+            kind = self.win.reduction.kind_of(eid)
             name = ALIGNED_LABELS.get(eid, eid)
             tag = RD_KIND_LABEL.get(kind, kind)
             parts.append(f"{name} [{tag}]")
@@ -1021,11 +1021,11 @@ class ReductionPanel:
         if is_aligned_id(eid):
             base = RD_ALIGNED.get(eid, RD_AXIS)
             if selected:
-                return "#ffffff" if self.win._reduction.kind_of(eid) == "line" else base
+                return "#ffffff" if self.win.reduction.kind_of(eid) == "line" else base
             return base
-        kind = self.win._reduction.kind_of(eid)
+        kind = self.win.reduction.kind_of(eid)
         if kind == "plane":
-            rec = self.win._reduction.record_of(eid)
+            rec = self.win.reduction.record_of(eid)
             base = RD_PLANE_SCANNED if rec.get("provenance") == "scanned" else RD_PLANE_OFFSET
         elif kind == "line":
             base = RD_AXIS
@@ -1092,7 +1092,7 @@ class ReductionPanel:
         if op not in GUI_ID_PREFIX:
             return None
         return preview_construct_step(
-            self.win._reduction,
+            self.win.reduction,
             self._reduction_step_from_form("__preview__"),
         )
 
@@ -1105,7 +1105,7 @@ class ReductionPanel:
                 return
             self._reduction_draw_preview(preview)
         except (ValueError, KeyError, TypeError) as e:
-            self.win._status(f"preview: {e}")
+            self.win.status(f"preview: {e}")
         except Exception as e:
             report_exception(e, "reduction preview")
         self.win.plotter.render()
@@ -1162,7 +1162,7 @@ class ReductionPanel:
                 end_a, end_b = preview.segment_ends
                 diam = float(
                     preview.overlay_width_mm
-                    or self.win._reduction.display_default_mm.get("line_diameter", 1.0)
+                    or self.win.reduction.display_default_mm.get("line_diameter", 1.0)
                 )
                 self.win.plotter.add_mesh(
                     line_tube_mesh(
@@ -1180,7 +1180,7 @@ class ReductionPanel:
                     self.win.plotter.add_mesh(
                         pv.Sphere(
                             radius=max(
-                                float(self.win._reduction.display_default_mm.get("point", 4.0)),
+                                float(self.win.reduction.display_default_mm.get("point", 4.0)),
                                 0.5,
                             ),
                             center=to_view_point(self.win._view_frame, pt).tolist(),
@@ -1191,7 +1191,7 @@ class ReductionPanel:
                         pickable=False,
                         render=False,
                     )
-            r = max(float(self.win._reduction.display_default_mm.get("point", 4.0)), 0.5)
+            r = max(float(self.win.reduction.display_default_mm.get("point", 4.0)), 0.5)
             self.win.plotter.add_mesh(
                 pv.Sphere(radius=r * 1.4, center=to_view_point(self.win._view_frame, preview.point).tolist()),
                 name="rd_preview_point",
@@ -1214,7 +1214,7 @@ class ReductionPanel:
         prefix = GUI_ID_PREFIX.get(op, "entity")
         entity_id = self._reduction_new_id(prefix)
         step = self._reduction_step_from_form(entity_id)
-        self.win._reduction.apply_step(step)
+        self.win.reduction.apply_step(step)
         self._reduction_after_create(step)
 
     def _reduction_after_create(self, step: dict) -> None:
@@ -1224,23 +1224,23 @@ class ReductionPanel:
         self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
         self.refresh_reduction_actors()
-        self.win._status(f"created {entity_id}")
+        self.win.status(f"created {entity_id}")
 
     def _reduction_status_with_replay(self, message: str) -> None:
-        warnings = list(self.win._reduction.replay_warnings)
+        warnings = list(self.win.reduction.replay_warnings)
         if warnings:
             message = f"{message}  ({'; '.join(warnings)})"
-        self.win._status(message)
+        self.win.status(message)
 
     def _reduction_update_step(self, entity_id: str) -> None:
-        existing = self.win._reduction.construct_step(entity_id)
+        existing = self.win.reduction.construct_step(entity_id)
         step = self._reduction_step_from_form(entity_id)
         if existing is not None and str(existing.get("op") or "") != str(step.get("op") or ""):
             raise UserError(
                 f"cannot change operation of {entity_id!r} while updating; "
                 "switch to Create new to make a different kind of entity"
             )
-        self.win._reduction.replace_construct_step(entity_id, step)
+        self.win.reduction.replace_construct_step(entity_id, step)
         self._rd_form_entity_id = entity_id
         self._reduction_refresh_view()
         self._reduction_status_with_replay(f"updated {entity_id}")
@@ -1289,7 +1289,7 @@ class ReductionPanel:
             alias = self.rd_id_edit.text().strip() or f"{g['name']}_{plane_id_token(p)}"
             plane = plane_from_json(p)
             quality = {k: p.get(k) for k in quality_keys if p.get(k) is not None}
-            self.win._reduction.bind_scanned(
+            self.win.reduction.bind_scanned(
                 alias,
                 plane,
                 group_name=str(g["name"]),
@@ -1314,7 +1314,7 @@ class ReductionPanel:
             cyl = cylinder_from_json(c)
             line = Line(point=cyl.point, direction=cyl.direction)
             quality = {k: c.get(k) for k in quality_keys if c.get(k) is not None}
-            self.win._reduction.bind_scanned_line(
+            self.win.reduction.bind_scanned_line(
                 alias,
                 line,
                 group_name=str(g["name"]),
@@ -1339,7 +1339,7 @@ class ReductionPanel:
             )
             cir = circle_from_json(c)
             quality = {k: c.get(k) for k in quality_keys if c.get(k) is not None}
-            self.win._reduction.bind_scanned_point(
+            self.win.reduction.bind_scanned_point(
                 alias,
                 cir.center,
                 group_name=str(g["name"]),
@@ -1361,12 +1361,12 @@ class ReductionPanel:
         self._reduction_status_with_replay(f"imported {alias!r} ← {tag}")
 
     def _reduction_clear(self):
-        self.win._reduction.clear()
+        self.win.reduction.clear()
         if self.win._view_frame is not None:
             self.win.frame_panel.set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
         self.win.frame_panel.restore_frame_combos()
-        self.win._status("reduction session cleared")
+        self.win.status("reduction session cleared")
 
     def _reduction_refresh_view(self):
         self._clear_reduction_preview()
@@ -1428,7 +1428,7 @@ class ReductionPanel:
         text = "choose two operands"
         if spec is not None:
             try:
-                rec = self.win._reduction.evaluate_measure(spec)
+                rec = self.win.reduction.evaluate_measure(spec)
                 text = self._format_measure_value(rec)
                 ok = True
             except (KeyError, ValueError, TypeError) as e:
@@ -1444,13 +1444,13 @@ class ReductionPanel:
             raise UserError("choose two operands")
         spec = dict(spec)
         spec.pop("id", None)
-        mid = self.win._reduction.add_measure(spec)
+        mid = self.win.reduction.add_measure(spec)
         self._refresh_measure_tree()
         self._refresh_measure_overlays(render=True)
-        rec = self.win._reduction.evaluate_measure(
-            next(m for m in self.win._reduction.measures if m["id"] == mid)
+        rec = self.win.reduction.evaluate_measure(
+            next(m for m in self.win.reduction.measures if m["id"] == mid)
         )
-        self.win._status(f"measure {mid}: {self._format_measure_value(rec)}")
+        self.win.status(f"measure {mid}: {self._format_measure_value(rec)}")
 
     def _sync_measure_delete_enabled(self) -> None:
         if self.rd_measure_del_btn is None:
@@ -1469,10 +1469,10 @@ class ReductionPanel:
         if not ids:
             raise UserError("select a measurement to delete")
         for mid in ids:
-            self.win._reduction.remove_measure(mid)
+            self.win.reduction.remove_measure(mid)
         self._refresh_measure_tree()
         self._refresh_measure_overlays(render=True)
-        self.win._status("deleted " + ", ".join(ids))
+        self.win.status("deleted " + ", ".join(ids))
 
     def _refresh_measure_tree(self) -> None:
         if self.win.rd_measure_tree is None:
@@ -1492,9 +1492,9 @@ class ReductionPanel:
             "angle_lines": "line - line",
             "angle_line_plane": "line - plane",
         }
-        for spec in self.win._reduction.measures:
+        for spec in self.win.reduction.measures:
             try:
-                rec = self.win._reduction.evaluate_measure(spec)
+                rec = self.win.reduction.evaluate_measure(spec)
                 val = self._format_measure_value(rec)
             except (KeyError, ValueError, TypeError):
                 rec = spec
@@ -1521,14 +1521,14 @@ class ReductionPanel:
     def _measure_segment_survey(self, spec: dict):
         op = spec["op"]
         if op == "distance_points":
-            return self.win._reduction.point(spec["a"]), self.win._reduction.point(spec["b"])
+            return self.win.reduction.point(spec["a"]), self.win.reduction.point(spec["b"])
         if op == "distance_point_plane":
-            p = self.win._reduction.point(spec["point"])
-            foot = project_point_to_plane(p, self.win._reduction.plane(spec["plane"]))
+            p = self.win.reduction.point(spec["point"])
+            foot = project_point_to_plane(p, self.win.reduction.plane(spec["plane"]))
             return p, foot
         if op == "distance_point_line":
-            p = self.win._reduction.point(spec["point"])
-            foot = project_point_to_line(p, self.win._reduction.line(spec["line"]))
+            p = self.win.reduction.point(spec["point"])
+            foot = project_point_to_line(p, self.win.reduction.line(spec["line"]))
             return p, foot
         return None
 
@@ -1551,8 +1551,8 @@ class ReductionPanel:
         if self.win.plotter is None:
             return
         self._clear_measure_overlays()
-        diam = float(self.win._reduction.display_default_mm.get("line_diameter", 1.0))
-        for spec in self.win._reduction.measures:
+        diam = float(self.win.reduction.display_default_mm.get("line_diameter", 1.0))
+        for spec in self.win.reduction.measures:
             try:
                 ends = self._measure_segment_survey(spec)
             except (KeyError, ValueError, TypeError):
@@ -1716,7 +1716,7 @@ class ReductionPanel:
     # ------------------------------------------------------------------
 
     def _reduction_fingerprint(self, session=None) -> str:
-        session = session or self.win._reduction
+        session = session or self.win.reduction
         if not session.ids():
             return ""
         try:
@@ -1733,16 +1733,16 @@ class ReductionPanel:
         """
         if self._reduction_key is not None and self._reduction_key != key:
             self._reduction_sessions[self._reduction_key] = (
-                self.win._reduction, self._reduction_saved_fp, self._reduction_folder,
+                self.win.reduction, self._reduction_saved_fp, self._reduction_folder,
             )
         kept = self._reduction_sessions.pop(key, None)
         self._reduction_key = key
         if kept is not None:
-            self.win._reduction, self._reduction_saved_fp, self._reduction_folder = kept
+            self.win.reduction, self._reduction_saved_fp, self._reduction_folder = kept
             self._reduction_refresh_view()
             self.win.frame_panel.restore_frame_combos()
             return ""
-        self.win._reduction = ReductionSession()
+        self.win.reduction = ReductionSession()
         self._reduction_folder = self.win.project_dir
         note = ""
         recipe = self.win.project_dir / "recipe.json"
@@ -1766,7 +1766,7 @@ class ReductionPanel:
         """(key, session, folder) of every scan whose steps differ from its recipe.json."""
         out = []
         if self._reduction_key is not None and self._reduction_fingerprint() != self._reduction_saved_fp:
-            out.append((self._reduction_key, self.win._reduction, self._reduction_folder))
+            out.append((self._reduction_key, self.win.reduction, self._reduction_folder))
         for key, (session, saved_fp, folder) in self._reduction_sessions.items():
             if self._reduction_fingerprint(session) != saved_fp:
                 out.append((key, session, folder))
@@ -1785,7 +1785,7 @@ class ReductionPanel:
 
     def _reduction_load_recipe_path(self, path: str | Path, *, confirm: bool = True) -> int:
         path = Path(path)
-        if confirm and self.win._reduction.ids():
+        if confirm and self.win.reduction.ids():
             answer = QMessageBox.question(
                 self.win,
                 "Load recipe?",
@@ -1797,7 +1797,7 @@ class ReductionPanel:
             if answer != QMessageBox.Yes:
                 return 0
         recipe = load_recipe(path)
-        self.win._reduction.apply_recipe(
+        self.win.reduction.apply_recipe(
             recipe,
             project_dir=self.win.project_dir,
             bind_face=self._reduction_try_bind_face,
@@ -1806,7 +1806,7 @@ class ReductionPanel:
             self.win.frame_panel.set_view_frame(None, reset_camera=False)
         self._reduction_refresh_view()
         self.win.frame_panel.restore_frame_combos()
-        return len(self.win._reduction.ids())
+        return len(self.win.reduction.ids())
 
     def _reduction_load_recipe(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1821,13 +1821,13 @@ class ReductionPanel:
         if n:
             if self.win.reduction_dock is not None:
                 self.win.reduction_dock.raise_()
-            self.win._status(f"loaded recipe → {path}  ({n} entities)")
+            self.win.status(f"loaded recipe → {path}  ({n} entities)")
 
     def _reduction_save_recipe(self):
-        if not self.win._reduction.bound_faces:
+        if not self.win.reduction.bound_faces:
             raise UserError("nothing to save: import a scanned face first (Import)")
         self.win.frame_panel.capture_frame_spec()
-        recipe = self.win._reduction.to_recipe()
+        recipe = self.win.reduction.to_recipe()
         path, _ = QFileDialog.getSaveFileName(
             self.win,
             "Save reduction recipe",
@@ -1839,18 +1839,18 @@ class ReductionPanel:
         write_recipe_json(path, recipe)
         if self._reduction_folder is not None and Path(path).resolve() == (Path(self._reduction_folder) / "recipe.json").resolve():
             self._reduction_saved_fp = self._reduction_fingerprint()
-        self.win._status(f"saved recipe → {path}")
+        self.win.status(f"saved recipe → {path}")
 
     def _reduction_export_geometry(self):
-        if not self.win._reduction.bound_faces:
+        if not self.win.reduction.bound_faces:
             raise UserError("nothing to export: import a scanned face first (Import)")
         self.win.frame_panel.capture_frame_spec()
         want_aligned = bool(
             self.rd_export_frame_cb and self.rd_export_frame_cb.isChecked()
         )
-        aligned_frame = self.win._reduction.rigid_frame() if want_aligned else None
+        aligned_frame = self.win.reduction.rigid_frame() if want_aligned else None
         result = export_reduction_result(
-            self.win._reduction,
+            self.win.reduction,
             source_project=str(self.win.project_dir.resolve()),
             aligned_frame=aligned_frame,
         )
@@ -1872,14 +1872,14 @@ class ReductionPanel:
             else Path(path).stem + ".recipe.json"
         )
         self.win.frame_panel.capture_frame_spec()
-        write_recipe_json(recipe_path, self.win._reduction.to_recipe())
+        write_recipe_json(recipe_path, self.win.reduction.to_recipe())
         if want_aligned and result.aligned is not None:
             frame_note = ", survey + aligned"
         elif want_aligned:
             frame_note = ", survey (set FRAME axis and origin for aligned)"
         else:
             frame_note = ", survey only"
-        self.win._status(
+        self.win.status(
             f"exported {path} + {summary_path.name}  "
             f"({len(result.planes)} planes, "
             f"{len(result.lines)} lines, {len(result.points)} points{frame_note})"
@@ -1895,11 +1895,11 @@ class ReductionPanel:
         reset_tree_widget(self.win.rd_tree)
         bold = QFont()
         bold.setBold(True)
-        for eid in self.win._reduction.ids():
-            kind = self.win._reduction.kind_of(eid)
-            rec = self.win._reduction.record_of(eid)
+        for eid in self.win.reduction.ids():
+            kind = self.win.reduction.kind_of(eid)
+            rec = self.win.reduction.record_of(eid)
             type_label = RD_KIND_LABEL.get(kind, kind)
-            size_txt = f"{self.win._reduction.overlay_mm(eid):g}"
+            size_txt = f"{self.win.reduction.overlay_mm(eid):g}"
             item = QTreeWidgetItem([eid, type_label, size_txt, self._reduction_detail_text(eid)])
             item.setData(0, Qt.UserRole, eid)
             item.setFlags(
@@ -1911,7 +1911,7 @@ class ReductionPanel:
             )
             item.setCheckState(
                 0,
-                Qt.Checked if self.win._reduction.visible.get(eid, True) else Qt.Unchecked,
+                Qt.Checked if self.win.reduction.visible.get(eid, True) else Qt.Unchecked,
             )
             # Type column colour hint.
             if kind == "plane":
@@ -1946,7 +1946,7 @@ class ReductionPanel:
             )
             item.setCheckState(
                 0,
-                Qt.Checked if self.win._reduction.visible.get(eid, True) else Qt.Unchecked,
+                Qt.Checked if self.win.reduction.visible.get(eid, True) else Qt.Unchecked,
             )
             item.setForeground(0, muted)
             item.setForeground(1, QColor(RD_ALIGNED.get(eid, RD_AXIS)))
@@ -1972,23 +1972,23 @@ class ReductionPanel:
             return
         eid = str(eid)
         if column == 2:
-            if eid not in self.win._reduction.ids():
+            if eid not in self.win.reduction.ids():
                 return
             raw = item.text(2).strip().replace("mm", "")
             try:
                 size = float(raw)
             except ValueError:
                 self.win.rd_tree.blockSignals(True)
-                item.setText(2, f"{self.win._reduction.overlay_mm(eid):g}")
+                item.setText(2, f"{self.win.reduction.overlay_mm(eid):g}")
                 self.win.rd_tree.blockSignals(False)
-                self.win._status("size must be a number (mm)")
+                self.win.status("size must be a number (mm)")
                 return
             if size <= 0:
                 self.win.rd_tree.blockSignals(True)
-                item.setText(2, f"{self.win._reduction.overlay_mm(eid):g}")
+                item.setText(2, f"{self.win.reduction.overlay_mm(eid):g}")
                 self.win.rd_tree.blockSignals(False)
                 return
-            self.win._reduction.set_overlay_mm(eid, size)
+            self.win.reduction.set_overlay_mm(eid, size)
             self._reduction_sync_size_controls_from_selection()
             self._refresh_reduction_entity_overlays([eid])
             return
@@ -2002,8 +2002,8 @@ class ReductionPanel:
                 else:
                     item.setText(1, "plane")
                 item.setText(3, "FRAME triad")
-            elif eid in self.win._reduction.ids():
-                kind = self.win._reduction.kind_of(eid)
+            elif eid in self.win.reduction.ids():
+                kind = self.win.reduction.kind_of(eid)
                 if column == 1:
                     item.setText(1, RD_KIND_LABEL.get(kind, kind))
                 else:
@@ -2013,27 +2013,27 @@ class ReductionPanel:
         if column != 0:
             return
         vis = item.checkState(0) == Qt.Checked
-        was_vis = self.win._reduction.visible.get(eid, True)
+        was_vis = self.win.reduction.visible.get(eid, True)
         if is_aligned_id(eid):
-            self.win._reduction.visible[eid] = vis
+            self.win.reduction.visible[eid] = vis
             if vis != was_vis:
                 self._apply_reduction_entity_visibility(eid, vis)
             return
-        if eid in self.win._reduction.ids():
-            self.win._reduction.visible[eid] = vis
+        if eid in self.win.reduction.ids():
+            self.win.reduction.visible[eid] = vis
         new_id = item.text(0).strip()
         if new_id != eid:
             try:
-                self.win._reduction.rename(eid, new_id)
+                self.win.reduction.rename(eid, new_id)
             except (KeyError, ValueError) as e:
                 self.win.rd_tree.blockSignals(True)
                 item.setText(0, eid)
                 self.win.rd_tree.blockSignals(False)
-                self.win._status(str(e))
+                self.win.status(str(e))
                 return
             item.setData(0, Qt.UserRole, new_id)
             self._reduction_refresh_operand_combos(rename=(eid, new_id))
-            self.win._status(f"renamed {eid!r} → {new_id!r}")
+            self.win.status(f"renamed {eid!r} → {new_id!r}")
             self.refresh_reduction_actors()
             return
         if vis != was_vis:
@@ -2045,7 +2045,7 @@ class ReductionPanel:
         real = [
             eid
             for eid in self._reduction_tree_selected_ids()
-            if eid in self.win._reduction.ids()
+            if eid in self.win.reduction.ids()
         ]
         self.rd_delete_btn.setEnabled(bool(real))
         if self.rd_reset_size_btn is not None:
@@ -2073,7 +2073,7 @@ class ReductionPanel:
             return [
                 eid
                 for eid in ids
-                if eid in self.win._reduction.ids() and self.win._reduction.kind_of(eid) == kind
+                if eid in self.win.reduction.ids() and self.win.reduction.kind_of(eid) == kind
             ]
 
         tree = take(self._reduction_tree_selected_ids())
@@ -2088,25 +2088,25 @@ class ReductionPanel:
         if targets:
             for eid in targets:
                 if kind == "line_diameter":
-                    self.win._reduction.set_overlay_width_mm(eid, size_mm)
+                    self.win.reduction.set_overlay_width_mm(eid, size_mm)
                 else:
-                    self.win._reduction.set_overlay_mm(eid, size_mm)
+                    self.win.reduction.set_overlay_mm(eid, size_mm)
             if kind != "line_diameter":
                 self._reduction_update_tree_size_cells(targets)
             return targets
-        self.win._reduction.display_default_mm[kind] = size_mm
+        self.win.reduction.display_default_mm[kind] = size_mm
         if kind == "line_diameter":
             return [
                 eid
-                for eid in self.win._reduction.ids()
-                if self.win._reduction.kind_of(eid) == "line"
-                and eid not in self.win._reduction.display_width_mm
+                for eid in self.win.reduction.ids()
+                if self.win.reduction.kind_of(eid) == "line"
+                and eid not in self.win.reduction.display_width_mm
             ]
         affected = [
             eid
-            for eid in self.win._reduction.ids()
-            if self.win._reduction.kind_of(eid) == kind
-            and eid not in self.win._reduction.display_mm
+            for eid in self.win.reduction.ids()
+            if self.win.reduction.kind_of(eid) == kind
+            and eid not in self.win.reduction.display_mm
         ]
         self._reduction_update_tree_size_cells(affected)
         return affected
@@ -2118,13 +2118,13 @@ class ReductionPanel:
         if not ids:
             ids = self._reduction_tree_selected_ids()
         for eid in ids:
-            self.win._reduction.clear_overlay_mm(eid)
-            self.win._reduction.clear_overlay_width_mm(eid)
+            self.win.reduction.clear_overlay_mm(eid)
+            self.win.reduction.clear_overlay_width_mm(eid)
         self._reduction_update_tree_size_cells(ids)
         self._reduction_sync_size_controls_from_selection()
         self._refresh_reduction_entity_overlays(ids)
         if ids:
-            self.win._status("reset overlay size for " + ", ".join(ids))
+            self.win.status("reset overlay size for " + ", ".join(ids))
 
     def _reduction_update_tree_size_cells(self, eids: list[str] | None = None):
         if self.win.rd_tree is None:
@@ -2136,8 +2136,8 @@ class ReductionPanel:
             eid = item.data(0, Qt.UserRole)
             if not eid or (want is not None and str(eid) not in want):
                 continue
-            if str(eid) in self.win._reduction.ids():
-                item.setText(2, f"{self.win._reduction.overlay_mm(str(eid)):g}")
+            if str(eid) in self.win.reduction.ids():
+                item.setText(2, f"{self.win.reduction.overlay_mm(str(eid)):g}")
         self.win.rd_tree.blockSignals(False)
 
     def _reduction_sync_size_controls_from_selection(self):
@@ -2163,16 +2163,16 @@ class ReductionPanel:
                 if not eids:
                     key = kind
                     fallback = 1.0 if kind == "line_diameter" else 200.0
-                    val = float(self.win._reduction.display_default_mm.get(key, fallback))
+                    val = float(self.win.reduction.display_default_mm.get(key, fallback))
                     if spin is not None:
                         spin.setValue(val)
                     if lbl is not None:
                         lbl.setText(f"{labels[kind]}  (default)")
                     continue
                 if kind == "line_diameter":
-                    sizes = [self.win._reduction.overlay_width_mm(e) for e in eids]
+                    sizes = [self.win.reduction.overlay_width_mm(e) for e in eids]
                 else:
-                    sizes = [self.win._reduction.overlay_mm(e) for e in eids]
+                    sizes = [self.win.reduction.overlay_mm(e) for e in eids]
                 if spin is not None and len(set(round(s, 4) for s in sizes)) == 1:
                     spin.setValue(sizes[0])
                 if lbl is not None:
@@ -2204,7 +2204,7 @@ class ReductionPanel:
 
     def _reduction_aligned_entity_ids(self) -> list[str]:
         """FRAME triad ids shown as virtual ENTITIES rows."""
-        available = self.win._reduction.available_aligned_ids()
+        available = self.win.reduction.available_aligned_ids()
         return [eid for eid in ALIGNED_ENTITY_IDS if eid in available]
 
     def _reduction_aligned_axis_ids(self) -> list[str]:
@@ -2215,10 +2215,10 @@ class ReductionPanel:
         ]
 
     def _reduction_overlay_ids(self) -> list[str]:
-        return list(self.win._reduction.ids()) + self._reduction_aligned_entity_ids()
+        return list(self.win.reduction.ids()) + self._reduction_aligned_entity_ids()
 
     def _reduction_has_overlay(self, eid: str) -> bool:
-        return eid in self.win._reduction.ids() or eid in self._reduction_aligned_entity_ids()
+        return eid in self.win.reduction.ids() or eid in self._reduction_aligned_entity_ids()
 
     def _reduction_overlay_selected_ids(self) -> set[str]:
         return set(self._reduction_selected_ids()) | set(
@@ -2229,12 +2229,12 @@ class ReductionPanel:
         ids = self._reduction_tree_selected_ids()
         if not ids:
             raise UserError("select an entity in the list to delete")
-        real = [eid for eid in ids if eid in self.win._reduction.ids()]
+        real = [eid for eid in ids if eid in self.win.reduction.ids()]
         if not real:
             raise UserError("aligned entities cannot be renamed or deleted")
         removed: list[str] = []
         for eid in real:
-            removed.extend(self.win._reduction.remove(eid))
+            removed.extend(self.win.reduction.remove(eid))
         # Unique, keep order
         seen: set[str] = set()
         ordered = []
@@ -2247,11 +2247,11 @@ class ReductionPanel:
         self._clear_reduction_preview()
         self.refresh_reduction_actors()
         if ordered:
-            self.win._status("deleted " + ", ".join(ordered))
+            self.win.status("deleted " + ", ".join(ordered))
 
     def _reduction_detail_text(self, eid: str) -> str:
-        rec = self.win._reduction.record_of(eid)
-        kind = self.win._reduction.kind_of(eid)
+        rec = self.win.reduction.record_of(eid)
+        kind = self.win.reduction.kind_of(eid)
         if self.win._view_frame is not None:
             rec = transform_record(kind, rec, self.win._view_frame)
         if kind == "plane" and "distance_mm" in rec:
@@ -2275,33 +2275,33 @@ class ReductionPanel:
 
     def _reduction_label_position(self, eid: str) -> np.ndarray:
         if is_aligned_axis_id(eid):
-            line = self.win._reduction.line(eid)
-            return axis_arrow_points(line, self.win._reduction.overlay_mm(eid))[1]
+            line = self.win.reduction.line(eid)
+            return axis_arrow_points(line, self.win.reduction.overlay_mm(eid))[1]
         if is_aligned_origin_id(eid):
-            return self.win._reduction.point(eid)
+            return self.win.reduction.point(eid)
         if is_aligned_plane_id(eid):
-            plane = self.win._reduction.plane(eid)
-            origin = self.win._reduction.point(ALIGNED_ORIGIN_ID)
-            size = self.win._reduction.overlay_mm(eid)
+            plane = self.win.reduction.plane(eid)
+            origin = self.win.reduction.point(ALIGNED_ORIGIN_ID)
+            size = self.win.reduction.overlay_mm(eid)
             return origin + plane.normal * (size * 0.08)
-        kind = self.win._reduction.kind_of(eid)
-        anchor = self.win._reduction.anchors.get(eid)
-        size = self.win._reduction.overlay_mm(eid)
+        kind = self.win.reduction.kind_of(eid)
+        anchor = self.win.reduction.anchors.get(eid)
+        size = self.win.reduction.overlay_mm(eid)
         if kind == "plane":
-            plane = self.win._reduction.plane(eid)
+            plane = self.win.reduction.plane(eid)
             center = anchor if anchor is not None else -plane.d * plane.normal
             center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
             return center + plane.normal * (size * 0.08)
         if kind == "line":
-            line = self.win._reduction.line(eid)
+            line = self.win.reduction.line(eid)
             seg = line_segment_points(line, half_length_mm=size, center=anchor)
             return 0.5 * (seg[0] + seg[1])
-        return self.win._reduction.point(eid)
+        return self.win.reduction.point(eid)
 
     def _reduction_point_radius_mm(self, eid: str | None = None) -> float:
-        if eid is not None and eid in self.win._reduction.ids():
-            return max(self.win._reduction.overlay_mm(eid), 0.5)
-        return max(float(self.win._reduction.display_default_mm.get("point", 4.0)), 0.5)
+        if eid is not None and eid in self.win.reduction.ids():
+            return max(self.win.reduction.overlay_mm(eid), 0.5)
+        return max(float(self.win.reduction.display_default_mm.get("point", 4.0)), 0.5)
 
     def _reduction_entity_actor_names(self, eid: str) -> list[str]:
         name = self._reduction_actor_name(eid)
@@ -2325,8 +2325,8 @@ class ReductionPanel:
 
     def _add_aligned_axis_overlay(self, eid: str, *, selected: bool) -> None:
         """RGB arrow from FRAME origin along the view +X/+Y/+Z direction."""
-        line = self.win._reduction.line(eid)
-        length = max(self.win._reduction.overlay_mm(eid), 1.0)
+        line = self.win.reduction.line(eid)
+        length = max(self.win.reduction.overlay_mm(eid), 1.0)
         origin, tip = axis_arrow_points(line, length)
         origin_v = to_view_point(self.win._view_frame, origin)
         tip_v = to_view_point(self.win._view_frame, tip)
@@ -2339,7 +2339,7 @@ class ReductionPanel:
         if tip_len > 0.4 * n:
             tip_len = 0.4 * n
         shaft_end = tip_v - tip_len * d
-        diam = self.win._reduction.overlay_width_mm(eid)
+        diam = self.win.reduction.overlay_width_mm(eid)
         if selected:
             diam *= 1.35
         color = RD_ALIGNED.get(eid, RD_AXIS)
@@ -2387,8 +2387,8 @@ class ReductionPanel:
             self._reduction_actor_names.append(cname)
 
     def _add_aligned_origin_overlay(self, eid: str, *, selected: bool) -> None:
-        pt = to_view_point(self.win._view_frame, self.win._reduction.point(eid))
-        r = max(self.win._reduction.overlay_mm(eid), 6.0)
+        pt = to_view_point(self.win._view_frame, self.win.reduction.point(eid))
+        r = max(self.win.reduction.overlay_mm(eid), 6.0)
         if selected:
             r *= 1.4
         name = self._reduction_actor_name(eid)
@@ -2418,9 +2418,9 @@ class ReductionPanel:
             self._reduction_actor_names.append(rname)
 
     def _add_aligned_plane_overlay(self, eid: str, *, selected: bool) -> None:
-        plane = self.win._reduction.plane(eid)
-        origin = self.win._reduction.point(ALIGNED_ORIGIN_ID)
-        size = max(self.win._reduction.overlay_mm(eid), 1.0)
+        plane = self.win.reduction.plane(eid)
+        origin = self.win.reduction.point(ALIGNED_ORIGIN_ID)
+        size = max(self.win.reduction.overlay_mm(eid), 1.0)
         corners_s = plane_patch_corners(plane, center=origin, size_mm=size)
         corners = to_view_points(self.win._view_frame, corners_s)
         faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
@@ -2464,20 +2464,20 @@ class ReductionPanel:
             except Exception as e:
                 report_exception(e, "aligned overlay")
             return
-        kind = self.win._reduction.kind_of(eid)
+        kind = self.win.reduction.kind_of(eid)
         name = self._reduction_actor_name(eid)
-        anchor = self.win._reduction.anchors.get(eid)
-        size = self.win._reduction.overlay_mm(eid)
+        anchor = self.win.reduction.anchors.get(eid)
+        size = self.win.reduction.overlay_mm(eid)
         try:
             if kind == "plane":
-                plane = self.win._reduction.plane(eid)
+                plane = self.win.reduction.plane(eid)
                 corners_s = plane_patch_corners(
                     plane, center=anchor, size_mm=size
                 )
                 corners = to_view_points(self.win._view_frame, corners_s)
                 faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
                 mesh = pv.PolyData(corners, faces=faces)
-                rec = self.win._reduction.record_of(eid)
+                rec = self.win.reduction.record_of(eid)
                 color = (
                     RD_PLANE_SCANNED
                     if rec.get("provenance") == "scanned"
@@ -2524,12 +2524,12 @@ class ReductionPanel:
                 )
                 self._reduction_actor_names.append(nname)
             elif kind == "line":
-                line = self.win._reduction.line(eid)
+                line = self.win.reduction.line(eid)
                 seg = line_segment_points(
                     line, half_length_mm=size, center=anchor
                 )
                 seg = to_view_points(self.win._view_frame, seg)
-                diam = self.win._reduction.overlay_width_mm(eid)
+                diam = self.win.reduction.overlay_width_mm(eid)
                 if selected:
                     diam *= 1.25
                 mesh = line_tube_mesh(seg[0], seg[1], diam)
@@ -2543,7 +2543,7 @@ class ReductionPanel:
                 )
                 self._reduction_actor_names.append(name)
                 if selected:
-                    cap_r = max(0.5 * self.win._reduction.overlay_width_mm(eid) * 1.6, 0.4)
+                    cap_r = max(0.5 * self.win.reduction.overlay_width_mm(eid) * 1.6, 0.4)
                     for i, pt in enumerate(seg):
                         cap = pv.Sphere(
                             radius=cap_r, center=pt.tolist()
@@ -2559,7 +2559,7 @@ class ReductionPanel:
                         )
                         self._reduction_actor_names.append(cname)
             elif kind == "point":
-                pt = to_view_point(self.win._view_frame, self.win._reduction.point(eid))
+                pt = to_view_point(self.win._view_frame, self.win.reduction.point(eid))
                 r = size * (1.4 if selected else 1.0)
                 mesh = pv.Sphere(radius=r, center=pt.tolist())
                 self.win.plotter.add_mesh(
@@ -2599,7 +2599,7 @@ class ReductionPanel:
         selected = set(self._reduction_overlay_selected_ids())
         for eid in eids:
             self._remove_reduction_entity_overlay(eid)
-            if self._reduction_has_overlay(eid) and self.win._reduction.visible.get(eid, True):
+            if self._reduction_has_overlay(eid) and self.win.reduction.visible.get(eid, True):
                 self._add_reduction_entity_overlay(eid, selected=eid in selected)
         self._refresh_reduction_labels(render=False)
         if render:
@@ -2613,7 +2613,7 @@ class ReductionPanel:
         label_pts: list[np.ndarray] = []
         label_text: list[str] = []
         for eid in self._reduction_overlay_ids():
-            if not self.win._reduction.visible.get(eid, True):
+            if not self.win.reduction.visible.get(eid, True):
                 continue
             try:
                 label_pts.append(self._reduction_label_position(eid))
@@ -2658,7 +2658,7 @@ class ReductionPanel:
         self._clear_reduction_actors()
         selected = self._reduction_overlay_selected_ids()
         for eid in self._reduction_overlay_ids():
-            if not self.win._reduction.visible.get(eid, True):
+            if not self.win.reduction.visible.get(eid, True):
                 continue
             self._add_reduction_entity_overlay(eid, selected=eid in selected)
         self._refresh_reduction_labels(render=False)

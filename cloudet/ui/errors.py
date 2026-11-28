@@ -1,6 +1,6 @@
 """One place where the GUI reports an unexpected exception.
 
-A user action runs under :meth:`CloudetAppWindow._guard` (or a dialog's own
+A user action runs under :meth:`CloudetAppWindow.guard` (or a dialog's own
 slot wrapper); an exception there must not kill the window, so it is caught,
 printed and shown in the status bar. Caught that way it would also pass
 unnoticed in a test, so every such site calls :func:`report_exception`, and

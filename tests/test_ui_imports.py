@@ -40,7 +40,7 @@ _LOCAL_OK = frozenset(
         "abs",
         "round",
         "super",
-        "fn",  # _guard(fn) parameter name in lambdas
+        "fn",  # guard(fn) parameter name in lambdas
         "open",
         "sum",
         "next",

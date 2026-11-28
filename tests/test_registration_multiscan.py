@@ -527,10 +527,10 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.scans_panel._build_markers_dock()
         self.scans_panel._ms_setup(root)
 
-    def _status(self, msg):
+    def status(self, msg):
         self.status_messages.append(str(msg))
 
-    def _guard(self, fn, *, busy=True):
+    def guard(self, fn, *, busy=True):
         return fn()
 
     def _update_source_meta(self):
@@ -559,7 +559,7 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(qapp, tmp_path):
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = _Harness(root)
-    assert win._ms_current == "scan_5"
+    assert win.open_scan == "scan_5"
     assert len(win.full_points) == 100
     assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
     _choose(win, "scan_5")  # Open again: the same cloud, kept
@@ -572,7 +572,7 @@ def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(qapp
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
     win = _Harness(root)
-    assert win._ms_current == "scan_5" and len(win.full_points) == 0 and len(win.groups) == 1
+    assert win.open_scan == "scan_5" and len(win.full_points) == 0 and len(win.groups) == 1
     assert any("groups only, its cloud is not found" in m for m in win.status_messages)
 
 
@@ -581,7 +581,7 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
     win = _Harness(root)
     assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == ["scan_5", "scan_6"]
-    assert win._ms_current == "scan_5" and len(win.full_points) == 100
+    assert win.open_scan == "scan_5" and len(win.full_points) == 100
 
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
@@ -594,13 +594,13 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
 
     # Switching keeps scan_5 edits in the session (no prompt).
     _choose(win, "scan_6")
-    assert win._ms_current == "scan_6" and len(win.groups) == 1
+    assert win.open_scan == "scan_6" and len(win.groups) == 1
     assert load_scan_docs(root, "scan_5") == []  # not on disk yet
     assert win.scans_panel._ms_dirty()  # scan_5 still dirty in session
 
     # Back to scan_5 restores the session edit.
     _choose(win, "scan_5")
-    assert win._ms_current == "scan_5" and len(win.groups) == 1
+    assert win.open_scan == "scan_5" and len(win.groups) == 1
     assert win.groups[0]["name"] == "G0"
 
     # Save All writes every dirty scan (here scan_5).
@@ -630,15 +630,15 @@ def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
     for k in (5, 6):
         write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
     assert win.scans_panel._ms_add(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
-    assert win._ms_current == "scan_5" and len(win.full_points) == 25
+    assert win.open_scan == "scan_5" and len(win.full_points) == 25
     assert win.project_dir == scan_dir(root, "scan_5") and win.scans_panel.ms_import_act.isEnabled()
     assert list(_rows(win)) == ["scan_5", "scan_6"]
 
     win.scans_panel._ms_open_cloud(data / "s_6.ply")
-    assert win._ms_current == "scan_6" and len(win.full_points) == 26
+    assert win.open_scan == "scan_6" and len(win.full_points) == 26
     write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
     win.scans_panel._ms_open_cloud(data / "s_7.ply")
-    assert win._ms_current == "scan_7" and len(_rows(win)) == 3
+    assert win.open_scan == "scan_7" and len(_rows(win)) == 3
 
 
 def test_scans_list_toggles_overlays_and_opens_scans(qapp, tmp_path):
@@ -655,7 +655,7 @@ def test_scans_list_toggles_overlays_and_opens_scans(qapp, tmp_path):
     items["scan_7"].setSelected(True)
     assert win.scans_panel.ms_open_btn.isEnabled()
     win.scans_panel._ms_open_selected()
-    assert win._ms_current == "scan_7"
+    assert win.open_scan == "scan_7"
     rows = _rows(win)
     assert not win.scans_panel.ms_open_btn.isEnabled()  # the selected scan is now the open one
     assert rows["scan_6"].checkState(0) == Qt.Checked and rows["scan_5"].checkState(0) == Qt.Unchecked
@@ -777,7 +777,7 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 0, 0))]}}])
     win.answers = ["save"]
     win.scans_panel._ms_set_phase(PHASE_MEASURE)
-    assert win._ms_phase == PHASE_MEASURE
+    assert win.phase == PHASE_MEASURE
     assert win.project_dir == measure_dir(root, "scan_5")
     assert win.scans_panel.scan_cache_dir() == scan_dir(root, "scan_5")
     assert win.groups == ()  # measure folder empty

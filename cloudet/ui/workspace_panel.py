@@ -68,7 +68,7 @@ class WorkspacePanel:
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
 
-    _ws_current: str = WS_MARK
+    workspace: str = WS_MARK
     _ws_switching: bool = False
     _ws_layouts: dict  # workspace -> QByteArray
     _ws_actions: dict  # action_id -> QAction
@@ -77,7 +77,7 @@ class WorkspacePanel:
     def _build_workspace_chrome(self) -> None:
         self._ws_layouts = {}
         self._ws_actions = {}
-        self.win._ws_current = WS_MARK
+        self.win.workspace = WS_MARK
         self._name_docks()
         self._build_browser_dock()
         self._build_workspace_toolbar()
@@ -85,7 +85,7 @@ class WorkspacePanel:
         self._ws_wire_view_menu()
         self.make_docks_scrollable()
         # First paint after docks exist; no save yet.
-        self._ws_apply(self.win._ws_current, restore_layout=False, confirm=False)
+        self._ws_apply(self.win.workspace, restore_layout=False, confirm=False)
 
     def _name_docks(self) -> None:
         """Stable objectNames for saveState / restoreState."""
@@ -171,7 +171,7 @@ class WorkspacePanel:
             QShortcut(
                 QKeySequence(f"Ctrl+{i}"),
                 self.win,
-                lambda k=key: self.win._guard(lambda: self._ws_set(k), busy=False),
+                lambda k=key: self.win.guard(lambda: self._ws_set(k), busy=False),
             )
 
     def _ws_on_combo(self, index: int) -> None:
@@ -179,11 +179,11 @@ class WorkspacePanel:
             return
         key = self.ws_combo.itemData(index)
         if key:
-            self.win._guard(lambda: self._ws_set(str(key)), busy=False)
+            self.win.guard(lambda: self._ws_set(str(key)), busy=False)
 
     def _ws_refresh_combo_items(self) -> None:
         """Multi-scan: all four. Single-scan: Mark + Measure only."""
-        multi = self.win._ms_root is not None
+        multi = self.win.project_root is not None
         allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
         self._ws_switching = True
         try:
@@ -235,10 +235,10 @@ class WorkspacePanel:
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
         menu = QMenu(self.ws_add_btn)
-        menu.addAction("PLY files…", lambda: self.win._guard(self.win.scans_panel._ms_add_files))
+        menu.addAction("PLY files…", lambda: self.win.guard(self.win.scans_panel._ms_add_files))
         menu.addAction(
             "All PLY files in a folder…",
-            lambda: self.win._guard(self.win.scans_panel._ms_add_folder),
+            lambda: self.win.guard(self.win.scans_panel._ms_add_folder),
         )
         self.ws_add_btn.setMenu(menu)
         bar_lay.addWidget(self.ws_add_btn)
@@ -288,33 +288,33 @@ class WorkspacePanel:
         if not data or data[0] != "scan":
             return
         sid = data[1]
-        if sid == self.win._ms_current:
+        if sid == self.win.open_scan:
             return
-        self.win._guard(lambda: self.win.scans_panel._ms_choose(sid))
+        self.win.guard(lambda: self.win.scans_panel._ms_choose(sid))
 
     def _ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
         if self.ws_add_btn is not None:
-            multi = self.win._ms_root is not None
+            multi = self.win.project_root is not None
             self.ws_add_btn.setVisible(multi)
         if self.win.tree is not None:
             self.win.groups_panel.refresh_tree()
 
     def _ws_scan_info(self, sid: str) -> str:
-        ws = self.win._ws_current
+        ws = self.win.workspace
         if ws in (WS_MARK, WS_REGISTER):
             n = int(self.win.scans_panel._ms_marker_count(sid))
             dirty = ""
             if (
                 ws == WS_MARK
-                and sid == self.win._ms_current
+                and sid == self.win.open_scan
                 and self.win.scans_panel._ms_dirty()
             ):
                 dirty = " · dirty"
             return f"{n} markers{dirty}"
         if ws == WS_MEASURE:
             # Groups count from measure folder is not cheap here; show open-scan live.
-            if sid == self.win._ms_current:
+            if sid == self.win.open_scan:
                 return f"{len(self.win.groups)} groups"
             return ""
         return ""
@@ -326,11 +326,11 @@ class WorkspacePanel:
     def _ws_set(self, workspace: str, *, confirm: bool = True) -> None:
         if workspace not in WORKSPACE_INFO:
             return
-        multi = self.win._ms_root is not None
+        multi = self.win.project_root is not None
         allowed = WORKSPACES if multi else SINGLE_SCAN_WORKSPACES
         if workspace not in allowed:
             workspace = WS_MARK
-        if workspace == self.win._ws_current and confirm:
+        if workspace == self.win.workspace and confirm:
             # Still refresh chrome (e.g. after project open).
             self._ws_apply(workspace, restore_layout=False, confirm=False)
             return
@@ -339,10 +339,10 @@ class WorkspacePanel:
         # Data-phase change (Mark/Register share register; Measure switches folder).
         target_phase = info.data_phase
         if target_phase is not None:
-            if target_phase != self.win._ms_phase:
+            if target_phase != self.win.phase:
                 # _ms_set_phase asks Save/Discard/Cancel when dirty.
                 self.win.scans_panel._ms_set_phase(target_phase)
-                if self.win._ms_phase != target_phase:
+                if self.win.phase != target_phase:
                     # User cancelled — snap combo back.
                     self._ws_sync_combo()
                     return
@@ -354,11 +354,11 @@ class WorkspacePanel:
     def _ws_apply(self, workspace: str, *, restore_layout: bool, confirm: bool) -> None:
         del confirm  # reserved for future leave-hooks on Reduce
         self.win.across_scans_panel.sync_project()  # its result may have gone stale meanwhile
-        prev = self.win._ws_current
+        prev = self.win.workspace
         if restore_layout and prev in WORKSPACE_INFO:
             self._ws_save_layout(prev)
 
-        self.win._ws_current = workspace
+        self.win.workspace = workspace
         self.win.faces_panel.on_workspace(workspace)
         self._ws_sync_combo()
         self._ws_apply_toolbar()
@@ -376,7 +376,7 @@ class WorkspacePanel:
             return
         self._ws_switching = True
         try:
-            idx = self.ws_combo.findData(self.win._ws_current)
+            idx = self.ws_combo.findData(self.win.workspace)
             if idx >= 0:
                 self.ws_combo.setCurrentIndex(idx)
         finally:
@@ -390,14 +390,14 @@ class WorkspacePanel:
         for act in list(self._ws_actions.values()):
             if act in tb.actions():
                 tb.removeAction(act)
-        info = WORKSPACE_INFO[self.win._ws_current]
+        info = WORKSPACE_INFO[self.win.workspace]
         for action_id, _label in info.toolbar:
             act = self._ws_actions.get(action_id)
             if act is not None:
                 tb.addAction(act)
 
     def _ws_apply_docks(self) -> None:
-        info = WORKSPACE_INFO.get(self.win._ws_current, WORKSPACE_INFO[WS_MARK])
+        info = WORKSPACE_INFO.get(self.win.workspace, WORKSPACE_INFO[WS_MARK])
         show = set(info.docks) | set(info.bottom_docks)
         for attr in _WS_RIGHT_DOCKS:
             dock = getattr(self.win, attr, None)
@@ -419,7 +419,7 @@ class WorkspacePanel:
     def _ws_arrange(self) -> None:
         """The workspace's own layout: its right docks tabbed in the right area (the first raised), its
         bottom docks tabbed in the bottom area, none floating, nothing stacked."""
-        info = WORKSPACE_INFO.get(self.win._ws_current, WORKSPACE_INFO[WS_MARK])
+        info = WORKSPACE_INFO.get(self.win.workspace, WORKSPACE_INFO[WS_MARK])
         review = self.win.review_dock is not None and "review_dock" in info.bottom_docks
         # Register (v2.3): the right docks run the window's full height (the Registration dock's tables
         # take its rest), the Review band lies under the Browser and the view
@@ -446,7 +446,7 @@ class WorkspacePanel:
 
     def reset_layout(self) -> None:
         """View → Reset layout: forget the current workspace's saved layout and take its own."""
-        ws = self.win._ws_current
+        ws = self.win.workspace
         self._ws_layouts.pop(ws, None)
         settings = QSettings(WS_LAYOUT_ORG, WS_LAYOUT_APP)
         settings.remove(WS_LAYOUT_KEY.format(workspace=ws))
@@ -469,7 +469,7 @@ class WorkspacePanel:
             dock.setWidget(scroll)
 
     def _ws_apply_chrome(self) -> None:
-        info = WORKSPACE_INFO[self.win._ws_current]
+        info = WORKSPACE_INFO[self.win.workspace]
         if self.ws_badge is not None:
             self.ws_badge.setText(f"{info.title}  ·  {info.folder_hint}")
             self.ws_badge.setStyleSheet(
@@ -483,7 +483,7 @@ class WorkspacePanel:
 
     def title_suffix(self) -> str:
         """The window title's suffix naming the current workspace (" [Mark]" …)."""
-        info = WORKSPACE_INFO.get(self.win._ws_current)
+        info = WORKSPACE_INFO.get(self.win.workspace)
         return f" [{info.title}]" if info else ""
 
     def _ws_save_layout(self, workspace: str) -> None:
@@ -497,8 +497,8 @@ class WorkspacePanel:
     def save_current_layout(self) -> None:
         """Keep the current workspace's dock layout (the window is closing: on disk before the
         process ends, see main_window.exit_without_qt_teardown)."""
-        if self.win._ws_current in WORKSPACE_INFO:
-            self._ws_save_layout(self.win._ws_current)
+        if self.win.workspace in WORKSPACE_INFO:
+            self._ws_save_layout(self.win.workspace)
 
     def _ws_restore_layout(self, workspace: str) -> bool:
         state = self._ws_layouts.get(workspace)
@@ -517,16 +517,16 @@ class WorkspacePanel:
         label = self.ws_stale_label
         if label is None:
             return
-        root = self.win._ms_root
+        root = self.win.project_root
         if root is None:
             label.setVisible(False)
             return
         markers = root / "registration" / "markers.json"
         transforms = root / "registration" / "transforms.json"
         stale = False
-        if markers.is_file() and self.win._ws_current in (WS_MEASURE, WS_REDUCE, WS_REGISTER):
+        if markers.is_file() and self.win.workspace in (WS_MEASURE, WS_REDUCE, WS_REGISTER):
             if not transforms.is_file():
-                stale = self.win._ws_current in (WS_MEASURE, WS_REDUCE)
+                stale = self.win.workspace in (WS_MEASURE, WS_REDUCE)
             else:
                 stale = markers.stat().st_mtime > transforms.stat().st_mtime + 1.0
         if stale:
@@ -562,7 +562,7 @@ class WorkspacePanel:
         menu.addSeparator()
         reset = menu.addAction("Reset layout")
         reset.setToolTip("Forget this workspace's saved layout and arrange its docks as initially")
-        reset.triggered.connect(lambda: self.win._guard(self.reset_layout, busy=False))
+        reset.triggered.connect(lambda: self.win.guard(self.reset_layout, busy=False))
         self.reset_layout_action = reset
 
     def _ws_on_project_changed(self) -> None:
@@ -573,7 +573,7 @@ class WorkspacePanel:
         if self.ws_combo is None:
             return
         self._ws_refresh_combo_items()
-        multi = self.win._ms_root is not None
-        if not multi and self.win._ws_current not in SINGLE_SCAN_WORKSPACES:
-            self.win._ws_current = WS_MARK
-        self._ws_apply(self.win._ws_current, restore_layout=False, confirm=False)
+        multi = self.win.project_root is not None
+        if not multi and self.win.workspace not in SINGLE_SCAN_WORKSPACES:
+            self.win.workspace = WS_MARK
+        self._ws_apply(self.win.workspace, restore_layout=False, confirm=False)

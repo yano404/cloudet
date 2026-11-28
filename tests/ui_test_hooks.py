@@ -4,7 +4,7 @@ both see the same things.
 
 - :func:`catch_gui_exceptions`: an exception the window caught
   (:func:`cloudet.ui.errors.report_exception`), one in a Qt slot outside
-  ``_guard`` (``sys.excepthook``) and one in a thread (``threading.excepthook``)
+  ``guard`` (``sys.excepthook``) and one in a thread (``threading.excepthook``)
   are recorded, so the test can fail.
 - :func:`isolate_user_state`: the dock layouts go to a file in ``tmp`` (not
   the user's preferences), the clipboard is a fixed text (not the user's),

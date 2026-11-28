@@ -77,20 +77,20 @@ class AppCommonMixin(WindowState):
     """Status bar, error guard, settings help event filter."""
 
     def _build_shortcuts(self):
-        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self._guard(self.groups_panel._save_all))
-        QShortcut(QKeySequence("F"), self, self._unless_register(lambda: self._guard(self.groups_panel._fit_active)))
+        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel._save_all))
+        QShortcut(QKeySequence("F"), self, self._unless_register(lambda: self.guard(self.groups_panel._fit_active)))
         QShortcut(QKeySequence("Backspace"), self,
-                  self._unless_register(lambda: self._guard(self.groups_panel._delete_active)))
+                  self._unless_register(lambda: self.guard(self.groups_panel._delete_active)))
         rd_del = QShortcut(QKeySequence("Delete"), self.rd_tree)
         rd_del.setContext(Qt.WidgetWithChildrenShortcut)
         rd_del.activated.connect(
-            lambda: self._guard(self.reduction_panel._reduction_delete_selected, busy=False)
+            lambda: self.guard(self.reduction_panel._reduction_delete_selected, busy=False)
         )
         if self.rd_measure_tree is not None:
             meas_del = QShortcut(QKeySequence("Delete"), self.rd_measure_tree)
             meas_del.setContext(Qt.WidgetWithChildrenShortcut)
             meas_del.activated.connect(
-                lambda: self._guard(self.reduction_panel._reduction_delete_measures, busy=False)
+                lambda: self.guard(self.reduction_panel._reduction_delete_measures, busy=False)
             )
         QShortcut(QKeySequence("M"), self, self._unless_register(self.append_cb.toggle))
         QShortcut(QKeySequence("V"), self, self._unless_register(self.solo_cb.toggle))
@@ -102,24 +102,24 @@ class AppCommonMixin(WindowState):
                               ("less", -1), ("<", -1)):
             self.plotter.add_key_event(
                 keysym,
-                lambda d=delta: self._guard(lambda: self.review_panel.cycle(d), busy=False) if self.review_panel.active()
-                else self._guard(lambda: self.groups_panel._cycle_pick_depth(d)),
+                lambda d=delta: self.guard(lambda: self.review_panel.cycle(d), busy=False) if self.review_panel.active()
+                else self.guard(lambda: self.groups_panel._cycle_pick_depth(d)),
             )
         # Escape clears an in-progress cylinder 3-point seed (VTK has focus).
         self.plotter.add_key_event(
             "Escape",
-            lambda: self._guard(self.groups_panel._clear_cylinder_seeds, busy=False),
+            lambda: self.guard(self.groups_panel._clear_cylinder_seeds, busy=False),
         )
         QShortcut(
             QKeySequence(Qt.Key_Escape),
             self,
-            lambda: self._guard(self.groups_panel._clear_cylinder_seeds, busy=False),
+            lambda: self.guard(self.groups_panel._clear_cylinder_seeds, busy=False),
         )
 
     def _unless_register(self, fn):
         """A group-editing key: nothing in Register (review-design §4.4: no group is made or changed there)."""
         def run():
-            if self._ws_current == "register":
+            if self.workspace == "register":
                 return
             fn()
         return run
@@ -190,7 +190,7 @@ class AppCommonMixin(WindowState):
         ready += f"  |  fit timing -> {self._fit_log_path}"
         self._status_default = ready
 
-    def _status(self, msg):
+    def status(self, msg):
         self.statusBar().showMessage(str(msg))
 
     def _install_render_hold(self) -> None:
@@ -222,28 +222,28 @@ class AppCommonMixin(WindowState):
                 if self._render_now is not None:
                     self._render_now()
 
-    def _status_now(self, msg) -> None:
+    def status_now(self, msg) -> None:
         """Show ``msg`` immediately without running the event loop (safe inside model commands)."""
-        self._status(msg)
+        self.status(msg)
         self.statusBar().repaint()
 
-    def _compute_with_pump(self, fn):
+    def compute_with_pump(self, fn):
         """Run ``fn()`` off the UI thread and keep the window painted (pumping; input is dropped
         meanwhile, as in any pump) until it ends; return its result or raise its exception. Only
-        where :meth:`_pump` may be called (never inside a model command). ``fn`` must not touch Qt
+        where :meth:`pump` may be called (never inside a model command). ``fn`` must not touch Qt
         or the model: it computes from what it was given."""
         from cloudet.ui.workers import ComputeWorker
 
         worker = ComputeWorker(fn, parent=self)
         worker.start()
         while not worker.wait(15):
-            self._pump()
+            self.pump()
         worker.deleteLater()
         if worker.error is not None:
             raise worker.error
         return worker.result
 
-    def _pump(self) -> None:
+    def pump(self) -> None:
         """Let the window repaint during a long step; the only place that runs the event loop.
 
         User input to the app's windows (main window, floating docks,
@@ -251,7 +251,7 @@ class AppCommonMixin(WindowState):
         never start another action in the middle of this one (see
         :class:`_InputGate`). Pumps may nest; the gate stays until the
         outermost one ends. Never call this inside a model command; use
-        :meth:`_status_now` there.
+        :meth:`status_now` there.
         """
         app = QApplication.instance()
         if self._input_gate is None:
@@ -263,17 +263,17 @@ class AppCommonMixin(WindowState):
             # being made to match its inputs: it renders once, when it is done)
             self._render_pending = False
             self._render_now()
-        self._pumping += 1
-        if self._pumping == 1:
+        self.pumping += 1
+        if self.pumping == 1:
             app.installEventFilter(gate)
         try:
             app.processEvents()
         finally:
-            self._pumping -= 1
-            if self._pumping == 0:
+            self.pumping -= 1
+            if self.pumping == 0:
                 app.removeEventFilter(gate)
         if gate.dropped != before:
-            self._status_now(BUSY_MESSAGE)
+            self.status_now(BUSY_MESSAGE)
 
     def _append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
@@ -356,7 +356,7 @@ class AppCommonMixin(WindowState):
     def _log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
         self._append_fit_log(self._format_fit_log_line(timing, kind=kind))
 
-    def _set_settings_dirty(self, dirty: bool):
+    def set_settings_dirty(self, dirty: bool):
         self._settings_dirty = bool(dirty)
         if self.settings_dirty_label is None:
             return
@@ -379,10 +379,10 @@ class AppCommonMixin(WindowState):
             self.source_meta_label.setText(
                 f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
             )
-        if self._ms_root is not None:
+        if self.project_root is not None:
             self.groups_panel.update_project_labels()
 
-    def _sync_action_states(self):
+    def sync_action_states(self):
         if self.fit_btn is None:
             return
         has_groups = bool(self.groups)
@@ -396,20 +396,20 @@ class AppCommonMixin(WindowState):
         self.save_all_btn.setEnabled(has_groups and has_cloud)
         self.group_count_label.setText(f"{len(self.groups)} groups")
 
-    def _guard(self, fn, *, busy: bool = True) -> bool:
+    def guard(self, fn, *, busy: bool = True) -> bool:
         """Run a user action; returns False if it was refused.
 
         A busy action drops the input that arrived while it ran (see
-        :meth:`_pump`): a click on its button meanwhile does not run it again.
+        :meth:`pump`): a click on its button meanwhile does not run it again.
 
         An action started from inside the event loop another action is pumping
-        (a timer or signal; user input cannot get there, see :meth:`_pump`) is
+        (a timer or signal; user input cannot get there, see :meth:`pump`) is
         refused. Widgets that already show the refused edit (a renamed tree
         row) are then redrawn from the model, so the screen never shows
         something the model does not hold.
         """
-        if self._pumping:
-            self._status_now(BUSY_MESSAGE)
+        if self.pumping:
+            self.status_now(BUSY_MESSAGE)
             QTimer.singleShot(0, self._resync_views)
             return False
         try:
@@ -423,18 +423,18 @@ class AppCommonMixin(WindowState):
                     # Input that arrived while the action ran (a second click
                     # on its button) is queued: drop it, as during the action's
                     # own pumps, so it never runs once the action is over.
-                    self._pump()
+                    self.pump()
                     QApplication.restoreOverrideCursor()
         except UserError as e:
-            self._status(str(e))
+            self.status(str(e))
         except Exception as e:  # OSError: shown only (report_exception skips it)
             report_exception(e, "action")
-            self._status(f"error: {e}")
+            self.status(f"error: {e}")
         return True
 
     def _resync_views(self) -> None:
         """Redraw everything that shows edit state, once no step is pumping."""
-        if self._pumping:
+        if self.pumping:
             QTimer.singleShot(100, self._resync_views)
             return
         self._render_edit_state(Change(frozenset({"groups", "view"}), frozenset()))

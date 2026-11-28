@@ -179,7 +179,7 @@ class UvPanel:
             "Rebuild the residual map and histogram with the bin size / range above."
         )
         self.uv_apply_display_btn.clicked.connect(
-            lambda: self.win._guard(self._apply_uv_display_settings)
+            lambda: self.win.guard(self._apply_uv_display_settings)
         )
         disp_btn_row.addWidget(self.uv_apply_display_btn)
         disp_btn_row.addStretch(1)
@@ -218,7 +218,7 @@ class UvPanel:
             "Import the new plane into Reduction as G6_p1, etc."
         )
         self.uv_refit_btn.clicked.connect(
-            lambda: self.win._guard(self._refit_uv_selection)
+            lambda: self.win.guard(self._refit_uv_selection)
         )
         sel_btn_row.addWidget(self.uv_refit_btn)
         self.uv_clear_refit_btn = QPushButton("Clear refit")
@@ -397,7 +397,7 @@ class UvPanel:
             raise UserError("no active plane or cylinder")
         g, entry, kind = target
         thr = self._cylinder_vlim_mm(entry) if kind == "cylinder" else self._uv_vlim_mm()
-        self.win._status(
+        self.win.status(
             f"rebuilding {'cylinder ' if kind == 'cylinder' else ''}residual display "
             f"({self._uv_grid_label()}, ±{thr*1e3:.0f} µm) ..."
         )
@@ -405,9 +405,9 @@ class UvPanel:
         uv = self.ensure_uv(g, entry, kind)
         self.show_uv_for_selection()
         if uv is None:
-            self.win._status(str(self.win._aux_peek(entry).get("uv_none") or "no residual map"))
+            self.win.status(str(self.win._aux_peek(entry).get("uv_none") or "no residual map"))
             return
-        self.win._status(f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm")
+        self.win.status(f"display updated: {self._uv_grid_label(uv)}, ±{thr*1e3:.0f} µm")
 
     def _uv_key(self, g: dict, entry: dict, kind: str) -> tuple:
         """What the map of ``entry`` is a function of, besides the entity itself (the slot's key):
@@ -498,7 +498,7 @@ class UvPanel:
             if fn is None:
                 self._store_uv(entry, key, None, _NO_CLOUD)
                 return None
-            data = self.win._compute_with_pump(fn)
+            data = self.win.compute_with_pump(fn)
         except ValueError:  # too few points for a map
             self._store_uv(entry, key, None, no_map)
             return None
@@ -886,27 +886,27 @@ class UvPanel:
                 if rest:
                     stay = rest[min(i, len(rest) - 1)]
                     self.win.model.select(g["id"], "plane", int(stay.get("plane_index", 0)))
-            self.win._status(
+            self.win.status(
                 f"removed {g['name']}/{plane_label(removed)} "
                 "(selection refit); earlier planes kept"
             )
             return
-        self.win._status("no selection-refit plane to remove")
+        self.win.status("no selection-refit plane to remove")
 
     def _on_fit_marker_pressed(self) -> None:
         """Fit marker: a rim fit on the selection, or wait for a click on the map."""
         btn = self.uv_fit_circle_btn
         if self._uv_rect is not None:
             btn.setChecked(False)
-            btn.setEnabled(False)  # until the fit is over (clicks meanwhile are dropped by _guard)
+            btn.setEnabled(False)  # until the fit is over (clicks meanwhile are dropped by guard)
             try:
-                self.win._guard(self._fit_circle_uv_selection)
+                self.win.guard(self._fit_circle_uv_selection)
             finally:
                 self._sync_uv_action_buttons()
         elif btn.isChecked():
-            self.win._status("Fit marker: click a sticker on the u–v map (Esc to cancel)")
+            self.win.status("Fit marker: click a sticker on the u–v map (Esc to cancel)")
         else:
-            self.win._status("Fit marker cancelled")
+            self.win.status("Fit marker cancelled")
 
     def _on_uv_click(self, u: float, v: float) -> bool:
         """A plain click on the map: fits a marker when Fit marker waits for one."""
@@ -914,7 +914,7 @@ class UvPanel:
         if btn is None or not btn.isChecked() or not btn.isEnabled() or not self._uv_current:
             return False
         btn.setChecked(False)  # one click, one fit
-        self.win._guard(lambda: self._fit_marker_at_click(u, v))
+        self.win.guard(lambda: self._fit_marker_at_click(u, v))
         return True
 
     # A click fit whose centre lands farther than this from the click is
@@ -951,10 +951,10 @@ class UvPanel:
         n_sel = int(len(local))
         if n_sel < 20:
             raise UserError(f"too few points in selection ({n_sel}; need ≥ 20)")
-        self.win._status(
+        self.win.status(
             f"fitting marker on {g['name']}/{plane_label(p)} (Φ={diam:.3f} mm, {n_sel:,} selected pts) ..."
         )
-        self.win._pump()
+        self.win.pump()
         t0 = time.perf_counter()
         cir_res = robust_fit_circle(
             pts[local], threshold=FIT_MAX_THRESHOLD_MM, seed=0, plane=plane,
@@ -984,20 +984,20 @@ class UvPanel:
         R = 0.5 * diam
         near = self._precise_circle_near(g, p, plane, click, 1.5 * R)
         if near is not None:
-            self.win._status(f"{near} is already fitted there (rim fit); select its rim to refit it")
+            self.win.status(f"{near} is already fitted there (rim fit); select its rim to refit it")
             return
-        self.win._status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ={diam:.3f} mm) ...")
-        self.win._pump()
+        self.win.status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ={diam:.3f} mm) ...")
+        self.win.pump()
         t0 = time.perf_counter()
         try:
             cir_res, sel = rim_fit_from_seed(pts[local], plane, diam, click, threshold=FIT_MAX_THRESHOLD_MM)
         except ValueError as e:
-            self.win._status(f"no rim of Φ {diam:.2f} mm near u={u:.1f} v={v:.1f} ({e})")
+            self.win.status(f"no rim of Φ {diam:.2f} mm near u={u:.1f} v={v:.1f} ({e})")
             return
         center = np.asarray(cir_res.circle.center, dtype=np.float64)
         same = self._precise_circle_near(g, p, plane, center, MATCH_MM)
         if same is not None:
-            self.win._status(f"the fit ended on {same} (a rim fit already); click nearer the sticker centre")
+            self.win.status(f"the fit ended on {same} (a rim fit already); click nearer the sticker centre")
             return
         moved = float(np.linalg.norm(np.cross(center - click, plane.normal)))
         far = (
@@ -1053,7 +1053,7 @@ class UvPanel:
         mad = float(cir_res.stats_inliers.get("mad_sigma") or 0.0)
         extra = "" if csig is None else f" center σ≈{csig*1e3:.0f}um"
         extra += "" if h is None else f" height {h*1e3:+.0f}um"
-        self.win._status(
+        self.win.status(
             f"{g['name']}: {name} Φ={cir_res.circle.diameter_mm:.3f}mm "
             f"radial mad≈{mad*1e3:.0f}um{extra} {cir_res.status} "
             f"({note} / {plane_label(p)}; {n_circles} circle(s) on this group)"
@@ -1091,11 +1091,11 @@ class UvPanel:
         compute = resolve_compute_backend(
             self.win.settings.detection.compute_backend, n_points=n_sel
         )
-        self.win._status(
+        self.win.status(
             f"refitting {g['name']}/p{p['plane_index']} on {n_sel:,} selected pts "
             f"({compute}) ..."
         )
-        self.win._pump()
+        self.win.pump()
 
         t0 = time.perf_counter()
         res = extract_main_plane(
@@ -1164,7 +1164,7 @@ class UvPanel:
         with self.win.model.transaction():
             self.win.model.update_group(g["id"], fit=fit)
             self.win.model.select(g["id"], "plane", next_index)
-        self.win._status(
+        self.win.status(
             f"{g['name']}/p{next_index} from selection on {g['name']}/p{p['plane_index']} "
             f"({n_sel:,} pts) → mad {mad*1e3:.0f} µm  |  {res.status}"
             + (" BIMODAL" if bimodal else "")
@@ -1229,7 +1229,7 @@ class UvPanel:
         self._clear_hist_items()
         if self._hist_plot is not None:
             self._hist_plot.setTitle("no data")
-        self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed
+        self.win.view_inputs_changed()  # the u-v basis (the outline's input) may have changed
 
     def _clear_hist_items(self):
         import pyqtgraph as pg
@@ -1424,9 +1424,9 @@ class UvPanel:
         """Not a user action (no busy message, no refusal): while an action pumps (a model
         notification may be pumping too), wait for it quietly and try again."""
         self._uv_scheduled = False
-        if self.win._closed:
+        if self.win.closed:
             return
-        if self.win._pumping:
+        if self.win.pumping:
             self._uv_scheduled = True
             QTimer.singleShot(50, self.win, self._on_uv_timer)
             return
@@ -1483,4 +1483,4 @@ class UvPanel:
             mad_um = float(entry["mad_sigma_mm"]) * 1e3
         self._draw_uv(uv, hist, title=title, mad_um=mad_um, status=str(entry.get("status", "")),
                       plane_entry=entry, kind=kind)
-        self.win._view_inputs_changed()  # the u-v basis (the outline's input) may have changed
+        self.win.view_inputs_changed()  # the u-v basis (the outline's input) may have changed

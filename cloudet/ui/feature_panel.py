@@ -129,7 +129,7 @@ class CircularFeaturePanel:
             "reject); each accepted one is rim-fitted from Detect's centre, as "
             "Fit marker does."
         )
-        self.feat_detect_btn.clicked.connect(lambda: self.win._guard(self._detect_features))
+        self.feat_detect_btn.clicked.connect(lambda: self.win.guard(self._detect_features))
         row2.addWidget(self.feat_detect_btn)
         lay.addLayout(row2)
 
@@ -154,7 +154,7 @@ class CircularFeaturePanel:
 
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
-        self.win._set_settings_dirty(True)
+        self.win.set_settings_dirty(True)
 
     def _sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
@@ -245,8 +245,8 @@ class CircularFeaturePanel:
         params = self._feature_params()
         diam = self._feature_diameter()
         self._clear_feature_candidates()  # closes the review of the previous ones
-        self.win._status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
-        self.win._pump()
+        self.win.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
+        self.win.pump()
 
         def run(cloud):
             frame = cloud.frame
@@ -256,14 +256,14 @@ class CircularFeaturePanel:
 
         found, side, _ = self._with_feature_side(g, p, run)
         if not found:
-            self.win._status(f"no circular features found on {g['name']}/{plane_label(p)}")
+            self.win.status(f"no circular features found on {g['name']}/{plane_label(p)}")
             return
         self._feat_candidates = list(found)
         self._feat_side = side
-        self._feat_target = (self.win._ms_current, g["id"], int(p.get("plane_index", 0)))
+        self._feat_target = (self.win.open_scan, g["id"], int(p.get("plane_index", 0)))
         self._draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
-        self.win._status(
+        self.win.status(
             f"{len(found)} candidate(s) on {g['name']}/{plane_label(p)} "
             f"({n_ok} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept"
         )
@@ -344,7 +344,7 @@ class CircularFeaturePanel:
 
     def _accept_feature_review(self, dlg, keep) -> None:
         """Accept checked candidates; when refused (busy) the dialog stays open with them."""
-        if self.win._guard(lambda: self._accept_feature_candidates(keep)):
+        if self.win.guard(lambda: self._accept_feature_candidates(keep)):
             dlg.close()
 
     def _on_feature_review_closed(self, dlg) -> None:
@@ -361,7 +361,7 @@ class CircularFeaturePanel:
         """The group and plane the candidates were found on (not the active
         ones: the user may have selected another face meanwhile)."""
         sid, gid, plane_index = self._feat_target
-        g = self.win._get_group(gid) if sid == self.win._ms_current else None
+        g = self.win._get_group(gid) if sid == self.win.open_scan else None
         p = None if g is None else next(
             (x for x in (g.get("fit") or {}).get("planes") or [] if int(x.get("plane_index", 0)) == plane_index), None
         )
@@ -371,7 +371,7 @@ class CircularFeaturePanel:
 
     def _accept_feature_candidates(self, fits: list[CircularFeatureFit]) -> None:
         if not fits:
-            self.win._status("no candidates accepted")
+            self.win.status("no candidates accepted")
             return
         if self._feat_side is None or self._feat_target is None:
             raise UserError("no detection to accept; run Detect on face first")
@@ -398,7 +398,7 @@ class CircularFeaturePanel:
             f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
         if missed:
             msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({'; '.join(missed)})"
-        self.win._status(msg)
+        self.win.status(msg)
 
     def _clear_feature_candidates(self) -> None:
         self._close_feature_review()
@@ -466,7 +466,7 @@ class CircularFeaturePanel:
             text = ("The same sticker already has a circle:\n\n" + "\n".join(lines)
                     + "\n\nReplace it (the new circle keeps its name), or add nothing?")
             if not self._ask_replace_marker(text):
-                self.win._status("nothing stored: " + "; ".join(lines))
+                self.win.status("nothing stored: " + "; ".join(lines))
                 return None
         old = {id(e): d for e, d in hits}
         stored = []

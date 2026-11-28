@@ -144,7 +144,7 @@ class ManualMarkersDialog(QDialog):
     def _action(self, fn: Callable[[], object]) -> Callable[..., None]:
         """A slot for a button / shortcut: ``fn()`` with no arguments (``clicked``
         passes ``checked``), its error shown in the dialog. The dialog runs its
-        own event loop, so an error would otherwise reach no ``_guard`` and the
+        own event loop, so an error would otherwise reach no ``guard`` and the
         button would just seem to do nothing."""
 
         def run(*_signal_args) -> None:
@@ -273,7 +273,7 @@ class ManualMarkersDialog(QDialog):
             self.error_label.setText(str(e))
             return
         # The dialog's own event loop: an exception here would reach no
-        # _guard, so it is shown here and the dialog stays open, unsaved.
+        # guard, so it is shown here and the dialog stays open, unsaved.
         try:
             saved = self._on_save(obs)
         except Exception as e:

@@ -4,7 +4,7 @@ The main window inherits :class:`WindowState`; each dock / feature is a
 separate panel object that reads and writes this shared state only through
 ``panel.win``. Everything a single panel uses lives in that panel. Names
 exist from the start, whatever the construction order, so code reads
-``win.tree`` / ``win._ms_root`` directly and a misspelt name raises instead of
+``win.tree`` / ``win.project_root`` directly and a misspelt name raises instead of
 silently reading as "not there". Widgets are ``None`` until built.
 ``tests/test_window_state.py`` checks that window attributes panels write are
 declared here and that each has one writer module.
@@ -67,25 +67,25 @@ class WindowState:
     project_dir: Path | None = None
     settings: Any = None
     model: Any = None  # ProjectModel (EditStateMixin)
-    _ms_root: Path | None = None
-    _ms_scans: Any = None
-    _rg_doc: Any = None
-    _ws_current: str = ""
-    _reduction: Any = None
+    project_root: Path | None = None
+    scans: Any = None
+    registration_doc: Any = None
+    workspace: str = ""
+    reduction: Any = None
     _view_frame: Any = None
     _vtk_log_path: Path | None = None
     _fit_log_path: Path | None = None
     cloud_edit_path: str = ""  # the cloud chosen to load (SOURCE card / open scan)
 
     @property
-    def _ms_current(self) -> str | None:
+    def open_scan(self) -> str | None:
         """The open scan of a multi-scan project (None in a single-scan project)."""
-        if self._ms_root is None or self.model is None:
+        if self.project_root is None or self.model is None:
             return None
         return self.model.open_sid
 
     @property
-    def _ms_phase(self) -> str:
+    def phase(self) -> str:
         return "register" if self.model is None else self.model.phase
 
     def _set_work_dir(self, path: Path) -> None:
@@ -152,14 +152,14 @@ class WindowState:
         with self._view_batch():  # the view is synced once, with the outcome
             kept = self._cloud
             self._cloud = _EMPTY_CLOUD
-            self._view_inputs_changed()
+            self.view_inputs_changed()
             try:
                 fn()
             finally:  # an exception too: the cloud comes back only to groups it fits
                 misfit = self._cloud_misfit(len(kept.points)) if len(kept.points) else None
                 if len(kept.points) and misfit is None:
                     self._cloud = kept
-                    self._view_inputs_changed()
+                    self.view_inputs_changed()
             return misfit
 
     def _set_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
@@ -178,7 +178,7 @@ class WindowState:
                 raise ValueError("display points need the display settings they were made with")
             self._cloud = LoadedCloud(points=points, path=str(path), display=display, display_key=display_key,
                                       grid=grid)
-        self._view_inputs_changed()
+        self.view_inputs_changed()
 
     def _attach_to_cloud(self, points, **derived) -> bool:
         """Store ``display=`` / ``grid=`` computed from ``points``.
@@ -192,7 +192,7 @@ class WindowState:
             raise ValueError("display points need the display settings they were made with")
         self._cloud = replace(self._cloud, **derived)
         if "display" in derived:  # the index (grid) changes nothing drawn
-            self._view_inputs_changed()
+            self.view_inputs_changed()
         return True
 
     # -- the 3D view's inputs changed (design notes) ---------
@@ -205,7 +205,7 @@ class WindowState:
     _view_running: bool = False
     _view_after: tuple = ()
 
-    def _view_inputs_changed(self) -> None:
+    def view_inputs_changed(self) -> None:
         """Make the 3D view match its inputs now (or, inside :meth:`_view_batch` or while doing so,
         once afterwards). Nothing without listeners (windows under construction, test stand-ins)."""
         if self._view_sync is None:
@@ -256,7 +256,7 @@ class WindowState:
 
     def _end_view_batch(self) -> None:
         if self._view_marked:
-            self._view_inputs_changed()
+            self.view_inputs_changed()
         else:
             self._run_after_view_sync()
 
@@ -273,8 +273,8 @@ class WindowState:
     _model_unsub: Any = None
     _unreadable_reported: Any = frozenset()
     _input_gate: Any = None
-    _pumping: int = 0
-    _closed: bool = False  # the window was closed: work queued by timers does nothing
+    pumping: int = 0
+    closed: bool = False  # the window was closed: work queued by timers does nothing
     _render_now: Any = None  # the plotter's own render (see _install_render_hold)
     _render_hold: int = 0
     _render_pending: bool = False

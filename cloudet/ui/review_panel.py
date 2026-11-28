@@ -188,8 +188,8 @@ class ReviewPanel:
         t.setColumnWidth(1, 52)
         t.setColumnWidth(2, 90)
         t.setToolTip("Checked scans are shown in the registered frame. Click a colour to change it.")
-        t.itemChanged.connect(lambda item, col: self.win._guard(lambda: self._item_changed(item, col), busy=False))
-        t.itemClicked.connect(lambda item, col: self.win._guard(lambda: self._item_clicked(item, col), busy=False))
+        t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._item_changed(item, col), busy=False))
+        t.itemClicked.connect(lambda item, col: self.win.guard(lambda: self._item_clicked(item, col), busy=False))
         t.setVisible(False)
         layout.insertWidget(1, t, 1)
         self.scan_list = t
@@ -199,7 +199,7 @@ class ReviewPanel:
 
     def left_out(self) -> set[str]:
         """Scans the last adjustment left out (their positions are not determined by it)."""
-        return set((self.win._rg_doc or {}).get("excluded_scans") or [])
+        return set((self.win.registration_doc or {}).get("excluded_scans") or [])
 
     def colour(self, sid: str) -> str:
         from cloudet.registration.face_gap import default_colour
@@ -210,7 +210,7 @@ class ReviewPanel:
 
     def _check_project(self) -> None:
         """Another project: nothing of the last one is kept (checks, pick, face, crops)."""
-        root = self.win._ms_root
+        root = self.win.project_root
         if root == self._root:
             return
         self._root = root
@@ -230,12 +230,12 @@ class ReviewPanel:
         t = self.scan_list
         if t is None:
             return
-        ids = self.win.scans_panel.project_scan_ids() if self.win._ms_root is not None else []
-        if not self._started and self.win._ms_current in ids:
-            self.checked.add(self.win._ms_current)  # the first time: the open scan
+        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        if not self._started and self.win.open_scan in ids:
+            self.checked.add(self.win.open_scan)  # the first time: the open scan
             self._started = True
         self.checked &= set(ids)
-        doc = self.win._rg_doc or {}
+        doc = self.win.registration_doc or {}
         info = doc.get("scans") or {}
         T = self.registered()
         t.blockSignals(True)
@@ -271,7 +271,7 @@ class ReviewPanel:
         else:
             self.checked.discard(sid)
         self._fitted = self._fitted and bool(self.checked)
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
         if self.face is not None:
             self._queue_compute()  # the newly shown scan's gap (only its own)
         self._show()
@@ -285,13 +285,13 @@ class ReviewPanel:
             self.colours[sid] = c.name()
             self.fill_scan_list()
             self._drawn = None
-            self.win._view_inputs_changed()
+            self.win.view_inputs_changed()
             self._show()
 
     # ================================================================== workspace
 
     def active(self) -> bool:
-        return self.win._ws_current == WS and self.win._ms_root is not None
+        return self.win.workspace == WS and self.win.project_root is not None
 
     def on_workspace(self, workspace: str) -> None:
         """Register shows its scan list instead of Mark's pick and group controls (§4.4)."""
@@ -317,7 +317,7 @@ class ReviewPanel:
                 self.set_swapped(False)
             self._restore_camera = self._camera
             self._camera = None
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
         if not reg and self._restore_camera is not None:
             cam = self.win.plotter.camera
             cam.position, cam.focal_point, cam.up = self._restore_camera
@@ -352,7 +352,7 @@ class ReviewPanel:
 
     def shown(self) -> list[str]:
         """The checked scans drawn (registered ones once an adjustment exists)."""
-        ids = self.win.scans_panel.project_scan_ids() if self.win._ms_root is not None else []
+        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
         return [s for s in ids if s in self.checked]
 
     # ------------------------------------------------------------------ a Registration row in the view
@@ -365,7 +365,7 @@ class ReviewPanel:
             if self._focus is None:
                 return
             self._focus, self._drawn = None, None
-            self.win._view_inputs_changed()
+            self.win.view_inputs_changed()
             if self._focus_camera is not None and self.win.plotter is not None:
                 cam = self.win.plotter.camera
                 cam.position, cam.focal_point, cam.up = self._focus_camera
@@ -380,7 +380,7 @@ class ReviewPanel:
         for sid in spec["scans"]:
             self.win.scans_panel.preload_overlay(sid)
         self._focus, self._focus_fit, self._drawn = spec, True, None
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
 
     def _focus_bounds(self, spec) -> tuple | None:
         """What the camera takes in for a focus: the scans, their overlap, or the marked points (±150 mm)."""
@@ -612,8 +612,8 @@ class ReviewPanel:
         reg = self.win.settings.registration
         try:
             if self._pose is None:
-                self._pose = load_pose_covariance(Path(self.win._ms_root))
-            face, new, info = self.win._compute_with_pump(lambda: on_mean_plane(
+                self._pose = load_pose_covariance(Path(self.win.project_root))
+            face, new, info = self.win.compute_with_pump(lambda: on_mean_plane(
                 base, gaps, pose=self._pose, delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm)))
         except (ValueError, OSError) as e:
             self.face, self.gaps = base, dict(self._s_gaps)
@@ -638,13 +638,13 @@ class ReviewPanel:
 
     def _run_queued(self) -> None:
         self._recompute_queued = False
-        if self.win._closed or not self.active():
+        if self.win.closed or not self.active():
             return
-        if self.win._pumping:
+        if self.win.pumping:
             self._recompute_queued = True
             QTimer.singleShot(50, self.win, self._run_queued)
             return
-        self.win._guard(self.compute, busy=False)
+        self.win.guard(self.compute, busy=False)
 
     def compute(self) -> None:
         """The face (when not yet made) and the gaps of the shown scans missing (off the UI thread)."""
@@ -663,16 +663,16 @@ class ReviewPanel:
             return
         if self._cache is None:
             self._cache = CropCache()
-        root, cache, face, gaps = Path(self.win._ms_root), self._cache, self._s_face, dict(self._s_gaps)
+        root, cache, face, gaps = Path(self.win.project_root), self._cache, self._s_face, dict(self._s_gaps)
         display = {s: self._display(s) for s in others}  # which clouds to read: those whose shown points see F
         self.message = f"reading around the pick and comparing {S} with {', '.join(others) or 'no other scan'} ..."
         self._show_band()
-        self.win._status(self.message)
+        self.win.status(self.message)
         import time
 
         t_start = time.perf_counter()
         try:
-            face, new, info = self.win._compute_with_pump(
+            face, new, info = self.win.compute_with_pump(
                 lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps, display=display))
         except ValueError as e:
             self._set_base(None, {})
@@ -694,7 +694,7 @@ class ReviewPanel:
         self.last_info = info
         skipped = [s for s, n in info.get("screen", {}).items() if s not in info.get("read", {})]
         secs = time.perf_counter() - t_start  # elapsed (the steps partly run side by side)
-        self.win._status(f"face of {S}: {face.n_points:,} points; {secs:.1f} s; read "
+        self.win.status(f"face of {S}: {face.n_points:,} points; {secs:.1f} s; read "
                          + (", ".join(f"{s} ({v})" for s, v in info.get("read", {}).items()) or "nothing")
                          + (f"; not read (their shown points miss the face): {', '.join(skipped)}" if skipped else "")
                          + f"; {info['crop_points']:,} points held ({info['crop_bytes'] / 1e6:.0f} MB)")
@@ -721,23 +721,23 @@ class ReviewPanel:
         self._start_blocks()
 
     def _start_blocks(self) -> None:
-        if self._blocks_worker is not None or not self._blocks_queue or self.win._closed:
+        if self._blocks_worker is not None or not self._blocks_queue or self.win.closed:
             return
         job = self._blocks_queue.pop(0)
         worker = _BlocksWorker(job, parent=self.win)
         worker.built.connect(self._on_blocks_built)
         worker.finished.connect(worker.deleteLater)
         self._blocks_worker = worker
-        self.win._status(f"{job[1]}: building its block cache in the background (picks read faster after) ...")
+        self.win.status(f"{job[1]}: building its block cache in the background (picks read faster after) ...")
         worker.start()
 
     def _on_blocks_built(self, job, error: str) -> None:
         self._blocks_worker = None
         if error and error != "stopped":
             self._blocks_failed[job] = _stat(job[2])
-            self.win._status(f"{job[1]}: block cache not built: {error}")
+            self.win.status(f"{job[1]}: block cache not built: {error}")
         elif not error:
-            self.win._status(f"{job[1]}: block cache built")
+            self.win.status(f"{job[1]}: block cache built")
         self._start_blocks()
 
     # ================================================================== dock (§4.3)
@@ -763,10 +763,10 @@ class ReviewPanel:
         band.addWidget(badge)
         self.prev_btn = QPushButton("<")
         self.prev_btn.setObjectName("depthArrow")
-        self.prev_btn.clicked.connect(lambda: self.win._guard(lambda: self.cycle(-1), busy=False))
+        self.prev_btn.clicked.connect(lambda: self.win.guard(lambda: self.cycle(-1), busy=False))
         self.next_btn = QPushButton(">")
         self.next_btn.setObjectName("depthArrow")
-        self.next_btn.clicked.connect(lambda: self.win._guard(lambda: self.cycle(+1), busy=False))
+        self.next_btn.clicked.connect(lambda: self.win.guard(lambda: self.cycle(+1), busy=False))
         self.depth_label = QLabel("depth — / —")
         band.addWidget(self.prev_btn)
         band.addWidget(self.depth_label)
@@ -777,7 +777,7 @@ class ReviewPanel:
                                 "(robustly, as Mark) and weighted by the area it covers (its range bins; the legend's "
                                 "first row gives the weights). The scans' gaps to each other hardly change; their "
                                 "heights move.")
-        self.mean_cb.toggled.connect(lambda on: self.win._guard(lambda: self.set_mean_plane(on), busy=False))
+        self.mean_cb.toggled.connect(lambda on: self.win.guard(lambda: self.set_mean_plane(on), busy=False))
         band.addWidget(self.mean_cb)
         band.addSpacing(12)
         self.pick_label = QLabel("")
@@ -804,34 +804,34 @@ class ReviewPanel:
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
         self.k_combo.setToolTip("The zoomed 3D view (below): the face's points at their heights from P, magnified "
                                 "k times")
-        self.k_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._k_changed, busy=False))
+        self.k_combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._k_changed, busy=False))
         zh.addWidget(self.k_combo)
         self.planes_cb = QCheckBox("planes")
         self.planes_cb.setChecked(self.show_planes)
         self.planes_cb.setToolTip("Thin planes parallel to the face's plane at round heights (0 darker), each "
                                   "labelled in µm: read a scan's height, and its tilt, against them")
-        self.planes_cb.toggled.connect(lambda on: self.win._guard(lambda: self._planes_toggled(on), busy=False))
+        self.planes_cb.toggled.connect(lambda on: self.win.guard(lambda: self._planes_toggled(on), busy=False))
         zh.addWidget(self.planes_cb)
         self.step_combo = QComboBox()
         self.step_combo.addItem("auto", None)
         for st in PLANE_STEPS_UM:
             self.step_combo.addItem(f"{st:g} µm", st)
         self.step_combo.setToolTip("The planes' spacing (auto: from the heights and k)")
-        self.step_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._step_changed, busy=False))
+        self.step_combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._step_changed, busy=False))
         zh.addWidget(self.step_combo)
         self.all_cb = QCheckBox("all")
         self.all_cb.setToolTip("Draw every scan that sees the face (otherwise the reference and the scan chosen "
                                "in the legend)")
-        self.all_cb.toggled.connect(lambda on: self.win._guard(lambda: self._all_toggled(on), busy=False))
+        self.all_cb.toggled.connect(lambda on: self.win.guard(lambda: self._all_toggled(on), busy=False))
         zh.addWidget(self.all_cb)
         self.bins_cb = QCheckBox("bins")
         self.bins_cb.setToolTip("Also draw each 5 mm bin's median height as a square")
-        self.bins_cb.toggled.connect(lambda on: self.win._guard(lambda: self._bins_toggled(on), busy=False))
+        self.bins_cb.toggled.connect(lambda on: self.win.guard(lambda: self._bins_toggled(on), busy=False))
         zh.addWidget(self.bins_cb)
         self.swap_btn = QPushButton("⤢")
         self.swap_btn.setToolTip("Swap the zoomed view with the main 3D view")
         self.swap_btn.setFixedWidth(36)
-        self.swap_btn.clicked.connect(lambda: self.win._guard(lambda: self.set_swapped(not self.swapped), busy=False))
+        self.swap_btn.clicked.connect(lambda: self.win.guard(lambda: self.set_swapped(not self.swapped), busy=False))
         zh.addWidget(self.swap_btn)
         zh.addStretch(1)
         left.addLayout(zh)
@@ -856,7 +856,7 @@ class ReviewPanel:
             b = QPushButton(text)
             b.setFixedWidth(26)
             b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, a=axis, d=delta: self.win._guard(lambda: self.step(a, d), busy=False))
+            b.clicked.connect(lambda _=False, a=axis, d=delta: self.win.guard(lambda: self.step(a, d), busy=False))
             ph.addWidget(b)
         lab = QLabel("±")
         lab.setToolTip("The sections' band: every scan's points within this distance of their lines")
@@ -869,7 +869,7 @@ class ReviewPanel:
         self.band_spin.setValue(self.band_mm)
         self.band_spin.setMaximumWidth(78)
         self.band_spin.setToolTip("The sections show every scan's points within this distance of their lines")
-        self.band_spin.valueChanged.connect(lambda v: self.win._guard(lambda: self._band_changed(v), busy=False))
+        self.band_spin.valueChanged.connect(lambda v: self.win.guard(lambda: self._band_changed(v), busy=False))
         ph.addWidget(self.band_spin)
         lab = QLabel("median")
         lab.setToolTip("Each scan's line in the sections: the moving median over this length")
@@ -883,7 +883,7 @@ class ReviewPanel:
         self.smooth_spin.setMaximumWidth(84)
         self.smooth_spin.setToolTip("Each scan's line in the sections: the moving median of its points over this "
                                     "length along the line")
-        self.smooth_spin.valueChanged.connect(lambda v: self.win._guard(lambda: self._smooth_changed(v), busy=False))
+        self.smooth_spin.valueChanged.connect(lambda v: self.win.guard(lambda: self._smooth_changed(v), busy=False))
         ph.addWidget(self.smooth_spin)
         right.addLayout(ph)
         self.plots = QGridLayout()
@@ -895,7 +895,7 @@ class ReviewPanel:
         self.proj_plot.setLabel("left", "v (mm), up")
         self.proj_plot.setMinimumSize(160, 110)
         self.proj_plot.scene().sigMouseClicked.connect(
-            lambda ev: self.win._guard(lambda: self._proj_clicked(ev), busy=False))
+            lambda ev: self.win.guard(lambda: self._proj_clicked(ev), busy=False))
         self.section_plot = pg.PlotWidget()  # horizontal: below the projection, sharing u
         self.section_plot.setBackground("w")
         self.section_plot.showGrid(x=True, y=True, alpha=0.3)
@@ -925,7 +925,7 @@ class ReviewPanel:
         self.legend_list.setFrameShape(QFrame.NoFrame)
         self.legend_list.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 1px 2px; }")
         self.legend_list.setToolTip("")
-        self.legend_list.itemClicked.connect(lambda it: self.win._guard(lambda: self._legend_clicked(it), busy=False))
+        self.legend_list.itemClicked.connect(lambda it: self.win.guard(lambda: self._legend_clicked(it), busy=False))
         self.plots.addWidget(self.proj_plot, 0, 0)
         self.plots.addWidget(self.vsection_plot, 0, 1)
         self.plots.addWidget(self.section_plot, 1, 0)
@@ -1068,7 +1068,7 @@ class ReviewPanel:
         self._draw_section()
         self._draw_zoom()
         self._fill_legend()
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
 
     def _show_band(self) -> None:
         if self.pick_label is None:

@@ -19,14 +19,14 @@ def qapp():
 
 
 class _Win(QWidget):
-    _closed = False
+    closed = False
 
     def __init__(self):
         super().__init__()
         self.messages = []
-        self._ms_root = None
+        self.project_root = None
 
-    def _status(self, msg):
+    def status(self, msg):
         self.messages.append(msg)
 
 
@@ -85,12 +85,12 @@ def test_another_project_stops_the_running_build(qapp, tmp_path, monkeypatch):
 
     monkeypatch.setattr(bc, "build_blocks", slow)
     win = _Win()
-    win._ms_root = tmp_path / "one"
+    win.project_root = tmp_path / "one"
     panel = ReviewPanel(win)
     panel._check_project()
     panel._queue_blocks(tmp_path, ["a", "b"])
     assert panel._blocks_worker is not None and len(panel._blocks_queue) == 1
-    win._ms_root = tmp_path / "two"
+    win.project_root = tmp_path / "two"
     panel._check_project()  # another project: the queue goes, the running build stops
     _wait(qapp, panel)
     assert seen == [("stopped", "a")]

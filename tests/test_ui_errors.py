@@ -27,7 +27,7 @@ from cloudet.ui.errors import report_exception
 def test_x():
     try:
         1 / 0
-    except Exception as e:  # what _guard does
+    except Exception as e:  # what guard does
         report_exception(e, "action")
 """)
     res.assert_outcomes(passed=1, errors=1)
@@ -66,7 +66,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 def test_x():
     app = QApplication.instance() or QApplication([])
     b = QPushButton()
-    b.clicked.connect(lambda: [][1])  # a slot outside _guard
+    b.clicked.connect(lambda: [][1])  # a slot outside guard
     b.click()
 """)
     res.assert_outcomes(passed=1, errors=1)
@@ -86,19 +86,19 @@ def test_x():
 
 
 def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
-    """_guard: a bug is reported (and shown), a UserError only shown."""
+    """guard: a bug is reported (and shown), a UserError only shown."""
     from contextlib import nullcontext
 
     from cloudet.ui.app_common import AppCommonMixin
     from cloudet.ui.errors import UserError, add_listener
 
     class W:
-        _pumping = False
+        pumping = False
 
         def __init__(self):
             self.messages = []
 
-        def _status(self, msg):
+        def status(self, msg):
             self.messages.append(msg)
 
         def _rendering_held(self):
@@ -111,8 +111,8 @@ def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
     seen = []
     remove = add_listener(lambda where, e: seen.append((where, type(e))))
     try:
-        AppCommonMixin._guard(w, refuse, busy=False)
-        AppCommonMixin._guard(w, lambda: 1 / 0, busy=False)
+        AppCommonMixin.guard(w, refuse, busy=False)
+        AppCommonMixin.guard(w, lambda: 1 / 0, busy=False)
     finally:
         remove()
     assert w.messages == ["select a group first", "error: division by zero"]

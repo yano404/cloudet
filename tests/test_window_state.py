@@ -232,7 +232,7 @@ def test_docks_named_by_the_workspace_live_on_the_window():
 
 
 def test_event_loop_is_pumped_only_through_the_input_gate():
-    """Long steps repaint with win._pump(), which drops user input meanwhile.
+    """Long steps repaint with win.pump(), which drops user input meanwhile.
 
     A bare processEvents() lets a click run another action in the middle of
     this one (and, inside a model command, a nested command).
@@ -242,12 +242,12 @@ def test_event_loop_is_pumped_only_through_the_input_gate():
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if path.name == "app_common.py" and fn.name == "_pump":
+            if path.name == "app_common.py" and fn.name == "pump":
                 continue
             for node in ast.walk(fn):
                 if isinstance(node, ast.Attribute) and node.attr == "processEvents":
                     bad.append(f"{path.name}:{node.lineno} in {fn.name}")
-    assert not bad, "use self.win._pump():\n" + "\n".join(bad)
+    assert not bad, "use self.win.pump():\n" + "\n".join(bad)
 
 
 def test_worker_threads_are_children_of_the_window():
@@ -382,7 +382,7 @@ def test_cancelled_close_touches_no_worker():
 
 
 def test_the_3d_view_is_drawn_by_its_listeners_only():
-    """Owners of the view's inputs say they changed (win._view_inputs_changed); only the window's
+    """Owners of the view's inputs say they changed (win.view_inputs_changed); only the window's
     listeners draw (design notes): no panel calls the render panel's drawing, and
     the overlays are drawn by their owner only."""
     import re
@@ -416,9 +416,9 @@ def test_view_notifications_inside_a_batch_sync_once_at_its_end_then_what_waited
     log = []
     w = _view_state(log)
     with w._view_batch():
-        w._view_inputs_changed()
+        w.view_inputs_changed()
         w._after_view_sync(lambda: log.append("camera"))
-        w._view_inputs_changed()
+        w.view_inputs_changed()
         assert log == []
     assert log == ["prepare", "sync", "camera"]
     log.clear()
@@ -436,13 +436,13 @@ def test_a_notification_during_a_sync_syncs_again_and_none_nests():
         n["sync"] += 1
         log.append(f"sync{n['sync']}-start")
         if n["sync"] == 1:
-            w._view_inputs_changed()  # e.g. display points attached while preparing
+            w.view_inputs_changed()  # e.g. display points attached while preparing
             with w._view_batch():
                 w._after_view_sync(lambda: log.append("after"))
         log.append(f"sync{n['sync']}-end")
 
     w._view_sync = sync
-    w._view_inputs_changed()
+    w.view_inputs_changed()
     assert log == ["prepare", "sync1-start", "sync1-end", "prepare", "sync2-start", "sync2-end", "after"]
 
 
@@ -456,13 +456,13 @@ def test_a_failed_sync_drops_what_waited_for_it_and_a_batch_raises_its_own_error
     w._view_sync = broken
     with pytest.raises(RuntimeError, match="drawing failed"):
         with w._view_batch():
-            w._view_inputs_changed()
+            w.view_inputs_changed()
             w._after_view_sync(lambda: log.append("camera"))
     assert not w._view_running and w._view_after == () and "camera" not in log
     with pytest.raises(KeyError, match="the batch's own"):  # not the sync's failure
         with w._view_batch():
-            w._view_inputs_changed()
+            w.view_inputs_changed()
             raise KeyError("the batch's own")
     w._view_sync = lambda: log.append("sync")
-    w._view_inputs_changed()  # still works
+    w.view_inputs_changed()  # still works
     assert log[-1] == "sync"

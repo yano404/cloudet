@@ -281,7 +281,7 @@ class GroupsPanel:
         dock.setMinimumWidth(380)
         self.win.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.win.groups_dock = dock
-        self.win._sync_action_states()
+        self.win.sync_action_states()
 
     def _build_groups_tab(self) -> QWidget:
         """The Groups tab: PROJECT, SOURCE, PICK and DEPTH cards, the group tree and its buttons."""
@@ -315,7 +315,7 @@ class GroupsPanel:
             "(then add point clouds with Add scans)."
         )
         self.browse_project_btn.clicked.connect(
-            lambda: self.win._guard(self._browse_project, busy=False)
+            lambda: self.win.guard(self._browse_project, busy=False)
         )
         project_row.addWidget(self.browse_project_btn)
         pr_lay.addLayout(project_row)
@@ -338,7 +338,7 @@ class GroupsPanel:
         source_row.addWidget(self.open_cloud_btn)
         self.load_cloud_btn = QPushButton("Load")
         self.load_cloud_btn.setObjectName("primaryBtn")
-        self.load_cloud_btn.clicked.connect(lambda: self.win._guard(self._load_cloud))
+        self.load_cloud_btn.clicked.connect(lambda: self.win.guard(self._load_cloud))
         source_row.addWidget(self.load_cloud_btn)
         s_lay.addLayout(source_row)
         gl.addWidget(source_card)
@@ -377,7 +377,7 @@ class GroupsPanel:
         )
         p_lay.addWidget(self.win.append_cb)
         self.win.solo_cb = QCheckBox("Show only active group")
-        self.win.solo_cb.toggled.connect(lambda _: self.win._view_inputs_changed())
+        self.win.solo_cb.toggled.connect(lambda _: self.win.view_inputs_changed())
         p_lay.addWidget(self.win.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
         self.autofit_cb.setChecked(True)
@@ -478,7 +478,7 @@ class GroupsPanel:
         self.depth_prev_btn.setObjectName("depthArrow")
         self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
         self.depth_prev_btn.clicked.connect(
-            lambda: self.win._guard(lambda: self._cycle_pick_depth(-1))
+            lambda: self.win.guard(lambda: self._cycle_pick_depth(-1))
         )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
@@ -490,7 +490,7 @@ class GroupsPanel:
         self.depth_next_btn.setObjectName("depthArrow")
         self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
         self.depth_next_btn.clicked.connect(
-            lambda: self.win._guard(lambda: self._cycle_pick_depth(+1))
+            lambda: self.win.guard(lambda: self._cycle_pick_depth(+1))
         )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
@@ -538,7 +538,7 @@ class GroupsPanel:
         self.win.tree.itemChanged.connect(self._on_item_changed)
         self.win.tree.currentItemChanged.connect(self._on_item_selected)
         gl.addWidget(self.win.tree, stretch=1)
-        self.win.tree.itemSelectionChanged.connect(self.win._sync_action_states)
+        self.win.tree.itemSelectionChanged.connect(self.win.sync_action_states)
 
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)
@@ -548,16 +548,16 @@ class GroupsPanel:
             "Fit the active group (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.win.fit_btn.clicked.connect(lambda: self.win._guard(self._fit_active))
+        self.win.fit_btn.clicked.connect(lambda: self.win.guard(self._fit_active))
         toolbar.addWidget(self.win.fit_btn, 0, 0)
         self.win.fit_all_btn = QPushButton("Fit All")
         self.win.fit_all_btn.setObjectName("secondaryBtn")
         self.win.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
-        self.win.fit_all_btn.clicked.connect(lambda: self.win._guard(self._fit_all))
+        self.win.fit_all_btn.clicked.connect(lambda: self.win.guard(self._fit_all))
         toolbar.addWidget(self.win.fit_all_btn, 0, 1)
         self.win.merge_btn = QPushButton("Merge")
         self.win.merge_btn.setObjectName("secondaryBtn")
-        self.win.merge_btn.clicked.connect(lambda: self.win._guard(self._merge_selected))
+        self.win.merge_btn.clicked.connect(lambda: self.win.guard(self._merge_selected))
         toolbar.addWidget(self.win.merge_btn, 0, 2)
         self.win.delete_btn = QPushButton("Delete")
         self.win.delete_btn.setObjectName("dangerBtn")
@@ -566,7 +566,7 @@ class GroupsPanel:
             "group row is selected. Backspace does the same. Double-click a "
             "name to rename."
         )
-        self.win.delete_btn.clicked.connect(lambda: self.win._guard(self._delete_active))
+        self.win.delete_btn.clicked.connect(lambda: self.win.guard(self._delete_active))
         toolbar.addWidget(self.win.delete_btn, 0, 3)
         gl.addLayout(toolbar)
         self.win.save_all_btn = QPushButton("Save All")
@@ -576,7 +576,7 @@ class GroupsPanel:
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.win.save_all_btn.clicked.connect(lambda: self.win._guard(self._save_all))
+        self.win.save_all_btn.clicked.connect(lambda: self.win.guard(self._save_all))
         gl.addWidget(self.win.save_all_btn)
 
     def _build_settings_tab(self) -> QWidget:
@@ -1086,11 +1086,11 @@ class GroupsPanel:
         self.win.apply_btn.setObjectName("primaryBtn")
         # Detection-only Apply must stay lightweight; WaitCursor is set
         # inside _apply_settings only when display rebuild is needed.
-        self.win.apply_btn.clicked.connect(lambda: self.win._guard(self._apply_settings, busy=False))
+        self.win.apply_btn.clicked.connect(lambda: self.win.guard(self._apply_settings, busy=False))
         row.addWidget(self.win.apply_btn)
         self.save_settings_btn = QPushButton("Save as Default")
         self.save_settings_btn.setObjectName("secondaryBtn")
-        self.save_settings_btn.clicked.connect(lambda: self.win._guard(self._save_settings, busy=False))
+        self.save_settings_btn.clicked.connect(lambda: self.win.guard(self._save_settings, busy=False))
         row.addWidget(self.save_settings_btn)
         self.win.settings_dirty_label = QLabel("Saved")
         self.win.settings_dirty_label.setObjectName("muted")
@@ -1115,12 +1115,12 @@ class GroupsPanel:
                 # Native Qt tooltips can appear on the wrong macOS display.
                 w.setToolTip("")
             if isinstance(w, (QDoubleSpinBox, QSpinBox)):
-                w.valueChanged.connect(lambda *_: self.win._set_settings_dirty(True))
+                w.valueChanged.connect(lambda *_: self.win.set_settings_dirty(True))
             elif isinstance(w, QCheckBox):
-                w.toggled.connect(lambda *_: self.win._set_settings_dirty(True))
+                w.toggled.connect(lambda *_: self.win.set_settings_dirty(True))
             elif isinstance(w, QComboBox):
-                w.currentTextChanged.connect(lambda *_: self.win._set_settings_dirty(True))
-        self.win._set_settings_dirty(False)
+                w.currentTextChanged.connect(lambda *_: self.win.set_settings_dirty(True))
+        self.win.set_settings_dirty(False)
 
     def _read_form_detection(self) -> PickParams:
         max_in = self.s_maxinplane.value()
@@ -1187,8 +1187,8 @@ class GroupsPanel:
                 summary = "view (no redraw)"
             else:
                 summary = "unchanged"
-            self.win._status(f"settings applied ({summary})")
-            self.win._set_settings_dirty(False)
+            self.win.status(f"settings applied ({summary})")
+            self.win.set_settings_dirty(False)
             return summary
 
         if effects.refresh_display:
@@ -1198,30 +1198,30 @@ class GroupsPanel:
                     self.win.settings.view.display_downsample_backend
                 )
                 # display points of other settings are not used: made again, then drawn
-                self.win._view_inputs_changed()
+                self.win.view_inputs_changed()
                 self.win._update_source_meta()
                 summary = (
                     f"display refreshed via {backend}; "
                     f"showing {self.win._n_displayed:,} pts"
                 )
-                self.win._status(f"settings applied ({summary})")
+                self.win.status(f"settings applied ({summary})")
             finally:
                 QApplication.restoreOverrideCursor()
-            self.win._set_settings_dirty(False)
+            self.win.set_settings_dirty(False)
             return summary
 
         # Point sizes only: the view updates VTK properties; points are not re-uploaded.
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
         summary = "point sizes updated"
-        self.win._status(f"settings applied ({summary})")
-        self.win._set_settings_dirty(False)
+        self.win.status(f"settings applied ({summary})")
+        self.win.set_settings_dirty(False)
         return summary
 
     def _save_settings(self):
         summary = self._apply_settings()
-        path = save_settings(self.win._ms_root or self.win.project_dir, self.win.settings)
-        self.win._status(f"saved settings to {path}  [{summary}]")
-        self.win._set_settings_dirty(False)
+        path = save_settings(self.win.project_root or self.win.project_dir, self.win.settings)
+        self.win.status(f"saved settings to {path}  [{summary}]")
+        self.win.set_settings_dirty(False)
 
     # ------------------------------------------------------------------
     # cloud
@@ -1233,14 +1233,14 @@ class GroupsPanel:
             return
         resolved = str(self.win.project_dir.resolve())
         label = self.win.scans_panel._ms_project_label() or self.win.project_dir.name
-        if self.win._ms_root is None:
+        if self.win.project_root is None:
             label = f"{label}{self.win.workspace_panel.title_suffix()}"
         self.project_label.setText(label)
         self.project_label.setToolTip(resolved)
         meta = resolved
-        if self.win._ms_root is not None:
+        if self.win.project_root is not None:
             # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
-            meta = str(self.win._ms_root.resolve())
+            meta = str(self.win.project_root.resolve())
             cloud = Path(self._source_cloud_path()).name if self._source_cloud_path() else ""
             if len(self.win.full_points):
                 meta = (
@@ -1299,7 +1299,7 @@ class GroupsPanel:
             for w in controls:
                 w.blockSignals(False)
         self.win.feature_panel._sync_feature_controls()
-        self.win._set_settings_dirty(False)
+        self.win.set_settings_dirty(False)
 
     def _browse_project(self):
         path = QFileDialog.getExistingDirectory(
@@ -1314,7 +1314,7 @@ class GroupsPanel:
     def _set_project_dir(self, path: Path):
         path = Path(path).expanduser()
         if path.resolve() == self.win.project_dir.resolve():
-            self.win._status(f"project already set to {path}")
+            self.win.status(f"project already set to {path}")
             return
         unsaved = self.win._unsaved_scans()
         if unsaved:
@@ -1338,10 +1338,10 @@ class GroupsPanel:
         with self.win._view_batch():  # prepared and drawn once, for the new project
             self.reset_scan_view()
             self.win._set_work_dir(path)
-            self.win.settings = load_settings(self.win.project_dir, warn=self.win._status)
+            self.win.settings = load_settings(self.win.project_dir, warn=self.win.status)
             set_default_backend(self.win.settings.detection.compute_backend)
             self._write_form_from_settings()
-            self.win._view_inputs_changed()  # the display settings may differ
+            self.win.view_inputs_changed()  # the display settings may differ
             self.win._attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
 
             # Prefer the cloud recorded in the new project's manifest when present.
@@ -1353,8 +1353,8 @@ class GroupsPanel:
             self.win.scans_panel._ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
             self.win._after_view_sync(self.update_project_labels)  # counts what is drawn
             self.win._rebuild_status_default()
-            if self.win._ms_root is None:
-                self.win._status(f"project set to {self.win.project_dir.resolve()}")
+            if self.win.project_root is None:
+                self.win.status(f"project set to {self.win.project_dir.resolve()}")
 
     def _browse_cloud(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1370,8 +1370,8 @@ class GroupsPanel:
             raise UserError("no cloud file selected (Browse...)")
         if not os.path.exists(path):
             raise FileNotFoundError(path)
-        self.win._status(f"loading {path} ...")
-        self.win._pump()
+        self.win.status(f"loading {path} ...")
+        self.win.pump()
         # refuses a cloud the groups do not fit; drawn when placed (or when a batch ends)
         self.win._set_cloud(read_ply_xyz(path), path=path)
         self.win.cloud_label.setText(Path(path).name)
@@ -1383,18 +1383,18 @@ class GroupsPanel:
         self.win.uv_panel.show_uv_for_selection()
 
         def loaded() -> None:
-            self.win._status(
+            self.win.status(
                 f"loaded {len(self.win.full_points):,} points "
                 f"(displaying {self.win._n_displayed:,} via {backend})"
             )
             self.win._update_source_meta()
 
         self.win._after_view_sync(loaded)
-        self.win._sync_action_states()
+        self.win.sync_action_states()
         # Multi-scan: build the pick index on first P (switching is mostly for
         # viewing). Single-scan still builds here so the first pick is snappy.
         if ensure_grid is None:
-            ensure_grid = self.win._ms_root is None
+            ensure_grid = self.win.project_root is None
         if ensure_grid:
             self._ensure_grid()
 
@@ -1433,7 +1433,7 @@ class GroupsPanel:
         if cached is None:
             return False
         self.win._attach_to_cloud(job.points, grid=cached)
-        self.win._status("spatial index ready (cached)")
+        self.win.status("spatial index ready (cached)")
         return True
 
     def _schedule_grid_build(self) -> None:
@@ -1443,7 +1443,7 @@ class GroupsPanel:
         job = self._grid_job()
         if self._grid_ready(job) or self._grid_from_cache(job):
             return
-        self.win._status(
+        self.win.status(
             f"building spatial index in background "
             f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ..."
         )
@@ -1462,7 +1462,7 @@ class GroupsPanel:
             return
         if error:
             self._grid_error = error
-            self.win._status(f"spatial index failed: {error}")
+            self.win.status(f"spatial index failed: {error}")
             return
         if not self.win._attach_to_cloud(job.points, grid=grid):
             return  # built for a cloud that is no longer open
@@ -1472,7 +1472,7 @@ class GroupsPanel:
                 save_voxel_grid(self.win.scans_panel.scan_cache_dir(), grid, source)
             except Exception as e:
                 report_exception(e, "saving the spatial index")
-        self.win._status("spatial index ready")
+        self.win.status("spatial index ready")
 
     def _ensure_grid(self) -> VoxelHashGrid:
         """The spatial index of the open cloud, waiting for (or starting) its build."""
@@ -1483,14 +1483,14 @@ class GroupsPanel:
             return self.win.grid
         self._grid_error = ""
         self._grid_jobs.request(job)
-        self.win._status(
+        self.win.status(
             f"building spatial index ({len(job.points):,} pts, "
             f"cell={job.cell:.1f} mm) — please wait ..."
         )
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         try:
             while not self._grid_ready(job) and self._grid_jobs.running is not None:
-                self.win._pump()  # delivers the worker's result
+                self.win.pump()  # delivers the worker's result
                 thread = self._grid_thread
                 if thread is not None:
                     thread.wait(50)
@@ -1524,14 +1524,14 @@ class GroupsPanel:
             )
             if cached is not None:
                 self.win._attach_to_cloud(self.win.full_points, display=cached, display_key=display_key(v))
-                self.win._status("display ready (cached)")
+                self.win.status("display ready (cached)")
                 return self.win._base_display_xyz
         resolved = resolve_display_backend(backend)
-        self.win._status(
+        self.win.status(
             f"decimating {len(self.win.full_points):,} points for display "
             f"({resolved}) ..."
         )
-        self.win._pump()
+        self.win.pump()
         xyz = display_xyz(
             self.win.full_points,
             voxel,
@@ -1608,12 +1608,12 @@ class GroupsPanel:
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
         if self.win.review_panel.active():  # Register: a face to review (no group is made)
-            self.win._guard(lambda: self.win.review_panel.pick_at(world))
+            self.win.guard(lambda: self.win.review_panel.pick_at(world))
             return
         if self.win.faces_panel.wants_pick():  # Measure's Faces dock selects a plane of any shown scan
-            self.win._guard(lambda: self.win.faces_panel.pick_at(world), busy=False)
+            self.win.guard(lambda: self.win.faces_panel.pick_at(world), busy=False)
             return
-        self.win._guard(lambda: self._start_pick_at(world))
+        self.win.guard(lambda: self._start_pick_at(world))
 
     def _start_pick_at(self, world: np.ndarray):
         """Fresh screen pick: snap to the frontmost surface on the view ray."""
@@ -1761,15 +1761,15 @@ class GroupsPanel:
         grid = self._ensure_grid()
         grid_build_s = 0.0 if had_grid else time.perf_counter() - t_grid0
         if fit_kind == "cylinder":
-            self.win._status(
+            self.win.status(
                 f"picking ({depth_tag}): cylinder shell seed "
                 f"ball r≈{seed_radius_mm:.0f} mm"
                 + (f", Φ={cyl_diam:.1f}" if cyl_diam else "")
                 + " ..."
             )
         else:
-            self.win._status(f"picking ({depth_tag}): local plane + refine ...")
-        self.win._pump()
+            self.win.status(f"picking ({depth_tag}): local plane + refine ...")
+        self.win.pump()
         t_query0 = time.perf_counter()
         nb = grid.radius_indices(world, seed_radius_mm)
         neighbor_query_s = time.perf_counter() - t_query0
@@ -1788,7 +1788,7 @@ class GroupsPanel:
         points, det = self.win.full_points, self.win.settings.detection
         with _pick_refusal():  # computed off the UI thread (the window keeps painting)
             if fit_kind == "cylinder":
-                indices, plane = self.win._compute_with_pump(lambda: pick_cylinder_region(
+                indices, plane = self.win.compute_with_pump(lambda: pick_cylinder_region(
                     points,
                     world,
                     nb,
@@ -1798,7 +1798,7 @@ class GroupsPanel:
                     timings=pick_detail,
                 ))
             else:
-                indices, plane = self.win._compute_with_pump(lambda: pick_plane_region(
+                indices, plane = self.win.compute_with_pump(lambda: pick_plane_region(
                     points,
                     world,
                     nb,
@@ -1815,16 +1815,16 @@ class GroupsPanel:
         pts = self.win.full_points[g["indices"]]
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
-        self.win._status(coarse_msg)
-        self.win._pump()
+        self.win.status(coarse_msg)
+        self.win.pump()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
             compute = resolve_compute_backend(
                 self.win.settings.detection.compute_backend, n_points=n_g
             )
-            self.win._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
-            self.win._pump()
+            self.win.status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
+            self.win.pump()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
             g = self.win._get_group(gid)
@@ -1856,7 +1856,7 @@ class GroupsPanel:
                 )
                 if n_cir:
                     detail += f" · {n_cir} circle(s)"
-            self.win._status(
+            self.win.status(
                 f"{g['name']}: {detail} [{compute}, "
                 f"{self.win._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log"
             )
@@ -1880,7 +1880,7 @@ class GroupsPanel:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
             self.win._log_fit_timing(timing, kind="pick")
-            self.win._status(
+            self.win.status(
                 f"{coarse_msg}  |  pick {pick_s:.2f}s"
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
                 + f" = {timing['wall_s']:.2f}s  |  fit.log"
@@ -1945,7 +1945,7 @@ class GroupsPanel:
         self._cyl_seed_points = []
         self._refresh_cylinder_seed_markers()
         if had and not silent:
-            self.win._status("cylinder 3-point seed cleared (Esc)")
+            self.win.status("cylinder 3-point seed cleared (Esc)")
 
     def _refresh_cylinder_seed_markers(self):
         import pyvista as pv
@@ -1997,7 +1997,7 @@ class GroupsPanel:
         n = len(self._cyl_seed_points)
         self._refresh_cylinder_seed_markers()
         if n < 3:
-            self.win._status(
+            self.win.status(
                 f"cylinder seed {n}/3 on circumference ({depth_tag}) — "
                 "P again; Esc to clear"
             )
@@ -2036,11 +2036,11 @@ class GroupsPanel:
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
-        self.win._status(
+        self.win.status(
             f"picking ({depth_tag}): cylinder from 3-point seed "
             f"Φ={cyl0.diameter_mm:.1f} mm ..."
         )
-        self.win._pump()
+        self.win.pump()
 
         had_grid = self.win.grid is not None
         t_grid0 = time.perf_counter()
@@ -2062,7 +2062,7 @@ class GroupsPanel:
         }
         points = self.win.full_points
         with _pick_refusal():  # computed off the UI thread (the window keeps painting)
-            indices, plane = self.win._compute_with_pump(lambda: pick_cylinder_region_from_cylinder(
+            indices, plane = self.win.compute_with_pump(lambda: pick_cylinder_region_from_cylinder(
                 points,
                 nb,
                 cyl0,
@@ -2090,16 +2090,16 @@ class GroupsPanel:
         pts = self.win.full_points[g["indices"]]
         coarse_mad = float(mad_sigma(plane.signed_distances(pts)))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
-        self.win._status(coarse_msg)
-        self.win._pump()
+        self.win.status(coarse_msg)
+        self.win.pump()
 
         if self.autofit_cb.isChecked():
             n_g = len(g["indices"])
             compute = resolve_compute_backend(
                 self.win.settings.detection.compute_backend, n_points=n_g
             )
-            self.win._status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
-            self.win._pump()
+            self.win.status(f"{coarse_msg} → fitting {n_g:,} pts ({compute}) ...")
+            self.win.pump()
             timing = self._fit_group(g, log=False)
             t_post0 = time.perf_counter()
             g = self.win._get_group(gid)
@@ -2119,7 +2119,7 @@ class GroupsPanel:
                 )
             else:
                 detail = "cylinder fit missing"
-            self.win._status(
+            self.win.status(
                 f"{g['name']}: {detail} [{compute}, "
                 f"{self.win._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log"
             )
@@ -2145,7 +2145,7 @@ class GroupsPanel:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
             self.win._log_fit_timing(timing, kind="pick")
-            self.win._status(f"{coarse_msg}  |  autofit off")
+            self.win.status(f"{coarse_msg}  |  autofit off")
 
     def _fit_group(self, g, *, log: bool = True) -> dict:
         """Fit group ``g`` as the Fit kind says (plane / cylinder); returns the timing record."""
@@ -2172,7 +2172,7 @@ class GroupsPanel:
         init = g.get("_fit_cylinder_init")
         # Adaptive radial threshold (plane's 0.5 mm ceiling is far too tight
         # for ducts). RANSAC boots at CYLINDER_DEFAULT_RANSAC_MM unless init.
-        res = self.win._compute_with_pump(lambda: robust_fit_cylinder(
+        res = self.win.compute_with_pump(lambda: robust_fit_cylinder(
             pts,
             threshold=None,
             seed=0,
@@ -2241,11 +2241,11 @@ class GroupsPanel:
                     compute_backend=compute,
                 )
             )
-            extracted = self.win._compute_with_pump(lambda: extract_planes(
+            extracted = self.win.compute_with_pump(lambda: extract_planes(
                 pts, mp, clicked=g["clicked"], coarse_plane=g["coarse_plane"]
             ))
         else:
-            res = self.win._compute_with_pump(lambda: extract_main_plane(
+            res = self.win.compute_with_pump(lambda: extract_main_plane(
                 pts,
                 MainPlaneParams(
                     ransac_backend=backend,
@@ -2320,8 +2320,8 @@ class GroupsPanel:
             self.win.settings.detection.compute_backend, n_points=n_pts
         )
         wall_t0 = time.perf_counter()
-        self.win._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
-        self.win._pump()
+        self.win.status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
+        self.win.pump()
         timing = self._fit_group(g, log=False)
         t_post0 = time.perf_counter()
         g = self.win._get_group(g["id"])
@@ -2349,11 +2349,11 @@ class GroupsPanel:
             )
             if n_cir:
                 detail += f" · {n_cir} circle(s)"
-        self.win._status(
+        self.win.status(
             f"{g['name']}: {detail} [{compute}, "
             f"{self.win._fit_timing_status(timing)}]  |  fit.log"
         )
-        self.win._sync_action_states()
+        self.win.sync_action_states()
 
     def _fit_all(self):
         totals: list[dict] = []
@@ -2363,8 +2363,8 @@ class GroupsPanel:
             compute = resolve_compute_backend(
                 self.win.settings.detection.compute_backend, n_points=n_pts
             )
-            self.win._status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
-            self.win._pump()
+            self.win.status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
+            self.win.pump()
             wall_t0 = time.perf_counter()
             timing = self._fit_group(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
@@ -2375,10 +2375,10 @@ class GroupsPanel:
             f"fit_all  groups={len(totals)}  wall={total_s:.3f}s  "
             f"session={time.perf_counter() - all_t0:.3f}s"
         )
-        self.win._status(
+        self.win.status(
             f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log"
         )
-        self.win._sync_action_states()
+        self.win.sync_action_states()
 
     def _save_all(self):
         """Write every scan with unsaved groups (multi-scan: all scans of the phase).
@@ -2388,23 +2388,23 @@ class GroupsPanel:
         if self.win.model is None or self.win.model.open_sid is None:
             raise UserError("open a scan first")
         self._fit_unfitted_groups()
-        if self.win._ms_root is not None:
+        if self.win.project_root is not None:
             self.win.scans_panel._ms_save_all_scans()
             return
         if not self.win.model.is_dirty():
-            self.win._status("nothing to save")
+            self.win.status("nothing to save")
             return
         n = len(self.win.groups)
         self.win.model.save()
-        self.win._status(f"saved {n} groups to {self.win.project_dir / 'groups'}")
+        self.win.status(f"saved {n} groups to {self.win.project_dir / 'groups'}")
 
     def _fit_unfitted_groups(self) -> None:
         if not len(self.win.full_points):
             return
         for g in self.win.groups:
             if g["fit"] is None:
-                self.win._status(f"fitting {g['name']} ...")
-                self.win._pump()
+                self.win.status(f"fitting {g['name']} ...")
+                self.win.pump()
                 self._fit_group(g)
 
     def _check_groups_fit_cloud(self) -> None:
@@ -2437,7 +2437,7 @@ class GroupsPanel:
             self.win.model.update_group(target["id"], indices=merged, fit=None)
             self.win.model.delete_groups([g["id"] for g in others])
             self.win.model.select(target["id"])
-        self.win._status(
+        self.win.status(
             f"merged {len(ids)} groups into {target['name']} "
             f"({len(merged):,} pts) — press Fit to refit"
         )
@@ -2490,7 +2490,7 @@ class GroupsPanel:
                 if gone:
                     self.win.model.set_active(gid)
         if labels:
-            self.win._status("deleted " + ", ".join(labels))
+            self.win.status("deleted " + ", ".join(labels))
 
     def _delete_planes(self, targets: list[tuple[int, int]]):
         by_group: dict[int, set[int]] = {}
@@ -2507,7 +2507,7 @@ class GroupsPanel:
                 if gone:
                     self.win.model.set_active(gid)
         if labels:
-            self.win._status("deleted " + ", ".join(labels))
+            self.win.status("deleted " + ", ".join(labels))
 
     def _delete_groups(self, gids: list[int]):
         gids = sorted({gid for gid in gids if self.win._get_group(gid) is not None})
@@ -2515,7 +2515,7 @@ class GroupsPanel:
             raise UserError("no active group")
         names = [self.win._get_group(gid)["name"] for gid in gids]
         self.win.model.delete_groups(gids)
-        self.win._status("deleted " + ", ".join(names))
+        self.win.status("deleted " + ", ".join(names))
 
     def reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
@@ -2524,7 +2524,7 @@ class GroupsPanel:
         ``enter_scan``) are not touched.
         """
         self.win.frame_panel.replace_view_frame(None)  # the 3D view follows its notification
-        if self.win._reduction is not None:
+        if self.win.reduction is not None:
             self.win.reduction_panel._clear_reduction_preview()
             self.win.reduction_panel._clear_reduction_actors()
             self.win.reduction_panel._clear_measure_overlays()
@@ -2548,7 +2548,7 @@ class GroupsPanel:
             item.setExpanded(True)
         self.win.tree.blockSignals(False)
         self._restore_tree_selection()
-        self.win._sync_action_states()
+        self.win.sync_action_states()
         self.win.reduction_panel.fill_bind_combo()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
@@ -2558,7 +2558,7 @@ class GroupsPanel:
         """Multi-scan Browser: a row per scan (closed ones with their saved groups); returns the open scan's row."""
         open_parent = None
         multi = (
-            self.win._ms_root is not None
+            self.win.project_root is not None
             and self.win.browser_dock is not None
         )
         if multi:
@@ -2566,12 +2566,12 @@ class GroupsPanel:
             try:
                 from cloudet.ui.workspace import WORKSPACE_INFO
 
-                accent = WORKSPACE_INFO.get(self.win._ws_current, None)
+                accent = WORKSPACE_INFO.get(self.win.workspace, None)
             except Exception:
                 accent = None
             # Use cached disk docs (invalidated on save / explicit Refresh).
             for sid in self.win.scans_panel.project_scan_ids():
-                open_ = sid == self.win._ms_current
+                open_ = sid == self.win.open_scan
                 detail = self.win.workspace_panel._ws_scan_info(sid)
                 scan_item = QTreeWidgetItem(
                     [f"{sid}  (open)" if open_ else sid, detail, "", ""]
@@ -2829,7 +2829,7 @@ class GroupsPanel:
 
     def _on_item_selected(self, current, _prev):
         if current is None:
-            self.win._sync_action_states()
+            self.win.sync_action_states()
             self.win.uv_panel.show_uv_for_selection()
             self.win.reduction_panel.fill_bind_combo()
             return
@@ -2846,7 +2846,7 @@ class GroupsPanel:
             if not same:
                 self.win.model.select(gid, kind, index)  # redraws
                 return
-        self.win._sync_action_states()
+        self.win.sync_action_states()
         self.win.reduction_panel.fill_bind_combo()
 
     def _rename_circle(self, text: str, group_id, circle_index: int):
@@ -2864,7 +2864,7 @@ class GroupsPanel:
             if o is not c and new_name != default and circle_label(o) == new_name
         ]
         if clash:
-            self.win._status(f"name {new_name!r} already used on {clash[0][0]}")
+            self.win.status(f"name {new_name!r} already used on {clash[0][0]}")
             self.refresh_tree()
             return
         if new_name == circle_label(c):
@@ -2873,7 +2873,7 @@ class GroupsPanel:
             group_id, "circle", circle_index,
             name=None if new_name == default else new_name, name_auto=None,
         )
-        self.win._status(f"circle {default} → {new_name}")
+        self.win.status(f"circle {default} → {new_name}")
 
     def _rename_plane(self, text: str, group_id, plane_index: int):
         g = self.win._get_group(group_id)
@@ -2884,7 +2884,7 @@ class GroupsPanel:
         new_name = text.strip().replace("/", "-") or default
         for other in (g.get("fit") or {}).get("planes") or []:
             if other is not p and plane_label(other) == new_name:
-                self.win._status(f"name {new_name!r} already used on {g['name']}")
+                self.win.status(f"name {new_name!r} already used on {g['name']}")
                 self.refresh_tree()
                 return
         if new_name == plane_label(p):
@@ -2904,18 +2904,18 @@ class GroupsPanel:
         text = item.text(0)  # the row may be gone when the deferred command runs
         if kind == "plane" and column == 0:
             gid, idx = data[1], int(data[2])
-            QTimer.singleShot(0, lambda: self.win._guard(lambda: self._rename_plane(text, gid, idx), busy=False))
+            QTimer.singleShot(0, lambda: self.win.guard(lambda: self._rename_plane(text, gid, idx), busy=False))
         elif kind == "plane" and column == 1:
-            QTimer.singleShot(0, lambda: self.win._guard(self.refresh_tree, busy=False))  # not editable
+            QTimer.singleShot(0, lambda: self.win.guard(self.refresh_tree, busy=False))  # not editable
         elif kind == "circle" and column == 0:
             gid, idx = data[1], int(data[2])
-            QTimer.singleShot(0, lambda: self.win._guard(lambda: self._rename_circle(text, gid, idx), busy=False))
+            QTimer.singleShot(0, lambda: self.win.guard(lambda: self._rename_circle(text, gid, idx), busy=False))
         elif kind == "group":
             gid = data[1]
             visible = item.checkState(0) == Qt.Checked
             new_name = text.strip()
             QTimer.singleShot(
-                0, lambda: self.win._guard(lambda: self._edit_group_row(gid, visible, new_name), busy=False)
+                0, lambda: self.win.guard(lambda: self._edit_group_row(gid, visible, new_name), busy=False)
             )
 
     def _edit_group_row(self, gid: int, visible: bool, new_name: str) -> None:

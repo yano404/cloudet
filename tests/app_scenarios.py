@@ -38,14 +38,14 @@ def _window(project: Path, cloud: Path | None = None):
 
     win = CloudetAppWindow(str(project), cloud_path=None if cloud is None else str(cloud))
     errors: list[str] = []
-    status = win._status
+    status = win.status
 
     def record(msg):
         if str(msg).startswith("error"):
             errors.append(str(msg))
         status(msg)
 
-    win._status = record
+    win.status = record
     win.errors = errors
     win.groups_panel.autofit_cb.setChecked(True)
     return win
@@ -127,7 +127,7 @@ def multi_scan(tmp: Path) -> None:
     root = _multi_project(tmp, np.random.default_rng(1))
     win = _window(root)
     # the scan shown as open is open, with its cloud (drawn in the 3D view)
-    assert win._ms_current == "scan_a" and len(win.full_points) > 0, len(win.full_points)
+    assert win.open_scan == "scan_a" and len(win.full_points) > 0, len(win.full_points)
     assert win._n_displayed > 0 and "scan_a  (open)" in win.tree.topLevelItem(0).text(0)
     win.scans_panel._ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
@@ -147,7 +147,7 @@ def multi_scan(tmp: Path) -> None:
     assert (win.active_group_id, win._tree_focus, win._active_plane_index) == (0, "plane", 0)
 
     win.groups_panel._save_all()  # writes scan_b too, without switching to it
-    assert win.model.dirty_sids() == [] and win._ms_current == "scan_a"
+    assert win.model.dirty_sids() == [] and win.open_scan == "scan_a"
     assert len(load_phase_docs(root, "scan_a", "register")) == 2
     assert len(load_phase_docs(root, "scan_b", "register")) == 1
 
@@ -289,7 +289,7 @@ def resources(tmp: Path) -> None:
         if ws in shown:  # the workspace finds its docks on the window by name
             assert getattr(win, shown[ws]).isVisibleTo(win), ws
     win.workspace_panel._ws_set("mark", confirm=False)
-    assert win._ms_phase == "register" and len(win.groups) == 1
+    assert win.phase == "register" and len(win.groups) == 1
     from dataclasses import replace
 
     win.settings.view = replace(win.settings.view, cloud_cache_max_points=1_234_567)  # not in the form
@@ -357,11 +357,11 @@ def grid_builds(tmp: Path) -> None:
         APP.processEvents()  # the deferred _schedule_grid_build runs
     deadline = time.monotonic() + 120
     while gp._grid_jobs.running is not None and time.monotonic() < deadline:
-        win._pump()
+        win.pump()
         time.sleep(0.02)
     assert gp._grid_jobs.running is None
     assert 1 <= len(starts) <= 2, starts  # the first build, then only the latest wanted one
-    assert win._ms_current == "scan_b" and win.grid is not None
+    assert win.open_scan == "scan_b" and win.grid is not None
     assert gp._ensure_grid() is win.grid
     assert not win.errors, win.errors
 
@@ -377,13 +377,13 @@ def reduction_per_scan(tmp: Path) -> None:
     assert idx >= 0, [win.reduction_panel.rd_bind_combo.itemData(i) for i in range(win.reduction_panel.rd_bind_combo.count())]
     win.reduction_panel.rd_bind_combo.setCurrentIndex(idx)
     win.reduction_panel._reduction_bind_active()
-    ids = list(win._reduction.ids())
+    ids = list(win.reduction.ids())
     assert ids and [k[1] for k, _s, _f in win.reduction_panel._reduction_unsaved()] == ["scan_a"]
 
     win.scans_panel._ms_choose("scan_b")
-    assert not win._reduction.ids()
+    assert not win.reduction.ids()
     win.scans_panel._ms_choose("scan_a")
-    assert list(win._reduction.ids()) == ids  # not lost by the switch
+    assert list(win.reduction.ids()) == ids  # not lost by the switch
 
     win.reduction_panel._reduction_save_unsaved()
     assert (root / "scans" / "scan_a" / "recipe.json").is_file()
@@ -454,12 +454,12 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
     win.scans_panel._ms_choose("scan_b")
     b_points = win.full_points
     shown = []
-    status = win._status
-    win._status = lambda msg: (shown.append(str(msg)), status(msg))
+    status = win.status
+    win.status = lambda msg: (shown.append(str(msg)), status(msg))
     take = win.scans_panel._ms_cloud_cache_take  # from RAM: a cached slot with too few points
     win.scans_panel._ms_cloud_cache_take = lambda sid, cloud=None: (
         {"points": small, "path": str(root / "ply" / "scan_a.ply")} if sid == "scan_a" else take(sid, cloud))
-    win._guard(lambda: win.scans_panel._ms_choose("scan_a"))  # as the scan list does
+    win.guard(lambda: win.scans_panel._ms_choose("scan_a"))  # as the scan list does
     APP.processEvents()
     win.scans_panel._ms_cloud_cache_take = take
     assert win.full_points is not small and len(win.full_points) != 1000
@@ -470,8 +470,8 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
     write_ply_xyz(root / "ply" / "scan_a.ply", small)  # the PLY replaced by a smaller one
     fresh = _window(root)
     shown = []
-    fresh._status = lambda msg: shown.append(str(msg))
-    fresh._guard(lambda: fresh.scans_panel._ms_choose("scan_a"))
+    fresh.status = lambda msg: shown.append(str(msg))
+    fresh.guard(lambda: fresh.scans_panel._ms_choose("scan_a"))
     APP.processEvents()
     assert len(fresh.full_points) == 0, len(fresh.full_points)
     assert not [n for n in fresh.plotter.actors if str(n).startswith("group_")]
@@ -494,8 +494,8 @@ def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
     win.groups_panel._load_cloud()
     assert len(win.full_points) == 20000
     shown = []
-    status = win._status
-    win._status = lambda msg: (shown.append(str(msg)), status(msg))
+    status = win.status
+    win.status = lambda msg: (shown.append(str(msg)), status(msg))
     win.groups_panel._set_project_dir(proj_b)  # B's groups under A's cloud
     APP.processEvents()
     assert len(win.groups) == 1 and len(win.full_points) == 0, (len(win.groups), len(win.full_points))
@@ -539,8 +539,8 @@ def view_follows_inputs(tmp: Path) -> None:
     real = win._render_now
     win._render_now = lambda *a, **k: (renders.append(1), real(*a, **k))[1]
     said = []
-    status = win._status
-    win._status = lambda msg: (said.append(str(msg)), status(msg))
+    status = win.status
+    win.status = lambda msg: (said.append(str(msg)), status(msg))
 
     def check(what):
         for _ in range(3):
@@ -548,7 +548,7 @@ def view_follows_inputs(tmp: Path) -> None:
         shown = _view_dump(win)
         rp._base_key, rp._box_key, rp._group_actor_state = None, None, {}  # forget what is drawn
         sp._ms_overlay_drawn = None
-        win._view_inputs_changed()
+        win.view_inputs_changed()
         for _ in range(3):
             APP.processEvents()
         again = _view_dump(win)
@@ -619,7 +619,7 @@ def view_follows_inputs(tmp: Path) -> None:
     assert np.allclose(camera(), np.asarray(cam)), camera()
     win.model.delete_groups([1])
     check("delete")
-    assert renders_of(win._view_inputs_changed) == 0  # nothing changed: nothing drawn
+    assert renders_of(win.view_inputs_changed) == 0  # nothing changed: nothing drawn
     assert renders_of(lambda: win._attach_to_cloud(win.full_points, grid=None)) == 0  # the index draws nothing
     assert not win.errors, win.errors
 
@@ -712,14 +712,14 @@ def fit_keeps_the_window_painted(tmp: Path) -> None:
         time.sleep(0.6)
         return real(*a, **k)
 
-    pump = win._pump
-    win._pump = lambda: (pumps.append(1), pump())[1]
+    pump = win.pump
+    win.pump = lambda: (pumps.append(1), pump())[1]
     gp_mod.extract_main_plane = slow
     try:
         win.groups_panel._fit_active()
     finally:
         gp_mod.extract_main_plane = real
-        win._pump = pump
+        win.pump = pump
     assert threads == [False]  # computed off the UI thread
     assert len(pumps) >= 10, len(pumps)  # the window was painted while it ran
     fitted = win.model.group(0).fit["planes"][0]
@@ -731,9 +731,9 @@ def fit_keeps_the_window_painted(tmp: Path) -> None:
         win.groups_panel._fit_active()
     assert seen["extract_planes"] == [False] and win.model.group(0).fit["planes"]
     win.groups_panel.multiplane_cb.setChecked(False)
-    assert win._compute_with_pump(lambda: 7) == 7
+    assert win.compute_with_pump(lambda: 7) == 7
     try:  # an error of the computation reaches the caller on the UI thread
-        win._compute_with_pump(lambda: 1 / 0)
+        win.compute_with_pump(lambda: 1 / 0)
     except ZeroDivisionError:
         pass
     else:
@@ -751,7 +751,7 @@ def settings_controls(tmp: Path) -> None:
     assert gp._settings_controls and win.settings_dirty_label.text() == "Saved"
     for w in gp._settings_controls:
         assert w.toolTip() == ""  # the help is the HELP card's, not a native tooltip
-        win._set_settings_dirty(False)
+        win.set_settings_dirty(False)
         if isinstance(w, (QDoubleSpinBox, QSpinBox)):
             w.setValue(w.value() + w.singleStep() if w.value() < w.maximum() else w.value() - w.singleStep())
         elif isinstance(w, QCheckBox):
@@ -786,7 +786,7 @@ def unreadable_markers(tmp: Path) -> None:
     win.scans_panel._ms_choose("scan_a")
     win.scans_panel._markers_refresh(reload_disk=True)
     APP.processEvents()
-    assert win._ms_current == "scan_a"
+    assert win.open_scan == "scan_a"
     assert win.scans_panel._ms_cone_observations("scan_a") == []
     errors = [e for e in win.errors if "markers.json cannot be read" in e]
     assert errors and all("cloudet migrate" in e for e in errors), win.errors
@@ -872,8 +872,8 @@ def busy_input(tmp: Path) -> None:
 
     post_all()
     ran = []
-    QTimer.singleShot(0, lambda: ran.append(win._guard(lambda: ran.append("ran"))))
-    win._pump()
+    QTimer.singleShot(0, lambda: ran.append(win.guard(lambda: ran.append("ran"))))
+    win.pump()
     assert {k: p.keys for k, p in probes.items()} == dict.fromkeys(probes, 0)
     assert other.keys == 1 and ran == [False]
     assert win.statusBar().currentMessage() == BUSY_MESSAGE
@@ -882,17 +882,17 @@ def busy_input(tmp: Path) -> None:
 
     # an inner pump does not lift the gate of the outer one
     def inner():
-        win._pump()
+        win.pump()
         post_all()
         QApplication.sendPostedEvents()  # delivered now, while the outer pump runs
 
     QTimer.singleShot(0, inner)
-    win._pump()
+    win.pump()
     assert all(p.keys == 0 for p in probes.values()), {k: p.keys for k, p in probes.items()}
 
     # releases pass, so nothing is left pressed
     QApplication.postEvent(probes["window"], key(QEvent.KeyRelease))
-    win._pump()
+    win.pump()
     assert probes["window"].releases == 1
 
     # a modal dialog the step opens, and the widgets inside it, still get input
@@ -909,15 +909,15 @@ def busy_input(tmp: Path) -> None:
         modal.close()
 
     QTimer.singleShot(0, open_modal)
-    win._pump()
+    win.pump()
     assert modal_probe and modal_probe[0].keys == 1 and probes["window"].keys == 0
 
     # a refused action redraws the edit-state views from the model afterwards
     redraws = []
     render = win._render_edit_state
     win._render_edit_state = lambda change: (redraws.append(change), render(change))
-    QTimer.singleShot(0, lambda: win._guard(lambda: None))
-    win._pump()
+    QTimer.singleShot(0, lambda: win.guard(lambda: None))
+    win.pump()
     for _ in range(20):
         APP.processEvents()
     assert redraws, "no redraw after a refused action"
@@ -926,9 +926,9 @@ def busy_input(tmp: Path) -> None:
     # Accept refused while busy: the review dialog stays open with its candidates
     review = QDialog(win)
     review.show()
-    win._pumping += 1
+    win.pumping += 1
     win.feature_panel._accept_feature_review(review, [])
-    win._pumping -= 1
+    win.pumping -= 1
     assert review.isVisible()
     win.feature_panel._accept_feature_review(review, [])
     assert not review.isVisible()
@@ -936,7 +936,7 @@ def busy_input(tmp: Path) -> None:
     post_all()
     APP.processEvents()
     assert all(p.keys == 1 for p in probes.values())  # outside a long step input is delivered
-    assert win._guard(lambda: ran.append("ran")) is True and ran == [False, "ran"]
+    assert win.guard(lambda: ran.append("ran")) is True and ran == [False, "ran"]
     dialog.close()
     assert not win.errors, win.errors
 
@@ -980,7 +980,7 @@ def group_display_switch(tmp: Path) -> None:
     def wait():
         deadline = time.monotonic() + 30
         while rp._display_jobs.running is not None and time.monotonic() < deadline:
-            win._pump()
+            win.pump()
             time.sleep(0.01)
         APP.processEvents()
 
@@ -1002,7 +1002,7 @@ def group_display_switch(tmp: Path) -> None:
     win.model.save_all()
     rp._group_xyz.clear()
     rp._group_actor_state = {}  # forget what is drawn: every group is drawn again
-    win._view_inputs_changed()
+    win.view_inputs_changed()
     worker = rp._display_thread
     assert worker is not None and worker.isRunning()
     win.close()  # waits for every worker thread of the window
@@ -1042,7 +1042,7 @@ def group_display(tmp: Path) -> None:
     def wait():
         deadline = time.monotonic() + 30
         while rp._display_jobs.running is not None and time.monotonic() < deadline:
-            win._pump()
+            win.pump()
             time.sleep(0.01)
         APP.processEvents()
 
@@ -1069,7 +1069,7 @@ def group_display(tmp: Path) -> None:
     # a group deleted while its points are decimated never gets an actor
     rp._group_xyz.clear()
     rp._group_actor_state = {}  # forget what is drawn: every group is drawn again
-    win._view_inputs_changed()
+    win.view_inputs_changed()
     win.groups_panel._delete_groups([g1])
     wait()
     assert f"group_{g1:03d}" not in win.plotter.actors
@@ -1080,7 +1080,7 @@ def group_display(tmp: Path) -> None:
     win.model.save()
     rp._group_xyz.clear()
     rp._group_actor_state = {}  # forget what is drawn: every group is drawn again
-    win._view_inputs_changed()
+    win.view_inputs_changed()
     assert rp._display_thread is not None and rp._display_thread.isRunning()
     win.close()
     assert rp._display_thread is None or not rp._display_thread.isRunning()
@@ -1164,7 +1164,7 @@ def render_hold(tmp: Path) -> None:
         for _ in range(3):
             win.plotter.render()
 
-    win._guard(thrice)
+    win.guard(thrice)
     assert len(renders) == 1, renders  # one render per action
 
     seen = {}
@@ -1177,7 +1177,7 @@ def render_hold(tmp: Path) -> None:
 
     win.groups_panel._fit_group = spy
     renders.clear()
-    win._guard(lambda: win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0])))
+    win.guard(lambda: win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0])))
     assert seen["actor"] and seen["renders"] >= 1, seen  # the new group is on screen while it is fitted
 
     # a background result with two groups renders once
@@ -1218,7 +1218,7 @@ def group_display_scans(tmp: Path) -> None:
     def wait():
         deadline = time.monotonic() + 30
         while rp._display_jobs.running is not None and time.monotonic() < deadline:
-            win._pump()
+            win.pump()
             time.sleep(0.01)
         APP.processEvents()
 
@@ -1271,13 +1271,13 @@ def group_display_error(tmp: Path) -> None:
     win.groups_panel.autofit_cb.setChecked(False)
     rp = win.render_panel
     messages = []
-    status = win._status
-    win._status = lambda msg: (messages.append(str(msg)), status(msg))[1]
+    status = win.status
+    win.status = lambda msg: (messages.append(str(msg)), status(msg))[1]
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))  # G0: its job fails
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # G1: waits meanwhile
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
-        win._pump()
+        win.pump()
         time.sleep(0.01)
     APP.processEvents()
     g0, g1 = (g["id"] for g in win.groups)
@@ -1290,10 +1290,10 @@ def group_display_error(tmp: Path) -> None:
     from dataclasses import replace
 
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.6)
-    win._view_inputs_changed()  # the display settings written above
+    win.view_inputs_changed()  # the display settings written above
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
-        win._pump()
+        win.pump()
         time.sleep(0.01)
     APP.processEvents()
     assert f"group_{g0:03d}" in win.plotter.actors
@@ -1302,10 +1302,10 @@ def group_display_error(tmp: Path) -> None:
     # one job with both groups, one of them failing: the other one is still drawn
     n["fail"] = win.model.group(g0).indices
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.65)
-    win._view_inputs_changed()  # the display settings written above
+    win.view_inputs_changed()  # the display settings written above
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
-        win._pump()
+        win.pump()
         time.sleep(0.01)
     APP.processEvents()
     assert f"group_{g1:03d}" in win.plotter.actors and f"group_{g0:03d}" not in win.plotter.actors
@@ -1313,11 +1313,11 @@ def group_display_error(tmp: Path) -> None:
 
     # a group deleted while its new points are pending leaves no actor behind
     win.settings.view = replace(win.settings.view, display_voxel_size_mm=0.7)
-    win._view_inputs_changed()  # both groups pending again (settings written above)
+    win.view_inputs_changed()  # both groups pending again (settings written above)
     win.model.delete_groups([g0])
     deadline = time.monotonic() + 30
     while rp._display_jobs.running is not None and time.monotonic() < deadline:
-        win._pump()
+        win.pump()
         time.sleep(0.01)
     APP.processEvents()
     assert {n for n in win.plotter.actors if n.startswith("group_")} == {f"group_{g1:03d}"}
@@ -1429,7 +1429,7 @@ def _wait_idle(win, seconds=60.0) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         APP.processEvents()
-        if win.registration_panel._rg_worker is None and not win._pumping:
+        if win.registration_panel._rg_worker is None and not win.pumping:
             return
         time.sleep(0.02)
     raise AssertionError("still busy")
@@ -1461,14 +1461,14 @@ def _press_all(win, workspace: str, setup) -> tuple[set[str], set[str]]:
     pressed_ids: set[int] = set()
     pressed: set[str] = set()
     for n in range(4):
-        if win._ws_current != workspace:
+        if win.workspace != workspace:
             win.workspace_panel._ws_set(workspace, confirm=False)
         setup(n)
         APP.processEvents()
         for b in _buttons(win):
             if id(b) in pressed_ids or not isValid(b) or not b.isVisibleTo(win) or not b.isEnabled():
                 continue
-            if win._ws_current != workspace:  # a button switched the workspace
+            if win.workspace != workspace:  # a button switched the workspace
                 break
             pressed_ids.add(id(b))
             pressed.add(_label(b))
@@ -1579,7 +1579,7 @@ def every_button(tmp: Path) -> None:
             win.model.select(shelf["id"], "plane", 0)
             fp._detect_features()
             fp._accept_feature_candidates(list(fp._feat_candidates))
-        if len(win._reduction.bound_faces) < 3:
+        if len(win.reduction.bound_faces) < 3:
             keys = [rp.rd_bind_combo.itemData(i) for i in range(rp.rd_bind_combo.count())]
             for key in [k for k in keys if k and k.startswith("plane:")][:2] + [k for k in keys if k and k.startswith("circle:")][:1]:
                 rp.rd_bind_combo.setCurrentIndex(keys.index(key))
@@ -1628,7 +1628,7 @@ def every_button(tmp: Path) -> None:
 
 def unguarded_slot(tmp: Path) -> None:
     """Fails on purpose (tests/test_app_window_e2e.py checks that it does): a
-    button whose slot is not run by _guard raises."""
+    button whose slot is not run by guard raises."""
     from PySide6.QtWidgets import QPushButton
 
     b = QPushButton("x")
@@ -1653,7 +1653,7 @@ def layout_saved_on_close(tmp: Path) -> None:
     from cloudet.ui.workspace import LAYOUT_VERSION
 
     want = bytes(win.saveState(LAYOUT_VERSION))
-    ws = win._ws_current
+    ws = win.workspace
     layout = tmp / "layout.ini"
     before = layout.read_bytes() if layout.exists() else b""
     win.close()
@@ -1677,7 +1677,7 @@ def reduce_across_scans(tmp: Path) -> None:
     panel = win.across_scans_panel
     assert panel.card is not None and not panel.card.isHidden()  # a multi-scan project
     panel.set_recipe(trm._recipe())
-    win._guard(panel.run)
+    win.guard(panel.run)
     t = panel.table
     rows = {t.item(i, 0).text(): [t.item(i, j).text() for j in range(t.columnCount())] for i in range(t.rowCount())}
     assert "a/M_a + b/M_b + c/M_c" in rows["Z"][2] and "merged 3" in rows["Z"][2]
@@ -1700,9 +1700,9 @@ def reduce_across_scans(tmp: Path) -> None:
     from PySide6.QtWidgets import QFileDialog
 
     QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (exported.append(1), (str(tmp / "g.json"), ""))[1])
-    win._guard(panel.export_geometry)
+    win.guard(panel.export_geometry)
     assert exported == [] and not (tmp / "g.json").exists()
-    win._guard(panel.run)
+    win.guard(panel.run)
     assert panel.stale_label.isHidden()
 
     # unsaved edits of a scan the recipe reads: refused (the reduction reads the saved fits)
@@ -1711,15 +1711,15 @@ def reduce_across_scans(tmp: Path) -> None:
     phase = win.model.phase
     panel.phase_combo.setCurrentIndex(panel.phase_combo.findData(phase))
     r = trm._recipe()
-    r["faces"]["X"] = {"from": "group", "kind": "plane", "scan": win._ms_current, "name": "G_new"}
+    r["faces"]["X"] = {"from": "group", "kind": "plane", "scan": win.open_scan, "name": "G_new"}
     panel.set_recipe(r)
     win.model.add_group(np.arange(10))
     assert win.model.dirty_sids(phase=phase)
     before, said = panel.result, []
-    status = win._status
-    win._status = lambda m: (said.append(str(m)), status(m))[1]
-    win._guard(panel.run)
-    win._status = status
+    status = win.status
+    win.status = lambda m: (said.append(str(m)), status(m))[1]
+    win.guard(panel.run)
+    win.status = status
     assert panel.result is before and any("save" in m.lower() for m in said), said
     win.model.discard_all()
 
@@ -1760,7 +1760,7 @@ def faces_named_across_scans(tmp: Path) -> None:
     fp = win.faces_panel
     assert win.faces_dock.isVisible() and fp.scan_table.rowCount() == 3
     for sid in ("b", "c"):
-        win._guard(lambda s=sid: fp.show_scan(s, True))
+        win.guard(lambda s=sid: fp.show_scan(s, True))
     APP.processEvents()
     assert [fp.scan_table.cellWidget(i, 1).isChecked() for i in range(3)] == [True, True, True]  # a open, b c shown
     assert win.plotter.actors.get("faces_layer") is not None
@@ -1773,18 +1773,18 @@ def faces_named_across_scans(tmp: Path) -> None:
     assert fp.selected == ("c", "measure", "Y_c", 0), fp.selected
     assert "c / Y_c" in fp.selected_label.text()
     for key in (("b", "register", "R_b", 0), ("a", "register", "R_a", 0), ("c", "register", "R_c", 0)):
-        win._guard(lambda k=key: fp.select(k))
+        win.guard(lambda k=key: fp.select(k))
         fp.name_combo.setCurrentText("floor")
-        win._guard(fp.add_selected)
+        win.guard(fp.add_selected)
     fp.select_btn.setChecked(False)
     assert load_faces(root).names() == ["floor"] and len(load_faces(root).faces["floor"]) == 3
     assert json.loads(faces_path(root).read_text())["faces"]["floor"][0]["fingerprint"]
     top = fp.tree.topLevelItem(0)
     kinds = [top.child(i).data(0, Qt.UserRole)[0] for i in range(top.childCount())]
     assert kinds.count("member") == 3 and kinds.count("pair") == 3
-    win._guard(lambda: fp.select(("a", "register", "R2_a", 0)))
+    win.guard(lambda: fp.select(("a", "register", "R2_a", 0)))
     fp.name_combo.setCurrentText("top")
-    win._guard(fp.add_selected)
+    win.guard(fp.add_selected)
     fp.tree.clearSelection()
     for i in range(fp.tree.topLevelItemCount()):
         fp.tree.topLevelItem(i).setSelected(True)
@@ -1792,7 +1792,7 @@ def faces_named_across_scans(tmp: Path) -> None:
     assert "from floor" in fp.relation_label.text() and "µm" in fp.relation_label.text(), fp.relation_label.text()
     # candidates: X_b (Measure) with nothing; R_* already named; the dock lists, a person adds
     fp.overlap_cb.setChecked(True)
-    win._guard(fp.suggest)
+    win.guard(fp.suggest)
     assert fp.suggest_table.rowCount() == len(fp.suggestions)
     # Mark refits R_b: back in Measure the dock reads b's planes again and says so
     gdir = scan_dir(root, "b") / "groups"
@@ -2061,8 +2061,8 @@ def review_register(tmp: Path) -> None:
     # a scan the adjustment left out: listed so, not drawn, not compared, counted in the legend
     left = "b" if rp.face.scan != "b" else "c"
     kept = ({"a", "b", "c"} - {left, rp.face.scan}).pop()
-    original = win._rg_doc
-    win._rg_doc = {**original, "excluded_scans": [left],
+    original = win.registration_doc
+    win.registration_doc = {**original, "excluded_scans": [left],
                    "transforms": {k: v for k, v in original["transforms"].items() if k != left}}
     win.scans_panel._ms_on_transforms_changed()
     t_end = _time.time() + 60
@@ -2075,7 +2075,7 @@ def review_register(tmp: Path) -> None:
     assert rp.face is not None and left not in rp.gaps
     lines = [rp.legend_list.item(i).text() for i in range(rp.legend_list.count())]
     assert "no position (not compared): 1 scan" in lines and not any(x.startswith(f"{left}  ") for x in lines), lines
-    win._rg_doc = original
+    win.registration_doc = original
     win.scans_panel._ms_on_transforms_changed()
     APP.processEvents()
     # a Registration row shows where it is (v2.3 B): its scans only, the camera on them; nothing selected: back
@@ -2165,7 +2165,7 @@ if __name__ == "__main__":
     from ui_test_hooks import catch_gui_exceptions, isolate_user_state
 
     # As tests/conftest.py does for the in-process tests: an exception the
-    # window caught, or one in a slot outside _guard or a thread, fails the
+    # window caught, or one in a slot outside guard or a thread, fails the
     # scenario; the user's preferences, clipboard and CLOUDET_* stay out.
     caught: list[str] = []
     catch_gui_exceptions(lambda where, exc: caught.append(f"{where or 'excepthook'}: {type(exc).__name__}: {exc}"))

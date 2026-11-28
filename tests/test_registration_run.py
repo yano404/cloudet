@@ -852,7 +852,7 @@ class _Groups(GroupsStandIn):
         from cloudet.registration.scans import resolve_cloud_path
 
         win = self.win
-        win._set_cloud(read_ply_xyz(resolve_cloud_path(win._ms_root, win._ms_scans.get(win._ms_current))))
+        win._set_cloud(read_ply_xyz(resolve_cloud_path(win.project_root, win.scans.get(win.open_scan))))
 
 
 class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
@@ -876,10 +876,10 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.registration_panel._build_registration_dock()
         self.scans_panel._ms_setup(root)
 
-    def _status(self, msg):
+    def status(self, msg):
         self.messages.append(msg)
 
-    def _guard(self, fn, *, busy=True):
+    def guard(self, fn, *, busy=True):
         return fn()
 
     def _update_source_meta(self):
@@ -1011,7 +1011,7 @@ def test_registration_dock_uses_the_kinds_checked_leaves_out_and_restores(qapp, 
             panel._rg_restore()
     finally:
         r._copy_synced = real
-    assert load_registration(root)["adjustment_id"] == on_disk == win._rg_doc["adjustment_id"]
+    assert load_registration(root)["adjustment_id"] == on_disk == win.registration_doc["adjustment_id"]
     import numpy as _np
     with _np.load(root / "registration" / "covariance.npz") as z:
         assert str(z["adjustment_id"]) == on_disk  # whole again
@@ -1088,7 +1088,7 @@ def test_sticker_sigmas_and_holds_are_adjustment_settings(qapp, project, tmp_pat
     params = asdict(panel._rg_params())
     for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm", "hold_sticker_normal", "hold_sticker_tangent"):
         other = (not params[key]) if isinstance(params[key], bool) else params[key] + 0.5
-        win._rg_doc = {"params": {**params, key: other}, "classes": {}, "created": ""}
+        win.registration_doc = {"params": {**params, key: other}, "classes": {}, "created": ""}
         panel._rg_fill_summary()
         assert "settings changed since" in panel.rg_summary.text(), key
     vc = panel.rg_inputs["variance_components"]
@@ -1099,7 +1099,7 @@ def test_sticker_sigmas_and_holds_are_adjustment_settings(qapp, project, tmp_pat
     assert not panel.rg_inputs["hold_sticker_tangent"].isEnabled()
     vc.setChecked(True)
     old = {k: v for k, v in params.items() if not k.startswith(("sticker_", "hold_sticker"))}
-    win._rg_doc = {"params": {**old, "hold_sticker_sigma": True, "a_removed_setting": 1}, "classes": {}, "created": ""}
+    win.registration_doc = {"params": {**old, "hold_sticker_sigma": True, "a_removed_setting": 1}, "classes": {}, "created": ""}
     panel._rg_fill_summary()  # keys an older transforms.json has, or lacks, do not count
     assert "settings changed since" not in panel.rg_summary.text()
 
@@ -1338,7 +1338,7 @@ def test_double_clicking_a_marker_row_opens_what_it_comes_from(qapp, project, tm
     i = next(k for k, r in enumerate(rows) if r["Class"] == "sticker")
     t.cellDoubleClicked.emit(i, 2)
     gid = next(g["id"] for g in win.groups if g["name"] == "face")
-    assert win._ms_current == "a"
+    assert win.open_scan == "a"
     assert (win.active_group_id, win._tree_focus, win._active_circle_index) == (gid, "circle", 3)
 
     seen = {}
@@ -1483,7 +1483,7 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     assert t.topLevelItemCount() == 30
     assert "30 matched" in panel.rg_tabs.tabText(2)
     panel._rg_adjust()
-    assert win._rg_doc.get("photogrammetry") is not None
+    assert win.registration_doc.get("photogrammetry") is not None
     assert all(t.headerItem().toolTip(j) for j in range(t.columnCount()))  # every header says what it holds
     assert t.headerItem().text(SC["Photogrammetry point"]) == "Photo point"  # short; its tooltip names it
     assert t.headerItem().toolTip(SC["Photogrammetry point"]).startswith("Photogrammetry point: ")
@@ -1508,7 +1508,7 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     t.itemDoubleClicked.emit(top, 0)        # exclude it
     assert next(p for p in load_matches(root).pairs if p.photo == photo).excluded
     panel._rg_adjust()
-    assert photo not in {d["name"] for d in win._rg_doc["photogrammetry"]["points"]}
+    assert photo not in {d["name"] for d in win.registration_doc["photogrammetry"]["points"]}
     # the Check was the earlier adjustment's: shown, but marked old (v2.3 E), in the column and the summaries
     assert panel._rg_loo["stale"] and panel.rg_check_btn.text() == "Check (old)"
     assert "Check: OLD" in panel.rg_summary.text() and "OLD Check" in panel.rg_photo_summary.text()
@@ -1727,10 +1727,10 @@ def test_a_check_ending_inside_a_pump_waits_and_one_of_a_closed_project_is_dropp
     panel._rg_adjust()
     # ends while another action pumps: handled once it is over
     panel._rg_check(wait=True)
-    win._pumping += 1
+    win.pumping += 1
     qapp.processEvents()
     assert panel._rg_worker is not None and panel._rg_loo is None
-    win._pumping -= 1
+    win.pumping -= 1
     t_end = time.time() + 5
     while panel._rg_worker is not None and time.time() < t_end:
         qapp.processEvents()

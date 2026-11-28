@@ -87,12 +87,12 @@ class AcrossScansPanel:
         row = QHBoxLayout()
         open_btn = QPushButton("Open recipe…")
         open_btn.setObjectName("secondaryBtn")
-        open_btn.clicked.connect(lambda: self.win._guard(self.open_recipe, busy=False))
+        open_btn.clicked.connect(lambda: self.win.guard(self.open_recipe, busy=False))
         row.addWidget(open_btn)
         suggest_btn = QPushButton("Suggest faces…")
         suggest_btn.setObjectName("secondaryBtn")
         suggest_btn.setToolTip("Faces of two scans that look like one face (nothing is merged)")
-        suggest_btn.clicked.connect(lambda: self.win._guard(self.suggest_faces))
+        suggest_btn.clicked.connect(lambda: self.win.guard(self.suggest_faces))
         row.addWidget(suggest_btn)
         self.phase_combo = QComboBox()
         self.phase_combo.addItem("Measure faces", "measure")
@@ -102,11 +102,11 @@ class AcrossScansPanel:
         row2 = QHBoxLayout()
         run_btn = QPushButton("Run")
         run_btn.setObjectName("primaryBtn")
-        run_btn.clicked.connect(lambda: self.win._guard(self.run))
+        run_btn.clicked.connect(lambda: self.win.guard(self.run))
         row2.addWidget(run_btn)
         export_btn = QPushButton("Export geometry…")
         export_btn.setObjectName("secondaryBtn")
-        export_btn.clicked.connect(lambda: self.win._guard(self.export_geometry, busy=False))
+        export_btn.clicked.connect(lambda: self.win.guard(self.export_geometry, busy=False))
         row2.addWidget(export_btn)
         body.addLayout(row2)
         self.recipe_label = QLabel("no recipe")
@@ -145,7 +145,7 @@ class AcrossScansPanel:
         a result the registration or the groups it used have moved past is marked stale."""
         if self.card is None:
             return
-        root = None if self.win._ms_root is None else Path(self.win._ms_root).resolve()
+        root = None if self.win.project_root is None else Path(self.win.project_root).resolve()
         self.card.setVisible(root is not None)
         if root != self._project:
             self._project = root
@@ -167,9 +167,9 @@ class AcrossScansPanel:
         self.stale_label.setVisible(why is not None)
 
     def _root(self) -> Path:
-        if self.win._ms_root is None:
+        if self.win.project_root is None:
             raise UserError("open a multi-scan project first")
-        return Path(self.win._ms_root)
+        return Path(self.win.project_root)
 
     def _phase(self) -> str:
         return str(self.phase_combo.currentData()) if self.phase_combo is not None else "measure"
@@ -213,10 +213,10 @@ class AcrossScansPanel:
         dirty = sorted(set(scans) & set(self.win.model.dirty_sids(phase=phase)))
         if dirty:
             raise UserError(f"save the groups of {', '.join(dirty)} first: the reduction reads the saved fits")
-        self.win._status("reducing across scans (1σ by propagation) ...")
-        result = self.win._compute_with_pump(lambda: run_multiscan_reduction(root, recipe, phase=phase))
+        self.win.status("reducing across scans (1σ by propagation) ...")
+        result = self.win.compute_with_pump(lambda: run_multiscan_reduction(root, recipe, phase=phase))
         self.set_result(result)
-        self.win._status(f"reduced across scans: {len(result_rows(result))} result(s)")
+        self.win.status(f"reduced across scans: {len(result_rows(result))} result(s)")
 
     def set_result(self, result) -> None:
         self.result = result
@@ -257,7 +257,7 @@ class AcrossScansPanel:
             return
         out = write_geometry_json(path, self.result)
         write_geometry_summary_json(geometry_summary_path(out), self.result)
-        self.win._status(f"wrote {out}")
+        self.win.status(f"wrote {out}")
 
     def suggest_faces(self) -> None:
         import json
@@ -265,7 +265,7 @@ class AcrossScansPanel:
         from cloudet.reduction.multiscan import suggest_face_merges
 
         root, phase = self._root(), self._phase()
-        got = self.win._compute_with_pump(lambda: suggest_face_merges(root, phase))
+        got = self.win.compute_with_pump(lambda: suggest_face_merges(root, phase))
         if not got:
             QMessageBox.information(self.win, "Suggest faces", "No faces of two scans look like one face.")
             return

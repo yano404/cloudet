@@ -94,16 +94,16 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.frame_panel = _Frame(self)
         self.across_scans_panel = AcrossScansPanel(self)
         self.project_dir = Path("/tmp/cloudet-reduction-gui-test")
-        self._reduction = session or _beam_session()
+        self.reduction = session or _beam_session()
         self._view_frame = None
         self.status_messages: list[str] = []
         self._status_default = "Ready"
         self.reduction_panel._build_reduction_dock()
 
-    def _status(self, message: str) -> None:
+    def status(self, message: str) -> None:
         self.status_messages.append(message)
 
-    def _guard(self, fn, *, busy: bool = True):
+    def guard(self, fn, *, busy: bool = True):
         return fn()
 
     def _set_combo(self, combo: QComboBox, eid: str | None) -> None:
@@ -122,9 +122,9 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
     def _build_export_result(self):
         self.frame_panel.capture_frame_spec()
         cb = self.reduction_panel.rd_export_frame_cb
-        aligned_frame = self._reduction.rigid_frame() if cb is not None and cb.isChecked() else None
+        aligned_frame = self.reduction.rigid_frame() if cb is not None and cb.isChecked() else None
         return export_reduction_result(
-            self._reduction,
+            self.reduction,
             source_project=str(self.project_dir),
             aligned_frame=aligned_frame,
         )
@@ -139,7 +139,7 @@ def gui(qapp, tmp_path):
 
 
 def test_line_combo_includes_aligned_axes_when_frame_set(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "beam_on_target",
         "flip_z": False,
@@ -152,7 +152,7 @@ def test_line_combo_includes_aligned_axes_when_frame_set(gui):
 
 
 def test_plane_and_point_combos_include_aligned_when_frame_set(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "beam_on_target",
         "flip_z": False,
@@ -169,7 +169,7 @@ def test_plane_and_point_combos_include_aligned_when_frame_set(gui):
 
 
 def test_frame_axis_combo_omits_aligned_axes(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "beam_on_target",
         "flip_z": False,
@@ -203,7 +203,7 @@ def test_update_mode_operand_allowlist(gui):
 
 
 def test_gui_form_step_roundtrip(gui):
-    step = gui._reduction.construct_step("left_in")
+    step = gui.reduction.construct_step("left_in")
     assert step is not None
     gui.reduction_panel._reduction_load_step_into_form(step)
     roundtrip = gui.reduction_panel._reduction_step_from_form("left_in")
@@ -245,26 +245,26 @@ def test_capture_frame_spec_yaw_exclusive(gui):
     gui.rd_frame_yaw_kind.setCurrentIndex(gui.rd_frame_yaw_kind.findData("plane"))
     gui._set_combo(gui.rd_frame_yaw_ref, "target")
     gui.frame_panel.capture_frame_spec()
-    spec = gui._reduction.frame_spec
+    spec = gui.reduction.frame_spec
     assert spec is not None
     assert spec.get("yaw_plane") == "target"
     assert "yaw_line" not in spec
     gui.rd_frame_yaw_kind.setCurrentIndex(gui.rd_frame_yaw_kind.findData("line"))
     gui._set_combo(gui.rd_frame_yaw_ref, "beam_axis")
     gui.frame_panel.capture_frame_spec()
-    spec = gui._reduction.frame_spec
+    spec = gui.reduction.frame_spec
     assert spec.get("yaw_line") == "beam_axis"
     assert "yaw_plane" not in spec
 
 
 def test_replay_warnings_surface_in_status(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "missing_origin",
         "flip_z": False,
     }
     wall = Plane(np.array([1.0, 0.0, 0.0]), 10.0)
-    gui._reduction.bind_scanned("tracker_left", wall, group_name="G0", group_id=0)
+    gui.reduction.bind_scanned("tracker_left", wall, group_name="G0", group_id=0)
     gui.reduction_panel._reduction_status_with_replay("imported wall")
     assert gui.status_messages
     assert "dropped frame" in gui.status_messages[-1]
@@ -279,10 +279,10 @@ def test_measure_op_combo_uses_metadata(gui):
 
 def test_normal_plane_form_roundtrip(gui):
     far = Plane(np.array([0.0, 0.0, 1.0]), -200.0)
-    gui._reduction.bind_scanned("far", far, group_name="G9", group_id=9)
-    gui._reduction.intersect_normal_plane("hit", "target", "far")
+    gui.reduction.bind_scanned("far", far, group_name="G9", group_id=9)
+    gui.reduction.intersect_normal_plane("hit", "target", "far")
     gui.reduction_panel._reduction_refresh_operand_combos()
-    step = gui._reduction.construct_step("hit")
+    step = gui.reduction.construct_step("hit")
     gui.reduction_panel._reduction_load_step_into_form(step)
     assert gui.reduction_panel._reduction_current_op() == "intersect_normal_plane"
     roundtrip = gui.reduction_panel._reduction_step_from_form("hit")
@@ -319,7 +319,7 @@ def test_aligned_axes_absent_from_tree_without_frame(gui):
 
 
 def test_aligned_entities_appear_at_tree_bottom_when_frame_set(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "beam_on_target",
         "flip_z": False,
@@ -352,7 +352,7 @@ def test_aligned_entities_appear_at_tree_bottom_when_frame_set(gui):
 
 
 def test_selecting_aligned_axis_does_not_enter_update_mode(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "beam_on_target",
         "flip_z": False,
@@ -365,7 +365,7 @@ def test_selecting_aligned_axis_does_not_enter_update_mode(gui):
 
 
 def test_aligned_entity_cannot_be_deleted(gui):
-    gui._reduction.frame_spec = {
+    gui.reduction.frame_spec = {
         "axis": "beam_axis",
         "origin": "beam_on_target",
         "flip_z": False,
@@ -373,7 +373,7 @@ def test_aligned_entity_cannot_be_deleted(gui):
     gui._select_tree_entity("aligned.origin")
     with pytest.raises(ValueError, match="cannot be renamed or deleted"):
         gui.reduction_panel._reduction_delete_selected()
-    assert "aligned.origin" in gui._reduction.available_aligned_ids()
+    assert "aligned.origin" in gui.reduction.available_aligned_ids()
 
 
 def test_operation_pages_follow_reduction_ops(gui):

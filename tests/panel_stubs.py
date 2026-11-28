@@ -68,7 +68,7 @@ class WorkspaceStandIn(StandIn):
 
     def _ws_apply_docks(self):
         win = self.win
-        register = win._ms_root is not None and not win.scans_panel._ms_is_measure()
+        register = win.project_root is not None and not win.scans_panel._ms_is_measure()
         for dock in (win.markers_dock, win.registration_dock):
             if dock is not None:
                 dock.setVisible(register)

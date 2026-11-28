@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
 
 import cloudet
 from cloudet.cli import build_app_parser, build_reduce_parser, main

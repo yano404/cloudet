@@ -108,7 +108,7 @@ class RenderPanel:
 
     def sync_view(self) -> None:
         """Make the open cloud, the group actors and the active entity's outline match their inputs
-        (win._view_inputs_changed calls it): only what changed is redrawn, and the view renders only
+        (win.view_inputs_changed calls it): only what changed is redrawn, and the view renders only
         if something was. It never writes an input and never pumps the event loop."""
         if self.win.plotter is None:
             return
@@ -437,11 +437,11 @@ class RenderPanel:
                    if job.settings == settings and self._is_current(gid, idx, job.points)]
         failed = [out[gid] for gid, _ in current if isinstance(out.get(gid), str)]
         if failed:  # those groups are shown without colour until they or the settings change
-            self.win._status(f"group display failed: {failed[0]}")
+            self.win.status(f"group display failed: {failed[0]}")
         for gid, idx in current:  # keep only results for groups shown as they are now
             if gid in out:
                 self._remember_group_xyz(gid, idx, job.points, job.settings, out[gid])
-        self.win._view_inputs_changed()  # draws them, and starts whatever is still missing
+        self.win.view_inputs_changed()  # draws them, and starts whatever is still missing
 
     def _group_actor_visible(self, g) -> bool:
         solo = self.win.solo_cb is not None and self.win.solo_cb.isChecked()

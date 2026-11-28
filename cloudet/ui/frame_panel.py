@@ -68,7 +68,7 @@ class FramePanel:
             "plane normal (XY projection) onto ±X or ±Y. Survey data is not rewritten."
         )
         self.win.rd_frame_align_btn.clicked.connect(
-            lambda: self.win._guard(self._frame_align, busy=False)
+            lambda: self.win.guard(self._frame_align, busy=False)
         )
         frame_btn_row.addWidget(self.win.rd_frame_align_btn)
         self.win.rd_frame_survey_btn = QPushButton("Survey")
@@ -76,7 +76,7 @@ class FramePanel:
         self.win.rd_frame_survey_btn.setEnabled(False)
         self.win.rd_frame_survey_btn.setToolTip("Return the 3D view to survey coordinates.")
         self.win.rd_frame_survey_btn.clicked.connect(
-            lambda: self.win._guard(self._frame_survey, busy=False)
+            lambda: self.win.guard(self._frame_survey, busy=False)
         )
         frame_btn_row.addWidget(self.win.rd_frame_survey_btn)
         frame_lay.addLayout(frame_btn_row)
@@ -133,7 +133,7 @@ class FramePanel:
         axis = combo_id(self.win.rd_frame_axis)
         origin = combo_id(self.win.rd_frame_origin)
         if not axis or not origin:
-            self.win._reduction.frame_spec = None
+            self.win.reduction.frame_spec = None
             return
         flip = False
         if self.win.rd_frame_flip is not None:
@@ -143,7 +143,7 @@ class FramePanel:
             yaw_to = self.win.rd_frame_yaw_to.currentData()
         yaw_ref = combo_id(self.win.rd_frame_yaw_ref)
         if yaw_to and yaw_ref:
-            self.win._reduction.frame_spec = build_frame_spec(
+            self.win.reduction.frame_spec = build_frame_spec(
                 axis=axis,
                 origin=origin,
                 flip_z=flip,
@@ -152,7 +152,7 @@ class FramePanel:
                 yaw_ref=yaw_ref,
             )
         else:
-            self.win._reduction.frame_spec = build_frame_spec(
+            self.win.reduction.frame_spec = build_frame_spec(
                 axis=axis,
                 origin=origin,
                 flip_z=flip,
@@ -162,7 +162,7 @@ class FramePanel:
         """Set the FRAME card's combos from the reduction session's ``frame_spec`` (signals blocked)."""
         if self.win.rd_frame_axis is None:
             return
-        spec = self.win._reduction.frame_spec
+        spec = self.win.reduction.frame_spec
         for combo, key in (
             (self.win.rd_frame_axis, "axis"),
             (self.win.rd_frame_origin, "origin"),
@@ -291,7 +291,7 @@ class FramePanel:
         self.win._view_frame = frame
         self.update_frame_controls()
         self.win._rebuild_status_default()
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
 
     def set_view_frame(self, frame: RigidFrame | None, *, reset_camera: bool = True) -> None:
         """Show the view in ``frame`` (None: survey coordinates) and redraw what depends on it."""
@@ -310,14 +310,14 @@ class FramePanel:
             yaw_to = self.win.rd_frame_yaw_to.currentData()
         if yaw_to and not combo_id(self.win.rd_frame_yaw_ref):
             raise UserError("choose a line or plane for XY")
-        frame = self.win._reduction.rigid_frame()
+        frame = self.win.reduction.rigid_frame()
         if frame is None:
             raise UserError("choose an axis and an origin")
         self.set_view_frame(frame, reset_camera=True)
-        self.win._status(self.win._frame_status_text())
+        self.win.status(self.win._frame_status_text())
 
     def _frame_survey(self) -> None:
         if self.win._view_frame is None:
             return
         self.set_view_frame(None, reset_camera=True)
-        self.win._status("frame: survey")
+        self.win.status("frame: survey")

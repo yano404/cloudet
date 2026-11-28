@@ -81,14 +81,14 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.model.open_scan("s")
         self.model.select(0, "plane", 0)
 
-    def _status(self, message):
+    def status(self, message):
         self.status_messages.append(str(message))
 
     def _append_fit_log(self, message):  # no project folder in these tests
         pass
 
-    def _guard(self, fn, *, busy=True):
-        if self._pumping:  # as the window: an action from inside another's pump is refused
+    def guard(self, fn, *, busy=True):
+        if self.pumping:  # as the window: an action from inside another's pump is refused
             return False
         return fn()
 
@@ -482,7 +482,7 @@ def test_a_click_on_fit_marker_while_it_fits_is_dropped(qapp, monkeypatch):
     from cloudet.ui.app_common import AppCommonMixin
 
     w = _window(qapp, [(-25.0, -20.0, 0.31)], [0, 0, 1])
-    w._guard = types.MethodType(AppCommonMixin._guard, w)
+    w.guard = types.MethodType(AppCommonMixin.guard, w)
     btn = w.uv_panel.uv_fit_circle_btn
     real = uv_mod.robust_fit_circle
 
@@ -573,7 +573,7 @@ def test_a_failed_map_is_reported_once_and_not_computed_again(qapp, monkeypatch)
         raise RuntimeError("boom")
 
     monkeypatch.setattr(uv_mod, "plane_uv_data", broken)
-    with pytest.raises(RuntimeError):  # through _guard in the window: reported once
+    with pytest.raises(RuntimeError):  # through guard in the window: reported once
         w.uv_panel.run_pending_uv()
     assert "Residual map failed: boom" in w.uv_panel.uv_meta_label.text()
     for _ in range(3):  # later notifications and runs keep the failure for the same inputs
@@ -630,12 +630,12 @@ def test_the_deferred_map_waits_quietly_while_an_action_pumps(qapp, monkeypatch)
     w.model.select(0)
     w.model.select(0, "plane", 0)
     w.status_messages.clear()
-    w._pumping = 1
+    w.pumping = 1
     try:
         w.uv_panel._uv_scheduled = False
         w.uv_panel._on_uv_timer()
     finally:
-        w._pumping = 0
+        w.pumping = 0
     assert calls == [] and w.uv_panel._uv_scheduled
     assert not any("busy" in m for m in w.status_messages)
     w.uv_panel._on_uv_timer()
@@ -721,6 +721,6 @@ def test_a_closed_window_computes_no_map_and_one_run_is_queued_at_a_time(qapp, m
         w.model.select(0)
         w.model.select(0, "plane", 0)
     assert len(queued) == 1
-    w._closed = True
+    w.closed = True
     w.uv_panel._on_uv_timer()
     assert calls == []

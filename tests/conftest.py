@@ -1,11 +1,11 @@
 """Fail a test when the GUI swallowed an exception during it.
 
-The window catches every exception of a user action (``_guard``, dialog slot
+The window catches every exception of a user action (``guard``, dialog slot
 wrappers, worker threads) so that it keeps running; caught there, a bug
 would only print a traceback and the test would pass. Those sites call
 :func:`cloudet.ui.errors.report_exception`; this file listens to it, and to
 ``sys.excepthook`` / ``threading.excepthook`` (an exception in a Qt slot
-outside ``_guard``, or in a thread), and fails the test that caused it.
+outside ``guard``, or in a thread), and fails the test that caused it.
 
 The hooks, and keeping tests off the user's preferences and clipboard, are
 in ``tests/ui_test_hooks.py`` (the real-window scenarios install the same).

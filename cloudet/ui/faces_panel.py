@@ -150,17 +150,17 @@ class FacesPanel:
         self.layer_cb.setChecked(True)
         self.layer_cb.setToolTip("Each plane of the shown scans drawn as the points it was fitted to "
                                  "(a named face in its name's colour); the rest of the cloud stays as the scan shows it")
-        self.layer_cb.toggled.connect(lambda _=False: self.win._view_inputs_changed())
+        self.layer_cb.toggled.connect(lambda _=False: self.win.view_inputs_changed())
         row.addWidget(self.layer_cb)
         self.grey_cb = QCheckBox("Clouds grey")
         self.grey_cb.setToolTip("The shown scans' clouds in grey: the points no plane uses are grey")
-        self.grey_cb.toggled.connect(lambda on: self.win._guard(lambda: self._set_grey(on), busy=False))
+        self.grey_cb.toggled.connect(lambda on: self.win.guard(lambda: self._set_grey(on), busy=False))
         row.addWidget(self.grey_cb)
         body.addLayout(row)
         refresh = QPushButton("Refresh planes")
         refresh.setObjectName("secondaryBtn")
         refresh.setToolTip("Read the shown scans' planes again where their groups changed (Mark refits)")
-        refresh.clicked.connect(lambda: self.win._guard(self.refresh))
+        refresh.clicked.connect(lambda: self.win.guard(self.refresh))
         body.addWidget(refresh)
         lay.addWidget(card)
 
@@ -181,12 +181,12 @@ class FacesPanel:
         row.addWidget(self.name_combo, 1)
         add = QPushButton("Add to name")
         add.setObjectName("primaryBtn")
-        add.clicked.connect(lambda: self.win._guard(self.add_selected, busy=False))
+        add.clicked.connect(lambda: self.win.guard(self.add_selected, busy=False))
         row.addWidget(add)
         remove = QPushButton("Remove")
         remove.setObjectName("secondaryBtn")
         remove.setToolTip("Remove the plane selected in the list below from its name")
-        remove.clicked.connect(lambda: self.win._guard(self.remove_selected_member, busy=False))
+        remove.clicked.connect(lambda: self.win.guard(self.remove_selected_member, busy=False))
         row.addWidget(remove)
         body.addLayout(row)
         lay.addWidget(card)
@@ -198,7 +198,7 @@ class FacesPanel:
         self.tree.setHeaderLabels(["name / plane", "points", "inliers", "mad µm", "status", "Δ µm / σ / ratio"])
         self.tree.header().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
-        self.tree.itemSelectionChanged.connect(lambda: self.win._guard(self._on_tree_selection, busy=False))
+        self.tree.itemSelectionChanged.connect(lambda: self.win.guard(self._on_tree_selection, busy=False))
         self.tree.setMinimumHeight(120)
         body.addWidget(self.tree)
         self.relation_label = QLabel("select two names for their distance and angle")
@@ -212,7 +212,7 @@ class FacesPanel:
         row = QHBoxLayout()
         btn = QPushButton("Find candidates")
         btn.setObjectName("secondaryBtn")
-        btn.clicked.connect(lambda: self.win._guard(self.suggest))
+        btn.clicked.connect(lambda: self.win.guard(self.suggest))
         row.addWidget(btn)
         self.overlap_cb = QCheckBox("also where the scans do not overlap")
         self.overlap_cb.setToolTip("One plane seen in places that do not overlap (normals within 0.5°, 1 mm)")
@@ -230,16 +230,16 @@ class FacesPanel:
         add = QPushButton("Add both to the name above")
         add.setObjectName("secondaryBtn")
         add.setToolTip("A person checks a candidate first: nothing is named automatically")
-        add.clicked.connect(lambda: self.win._guard(self.add_suggestion, busy=False))
+        add.clicked.connect(lambda: self.win.guard(self.add_suggestion, busy=False))
         body.addWidget(add)
         lay.addWidget(card)
 
     # ------------------------------------------------------------------ project
 
     def _root(self) -> Path:
-        if self.win._ms_root is None:
+        if self.win.project_root is None:
             raise UserError("open a multi-scan project first")
-        return Path(self.win._ms_root)
+        return Path(self.win.project_root)
 
     def sync_project(self) -> None:
         """A project opened or changed: its scans, its names; the planes are read when shown."""
@@ -249,36 +249,36 @@ class FacesPanel:
             return
         self.planes, self._signatures, self.selected, self.suggestions = {}, {}, None, []
         try:
-            self.faces = load_faces(self.win._ms_root) if self.win._ms_root is not None else NamedFaces()
+            self.faces = load_faces(self.win.project_root) if self.win.project_root is not None else NamedFaces()
         except ValueError as e:
             self.faces = NamedFaces()
             self._warn([f"measure/faces.json cannot be read: {e}"])
         self.fill_scans()
         self.fill_names()
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
 
     def fill_scans(self) -> None:
         t = self.scan_table
-        ids = self.win.scans_panel.project_scan_ids() if self.win._ms_root is not None else []
+        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
         t.blockSignals(True)
         t.setRowCount(len(ids))
         for i, sid in enumerate(ids):
             t.setItem(i, 0, QTableWidgetItem(sid))
             cb = QCheckBox()
-            cb.setChecked(sid == self.win._ms_current or self.win.scans_panel.overlay_shown(sid))
-            cb.setEnabled(sid != self.win._ms_current)
-            cb.toggled.connect(lambda on, s=sid: self.win._guard(lambda: self.show_scan(s, on)))
+            cb.setChecked(sid == self.win.open_scan or self.win.scans_panel.overlay_shown(sid))
+            cb.setEnabled(sid != self.win.open_scan)
+            cb.toggled.connect(lambda on, s=sid: self.win.guard(lambda: self.show_scan(s, on)))
             t.setCellWidget(i, 1, cb)
             combo = QComboBox()
             combo.addItems(list(SCAN_COLOURS))
-            combo.currentTextChanged.connect(lambda c, s=sid: self.win._guard(lambda: self._set_scan_colour(s, c),
+            combo.currentTextChanged.connect(lambda c, s=sid: self.win.guard(lambda: self._set_scan_colour(s, c),
                                                                              busy=False))
             t.setCellWidget(i, 2, combo)
         t.blockSignals(False)
 
     def shown_scans(self) -> list[str]:
-        ids = self.win.scans_panel.project_scan_ids() if self.win._ms_root is not None else []
-        return [s for s in ids if s == self.win._ms_current or self.win.scans_panel.overlay_shown(s)]
+        ids = self.win.scans_panel.project_scan_ids() if self.win.project_root is not None else []
+        return [s for s in ids if s == self.win.open_scan or self.win.scans_panel.overlay_shown(s)]
 
     # ------------------------------------------------------------------ actions
 
@@ -290,7 +290,7 @@ class FacesPanel:
         if on:
             self.refresh()
         else:
-            self.win._view_inputs_changed()
+            self.win.view_inputs_changed()
 
     def _set_scan_colour(self, sid: str, choice: str) -> None:
         self.win.scans_panel.set_scan_colour(sid, "#bdbdbd" if choice == "grey" else None)
@@ -308,14 +308,14 @@ class FacesPanel:
         shown = self.shown_scans()
         stale = [s for s in shown if self._signatures.get(s) != _group_signature(root, s)]
         if stale:
-            self.win._status(f"reading the planes of {', '.join(stale)} ...")
-            got = self.win._compute_with_pump(lambda: current_planes(root, scans=set(stale), with_points=True))
+            self.win.status(f"reading the planes of {', '.join(stale)} ...")
+            got = self.win.compute_with_pump(lambda: current_planes(root, scans=set(stale), with_points=True))
             self.planes = {k: v for k, v in self.planes.items() if k[0] not in stale}
             self.planes.update(got)
             for s in stale:
                 self._signatures[s] = _group_signature(root, s)
         self.fill_names()
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
 
     def pick_at(self, world_view: np.ndarray) -> None:
         """Select the plane whose drawn inlier point is nearest the pick (within 5 mm)."""
@@ -339,7 +339,7 @@ class FacesPanel:
                                     + (f" — in {name!r}" if name else ""))
         if name:
             self.name_combo.setCurrentText(name)
-        self.win._status(f"selected {scan}/{group}/p{pi}")
+        self.win.status(f"selected {scan}/{group}/p{pi}")
 
     def add_selected(self) -> None:
         if self.selected is None:
@@ -363,8 +363,8 @@ class FacesPanel:
         save_faces(self._root(), faces)  # a value replaced, then written whole
         self.faces = faces
         self.fill_names()
-        self.win._view_inputs_changed()
-        self.win._status(f"face {name!r}: {len(faces.faces[name])} plane(s)")
+        self.win.view_inputs_changed()
+        self.win.status(f"face {name!r}: {len(faces.faces[name])} plane(s)")
 
     def remove_selected_member(self) -> None:
         from cloudet.registration.named_faces import save_faces
@@ -378,14 +378,14 @@ class FacesPanel:
         save_faces(self._root(), faces)
         self.faces = faces
         self.fill_names()
-        self.win._view_inputs_changed()
+        self.win.view_inputs_changed()
 
     def suggest(self) -> None:
         from cloudet.reduction.multiscan import suggest_face_merges
 
         root = self._root()
         kw = dict(require_overlap=False, max_angle_deg=0.5, max_gap_mm=1.0) if self.overlap_cb.isChecked() else {}
-        self.suggestions = self.win._compute_with_pump(
+        self.suggestions = self.win.compute_with_pump(
             lambda: suggest_face_merges(root, phases=("register", "measure"), **kw))
         t = self.suggest_table
         t.setRowCount(len(self.suggestions))
@@ -394,7 +394,7 @@ class FacesPanel:
                     f"{s['centre_distance_mm']:.0f}", f"{s['overlap'] * 100:.0f}%", f"{s['ratio']:+.2f}")
             for j, v in enumerate(vals):
                 t.setItem(i, j, QTableWidgetItem(v))
-        self.win._status(f"{len(self.suggestions)} candidate(s): check them, then add the ones that are one face")
+        self.win.status(f"{len(self.suggestions)} candidate(s): check them, then add the ones that are one face")
 
     def add_suggestion(self) -> None:
         row = self.suggest_table.currentRow()
@@ -442,9 +442,9 @@ class FacesPanel:
                     child.setForeground(4, QBrush(QColor("#b91c1c")))
                     warnings.append(f"{name}: {m.label} {'was refitted since it was named' if status == 'changed' else 'is gone'}")
                 top.addChild(child)
-            if self.win._ms_root is not None:
+            if self.win.project_root is not None:
                 try:
-                    rows = compare_members(self.win._ms_root, faces, name, self.planes)
+                    rows = compare_members(self.win.project_root, faces, name, self.planes)
                 except (OSError, ValueError, KeyError):
                     rows = []
                 for r in rows:
@@ -490,7 +490,7 @@ class FacesPanel:
 
         root = self._root()
         recipe = recipe_from_faces(self.faces, [a, b])
-        r = self.win._compute_with_pump(lambda: face_relation(root, recipe, a, b))
+        r = self.win.compute_with_pump(lambda: face_relation(root, recipe, a, b))
 
         def f(v, scale=1.0):
             return "—" if v is None else f"{v * scale:.0f}"
@@ -512,9 +512,9 @@ class FacesPanel:
         plotter = self.win.plotter
         if plotter is None:
             return
-        cur = self.win._ms_current
+        cur = self.win.open_scan
         tf = self.win.scans_panel._ms_transforms
-        on = self.layer_cb is not None and self.layer_cb.isChecked() and self.win._ms_phase == "measure"
+        on = self.layer_cb is not None and self.layer_cb.isChecked() and self.win.phase == "measure"
         shown = self.shown_scans() if on else []
         keys = sorted(k for k in self.planes if k[0] in shown and k[0] in tf)
         key = None if not keys or cur not in tf else (tuple(keys), id(self.faces), cur, id(tf),
@@ -556,8 +556,8 @@ class FacesPanel:
     def on_workspace(self, workspace: str) -> None:
         """Back in Measure: the planes of shown scans whose groups changed (a refit in Mark) are read
         again and the names checked against them (once the dock has read any)."""
-        if workspace == "measure" and self._signatures and self.win._ms_root is not None:
+        if workspace == "measure" and self._signatures and self.win.project_root is not None:
             self.refresh()
 
     def wants_pick(self) -> bool:
-        return self.select_btn is not None and self.select_btn.isChecked() and self.win._ms_phase == "measure"
+        return self.select_btn is not None and self.select_btn.isChecked() and self.win.phase == "measure"

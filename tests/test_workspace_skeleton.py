@@ -63,7 +63,7 @@ class _Groups(GroupsStandIn):
         win = self.win
         win.tree.clear()
         for sid in win.scans_panel.project_scan_ids():
-            open_ = sid == win._ms_current
+            open_ = sid == win.open_scan
             row = QTreeWidgetItem([f"{sid}  (open)" if open_ else sid, ""])
             row.setData(0, Qt.UserRole, ("scan", sid))
             if open_:
@@ -116,16 +116,16 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.scans_panel._ms_setup(root)
         self.workspace_panel._build_workspace_chrome()
 
-    def _status(self, msg):
+    def status(self, msg):
         pass
 
-    def _guard(self, fn, *, busy=True):
+    def guard(self, fn, *, busy=True):
         return fn()
 
     def _update_source_meta(self):
         pass
 
-    def _sync_action_states(self):
+    def sync_action_states(self):
         pass
 
 
@@ -167,14 +167,14 @@ def test_workspace_dock_matrix(ws_win, qapp):
 
     ws_win.workspace_panel._ws_set(WS_REGISTER, confirm=False)
     qapp.processEvents()
-    assert ws_win._ms_phase == PHASE_REGISTER  # same data folder as Mark
+    assert ws_win.phase == PHASE_REGISTER  # same data folder as Mark
     assert ws_win.registration_dock.isVisibleTo(ws_win)
     assert not ws_win.markers_dock.isVisibleTo(ws_win)
     assert not ws_win.uv_dock.isVisibleTo(ws_win)
 
     ws_win.workspace_panel._ws_set(WS_MEASURE, confirm=False)
     qapp.processEvents()
-    assert ws_win._ms_phase == PHASE_MEASURE
+    assert ws_win.phase == PHASE_MEASURE
     assert ws_win.uv_dock.isVisibleTo(ws_win) and ws_win.measure_dock.isVisibleTo(ws_win)
     assert not ws_win.markers_dock.isVisibleTo(ws_win)
 

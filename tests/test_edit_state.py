@@ -22,8 +22,8 @@ MODEL_OWNED = {
     "_active_plane_index",
     "_active_circle_index",
     "_active_cylinder_index",
-    "_ms_current",
-    "_ms_phase",
+    "open_scan",
+    "phase",
 }
 
 

@@ -153,7 +153,7 @@ class EditStateMixin(WindowState):
         if model is None:
             return []
         dirty = sorted({sid for ph in PHASES for sid in model.dirty_sids(phase=ph)})
-        if dirty and self._ms_root is None:
+        if dirty and self.project_root is None:
             return [self.project_dir.name]
         return dirty
 
@@ -273,10 +273,10 @@ class EditStateMixin(WindowState):
     def _render_edit_state_now(self, change) -> None:
         self.groups_panel.refresh_tree()
         self.uv_panel.show_uv_for_selection()
-        self._view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
+        self.view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
         self.reduction_panel.fill_bind_combo()
-        self._sync_action_states()
-        if self._ms_root is not None:
+        self.sync_action_states()
+        if self.project_root is not None:
             self.scans_panel._ms_on_edit_state_changed(change)
         self._report_unreadable_groups()
 
@@ -299,7 +299,7 @@ class EditStateMixin(WindowState):
             f"and are not shown. Their files are kept as they are; saving does not "
             f"delete or reuse them.\n\n{lines}"
         )
-        self._status(f"{len(doc.unreadable)} unreadable group(s) kept on disk")
+        self.status(f"{len(doc.unreadable)} unreadable group(s) kept on disk")
         QTimer.singleShot(0, lambda: QMessageBox.warning(self, "Unreadable groups", msg))
 
 
