@@ -1007,14 +1007,18 @@ def _run_check(project: Path) -> int:
 
 def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
     """The leave-one-out test of the registration ``doc``: a summary per kind and the suspect
-    observations, most suspect first (photogrammetry points; with ``all_kinds`` also cones and stickers)."""
+    observations, most suspect first (photogrammetry points and ICP edges; with ``all_kinds`` also cones
+    and stickers)."""
     from cloudet.registration.tables import LEVEL_WORDS, test_counts
 
     counts = test_counts(doc)
-    kinds = ("photogrammetry", "cones", "stickers") if all_kinds else ("photogrammetry",)
+    kinds = ("photogrammetry", "cones", "stickers", "edges") if all_kinds else ("photogrammetry", "edges")
     rows = []
     for p in (doc.get("photogrammetry") or {}).get("points", []):
         rows.append(("photogrammetry", f"{p['name']} (sticker {p['marker']})", p.get("test")))
+    for e in doc.get("edges", []):
+        if e.get("used"):
+            rows.append(("edges", f"{e['source']}–{e['target']}", e.get("test")))
     if all_kinds:
         for o in doc.get("observations", []):
             kind = "stickers" if o.get("kind") == "sticker" else "cones"

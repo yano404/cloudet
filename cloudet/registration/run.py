@@ -36,7 +36,7 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.project.store import RegistrationParams
 from cloudet.registration._jsonio import read_json, write_json_atomic
-from cloudet.registration.adjust import Adjustment, UndeterminedScans, adjust
+from cloudet.registration.adjust import Adjustment, UndeterminedScans, adjust, edge_prediction_test
 from cloudet.registration.icp import IcpResult, pair_icp
 from cloudet.registration.markers import MarkerSet, load_markers
 from cloudet.registration.edge_cache import reusable_edges, same_cloud, scan_cloud_identity
@@ -974,7 +974,8 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
                 "target": p[1],
                 "used": ok,
                 **({"reason": why} if why else {}),
-                **({"chi2": round(float(used[p].chi2), 4), "dof": int(used[p].dof)} if p in used else {}),
+                **({"chi2": round(float(used[p].chi2), 4), "dof": int(used[p].dof),
+                    "test": _test(used[p].test)} if p in used else {}),
             }
             for p, (ok, why) in res.edge_status.items()
         ],
@@ -1106,13 +1107,15 @@ def _similarity_columns(b: Adjustment) -> int:
     return b.covariance.shape[0] - 6 * len(b.scan_columns) - 3 * len(b.marker_columns)
 
 
-def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photogrammetry", "cones", "stickers"),
+def leave_one_out(root: str | Path, params: RegistrationParams, *,
+                  kinds=("photogrammetry", "cones", "stickers", "edges"),
                   progress: Callable[[str, float], None] | None = None,
                   cancelled: Callable[[], bool] | None = None, save: bool = True) -> dict | None:
     """The exact leave-one-out test of every observation of the adjustment in use (its settings and
     scans left out, :func:`in_use`): adjusted again without it, variance components estimated again.
-    Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test}}
-    (tests as saved: chi2, dof, p, level, "exact": true) and saves it; None when cancelled."""
+    Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test},
+    "edges": {"source/target": test}} (tests as saved: chi2, dof, p, level, "exact": true) and saves it;
+    None when cancelled."""
     from dataclasses import replace as dc_replace
 
     from cloudet.registration.se3 import skew
@@ -1141,11 +1144,27 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photo
             k = "stickers" if o.kind == STICKER_CLASS else "cones"
             if k in kinds and (o.scan, o.marker) in testable:  # nothing else checks the others
                 jobs.append((k, i))
+    if "edges" in kinds:
+        tested_edges = {(e.source, e.target) for e in full.edges if e.test is not None}
+        jobs += [("edges", i) for i, e in enumerate(inp.edges) if (e.source, e.target) in tested_edges]
     out = {"version": LEAVE_ONE_OUT_VERSION, "adjustment_id": doc.get("adjustment_id"),
-           "adjustment_created": doc.get("created"), "photogrammetry": {}, "observations": {}}
+           "adjustment_created": doc.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
     for step, (kind, i) in enumerate(jobs):
         if cancelled is not None and cancelled():
             return None
+        if kind == "edges":
+            e = inp.edges[i]
+            if progress is not None:
+                progress(f"edge {e.source}–{e.target} left out", step / len(jobs))
+            try:
+                b = dc_replace(inp, edges=inp.edges[:i] + inp.edges[i + 1:]).adjust(used, **start)
+            except ValueError:
+                continue  # without it a scan is undetermined: not tested
+            ws = b.classes["edges"].weight_scale if "edges" in b.classes else 1.0
+            t = edge_prediction_test(b, e, ws)
+            if t is not None:
+                out["edges"][f"{e.source}/{e.target}"] = {**_test(t), "exact": True}
+            continue
         if kind == "photogrammetry":
             r = full.photogrammetry.residuals[i]
             j = photo.names.index(r.name)

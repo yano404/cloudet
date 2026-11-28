@@ -60,6 +60,7 @@ __all__ = [
     "Adjustment",
     "ClassStats",
     "EdgeResidual",
+    "edge_prediction_test",
     "ObservationResidual",
     "OutlierTest",
     "PairEdge",
@@ -288,6 +289,7 @@ class EdgeResidual:
     residual: np.ndarray  # (omega, t) about the adjustment origin
     chi2: float
     dof: int
+    test: OutlierTest | None = None  # Baarda's test of the edge's 6 numbers (None: nothing else checks it)
 
 
 @dataclass(frozen=True)
@@ -713,10 +715,10 @@ def adjust(
         )
 
     edge_res = []
-    for (si, sj, Tij, H) in edges_s:
+    for (si, sj, Tij, H), tst in zip(edges_s, _edge_tests(Ninv, T, edges_s, scan_col, scale)):
         e = _edge_error(T[si], Tij, T[sj])
         edge_res.append(
-            EdgeResidual(si, sj, e, float(e @ (scale[EDGES] * H) @ e), _rank(H))
+            EdgeResidual(si, sj, e, float(e @ (scale[EDGES] * H) @ e), _rank(H), tst)
         )
     obs_tests = _observation_tests(Ninv, T, X, obs_s, obs_parts, obs_dir, scan_col, marker_col, scale)
     photo_tests = _photo_tests(Ninv, X, ph, marker_col, scale) if ph is not None else []
@@ -849,6 +851,65 @@ def _observation_tests(Ninv, T, X, obs_s, obs_parts, obs_dir, scan_col, marker_c
         M = W - WJ @ Ninv[np.ix_(cols, cols)] @ WJ.T
         out.append(_group_test(0.5 * (M + M.T), W @ r, W))
     return out
+
+
+def _edge_tests(Ninv, T, edges_s, scan_col, scale) -> list:
+    """The leave-one-out test of every ICP edge (v2.3 E on edges): its 6×6 block against the rest,
+    every weight kept (:class:`OutlierTest` or None)."""
+    out = []
+    for si, sj, Tij, H in edges_s:
+        e = _edge_error(T[si], Tij, T[sj])
+        W = scale[EDGES] * H
+        A = _adjoint(np.linalg.inv(T[sj]))
+        cols, blocks = [], []
+        if si in scan_col:
+            cols += range(scan_col[si], scan_col[si] + 6)
+            blocks.append(A)
+        if sj in scan_col:
+            cols += range(scan_col[sj], scan_col[sj] + 6)
+            blocks.append(-A)
+        if not cols:
+            out.append(None)
+            continue
+        WJ = W @ np.hstack(blocks)
+        M = W - WJ @ Ninv[np.ix_(cols, cols)] @ WJ.T
+        out.append(_group_test(0.5 * (M + M.T), W @ e, W))
+    return out
+
+
+def edge_prediction_test(b: Adjustment, edge: PairEdge, weight_scale: float = 1.0) -> OutlierTest | None:
+    """The edge against adjustment ``b`` made without it (the exact leave-one-out test): its gap
+    ``log(Tj⁻¹ Ti Tij⁻¹)`` over its covariance (``information`` / ``weight_scale``) plus the
+    prediction's (J Q Jᵀ). The twist is taken about the edge's own information origin, so its
+    information applies as given. Directions the edge does not observe are left out (its rank)."""
+    from scipy.stats import chi2 as chi2_dist
+
+    if edge.source not in b.transforms or edge.target not in b.transforms:
+        return None
+    p = np.asarray(edge.information_origin, dtype=np.float64)
+    Ti, Tj = b.transforms[edge.source], b.transforms[edge.target]
+    gap = _edge_error(_conj(Ti, p), _conj(edge.transform, p), _conj(Tj, p))
+    H = weight_scale * edge.information
+    w, U = np.linalg.eigh(0.5 * (H + H.T))
+    seen = w > w.max() * 1e-12 if w.size and w.max() > 0 else np.zeros(6, dtype=bool)
+    if not seen.any():
+        return None
+    # a common-frame correction twist about b.origin (as b.covariance's columns), seen in the target's frame about p
+    A = _adjoint(translate(-p) @ np.linalg.inv(Tj) @ translate(b.origin))
+    n = b.covariance.shape[0]
+    J = np.zeros((6, n))
+    if edge.source in b.scan_columns:
+        c = b.scan_columns[edge.source]
+        J[:, c : c + 6] += A
+    if edge.target in b.scan_columns:
+        c = b.scan_columns[edge.target]
+        J[:, c : c + 6] -= A
+    Us = U[:, seen]  # the observed directions
+    C = np.diag(1.0 / w[seen]) + Us.T @ J @ b.covariance @ J.T @ Us
+    g = Us.T @ gap
+    x2 = float(g @ np.linalg.solve(C, g))
+    dof = int(seen.sum())
+    return OutlierTest(x2, dof, float(chi2_dist.sf(x2, dof)))
 
 
 def _photo_tests(Ninv, X, ph, marker_col, scale) -> list:

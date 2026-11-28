@@ -41,8 +41,7 @@ _RANK = {"strong": 2, "suspect": 1, "ok": 0}
 def judgement(test: dict | None) -> tuple[str, str, tuple]:
     """A saved test as (words, tooltip, sort key: most suspect first when sorted descending)."""
     if not test:
-        return ("—", "Not tested: nothing else checks this observation (no other observation of its marker).",
-                (-1, 0.0))
+        return ("—", "Not tested: nothing else checks this observation.", (-1, 0.0))
     words = LEVEL_WORDS.get(test.get("level"), test.get("level", ""))
     how = ("Adjusted again without it, variance components estimated again (Check)" if test.get("exact") else
            "Left out with every weight kept (the update formula, at Adjust; Check adjusts again without each)")
@@ -81,6 +80,9 @@ def with_exact(doc: dict | None, loo: dict | None) -> dict | None:
     exact = loo.get("observations", {})
     out["observations"] = [{**o, "test": pick(exact.get(f"{o['scan']}/{o['marker']}"), o.get("test"))}
                            for o in doc.get("observations", [])]
+    exact = loo.get("edges", {})
+    out["edges"] = [{**e, "test": pick(exact.get(f"{e['source']}/{e['target']}"), e.get("test"))}
+                    if e.get("used") else e for e in doc.get("edges", [])]
     return out
 
 
@@ -91,14 +93,17 @@ def worst(tests) -> dict | None:
 
 
 def test_counts(doc: dict | None) -> dict:
-    """``{"photogrammetry"|"cones"|"stickers": {"strong": n, "suspect": n, "tested": n}}``."""
-    out = {k: {"strong": 0, "suspect": 0, "tested": 0} for k in ("photogrammetry", "cones", "stickers")}
+    """``{"photogrammetry"|"cones"|"stickers"|"edges": {"strong": n, "suspect": n, "tested": n}}``."""
+    out = {k: {"strong": 0, "suspect": 0, "tested": 0} for k in ("photogrammetry", "cones", "stickers", "edges")}
     if not doc:
         return out
     for p in (doc.get("photogrammetry") or {}).get("points", []):
         _count(out["photogrammetry"], p.get("test"))
     for o in doc.get("observations", []):
         _count(out["stickers" if o.get("kind") == STICKER else "cones"], o.get("test"))
+    for e in doc.get("edges", []):
+        if e.get("used"):
+            _count(out["edges"], e.get("test"))
     return out
 
 

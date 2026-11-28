@@ -827,7 +827,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QPlain
 from cloudet.project.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
 from cloudet.ui.edit_state import EditStateMixin  # noqa: E402
-from cloudet.ui.registration_panel import SC, SCAN_COLUMNS, RegistrationPanel  # noqa: E402
+from cloudet.ui.registration_panel import EC, SC, SCAN_COLUMNS, RegistrationPanel  # noqa: E402
 from cloudet.ui.scans_panel import MultiScanPanel  # noqa: E402
 from panel_stubs import (  # noqa: E402
     GroupsStandIn,
@@ -894,10 +894,10 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert not win.registration_dock.isHidden()
     assert win.registration_panel._rg_params() == PARAMS
     assert win.registration_panel.rg_edge_table.rowCount() == 3
-    assert {win.registration_panel.rg_edge_table.item(i, 2).text() for i in range(3)} == {"yes"}
+    assert {win.registration_panel.rg_edge_table.item(i, EC["Used"]).text() for i in range(3)} == {"yes"}
 
     win.registration_panel.rg_inputs["min_inliers"].setValue(10**8 - 1)
-    assert {win.registration_panel.rg_edge_table.item(i, 2).text() for i in range(3)} == {"no"}
+    assert {win.registration_panel.rg_edge_table.item(i, EC["Used"]).text() for i in range(3)} == {"no"}
     assert "0 used" in win.registration_panel.rg_edge_summary.text()
     asked = []
     win.registration_panel._rg_ask_leave_out = lambda scans, params: asked.append(scans) or False
@@ -917,6 +917,25 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert texts["a"][0] == "a  ★" and texts["a"][2] == "0 (fixed)" and float(texts["b"][1]) > 0.1
     assert "Last adjustment" in win.registration_panel.rg_summary.text()
     assert win.scans_panel.sc_reg_cb.isEnabled()
+    # the edges' leave-one-out test: quick at Adjust, saved, in the Judgement column and the summary
+    doc_edges = [e for e in load_registration(root)["edges"] if e.get("used")]
+    assert doc_edges and all(e["test"] is None or e["test"]["dof"] >= 1 for e in doc_edges)
+    et = win.registration_panel.rg_edge_table
+    tested = [e for e in doc_edges if e["test"]]
+    assert tested, doc_edges  # the markers check the edges here
+    judged = {et.item(i, EC["Judgement"]).text() for i in range(et.rowCount())}
+    assert all(j.endswith("(quick)") or j in ("—", "") for j in judged) and (not tested or any(
+        j.endswith("(quick)") for j in judged))
+    if tested:
+        assert "Leave-one-out (quick" in win.registration_panel.rg_edge_summary.text()
+        from cloudet.registration.run import leave_one_out
+
+        res = leave_one_out(root, load_settings(root).registration, kinds=("edges",))
+        assert set(res["edges"]) == {f"{e['source']}/{e['target']}" for e in tested}
+        win.registration_panel.reload_registration()
+        judged = [et.item(i, EC["Judgement"]).text() for i in range(et.rowCount())]
+        assert any(j in ("ok", "suspect", "strongly suspect") for j in judged)
+        assert et.item(0, EC["Test χ²"]).toolTip().startswith("χ²")
 
     win.model.open_scan("b")
     assert win.scans_panel._ms_overlay_matrix("c") is None  # not checked: as exported
@@ -1665,7 +1684,7 @@ def test_the_dock_tables_choose_their_columns_and_fit_the_names_of_opened_rows(q
     assert t.header().sectionSize(0) >= fm.horizontalAdvance(child) + 2 * t.indentation()
     assert t.header().sectionSize(0) < 150
     et = panel.rg_edge_table
-    assert [et.horizontalHeaderItem(i).text() for i in range(4)] == ["Source", "Target", "Used", "χ²/dof"]
+    assert [et.horizontalHeaderItem(i).text() for i in range(5)] == ["Source", "Target", "Judgement", "Test χ²", "Used"]
     assert EC["Source scan"] == 0 and et.horizontalHeader().contextMenuPolicy() == Qt.CustomContextMenu
 
 

@@ -141,6 +141,12 @@ STICKER_COLUMNS = (
 EDGE_COLUMNS = (
     ("Source scan", "ICP moved this scan onto the target."),
     ("Target scan", "The scan the source was moved onto."),
+    ("Judgement", "Leave-one-out test of the edge: left out, the other observations predict the two scans' "
+                  "relative pose; suspect when the edge's gap to that prediction is unlikely (p < 1 %), strongly "
+                  "suspect below 0.1 %. Its 6 numbers (rotation, translation) are judged together, only in the "
+                  "directions the edge observes. Nothing is excluded by it."),
+    ("Test χ²", "The leave-one-out test's χ² (its dof in the tooltip): the gap to the prediction over its "
+                "predicted error."),
     ("Used", "Whether Adjust uses this edge with the settings above."),
     ("χ²/dof", "The edge's misfit in the adjustment in use: χ² over its degrees of freedom (≈ 1 when its stated "
                "noise is right)."),
@@ -543,8 +549,8 @@ class RegistrationPanel:
         self.rg_check_btn = QPushButton("Check")
         self.rg_check_btn.setObjectName("secondaryBtn")
         self.rg_check_btn.setToolTip(
-            "The leave-one-out test, exactly: adjust again without each photogrammetry point and each marker "
-            "observation (variance components estimated again) and judge it against that prediction (a minute or "
+            "The leave-one-out test, exactly: adjust again without each photogrammetry point, each marker "
+            "observation and each used ICP edge (variance components estimated again) and judge it against that prediction (a minute or "
             "two, in the background). Adjust's own judgements (marked quick) keep every weight as it was.")
         self.rg_check_btn.clicked.connect(lambda: self.win._guard(self._rg_check, busy=False))
         btns.addWidget(self.rg_check_btn)
@@ -969,7 +975,7 @@ class RegistrationPanel:
         edges = self._rg_edges
         params = self._rg_params()
         recs = [r for r in edges.records.values() if r.status != "no_overlap"] if edges else []
-        used_doc = {(e["source"], e["target"]): e for e in (self.win._rg_doc or {}).get("edges", [])}
+        used_doc = {(e["source"], e["target"]): e for e in (self._rg_tested_doc() or {}).get("edges", [])}
         t.setSortingEnabled(False)
         t.clearContents()
         t.setRowCount(len(recs))
@@ -991,6 +997,19 @@ class RegistrationPanel:
                 "χ²/dof": _cell(_num(chi, "{:.2f}"), chi, grey=g, right=True),
                 "Note": _cell(why or rec.message, grey=g),
             }
+            test = d.get("test") if d.get("used") else None
+            words, tip, key = tables.judgement(test) if d.get("used") else ("", "", (-2, 0.0))
+            judge = _cell(words, key, tip=tip, grey=g or bool((test or {}).get("stale")))
+            if test and not g and not test.get("stale") and test.get("level") in LEVEL_COLOURS:
+                judge.setForeground(QBrush(LEVEL_COLOURS[test["level"]]))
+            if test and test.get("stale"):
+                f = judge.font()
+                f.setItalic(True)
+                judge.setFont(f)
+            cells["Judgement"] = judge
+            x2 = None if not test else float(test["chi2"])
+            cells["Test χ²"] = _cell(_num(x2, "{:.1f}"), x2, grey=g, right=True,
+                                     tip="" if not test else f"χ² {x2:.1f} with {test['dof']} dof, p = {test['p']:.2g}")
             cells["Source scan"].setData(Qt.UserRole, (rec.source, rec.target))
             for name, it in cells.items():
                 t.setItem(i, EC[name], it)
@@ -1000,8 +1019,11 @@ class RegistrationPanel:
             self.rg_edge_summary.setText("No edges yet (Compute edges).")
         else:
             n_ov = sum(1 for r in edges.records.values() if r.status != "no_overlap")
+            c = tables.test_counts(self._rg_tested_doc())["edges"]
+            judged = (f" Leave-one-out ({self._rg_check_words()}): {_suspects(c)} of {c['tested']} used edges."
+                      if c["tested"] else "")
             self.rg_edge_summary.setText(f"{len(edges.records)} pairs: {n_ov} overlap, {n_ok} used with these "
-                                         "settings. Select a row to see the two scans and their overlap.")
+                                         f"settings.{judged} Select a row to see the two scans and their overlap.")
         self.rg_tabs.setTabText(3, f"ICP edges ({n_ok} used)" if edges and edges.records else "ICP edges")
 
     def _rg_fill_scans(self) -> None:
@@ -1393,12 +1415,13 @@ class RegistrationPanel:
         self._rg_loo = load_leave_one_out(self.win._ms_root, self.win._rg_doc, old=True)
         self._rg_fill_cones()
         self._rg_fill_stickers()
+        self._rg_fill_edges()
         self._rg_fill_summary()
         self._rg_sync_buttons()
         c = tables.test_counts(self._rg_tested_doc())
         self.win._status("checked (each observation left out, adjusted again): photogrammetry "
                          f"{_suspects(c['photogrammetry'])}, cones {_suspects(c['cones'])}, "
-                         f"stickers {_suspects(c['stickers'])}")
+                         f"stickers {_suspects(c['stickers'])}, ICP edges {_suspects(c['edges'])}")
 
     def _rg_adjust(self) -> None:
         if self.win._ms_root is None:
@@ -1427,8 +1450,11 @@ class RegistrationPanel:
         note = ("; hand-entered markers not exported yet are not used (Export markers…)"
                 if self.win.scans_panel.markers_unexported() else "")
         left = f"; left out (no position): {', '.join(res.excluded)}" if res.excluded else ""
-        c = tables.test_counts(self.win._rg_doc)["photogrammetry"]
-        sus = f"; photogrammetry: {_suspects(c)} (quick; Check for the exact test)" if c["tested"] else ""
+        counts = tables.test_counts(self.win._rg_doc)
+        c, ce = counts["photogrammetry"], counts["edges"]
+        sus = f"; photogrammetry: {_suspects(c)}" if c["tested"] else ""
+        sus += f"; ICP edges: {_suspects(ce)}" if ce["tested"] else ""
+        sus += " (quick; Check for the exact test)" if sus else ""
         self.win._status(f"adjusted {len(res.adjustment.scans)} scans from {n_obs} marker observations "
                          f"and {n_used} edges{left}{sus}{note}")
 
