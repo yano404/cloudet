@@ -1,0 +1,146 @@
+"""Every kind of observation gives the same answer whatever the frame (design notes code review, item 2).
+
+For each kind — cones, stickers (normal and in-face parts, with the photogrammetry), ICP edges, the
+photogrammetry — the adjustment is made with another scan fixed, about another origin and, where it
+applies, in the photogrammetry frame: the scans' relative poses, the covariance of a point seen from
+two scans, and every leave-one-out test (the quick one and the exact one) must not change.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from cloudet.registration import adjust
+from cloudet.registration.adjust import edge_prediction_test
+from cloudet.registration.observations import MarkerObservation, PhotogrammetryObservations
+from cloudet.registration.scans import ScanSet
+from cloudet.registration.se3 import adjoint_of, translate
+from test_registration_photogrammetry import _photo
+from test_registration_reference import _case
+
+def _kinds():
+    scans, markers, names, xyz, edges = _case()
+    cones = replace(markers, observations=[o for o in markers.observations if o.kind != "sticker"])
+    photo = _photo(names, xyz, fixed_scale=True)
+    # anisotropic, as the delivered CSV's Sigma X/Y/Z: a weight that is not turned into the common frame shows
+    photo = replace(photo, covariance=np.kron(np.eye(len(names)), np.diag([0.05, 0.1, 0.25]) ** 2))
+    return {
+        "cones": dict(scans=scans, markers=cones, edges=(), photo=None),
+        "stickers": dict(scans=scans, markers=markers, edges=(), photo=photo),
+        "edges": dict(scans=scans, markers=cones, edges=edges, photo=None),
+        "photogrammetry": dict(scans=scans, markers=markers, edges=edges, photo=photo),
+    }
+
+
+def _fixed(scans: ScanSet, sid: str) -> ScanSet:
+    return ScanSet([replace(s, fixed=(s.id == sid)) for s in scans.scans])
+
+
+def _frames(case):
+    """The same adjustment in several frames: (label, keyword arguments for adjust)."""
+    out = [("a fixed", dict(scans=case["scans"])), ("b fixed", dict(scans=_fixed(case["scans"], "b"))),
+           ("far origin", dict(scans=case["scans"], origin=[5000.0, -3000.0, 2500.0]))]
+    if case["photo"] is not None:
+        out.append(("photogrammetry frame", dict(scans=case["scans"], photogrammetry_datum=True)))
+    return out
+
+
+def _adjust(case, **kw):
+    # variance components off: their estimate stops within 0.1 % (D41), which would blur the comparison
+    return adjust(kw.pop("scans"), case["markers"], case["edges"], photogrammetry=case["photo"],
+                  variance_components=False, **kw)
+
+
+def _relative(a, s1, s2):
+    return np.linalg.inv(a.transforms[s1]) @ a.transforms[s2]
+
+
+def _relative_covariance(a, s1, s2):
+    """6 × 6 covariance of the relative pose T_s1⁻¹ T_s2, as a twist in s1's exported frame (about its
+    origin): the same whatever the reference."""
+    n = a.covariance.shape[0]
+
+    def block(s):
+        B = np.zeros((6, n))
+        if s in a.scan_columns:
+            k = a.scan_columns[s]
+            B[:, k : k + 6] = np.eye(6)
+        return B
+
+    # a correction ξ (about the origin, common frame) of each scan, seen on the relative pose in s1's frame
+    A = adjoint_of(np.linalg.inv(a.transforms[s1]) @ translate(a.origin))
+    J = A @ (block(s2) - block(s1))
+    return J @ a.covariance @ J.T
+
+
+def _quick(a):
+    q = {f"obs/{o.scan}/{o.marker}": o.test for o in a.observations}
+    q.update({f"edge/{e.source}/{e.target}": e.test for e in a.edges})
+    if a.photogrammetry is not None:
+        q.update({f"photo/{p.name}": p.test for p in a.photogrammetry.residuals})
+    return q
+
+
+def _exact(case, full, **kw):
+    """The exact test of one observation of each kind present (left out, adjusted again)."""
+    out = {}
+    scales = lambda b: {k: c.weight_scale for k, c in b.classes.items()}  # noqa: E731
+    if case["edges"]:
+        b = _adjust(dict(case, edges=list(case["edges"][1:])), **dict(kw))
+        out["edge 0"] = edge_prediction_test(b, case["edges"][0], scales(b).get("edges", 1.0))
+    obs = case["markers"].observations
+    cone = next(i for i, o in enumerate(obs) if o.kind != "sticker")
+    for label, i in (("a cone", cone),) + ((("a sticker", next(i for i, o in enumerate(obs) if o.kind == "sticker")),)
+                                          if case["photo"] is not None else ()):
+        o = obs[i]
+        b = _adjust(dict(case, markers=replace(case["markers"], observations=obs[:i] + obs[i + 1:])), **dict(kw))
+        k = next(k for k in full.kinds if isinstance(k, MarkerObservation) and (k.scan, k.marker) == (o.scan, o.marker))
+        photo = next((p for p in b.kinds if isinstance(p, PhotogrammetryObservations) and p.k), None)
+        point = None
+        if case["photo"] is not None and o.marker in case["photo"].markers:
+            j = case["photo"].markers.index(o.marker)
+            point = (case["photo"].xyz[j], case["photo"].covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3])
+        out[label] = k.prediction_test(b.solution, scales(b), photo, point)
+    return out
+
+
+# Measured differences, all old behaviour (the same before the common form; decisions D55), far below a
+# frame mistake (the photogrammetry weight not turned gave 56 µm, D42):
+# - cones alone: none (1e-12 mm);
+# - another reference with stickers / photogrammetry: relative poses ≈ 0.07 µm, covariances ≈ 0.1 %
+#   (a marker's Jacobian takes the scan's side at the observation and the marker's at its estimate, so a
+#   common motion of everything is not exactly free while residuals remain);
+# - edges about an origin 5 m away: relative poses ≈ 0.26 µm, covariances ≈ 0.14 % (the edge's
+#   Jacobian leaves out the log's own Jacobian, which matters more as the twist's translation grows).
+TOL = dict(rotation=1e-7, translation_mm=5e-4, cov=1e-2, chi2=2e-2)
+
+
+@pytest.mark.parametrize("kind", ["cones", "stickers", "edges", "photogrammetry"])
+def test_the_frame_and_the_origin_change_nothing(kind):
+    case = _kinds()[kind]
+    results = [(label, _adjust(case, **dict(kw)), kw) for label, kw in _frames(case)]
+    ref_label, ref, ref_kw = results[0]
+    ref_quick = _quick(ref)
+    ref_exact = _exact(case, ref, **dict(ref_kw))
+    assert any(t is not None for t in ref_quick.values()) and all(t is not None for t in ref_exact.values())
+    for label, a, kw in results[1:]:
+        tol = TOL
+        for s1, s2 in (("a", "b"), ("b", "c"), ("a", "c")):
+            R, R0 = _relative(a, s1, s2), _relative(ref, s1, s2)
+            np.testing.assert_allclose(R[:3, :3], R0[:3, :3], atol=tol["rotation"], err_msg=label)
+            np.testing.assert_allclose(R[:3, 3], R0[:3, 3], atol=tol["translation_mm"], err_msg=label)
+            C, C0 = _relative_covariance(a, s1, s2), _relative_covariance(ref, s1, s2)
+            np.testing.assert_allclose(C, C0, rtol=tol["cov"], atol=tol["cov"] * np.abs(C0).max(), err_msg=label)
+        quick = _quick(a)
+        assert quick.keys() == ref_quick.keys()
+        for key, t0 in ref_quick.items():
+            t = quick[key]
+            assert (t is None) == (t0 is None), (label, key)
+            if t0 is not None:
+                assert t.chi2 == pytest.approx(t0.chi2, rel=tol["chi2"], abs=tol["chi2"]) and t.dof == t0.dof, (label, key)
+        for key, t0 in _exact(case, a, **dict(kw)).items():
+            r0 = ref_exact[key]
+            assert t0.chi2 == pytest.approx(r0.chi2, rel=tol["chi2"], abs=tol["chi2"]) and t0.dof == r0.dof, (label, key)

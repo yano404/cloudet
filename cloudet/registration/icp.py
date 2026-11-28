@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.registration.adjust import PairEdge, point_to_plane_information
-from cloudet.registration.se3 import apply, translate
+from cloudet.registration.se3 import apply, pose_from_shifted_frames, pose_in_shifted_frames
 
 __all__ = ["IcpResult", "pair_icp"]
 
@@ -142,7 +142,7 @@ def pair_icp(
 
     c = 0.5 * (src.mean(axis=0) + tgt.mean(axis=0))
     T0 = np.eye(4) if init is None else np.asarray(init, dtype=np.float64)
-    init_c = translate(-c) @ T0 @ translate(c)
+    init_c = pose_in_shifted_frames(T0, c)  # ICP works about the pair's centre c
 
     src_pc = _cloud(o3d, src - c)
     tgt_pc = _cloud(o3d, tgt - c)
@@ -204,7 +204,7 @@ def pair_icp(
         H, n_blocks = _correlated_information(p, n, r, H, block_mm, long_sigma_mm)
 
     return IcpResult(
-        transform=translate(c) @ Tc @ translate(-c),
+        transform=pose_from_shifted_frames(Tc, c),
         information=H,
         information_origin=tuple(float(v) for v in c),
         n_correspondences=int(len(corr)),
