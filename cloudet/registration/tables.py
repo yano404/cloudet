@@ -48,23 +48,38 @@ def judgement(test: dict | None) -> tuple[str, str, tuple]:
            "Left out with every weight kept (the update formula, at Adjust; Check adjusts again without each)")
     tip = (f"{how}: the others predict it with a gap of χ² = {test['chi2']:.1f} ({test['dof']} dof, "
            f"p = {test['p']:.2g}) against the predicted error. Suspect below p = 1 %, strongly below 0.1 %.")
-    return words + ("" if test.get("exact") else " (quick)"), tip, (_RANK.get(test.get("level"), 0),
-                                                                    float(test["chi2"]))
+    tag = "" if test.get("exact") else " (quick)"
+    if test.get("stale"):
+        tag = " (old)"
+        now = test.get("now")
+        tip = ("OLD: from a Check of an earlier adjustment, not the one in use (press Check again). " + tip
+               + ("" if not now else f"\nThe adjustment in use, quick: {LEVEL_WORDS.get(now.get('level'), '')} "
+                  f"(χ² = {now['chi2']:.1f}, p = {now['p']:.2g})."))
+    return words + tag, tip, (_RANK.get(test.get("level"), 0), float(test["chi2"]))
 
 
 def with_exact(doc: dict | None, loo: dict | None) -> dict | None:
     """``doc`` (transforms.json's) with the exact check's tests (:func:`cloudet.registration.run.leave_one_out`)
-    in place of the update formula's, where it has them."""
+    in place of the update formula's, where it has them. A check of another adjustment (``loo["stale"]``,
+    :func:`cloudet.registration.run.load_leave_one_out` with ``old``) gives its tests marked stale,
+    with the adjustment's own quick test kept beside as ``now``."""
     if not doc or not loo:
         return doc
+    stale = bool(loo.get("stale"))
+
+    def pick(exact: dict | None, quick: dict | None) -> dict | None:
+        if exact is None:
+            return quick
+        return {**exact, "stale": True, "now": quick} if stale else exact
+
     out = dict(doc)
     ph = doc.get("photogrammetry")
     if ph:
         exact = loo.get("photogrammetry", {})
-        out["photogrammetry"] = {**ph, "points": [{**p, "test": exact.get(p["name"], p.get("test"))}
+        out["photogrammetry"] = {**ph, "points": [{**p, "test": pick(exact.get(p["name"]), p.get("test"))}
                                                   for p in ph.get("points", [])]}
     exact = loo.get("observations", {})
-    out["observations"] = [{**o, "test": exact.get(f"{o['scan']}/{o['marker']}", o.get("test"))}
+    out["observations"] = [{**o, "test": pick(exact.get(f"{o['scan']}/{o['marker']}"), o.get("test"))}
                            for o in doc.get("observations", [])]
     return out
 

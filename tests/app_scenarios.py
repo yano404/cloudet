@@ -1945,10 +1945,14 @@ def review_register(tmp: Path) -> None:
     rp.mean_cb.setChecked(True)
     assert rp.face.datum == ("a", "b", "c") and rp.face is not rp._s_face
     assert abs(rp.gaps["b"].summary["median_um"] - gb["median_um"]) < 5.0
-    assert abs(rp.gaps["a"].summary["median_um"] + 133.0) < 15.0  # a lies a third of 400 µm below P
+    w = dict(zip(rp.face.datum, rp.face.datum_weights))  # each plane weighted by the range bins it covers
+    assert abs(sum(w.values()) - 1.0) < 1e-9 and all(rp.plane_info[k][2] == w[k] for k in w)
+    assert abs(rp.gaps["a"].summary["median_um"] + 400.0 * w["b"]) < 15.0  # a lies b's share of 400 µm below P
     legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
-    assert legend[None].text() == "P: the mean of 3 scans' planes (a, b, c)" and "from P" in legend["a"].text()
-    assert "b: " in legend[None].toolTip() and "mean of 3" in rp.pick_label.text()
+    assert legend[None].text() == ("P: the mean of 3 scans' planes, weighted by area ("
+                                   + ", ".join(f"{k} {w[k] * 100:.0f} %" for k in ("a", "b", "c")) + ")")
+    assert "from P" in legend["a"].text()
+    assert "b: " in legend[None].toolTip() and " bins)" in legend[None].toolTip() and "mean of 3" in rp.pick_label.text()
     rp.mean_cb.setChecked(False)
     assert rp.face is rp._s_face and rp.face.datum == ()
     # the zoomed view: S and the scan with the most bins by default; a legend row chooses the other; "all"
@@ -2119,6 +2123,10 @@ def review_register(tmp: Path) -> None:
     assert win.corner(Qt.BottomRightCorner) == Qt.RightDockWidgetArea
     assert win.registration_dock.height() > 0.8 * win.centralWidget().height() + win.review_dock.height() * 0.8
     assert win.width() <= 1440 or win.review_dock.x() + win.review_dock.width() <= win.registration_dock.x() + 2
+    # 40 % of the width for the tables, as far as Review keeps its minimum (1240 px: about 490 px)
+    room = win.width() - win.review_dock.minimumSizeHint().width() - 8
+    assert win.registration_dock.width() >= min(int(win.width() * 0.4), room) - 6
+    assert win.review_dock.minimumSizeHint().width() <= 760  # Review fits beside it at 1240 px
     # Mark as before
     win.workspace_panel._ws_set("mark", confirm=False)
     APP.processEvents()

@@ -1141,8 +1141,8 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photo
             k = "stickers" if o.kind == STICKER_CLASS else "cones"
             if k in kinds and (o.scan, o.marker) in testable:  # nothing else checks the others
                 jobs.append((k, i))
-    out = {"version": LEAVE_ONE_OUT_VERSION, "adjustment_id": doc.get("adjustment_id"), "photogrammetry": {},
-           "observations": {}}
+    out = {"version": LEAVE_ONE_OUT_VERSION, "adjustment_id": doc.get("adjustment_id"),
+           "adjustment_created": doc.get("created"), "photogrammetry": {}, "observations": {}}
     for step, (kind, i) in enumerate(jobs):
         if cancelled is not None and cancelled():
             return None
@@ -1235,8 +1235,10 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *, kinds=("photo
     return out
 
 
-def load_leave_one_out(root: str | Path, doc: dict | None) -> dict | None:
-    """The saved exact check of the adjustment ``doc`` (None when there is none, or it is another's)."""
+def load_leave_one_out(root: str | Path, doc: dict | None, *, old: bool = False) -> dict | None:
+    """The saved exact check of the adjustment ``doc`` (None when there is none, or it is another's).
+    With ``old``, also another adjustment's check, marked ``"stale": True`` (shown as old, never as
+    the adjustment's own: v2.3 E)."""
     path = leave_one_out_path(root)
     if doc is None or not path.is_file():
         return None
@@ -1244,4 +1246,8 @@ def load_leave_one_out(root: str | Path, doc: dict | None) -> dict | None:
         res = read_json(path)
     except (OSError, ValueError):
         return None
-    return res if res.get("adjustment_id") == doc.get("adjustment_id") and res.get("version") == 1 else None
+    if not isinstance(res, dict) or res.get("version") != LEAVE_ONE_OUT_VERSION:
+        return None
+    if res.get("adjustment_id") == doc.get("adjustment_id"):
+        return res
+    return {**res, "stale": True} if old else None

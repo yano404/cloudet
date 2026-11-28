@@ -104,6 +104,20 @@ def _swatch(colour: str) -> QIcon:
     return QIcon(pix)
 
 
+
+def _thin_ticks(plot, px: float = 46.0) -> None:
+    """The bottom axis's labels at a round step leaving about ``px`` pixels for each (pyqtgraph's own choice
+    crowds four-digit labels on a narrow plot)."""
+    vb = plot.getViewBox()
+    (x0, x1), _ = vb.viewRange()
+    w = float(vb.width())
+    if w <= 0 or not np.isfinite(x1 - x0) or x1 <= x0:
+        return
+    raw = (x1 - x0) / max(2.0, w / px)
+    mag = 10.0 ** np.floor(np.log10(raw))
+    step = next(m * mag for m in (1.0, 2.0, 5.0, 10.0) if m * mag >= raw)
+    plot.getAxis("bottom").setTickSpacing(major=step, minor=step / 2)
+
 class ReviewPanel:
     """Register's scan list, view, Pick and Review dock."""
 
@@ -137,7 +151,7 @@ class ReviewPanel:
         self._s_face = None  # the face with P S's plane (Mark's pick): what the gaps are computed against
         self._s_gaps: dict = {}
         self.mean_plane = False  # v2.3 D: P the mean of the planes of every scan that sees the face
-        self.plane_info: dict = {}  # scan → (its own plane's tilt from P µrad, its height at the centre µm)
+        self.plane_info: dict = {}  # scan → (its plane's tilt from P µrad, height at the centre µm, weight, bins)
         self._pose = None  # the registration's pose covariance (for the gaps' 1σ on the mean plane)
         self.candidates: list[dict] = []
         self.cand_i = 0
@@ -760,8 +774,9 @@ class ReviewPanel:
         self.mean_cb = QCheckBox("P from all scans")
         self.mean_cb.setToolTip("The datum plane P: off, the plane of Mark's pick on the picked scan; on, the mean of "
                                 "the planes of every shown scan that sees the face, each fitted to its own points "
-                                "(robustly, as Mark) and each weighing the same. The scans' gaps to each other "
-                                "hardly change; their heights move.")
+                                "(robustly, as Mark) and weighted by the area it covers (its range bins; the legend's "
+                                "first row gives the weights). The scans' gaps to each other hardly change; their "
+                                "heights move.")
         self.mean_cb.toggled.connect(lambda on: self.win._guard(lambda: self.set_mean_plane(on), busy=False))
         band.addWidget(self.mean_cb)
         band.addSpacing(12)
@@ -779,19 +794,16 @@ class ReviewPanel:
         body = QHBoxLayout()
         body.setSpacing(8)
         left = QVBoxLayout()
-        zh = QHBoxLayout()
-        zt = QLabel("Zoomed")
-        zt.setObjectName("sectionTitle")
-        zt.setToolTip("The zoomed 3D view: the face's points at their heights from P, magnified k times")
-        zh.addWidget(zt)
-        zh.addStretch(1)
+        zh = QHBoxLayout()  # no section titles: the controls sit above their views (Review fits beside the
+        zh.setSpacing(4)    # Registration dock at 1240 px, v2.3)
         self.k_combo = QComboBox()
         from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
 
         for k in ZOOMS:
             self.k_combo.addItem(f"×{k}", k)
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
-        self.k_combo.setToolTip("Heights magnified k times in the zoomed view")
+        self.k_combo.setToolTip("The zoomed 3D view (below): the face's points at their heights from P, magnified "
+                                "k times")
         self.k_combo.currentIndexChanged.connect(lambda _i: self.win._guard(self._k_changed, busy=False))
         zh.addWidget(self.k_combo)
         self.planes_cb = QCheckBox("planes")
@@ -821,6 +833,7 @@ class ReviewPanel:
         self.swap_btn.setFixedWidth(36)
         self.swap_btn.clicked.connect(lambda: self.win._guard(lambda: self.set_swapped(not self.swapped), busy=False))
         zh.addWidget(self.swap_btn)
+        zh.addStretch(1)
         left.addLayout(zh)
         self.zoom_host = QWidget()
         self.zoom_host_lay = QVBoxLayout(self.zoom_host)
@@ -834,10 +847,7 @@ class ReviewPanel:
         body.addLayout(left, 2)
         right = QVBoxLayout()
         ph = QHBoxLayout()
-        pt = QLabel("Projection")
-        pt.setObjectName("sectionTitle")
-        pt.setToolTip("The face as seen at the pick (u right, v up, one scale), with its two sections")
-        ph.addWidget(pt)
+        ph.setSpacing(4)
         ph.addStretch(1)
         for text, axis, delta, tip in (("▲", "v", +1, "Move the horizontal line 5 mm up"),
                                        ("▼", "v", -1, "Move the horizontal line 5 mm down"),
@@ -903,8 +913,15 @@ class ReviewPanel:
             plot.getAxis("left").setWidth(56)
         for plot in (self.proj_plot, self.vsection_plot):
             plot.getAxis("bottom").setHeight(42)
+        vb = self.vsection_plot.getViewBox()  # narrow at 1240 px: fewer labels on its height axis, none overlapping
+        vb.sigRangeChanged.connect(lambda *_: _thin_ticks(self.vsection_plot))
+        vb.sigResized.connect(lambda *_: _thin_ticks(self.vsection_plot))
         self.legend_list = QListWidget()
         self.legend_list.setMinimumSize(100, 60)
+        self.legend_list.setWordWrap(True)  # narrow at 1240 px: rows wrap (P's weights, the scans' gaps)
+        self.legend_list.setTextElideMode(Qt.ElideNone)
+        self.legend_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.legend_list.setResizeMode(QListWidget.Adjust)
         self.legend_list.setFrameShape(QFrame.NoFrame)
         self.legend_list.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 1px 2px; }")
         self.legend_list.setToolTip("")
@@ -1071,7 +1088,7 @@ class ReviewPanel:
 
             parts.append(f"Pick: <b style='color:{self.colour(f.scan)}'>{f.scan}</b> · {f.n_points / 1e6:.1f} M points · "
                          + (f"<span style='color:#b45309'><b>{mad}</b></span>" if warn else mad)
-                         + f" · <b>{datum_words(f).replace('P: ', 'P = ')}</b>")
+                         + f" · <b>{datum_words(f, short=True).replace('P: ', 'P = ')}</b>")
         if self.message:
             parts.append(f"<span style='color:#b45309'>{self.message}</span>")
         if not parts:
@@ -1256,8 +1273,10 @@ class ReviewPanel:
         head.setFlags(Qt.ItemIsEnabled)
         head.setForeground(QColor("#333333"))
         if self.plane_info:
-            head.setToolTip("Each scan's own plane against P (tilt; height at the range's centre):\n" + "\n".join(
-                f"{s}: {t:.0f} µrad, {h:+.0f} µm" for s, (t, h) in self.plane_info.items()))
+            head.setToolTip("P is the mean of the scans' own planes, each weighted by the range bins it covers.\n"
+                            "Each scan's plane against P (weight; tilt; height at the range's centre):\n" + "\n".join(
+                                f"{s}: {w * 100:.0f} % ({k} bins), {t:.0f} µrad, {h:+.0f} µm"
+                                for s, (t, h, w, k) in self.plane_info.items()))
         else:
             head.setToolTip("P is the plane of Mark's pick on the picked scan (P from all scans: the mean of every "
                             "seeing scan's plane).")

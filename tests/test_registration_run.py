@@ -1464,11 +1464,15 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     assert "30 matched" in panel.rg_tabs.tabText(2)
     panel._rg_adjust()
     assert win._rg_doc.get("photogrammetry") is not None
-    cols = [t.headerItem().text(j) for j in range(t.columnCount())]
     assert all(t.headerItem().toolTip(j) for j in range(t.columnCount()))  # every header says what it holds
+    assert t.headerItem().text(SC["Photogrammetry point"]) == "Photo point"  # short; its tooltip names it
+    assert t.headerItem().toolTip(SC["Photogrammetry point"]).startswith("Photogrammetry point: ")
     top = t.topLevelItem(0)
-    row = {c: top.text(j) for j, c in enumerate(cols)}
+    row = {c: top.text(j) for c, j in SC.items()}
     assert row["Photogrammetry residual normal µm"] != "" and row["State"] == "auto"
+    n, tg = float(row["Photogrammetry residual normal µm"]), float(row["Photogrammetry residual in face µm"])
+    assert float(row["|Residual| µm"]) == pytest.approx(np.hypot(n, tg), abs=1.0)
+    assert float(top.child(0).text(SC["|Residual| µm"])) >= 0
     assert row["Judgement"] in ("ok (quick)", "suspect (quick)", "strongly suspect (quick)")  # Adjust's update formula
     panel._rg_check(wait=True)              # the exact test, in the background
     qapp.processEvents()
@@ -1485,6 +1489,18 @@ def test_registration_dock_imports_matches_and_adjusts_with_photogrammetry(qapp,
     assert next(p for p in load_matches(root).pairs if p.photo == photo).excluded
     panel._rg_adjust()
     assert photo not in {d["name"] for d in win._rg_doc["photogrammetry"]["points"]}
+    # the Check was the earlier adjustment's: shown, but marked old (v2.3 E), in the column and the summaries
+    assert panel._rg_loo["stale"] and panel.rg_check_btn.text() == "Check (old)"
+    assert "Check: OLD" in panel.rg_summary.text() and "OLD Check" in panel.rg_photo_summary.text()
+    other = next(t.topLevelItem(k) for k in range(t.topLevelItemCount())
+                 if t.topLevelItem(k).text(SC["State"]) == "auto")
+    assert other.text(SC["Judgement"]).endswith(" (old)") and other.toolTip(SC["Judgement"]).startswith("OLD")
+    assert other.font(SC["Judgement"]).italic()
+    panel._rg_restore()                     # the checked adjustment back: its own Check again
+    assert panel._rg_check_state() == "exact" and panel.rg_check_btn.text() == "Check ✓"
+    assert "Check: done for this adjustment" in panel.rg_summary.text()
+    panel._rg_restore()
+    assert panel._rg_check_state() == "old"
     item = next(t.topLevelItem(k) for k in range(t.topLevelItemCount()) if t.topLevelItem(k).text(SC["Photogrammetry point"]) == photo)
     assert item.text(SC["State"]) == "excluded" and item.text(SC["Judgement"]) == ""
     t.itemDoubleClicked.emit(item, 0)       # and back
@@ -1621,6 +1637,38 @@ def test_registration_dock_chooses_the_reference_sorts_and_shows_rows_in_3d(qapp
     assert len(f["points"]) == 1 and set(f["scans"]) == {"a", "b", "c"} and f["fit"] == "points"
 
 
+def test_the_dock_tables_choose_their_columns_and_fit_the_names_of_opened_rows(qapp, tmp_path):
+    """v2.3 (1240 px): a header's context menu hides or shows each column but the first; a tree's first
+    column fits the scans' names under their markers, opened or not; edges by their (full) names."""
+    from cloudet.ui.registration_panel import EC, column_menu
+
+    root, _truth, win, csv = _photo_dock(tmp_path)
+    panel = win.registration_panel
+    panel.rg_inputs["photogrammetry_units"].setCurrentText("m")
+    panel._rg_photo_import(csv)
+    panel._rg_adjust()
+    panel._rg_photo_match()
+    panel._rg_adjust()
+    t = panel.rg_photo_tree
+    assert t.header().contextMenuPolicy() == Qt.CustomContextMenu
+    menu = column_menu(t)
+    acts = {a.text(): a for a in menu.actions()}
+    assert "Sticker" not in acts and acts["Seen by"].isChecked() and len(acts) == t.columnCount() - 1
+    acts["Seen by"].setChecked(False)
+    assert t.header().isSectionHidden(SC["Seen by"])
+    assert not column_menu(t).actions()[SC["Seen by"] - 1].isChecked()
+    acts["Seen by"].setChecked(True)
+    assert not t.header().isSectionHidden(SC["Seen by"])
+    fm = t.fontMetrics()
+    child = max((t.topLevelItem(k).child(j).text(0) for k in range(t.topLevelItemCount())
+                 for j in range(t.topLevelItem(k).childCount())), key=fm.horizontalAdvance)
+    assert t.header().sectionSize(0) >= fm.horizontalAdvance(child) + 2 * t.indentation()
+    assert t.header().sectionSize(0) < 150
+    et = panel.rg_edge_table
+    assert [et.horizontalHeaderItem(i).text() for i in range(4)] == ["Source", "Target", "Used", "χ²/dof"]
+    assert EC["Source scan"] == 0 and et.horizontalHeader().contextMenuPolicy() == Qt.CustomContextMenu
+
+
 def test_points_matched_to_no_sticker_stay_last_whatever_the_sorting(qapp, tmp_path):
     from cloudet.registration.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
 
@@ -1642,7 +1690,7 @@ def test_points_matched_to_no_sticker_stay_last_whatever_the_sorting(qapp, tmp_p
         for order in (Qt.AscendingOrder, Qt.DescendingOrder):
             t.sortItems(col, order)
             last = t.topLevelItem(t.topLevelItemCount() - 1)
-            assert last.text(0) == "Not matched (1)", (col, order)
+            assert last.text(0) == "Unmatched" and last.text(SC["Photogrammetry point"]) == "1 point", (col, order)
     ch = last.child(0)
     assert ch.text(SC["Photogrammetry point"]) == "ZZ_FAR" and ch.text(SC["Sticker"]) == truth[pts.points[0].name]
     assert 49_000 < float(ch.text(SC["Distance at match µm"])) < 51_000  # µm to the nearest sticker

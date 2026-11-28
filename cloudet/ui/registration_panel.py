@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QProgressBar,
     QPushButton,
     QSpinBox,
@@ -123,6 +124,9 @@ STICKER_COLUMNS = (
                   "strongly suspect below 0.1 %. The prediction's error counts the point's σ (times its variance "
                   "factor) and the sticker's. Nothing is excluded by it: double-click to exclude."),
     ("Photogrammetry point", "The photogrammetry point matched to this sticker."),
+    ("|Residual| µm", "The size of the residual. On a sticker's row: its photogrammetry point moved into the common "
+                      "frame minus the sticker's estimated position (after Adjust); on a scan's row: that scan's "
+                      "observation minus the sticker's estimated position."),
     ("Photogrammetry residual normal µm", "After Adjust: the point moved into the common frame minus the sticker's "
                                           "estimated position, along the face normal."),
     ("Photogrammetry residual in face µm", "The same in the sticker's face."),
@@ -138,14 +142,23 @@ EDGE_COLUMNS = (
     ("Source scan", "ICP moved this scan onto the target."),
     ("Target scan", "The scan the source was moved onto."),
     ("Used", "Whether Adjust uses this edge with the settings above."),
-    ("Overlap points", "Thinned source points within the ICP radius of the target (an estimate)."),
-    ("Inliers", "ICP correspondences within the radius at its end."),
-    ("Blocks", "Cubes of Block mm holding inliers (residuals within one are taken as correlated)."),
-    ("RMS µm", "ICP's point-to-plane RMS of the inliers."),
     ("χ²/dof", "The edge's misfit in the adjustment in use: χ² over its degrees of freedom (≈ 1 when its stated "
                "noise is right)."),
+    ("RMS µm", "ICP's point-to-plane RMS of the inliers."),
+    ("Inliers", "ICP correspondences within the radius at its end."),
+    ("Blocks", "Cubes of Block mm holding inliers (residuals within one are taken as correlated)."),
+    ("Overlap points", "Thinned source points within the ICP radius of the target (an estimate)."),
     ("Note", "Why an edge is not used, or ICP's message."),
 )
+# the headers as shown: short enough for the dock at 1240 px (the full name heads each header's tooltip)
+SHORT_HEADERS = {
+    "Moved by Adjust mm": "Moved mm", "Position 1σ µm": "Pos. 1σ µm", "Rotation 1σ µrad": "Rot. 1σ µrad",
+    "Photogrammetry": "Photo", "Photogrammetry point": "Photo point",
+    "Photogrammetry residual normal µm": "Photo normal µm", "Photogrammetry residual in face µm": "Photo in face µm",
+    "Residual normal µm": "Obs. normal µm", "Residual in face µm": "Obs. in face µm",
+    "Distance at match µm": "Match dist. µm", "Source scan": "Source", "Target scan": "Target",
+    "Overlap points": "Overlap",
+}
 
 # (field, label, decimals (None = integer), minimum, maximum, tooltip)
 ICP_FIELDS = (
@@ -197,8 +210,15 @@ CLASS_WORDS = {
     "markers": "cones", "markers:sticker": "stickers", "markers:sticker:normal": "stickers normal",
     "markers:sticker:tangent": "stickers in face", "edges": "ICP edges", "photogrammetry": "photogrammetry",
 }
-CC = {name: i for i, (name, _tip) in enumerate(CONE_COLUMNS)}  # a column by its header
+CC = {name: i for i, (name, _tip) in enumerate(CONE_COLUMNS)}  # a column by its (full) name
 SC = {name: i for i, (name, _tip) in enumerate(STICKER_COLUMNS)}
+EC = {name: i for i, (name, _tip) in enumerate(EDGE_COLUMNS)}
+
+
+def _header(name: str, tip: str) -> tuple[str, str]:
+    """A column's header text and tooltip (the full name first when the header is shortened)."""
+    short = SHORT_HEADERS.get(name)
+    return (name, tip) if short is None else (short, f"{name}: {tip}")
 SORT_ROLE = Qt.UserRole + 1
 LAST_ROLE = Qt.UserRole + 2  # a tree row kept last whatever the sorting (the points matched to no sticker)
 PHOTO_ROLE = Qt.UserRole + 3  # a sticker row's photogrammetry point (double-click: exclude / use again)
@@ -372,20 +392,52 @@ COLUMN_CAP = 150  # px: a column sized to its contents is no wider (a long cell 
 
 
 def _fit_columns(view) -> None:
-    """Each column as wide as its contents, at most COLUMN_CAP (the user can still drag it wider)."""
+    """Each column as wide as its contents, at most COLUMN_CAP (the user can still drag it wider); a
+    tree's first column as wide as its widest row, opened or not (a scan's name under its marker)."""
     header = view.header() if isinstance(view, QTreeWidget) else view.horizontalHeader()
     n = header.count()
     for c in range(n):
         view.resizeColumnToContents(c)
         if c < n - 1 and header.sectionSize(c) > COLUMN_CAP:
             header.resizeSection(c, COLUMN_CAP)
-    if isinstance(view, QTreeWidget) and header.sectionSize(0) < 120:  # an opened row's scan, indented, fits
-        header.resizeSection(0, 120)
+    if isinstance(view, QTreeWidget):
+        fm = view.fontMetrics()
+        widest = fm.horizontalAdvance(view.headerItem().text(0)) + 16
+        stack = [(view.topLevelItem(k), 1) for k in range(view.topLevelItemCount())]
+        while stack:
+            item, depth = stack.pop()
+            widest = max(widest, fm.horizontalAdvance(item.text(0)) + depth * view.indentation() + 12)
+            stack += [(item.child(k), depth + 1) for k in range(item.childCount())]
+        header.resizeSection(0, min(max(widest, header.sectionSize(0)), COLUMN_CAP))
+
+
+def column_menu(view) -> QMenu:
+    """The header's context menu: show or hide each column (the first stays)."""
+    header = view.header() if isinstance(view, QTreeWidget) else view.horizontalHeader()
+    model = view.model()
+    menu = QMenu(view)
+    for c in range(1, header.count()):
+        act = menu.addAction(str(model.headerData(c, Qt.Horizontal)))
+        act.setCheckable(True)
+        act.setChecked(not header.isSectionHidden(c))
+        act.toggled.connect(lambda on, c=c: header.setSectionHidden(c, not on))
+    return menu
+
+
+def _columns_choosable(view) -> None:
+    header = view.header() if isinstance(view, QTreeWidget) else view.horizontalHeader()
+    header.setContextMenuPolicy(Qt.CustomContextMenu)
+    header.customContextMenuRequested.connect(lambda pos: column_menu(view).exec(header.mapToGlobal(pos)))
 
 
 def _judge(item, col: int, test: dict | None) -> None:
     words, tip, key = tables.judgement(test)
-    _set(item, col, words, key, tip=tip, colour=LEVEL_COLOURS.get((test or {}).get("level")))
+    old = bool((test or {}).get("stale"))  # a Check of an earlier adjustment: greyed, "(old)"
+    _set(item, col, words, key, tip=tip, grey=old, colour=LEVEL_COLOURS.get((test or {}).get("level")))
+    if old:
+        f = item.font(col)
+        f.setItalic(True)
+        item.setFont(col, f)
 
 
 def _largest(values):
@@ -403,7 +455,7 @@ class RegistrationPanel:
 
     _rg_worker: _EdgeWorker | _CheckWorker | None = None
     _rg_edges: EdgeSet | None = None
-    _rg_loo: dict | None = None  # the exact check of the adjustment in use (leave_one_out.json), if made
+    _rg_loo: dict | None = None  # the saved exact check (leave_one_out.json); "stale" when another adjustment's
     rg_photo_tree = None
     rg_tabs = None
 
@@ -529,7 +581,8 @@ class RegistrationPanel:
     def _rg_table(self, columns) -> QTableWidget:
         t = QTableWidget(0, len(columns))
         for i, (name, tip) in enumerate(columns):
-            h = QTableWidgetItem(name)
+            text, tip = _header(name, tip)
+            h = QTableWidgetItem(text)
             h.setToolTip(tip)
             t.setHorizontalHeaderItem(i, h)
         t.verticalHeader().setVisible(False)
@@ -541,14 +594,15 @@ class RegistrationPanel:
         t.setTextElideMode(Qt.ElideRight)
         t.setSortingEnabled(True)
         t.itemSelectionChanged.connect(lambda: self.win._guard(self._rg_selection_changed, busy=False))
+        _columns_choosable(t)
         return t
 
     def _rg_tree(self, columns) -> QTreeWidget:
         t = QTreeWidget()
         t.setColumnCount(len(columns))
-        t.setHeaderLabels([name for name, _ in columns])
-        for i, (_name, tip) in enumerate(columns):
-            t.headerItem().setToolTip(i, tip)
+        t.setHeaderLabels([_header(name, tip)[0] for name, tip in columns])
+        for i, (name, tip) in enumerate(columns):
+            t.headerItem().setToolTip(i, _header(name, tip)[1])
         t.setSelectionMode(QAbstractItemView.SingleSelection)
         t.setUniformRowHeights(True)
         t.header().setSectionResizeMode(QHeaderView.Interactive)
@@ -557,6 +611,7 @@ class RegistrationPanel:
         t.setSortingEnabled(True)
         t.sortByColumn(0, Qt.AscendingOrder)
         t.itemSelectionChanged.connect(lambda: self.win._guard(self._rg_selection_changed, busy=False))
+        _columns_choosable(t)
         return t
 
     def _rg_number_grid(self, specs, columns: int = 2) -> QGridLayout:
@@ -869,7 +924,7 @@ class RegistrationPanel:
                 self.win._rg_doc = load_registration(self.win._ms_root)
             except (OSError, ValueError) as e:
                 self.win._status(f"registration: {e}")
-        self._rg_loo = load_leave_one_out(self.win._ms_root, self.win._rg_doc) if multi else None
+        self._rg_loo = load_leave_one_out(self.win._ms_root, self.win._rg_doc, old=True) if multi else None
         self._rg_unfocus()
         self._rg_fill_edges()
         self._rg_fill_scans()
@@ -885,7 +940,7 @@ class RegistrationPanel:
         self.rg_edges_btn.setEnabled(not running and n >= 2)
         self.rg_adjust_btn.setEnabled(not running and n >= 1)
         self.rg_check_btn.setEnabled(not running and self.win._rg_doc is not None)
-        self.rg_check_btn.setText("Check" if self._rg_loo is None else "Check ✓")
+        self.rg_check_btn.setText({"exact": "Check ✓", "old": "Check (old)"}.get(self._rg_check_state(), "Check"))
         prev, problem = None, ""
         if self.win._ms_root is not None:
             try:
@@ -926,18 +981,19 @@ class RegistrationPanel:
             d = used_doc.get((rec.source, rec.target), {})
             chi = d["chi2"] / d["dof"] if d.get("dof") else None
             g = not ok
-            cells = (
-                _cell(rec.source, grey=g), _cell(rec.target, grey=g), _cell("yes" if ok else "no", grey=g),
-                _cell(f"{rec.overlap_points:,}", rec.overlap_points, grey=g, right=True),
-                _cell(f"{r.n_inliers:,}" if r else "", r.n_inliers if r else None, grey=g, right=True),
-                _cell(str(r.n_blocks) if r else "", r.n_blocks if r else None, grey=g, right=True),
-                _cell(f"{r.rmse_mm * 1e3:.0f}" if r else "", r.rmse_mm if r else None, grey=g, right=True),
-                _cell(_num(chi, "{:.2f}"), chi, grey=g, right=True),
-                _cell(why or rec.message, grey=g),
-            )
-            cells[0].setData(Qt.UserRole, (rec.source, rec.target))
-            for j, it in enumerate(cells):
-                t.setItem(i, j, it)
+            cells = {
+                "Source scan": _cell(rec.source, grey=g), "Target scan": _cell(rec.target, grey=g),
+                "Used": _cell("yes" if ok else "no", grey=g),
+                "Overlap points": _cell(f"{rec.overlap_points:,}", rec.overlap_points, grey=g, right=True),
+                "Inliers": _cell(f"{r.n_inliers:,}" if r else "", r.n_inliers if r else None, grey=g, right=True),
+                "Blocks": _cell(str(r.n_blocks) if r else "", r.n_blocks if r else None, grey=g, right=True),
+                "RMS µm": _cell(f"{r.rmse_mm * 1e3:.0f}" if r else "", r.rmse_mm if r else None, grey=g, right=True),
+                "χ²/dof": _cell(_num(chi, "{:.2f}"), chi, grey=g, right=True),
+                "Note": _cell(why or rec.message, grey=g),
+            }
+            cells["Source scan"].setData(Qt.UserRole, (rec.source, rec.target))
+            for name, it in cells.items():
+                t.setItem(i, EC[name], it)
         t.setSortingEnabled(True)
         _fit_columns(t)
         if edges is None or not edges.records:
@@ -983,6 +1039,18 @@ class RegistrationPanel:
                                   + " Select a row to see the scan.")
         self.rg_tabs.setTabText(0, f"Scans ({len(rows)})")
 
+    def _rg_check_state(self) -> str:
+        """"exact" (the saved Check is the adjustment's own), "old" (another adjustment's), "quick" (none)."""
+        if self._rg_loo is None:
+            return "quick"
+        return "old" if self._rg_loo.get("stale") else "exact"
+
+    def _rg_check_words(self) -> str:
+        """How the judgements shown were made, for the notes."""
+        return {"exact": "exact: Check",
+                "old": "OLD Check: made for an earlier adjustment, press Check again",
+                "quick": "quick: press Check for the exact test"}[self._rg_check_state()]
+
     def _rg_tested_doc(self) -> dict | None:
         """The adjustment's document with the exact check's judgements where it has them."""
         return tables.with_exact(self.win._rg_doc, self._rg_loo)
@@ -1016,9 +1084,9 @@ class RegistrationPanel:
         t.setSortingEnabled(True)
         _fit_columns(t)
         c = tables.test_counts(doc)["cones"]
-        how = "exact" if self._rg_loo else "quick"
         self.rg_cone_note.setText(f"{len(rows)} cones."
-                                  + (f" Leave-one-out ({how}): {_suspects(c)} of {c['tested']} observations tested."
+                                  + (f" Leave-one-out ({self._rg_check_words()}): {_suspects(c)} of {c['tested']} "
+                                     "observations tested."
                                      if c["tested"] else "") + " Select a row to see where it is.")
         self.rg_tabs.setTabText(1, f"Cones ({len(rows)})")
 
@@ -1068,7 +1136,7 @@ class RegistrationPanel:
         counts = tables.test_counts(doc)
         cp, cs = counts["photogrammetry"], counts["stickers"]
         if cp["tested"] or cs["tested"]:
-            parts.append(f"Leave-one-out ({'exact: Check' if self._rg_loo else 'quick: press Check for the exact test'}): "
+            parts.append(f"Leave-one-out ({self._rg_check_words()}): "
                          f"{_suspects(cp)} of {cp['tested']} photogrammetry points"
                          + (f"; sticker observations: {_suspects(cs)} of {cs['tested']} tested" if cs["tested"] else "")
                          + " (sort by Judgement; double-click a row to exclude its pair).")
@@ -1096,6 +1164,9 @@ class RegistrationPanel:
                 _set(top, SC["Photogrammetry residual normal µm"], _num(p.normal_um, "{:+.0f}"), p.normal_um, grey=excluded, right=True)
                 _set(top, SC["Photogrammetry residual in face µm"], _num(p.tangent_um, "{:.0f}"), p.tangent_um, grey=excluded, right=True)
                 _set(top, SC["State"], p.state, grey=excluded)
+                size = (None if p.normal_um is None or p.tangent_um is None
+                        else float(np.hypot(p.normal_um, p.tangent_um)))
+                _set(top, SC["|Residual| µm"], _num(size, "{:.0f}"), size, grey=excluded, right=True)
                 if not excluded:
                     _judge(top, SC["Judgement"], p.test)
             for o in row.obs:
@@ -1107,15 +1178,18 @@ class RegistrationPanel:
                 _set(ch, SC["Seen by"], o.scan + ("" if o.used else " (not used)"), grey=not o.used)
                 _set(ch, SC["Residual normal µm"], _num(o.normal_um, "{:+.0f}"), o.normal_um, right=True)
                 _set(ch, SC["Residual in face µm"], _num(o.tangent_um, "{:.0f}"), o.tangent_um, right=True)
+                _set(ch, SC["|Residual| µm"], _num(o.residual_um if o.used else None, "{:.0f}"), o.residual_um,
+                     right=True)
                 if o.used:
                     _judge(ch, SC["Judgement"], o.test)
         if unmatched:
             grp = _TreeItem(t)
             grp.setData(0, LAST_ROLE, True)
             grp.setData(0, Qt.UserRole, ("unmatched", None, None))
-            _set(grp, SC["Sticker"], f"Not matched ({len(unmatched)})",
-                 tip="Photogrammetry points no sticker was paired with (open: each point under Photogrammetry point, "
-                     "the nearest sticker under Sticker, their distance under Distance at match).")
+            tip = (f"{len(unmatched)} photogrammetry points no sticker was paired with (open: each point under "
+                   "Photo point, the nearest sticker under Sticker, their distance under Match dist.).")
+            _set(grp, SC["Sticker"], "Unmatched", tip=tip)  # short: the first column stays narrow at 1240 px
+            _set(grp, SC["Photogrammetry point"], f"{len(unmatched)} point{'' if len(unmatched) == 1 else 's'}", len(unmatched), tip=tip)
             f = QFont()
             f.setItalic(True)
             grp.setFont(0, f)
@@ -1145,6 +1219,13 @@ class RegistrationPanel:
                 f"√VF {cls}{conv}")
         if doc.get("params") and self._rg_changed_since(doc["params"]):
             text += "  (settings changed since; Adjust again)"
+        state = self._rg_check_state()
+        if state == "old":
+            made = (self._rg_loo.get("adjustment_created") or "").replace("T", " ")[:16]
+            text += (f"  Check: OLD, made for an earlier adjustment{f' ({made})' if made else ''}; "
+                     "the judgements marked (old) are its. Press Check again.")
+        elif state == "exact":
+            text += "  Check: done for this adjustment."
         self.rg_summary.setText(text)
         self.rg_summary.setToolTip("√VF: the factor each kind's stated noise would need (1 = as stated).")
 
@@ -1309,9 +1390,10 @@ class RegistrationPanel:
             self.win._status("check cancelled: nothing saved")
             return
         # the adjustment is unchanged: only its judgements are new
-        self._rg_loo = load_leave_one_out(self.win._ms_root, self.win._rg_doc)
+        self._rg_loo = load_leave_one_out(self.win._ms_root, self.win._rg_doc, old=True)
         self._rg_fill_cones()
         self._rg_fill_stickers()
+        self._rg_fill_summary()
         self._rg_sync_buttons()
         c = tables.test_counts(self._rg_tested_doc())
         self.win._status("checked (each observation left out, adjusted again): photogrammetry "

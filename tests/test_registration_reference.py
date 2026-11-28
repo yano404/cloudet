@@ -301,7 +301,21 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
         assert t["chi2"] == pytest.approx(quick_obs[k]["chi2"], rel=3e-3, abs=1e-3), k
     vc = replace(HELD, variance_components=True)
     adjust_project(root, vc, EdgeSet())
-    assert load_leave_one_out(root, load_registration(root)) is None  # it was the other adjustment's
+    new = load_registration(root)
+    assert load_leave_one_out(root, new) is None  # it was the other adjustment's
+    # shown as old (v2.3 E): its judgements marked stale, the adjustment's own quick test beside
+    from cloudet.registration import tables
+
+    old = load_leave_one_out(root, new, old=True)
+    assert old["stale"] and old["adjustment_id"] == doc["adjustment_id"] != new["adjustment_id"]
+    assert old["adjustment_created"] == doc["created"]
+    shown = tables.with_exact(new, old)
+    p0, q0 = shown["photogrammetry"]["points"][0], new["photogrammetry"]["points"][0]
+    assert p0["test"]["stale"] and p0["test"]["now"] == q0["test"]
+    assert p0["test"]["chi2"] == res["photogrammetry"][p0["name"]]["chi2"]
+    words, tip, _ = tables.judgement(p0["test"])
+    assert words.endswith(" (old)") and tip.startswith("OLD") and "quick" in tip
+    assert tables.judgement(res["photogrammetry"][p0["name"]])[0] in tables.LEVEL_WORDS.values()
     seen = []
     res = leave_one_out(root, vc, kinds=("photogrammetry",), progress=lambda m, f: seen.append(f))
     assert len(res["photogrammetry"]) == 30 and not res["observations"] and seen[-1] == 1.0

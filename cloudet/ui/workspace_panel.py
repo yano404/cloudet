@@ -438,9 +438,10 @@ class WorkspacePanel:
                 share = 0.55 if docks[0] is self.win.review_dock else 0.4
                 self.win.resizeDocks([docks[0]], [max(220, int(self.win.height() * share))], Qt.Vertical)
             if docks and area == Qt.RightDockWidgetArea and review:
-                # a third of the width, as far as the Review band keeps its own minimum beside it
+                # 40 % of the width, as far as the Review band keeps its own minimum beside it (at 1240 px
+                # the tables' name, judgement and main residual fit; the boundary can be dragged)
                 room = self.win.width() - self.win.review_dock.minimumSizeHint().width() - 8
-                self.win.resizeDocks([docks[0]], [max(320, min(int(self.win.width() * 0.33), room))], Qt.Horizontal)
+                self.win.resizeDocks([docks[0]], [max(320, min(int(self.win.width() * 0.40), room))], Qt.Horizontal)
         self._ws_apply_docks()
 
     def reset_layout(self) -> None:
