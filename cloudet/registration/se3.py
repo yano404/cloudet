@@ -17,8 +17,13 @@ from __future__ import annotations
 import numpy as np
 
 __all__ = [
+    "adjoint_of",
     "apply",
     "make_transform",
+    "pose_from_shifted_frames",
+    "pose_in_shifted_frames",
+    "relative_pose_residual",
+    "rotate_point_blocks",
     "shift_information",
     "skew",
     "so3_exp",
@@ -100,3 +105,49 @@ def shift_information(H, from_origin, to_origin) -> np.ndarray:
     A_inv[3:, :3] = skew(d)
     H = np.asarray(H, dtype=np.float64)
     return A_inv.T @ H @ A_inv
+
+
+# --------------------------------------------------------------------------- frames, origins and twists
+#
+# An adjustment solves about an origin o: every frame (each scan's exported one and the common one) is
+# shifted by −o, so coordinates of a few metres do not mix rotation and translation. A twist is taken
+# about the origin of the frame it is expressed in. The names say which way each conversion goes.
+
+
+def pose_in_shifted_frames(T, o) -> np.ndarray:
+    """A transform between two frames (exported → common) re-expressed between the same frames both
+    shifted by −o (as the adjustment solves): ``translate(−o) @ T @ translate(o)``."""
+    return translate(-np.asarray(o, dtype=np.float64)) @ np.asarray(T, dtype=np.float64) @ translate(o)
+
+
+def pose_from_shifted_frames(T_shifted, o) -> np.ndarray:
+    """The inverse of :func:`pose_in_shifted_frames`: back to the frames themselves."""
+    return translate(o) @ np.asarray(T_shifted, dtype=np.float64) @ translate(-np.asarray(o, dtype=np.float64))
+
+
+def adjoint_of(M) -> np.ndarray:
+    """6×6 adjoint of transform M on twists (omega, t): a twist ξ applied on the left in M's source
+    frame is ``adjoint_of(M) @ ξ`` in its target frame (the twist of ``M exp(ξ) M⁻¹``)."""
+    M = np.asarray(M, dtype=np.float64)
+    R, p = M[:3, :3], M[:3, 3]
+    A = np.zeros((6, 6))
+    A[:3, :3] = A[3:, 3:] = R
+    A[3:, :3] = skew(p) @ R
+    return A
+
+
+def relative_pose_residual(Ti, Tij, Tj) -> np.ndarray:
+    """The twist ``log(Tj⁻¹ Ti Tij⁻¹)``: where scan i lies in scan j's frame (``Tj⁻¹ Ti``) against the
+    measured ``Tij``, expressed in scan j's (exported) frame. A motion of every scan together leaves it
+    as it is: the reference frame does not weigh it."""
+    E = np.linalg.inv(np.asarray(Tj, dtype=np.float64)) @ np.asarray(Ti, dtype=np.float64) @ np.linalg.inv(
+        np.asarray(Tij, dtype=np.float64))
+    return np.concatenate([so3_log(E[:3, :3]), E[:3, 3]])
+
+
+def rotate_point_blocks(M, R) -> np.ndarray:
+    """``B M Bᵀ`` with B = blockdiag(R, R, …): a 3N×3N matrix over N points turned by R."""
+    M = np.asarray(M, dtype=np.float64)
+    n = M.shape[0] // 3
+    T = M.reshape(n, 3, n, 3)
+    return np.einsum("ab,ibjc,dc->iajd", R, T, R).reshape(M.shape)

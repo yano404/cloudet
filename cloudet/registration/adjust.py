@@ -44,15 +44,16 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from cloudet.registration.markers import DEFAULT_CLASS, MarkerSet
+from cloudet.registration.markers import MarkerSet
 from cloudet.registration.photogrammetry import Similarity
 from cloudet.registration.scans import ScanSet
+from cloudet.registration import observations as obs_mod
+from cloudet.registration.observations import marker_class_key
 from cloudet.registration.se3 import (
-    shift_information,
+    pose_from_shifted_frames,
+    pose_in_shifted_frames,
     skew,
-    so3_exp,
     so3_log,
-    translate,
     twist_retract,
 )
 
@@ -73,10 +74,6 @@ __all__ = [
     "marker_class_key",
     "point_to_plane_information",
 ]
-
-MARKERS = "markers"
-EDGES = "edges"
-PHOTO = "photogrammetry"
 
 # Relative eigenvalue (after Jacobi scaling) below which the normal matrix is
 # treated as singular: some scan / marker is not determined by the data.
@@ -186,6 +183,18 @@ class OutlierTest:
         """"strong" (p < STRONG_P), "suspect" (p < SUSPECT_P) or "ok"."""
         return "strong" if self.p < STRONG_P else "suspect" if self.p < SUSPECT_P else "ok"
 
+    def to_doc(self) -> dict:
+        """As saved (transforms.json, leave_one_out.json)."""
+        return {"chi2": round(float(self.chi2), 4), "dof": int(self.dof), "p": float(f"{self.p:.4g}"), "level": self.level}
+
+
+def _vec(v, nd: int = 6) -> list[float]:
+    return [round(float(x), nd) for x in np.asarray(v).ravel()]
+
+
+def _test_doc(t) -> dict | None:
+    return None if t is None else t.to_doc()
+
 
 @dataclass(frozen=True)
 class PhotoResidual:
@@ -214,6 +223,14 @@ class PhotoResidual:
     def normalized(self) -> float:
         return float(np.sqrt(self.residual_mm @ np.linalg.solve(self.covariance, self.residual_mm)))
 
+    def to_doc(self) -> dict:
+        """As saved in transforms.json's photogrammetry points."""
+        return {"name": self.name, "marker": self.marker, "residual_mm": _vec(self.residual_mm, 5),
+                "residual_normal_mm": None if self.normal is None else round(self.residual_normal_mm, 5),
+                "residual_tangent_mm": None if self.normal is None else round(self.residual_tangent_mm, 5),
+                "normalized": round(self.normalized, 3),
+                "sigma_mm": round(float(np.sqrt(np.trace(self.covariance) / 3)), 6), "test": _test_doc(self.test)}
+
 
 @dataclass
 class PhotoResult:
@@ -240,14 +257,21 @@ class PhotoResult:
         """Relative (= of ln scale); None with the scale held."""
         return None if self.covariance.shape[0] < 7 else float(np.sqrt(max(self.covariance[6, 6], 0.0)))
 
-
-def marker_class_key(kind: str) -> str:
-    """Key in :attr:`Adjustment.classes` for marker class ``kind``.
-
-    Cones (the default class) keep the key ``"markers"``; other classes are
-    ``"markers:<kind>"`` (e.g. ``"markers:sticker"``).
-    """
-    return MARKERS if kind == DEFAULT_CLASS else f"{MARKERS}:{kind}"
+    def to_doc(self) -> dict:
+        """As saved in transforms.json (``{"unused", "points": []}`` when no point was used)."""
+        if not self.covariance.size:
+            return {"unused": list(self.unused), "points": []}
+        S = self.similarity
+        return {
+            "similarity": {"rotation": [_vec(row, 12) for row in S.rotation], "translation": _vec(S.translation, 6),
+                           "scale": round(float(S.scale), 12)},
+            "centroid": _vec(self.centroid, 6),
+            "std": {"rotation_urad": round(self.rotation_std_rad * 1e6, 3),
+                    "translation_mm": round(self.translation_std_mm, 6),
+                    "scale_ppm": None if self.scale_std is None else round(self.scale_std * 1e6, 3)},
+            "unused": list(self.unused),
+            "points": [r.to_doc() for r in self.residuals],
+        }
 
 
 @dataclass(frozen=True)
@@ -291,6 +315,10 @@ class EdgeResidual:
     dof: int
     test: OutlierTest | None = None  # Baarda's test of the edge's 6 numbers (None: nothing else checks it)
 
+    def to_doc(self) -> dict:
+        """Its part of the edge's entry in transforms.json."""
+        return {"chi2": round(float(self.chi2), 4), "dof": int(self.dof), "test": _test_doc(self.test)}
+
 
 @dataclass(frozen=True)
 class ObservationResidual:
@@ -325,6 +353,17 @@ class ObservationResidual:
                                   self.residual_tangent_mm / self.sigma_tangent_mm))
         return float(np.linalg.norm(self.residual_mm) / self.sigma_mm)
 
+    def to_doc(self) -> dict:
+        """As saved in transforms.json's observations."""
+        d = {"scan": self.scan, "marker": self.marker, "kind": self.kind, "residual_mm": _vec(self.residual_mm, 5),
+             "sigma_mm": float(self.sigma_mm), "normalized": round(self.normalized, 3), "test": _test_doc(self.test)}
+        if self.sigma_normal_mm is not None:
+            d.update(normal=_vec(self.normal, 6), sigma_normal_mm=float(self.sigma_normal_mm),
+                     sigma_tangent_mm=float(self.sigma_tangent_mm),
+                     residual_normal_mm=round(float(self.residual_normal_mm), 5),
+                     residual_tangent_mm=round(float(self.residual_tangent_mm), 5))
+        return d
+
 
 @dataclass
 class Adjustment:
@@ -342,6 +381,9 @@ class Adjustment:
     covariance: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
     scan_columns: dict[str, int] = field(default_factory=dict)
     marker_columns: dict[str, int] = field(default_factory=dict)
+    # the solution in the frames it was solved in and its observations (for the exact leave-one-out test)
+    solution: obs_mod.Solution | None = field(default=None, repr=False, compare=False)
+    kinds: list = field(default_factory=list, repr=False, compare=False)
 
     def scan_covariance(self, scan: str) -> np.ndarray:
         """6×6 covariance of the scan's correction twist about :attr:`origin`."""
@@ -387,32 +429,6 @@ def point_to_plane_information(
         raise ValueError("sigma_mm must be a positive number")
     J = np.hstack([np.cross(P, N), N])
     return (J.T @ J) / float(sigma_mm) ** 2
-
-
-def _conj(T, o) -> np.ndarray:
-    """Express exported-frame ``T`` in the frame shifted by ``-o``."""
-    return translate(-o) @ T @ translate(o)
-
-
-def _unconj(T, o) -> np.ndarray:
-    return translate(o) @ T @ translate(-o)
-
-
-def _edge_error(Ti, Tij, Tj) -> np.ndarray:
-    """The edge's residual twist: ``Tj⁻¹ Ti`` (where the source lies in the target's frame) against
-    ``Tij``, in the target's exported frame, where its information is given. A motion of every scan
-    together leaves it as it is (the reference frame does not weigh the edges)."""
-    E = np.linalg.inv(Tj) @ Ti @ np.linalg.inv(Tij)
-    return np.concatenate([so3_log(E[:3, :3]), E[:3, 3]])
-
-
-def _adjoint(M) -> np.ndarray:
-    """6×6 adjoint of transform M on twists (omega, t): the twist of ``M exp(xi) M⁻¹``."""
-    R, p = M[:3, :3], M[:3, 3]
-    A = np.zeros((6, 6))
-    A[:3, :3] = A[3:, 3:] = R
-    A[3:, :3] = skew(p) @ R
-    return A
 
 
 def _block_rank(H) -> int:
@@ -471,7 +487,7 @@ def adjust(
     inverse: every scan, marker and covariance is in the photogrammetry frame. The scans'
     relative positions and their covariance are those of any other minimal datum.
 
-    Every marker observation and photogrammetry point gets a leave-one-out test
+    Every marker observation, photogrammetry point and edge gets a leave-one-out test
     (:class:`OutlierTest`).
 
     ``initial_weights``: variance component estimation starts from these weight scales (by class
@@ -483,88 +499,37 @@ def adjust(
     Raises ``ValueError`` when no enabled scan is fixed (without ``photogrammetry_datum``), a
     scan is not linked to a fixed scan (to the photogrammetry), or the data leave some unknown
     undetermined.
+
+    Every kind of observation is handled through :mod:`cloudet.registration.observations`.
     """
     enabled = [s.id for s in scans.enabled()]
     known = {s.id for s in scans.scans}
     fixed = [s.id for s in scans.enabled() if s.fixed]
     if not enabled:
         raise ValueError("no enabled scans")
-    if photogrammetry_datum:
-        if photogrammetry is None:
-            raise ValueError("the photogrammetry frame needs photogrammetry points matched to stickers")
-        if not photogrammetry.fixed_scale:
-            raise ValueError("the photogrammetry frame needs the photogrammetry scale held at 1")
+    if photogrammetry_datum:  # the frame is held by an observation (build checks it can), no scan is fixed
         fixed = []
     elif not fixed:
         raise ValueError("no enabled scan is fixed; the reference frame is undefined")
     in_use = set(enabled)
 
-    obs = []
-    obs_kind = []
-    obs_dir = []  # None (isotropic) or (unit normal in the scan's frame, sigma_n, sigma_t)
-    if markers is not None:
-        for o in markers.used():
-            if o.scan not in known:
-                raise ValueError(f"marker {o.marker!r}: unknown scan {o.scan!r}")
-            if o.scan not in in_use:
-                continue
-            aniso = o.normal is not None and o.sigma_n_mm is not None
-            sigma = markers.sigma_of(o)
-            if sigma is None:
-                sigma = default_sigma_mm
-            if aniso:  # the sigma it is weighted with, per coordinate (sigma_mm is not used)
-                sigma = float(np.sqrt((o.sigma_n_mm**2 + 2 * o.sigma_t_mm**2) / 3))
-            if sigma is None:
-                raise ValueError(
-                    f"{o.scan}/{o.marker}: no sigma_mm (set it in markers.json or pass default_sigma_mm)"
-                )
-            obs.append((o.scan, o.marker, np.asarray(o.xyz, dtype=np.float64), float(sigma)))
-            obs_kind.append(o.kind)
-            obs_dir.append((np.asarray(o.normal, dtype=np.float64), float(o.sigma_n_mm), float(o.sigma_t_mm))
-                           if aniso else None)
-    # the variance class of each observation part: (class, dimension)
-    obs_parts = [
-        [(marker_class_key(k), 3)] if d is None
-        else [(f"{marker_class_key(k)}:normal", 1), (f"{marker_class_key(k)}:tangent", 2)]
-        for k, d in zip(obs_kind, obs_dir)
-    ]
-    obs_cls = [c for parts in obs_parts for c, _ in parts]
-    observed = {m for _, m, _, _ in obs}
-    ph = None
-    ph_unused: list[str] = []
-    if photogrammetry is not None:
-        keep = [i for i, m in enumerate(photogrammetry.markers) if m in observed]
-        ph_unused = [photogrammetry.names[i] for i in range(len(photogrammetry.names)) if i not in set(keep)]
-        if keep:
-            rows = np.array([3 * i + k for i in keep for k in range(3)])
-            P = photogrammetry.xyz[keep]
-            C = photogrammetry.covariance[np.ix_(rows, rows)]
-            ph = {"names": [photogrammetry.names[i] for i in keep], "markers": [photogrammetry.markers[i] for i in keep],
-                  "centroid": P.mean(axis=0), "P": P - P.mean(axis=0), "C": C, "W": np.linalg.inv(C),
-                  "width": 0 if photogrammetry_datum else 6 if photogrammetry.fixed_scale else 7,
-                  "init": photogrammetry.initial, "fixed_scale": photogrammetry.fixed_scale}
-    if photogrammetry_datum and ph is None:
-        raise ValueError("the photogrammetry frame needs photogrammetry points on stickers the scans observe")
-    class_keys = [MARKERS] + sorted(set(obs_cls) - {MARKERS}) + ([PHOTO] if ph else []) + [EDGES]
-    # a sub-class and the class it splits (markers:sticker:normal -> markers:sticker)
-    parent = {f"{marker_class_key(k)}:{part}": marker_class_key(k)
-              for k, d in zip(obs_kind, obs_dir) if d is not None for part in ("normal", "tangent")}
+    observations = obs_mod.build(known, in_use, markers=markers, edges=edges, photogrammetry=photogrammetry,
+                                 default_sigma_mm=default_sigma_mm, photogrammetry_datum=photogrammetry_datum)
+    sighted = [s for o in observations for s in o.sightings()]  # (scan, marker, x)
 
-    pairs = []
-    for e in edges:
-        for sid in (e.source, e.target):
-            if sid not in known:
-                raise ValueError(f"edge {e.source}->{e.target}: unknown scan {sid!r}")
-        if e.source in in_use and e.target in in_use:
-            pairs.append(e)
+    class_keys = obs_mod.class_order(c for o in observations for c, _n, _d in o.classes())
+    parent = {sub: up for o in observations for sub, up in o.parents().items()}  # a sub-class → the class it splits
 
-    hops = _hops(enabled, fixed, obs, pairs, () if ph is None else ph["markers"], from_photo=photogrammetry_datum)
+    by_marker: dict[str, set[str]] = {}
+    for s, m, _x in sighted:
+        by_marker.setdefault(m, set()).add(s)
+    hops = _hops(enabled, fixed, by_marker, observations, from_photo=photogrammetry_datum)
     unlinked = [s for s in enabled if s not in hops]
     if unlinked:
         to = "the photogrammetry" if photogrammetry_datum else "a fixed scan"
         raise UndeterminedScans(f"scans not linked to {to}: {', '.join(unlinked)}", unlinked)
 
-    centers_xyz = _centers(enabled, obs, centers)
+    centers_xyz = _centers(enabled, sighted, centers)
     if origin is None:
         pts = [c for c in centers_xyz.values() if c is not None]
         o = np.mean(pts, axis=0) if pts else np.zeros(3)
@@ -573,39 +538,34 @@ def adjust(
 
     free = [s for s in enabled if s not in set(fixed)]
     scan_col = {s: 6 * i for i, s in enumerate(free)}
-    marker_names = list(dict.fromkeys(m for _, m, _, _ in obs))
+    marker_names = list(dict.fromkeys(m for _, m, _ in sighted))
     marker_col = {m: 6 * len(free) + 3 * i for i, m in enumerate(marker_names)}
     n = 6 * len(free) + 3 * len(marker_names)
-    if ph is not None:  # the similarity, about the photogrammetry centroid and the origin
-        ph["col"] = n
-        n += ph["width"]
-        S0 = ph["init"]
-        ph["R"] = np.asarray(S0.rotation, dtype=np.float64)
-        ph["s"] = 1.0 if ph["fixed_scale"] else float(S0.scale)
-        ph["t"] = ph["s"] * ph["R"] @ ph["centroid"] + np.asarray(S0.translation, dtype=np.float64) - o
+    extra_names = []
+    for ob in observations:  # each kind's own unknowns (the photogrammetry's similarity) after the markers
+        ob.start(o, n)
+        n += ob.extra_width()
+        extra_names += ob.extra_names()
 
     T = {s: np.eye(4) for s in enabled}
     if initial_transforms is not None and not photogrammetry_datum:
         for s in free:  # the fixed scans stay at the identity
             if s in initial_transforms:
-                T[s] = _conj(np.asarray(initial_transforms[s], dtype=np.float64), o)
-    obs_s = [(s, m, x - o, sig) for s, m, x, sig in obs]
-    edges_s = [
-        (
-            e.source,
-            e.target,
-            _conj(e.transform, o),
-            shift_information(e.information, e.information_origin, o),
-        )
-        for e in pairs
-    ]
+                T[s] = pose_in_shifted_frames(np.asarray(initial_transforms[s], dtype=np.float64), o)
     X = {}
     for m in marker_names:  # each marker where its observations put it, moved by their scans' start
-        X[m] = np.mean([T[ss][:3, :3] @ x + T[ss][:3, 3] for ss, mm, x, _ in obs_s if mm == m], axis=0)
+        X[m] = np.mean([T[ss][:3, :3] @ (x - o) + T[ss][:3, 3] for ss, mm, x in sighted if mm == m], axis=0)
 
     held = {c for c in class_keys if c in fixed_variance or parent.get(c) in fixed_variance}
     scale = {c: float((initial_weights or {}).get(c, 1.0)) if variance_components and c not in held else 1.0
              for c in class_keys}
+    sol = obs_mod.Solution(o, T, X, scan_col, marker_col, scale, n)
+    counts = {c: 0 for c in class_keys}
+    dofs = {c: 0 for c in class_keys}
+    for ob in observations:
+        for c, count, dof in ob.classes():
+            counts[c] += count
+            dofs[c] += dof
     iterations = 0
     converged = False
     stats: dict[str, ClassStats] = {}
@@ -615,40 +575,22 @@ def adjust(
         converged = n == 0
         for _ in range(max_iterations if n else 0):
             iterations += 1
-            N, b, _, _ = _normal_equations(
-                n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, marker_col, scale, ph
-            )
+            N, b, _, _ = _normal_equations(n, observations, sol)
             if iterations == 1:  # the structure, not the weights, decides it: scaling the classes keeps it
-                _check_singular(N, free, marker_names, ph)
+                _check_singular(N, free, marker_names, extra_names)
             delta = np.linalg.solve(N, -b)
             for s, c in scan_col.items():
                 T[s] = twist_retract(delta[c : c + 6]) @ T[s]
             for m, c in marker_col.items():
                 X[m] = X[m] + delta[c : c + 3]
-            if ph is not None and ph["width"]:
-                c = ph["col"]
-                ph["R"] = so3_exp(delta[c : c + 3]) @ ph["R"]
-                ph["t"] = ph["t"] + delta[c + 3 : c + 6]
-                if ph["width"] == 7:
-                    ph["s"] = ph["s"] * float(np.exp(delta[c + 6]))
+            for ob in observations:
+                ob.update(delta)
             if float(np.max(np.abs(delta))) < tol:
                 converged = True
                 break
 
-        N, b, Nc, chi = _normal_equations(
-            n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, marker_col, scale, ph
-        )
+        N, b, Nc, chi = _normal_equations(n, observations, sol)
         Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
-        counts = {c: obs_cls.count(c) for c in class_keys}
-        counts[EDGES] = len(edges_s)
-        dofs = {c: 0 for c in class_keys}
-        for parts in obs_parts:
-            for c, dim in parts:
-                dofs[c] += dim
-        if ph is not None:
-            counts[PHOTO] = len(ph["markers"])
-            dofs[PHOTO] = 3 * len(ph["markers"])
-        dofs[EDGES] = sum(_rank(H) for *_, H in edges_s)
         factors = {}
         for c in class_keys:
             red = dofs[c] - float(np.trace(Ninv @ Nc[c])) if n else float(dofs[c])
@@ -674,12 +616,13 @@ def adjust(
                 scale[c] = scale[c] / vf
         if done:
             break
+    sol.Ninv = Ninv
 
     total_chi = sum(s.chi2 for s in stats.values())
     total_red = sum(s.redundancy for s in stats.values())
     sigma0_sq = total_chi / total_red if total_red > 1e-9 else float("nan")
 
-    transforms = {s: _unconj(T[s], o) for s in enabled}
+    transforms = {s: pose_from_shifted_frames(T[s], o) for s in enabled}
     marker_xyz = {m: X[m] + o for m in marker_names}
 
     scan_diag = {}
@@ -714,60 +657,21 @@ def adjust(
             rotation_std_max_rad=r_std,
         )
 
-    edge_res = []
-    for (si, sj, Tij, H), tst in zip(edges_s, _edge_tests(Ninv, T, edges_s, scan_col, scale)):
-        e = _edge_error(T[si], Tij, T[sj])
-        edge_res.append(
-            EdgeResidual(si, sj, e, float(e @ (scale[EDGES] * H) @ e), _rank(H), tst)
-        )
-    obs_tests = _observation_tests(Ninv, T, X, obs_s, obs_parts, obs_dir, scan_col, marker_col, scale)
-    photo_tests = _photo_tests(Ninv, X, ph, marker_col, scale) if ph is not None else []
     # the photogrammetry frame: solved with the similarity held at G (photogrammetry → solving frame);
     # every result is moved by G⁻¹ (a rotation of the covariance about the moved origin)
-    Rg = ph["R"] if photogrammetry_datum else np.eye(3)
-    G_inv = np.eye(4)
-    if photogrammetry_datum:
-        G = np.eye(4)
-        G[:3, :3], G[:3, 3] = Rg, ph["t"] + o - Rg @ ph["centroid"]
-        G_inv = np.linalg.inv(G)
+    G = next((g for g in (getattr(ob, "datum_motion", lambda _o: None)(o) for ob in observations) if g is not None),
+             None)
+    Rg = np.eye(3) if G is None else G[:3, :3]
+    G_inv = np.eye(4) if G is None else np.linalg.inv(G)
     o_out = G_inv[:3, :3] @ o + G_inv[:3, 3]
-    obs_res = []
-    for (s, m, x, sig), kind, d, tst in zip(obs_s, obs_kind, obs_dir, obs_tests):
-        y = T[s][:3, :3] @ x + T[s][:3, 3]
-        r = Rg.T @ (y - X[m])
-        if d is None:
-            obs_res.append(ObservationResidual(s, m, r, sig, kind, test=tst))
-        else:
-            obs_res.append(ObservationResidual(s, m, r, sig, kind, Rg.T @ T[s][:3, :3] @ d[0], d[1], d[2], test=tst))
+    ctx = {"observations": [], "edges": [], "photogrammetry": None,
+           "normals": [nm for ob in observations for nm in ob.normals(sol)]}
+    for ob in observations:
+        lin = ob.linearize(sol) if ob.classes() else None
+        tests = obs_mod.quick_tests(lin, Ninv) if lin is not None else []
+        ob.report(sol, tests, Rg, ctx)
 
-    ph_result = None
-    if ph is not None:
-        normals: dict[str, list[np.ndarray]] = {}
-        for (s, m, _x, _sig), d in zip(obs_s, obs_dir):
-            if d is not None:
-                normals.setdefault(m, []).append(T[s][:3, :3] @ d[0])
-        Y = ph["s"] * ph["P"] @ ph["R"].T + ph["t"]
-        C_used = _photo_covariance(ph) / scale[PHOTO]  # in the common frame, as the residuals
-        residuals = []
-        for i, (name, m) in enumerate(zip(ph["names"], ph["markers"])):
-            nm = None
-            if m in normals:
-                v = np.sum(normals[m], axis=0)
-                nm = Rg.T @ v / np.linalg.norm(v) if np.linalg.norm(v) > 0 else None
-            residuals.append(PhotoResidual(name, m, Rg.T @ (Y[i] - X[m]),
-                                           Rg.T @ C_used[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] @ Rg, nm, photo_tests[i]))
-        R, sph = ph["R"], ph["s"]
-        if photogrammetry_datum:  # held at the identity: known exactly
-            sim, cov_sim = Similarity(np.eye(3), np.zeros(3), 1.0), np.zeros((6, 6))
-        else:
-            c = ph["col"]
-            sim = Similarity(R, ph["t"] + o - sph * R @ ph["centroid"], sph)
-            cov_sim = Ninv[c : c + ph["width"], c : c + ph["width"]].copy()
-        ph_result = PhotoResult(sim, cov_sim, ph["centroid"].copy(), residuals, ph_unused)
-    elif photogrammetry is not None:
-        ph_result = PhotoResult(photogrammetry.initial, np.zeros((0, 0)), np.zeros(3), [], ph_unused)
-
-    if photogrammetry_datum:
+    if G is not None:
         transforms = {s: G_inv @ Ts for s, Ts in transforms.items()}
         marker_xyz = {m: G_inv[:3, :3] @ xm + G_inv[:3, 3] for m, xm in marker_xyz.items()}
         scan_diag = {s: replace(d, translation_weak_direction=Rg.T @ d.translation_weak_direction)
@@ -788,249 +692,59 @@ def adjust(
         sigma0_sq=sigma0_sq,
         classes={c: st for c, st in stats.items() if st.count > 0},  # only the kinds observed
         scans=scan_diag,
-        edges=edge_res,
-        observations=obs_res,
-        photogrammetry=ph_result,
+        edges=ctx["edges"],
+        observations=ctx["observations"],
+        photogrammetry=ctx["photogrammetry"],
         covariance=Ninv,
         scan_columns=dict(scan_col),
         marker_columns=dict(marker_col),
+        solution=sol,
+        kinds=observations,
     )
-
-
-def _rotate_blocks(M: np.ndarray, R: np.ndarray) -> np.ndarray:
-    """``B M Bᵀ`` with B = blockdiag(R, R, …): a 3N×3N matrix of N points turned by R."""
-    n = M.shape[0] // 3
-    T = M.reshape(n, 3, n, 3)
-    return np.einsum("ab,ibjc,dc->iajd", R, T, R).reshape(M.shape)
-
-
-def _photo_covariance(ph) -> np.ndarray:
-    """The photogrammetry points' covariance in the common frame, where their residuals are
-    (``s R p``: the covariance given in the photogrammetry frame, turned and scaled)."""
-    return ph["s"] ** 2 * _rotate_blocks(ph["C"], ph["R"])
-
-
-def _photo_weight(ph) -> np.ndarray:
-    """The inverse of :func:`_photo_covariance` (the photogrammetry frame's weight turned into the
-    common frame): an anisotropic σ weighs the residual along the photogrammetry's own axes."""
-    return _rotate_blocks(ph["W"], ph["R"]) / ph["s"] ** 2
-
-
-def _group_test(M: np.ndarray, v: np.ndarray, W: np.ndarray) -> OutlierTest | None:
-    """Baarda's test of one observation group: ``v`` = its rows of W r, ``M`` = its block of
-    W Q_vv W (Q_vv: the residuals' cofactor), ``W`` its own weight block. The directions with
-    a redundancy below 1 % are not tested (nothing else checks them); None when none is left."""
-    from scipy.stats import chi2 as chi2_dist
-
-    w, U = np.linalg.eigh(W)
-    S = U @ np.diag(1.0 / np.sqrt(np.maximum(w, 1e-300))) @ U.T  # W^(-1/2)
-    lam, V = np.linalg.eigh(S @ M @ S)  # the redundancy numbers of its directions
-    z = V.T @ (S @ v)
-    ok = lam > 0.01
-    if not ok.any():
-        return None
-    x2 = float(np.sum(z[ok] ** 2 / lam[ok]))
-    dof = int(ok.sum())
-    return OutlierTest(x2, dof, float(chi2_dist.sf(x2, dof)))
-
-
-def _observation_tests(Ninv, T, X, obs_s, obs_parts, obs_dir, scan_col, marker_col, scale) -> list:
-    """The leave-one-out test of every marker observation (:class:`OutlierTest` or None)."""
-    out = []
-    for (s, m, x, sig), parts, d in zip(obs_s, obs_parts, obs_dir):
-        y = T[s][:3, :3] @ x + T[s][:3, 3]
-        r = y - X[m]
-        W = sum(Wc for _c, Wc in _observation_weights(parts, d, sig, T[s][:3, :3], scale))
-        cols, blocks = [], []
-        if s in scan_col:
-            cols += range(scan_col[s], scan_col[s] + 6)
-            blocks.append(np.hstack([-skew(y), np.eye(3)]))
-        cols += range(marker_col[m], marker_col[m] + 3)
-        blocks.append(-np.eye(3))
-        WJ = W @ np.hstack(blocks)
-        M = W - WJ @ Ninv[np.ix_(cols, cols)] @ WJ.T
-        out.append(_group_test(0.5 * (M + M.T), W @ r, W))
-    return out
-
-
-def _edge_tests(Ninv, T, edges_s, scan_col, scale) -> list:
-    """The leave-one-out test of every ICP edge (v2.3 E on edges): its 6×6 block against the rest,
-    every weight kept (:class:`OutlierTest` or None)."""
-    out = []
-    for si, sj, Tij, H in edges_s:
-        e = _edge_error(T[si], Tij, T[sj])
-        W = scale[EDGES] * H
-        A = _adjoint(np.linalg.inv(T[sj]))
-        cols, blocks = [], []
-        if si in scan_col:
-            cols += range(scan_col[si], scan_col[si] + 6)
-            blocks.append(A)
-        if sj in scan_col:
-            cols += range(scan_col[sj], scan_col[sj] + 6)
-            blocks.append(-A)
-        if not cols:
-            out.append(None)
-            continue
-        WJ = W @ np.hstack(blocks)
-        M = W - WJ @ Ninv[np.ix_(cols, cols)] @ WJ.T
-        out.append(_group_test(0.5 * (M + M.T), W @ e, W))
-    return out
 
 
 def edge_prediction_test(b: Adjustment, edge: PairEdge, weight_scale: float = 1.0) -> OutlierTest | None:
     """The edge against adjustment ``b`` made without it (the exact leave-one-out test): its gap
     ``log(Tj⁻¹ Ti Tij⁻¹)`` over its covariance (``information`` / ``weight_scale``) plus the
-    prediction's (J Q Jᵀ). The twist is taken about the edge's own information origin, so its
-    information applies as given. Directions the edge does not observe are left out (its rank)."""
-    from scipy.stats import chi2 as chi2_dist
-
-    if edge.source not in b.transforms or edge.target not in b.transforms:
-        return None
-    p = np.asarray(edge.information_origin, dtype=np.float64)
-    Ti, Tj = b.transforms[edge.source], b.transforms[edge.target]
-    gap = _edge_error(_conj(Ti, p), _conj(edge.transform, p), _conj(Tj, p))
-    H = weight_scale * edge.information
-    w, U = np.linalg.eigh(0.5 * (H + H.T))
-    seen = w > w.max() * 1e-12 if w.size and w.max() > 0 else np.zeros(6, dtype=bool)
-    if not seen.any():
-        return None
-    # a common-frame correction twist about b.origin (as b.covariance's columns), seen in the target's frame about p
-    A = _adjoint(translate(-p) @ np.linalg.inv(Tj) @ translate(b.origin))
-    n = b.covariance.shape[0]
-    J = np.zeros((6, n))
-    if edge.source in b.scan_columns:
-        c = b.scan_columns[edge.source]
-        J[:, c : c + 6] += A
-    if edge.target in b.scan_columns:
-        c = b.scan_columns[edge.target]
-        J[:, c : c + 6] -= A
-    Us = U[:, seen]  # the observed directions
-    C = np.diag(1.0 / w[seen]) + Us.T @ J @ b.covariance @ J.T @ Us
-    g = Us.T @ gap
-    x2 = float(g @ np.linalg.solve(C, g))
-    dof = int(seen.sum())
-    return OutlierTest(x2, dof, float(chi2_dist.sf(x2, dof)))
+    prediction's (J Q Jᵀ), only in the directions the edge observes (the rank of its information)."""
+    if b.solution is None:
+        raise ValueError("this adjustment keeps no solution to predict from")
+    return obs_mod.EdgeObservation(edge).prediction_test(b.solution, weight_scale)
 
 
-def _photo_tests(Ninv, X, ph, marker_col, scale) -> list:
-    """The leave-one-out test of every photogrammetry point: its rows of the joint weight
-    (correlated points allowed) against the rest."""
-    k = len(ph["markers"])
-    Y = ph["s"] * ph["P"] @ ph["R"].T
-    r = (Y + ph["t"] - np.array([X[m] for m in ph["markers"]])).ravel()
-    cols = sorted({marker_col[m] + i for m in ph["markers"] for i in range(3)})
-    c0 = ph["col"]
-    cols += list(range(c0, c0 + ph["width"]))
-    where = {c: i for i, c in enumerate(cols)}
-    J = np.zeros((3 * k, len(cols)))
-    for i, m in enumerate(ph["markers"]):
-        rows = slice(3 * i, 3 * i + 3)
-        if ph["width"]:
-            J[rows, where[c0] : where[c0] + 3] = -skew(Y[i])
-            J[rows, where[c0 + 3] : where[c0 + 3] + 3] = np.eye(3)
-        if ph["width"] == 7:
-            J[rows, where[c0 + 6]] = Y[i]
-        J[rows, where[marker_col[m]] : where[marker_col[m]] + 3] = -np.eye(3)
-    W = scale[PHOTO] * _photo_weight(ph)
-    WJ = W @ J
-    v = W @ r
-    out = []
-    for i in range(k):
-        rows = slice(3 * i, 3 * i + 3)
-        M = W[rows, rows] - WJ[rows] @ Ninv[np.ix_(cols, cols)] @ WJ[rows].T
-        out.append(_group_test(0.5 * (M + M.T), v[rows], W[rows, rows]))
-    return out
-
-
-def _observation_weights(parts, d, sig, R, scale):
-    """``[(class, 3×3 weight)]`` of one marker observation (``R``: its scan's rotation)."""
-    if d is None:
-        ((cls, _),) = parts
-        return [(cls, scale[cls] / sig**2 * np.eye(3))]
-    nr = R @ d[0]
-    P = np.outer(nr, nr)
-    (cn, _), (ct, _) = parts
-    return [(cn, scale[cn] / d[1] ** 2 * P), (ct, scale[ct] / d[2] ** 2 * (np.eye(3) - P))]
-
-
-def _normal_equations(n, T, X, obs_s, obs_parts, obs_dir, edges_s, scan_col, marker_col, scale, ph=None):
+def _normal_equations(n, observations, sol):
+    """N, b, N per class and χ² per class at the solution ``sol``, from every observation's
+    :meth:`~cloudet.registration.observations.MarkerObservation.linearize`."""
     N = np.zeros((n, n))
     b = np.zeros(n)
-    Nc = {c: np.zeros((n, n)) for c in scale}
-    chi = {c: 0.0 for c in scale}
-
-    for (s, m, x, sig), parts, d in zip(obs_s, obs_parts, obs_dir):
-        y = T[s][:3, :3] @ x + T[s][:3, 3]
-        r = y - X[m]
-        cols, blocks = [], []
-        if s in scan_col:
-            cols.append(scan_col[s])
-            blocks.append(np.hstack([-skew(y), np.eye(3)]))
-        cols.append(marker_col[m])
-        blocks.append(-np.eye(3))
-        for cls, W in _observation_weights(parts, d, sig, T[s][:3, :3], scale):
-            _accumulate(N, Nc[cls], b, cols, blocks, W, r)
-            chi[cls] += float(r @ W @ r)
-
-    for si, sj, Tij, H in edges_s:
-        e = _edge_error(T[si], Tij, T[sj])
-        W = scale[EDGES] * H
-        A = _adjoint(np.linalg.inv(T[sj]))  # a scan's correction (left, common frame) seen in sj's frame
-        cols, blocks = [], []
-        if si in scan_col:
-            cols.append(scan_col[si])
-            blocks.append(A)
-        if sj in scan_col:
-            cols.append(scan_col[sj])
-            blocks.append(-A)
-        _accumulate(N, Nc[EDGES], b, cols, blocks, W, e)
-        chi[EDGES] += float(e @ W @ e)
-
-    if ph is not None:
-        # all points at once: their weight is one matrix (correlations allowed)
-        Y = ph["s"] * ph["P"] @ ph["R"].T
-        r = (Y + ph["t"] - np.array([X[m] for m in ph["markers"]])).ravel()
-        J = np.zeros((r.size, n))
-        c = ph["col"]
-        for i, m in enumerate(ph["markers"]):
-            rows = slice(3 * i, 3 * i + 3)
-            if ph["width"]:  # 0: held (the photogrammetry frame), no columns of its own
-                J[rows, c : c + 3] = -skew(Y[i])
-                J[rows, c + 3 : c + 6] = np.eye(3)
-            if ph["width"] == 7:
-                J[rows, c + 6] = Y[i]
-            k = marker_col[m]
-            J[rows, k : k + 3] = -np.eye(3)
-        W = scale[PHOTO] * _photo_weight(ph)
-        JW = J.T @ W
-        blk = JW @ J
-        N += blk
-        Nc[PHOTO] += blk
-        b += JW @ r
-        chi[PHOTO] += float(r @ W @ r)
-
+    Nc = {c: np.zeros((n, n)) for c in sol.scale}
+    chi = {c: 0.0 for c in sol.scale}
+    for ob in observations:
+        if not ob.classes():
+            continue
+        lin = ob.linearize(sol)
+        if not lin.cols:
+            for cls, W in lin.weights:
+                chi[cls] += float(lin.r @ W @ lin.r)
+            continue
+        ix = np.ix_(lin.cols, lin.cols)
+        for cls, W in lin.weights:
+            JW = lin.J.T @ W
+            blk = JW @ lin.J
+            N[ix] += blk
+            Nc[cls][ix] += blk
+            b[lin.cols] += JW @ lin.r
+            chi[cls] += float(lin.r @ W @ lin.r)
     return N, b, Nc, chi
 
 
-def _accumulate(N, Nc, b, cols, blocks, W, r):
-    for ca, Ja in zip(cols, blocks):
-        wa = Ja.shape[1]
-        b[ca : ca + wa] += Ja.T @ W @ r
-        for cb, Jb in zip(cols, blocks):
-            wb = Jb.shape[1]
-            blk = Ja.T @ W @ Jb
-            N[ca : ca + wa, cb : cb + wb] += blk
-            Nc[ca : ca + wa, cb : cb + wb] += blk
-
-
-def _check_singular(N, free, marker_names, ph=None):
+def _check_singular(N, free, marker_names, extra_names=()):
     if N.size == 0:
         return
     d = np.diag(N)
     names = [f"{s}[{k}]" for s in free for k in ("rx", "ry", "rz", "tx", "ty", "tz")]
     names += [f"marker {m}[{k}]" for m in marker_names for k in "xyz"]
-    if ph is not None:
-        names += [f"photogrammetry[{k}]" for k in ("rx", "ry", "rz", "tx", "ty", "tz", "scale")[: ph["width"]]]
+    names += list(extra_names)
     zero = np.flatnonzero(d <= 0)
     if zero.size:
         message = f"unknowns with no observation: {', '.join(names[i] for i in zero)}"
@@ -1052,23 +766,20 @@ def _check_singular(N, free, marker_names, ph=None):
         raise ValueError(message)
 
 
-def _hops(enabled, fixed, obs, pairs, photo_markers=(), *, from_photo: bool = False) -> dict[str, int]:
+def _hops(enabled, fixed, by_marker, observations, *, from_photo: bool = False) -> dict[str, int]:
+    """Links from the reference to each scan: scans seeing one marker are linked, and so are the scans
+    an observation ties (an edge's two, the photogrammetry's sticker scans)."""
     adj: dict[str, set[str]] = {s: set() for s in enabled}
-    for e in pairs:
-        adj[e.source].add(e.target)
-        adj[e.target].add(e.source)
-    by_marker: dict[str, set[str]] = {}
-    for s, m, _, _ in obs:
-        by_marker.setdefault(m, set()).add(s)
     groups = list(by_marker.values())
-    if photo_markers:  # the photogrammetry ties every scan that sees one of its stickers
-        groups.append(set().union(*(by_marker.get(m, set()) for m in photo_markers)))
+    for ob in observations:
+        groups += ob.ties(by_marker)
     for group in groups:
         for a in group:
             adj[a] |= group - {a}
     hops = {s: 0 for s in fixed}
-    if from_photo:  # the photogrammetry frame: the scans that see one of its stickers are one link from it
-        hops = {s: 1 for s in enabled if any(s in by_marker.get(m, ()) for m in photo_markers)}
+    if from_photo:  # the photogrammetry frame: the scans an observation anchors to it are one link from it
+        anchored = set().union(*(ob.datum_scans(by_marker) for ob in observations)) if observations else set()
+        hops = {s: 1 for s in enabled if s in anchored}
     q = deque(hops)
     while q:
         a = q.popleft()
@@ -1079,12 +790,12 @@ def _hops(enabled, fixed, obs, pairs, photo_markers=(), *, from_photo: bool = Fa
     return hops
 
 
-def _centers(enabled, obs, centers) -> dict[str, np.ndarray | None]:
+def _centers(enabled, sighted, centers) -> dict[str, np.ndarray | None]:
     out: dict[str, np.ndarray | None] = {}
     for s in enabled:
         if centers is not None and s in centers:
             out[s] = np.asarray(centers[s], dtype=np.float64)
             continue
-        pts = [x for ss, _, x, _ in obs if ss == s]
+        pts = [x for ss, _, x in sighted if ss == s]
         out[s] = np.mean(pts, axis=0) if pts else None
     return out

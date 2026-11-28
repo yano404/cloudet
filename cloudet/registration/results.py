@@ -264,51 +264,7 @@ def _vec(v, nd: int = 6) -> list[float]:
 
 def saved_test(t) -> dict | None:
     """A leave-one-out test (:class:`cloudet.registration.adjust.OutlierTest`) as saved."""
-    if t is None:
-        return None
-    return {"chi2": round(float(t.chi2), 4), "dof": int(t.dof), "p": float(f"{t.p:.4g}"), "level": t.level}
-
-
-def _observation(o) -> dict:
-    d = {
-        "scan": o.scan,
-        "marker": o.marker,
-        "kind": o.kind,
-        "residual_mm": _vec(o.residual_mm, 5),
-        "sigma_mm": float(o.sigma_mm),
-        "normalized": round(o.normalized, 3),
-        "test": saved_test(o.test),
-    }
-    if o.sigma_normal_mm is not None:
-        d.update(
-            normal=_vec(o.normal, 6),
-            sigma_normal_mm=float(o.sigma_normal_mm),
-            sigma_tangent_mm=float(o.sigma_tangent_mm),
-            residual_normal_mm=round(float(o.residual_normal_mm), 5),
-            residual_tangent_mm=round(float(o.residual_tangent_mm), 5),
-        )
-    return d
-
-
-def _photogrammetry(ph) -> dict:
-    S = ph.similarity
-    return {
-        "similarity": {"rotation": [_vec(row, 12) for row in S.rotation], "translation": _vec(S.translation, 6),
-                       "scale": round(float(S.scale), 12)},
-        "centroid": _vec(ph.centroid, 6),
-        "std": {"rotation_urad": round(ph.rotation_std_rad * 1e6, 3),
-                "translation_mm": round(ph.translation_std_mm, 6),
-                "scale_ppm": None if ph.scale_std is None else round(ph.scale_std * 1e6, 3)},
-        "unused": list(ph.unused),
-        "points": [
-            {"name": r.name, "marker": r.marker, "residual_mm": _vec(r.residual_mm, 5),
-             "residual_normal_mm": None if r.normal is None else round(r.residual_normal_mm, 5),
-             "residual_tangent_mm": None if r.normal is None else round(r.residual_tangent_mm, 5),
-             "normalized": round(r.normalized, 3), "sigma_mm": round(float(np.sqrt(np.trace(r.covariance) / 3)), 6),
-             "test": saved_test(r.test)}
-            for r in ph.residuals
-        ],
-    }
+    return None if t is None else t.to_doc()
 
 
 def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
@@ -354,17 +310,15 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
                 "target": p[1],
                 "used": ok,
                 **({"reason": why} if why else {}),
-                **({"chi2": round(float(used[p].chi2), 4), "dof": int(used[p].dof),
-                    "test": saved_test(used[p].test)} if p in used else {}),
+                **(used[p].to_doc() if p in used else {}),
             }
             for p, (ok, why) in res.edge_status.items()
         ],
-        "observations": [_observation(o) for o in a.observations],
+        "observations": [o.to_doc() for o in a.observations],
         "markers": {m: _vec(x, 5) for m, x in a.markers.items()},  # the estimated positions (common frame)
     }
     if a.photogrammetry is not None:
-        doc["photogrammetry"] = (_photogrammetry(a.photogrammetry) if a.photogrammetry.covariance.size
-                                 else {"unused": list(a.photogrammetry.unused), "points": []})
+        doc["photogrammetry"] = a.photogrammetry.to_doc()
     # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
     # readers across files refuse a mix left by a save cut short).
     from cloudet.registration.photo_share import perfect_photogrammetry_covariance
