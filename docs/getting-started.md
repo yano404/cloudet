@@ -36,9 +36,16 @@ requests.
 
 A script that builds the window (a screenshot, a benchmark) runs the same way:
 `QT_QPA_PLATFORM=offscreen python script.py`; grab the window with `win.grab()` and each VTK view with
-`view.screenshot(...)`. Qt's offscreen platform draws widgets with its own fonts and style, not macOS's:
-for judging how the screen looks on a Mac, take the screenshot with `QT_QPA_PLATFORM=cocoa` (its window
-is shown while it runs).
+`view.screenshot(...)` (at the widget's size times `devicePixelRatioF()`).
+
+Which screenshots where:
+
+- **Offscreen** (any time, nothing on the screen): what is shown — numbers, judgements, the 3D views —
+  and before/after comparisons of a change (both taken offscreen).
+- **A real window** (`QT_QPA_PLATFORM=cocoa`): how the screen is laid out on a Mac — whether columns fit
+  at 1240×700, whether a row of controls wraps. Qt's offscreen platform draws widgets with its own style
+  and fonts at 1×, so sizes and layout differ from macOS. Take these once, at the end of a change to the
+  layout, and tell the person working on the Mac first: the window is shown while it runs.
 
 ## GPU setup (optional)
 
