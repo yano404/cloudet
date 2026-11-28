@@ -36,8 +36,11 @@ skips them.
 The real-window scenarios open dozens of windows. They run with
 `CLOUDET_BACKGROUND=1` (set by the test itself), so you can keep working in
 another application meanwhile: Qt does not turn the Python process into a
-foreground application, its activation policy is *accessory*, and every
-top-level window is shown without activating (`cloudet/ui/background.py`).
+foreground application, its activation policy is *accessory*, every
+top-level window is shown without activating, and NSApplication's activation
+calls do nothing (a modal dialog asks Cocoa to activate the process, which
+succeeds when the terminal that launched it is the active application; see
+`cloudet/ui/background.py`; `CLOUDET_BACKGROUND_LOG=1` reports each blocked call).
 VTK still renders and windows can still be grabbed.
 
 - Everyday runs (while editing): `CLOUDET_GUI_E2E=0 python -m pytest tests -q`.

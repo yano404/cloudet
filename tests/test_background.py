@@ -36,11 +36,12 @@ def test_windows_show_without_activating_and_the_policy_is_accessory(app, monkey
     monkeypatch.setenv(background.ENV, "1")
     monkeypatch.setattr(background.sys, "platform", "darwin")
     monkeypatch.delenv("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", raising=False)
-    policies = []
+    policies, blocks = [], []
     monkeypatch.setattr(background, "_set_activation_policy", policies.append)
+    monkeypatch.setattr(background, "_block_activation", lambda: blocks.append(1))  # Cocoa only (e2e)
     background.prepare_background()
     assert os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] == "1"
-    assert background.keep_in_background(app) is True and policies == [1]
+    assert background.keep_in_background(app) is True and policies == [1] and blocks == [1]
     win, dlg = QMainWindow(), QDialog()
     child = QPushButton("x", win)
     win.show()
