@@ -67,6 +67,7 @@ class WorkspacePanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
+        win.signals.project_changed.connect(self.ws_on_project_changed)
 
     workspace: str = WS_MARK
     _ws_switching: bool = False
@@ -235,10 +236,10 @@ class WorkspacePanel:
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
         menu = QMenu(self.ws_add_btn)
-        menu.addAction("PLY files…", lambda: self.win.guard(self.win.scans_panel._ms_add_files))
+        menu.addAction("PLY files…", lambda: self.win.guard(self.win.scans_panel.ms_add_files))
         menu.addAction(
             "All PLY files in a folder…",
-            lambda: self.win.guard(self.win.scans_panel._ms_add_folder),
+            lambda: self.win.guard(self.win.scans_panel.ms_add_folder),
         )
         self.ws_add_btn.setMenu(menu)
         bar_lay.addWidget(self.ws_add_btn)
@@ -290,9 +291,9 @@ class WorkspacePanel:
         sid = data[1]
         if sid == self.win.open_scan:
             return
-        self.win.guard(lambda: self.win.scans_panel._ms_choose(sid))
+        self.win.guard(lambda: self.win.scans_panel.ms_choose(sid))
 
-    def _ws_fill_browser(self) -> None:
+    def ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
         if self.ws_add_btn is not None:
             multi = self.win.project_root is not None
@@ -300,15 +301,15 @@ class WorkspacePanel:
         if self.win.tree is not None:
             self.win.groups_panel.refresh_tree()
 
-    def _ws_scan_info(self, sid: str) -> str:
+    def ws_scan_info(self, sid: str) -> str:
         ws = self.win.workspace
         if ws in (WS_MARK, WS_REGISTER):
-            n = int(self.win.scans_panel._ms_marker_count(sid))
+            n = int(self.win.scans_panel.ms_marker_count(sid))
             dirty = ""
             if (
                 ws == WS_MARK
                 and sid == self.win.open_scan
-                and self.win.scans_panel._ms_dirty()
+                and self.win.scans_panel.ms_dirty()
             ):
                 dirty = " · dirty"
             return f"{n} markers{dirty}"
@@ -340,13 +341,13 @@ class WorkspacePanel:
         target_phase = info.data_phase
         if target_phase is not None:
             if target_phase != self.win.phase:
-                # _ms_set_phase asks Save/Discard/Cancel when dirty.
-                self.win.scans_panel._ms_set_phase(target_phase)
+                # ms_set_phase asks Save/Discard/Cancel when dirty.
+                self.win.scans_panel.ms_set_phase(target_phase)
                 if self.win.phase != target_phase:
                     # User cancelled — snap combo back.
                     self._ws_sync_combo()
                     return
-                # If phase actually changed, _ms_set_phase already ran sync;
+                # If phase actually changed, ms_set_phase already ran sync;
                 # avoid double confirm by not calling again.
 
         self._ws_apply(workspace, restore_layout=True, confirm=False)
@@ -362,11 +363,11 @@ class WorkspacePanel:
         self.win.faces_panel.on_workspace(workspace)
         self._ws_sync_combo()
         self._ws_apply_toolbar()
-        self._ws_apply_docks()
+        self.ws_apply_docks()
         if not (restore_layout and self._ws_restore_layout(workspace)):
             self._ws_arrange()  # no saved layout of this composition: the workspace's own
         self._ws_apply_chrome()
-        self._ws_fill_browser()
+        self.ws_fill_browser()
         self._ws_update_stale()
         self.win.groups_panel.update_project_labels()
         self.win.review_panel.on_workspace(workspace)
@@ -396,7 +397,7 @@ class WorkspacePanel:
             if act is not None:
                 tb.addAction(act)
 
-    def _ws_apply_docks(self) -> None:
+    def ws_apply_docks(self) -> None:
         info = WORKSPACE_INFO.get(self.win.workspace, WORKSPACE_INFO[WS_MARK])
         show = set(info.docks) | set(info.bottom_docks)
         for attr in _WS_RIGHT_DOCKS:
@@ -442,7 +443,7 @@ class WorkspacePanel:
                 # the tables' name, judgement and main residual fit; the boundary can be dragged)
                 room = self.win.width() - self.win.review_dock.minimumSizeHint().width() - 8
                 self.win.resizeDocks([docks[0]], [max(320, min(int(self.win.width() * 0.40), room))], Qt.Horizontal)
-        self._ws_apply_docks()
+        self.ws_apply_docks()
 
     def reset_layout(self) -> None:
         """View → Reset layout: forget the current workspace's saved layout and take its own."""
@@ -509,7 +510,7 @@ class WorkspacePanel:
                 self._ws_layouts[workspace] = state
         restored = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
         # restoreState can re-show docks we want hidden — re-apply visibility.
-        self._ws_apply_docks()
+        self.ws_apply_docks()
         return restored
 
     def _ws_update_stale(self) -> None:
@@ -565,7 +566,7 @@ class WorkspacePanel:
         reset.triggered.connect(lambda: self.win.guard(self.reset_layout, busy=False))
         self.reset_layout_action = reset
 
-    def _ws_on_project_changed(self) -> None:
+    def ws_on_project_changed(self) -> None:
         """Call after multi-scan setup / browse so combo and browser refresh."""
         self.win.across_scans_panel.sync_project()
         self.win.review_panel.fill_scan_list()

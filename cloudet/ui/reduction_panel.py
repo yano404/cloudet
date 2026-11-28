@@ -429,7 +429,7 @@ class ReductionPanel:
                 return
             eids = self._reduction_apply_overlay_size(kind, float(val))
             self._refresh_reduction_entity_overlays(eids, render=False)
-            self._reduction_update_live_preview()
+            self.reduction_update_live_preview()
 
         def on_slider(ticks: int):
             if self._rd_size_sync:
@@ -446,7 +446,7 @@ class ReductionPanel:
                 return
             eids = self._reduction_apply_overlay_size(kind, val)
             self._refresh_reduction_entity_overlays(eids, render=False)
-            self._reduction_update_live_preview()
+            self.reduction_update_live_preview()
 
         spin.valueChanged.connect(on_spin)
         slider.valueChanged.connect(on_slider)
@@ -481,7 +481,7 @@ class ReductionPanel:
             "Double-click an id to rename. Backspace/Delete when the list is focused."
         )
         self.rd_delete_btn.clicked.connect(
-            lambda: self.win.guard(self._reduction_delete_selected, busy=False)
+            lambda: self.win.guard(self.reduction_delete_selected, busy=False)
         )
         ent_btn_row.addWidget(self.rd_delete_btn)
         clear_btn = QPushButton("Clear session")
@@ -634,7 +634,7 @@ class ReductionPanel:
             return typed
         return self.win.reduction.unique_id(prefix)
 
-    def _reduction_fill_combo(
+    def reduction_fill_combo(
         self,
         combo: QComboBox,
         *,
@@ -750,17 +750,17 @@ class ReductionPanel:
                 combo = getattr(self, field.widget, None)
                 if combo is None:
                     continue
-                self._reduction_fill_combo(
+                self.reduction_fill_combo(
                     combo, kind=field.kind, keep=keep.get(field.widget), **fill_kw
                 )
         if include_frame and self.win.rd_frame_axis is not None:
-            self._reduction_fill_combo(
+            self.reduction_fill_combo(
                 self.win.rd_frame_axis,
                 kind="line",
                 keep=keep.get("frame_axis"),
                 include_aligned=False,
             )
-            self._reduction_fill_combo(
+            self.reduction_fill_combo(
                 self.win.rd_frame_origin,
                 kind="point",
                 keep=keep.get("frame_origin"),
@@ -781,10 +781,10 @@ class ReductionPanel:
             self.win.frame_panel.sync_frame_align_enabled()
         if self.rd_measure_a is not None:
             kinds, _labels = self._measure_operand_meta()
-            self._reduction_fill_combo(
+            self.reduction_fill_combo(
                 self.rd_measure_a, kind=kinds[0], keep=keep.get("measure_a")
             )
-            self._reduction_fill_combo(
+            self.reduction_fill_combo(
                 self.rd_measure_b, kind=kinds[1], keep=keep.get("measure_b")
             )
             self._reduction_update_live_measure()
@@ -932,7 +932,7 @@ class ReductionPanel:
             self._rd_loading_step = False
         self._reduction_update_selection_label()
         self.refresh_reduction_actors()
-        self._reduction_update_live_preview()
+        self.reduction_update_live_preview()
 
     def _reduction_step_from_form(self, entity_id: str) -> dict:
         op = self._reduction_current_op()
@@ -957,7 +957,7 @@ class ReductionPanel:
         if self._rd_loading_step:
             return
         self.refresh_reduction_actors()
-        self._reduction_update_live_preview()
+        self.reduction_update_live_preview()
 
     def _reduction_lock_operation_stack_height(self) -> None:
         """Keep OPERATION card height stable across operation switches."""
@@ -989,7 +989,7 @@ class ReductionPanel:
         self._reduction_refresh_operand_combos()
         self._reduction_update_selection_label()
         self.refresh_reduction_actors()
-        self._reduction_update_live_preview()
+        self.reduction_update_live_preview()
 
     def _reduction_on_operand_combo(self, *_args):
         if self._rd_loading_step:
@@ -997,7 +997,7 @@ class ReductionPanel:
         self._reduction_update_selection_label()
         self._reduction_sync_size_controls_from_selection()
         self.refresh_reduction_actors()
-        self._reduction_update_live_preview()
+        self.reduction_update_live_preview()
 
     def _reduction_on_selection_changed(self):
         self._reduction_on_operand_combo()
@@ -1064,7 +1064,7 @@ class ReductionPanel:
         finally:
             self._rd_offset_sync = False
         if not self._rd_loading_step:
-            self._reduction_update_live_preview()
+            self.reduction_update_live_preview()
 
     def _reduction_on_offset_slider(self, ticks: int):
         if self._rd_offset_sync:
@@ -1074,9 +1074,9 @@ class ReductionPanel:
             float(ticks) / 10.0  # the spin box this used to update no longer exists
         finally:
             self._rd_offset_sync = False
-        self._reduction_update_live_preview()
+        self.reduction_update_live_preview()
 
-    def _clear_reduction_preview(self):
+    def clear_reduction_preview(self):
         for name in (
             "rd_preview_offset",
             "rd_preview_offset_e",
@@ -1096,8 +1096,8 @@ class ReductionPanel:
             self._reduction_step_from_form("__preview__"),
         )
 
-    def _reduction_update_live_preview(self):
-        self._clear_reduction_preview()
+    def reduction_update_live_preview(self):
+        self.clear_reduction_preview()
         try:
             preview = self._reduction_preview_step()
             if preview is None:
@@ -1220,7 +1220,7 @@ class ReductionPanel:
     def _reduction_after_create(self, step: dict) -> None:
         entity_id = str(step["id"])
         self.rd_id_edit.clear()
-        self._clear_reduction_preview()
+        self.clear_reduction_preview()
         self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
         self.refresh_reduction_actors()
@@ -1369,7 +1369,7 @@ class ReductionPanel:
         self.win.status("reduction session cleared")
 
     def _reduction_refresh_view(self):
-        self._clear_reduction_preview()
+        self.clear_reduction_preview()
         self.refresh_reduction_tree()
         self._refresh_measure_tree()
         self._reduction_refresh_operand_combos()
@@ -1398,8 +1398,8 @@ class ReductionPanel:
             self.rd_measure_a_lbl.setText(labels[0])
             self.rd_measure_b_lbl.setText(labels[1])
         if self.rd_measure_a is not None:
-            self._reduction_fill_combo(self.rd_measure_a, kind=kinds[0])
-            self._reduction_fill_combo(self.rd_measure_b, kind=kinds[1])
+            self.reduction_fill_combo(self.rd_measure_a, kind=kinds[0])
+            self.reduction_fill_combo(self.rd_measure_b, kind=kinds[1])
         self._reduction_update_live_measure()
 
     def _measure_live_spec(self) -> dict | None:
@@ -1513,7 +1513,7 @@ class ReductionPanel:
         self.win.rd_measure_tree.resizeColumnToContents(1)
         self._sync_measure_delete_enabled()
 
-    def _clear_measure_overlays(self) -> None:
+    def clear_measure_overlays(self) -> None:
         for name in self._reduction_measure_actor_names:
             self.win.plotter.remove_actor(name, render=False)
         self._reduction_measure_actor_names = []
@@ -1550,7 +1550,7 @@ class ReductionPanel:
     def _refresh_measure_overlays(self, *, render: bool = True) -> None:
         if self.win.plotter is None:
             return
-        self._clear_measure_overlays()
+        self.clear_measure_overlays()
         diam = float(self.win.reduction.display_default_mm.get("line_diameter", 1.0))
         for spec in self.win.reduction.measures:
             try:
@@ -1743,6 +1743,7 @@ class ReductionPanel:
             self.win.frame_panel.restore_frame_combos()
             return ""
         self.win.reduction = ReductionSession()
+        self.win.signals.reduction_changed.emit()
         self._reduction_folder = self.win.project_dir
         note = ""
         recipe = self.win.project_dir / "recipe.json"
@@ -1757,12 +1758,12 @@ class ReductionPanel:
         self._reduction_saved_fp = self._reduction_fingerprint()
         return note
 
-    def _reduction_forget_sessions(self) -> None:
+    def reduction_forget_sessions(self) -> None:
         """A new project: no session of the old one is kept."""
         self._reduction_sessions = {}
         self._reduction_key = None
 
-    def _reduction_unsaved(self) -> list:
+    def reduction_unsaved(self) -> list:
         """(key, session, folder) of every scan whose steps differ from its recipe.json."""
         out = []
         if self._reduction_key is not None and self._reduction_fingerprint() != self._reduction_saved_fp:
@@ -1772,10 +1773,10 @@ class ReductionPanel:
                 out.append((key, session, folder))
         return out
 
-    def _reduction_save_unsaved(self) -> None:
+    def reduction_save_unsaved(self) -> None:
         """Write the unsaved sessions to their scans' ``recipe.json``."""
         self.win.frame_panel.capture_frame_spec()
-        for key, session, folder in self._reduction_unsaved():
+        for key, session, folder in self.reduction_unsaved():
             write_recipe_json(Path(folder) / "recipe.json", session.to_recipe())
             fp = self._reduction_fingerprint(session)
             if key == self._reduction_key:
@@ -2225,7 +2226,7 @@ class ReductionPanel:
             self._reduction_tree_selected_ids()
         )
 
-    def _reduction_delete_selected(self):
+    def reduction_delete_selected(self):
         ids = self._reduction_tree_selected_ids()
         if not ids:
             raise UserError("select an entity in the list to delete")
@@ -2244,7 +2245,7 @@ class ReductionPanel:
                 ordered.append(eid)
         self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
-        self._clear_reduction_preview()
+        self.clear_reduction_preview()
         self.refresh_reduction_actors()
         if ordered:
             self.win.status("deleted " + ", ".join(ordered))
@@ -2268,7 +2269,7 @@ class ReductionPanel:
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in entity_id)
         return f"rd_{safe}"
 
-    def _clear_reduction_actors(self):
+    def clear_reduction_actors(self):
         for name in self._reduction_actor_names:
             self.win.plotter.remove_actor(name, render=False)
         self._reduction_actor_names = []
@@ -2655,7 +2656,7 @@ class ReductionPanel:
 
     def refresh_reduction_actors(self, *, render: bool = True):
         """Redraw every reduction entity's overlay in the 3D view (``render``: render now)."""
-        self._clear_reduction_actors()
+        self.clear_reduction_actors()
         selected = self._reduction_overlay_selected_ids()
         for eid in self._reduction_overlay_ids():
             if not self.win.reduction.visible.get(eid, True):

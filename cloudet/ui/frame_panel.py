@@ -109,7 +109,7 @@ class FramePanel:
         if self.win.rd_frame_yaw_ref is None:
             return
         kind = self._frame_yaw_kind()
-        self.win.reduction_panel._reduction_fill_combo(
+        self.win.reduction_panel.reduction_fill_combo(
             self.win.rd_frame_yaw_ref,
             kind=kind,
             keep=keep,
@@ -281,7 +281,7 @@ class FramePanel:
         if self.win.rd_tree is not None:
             self.win.reduction_panel.refresh_reduction_tree()
             self.win.reduction_panel.refresh_reduction_actors(render=False)
-            self.win.reduction_panel._reduction_update_live_preview()
+            self.win.reduction_panel.reduction_update_live_preview()
         if reset_camera:
             self.win._after_view_sync(self.win.plotter.reset_camera)
         self.win.plotter.render()

@@ -89,7 +89,7 @@ def single_scan(tmp: Path) -> None:
     """Pick, tree select / rename / hide, merge, fit, save, delete, save."""
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(0)))
     win = _window(proj, ply)
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     assert [len(g["indices"]) for g in win.groups] == [40000, 40000]
@@ -129,11 +129,11 @@ def multi_scan(tmp: Path) -> None:
     # the scan shown as open is open, with its cloud (drawn in the 3D view)
     assert win.open_scan == "scan_a" and len(win.full_points) > 0, len(win.full_points)
     assert win._n_displayed > 0 and "scan_a  (open)" in win.tree.topLevelItem(0).text(0)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     win.model.select(0, "plane", 0)
-    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_b")
     win.groups_panel._handle_pick(np.array([50.0, 50.0, 0.0]))
     assert win.model.dirty_sids() == ["scan_a", "scan_b"]
     scan_rows = {
@@ -142,7 +142,7 @@ def multi_scan(tmp: Path) -> None:
     }
     assert scan_rows["scan_a"].childCount() == 2  # closed scan shows its unsaved groups
 
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     assert [g["name"] for g in win.groups] == ["G0", "G1"]
     assert (win.active_group_id, win._tree_focus, win._active_plane_index) == (0, "plane", 0)
 
@@ -152,17 +152,17 @@ def multi_scan(tmp: Path) -> None:
     assert len(load_phase_docs(root, "scan_b", "register")) == 1
 
     n_points = len(win.full_points)
-    win.scans_panel._ms_set_phase("measure")
+    win.scans_panel.ms_set_phase("measure")
     assert win.project_dir.parent.name == "measure" and win.groups == ()
     assert len(win.full_points) == n_points  # same scan: cloud kept
     win.groups_panel._handle_pick(np.array([120.0, 120.0, 0.0]))
     win.model.save()
-    win.scans_panel._ms_set_phase("register")
+    win.scans_panel.ms_set_phase("register")
     assert len(win.groups) == 2 and len(load_phase_docs(root, "scan_a", "measure")) == 1
 
     win.groups_panel._delete_groups([g["id"] for g in win.groups])
-    win.scans_panel._ms_choose("scan_b")
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_a")
     assert win.groups == () and win.model.dirty_sids() == ["scan_a"]
     win.scans_panel._ms_discard_dirty()
     assert len(win.groups) == 2 and win.model.dirty_sids() == []
@@ -187,7 +187,7 @@ def faces_and_features(tmp: Path) -> None:
         edges.append(_sticker_edge(rng, cx, cy, 0.0))
     proj, ply = _single_project(tmp, np.vstack([np.c_[xy[keep], z[keep]], *edges]))
     win = _window(proj, ply)
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     win.groups_panel._handle_pick(np.array([0.0, 0.0, 0.0]))
     gid = win.groups[0]["id"]
     win.model.select(gid, "plane", 0)
@@ -242,7 +242,7 @@ def cylinder(tmp: Path) -> None:
     r = radius + rng.normal(0, 0.02, n)
     proj, ply = _single_project(tmp, np.c_[r * np.cos(th), r * np.sin(th), zz])
     win = _window(proj, ply)
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     win.groups_panel.fit_kind_cb.setCurrentIndex(win.groups_panel.fit_kind_cb.findData("cylinder"))
     win.groups_panel._cyl_seed_points = [np.array([radius, 0, 150.0]), np.array([0, radius, 150.0])]
     win.groups_panel._pick_layers = [{"seed": np.array([-radius, 0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
@@ -272,7 +272,7 @@ def resources(tmp: Path) -> None:
     """Workspaces, settings apply, overlays kept across edits, stale pick index refused."""
     root = _multi_project(tmp, np.random.default_rng(5))
     win = _window(root)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.scans_panel._ms_overlay_ids.add("scan_b")
     win.scans_panel._ms_draw_overlays()
     overlay = win.plotter.actors.get("ms_overlay_scan_b")
@@ -307,7 +307,7 @@ def resources(tmp: Path) -> None:
     assert win.plotter.actors["base"].GetProperty().GetPointSize() == win.settings.view.base_point_size
 
     pts_a = win.full_points
-    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_b")
     assert not win._attach_to_cloud(pts_a, grid=object())
     assert win.grid is None
     win.groups_panel._ensure_grid()
@@ -315,7 +315,7 @@ def resources(tmp: Path) -> None:
     # A background build for scan_b that reports after switching to scan_a is
     # refused by the cloud itself, not only by the worker token.
     pts_b = win.full_points
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     grid_a = win.grid
 
     from cloudet.ui.groups_panel import _GridJob
@@ -353,8 +353,8 @@ def grid_builds(tmp: Path) -> None:
 
     gp._grid_jobs._start_fn = spy
     for sid in ("scan_a", "scan_b", "scan_a", "scan_b"):
-        win.scans_panel._ms_choose(sid)
-        APP.processEvents()  # the deferred _schedule_grid_build runs
+        win.scans_panel.ms_choose(sid)
+        APP.processEvents()  # the deferred schedule_grid_build runs
     deadline = time.monotonic() + 120
     while gp._grid_jobs.running is not None and time.monotonic() < deadline:
         win.pump()
@@ -370,7 +370,7 @@ def reduction_per_scan(tmp: Path) -> None:
     """Unsaved reduction steps of a scan survive switching away and back; saving clears them."""
     root = _multi_project(tmp, np.random.default_rng(6))
     win = _window(root)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     key = f"plane:{win.groups[0]['id']}:0"
     idx = win.reduction_panel.rd_bind_combo.findData(key)
@@ -378,23 +378,23 @@ def reduction_per_scan(tmp: Path) -> None:
     win.reduction_panel.rd_bind_combo.setCurrentIndex(idx)
     win.reduction_panel._reduction_bind_active()
     ids = list(win.reduction.ids())
-    assert ids and [k[1] for k, _s, _f in win.reduction_panel._reduction_unsaved()] == ["scan_a"]
+    assert ids and [k[1] for k, _s, _f in win.reduction_panel.reduction_unsaved()] == ["scan_a"]
 
-    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_b")
     assert not win.reduction.ids()
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     assert list(win.reduction.ids()) == ids  # not lost by the switch
 
-    win.reduction_panel._reduction_save_unsaved()
+    win.reduction_panel.reduction_save_unsaved()
     assert (root / "scans" / "scan_a" / "recipe.json").is_file()
-    assert win.reduction_panel._reduction_unsaved() == []
+    assert win.reduction_panel.reduction_unsaved() == []
     assert not win.errors, win.errors
 
 
 def active_plane_box(tmp: Path) -> None:
     """The active fitted plane is outlined in the 3D view (its u–v box), and follows the active group."""
     win = _window(_multi_project(tmp, np.random.default_rng(5)))
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     APP.processEvents()
@@ -416,12 +416,12 @@ def display_follows_settings(tmp: Path) -> None:
 
     win = _window(_multi_project(tmp, np.random.default_rng(6)))
     gp = win.groups_panel
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     n_old = len(win._base_display_xyz)
-    win.scans_panel._ms_choose("scan_b")  # scan_a's cloud and display points stay in RAM
+    win.scans_panel.ms_choose("scan_b")  # scan_a's cloud and display points stay in RAM
     gp.s_voxel.setValue(gp.s_voxel.value() + 2.0)
     gp._apply_settings()
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     APP.processEvents()
     v = win.settings.view
     want = len(display_xyz(win.full_points, float(v.display_voxel_size_mm), int(v.display_max_points),
@@ -439,7 +439,7 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
 
     root = _multi_project(tmp, np.random.default_rng(1))
     win = _window(root)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.model.save_all()
     small = win.full_points[:1000].copy()
@@ -451,7 +451,7 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
     else:
         raise AssertionError("a cloud the groups do not fit was put in place")
     assert win.full_points is a_points
-    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_b")
     b_points = win.full_points
     shown = []
     status = win.status
@@ -459,7 +459,7 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
     take = win.scans_panel._ms_cloud_cache_take  # from RAM: a cached slot with too few points
     win.scans_panel._ms_cloud_cache_take = lambda sid, cloud=None: (
         {"points": small, "path": str(root / "ply" / "scan_a.ply")} if sid == "scan_a" else take(sid, cloud))
-    win.guard(lambda: win.scans_panel._ms_choose("scan_a"))  # as the scan list does
+    win.guard(lambda: win.scans_panel.ms_choose("scan_a"))  # as the scan list does
     APP.processEvents()
     win.scans_panel._ms_cloud_cache_take = take
     assert win.full_points is not small and len(win.full_points) != 1000
@@ -471,7 +471,7 @@ def cloud_that_does_not_fit(tmp: Path) -> None:
     fresh = _window(root)
     shown = []
     fresh.status = lambda msg: shown.append(str(msg))
-    fresh.guard(lambda: fresh.scans_panel._ms_choose("scan_a"))
+    fresh.guard(lambda: fresh.scans_panel.ms_choose("scan_a"))
     APP.processEvents()
     assert len(fresh.full_points) == 0, len(fresh.full_points)
     assert not [n for n in fresh.plotter.actors if str(n).startswith("group_")]
@@ -485,13 +485,13 @@ def groups_that_do_not_fit_the_open_cloud(tmp: Path) -> None:
     (tmp / "a").mkdir()
     proj_b, ply_b = _single_project(tmp / "b", _floor_and_wall(np.random.default_rng(0)))
     win = _window(proj_b, ply_b)
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall: indices up to 79999
     win.groups_panel._save_all()
     proj_a, ply_a = _single_project(tmp / "a", _floor_and_wall(np.random.default_rng(1), n=10000))
     win.groups_panel._set_project_dir(proj_a)
     win._set_cloud_source(str(ply_a))
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     assert len(win.full_points) == 20000
     shown = []
     status = win.status
@@ -562,7 +562,7 @@ def view_follows_inputs(tmp: Path) -> None:
             APP.processEvents()
         return len(renders) - n
 
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     check("open")
     gp._handle_pick(np.array([100.0, 100.0, 0.0]))
     gp._handle_pick(np.array([100.0, 300.0, 100.0]))
@@ -605,7 +605,7 @@ def view_follows_inputs(tmp: Path) -> None:
     check("frame off")
     cam = ((300.0, -200.0, 400.0), (100.0, 150.0, 20.0), (0.0, 0.0, 1.0))
     win.plotter.camera_position = cam
-    win.scans_panel._ms_choose("scan_b")  # its PLY read: the camera is kept, the counts are the drawn ones
+    win.scans_panel.ms_choose("scan_b")  # its PLY read: the camera is kept, the counts are the drawn ones
     check("switch")
     def camera():
         c = win.plotter.camera_position
@@ -614,7 +614,7 @@ def view_follows_inputs(tmp: Path) -> None:
     assert np.allclose(camera(), np.asarray(cam)), camera()
     loaded = [m for m in said if m.startswith("loaded ")]
     assert loaded and f"displaying {win._n_displayed:,}" in loaded[-1], loaded[-1:]
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     check("back (from RAM)")
     assert np.allclose(camera(), np.asarray(cam)), camera()
     win.model.delete_groups([1])
@@ -635,7 +635,7 @@ def old_cloud_freed_during_switch(tmp: Path) -> None:
 
     win = _window(_multi_project(tmp, np.random.default_rng(1)))
     win.settings.view = replace(win.settings.view, cloud_cache_max_points=1)  # nothing fits in RAM
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     import time
 
     deadline = time.monotonic() + 30  # its pick index is built in the background: wait for it
@@ -654,7 +654,7 @@ def old_cloud_freed_during_switch(tmp: Path) -> None:
 
     gp_mod.read_ply_xyz = read
     try:
-        win.scans_panel._ms_choose("scan_b")
+        win.scans_panel.ms_choose("scan_b")
     finally:
         gp_mod.read_ply_xyz = real
     assert alive == [False], alive
@@ -693,7 +693,7 @@ def fit_keeps_the_window_painted(tmp: Path) -> None:
     import cloudet.ui.groups_panel as gp_mod
 
     win = _window(_multi_project(tmp, np.random.default_rng(1)))
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel.autofit_cb.setChecked(False)
     real_pick, pick_threads = gp_mod.pick_plane_region, []
     gp_mod.pick_plane_region = lambda *a, **k: (
@@ -783,7 +783,7 @@ def unreadable_markers(tmp: Path) -> None:
         {"scan": "scan_a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker", "normal": [0, 0, 1],
          "offset_mm": 0.3}]}))
     win = _window(root)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.scans_panel._markers_refresh(reload_disk=True)
     APP.processEvents()
     assert win.open_scan == "scan_a"
@@ -792,7 +792,7 @@ def unreadable_markers(tmp: Path) -> None:
     assert errors and all("cloudet migrate" in e for e in errors), win.errors
     if win.scans_panel.mk_table is not None:
         assert "cloudet migrate" in win.scans_panel.mk_summary.text()
-    win.scans_panel._ms_marker_count("scan_b")  # a query: no read again, no raise
+    win.scans_panel.ms_marker_count("scan_b")  # a query: no read again, no raise
     assert len([e for e in win.errors if "markers.json" in e]) == len(errors)
 
 
@@ -802,7 +802,7 @@ def unreadable_group(tmp: Path) -> None:
 
     root = _multi_project(tmp, np.random.default_rng(1))
     win = _window(root)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     for xyz in ([100.0, 100.0, 0.0], [100.0, 300.0, 100.0]):
         win.groups_panel._handle_pick(np.array(xyz))
     win.groups_panel._save_all()
@@ -814,15 +814,15 @@ def unreadable_group(tmp: Path) -> None:
     shown = []
     edit_state.QMessageBox.warning = staticmethod(lambda *a: shown.append(a[2]))
     fresh = _window(root)
-    fresh.scans_panel._ms_choose("scan_a")
+    fresh.scans_panel.ms_choose("scan_a")
     APP.processEvents()  # the report is shown after the command
     assert [g["id"] for g in fresh.groups] == [1]
     assert len(shown) == 1 and "G0" in shown[0], shown
     fresh.groups_panel._delete_groups([1])
     fresh.groups_panel._save_all()  # deletes G1 only
     assert (gdir / "group_000.json").exists() and not list(gdir.glob("group_001*"))
-    fresh.scans_panel._ms_choose("scan_b")
-    fresh.scans_panel._ms_choose("scan_a")
+    fresh.scans_panel.ms_choose("scan_b")
+    fresh.scans_panel.ms_choose("scan_a")
     APP.processEvents()
     assert len(shown) == 1  # once per scan
     assert not win.errors and not fresh.errors, (win.errors, fresh.errors)
@@ -984,19 +984,19 @@ def group_display_switch(tmp: Path) -> None:
             time.sleep(0.01)
         APP.processEvents()
 
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))
     wait()
     _check_group_actors(win)
-    win.scans_panel._ms_choose("scan_b")  # scan_b has no groups
+    win.scans_panel.ms_choose("scan_b")  # scan_b has no groups
     wait()
     _check_group_actors(win)
-    win.scans_panel._ms_choose("scan_a")  # the cloud comes back from the RAM cache
-    win.scans_panel._ms_choose("scan_b")  # ... and goes away while scan_a's groups are decimated
+    win.scans_panel.ms_choose("scan_a")  # the cloud comes back from the RAM cache
+    win.scans_panel.ms_choose("scan_b")  # ... and goes away while scan_a's groups are decimated
     wait()
     _check_group_actors(win)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     wait()
     _check_group_actors(win)
     win.model.save_all()
@@ -1026,7 +1026,7 @@ def group_display(tmp: Path) -> None:
     render_panel.SYNC_GROUP_DISPLAY_POINTS = 0  # every group goes to the background
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(11)))
     win = _window(proj, ply)
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     win.groups_panel.autofit_cb.setChecked(False)
     rp = win.render_panel
     starts = []
@@ -1100,7 +1100,7 @@ def render_once(tmp: Path) -> None:
 
     def switch(sid):
         n = len(renders)
-        win.scans_panel._ms_choose(sid)
+        win.scans_panel.ms_choose(sid)
         n = len(renders) - n
         for _ in range(10):
             APP.processEvents()
@@ -1155,7 +1155,7 @@ def render_hold(tmp: Path) -> None:
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(14)))
     win = _window(proj, ply)
     win.show()
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     renders = []
     real = win._render_now
     win._render_now = lambda *a, **k: (renders.append(1), real(*a, **k))[1]
@@ -1222,15 +1222,15 @@ def group_display_scans(tmp: Path) -> None:
             time.sleep(0.01)
         APP.processEvents()
 
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))  # scan_a G0
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # scan_a G1
     wait()
     _check_group_actors(win)
-    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_b")
     win.groups_panel._handle_pick(np.array([50.0, 50.0, 0.0]))  # scan_b G0, decimated in the background
     n = len(calls)
-    win.scans_panel._ms_choose("scan_a")  # back before scan_b's job is done (cloud from the RAM cache)
+    win.scans_panel.ms_choose("scan_a")  # back before scan_b's job is done (cloud from the RAM cache)
     _check_group_actors(win)  # scan_a's groups come back at once ...
     assert len(calls) == n, "scan_a's groups were decimated again"  # ... from their kept points
     wait()  # scan_b's job finishes while scan_a is open
@@ -1239,7 +1239,7 @@ def group_display_scans(tmp: Path) -> None:
     win.model.set_hidden([1], True)
     win.model.set_hidden([1], False)
     _check_group_actors(win)
-    win.scans_panel._ms_choose("scan_b")
+    win.scans_panel.ms_choose("scan_b")
     wait()
     _check_group_actors(win)
     win.model.select(0)
@@ -1267,7 +1267,7 @@ def group_display_error(tmp: Path) -> None:
     render_panel.SYNC_GROUP_DISPLAY_POINTS = 0
     proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(15)))
     win = _window(proj, ply)
-    win.groups_panel._load_cloud()
+    win.groups_panel.load_cloud()
     win.groups_panel.autofit_cb.setChecked(False)
     rp = win.render_panel
     messages = []
@@ -1509,7 +1509,7 @@ def every_button(tmp: Path) -> None:
         write_ply_xyz(root / "ply" / f"{sid}.ply", _sticker_world(rng))
     save_scans(root, ScanSet([Scan("scan_a", "ply/scan_a.ply", fixed=True), Scan("scan_b", "ply/scan_b.ply")]))
     win = _window(root)
-    win.scans_panel._ms_choose("scan_a")
+    win.scans_panel.ms_choose("scan_a")
 
     def groups(n=0):
         """Floor, wall and the shelf, each fitted; the shelf selected with a
@@ -1725,7 +1725,7 @@ def reduce_across_scans(tmp: Path) -> None:
 
     # another project: its recipe and result are not this one's
     other = trm._project(tmp / "other")
-    win.scans_panel._ms_setup(other)
+    win.scans_panel.ms_setup(other)
     assert panel.recipe is None and panel.result is None and panel.table.rowCount() == 0
 
 
@@ -1917,7 +1917,7 @@ def review_register(tmp: Path) -> None:
     visible = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
     assert {"rv_scan_a", "rv_scan_b", "rv_scan_c"} <= visible and all(n.startswith("rv_") for n in visible), visible
     # the registered frame: a's display points placed by its transform
-    T = win.scans_panel._ms_transforms["a"]
+    T = win.scans_panel.ms_transforms["a"]
     np.testing.assert_allclose(rp._display("a"), win.scans_panel.display_points("a") @ T[:3, :3].T + T[:3, 3])
     cam = win.plotter.camera
     cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
@@ -2064,7 +2064,7 @@ def review_register(tmp: Path) -> None:
     original = win.registration_doc
     win.registration_doc = {**original, "excluded_scans": [left],
                    "transforms": {k: v for k, v in original["transforms"].items() if k != left}}
-    win.scans_panel._ms_on_transforms_changed()
+    win.scans_panel.ms_on_transforms_changed()
     t_end = _time.time() + 60
     while (rp.face is None or rp._recompute_queued) and _time.time() < t_end:
         APP.processEvents()
@@ -2076,7 +2076,7 @@ def review_register(tmp: Path) -> None:
     lines = [rp.legend_list.item(i).text() for i in range(rp.legend_list.count())]
     assert "no position (not compared): 1 scan" in lines and not any(x.startswith(f"{left}  ") for x in lines), lines
     win.registration_doc = original
-    win.scans_panel._ms_on_transforms_changed()
+    win.scans_panel.ms_on_transforms_changed()
     APP.processEvents()
     # a Registration row shows where it is (v2.3 B): its scans only, the camera on them; nothing selected: back
     reg = win.registration_panel

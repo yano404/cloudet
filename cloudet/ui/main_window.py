@@ -93,7 +93,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._n_displayed = 0
 
         # Edit state (groups, active group, tree focus) is ``self.model``
-        # (EditStateMixin); it is created per project in _ms_setup.
+        # (EditStateMixin); it is created per project in ms_setup.
         self._settings_dirty: bool = False
         self._settings_help_targets: dict = {}
         self._status_default: str = "Ready"
@@ -145,11 +145,11 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         manifest = load_manifest(self.project_dir) or {}
         self._set_cloud_source(cloud_path or manifest.get("source", {}).get("path", ""))
         self._update_source_meta()
-        self.scans_panel._ms_setup(self.project_dir)
+        self.scans_panel.ms_setup(self.project_dir)
         if cloud_path and self.project_root is not None:
             self.guard(lambda: self.scans_panel._ms_open_cloud(cloud_path))
         self.groups_panel.update_project_labels()
-        self.workspace_panel._ws_on_project_changed()
+        self.signals.project_changed.emit()
 
     def _prepare_view_inputs(self) -> None:
         """Derived data the 3D view draws: the open cloud's display points for the current settings

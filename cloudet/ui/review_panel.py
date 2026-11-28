@@ -195,7 +195,7 @@ class ReviewPanel:
         self.scan_list = t
 
     def registered(self) -> dict:
-        return self.win.scans_panel._ms_transforms or {}
+        return self.win.scans_panel.ms_transforms or {}
 
     def left_out(self) -> set[str]:
         """Scans the last adjustment left out (their positions are not determined by it)."""
@@ -534,7 +534,7 @@ class ReviewPanel:
             raise UserError("before registration: Adjust first to pick and review")
         from cloudet.core.neighbors import depth_layers_along_ray
 
-        origin, direction = self.win.groups_panel._camera_ray_through(np.asarray(world, dtype=np.float64))
+        origin, direction = self.win.groups_panel.camera_ray_through(np.asarray(world, dtype=np.float64))
         cands = []
         base_r = max(self.win.settings.detection.local_radius_mm * 0.3, 2.0)
         for sid in self.shown():

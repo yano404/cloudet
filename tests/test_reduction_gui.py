@@ -58,7 +58,7 @@ class _Reduction(ReductionPanel):
     def refresh_reduction_actors(self, *, render: bool = True) -> None:
         return
 
-    def _reduction_update_live_preview(self) -> None:
+    def reduction_update_live_preview(self) -> None:
         return
 
     def _reduction_update_selection_label(self) -> None:
@@ -67,7 +67,7 @@ class _Reduction(ReductionPanel):
     def _refresh_reduction_entity_overlays(self, _ids) -> None:
         return
 
-    def _clear_reduction_preview(self) -> None:
+    def clear_reduction_preview(self) -> None:
         return
 
     def _reduction_refresh_view(self) -> None:
@@ -144,7 +144,7 @@ def test_line_combo_includes_aligned_axes_when_frame_set(gui):
         "origin": "beam_on_target",
         "flip_z": False,
     }
-    gui.reduction_panel._reduction_fill_combo(gui.reduction_panel.rd_rot_line, kind="line")
+    gui.reduction_panel.reduction_fill_combo(gui.reduction_panel.rd_rot_line, kind="line")
     ids = _combo_data_ids(gui.reduction_panel.rd_rot_line)
     assert "aligned.x" in ids
     assert "aligned.y" in ids
@@ -157,13 +157,13 @@ def test_plane_and_point_combos_include_aligned_when_frame_set(gui):
         "origin": "beam_on_target",
         "flip_z": False,
     }
-    gui.reduction_panel._reduction_fill_combo(gui.reduction_panel.rd_rot_plane, kind="plane")
+    gui.reduction_panel.reduction_fill_combo(gui.reduction_panel.rd_rot_plane, kind="plane")
     plane_ids = _combo_data_ids(gui.reduction_panel.rd_rot_plane)
     assert "aligned.xy" in plane_ids
     assert "aligned.yz" in plane_ids
     assert "aligned.zx" in plane_ids
     combo = QComboBox()
-    gui.reduction_panel._reduction_fill_combo(combo, kind="point")
+    gui.reduction_panel.reduction_fill_combo(combo, kind="point")
     point_ids = _combo_data_ids(combo)
     assert "aligned.origin" in point_ids
 
@@ -174,17 +174,17 @@ def test_frame_axis_combo_omits_aligned_axes(gui):
         "origin": "beam_on_target",
         "flip_z": False,
     }
-    gui.reduction_panel._reduction_fill_combo(
+    gui.reduction_panel.reduction_fill_combo(
         gui.rd_frame_axis, kind="line", include_aligned=False
     )
     ids = {x for x in _combo_data_ids(gui.rd_frame_axis) if x}
     assert not ids.intersection({"aligned.x", "aligned.y", "aligned.z"})
-    gui.reduction_panel._reduction_fill_combo(
+    gui.reduction_panel.reduction_fill_combo(
         gui.rd_frame_origin, kind="point", include_aligned=False
     )
     origin_ids = {x for x in _combo_data_ids(gui.rd_frame_origin) if x}
     assert "aligned.origin" not in origin_ids
-    gui.reduction_panel._reduction_fill_combo(
+    gui.reduction_panel.reduction_fill_combo(
         gui.rd_frame_yaw_ref, kind="plane", include_aligned=False
     )
     yaw_ids = {x for x in _combo_data_ids(gui.rd_frame_yaw_ref) if x}
@@ -372,7 +372,7 @@ def test_aligned_entity_cannot_be_deleted(gui):
     }
     gui._select_tree_entity("aligned.origin")
     with pytest.raises(ValueError, match="cannot be renamed or deleted"):
-        gui.reduction_panel._reduction_delete_selected()
+        gui.reduction_panel.reduction_delete_selected()
     assert "aligned.origin" in gui.reduction.available_aligned_ids()
 
 

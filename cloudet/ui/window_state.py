@@ -25,8 +25,24 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PySide6.QtCore import QObject, Signal
 
 from cloudet.ui.qt_helpers import route_vtk_messages_to_file
+
+
+class WindowSignals(QObject):
+    """What the window shares changed: panels connect to these instead of calling each other.
+
+    * ``project_changed``: another project (``project_root``, ``scans``) or its scans changed;
+    * ``registration_changed``: the adjustment in use (``registration_doc``) was read again;
+    * ``open_scan_changed``: another scan is open (``open_scan``, ``phase``);
+    * ``reduction_changed``: a new Reduce session (``reduction``).
+    """
+
+    project_changed = Signal()
+    registration_changed = Signal()
+    open_scan_changed = Signal()
+    reduction_changed = Signal()
 
 
 def _no_points() -> np.ndarray:
@@ -63,6 +79,15 @@ _EMPTY_CLOUD = LoadedCloud(points=_no_points())
 
 
 class WindowState:
+    _signals: WindowSignals | None = None
+
+    @property
+    def signals(self) -> WindowSignals:
+        """The window's change notifications (made on first use)."""
+        if self._signals is None:
+            self._signals = WindowSignals()
+        return self._signals
+
     # -- project and edit state -------------------------------------------
     project_dir: Path | None = None
     settings: Any = None

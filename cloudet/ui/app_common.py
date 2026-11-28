@@ -84,7 +84,7 @@ class AppCommonMixin(WindowState):
         rd_del = QShortcut(QKeySequence("Delete"), self.rd_tree)
         rd_del.setContext(Qt.WidgetWithChildrenShortcut)
         rd_del.activated.connect(
-            lambda: self.guard(self.reduction_panel._reduction_delete_selected, busy=False)
+            lambda: self.guard(self.reduction_panel.reduction_delete_selected, busy=False)
         )
         if self.rd_measure_tree is not None:
             meas_del = QShortcut(QKeySequence("Delete"), self.rd_measure_tree)

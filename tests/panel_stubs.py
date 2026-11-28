@@ -34,13 +34,13 @@ class GroupsStandIn(StandIn):
     def _check_groups_fit_cloud(self):
         pass
 
-    def _cancel_grid_build(self):
+    def cancel_grid_build(self):
         pass
 
-    def _schedule_grid_build(self):
+    def schedule_grid_build(self):
         pass
 
-    def _source_cloud_path(self):
+    def source_cloud_path(self):
         return self.win.cloud_path
 
 
@@ -56,19 +56,19 @@ class ReductionStandIn(StandIn):
     def enter_scan(self, key):
         return ""
 
-    def _reduction_forget_sessions(self):
+    def reduction_forget_sessions(self):
         pass
 
-    def _reduction_unsaved(self):
+    def reduction_unsaved(self):
         return []
 
 
 class WorkspaceStandIn(StandIn):
     """No workspace bar: Markers / Registration are shown in Register only."""
 
-    def _ws_apply_docks(self):
+    def ws_apply_docks(self):
         win = self.win
-        register = win.project_root is not None and not win.scans_panel._ms_is_measure()
+        register = win.project_root is not None and not win.scans_panel.ms_is_measure()
         for dock in (win.markers_dock, win.registration_dock):
             if dock is not None:
                 dock.setVisible(register)
@@ -76,13 +76,13 @@ class WorkspaceStandIn(StandIn):
     def title_suffix(self):
         return ""
 
-    def _ws_fill_browser(self):
+    def ws_fill_browser(self):
         pass
 
-    def _ws_on_project_changed(self):
+    def ws_on_project_changed(self):
         pass
 
-    def _ws_scan_info(self, sid):
+    def ws_scan_info(self, sid):
         return ""
 
 

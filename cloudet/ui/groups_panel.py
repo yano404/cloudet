@@ -315,11 +315,11 @@ class GroupsPanel:
             "(then add point clouds with Add scans)."
         )
         self.browse_project_btn.clicked.connect(
-            lambda: self.win.guard(self._browse_project, busy=False)
+            lambda: self.win.guard(self.browse_project, busy=False)
         )
         project_row.addWidget(self.browse_project_btn)
         pr_lay.addLayout(project_row)
-        self.win.scans_panel._build_scan_row(pr_lay)
+        self.win.scans_panel.build_scan_row(pr_lay)
         gl.addWidget(project_card)
 
     def _build_source_card(self, gl: QVBoxLayout) -> None:
@@ -338,7 +338,7 @@ class GroupsPanel:
         source_row.addWidget(self.open_cloud_btn)
         self.load_cloud_btn = QPushButton("Load")
         self.load_cloud_btn.setObjectName("primaryBtn")
-        self.load_cloud_btn.clicked.connect(lambda: self.win.guard(self._load_cloud))
+        self.load_cloud_btn.clicked.connect(lambda: self.win.guard(self.load_cloud))
         source_row.addWidget(self.load_cloud_btn)
         s_lay.addLayout(source_row)
         gl.addWidget(source_card)
@@ -1232,7 +1232,7 @@ class GroupsPanel:
         if self.project_label is None:
             return
         resolved = str(self.win.project_dir.resolve())
-        label = self.win.scans_panel._ms_project_label() or self.win.project_dir.name
+        label = self.win.scans_panel.ms_project_label() or self.win.project_dir.name
         if self.win.project_root is None:
             label = f"{label}{self.win.workspace_panel.title_suffix()}"
         self.project_label.setText(label)
@@ -1241,7 +1241,7 @@ class GroupsPanel:
         if self.win.project_root is not None:
             # Multi-scan: the SOURCE card is hidden; show the open scan's cloud here.
             meta = str(self.win.project_root.resolve())
-            cloud = Path(self._source_cloud_path()).name if self._source_cloud_path() else ""
+            cloud = Path(self.source_cloud_path()).name if self.source_cloud_path() else ""
             if len(self.win.full_points):
                 meta = (
                     f"{cloud}\n"
@@ -1298,10 +1298,10 @@ class GroupsPanel:
         finally:
             for w in controls:
                 w.blockSignals(False)
-        self.win.feature_panel._sync_feature_controls()
+        self.win.feature_panel.sync_feature_controls()
         self.win.set_settings_dirty(False)
 
-    def _browse_project(self):
+    def browse_project(self):
         path = QFileDialog.getExistingDirectory(
             self.win,
             "Open or create project folder",
@@ -1329,9 +1329,9 @@ class GroupsPanel:
             )
             if answer != QMessageBox.Yes:
                 return
-        if not self.win.scans_panel._confirm_drop_reduction(f"Save them before switching to {path}?"):
+        if not self.win.scans_panel.confirm_drop_reduction(f"Save them before switching to {path}?"):
             return
-        if not self.win.scans_panel._confirm_drop_markers(f"Export them before switching to {path}?"):
+        if not self.win.scans_panel.confirm_drop_markers(f"Export them before switching to {path}?"):
             return
 
         path.mkdir(parents=True, exist_ok=True)
@@ -1350,7 +1350,7 @@ class GroupsPanel:
             if src:
                 self.win._set_cloud_source(src)
 
-            self.win.scans_panel._ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
+            self.win.scans_panel.ms_setup(self.win.project_dir)  # new model; a single-scan project opens its groups
             self.win._after_view_sync(self.update_project_labels)  # counts what is drawn
             self.win._rebuild_status_default()
             if self.win.project_root is None:
@@ -1364,7 +1364,7 @@ class GroupsPanel:
         if path:
             self.win._set_cloud_source(path)
 
-    def _load_cloud(self, *, ensure_grid: bool | None = None):
+    def load_cloud(self, *, ensure_grid: bool | None = None):
         path = self.win.cloud_edit_path.strip()
         if not path:
             raise UserError("no cloud file selected (Browse...)")
@@ -1398,7 +1398,7 @@ class GroupsPanel:
         if ensure_grid:
             self._ensure_grid()
 
-    def _source_cloud_path(self) -> str:
+    def source_cloud_path(self) -> str:
         return str(
             self.win.cloud_path or self.win.cloud_edit_path or ""
         ).strip()
@@ -1410,7 +1410,7 @@ class GroupsPanel:
         if thread is not None:
             thread.wait()
 
-    def _cancel_grid_build(self) -> None:
+    def cancel_grid_build(self) -> None:
         """Stop wanting a spatial index (the cloud is going away).
 
         A running build cannot be stopped: it finishes, its result is dropped,
@@ -1426,7 +1426,7 @@ class GroupsPanel:
         return self.win.grid is not None and self.win.grid.cell_size == job.cell
 
     def _grid_from_cache(self, job: _GridJob) -> bool:
-        source = self._source_cloud_path()
+        source = self.source_cloud_path()
         if not source:
             return False
         cached = load_voxel_grid(self.win.scans_panel.scan_cache_dir(), job.points, source, job.cell)
@@ -1436,7 +1436,7 @@ class GroupsPanel:
         self.win.status("spatial index ready (cached)")
         return True
 
-    def _schedule_grid_build(self) -> None:
+    def schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
         if len(self.win.full_points) == 0:
             return
@@ -1466,7 +1466,7 @@ class GroupsPanel:
             return
         if not self.win._attach_to_cloud(job.points, grid=grid):
             return  # built for a cloud that is no longer open
-        source = self._source_cloud_path()
+        source = self.source_cloud_path()
         if source:
             try:
                 save_voxel_grid(self.win.scans_panel.scan_cache_dir(), grid, source)
@@ -1511,7 +1511,7 @@ class GroupsPanel:
         voxel = float(v.display_voxel_size_mm)
         max_points = int(v.display_max_points)
         backend = v.display_downsample_backend
-        source = self._source_cloud_path()
+        source = self.source_cloud_path()
         cache_dir = self.win.scans_panel.scan_cache_dir()
         if source:
             cached = load_display_xyz(
@@ -1551,7 +1551,7 @@ class GroupsPanel:
             )
         return self.win._base_display_xyz
 
-    def _camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (camera_origin, unit direction toward ``world``)."""
         cam = np.asarray(self.win.plotter.camera_position[0], dtype=np.float64)
         world = np.asarray(world, dtype=np.float64)
@@ -1572,7 +1572,7 @@ class GroupsPanel:
         back. The hit still lies on the view ray, so re-clustering the
         cloud along that ray recovers the surface the user actually sees.
         """
-        origin, direction = self._camera_ray_through(world)
+        origin, direction = self.camera_ray_through(world)
         # The displayed (decimated) cloud is cheap enough to scan on every
         # pick, but decimation thins each surface, so the narrowest cylinder
         # may hold too few points to seed from. Widen only until the front
@@ -2389,7 +2389,7 @@ class GroupsPanel:
             raise UserError("open a scan first")
         self._fit_unfitted_groups()
         if self.win.project_root is not None:
-            self.win.scans_panel._ms_save_all_scans()
+            self.win.scans_panel.ms_save_all_scans()
             return
         if not self.win.model.is_dirty():
             self.win.status("nothing to save")
@@ -2444,7 +2444,7 @@ class GroupsPanel:
 
     def _delete_active(self):
         if self.win.rd_tree is not None and self.win.rd_tree.hasFocus():
-            self.win.reduction_panel._reduction_delete_selected()
+            self.win.reduction_panel.reduction_delete_selected()
             return
         plane_sel: list[tuple[int, int]] = []
         circle_sel: list[tuple[int, int]] = []
@@ -2525,9 +2525,9 @@ class GroupsPanel:
         """
         self.win.frame_panel.replace_view_frame(None)  # the 3D view follows its notification
         if self.win.reduction is not None:
-            self.win.reduction_panel._clear_reduction_preview()
-            self.win.reduction_panel._clear_reduction_actors()
-            self.win.reduction_panel._clear_measure_overlays()
+            self.win.reduction_panel.clear_reduction_preview()
+            self.win.reduction_panel.clear_reduction_actors()
+            self.win.reduction_panel.clear_measure_overlays()
 
     # ------------------------------------------------------------------
     # tree
@@ -2572,7 +2572,7 @@ class GroupsPanel:
             # Use cached disk docs (invalidated on save / explicit Refresh).
             for sid in self.win.scans_panel.project_scan_ids():
                 open_ = sid == self.win.open_scan
-                detail = self.win.workspace_panel._ws_scan_info(sid)
+                detail = self.win.workspace_panel.ws_scan_info(sid)
                 scan_item = QTreeWidgetItem(
                     [f"{sid}  (open)" if open_ else sid, detail, "", ""]
                 )

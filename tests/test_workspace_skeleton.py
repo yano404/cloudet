@@ -51,7 +51,7 @@ class _Scans(MultiScanPanel):
 class _Groups(GroupsStandIn):
     """A Browser tree with scan rows and the open scan's groups."""
 
-    def _load_cloud(self, *, ensure_grid=None):
+    def load_cloud(self, *, ensure_grid=None):
         pass
 
     def _save_all(self):
@@ -98,7 +98,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         central = QWidget()
         self.setCentralWidget(central)
         lay = QVBoxLayout(central)
-        self.scans_panel._build_scan_row(lay)
+        self.scans_panel.build_scan_row(lay)
 
         for attr, title, area in (
             ("groups_dock", "Groups", Qt.LeftDockWidgetArea),
@@ -113,7 +113,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
             self.addDockWidget(area, dock)
         self.groups_dock.setWidget(self.tree)
 
-        self.scans_panel._ms_setup(root)
+        self.scans_panel.ms_setup(root)
         self.workspace_panel._build_workspace_chrome()
 
     def status(self, msg):

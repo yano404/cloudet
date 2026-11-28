@@ -513,7 +513,7 @@ class FacesPanel:
         if plotter is None:
             return
         cur = self.win.open_scan
-        tf = self.win.scans_panel._ms_transforms
+        tf = self.win.scans_panel.ms_transforms
         on = self.layer_cb is not None and self.layer_cb.isChecked() and self.win.phase == "measure"
         shown = self.shown_scans() if on else []
         keys = sorted(k for k in self.planes if k[0] in shown and k[0] in tf)
@@ -542,7 +542,7 @@ class FacesPanel:
             pts.append(p @ M[:3, :3].T + M[:3, 3])
             name = self.faces.name_of(k) if self.faces is not None else None
             colour = (NAME_COLOURS[names.index(name) % len(NAME_COLOURS)] if name
-                      else self.win.scans_panel._ms_scan_color(k[0]))
+                      else self.win.scans_panel.ms_scan_color(k[0]))
             cols.append(np.tile(_rgb(colour), (len(p), 1)))
             idx.append(np.full(len(p), j))
         P = to_view_points(self.win._view_frame, np.vstack(pts))

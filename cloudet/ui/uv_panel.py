@@ -272,7 +272,7 @@ class UvPanel:
         QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.uv_fit_circle_btn.setChecked(False),
                   context=Qt.WidgetWithChildrenShortcut)
         sel_lay.addLayout(cir_row)
-        self.win.feature_panel._build_feature_controls(sel_lay, fit_marker_btn=self.uv_fit_circle_btn)
+        self.win.feature_panel.build_feature_controls(sel_lay, fit_marker_btn=self.uv_fit_circle_btn)
         lay.addWidget(sel_card)
 
     def _build_uv_plots(self, lay: QVBoxLayout) -> None:
@@ -523,7 +523,7 @@ class UvPanel:
         local = self.win._aux(plane_entry).get("uv_local_idx")
         basis = self.win._aux(plane_entry).get("uv_basis")
         if local is None or len(local) == 0:
-            if self._ensure_plane_uv(g, plane_entry) is None:
+            if self.ensure_plane_uv(g, plane_entry) is None:
                 return None
             local = self.win._aux(plane_entry).get("uv_local_idx")
             basis = self.win._aux(plane_entry).get("uv_basis")
@@ -692,7 +692,7 @@ class UvPanel:
             self.uv_clear_rect_btn.setEnabled(has_rect)
         if self.uv_clear_refit_btn is not None:
             self.uv_clear_refit_btn.setEnabled(has_promoted and not cyl_mode)
-        self.win.feature_panel._sync_feature_buttons()
+        self.win.feature_panel.sync_feature_buttons()
 
     def _binned_uv_mean(
         self,
@@ -933,7 +933,7 @@ class UvPanel:
         p = self.active_plane_entry()
         if p is None:
             raise UserError("no supporting plane; Fit a plane first")
-        if self.win._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
+        if self.win._aux(p).get("uv") is None and self.ensure_plane_uv(g, p) is None:
             raise UserError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
@@ -1021,7 +1021,7 @@ class UvPanel:
 
     def _store_rim_fit(self, g, p, pts, local, cir_res, how, fit_s, *, note, warnings=()) -> bool:
         """Store a rim fit (``how``: uv_selection / rim_click) as the next circle of ``g``
-        (through feature_panel._store_marker_circles: one sticker, one circle).
+        (through feature_panel.store_marker_circles: one sticker, one circle).
 
         ``warnings`` are kept with the circle (Markers table, status). False:
         nothing stored (the user kept the circle already there).
@@ -1030,7 +1030,7 @@ class UvPanel:
                                         group_indices=g["indices"], features=self.win.settings.features,
                                         warnings=warnings)
         h, csig = circle_entry["normal_offset_mm"], circle_entry["center_sigma_mm"]
-        stored = self.win.feature_panel._store_marker_circles(g, [circle_entry])
+        stored = self.win.feature_panel.store_marker_circles(g, [circle_entry])
         if stored is None:
             return False
         circle_entry = stored[0]
@@ -1074,7 +1074,7 @@ class UvPanel:
         p = self.active_plane_entry()
         if p is None:
             raise UserError("no planes to refit")
-        if self.win._aux(p).get("uv") is None and self._ensure_plane_uv(g, p) is None:
+        if self.win._aux(p).get("uv") is None and self.ensure_plane_uv(g, p) is None:
             raise UserError("u–v map missing; Fit the plane again first")
         samples = self._ensure_uv_samples(g, p)
         if samples is None:
@@ -1219,7 +1219,7 @@ class UvPanel:
         self._remove_uv_roi()
         self._set_uv_rect_buttons(False)
         if self.win._uv_plot is not None:
-            self.win.feature_panel._remove_feature_overlay()
+            self.win.feature_panel.remove_feature_overlay()
         if self._uv_img is not None:
             self._uv_img.clear()
         if self.win._uv_plot is not None:
@@ -1354,7 +1354,7 @@ class UvPanel:
         self._draw_hist(hist, vlim_um=vlim_um, mad_um=mad_um, scope=scope)
         self._sync_uv_roi_item()
         self._sync_uv_action_buttons()
-        self.win.feature_panel._draw_feature_overlay()
+        self.win.feature_panel.draw_feature_overlay()
 
         if self.uv_meta_label is not None:
             self.uv_meta_label.setText(
@@ -1399,7 +1399,7 @@ class UvPanel:
         }
         self._redraw_uv_view(keep_selector=same_face)
 
-    def _ensure_plane_uv(self, g: dict, plane_entry: dict) -> dict | None:
+    def ensure_plane_uv(self, g: dict, plane_entry: dict) -> dict | None:
         return self.ensure_uv(g, plane_entry, "plane")
 
     def _uv_target(self):

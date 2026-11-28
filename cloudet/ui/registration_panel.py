@@ -914,7 +914,7 @@ class RegistrationPanel:
         if self.rg_inputs is None:
             return
         multi = self.win.project_root is not None
-        register = multi and not self.win.scans_panel._ms_is_measure()
+        register = multi and not self.win.scans_panel.ms_is_measure()
         if self.win.registration_dock is not None:
             self.win.registration_dock.setVisible(register)
         self._rg_edges, self.win.registration_doc = None, None
@@ -938,7 +938,7 @@ class RegistrationPanel:
         self._rg_fill_stickers()
         self._rg_fill_summary()
         self._rg_sync_buttons()
-        self.win.scans_panel._ms_on_transforms_changed()
+        self.win.signals.registration_changed.emit()
 
     def _rg_sync_buttons(self) -> None:
         running = self._rg_worker is not None

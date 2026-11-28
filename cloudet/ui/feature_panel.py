@@ -100,7 +100,7 @@ class CircularFeaturePanel:
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
 
-    def _build_feature_controls(self, lay, *, fit_marker_btn) -> None:
+    def build_feature_controls(self, lay, *, fit_marker_btn) -> None:
         """Append step-h and the marker buttons to the SELECTION card layout.
 
         ``fit_marker_btn`` (Fit marker, owned by the u–v panel)
@@ -138,25 +138,25 @@ class CircularFeaturePanel:
         self._feat_cloud_cache: tuple | None = None
         self._feat_overlay_items: list = []
         self._feat_review: QDialog | None = None
-        self._sync_feature_controls()
+        self.sync_feature_controls()
 
     # ------------------------------------------------------------------
     # settings / state
     # ------------------------------------------------------------------
 
-    def _sync_feature_controls(self) -> None:
+    def sync_feature_controls(self) -> None:
         if self.feat_height_spin is None:
             return
         self.feat_height_spin.blockSignals(True)
         self.feat_height_spin.setValue(float(self.win.settings.features.height_mm))
         self.feat_height_spin.blockSignals(False)
-        self._sync_feature_buttons()
+        self.sync_feature_buttons()
 
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
         self.win.set_settings_dirty(True)
 
-    def _sync_feature_buttons(self) -> None:
+    def sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
             return
         g = self.win._active_group()
@@ -175,7 +175,7 @@ class CircularFeaturePanel:
 
     def _feature_face(self, g: dict, p: dict, side: int):
         """``(frame, cloud)`` for the active face in its u–v map frame."""
-        if self.win._aux(p).get("uv") is None and self.win.uv_panel._ensure_plane_uv(g, p) is None:
+        if self.win._aux(p).get("uv") is None and self.win.uv_panel.ensure_plane_uv(g, p) is None:
             raise UserError("u–v map missing; Fit the plane again first")
         basis = self.win._aux(p)["uv_basis"]
         plane = plane_from_json(p)
@@ -261,7 +261,7 @@ class CircularFeaturePanel:
         self._feat_candidates = list(found)
         self._feat_side = side
         self._feat_target = (self.win.open_scan, g["id"], int(p.get("plane_index", 0)))
-        self._draw_feature_overlay()
+        self.draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
         self.win.status(
             f"{len(found)} candidate(s) on {g['name']}/{plane_label(p)} "
@@ -316,7 +316,7 @@ class CircularFeaturePanel:
         def on_select():
             rows = table.selectionModel().selectedRows()
             self._feat_highlight = rows[0].row() if rows else None
-            self._draw_feature_overlay()
+            self.draw_feature_overlay()
 
         table.itemSelectionChanged.connect(on_select)
         lay.addWidget(table)
@@ -390,7 +390,7 @@ class CircularFeaturePanel:
                 missed.append(f"candidate {k} at u={f.center_uv[0]:.1f} v={f.center_uv[1]:.1f}: {refit.failed}")
             else:
                 entries.append(refit.entry)
-        stored = self._store_marker_circles(g, entries) if entries else []
+        stored = self.store_marker_circles(g, entries) if entries else []
         if stored is None:
             return  # cancelled: the candidates stay for another try
         self._clear_feature_candidates()
@@ -406,7 +406,7 @@ class CircularFeaturePanel:
         self._feat_side = None  # the side and the face belong to the candidates
         self._feat_target = None
         self._feat_highlight = None
-        self._draw_feature_overlay()
+        self.draw_feature_overlay()
 
     # ------------------------------------------------------------------
     # storing
@@ -445,7 +445,7 @@ class CircularFeaturePanel:
         box.exec()
         return box.clickedButton() is replace_btn
 
-    def _store_marker_circles(self, g: dict, entries: list[dict]) -> list[dict] | None:
+    def store_marker_circles(self, g: dict, entries: list[dict]) -> list[dict] | None:
         """Store marker circle ``entries`` on ``g`` (Fit marker, Detect), the one
         place they are added.
 
@@ -491,7 +491,7 @@ class CircularFeaturePanel:
     # overlay
     # ------------------------------------------------------------------
 
-    def _remove_feature_overlay(self) -> None:
+    def remove_feature_overlay(self) -> None:
         for it in self._feat_overlay_items:
             try:
                 self.win._uv_plot.removeItem(it)
@@ -499,12 +499,12 @@ class CircularFeaturePanel:
                 pass
         self._feat_overlay_items = []
 
-    def _draw_feature_overlay(self) -> None:
+    def draw_feature_overlay(self) -> None:
         if self.win._uv_plot is None:
             return
         import pyqtgraph as pg
 
-        self._remove_feature_overlay()
+        self.remove_feature_overlay()
         view = self.win._uv_view
         if view is None or view.get("kind") != "plane":
             return

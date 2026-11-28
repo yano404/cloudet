@@ -491,7 +491,7 @@ class _Scans(MultiScanPanel):
 class _Groups(GroupsStandIn):
     """Cloud loading only (no Groups dock)."""
 
-    def _load_cloud(self, *, ensure_grid=None):
+    def load_cloud(self, *, ensure_grid=None):
         win = self.win
         pts = read_ply_xyz(win.cloud_edit_path)
         from cloudet.ui.window_state import display_key
@@ -500,7 +500,7 @@ class _Groups(GroupsStandIn):
                        display_key=display_key(win.settings.view))
 
     def _save_all(self):
-        self.win.scans_panel._ms_save_all_scans()
+        self.win.scans_panel.ms_save_all_scans()
 
 
 class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
@@ -522,10 +522,10 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.settings = CloudetSettings()
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.scans_panel._build_scan_row(lay)
+        self.scans_panel.build_scan_row(lay)
         self.setCentralWidget(w)
         self.scans_panel._build_markers_dock()
-        self.scans_panel._ms_setup(root)
+        self.scans_panel.ms_setup(root)
 
     def status(self, msg):
         self.status_messages.append(str(msg))
@@ -546,7 +546,7 @@ def _set_groups(win, dicts):
 
 
 def _choose(win, sid):
-    win.scans_panel._ms_choose(sid)
+    win.scans_panel.ms_choose(sid)
 
 
 def _rows(win):
@@ -585,18 +585,18 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
 
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
-    assert win.groups == () and not win.scans_panel._ms_dirty()
+    assert win.groups == () and not win.scans_panel.ms_dirty()
 
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0))]}}])
     assert win.scans_panel.mk_table.rowCount() == 2  # one live in scan_5, one saved in scan_6
-    assert win.scans_panel._ms_dirty()
+    assert win.scans_panel.ms_dirty()
 
     # Switching keeps scan_5 edits in the session (no prompt).
     _choose(win, "scan_6")
     assert win.open_scan == "scan_6" and len(win.groups) == 1
     assert load_scan_docs(root, "scan_5") == []  # not on disk yet
-    assert win.scans_panel._ms_dirty()  # scan_5 still dirty in session
+    assert win.scans_panel.ms_dirty()  # scan_5 still dirty in session
 
     # Back to scan_5 restores the session edit.
     _choose(win, "scan_5")
@@ -605,16 +605,16 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
 
     # Save All writes every dirty scan (here scan_5).
     win.groups_panel._save_all()
-    assert not win.scans_panel._ms_dirty()
+    assert not win.scans_panel.ms_dirty()
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert _rows(win)["scan_5"].text(2) == "1"
 
     # Empty scan_6 in session, then Save All clears it on disk.
     _choose(win, "scan_6")
     _set_groups(win, [])
-    assert win.scans_panel._ms_dirty()
+    assert win.scans_panel.ms_dirty()
     win.groups_panel._save_all()
-    assert not win.scans_panel._ms_dirty()
+    assert not win.scans_panel.ms_dirty()
     assert load_scan_docs(root, "scan_6") == []
 
 
@@ -668,7 +668,7 @@ def test_single_project_folder_hides_scan_row(qapp, tmp_path):
     _save_project(d, [])
     win = _Harness(d)
     assert not win.ms_row.isVisibleTo(win)
-    assert not win.scans_panel._ms_dirty()
+    assert not win.scans_panel.ms_dirty()
 
 
 def test_clear_all_stays_empty_across_switch(qapp, tmp_path):
@@ -715,7 +715,7 @@ def test_closed_scan_marker_count_uses_session(qapp, tmp_path):
         }
     ])
     win.scans_panel._ms_switch("scan_6", load_cloud=True)
-    assert win.scans_panel._ms_marker_count("scan_5") == 1
+    assert win.scans_panel.ms_marker_count("scan_5") == 1
 
 
 def test_dirty_query_does_not_mutate_session(qapp, tmp_path):
@@ -726,8 +726,8 @@ def test_dirty_query_does_not_mutate_session(qapp, tmp_path):
     win.scans_panel._ms_switch("scan_5", load_cloud=True)
     docs = dict(win.model._docs)
     win.scans_panel._ms_dirty_sids()
-    win.scans_panel._ms_dirty()
-    win.scans_panel._ms_marker_count("scan_6")
+    win.scans_panel.ms_dirty()
+    win.scans_panel.ms_marker_count("scan_6")
     win.scans_panel._markers_refresh()
     win.scans_panel._ms_fill_scan_list()
     assert win.model._docs == docs
@@ -751,7 +751,7 @@ def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):
         win._set_cloud(np.zeros((50, 3)), path=win.cloud_edit_path, display=np.zeros((10, 3)),
                        display_key=display_key(win.settings.view), grid=object())  # grid: stand-in
 
-    win.groups_panel._load_cloud = counting_load
+    win.groups_panel.load_cloud = counting_load
 
     assert len(win.full_points) == 50  # scan_5, opened with the project
     win.scans_panel._ms_switch("scan_6", load_cloud=True)
@@ -776,7 +776,7 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 0, 0))]}}])
     win.answers = ["save"]
-    win.scans_panel._ms_set_phase(PHASE_MEASURE)
+    win.scans_panel.ms_set_phase(PHASE_MEASURE)
     assert win.phase == PHASE_MEASURE
     assert win.project_dir == measure_dir(root, "scan_5")
     assert win.scans_panel.scan_cache_dir() == scan_dir(root, "scan_5")
@@ -789,7 +789,7 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
     _set_groups(win, [{"id": 0, "name": "Det", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": []}}])
     win.answers = ["save"]
-    win.scans_panel._ms_set_phase(PHASE_REGISTER)
+    win.scans_panel.ms_set_phase(PHASE_REGISTER)
     assert win.project_dir == scan_dir(root, "scan_5")
     assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
     assert len(load_phase_docs(root, "scan_5", PHASE_MEASURE)) == 1

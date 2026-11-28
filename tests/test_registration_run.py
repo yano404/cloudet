@@ -847,7 +847,7 @@ def qapp():
 
 
 class _Groups(GroupsStandIn):
-    def _load_cloud(self, *, ensure_grid=None):
+    def load_cloud(self, *, ensure_grid=None):
         from cloudet.core.plyio import read_ply_xyz
         from cloudet.registration.scans import resolve_cloud_path
 
@@ -870,11 +870,11 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.settings = load_settings(root)
         self.messages: list[str] = []
         w = QWidget()
-        self.scans_panel._build_scan_row(QVBoxLayout(w))
+        self.scans_panel.build_scan_row(QVBoxLayout(w))
         self.setCentralWidget(w)
         self.scans_panel._build_markers_dock()
         self.registration_panel._build_registration_dock()
-        self.scans_panel._ms_setup(root)
+        self.scans_panel.ms_setup(root)
 
     def status(self, msg):
         self.messages.append(msg)
@@ -952,7 +952,7 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
 
     from cloudet.registration.multiscan import PHASE_MEASURE
 
-    win.scans_panel._ms_set_phase(PHASE_MEASURE)
+    win.scans_panel.ms_set_phase(PHASE_MEASURE)
     assert win.scans_panel.sc_reg_cb.isChecked() and not win.scans_panel.sc_reg_cb.isEnabled()
     assert win.registration_dock.isHidden() and win.markers_dock.isHidden()
     np.testing.assert_allclose(win.scans_panel._ms_overlay_matrix("c"), np.linalg.inv(T["b"]) @ T["c"], atol=1e-12)
@@ -982,14 +982,14 @@ def test_registration_dock_uses_the_kinds_checked_leaves_out_and_restores(qapp, 
     assert "edges" not in panel.rg_summary.text().split(":", 2)[-1]  # no variance factor for edges
     row = {panel.rg_scan_table.item(i, 0).text(): i for i in range(panel.rg_scan_table.rowCount())}["c"]
     assert panel.rg_scan_table.item(row, len(SCAN_COLUMNS) - 1).text() == "left out: not determined by the observations used"
-    assert "c" not in win.scans_panel._ms_transforms
+    assert "c" not in win.scans_panel.ms_transforms
     tree = {win.scans_panel.sc_tree.topLevelItem(i).data(0, Qt.UserRole): win.scans_panel.sc_tree.topLevelItem(i)
             for i in range(win.scans_panel.sc_tree.topLevelItemCount())}
     assert tree["c"].text(0).endswith("(no position)") and not tree["b"].text(0).endswith("(no position)")
     assert panel.rg_restore_btn.isEnabled() and "ICP edges" in panel.rg_restore_btn.toolTip()
 
     panel._rg_restore()
-    assert load_registration(root)["adjustment_id"] == first and "c" in win.scans_panel._ms_transforms
+    assert load_registration(root)["adjustment_id"] == first and "c" in win.scans_panel.ms_transforms
     assert "with cones, stickers, ICP edges, photogrammetry:" in panel.rg_summary.text()
     assert "left out: c" in panel.rg_restore_btn.toolTip()  # the one swapped out, kept
     panel._rg_restore()
@@ -1740,7 +1740,28 @@ def test_a_check_ending_inside_a_pump_waits_and_one_of_a_closed_project_is_dropp
     other, _t, _w, _c = _photo_dock(tmp_path / "other")
     panel._rg_adjust()
     panel._rg_check(wait=True)
-    win.scans_panel._ms_setup(other)
+    win.scans_panel.ms_setup(other)
     qapp.processEvents()
     assert panel._rg_worker is None and panel._rg_loo is None
     assert any("closed meanwhile" in m for m in win.messages)
+
+
+def test_the_window_says_when_the_registration_and_the_project_change(qapp, project):
+    """Panels hear of a new adjustment and of another project through win.signals, not by calling each
+    other: an Adjust re-reads the registration (registration_changed) and the scans' list follows it."""
+    root, _ = project
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    win = _Harness(root)
+    heard = []
+    win.signals.registration_changed.connect(lambda: heard.append("registration"))
+    win.signals.project_changed.connect(lambda: heard.append("project"))
+    followed = []
+    real = win.scans_panel.ms_on_transforms_changed
+    win.scans_panel.ms_on_transforms_changed = lambda: (followed.append(1), real())
+    win.signals.registration_changed.disconnect()  # reconnect: the stand-in above, then the spy
+    win.signals.registration_changed.connect(win.scans_panel.ms_on_transforms_changed)
+    win.signals.registration_changed.connect(lambda: heard.append("registration"))
+    win.registration_panel._rg_adjust()
+    assert heard.count("registration") >= 1 and followed
+    win.scans_panel.ms_setup(root)
+    assert "project" in heard
