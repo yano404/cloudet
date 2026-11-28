@@ -186,8 +186,12 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
 
 def run_cloudet_qt(project_dir: str, cloud_path: str | None = None) -> None:
     """Launch the cloudet Qt application."""
+    from cloudet.ui.background import keep_in_background, prepare_background
+
     install_qt_message_filter()
+    prepare_background()  # CLOUDET_BACKGROUND=1: screenshots and tests never take the user's focus
     app = QApplication.instance() or QApplication([])
+    keep_in_background(app)
     app.setApplicationName("cloudet")
     app.setApplicationDisplayName("cloudet")
     icon = app_icon()

@@ -17,6 +17,9 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
+from cloudet.ui.background import keep_in_background, prepare_background
+
+prepare_background()  # before Qt makes the application
 from PySide6.QtWidgets import QApplication
 
 from cloudet.core.plyio import write_ply_xyz
@@ -27,6 +30,7 @@ from cloudet.registration.multiscan import load_phase_docs
 from cloudet.registration.scans import save_scans
 
 APP = QApplication.instance() or QApplication([])
+keep_in_background(APP)  # CLOUDET_BACKGROUND=1 (tests/test_app_window_e2e.py): never the user's focus
 
 
 def _window(project: Path, cloud: Path | None = None):

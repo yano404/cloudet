@@ -2,7 +2,8 @@
 
 The full window needs a Qt platform that can host the VTK widget, so these run
 only where one is available: macOS (``cocoa``) or Linux with a display
-(``xcb``). Set ``CLOUDET_GUI_E2E=0`` to skip them.
+(``xcb``). Set ``CLOUDET_GUI_E2E=0`` to skip them. They run with ``CLOUDET_BACKGROUND=1``
+(cloudet/ui/background.py): the windows open without taking the user's focus.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ PLATFORM = _platform()
     ],
 )
 def test_app_window_scenario(scenario):
-    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM}
+    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
     proc = subprocess.run(
         [sys.executable, "-X", "faulthandler", str(SCRIPT), scenario],
         env=env,
@@ -61,7 +62,7 @@ def test_app_window_scenario(scenario):
 @pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
 def test_a_scenario_fails_on_an_exception_outside_guard():
     """The scenarios' own process installs the same hooks as tests/conftest.py."""
-    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM}
+    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "unguarded_slot"], env=env, capture_output=True, text=True, timeout=300
     )
