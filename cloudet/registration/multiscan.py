@@ -67,6 +67,16 @@ from cloudet.registration.stickers import (
 )
 from cloudet.project.osfiles import copy_tree, glob_files, list_dir
 
+from cloudet.project.layout import (  # noqa: F401  (re-exported for registration's callers)
+    MEASURE_SUBDIR,
+    PHASE_MEASURE,
+    PHASE_REGISTER,
+    SCANS_SUBDIR,
+    measure_dir,
+    phase_dir,
+    scan_dir,
+)
+
 __all__ = [
     "MEASURE_SUBDIR",
     "PHASE_MEASURE",
@@ -98,10 +108,6 @@ __all__ = [
     "manual_changes",
 ]
 
-SCANS_SUBDIR = "scans"
-MEASURE_SUBDIR = "measure"
-PHASE_REGISTER = "register"
-PHASE_MEASURE = "measure"
 
 
 def is_multiscan(root: str | Path) -> bool:
@@ -234,25 +240,6 @@ def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
     for s in new:
         scan_dir(root, s.id).mkdir(parents=True, exist_ok=True)
     return scans
-
-
-def scan_dir(root: str | Path, scan_id: str) -> Path:
-    """``<root>/scans/<scan_id>/`` (Register phase)."""
-    return Path(root) / SCANS_SUBDIR / scan_id
-
-
-def measure_dir(root: str | Path, scan_id: str) -> Path:
-    """``<root>/measure/<scan_id>/`` (Measure phase; no local cache/)."""
-    return Path(root) / MEASURE_SUBDIR / scan_id
-
-
-def phase_dir(root: str | Path, scan_id: str, phase: str) -> Path:
-    """Per-scan project folder for ``phase`` (``register`` or ``measure``)."""
-    if phase == PHASE_MEASURE:
-        return measure_dir(root, scan_id)
-    if phase == PHASE_REGISTER:
-        return scan_dir(root, scan_id)
-    raise ValueError(f"unknown phase {phase!r}")
 
 
 def load_scan_docs(root: str | Path, scan_id: str) -> list[dict]:

@@ -38,7 +38,7 @@ from cloudet.project.store import (
     save_manifest,
     stage_group,
 )
-from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER, phase_dir
+from cloudet.project.layout import PHASE_MEASURE, PHASE_REGISTER, phase_dir
 from cloudet.project.osfiles import glob_files
 
 __all__ = [
