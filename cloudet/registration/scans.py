@@ -58,6 +58,7 @@ __all__ = [
     "load_scans",
     "resolve_cloud_path",
     "save_scans",
+    "scan_cloud_path",
     "scan_set_from_files",
     "scans_path",
 ]
@@ -300,3 +301,11 @@ def scan_set_from_files(
         for i, (sid, f) in enumerate(zip(ids, files))
     ]
     return ScanSet(scans)
+
+
+def scan_cloud_path(root, scan_id: str) -> Path:
+    """The source cloud of scan ``scan_id`` of the project at ``root`` (scans.json), resolved."""
+    s = next((x for x in load_scans(root).scans if x.id == scan_id), None)
+    if s is None:
+        raise KeyError(f"{scan_id} is not a scan of this project")
+    return resolve_cloud_path(root, s)

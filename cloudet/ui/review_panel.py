@@ -706,11 +706,11 @@ class ReviewPanel:
     def _queue_blocks(self, root: Path, scans) -> None:
         """Scans read through their whole cloud: build their block caches in the background, one at
         a time, so the next pick reads only the blocks it needs."""
-        from cloudet.registration.pair_diff import _source_path
+        from cloudet.registration.scans import scan_cloud_path
 
         for s in scans:
             try:
-                job = (root, s, _source_path(root, s))
+                job = (root, s, scan_cloud_path(root, s))
             except (KeyError, OSError):
                 continue
             running = self._blocks_worker.job if self._blocks_worker is not None else None

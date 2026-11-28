@@ -33,8 +33,8 @@ import numpy as np
 
 from cloudet.registration.propagate import PoseCovariance, gap_pose_variance
 
-__all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "section",
-           "write_overlap"]
+__all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes", "section",
+           "voxel_key", "write_overlap"]
 
 
 @dataclass(frozen=True)
@@ -84,17 +84,17 @@ def _plane(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 _NEIGHBOURS = np.array(np.meshgrid([-1, 0, 1], [-1, 0, 1], [-1, 0, 1], indexing="ij")).reshape(3, -1).T
 
 
-def _key(ijk: np.ndarray) -> np.ndarray:
+def voxel_key(ijk: np.ndarray) -> np.ndarray:
     return (ijk[..., 0] * 1_000_003 + ijk[..., 1]) * 1_000_003 + ijk[..., 2]
 
 
-def _local_planes(pts: np.ndarray, local_mm: float, min_points: int, max_rms_mm: float):
+def local_planes(pts: np.ndarray, local_mm: float, min_points: int, max_rms_mm: float):
     """A's local planes: per ``local_mm`` voxel, the plane of the points of it and its 26 neighbours
     (moment sums; a surface on a voxel's face is not cut in two). Returns the voxels' sorted keys,
     their centroids, normals (Plane's sign convention) and whether they are planar (enough points,
     rms about the plane ≤ ``max_rms_mm``)."""
     ijk = np.floor(pts / local_mm).astype(np.int64)
-    key = _key(ijk)
+    key = voxel_key(ijk)
     keys, first, inv = np.unique(key, return_index=True, return_inverse=True)
     V = len(keys)
     n0 = np.bincount(inv, minlength=V).astype(np.float64)
@@ -106,7 +106,7 @@ def _local_planes(pts: np.ndarray, local_mm: float, min_points: int, max_rms_mm:
     vijk = ijk[first]  # each voxel's index
     N0, S1, S2 = np.zeros(V), np.zeros((V, 3)), np.zeros((V, 3, 3))
     for off in _NEIGHBOURS:
-        k = _key(vijk + off)
+        k = voxel_key(vijk + off)
         pos = np.clip(np.searchsorted(keys, k), 0, V - 1)
         hit = keys[pos] == k
         N0[hit] += n0[pos[hit]]
@@ -141,9 +141,9 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
     ``min_local_planes`` of A's local planes (a narrow strip, a grazing view) is left out."""
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
-    keys, c, normal, planar = _local_planes(pts_a, local_mm, min_local_points, max_rms_mm)
-    keys_b, _cb, normal_b, planar_b = _local_planes(pts_b, local_mm, min_local_points, max_rms_mm)
-    kb = _key(np.floor(pts_b / local_mm).astype(np.int64))
+    keys, c, normal, planar = local_planes(pts_a, local_mm, min_local_points, max_rms_mm)
+    keys_b, _cb, normal_b, planar_b = local_planes(pts_b, local_mm, min_local_points, max_rms_mm)
+    kb = voxel_key(np.floor(pts_b / local_mm).astype(np.int64))
     pos = np.clip(np.searchsorted(keys, kb), 0, len(keys) - 1)
     pos_b = np.searchsorted(keys_b, kb)  # every point of B is in one of B's voxels
     # B's point is on a planar patch of B facing as A's there: a surface crossing A's (a wall meeting a
@@ -157,7 +157,7 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
     q, d, nrm, foot = q[inb], d[inb], normal[pos[inb]], q[inb] - d[inb, None] * normal[pos[inb]]
     cells = []
     if len(q):
-        ck = _key(np.floor(foot / block_mm).astype(np.int64))
+        ck = voxel_key(np.floor(foot / block_mm).astype(np.int64))
         order = np.argsort(ck, kind="stable")
         ks = ck[order]
         starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])

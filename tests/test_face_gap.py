@@ -266,9 +266,9 @@ def test_the_block_cache_is_stale_when_the_cloud_changes_and_a_stopped_build_lea
 def test_the_cache_reuses_a_crop_and_drops_the_oldest(tmp_path, monkeypatch):
     rng = np.random.default_rng(15)
     write_ply_xyz(tmp_path / "c.ply", rng.uniform(-3000, 3000, (200_000, 3)))
-    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.face_gap as pd
 
-    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / "c.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / "c.ply")
     cache = CropCache(max_points=5_000)
     a = cache.get(tmp_path, "s", np.eye(4), [0, 0, 0])
     assert cache.get(tmp_path, "s", np.eye(4), [100, 0, 0]) is a
@@ -287,12 +287,12 @@ def test_stepping_the_line_stays_on_the_range(scene):
 def _counting_cache(tmp_path, monkeypatch, scans, max_points):
     """A cache over identical PLY files (one per scan) that counts the reads."""
     import cloudet.registration.face_gap as fg
-    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.face_gap as pd
 
     rng = np.random.default_rng(21)
     for sc in scans:
         write_ply_xyz(tmp_path / f"{sc}.ply", rng.uniform(-3000, 3000, (100_000, 3)))
-    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     reads = []
     real = fg.read_crop
     monkeypatch.setattr(fg, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
@@ -325,7 +325,7 @@ def test_a_crop_is_reused_only_with_the_same_file_and_transform_and_holding_the_
 
 def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, monkeypatch):
     """The gap of s is the same with a fresh crop and after an earlier pick left s's crop off-centre."""
-    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.face_gap as pd
     from cloudet.registration.face_gap import face_gap_project
 
     rng = np.random.default_rng(22)
@@ -333,7 +333,7 @@ def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, mon
     s = _plane(rng, 600_000, size=1000.0, z=0.4)
     write_ply_xyz(tmp_path / "ref.ply", S)  # (the file system may ignore case: not "S" and "s")
     write_ply_xyz(tmp_path / "other.ply", s)
-    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     import cloudet.project.store as store
     import cloudet.registration.propagate as prop
 
@@ -361,7 +361,7 @@ def _pose_ab():
 def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     import tracemalloc
 
-    from cloudet.registration.pair_diff import gap_summary
+    from cloudet.registration.face_gap import gap_summary
     from cloudet.registration.propagate import scan_block
 
     pose = _pose_ab()
@@ -401,14 +401,14 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     one away from it is not read and "does not see this face" (with the count it was judged by)."""
     import cloudet.project.store as store
     import cloudet.registration.face_gap as fg
-    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.face_gap as pd
     import cloudet.registration.propagate as prop
 
     rng = np.random.default_rng(33)
     clouds = {"ref": _plane(rng, 300_000), "near": _plane(rng, 200_000, z=0.4), "away": _plane(rng, 200_000, z=40.0)}
     for k, v in clouds.items():
         write_ply_xyz(tmp_path / f"{k}.ply", v)
-    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     ids = {"ref": 0, "near": 6, "away": 12}
     pose = prop.PoseCovariance(np.eye(18) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
     monkeypatch.setattr(prop, "load_pose_covariance", lambda root: pose)
@@ -429,10 +429,11 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
 
 
 def test_the_dense_grid_sums_are_the_sorted_ones():
-    """The face's local normals and bin medians on a dense grid give exactly what pair_diff's sorted
+    """The face's local normals and bin medians on a dense grid give exactly what the exact (sorted)
     versions give (a step, a wall and an edge in the points)."""
     from cloudet.registration.face_gap import _bin_medians_dense, _local_normals_ok_dense
-    from cloudet.registration.pair_diff import _bin_medians, _local_normals_ok
+    from cloudet.registration.face_gap import bin_medians_exact as _bin_medians
+    from cloudet.registration.face_gap import local_normals_exact as _local_normals_ok
 
     rng = np.random.default_rng(34)
     flat = _plane(rng, 200_000, size=400.0)
@@ -452,7 +453,7 @@ def test_the_dense_grid_sums_are_the_sorted_ones():
 def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path, monkeypatch):
     """With a block cache another scan's points are read as the face's slab only; its points on the face,
     bins and summary are those of the whole crop."""
-    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.face_gap as pd
     from cloudet.registration.block_cache import build_blocks
 
     rng = np.random.default_rng(35)
@@ -462,7 +463,7 @@ def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path,
     T[:3, :3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
     T[:3, 3] = [120.0, -40.0, 3.0]
     write_ply_xyz(tmp_path / "other.ply", (other - T[:3, 3]) @ T[:3, :3])  # its file frame
-    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     face = pick_face(S, np.arange(len(S)), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
     build_blocks(tmp_path, "other", tmp_path / "other.ply")
     whole = CropCache(use_blocks=False).get_face(tmp_path, "other", T, face)
@@ -506,7 +507,7 @@ def test_a_build_sweeps_what_crashed_builds_left_and_stops_while_hashing(tmp_pat
 def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp_path, monkeypatch):
     """A face tilted in the cloud's frame (a general rotation) crossing block edges: the slab's points on
     the face are the whole crop's."""
-    import cloudet.registration.pair_diff as pd
+    import cloudet.registration.face_gap as pd
     from cloudet.registration.block_cache import build_blocks
     from cloudet.registration.se3 import so3_exp
 
@@ -520,7 +521,7 @@ def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp
     T[:3, :3] = so3_exp(np.array([-0.2, 0.4, 1.1]))
     T[:3, 3] = [33.0, -71.0, 12.0]
     write_ply_xyz(tmp_path / "o.ply", (np.vstack([face_pts + 0.3 * n, noise]) - T[:3, 3]) @ T[:3, :3])
-    monkeypatch.setattr(pd, "_source_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     up = R @ np.array([0.0, 1.0, 0.0])
     face = pick_face(face_pts, np.arange(len(face_pts)), face_pts[0], -n, up, PickParams(), scan="S")
     build_blocks(tmp_path, "o", tmp_path / "o.ply")

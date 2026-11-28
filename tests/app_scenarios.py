@@ -2044,7 +2044,7 @@ def review_register(tmp: Path) -> None:
     import time as _time
 
     from cloudet.registration.block_cache import load_blocks
-    from cloudet.registration.pair_diff import _source_path
+    from cloudet.registration.scans import scan_cloud_path
 
     t_end = _time.time() + 60
     while (rp._blocks_worker is not None or rp._blocks_queue) and _time.time() < t_end:
@@ -2052,7 +2052,7 @@ def review_register(tmp: Path) -> None:
         _time.sleep(0.02)
     assert rp._blocks_worker is None and not rp._blocks_queue
     for sid in ("a", "b", "c"):
-        assert load_blocks(root, sid, _source_path(root, sid)) is not None, sid
+        assert load_blocks(root, sid, scan_cloud_path(root, sid)) is not None, sid
     assert set(rp.last_info["screen"]) == {"a", "b", "c"} - {rp.face.scan}
     rp._cache.clear()  # nothing held: the pick reads again
     rp.on_registration_changed()

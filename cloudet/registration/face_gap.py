@@ -14,7 +14,7 @@ For a pick on the registered view (read only: source clouds, ``transforms.json``
   whose local surface is within 10° of n (:func:`band_points`). Each point's height h above P is
   what the pictures show (the zoomed points at k × h, the section's points);
 * for each scan s other than S: h_s per bin; d_s = h_s − h_S, and its summary
-  (:func:`cloudet.registration.pair_diff.gap_summary`): the median of the gaps to S in the same bins,
+  (:func:`gap_summary`): the median of the gaps to S in the same bins,
   bins, spread, tilt, predicted 1σ (with δ). For S: the spread (mad) of its points' heights;
 * a section (:func:`point_section`): every scan's points within ±band of a line along u or v,
   their heights, and a moving median along the line of the same points.
@@ -30,18 +30,17 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.registration.pair_diff import (
-    BAND_MM,
-    BIN_MM,
-    FEW_BINS,
-    MAX_ANGLE_DEG,
-    MIN_POINTS,
-    _bin_medians,
-    _local_normals_ok,
-    gap_summary,
-)
+from cloudet.registration.propagate import PoseCovariance, gap_pose_variance, scan_block
+from cloudet.registration.scans import scan_cloud_path
 
-__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "datum_words", "face_gap_project",
+BIN_MM = 5.0  # the bins over the face (mm)
+BAND_MM = 3.0  # a scan's points within this distance of the plane
+MAX_ANGLE_DEG = 10.0  # their local surface within this angle of the face's normal
+MIN_POINTS = 10  # a bin's median with fewer points: none
+FEW_BINS = 20  # a gap over fewer bins: "few bins"
+
+__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "bin_medians_exact", "datum_words",
+           "face_gap_project", "gap_summary", "local_normals_exact",
            "line_extent", "mean_plane", "on_mean_plane", "scan_plane",
            "height_range", "moving_median", "pick_face", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
            "ZOOMS"]
@@ -205,9 +204,8 @@ class CropCache:
 
     def get(self, root: str | Path, scan: str, T: np.ndarray, x=None, cube_mm: float = CUBE_MM, *, need=None) -> Crop:
         """The crop of ``scan`` holding a pick at ``x`` (central half) or the box ``need`` = (lo, hi)."""
-        from cloudet.registration.pair_diff import _source_path
 
-        path = _source_path(Path(root), scan)
+        path = scan_cloud_path(Path(root), scan)
         ident = _identity(path)
         T = np.asarray(T, dtype=np.float64)
         for key, c in self._crops.items():
@@ -252,9 +250,8 @@ class CropCache:
         """Another scan's points for a face: from its block cache, the face's slab only (read each
         time: cheap, and not held); without one, the crop holding the face's whole box (:meth:`get`)."""
         from cloudet.registration.block_cache import load_blocks
-        from cloudet.registration.pair_diff import _source_path
 
-        path = _source_path(Path(root), scan)
+        path = scan_cloud_path(Path(root), scan)
         blocks = load_blocks(root, scan, path, write_memo=not self.read_only) if self.use_blocks else None
         if blocks is None:
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box())
@@ -274,16 +271,107 @@ class CropCache:
         self._in_use = set()
 
 
+# --------------------------------------------------------------------------- the gap of one scan
+
+
+def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: float, origin, n, u, v, *, a: str,
+                b: str, pose: PoseCovariance | None, delta_mm: float, block_mm: float, n_points_b: int) -> dict:
+    """The summary of one gap d = h_b − h_a over the bins (mm, nan without a value): count, median,
+    spread (1.4826 MAD), the tilt difference (robust linear fit over u, v), the predicted 1σ at the
+    bins' centre along n from a's and b's relative pose covariance (cross blocks included) and with
+    each scan's surface error δ (common within a block_mm square); the same for the tilt."""
+    origin, n, u, v = (np.asarray(x, dtype=np.float64) for x in (origin, n, u, v))
+    has = np.isfinite(d)
+    out: dict = {"n_bins": int(has.sum()), "few_bins": bool(has.sum() < FEW_BINS)}
+    if not has.any():
+        out["note"] = "this scan does not see this face" if not n_points_b else "no bin has enough points of both"
+        return out
+    dd = d[has]
+    med = float(np.median(dd))
+    out.update(median_um=med * 1e3, spread_um=1.4826 * float(np.median(np.abs(dd - med))) * 1e3)
+    cu = (bins_i[has] + 0.5) * bin_mm
+    cv = (bins_j[has] + 0.5) * bin_mm
+    X = np.c_[np.ones(len(dd)), cu - cu.mean(), cv - cv.mean()]
+    use = np.ones(len(dd), dtype=bool)
+    if len(dd) >= 3 and np.linalg.matrix_rank(X) == 3:
+        for _ in range(3):  # robust: bins off the fitted plane by > 3 × 1.4826 MAD are left out
+            coef = np.linalg.lstsq(X[use], dd[use], rcond=None)[0]
+            res = dd - X @ coef
+            mad = 1.4826 * float(np.median(np.abs(res[use] - np.median(res[use]))))
+            new = np.abs(res) <= max(3.0 * mad, 1e-6)
+            if new.sum() < 3 or np.linalg.matrix_rank(X[new]) < 3 or (new == use).all():
+                break
+            use = new
+        out.update(tilt_u_urad=float(coef[1]) * 1e6, tilt_v_urad=float(coef[2]) * 1e6,
+                   tilt_urad=float(np.hypot(coef[1], coef[2])) * 1e6, tilt_bins=int(use.sum()))
+    centre = origin + cu.mean() * u + cv.mean() * v
+    out["centre"] = centre.tolist()
+    if pose is not None:
+        var = gap_pose_variance(centre, centre, n, pose, b, a)
+        out["sigma_um"] = float(np.sqrt(var)) * 1e3
+        out["sigma_delta_um"] = float(np.sqrt(var + 2 * delta_mm ** 2)) * 1e3
+        if "tilt_urad" in out:
+            # the fit's 3 × 3 covariance only: L (3 × N) times the bins' gap covariance, never N × N
+            L = np.linalg.pinv(X[use])
+            C = np.c_[cu, cv][use]
+            P3 = origin + C[:, :1] * u + C[:, 1:] * v
+            J = np.c_[np.cross(P3 - pose.origin, n), np.tile(n, (len(P3), 1))]  # gap per bin over the pose (6)
+            Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
+            LJ = L @ J
+            Cg = LJ @ Q @ LJ.T
+            # each scan's surface error δ, common within a block_mm square: sum L's columns per square
+            cell = np.floor(C / block_mm).astype(np.int64)
+            _u, ids = np.unique(cell, axis=0, return_inverse=True)
+            W = np.zeros((3, len(_u)))
+            np.add.at(W.T, ids.ravel(), L.T)
+            Cgd = Cg + 2 * delta_mm ** 2 * (W @ W.T)
+            for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_delta_urad", Cgd)):
+                out[name] = float(np.sqrt(max(np.linalg.eigvalsh(M[1:, 1:]).max(), 0.0))) * 1e6
+    return out
+
+
+def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) -> np.ndarray:
+    """Whether each point's local surface (its 10 mm voxel and neighbours, as overlap.py) faces as n."""
+    from cloudet.registration.overlap import local_planes, voxel_key
+
+    if not len(pts):
+        return np.zeros(0, dtype=bool)
+    keys, _c, normal, planar = local_planes(pts, 10.0, 20, 0.3)
+    k = voxel_key(np.floor(pts / 10.0).astype(np.int64))
+    pos = np.searchsorted(keys, k)
+    return planar[pos] & (np.abs(normal[pos] @ n) >= np.cos(np.radians(max_angle_deg)))
+
+
+def bin_medians_exact(i: np.ndarray, j: np.ndarray, h: np.ndarray, bi: np.ndarray, bj: np.ndarray,
+                 min_points: int) -> np.ndarray:
+    """Per bin (bi, bj): the median of h over its points (nan with fewer than min_points)."""
+    out = np.full(len(bi), np.nan)
+    if not len(h):
+        return out
+    key = i.astype(np.int64) * 2_000_003 + j
+    order = np.argsort(key, kind="stable")
+    ks, hs = key[order], h[order]
+    starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    ends = np.r_[starts[1:], len(ks)]
+    ukeys = ks[starts]
+    want = bi.astype(np.int64) * 2_000_003 + bj
+    pos = np.searchsorted(ukeys, want)
+    for q, (p, w) in enumerate(zip(pos, want)):
+        if p < len(ukeys) and ukeys[p] == w and ends[p] - starts[p] >= min_points:
+            out[q] = float(np.median(hs[starts[p]:ends[p]]))
+    return out
+
+
 # --------------------------------------------------------------------------- the same sums, on a dense grid
 # (a face is a small box of bins and voxels: indexing it beats sorting millions of keys; the results are
-# those of pair_diff._local_normals_ok / _bin_medians, which these fall back to when the box is large)
+# those of local_normals_exact / bin_medians_exact, which these fall back to when the box is large)
 
 _DENSE_MAX = 40_000_000
 
 
 def _local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float, *, local_mm: float = 10.0,
                             min_points: int = 20, max_rms_mm: float = 0.3) -> np.ndarray:
-    """:func:`pair_diff._local_normals_ok` (overlap's local planes: per 10 mm voxel the plane of it and its
+    """:func:`local_normals_exact` (overlap's local planes: per 10 mm voxel the plane of it and its
     26 neighbours, planar when ≥ 20 points and rms ≤ 0.3 mm) with the voxels indexed in their box."""
     if not len(pts):
         return np.zeros(0, dtype=bool)
@@ -293,7 +381,7 @@ def _local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float
     dims = ijk.max(axis=0) + 2
     size = int(np.prod(dims))
     if size > _DENSE_MAX:
-        return _local_normals_ok(pts, n, max_angle_deg)
+        return local_normals_exact(pts, n, max_angle_deg)
     flat = (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
     n0 = np.bincount(flat, minlength=size).astype(np.float64)
     occ = np.flatnonzero(n0)
@@ -333,7 +421,7 @@ def _range_grid(face) -> tuple[np.ndarray, int, int]:
 
 def _bin_medians_dense(pos: np.ndarray, h: np.ndarray, n_bins: int, min_points: int) -> np.ndarray:
     """Per bin (``pos``: each point's bin, 0 … n_bins − 1): the median of h over its points (nan with fewer
-    than ``min_points``) — :func:`pair_diff._bin_medians`, sorted by a radix sort when the bins fit 16 bits."""
+    than ``min_points``) — :func:`bin_medians_exact`, sorted by a radix sort when the bins fit 16 bits."""
     out = np.full(n_bins, np.nan)
     if not len(h):
         return out
