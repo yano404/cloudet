@@ -32,6 +32,8 @@ def _platform() -> str | None:
 
 
 PLATFORM = _platform()
+# passed on to the scenarios: the autouse fixture clears CLOUDET_* from this process before each test
+_PASS_ON = {k: os.environ[k] for k in ("CLOUDET_FOCUS_TRACE", "CLOUDET_BACKGROUND_LOG") if k in os.environ}
 
 
 @pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
@@ -45,7 +47,7 @@ PLATFORM = _platform()
     ],
 )
 def test_app_window_scenario(scenario):
-    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
+    env = {**os.environ, **_PASS_ON, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
     proc = subprocess.run(
         [sys.executable, "-X", "faulthandler", str(SCRIPT), scenario],
         env=env,
@@ -62,7 +64,7 @@ def test_app_window_scenario(scenario):
 @pytest.mark.skipif(PLATFORM is None, reason="no Qt platform that can host the VTK view")
 def test_a_scenario_fails_on_an_exception_outside_guard():
     """The scenarios' own process installs the same hooks as tests/conftest.py."""
-    env = {**os.environ, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
+    env = {**os.environ, **_PASS_ON, "QT_QPA_PLATFORM": PLATFORM, "CLOUDET_BACKGROUND": "1"}
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "unguarded_slot"], env=env, capture_output=True, text=True, timeout=300
     )
