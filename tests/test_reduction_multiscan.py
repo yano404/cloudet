@@ -707,6 +707,11 @@ def test_a_project_of_one_scan_reduces_across_scans_without_a_registration(tmp_p
     sig = res.points["P"]["sigma"]
     assert sig["connection_mm"] == pytest.approx(0.0, abs=1e-12) and sig["total_mm"] > 0
     assert any("no registration" in n for n in res.uncertainty["notes"])
+    assert reduction_registration_stale(res.to_dict(), root) is None  # still no registration: up to date
+    (root / "registration").mkdir()
+    (root / "registration" / "transforms.json").write_text("{}")
+    assert "registration was made since" in reduction_registration_stale(res.to_dict(), root)
+    (root / "registration" / "transforms.json").unlink()
     # two scans and no registration: refused as before
     save_scans(root, ScanSet([Scan("only", "only.ply"), Scan("other", "other.ply")]))
     with pytest.raises(FileNotFoundError, match="no readable registration"):

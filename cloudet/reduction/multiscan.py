@@ -643,6 +643,10 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
     if changed:
         return f"groups saved again since: {', '.join(changed)}; run cloudet reduce again"
     now = registration_record(root)
+    if used.get("transforms_sha256") is None:  # made without a registration (one scan, held fixed)
+        if now["transforms_sha256"] is None:
+            return None
+        return f"a registration was made since ({now['created']}); run cloudet reduce again"
     if now["transforms_sha256"] is None:
         return "the project has no registration any more (transforms.json missing)"
     if (used.get("transforms_sha256"), used.get("covariance_sha256")) != (now["transforms_sha256"], now["covariance_sha256"]):
