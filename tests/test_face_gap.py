@@ -704,7 +704,7 @@ def test_a_scan_seeing_the_face_only_beside_s_pick_has_no_seed(tmp_path, monkeyp
     fg = _project(tmp_path, monkeypatch, {"ref": S, "beside": beside})
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["beside"])
     assert list(face.owners) == ["ref"] and face.owners["ref"].all()
-    assert "none of its points lies on ref's pick" in info["refused"]["beside"]
+    assert "none of its points lies on the picks of ref" in info["refused"]["beside"]
 
 
 def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
@@ -820,3 +820,37 @@ def test_scans_shifted_parallel_leave_p_turned_as_their_plane(tmp_path, monkeypa
 
     rows, _ = legend_entries(face, gaps.values())
     assert all("Its own plane against P:" in e.detail and " mrad about u" in e.detail for e in rows)
+
+
+def _strip(rng, n, u_lo, u_hi, z=0.0, noise=0.01):
+    p = _plane(rng, n, size=400.0, noise=noise, z=z)
+    return p[(p[:, 0] >= u_lo) & (p[:, 0] <= u_hi) & (np.abs(p[:, 1]) <= 150.0)]
+
+
+def test_the_range_grows_with_each_scan_so_any_scan_pressed_gives_the_same_face(tmp_path, monkeypatch):
+    """v2.7: A and C do not overlap, B overlaps both. Pressed on A, B or C, the face gathers the same scans
+    (C joins through B's pick, A through B's), the same range and P, and the same d per scan; a patch at the
+    same height beyond the range (100 mm off C's edge) never joins, however many rounds."""
+    rng = np.random.default_rng(71)
+    clouds = {"A": _strip(rng, 600_000, -150, -20, z=0.0), "B": _strip(rng, 600_000, -60, 60, z=0.05),
+              "C": _strip(rng, 600_000, 20, 150, z=0.10), "far": _strip(rng, 300_000, 250, 400, z=0.05)}
+    fg = _project(tmp_path, monkeypatch, clouds)
+    got = {}
+    for pressed, x in (("A", [-100.0, 0, 0]), ("B", [0.0, 0, 0]), ("C", [100.0, 0, 0])):
+        others = [k for k in clouds if k != pressed]
+        face, gaps, info = fg.face_gap_project(tmp_path, pressed, x, DOWN, NORTH, others)
+        got[pressed] = (face, gaps, info)
+        assert set(face.owners) == {"A", "B", "C"}, (pressed, info["refused"])
+        assert "far" in info["refused"] and "far" not in face.owners
+        assert info["rounds"] >= 2 if pressed != "B" else info["rounds"] >= 1
+    keys = {k: set(zip((f.origin @ f.u + (f.bins_i + 0.5) * f.bin_mm).round(0),
+                       (f.origin @ f.v + (f.bins_j + 0.5) * f.bin_mm).round(0))) for k, (f, _g, _i) in got.items()}
+    f0 = got["B"][0]
+    for k, (f, gaps, _i) in got.items():
+        assert abs(float(f.n @ f0.n)) > 1 - 1e-10 and np.linalg.norm(f.origin - f0.origin) < 0.01, k
+        assert len(keys[k] ^ keys["B"]) <= 0.01 * len(keys["B"]), (k, len(keys[k] ^ keys["B"]))
+        for sid in "ABC":
+            assert gaps[sid].summary["median_um"] == pytest.approx(got["B"][1][sid].summary["median_um"], abs=1.0), (k, sid)
+    # the heights as built: over A's bins only B is there (50 µm higher): A's d is −50 µm; C's +50 µm
+    assert got["B"][1]["A"].summary["median_um"] == pytest.approx(-50.0, abs=3.0)
+    assert got["B"][1]["C"].summary["median_um"] == pytest.approx(50.0, abs=3.0)

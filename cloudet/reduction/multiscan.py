@@ -261,22 +261,27 @@ def _chi2_quantile(dof: int, z: float = 3.090) -> float:
     return k * (1.0 - 2.0 / (9.0 * k) + z * np.sqrt(2.0 / (9.0 * k))) ** 3
 
 
-def _consistency(alias: str, mine: list, n: np.ndarray, C: np.ndarray, w: np.ndarray) -> dict:
+def _consistency(alias: str, mine: list, h: np.ndarray, C: np.ndarray, at: np.ndarray) -> dict:
     """Whether the observations merged as one face agree: their normals within MAX_MERGE_ANGLE_DEG
-    and their offsets within their covariance (χ², m − 1 degrees of freedom, below its 0.999
-    quantile). A wrong merge (another face, a plate's other side) would otherwise only shrink the
-    1σ. Refused with the numbers; kept in the result when accepted."""
+    and their heights at one common point ``at`` (``h``: each observation's plane there, along the merged
+    normal; ``C``: their covariance with every observation's offset and tilt error and the poses), χ² with
+    m − 1 degrees of freedom below its 0.999 quantile. One point for all, not each at its own centre: planes
+    a little apart in angle are compared where they are compared, the tilts' lever arms in C (D69). A wrong
+    merge (another face, a plate's other side) would otherwise only shrink the 1σ. Refused with the
+    numbers; kept in the result when accepted."""
     if len(mine) < 2:
         return {}
     ref = mine[0].n_world
     angles = [float(np.degrees(np.arccos(min(1.0, abs(float(o.n_world @ ref)))))) for o in mine[1:]]
-    offs = np.array([float(n @ o.c_world) for o in mine])
-    r = offs - float(w @ offs)
-    chi2 = float(r @ np.linalg.pinv(C) @ r)
+    W = np.linalg.pinv(C)
+    one = np.ones(len(mine))
+    w = W @ one / float(one @ W @ one)
+    r = h - float(w @ h)
+    chi2 = float(r @ W @ r)
     dof = len(mine) - 1
     limit = _chi2_quantile(dof)
     out = {"chi2": chi2, "dof": dof, "chi2_limit": limit, "max_angle_deg": max(angles),
-           "residuals_mm": r.tolist()}
+           "residuals_mm": r.tolist(), "at": np.asarray(at, dtype=np.float64).tolist()}
     labels = ", ".join(o.face.label for o in mine)
     if max(angles) > MAX_MERGE_ANGLE_DEG:
         raise ValueError(f"faces.{alias}: the normals of {labels} differ by {max(angles):.2f}° "
@@ -366,10 +371,68 @@ class MultiScanModel:
             w = W @ one / float(one @ W @ one)
             self.weights[alias] = w
             self.normals[alias] = n
-            self.consistency[alias] = _consistency(alias, mine, n, C, w)
+            if len(mine) > 1:
+                at = self._common_point(mine)
+                h, Ch = self._heights_at(alias, n, at)
+                self.consistency[alias] = _consistency(alias, mine, h, Ch, at)
+            else:
+                self.consistency[alias] = {}
             c = sum(wi * o.c_world for wi, o in zip(w, mine))
             off = float(sum(wi * float(n @ o.c_world) for wi, o in zip(w, mine)))
             self.ref_points[alias] = c + (off - float(n @ c)) * n
+
+    def _obs_plane(self, k: int, z: np.ndarray, col: dict, o0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Observation ``k``'s plane (normal, a point) in the registered frame for the variables ``z``."""
+        o = self.obs[k]
+        e, t1, t2 = z[self.n_pose + 3 * k:self.n_pose + 3 * k + 3]
+        n = o.n_world + t1 * o.a1_world + t2 * o.a2_world  # the fit's tilt, about the face's centre
+        n = n / np.linalg.norm(n)
+        c = o.c_world + e * o.n_world
+        if o.scan in col:
+            xi = z[col[o.scan]:col[o.scan] + 6]
+            R = _rotation(xi[:3])
+            n = R @ n
+            c = R @ (c - o0) + o0 + xi[3:]
+        return n, c
+
+    def _common_point(self, mine: list) -> np.ndarray:
+        """Where a merged face's observations are compared: the centre of their extents together (the mean of
+        their corners, registered frame)."""
+        pts = []
+        for o in mine:
+            T = self.pose.transforms[o.scan]
+            pts.append(np.asarray(o.face.corners, dtype=np.float64) @ T[:3, :3].T + T[:3, 3])
+        return np.vstack(pts).mean(axis=0)
+
+    def _heights_at(self, alias: str, n: np.ndarray, at: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Each observation's plane of ``alias`` at ``at`` along ``n`` (mm, nominal) and their covariance from
+        the poses (blocks between scans as ``include_cross``) and each observation's offset and tilt errors."""
+        ks = [k for k, o in enumerate(self.obs) if o.alias == alias]
+        col = {s: 6 * i for i, s in enumerate(self.scans)}
+        o0 = self.pose.origin
+
+        def heights(z):
+            out = []
+            for k in ks:
+                nk, ck = self._obs_plane(k, z, col, o0)
+                out.append(float(nk @ (ck - at)) / float(nk @ n))  # along n from at to the plane
+            return np.array(out)
+
+        z0 = np.zeros(self.size)
+        h0 = heights(z0)
+        steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(self.scans)), np.tile([1e-4, 1e-7, 1e-7], len(self.obs))]
+        cols = sorted({c for k in ks if self.obs[k].scan in col for c in range(col[self.obs[k].scan], col[self.obs[k].scan] + 6)}
+                      | {self.n_pose + 3 * k + j for k in ks for j in range(3)})
+        J = np.zeros((len(ks), self.size))
+        for c in cols:
+            dz = np.zeros(self.size)
+            dz[c] = steps[c]
+            J[:, c] = (heights(dz) - heights(-dz)) / (2.0 * steps[c])
+        Cz = np.zeros((self.size, self.size))
+        Cz[:self.n_pose, :self.n_pose] = self.pose_block()
+        Cz[self.n_pose:, self.n_pose:] = self.fit_block()
+        Ch = J @ Cz @ J.T
+        return h0, 0.5 * (Ch + Ch.T)
 
     def _observation(self, p: FacePlane) -> PlaneObservation:
         return PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, delta_mm=self.delta_mm,
@@ -419,15 +482,7 @@ class MultiScanModel:
             for k, o in enumerate(self.obs):
                 if o.alias != alias:
                     continue
-                e, t1, t2 = z[self.n_pose + 3 * k:self.n_pose + 3 * k + 3]
-                n = o.n_world + t1 * o.a1_world + t2 * o.a2_world  # the fit's tilt, about the face's centre
-                n = n / np.linalg.norm(n)
-                c = o.c_world + e * o.n_world
-                if o.scan in col:
-                    xi = z[col[o.scan]:col[o.scan] + 6]
-                    R = _rotation(xi[:3])
-                    n = R @ n
-                    c = R @ (c - o0) + o0 + xi[3:]
+                n, c = self._obs_plane(k, z, col, o0)
                 ns.append(n)
                 offs.append(c)
             ref = self.normals[alias]

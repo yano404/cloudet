@@ -616,10 +616,11 @@ class RegionRefused(ValueError):
 
 def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detection, *, scan: str,
                 same_mm: float = SAME_FACE_MM, same_deg: float = SAME_FACE_DEG) -> Region:
-    """Mark's pick on another scan's points (registered) from a seed on S's pick: of its points in the
-    bins of S's range and within ``same_mm`` of P, the one nearest the pick x. Taken as the face when
+    """Mark's pick on another scan's points (registered) from a seed on the face as gathered so far
+    (``face``: the seed scan's pick, or the common face of the picks taken so far): of its points in the
+    bins of that range and within ``same_mm`` of its P, the one nearest the pick x. Taken as the face when
     the pick's plane lies within ``same_deg`` of n; otherwise (no such seed, the pick fails)
-    :class:`RegionRefused` with the reason."""
+    :class:`RegionRefused` with the reason. The pick's u, v, h are ``face``'s."""
     from cloudet.core.plane import mad_sigma
     from cloudet.fit.picking import pick_plane_region
 
@@ -627,13 +628,13 @@ def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detect
     if not len(P):
         raise RegionRefused("no point of it here")
     x = np.asarray(x, dtype=np.float64)
-    base = face.base if face.base is not None else face  # S's pick alone: the seed lies on it
-    r = P - base.origin
-    h = r @ base.n
+    r = P - face.origin
+    h = r @ face.n
     on = np.abs(h) <= same_mm
-    on[on] = _positions(base, np.c_[r[on] @ base.u, r[on] @ base.v]) >= 0
+    on[on] = _positions(face, np.c_[r[on] @ face.u, r[on] @ face.v]) >= 0
     if not on.any():
-        raise RegionRefused(f"none of its points lies on {base.scan}'s pick (in its range, within {same_mm:g} mm "
+        who = ", ".join([face.scan, *face.regions]) if face.regions else face.scan
+        raise RegionRefused(f"none of its points lies on the picks of {who} (in their range, within {same_mm:g} mm "
                             "of P)")
     cand = np.flatnonzero(on)
     k = int(cand[np.argmin(np.einsum("ij,ij->i", P[cand] - x, P[cand] - x))])
@@ -662,6 +663,18 @@ def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detect
     uvh = np.c_[r @ face.u, r @ face.v, r @ face.n]
     mad = float(mad_sigma(plane.signed_distances(P[idx]))) * 1e3
     return Region(scan, uvh, np.asarray(index)[idx], mad, angle, seed_h)
+
+
+def _reframe(uvh: np.ndarray, src: Face, dst: Face) -> np.ndarray:
+    """Points given in ``src``'s u, v, h, in ``dst``'s."""
+    uvh = np.asarray(uvh, dtype=np.float64)
+    r = src.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - dst.origin
+    return np.c_[r @ dst.u, r @ dst.v, r @ dst.n]
+
+
+def _in_frame(region: Region, src: Face, dst: Face) -> Region:
+    return Region(region.scan, _reframe(region.uvh, src, dst), region.index, region.mad_um, region.angle_deg,
+                  region.seed_h_mm)
 
 
 def _bin_keys(uvh: np.ndarray, bin_mm: float) -> np.ndarray:
@@ -1092,6 +1105,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     x = np.asarray(x_reg, dtype=np.float64)
     say = progress or (lambda _text: None)
     skipped, screen, read, secs = {}, {}, {}, {}
+    rounds = 0
     others = [s for s in scans if s != scan]
     delta, block = float(reg.long_sigma_mm), float(reg.block_mm)
 
@@ -1109,12 +1123,13 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
         regions, refused = {}, {}
     else:
         base = face.base if face.base is not None else face
-        regions, refused = dict(face.regions), dict(face.refused)
+        regions = {s: _in_frame(r, face, base) for s, r in face.regions.items()}  # kept in base's u, v, h
+        refused = dict(face.refused)
     shown = set(others)
     regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
     refused = {s: why for s, why in refused.items() if s in shown}
+    tried = {s: len(regions) for s in refused}  # how many picks the face had when the scan was last tried
 
-    picks = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
 
         def timed(name, fn, *a, **k):
@@ -1126,38 +1141,57 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
                     secs[name] = time.perf_counter() - t
             return pool.submit(run)
 
-        todo = []
+        # The range grows with every scan taken (v2.7): each round, every shown scan not yet in is screened
+        # against the union of the picks so far and picked from a seed on it (within 3 mm of the current P);
+        # P and the range are made again, until no scan joins. Whichever scan's point was pressed, a
+        # connected face ends with the same scans (each pick is the scan's whole connected face there).
+        cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up) if regions else base
+        slabs, todo, rounds = {}, [], 0
         for s in others:
             if s not in T:
                 skipped[s] = "not registered"
-                continue
-            if display is not None and s in display:
-                screen[s] = seen_count(base, display[s])
-                if screen[s] < screen_min:
-                    continue  # not read: it does not see this face
-            todo.append(s)
-        for k, s in enumerate(todo, 1):  # each new scan's slab about the pick; the picks side by side
-            if s in regions or s in refused:
-                continue
-            t = time.perf_counter()
-            say(f"reading {s} near the face ({k}/{len(todo)}) ...")
-            slab = read_pick_slab(root, s, T[s], base, x, cube_mm=cube_mm, use_blocks=cache.use_blocks,
-                                  read_only=cache.read_only)
-            read[s] = slab.via
-            secs[f"read {s}"] = time.perf_counter() - t
-            picks[s] = timed(f"pick {s}", lambda c, Ts, name: scan_region(base, c.registered(Ts), c.index, x, det,
-                                                                           scan=name), slab, T[s], s)
-            del slab
-        for k, (s, fut) in enumerate(picks.items(), 1):
-            say(f"picking the face on the other scans ({k}/{len(picks)}) ...")
-            try:
-                regions[s] = fut.result()
-            except RegionRefused as e:
-                refused[s] = str(e)
+        for rounds in range(1, len(others) + 2):
+            picks = {}
+            for s in others:
+                if s not in T or s in regions or tried.get(s, -1) >= len(regions):
+                    continue
+                if display is not None and s in display:
+                    screen[s] = seen_count(cur, display[s])
+                    if screen[s] < screen_min:
+                        continue  # not read (yet): its shown points miss the range so far
+                if s not in todo:
+                    todo.append(s)
+                tried[s] = len(regions)
+                if s not in slabs:  # read once: ±10 mm of P about the pick (P moves little as scans join)
+                    t = time.perf_counter()
+                    say(f"reading {s} near the face (round {rounds}) ...")
+                    slabs[s] = read_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, use_blocks=cache.use_blocks,
+                                              read_only=cache.read_only)
+                    read[s] = slabs[s].via
+                    secs[f"read {s}"] = time.perf_counter() - t
+                f = cur
+                picks[s] = timed(f"pick {s}", lambda c, Ts, name, f=f: scan_region(f, c.registered(Ts), c.index, x, det,
+                                                                                  scan=name), slabs[s], T[s], s)
+            joined = []
+            for k, (s, fut) in enumerate(picks.items(), 1):
+                say(f"picking the face on the other scans (round {rounds}, {k}/{len(picks)}) ...")
+                try:
+                    regions[s] = _in_frame(fut.result(), cur, base)
+                    refused.pop(s, None)
+                    joined.append(s)
+                except RegionRefused as e:
+                    refused[s] = str(e)
+            if not joined:
+                break
+            cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up)
+        del slabs
 
         say("comparing the scans on the face ...")
         new = common_face(base, {s: regions[s] for s in others if s in regions}, refused,
                           view_dir=view_dir, view_up=view_up)
+        for s in others:  # a scan read but not taken: compared through its band points (as before)
+            if s in refused and s not in todo and s in T:
+                todo.append(s)
         seen = {scan: (new.uvh, np.asarray(base.index), "pick", base.mad_um)}
         bands = {}
         for s in others:
@@ -1192,7 +1226,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
                       "skipped": skipped, "screen": screen, "read": read, "seconds": secs,
                       "regions": {s: out[s].summary["region"] for s in out if "region" in out[s].summary},
-                      "refused": dict(new.refused)}
+                      "refused": dict(new.refused), "rounds": rounds}
 
 
 __all__ += ["FEW_BINS"]

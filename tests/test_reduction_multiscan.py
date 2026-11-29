@@ -791,3 +791,27 @@ def test_a_face_saved_by_name_follows_the_name_and_old_recipes_still_run(tmp_pat
     n = np.asarray(plane.normal) * np.sign(plane.normal[2])
     assert np.allclose(n, [0, 0, 1], atol=1e-3) and abs(-plane.d * np.sign(plane.normal[2]) - 700.0) < 0.05
     assert rec["sigma"]["total_mm"] > 0 and len(rec["observations"]) == 3
+
+
+def test_merged_observations_are_compared_at_one_common_point_with_their_tilts():
+    """§2 of the range request (D69): two scans' fits of one face 1 m apart, b's tilted 1 mrad (within its
+    tilt 1σ of 1 mrad). Compared at their own centres (as before) the offsets would differ by 0.5 mm against
+    a 50 µm δ; at the common point (the centre of both extents) the difference is b's tilt over its 500 mm
+    lever arm, which its tilt covariance holds: accepted. Without the tilt error it is refused."""
+    from cloudet.reduction.multiscan import MultiScanModel
+    from cloudet.registration.faces import FacePlane
+    from cloudet.registration.propagate import PoseCovariance
+
+    pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {"a": np.eye(4), "b": np.eye(4)})
+    sq = np.array([[-50, -50, 0], [50, -50, 0], [50, 50, 0], [-50, 50, 0]], float)
+    a = FacePlane("a", "F", 0, np.array([0, 0, 1.0]), np.zeros(3), sq, 20000, 0.02)
+    t = 1e-3
+    nb = np.array([np.sin(t), 0, np.cos(t)])
+    b = FacePlane("b", "F", 0, nb, np.array([1000.0, 0, 0]), sq + [1000.0, 0, 0], 20000, 0.02)
+    tilt = np.diag([1e-6, 1e-6])
+    m = MultiScanModel(pose, {"F": [a, b]}, 0.05, fixed=frozenset({"a", "b"}), tilts={a.label: tilt, b.label: tilt})
+    c = m.consistency["F"]
+    assert np.allclose(c["at"], [500.0, 0, 0]) and c["chi2"] < c["chi2_limit"]
+    assert abs(c["residuals_mm"][0] - c["residuals_mm"][1]) == pytest.approx(0.5, abs=0.01)
+    with pytest.raises(ValueError, match="disagree"):
+        MultiScanModel(pose, {"F": [a, b]}, 0.05, fixed=frozenset({"a", "b"}))
