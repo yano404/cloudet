@@ -2287,10 +2287,10 @@ def review_register(tmp: Path) -> None:
     rp.step_combo.setCurrentIndex(rp.step_combo.findData(50.0))
     assert rp.plane_step() == 50.0 and "plane_50" in rp.zoom.actors
     # heights ×k: the zoomed view's points stand k × their height above P
-    assert rp.k_combo.currentText() == "heights ×100"
+    assert rp.k_combo.currentText() == "×100"
     z100 = np.asarray(rp.zoom.actors["p_b"].GetMapper().GetInput().points)[:, 2]
     rp.k_combo.setCurrentIndex(rp.k_combo.findData(300))
-    assert rp.k_combo.currentText() == "heights ×300"
+    assert rp.k_combo.currentText() == "×300"
     z300 = np.asarray(rp.zoom.actors["p_b"].GetMapper().GetInput().points)[:, 2]
     assert rp.k == 300 and abs(np.median(z300) - 3.0 * np.median(z100)) < 1e-6 * abs(np.median(z100))
     assert abs(np.median(z100) - hb / 1000 * 100) < 5.0  # b drawn at its height above P × 100 (µm → mm)
@@ -2329,14 +2329,17 @@ def review_register(tmp: Path) -> None:
         assert rp.map_split_top.sizes() == rp.map_split_bottom.sizes()
         ok, why = aligned()
         assert ok, (sp, why)
-    # the rows of controls above the views: two rows of 22 px controls, 1 px apart (59 px at 2cb0704, offscreen)
-    from cloudet.ui.review_panel import CONTROL_PX
-
+    # the rows of controls above the views: the controls at their own height (never cut), the rows 1 px apart:
+    # no taller than before (59 px at 2cb0704, offscreen)
     top = rp.pick_row.mapTo(win.review_dock, rp.pick_row.rect().topLeft()).y()
     views = rp.zoom.mapTo(win.review_dock, rp.zoom.rect().topLeft()).y()
     maps = rp.proj_plot.mapTo(win.review_dock, rp.proj_plot.rect().topLeft()).y()
-    assert max(views, maps) - top <= 2 * CONTROL_PX + 2 < 59, (top, views, maps)
-    assert rp.zoom_controls.height() == rp.map_controls.height() == rp.pick_row.height() == CONTROL_PX
+    assert max(views, maps) - top <= 59, (top, views, maps)
+    for w in (rp.k_combo, rp.step_combo, rp.map_combo, rp.band_spin, rp.smooth_spin, rp.prev_btn):
+        assert w.height() >= w.minimumSizeHint().height(), (w, w.height(), w.minimumSizeHint())  # not squeezed
+    for spin in (rp.band_spin, rp.smooth_spin):
+        assert spin.minimumWidth() >= spin.sizeHint().width() and spin.width() >= spin.sizeHint().width(), (
+            spin, spin.width(), spin.sizeHint())  # "1.0 mm" whole, at any width of the window
     assert rp.proj_plot.getViewBox().state["aspectLocked"]
     # the 2D map shares u with the horizontal section and v with the vertical one, also after a zoom
     for vr in (None, ((-30.0, 40.0), (-20.0, 25.0))):

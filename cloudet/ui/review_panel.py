@@ -12,7 +12,7 @@
 * The Review dock (bottom), one quantity throughout: each point's height from the face's plane P.
   The pick's row; the zoomed 3D view (parallel projection, the normal always up on the screen, turned
   about it and looking down 0–30°; every scan's points at (u, v, k × h), the scan chosen in the legend
-  strong and the others faint; "heights ×k"; the "height grid"); the
+  strong and the others faint; "×k" the heights' magnification; the "height grid"); the
   2D map, twice its sections down and across (u and v at one scale; the spread between the scans per
   bin, or the chosen scan's d, with a colour scale; the cross: a click puts it there, ▲ ▼ ◀ ▶ move it);
   both sections always (every scan's points within ±band of the line, with a moving median per scan);
@@ -120,9 +120,9 @@ def _thin_ticks(plot, px: float = 46.0) -> None:
     step = next(m * mag for m in (1.0, 2.0, 5.0, 10.0) if m * mag >= raw)
     plot.getAxis("bottom").setTickSpacing(major=step, minor=step / 2)
 
-CONTROL_PX = 22  # the height of the rows of controls above the views (18 px cut the text on a Mac)
-_LOW_ROW = ("QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
-            " QComboBox, QPushButton, QDoubleSpinBox { padding: 1px 4px; min-height: 0px; max-height: 22px; }")
+# The rows of controls above the views: the smaller text only; the controls keep the platform's own height
+# and padding (fixed heights and padding cut their text on a Mac); the rows sit 1 px apart.
+_LOW_ROW = "QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
 
 
 class _Splitter(QSplitter):
@@ -844,9 +844,7 @@ class ReviewPanel:
         band.addWidget(self.stale_label)
         self.pick_row.setStyleSheet(_LOW_ROW)
         for b in (self.prev_btn, self.next_btn):
-            b.setFixedSize(22, CONTROL_PX)
-        badge.setFixedHeight(CONTROL_PX)
-        self.pick_row.setFixedHeight(CONTROL_PX)
+            b.setFixedWidth(28)
         return self.pick_row
 
     def _build_zoom_column(self) -> QVBoxLayout:
@@ -862,7 +860,7 @@ class ReviewPanel:
         zh.addStretch(1)
         self.k_combo = QComboBox()
         for k in ZOOMS:
-            self.k_combo.addItem(f"heights ×{k}", k)
+            self.k_combo.addItem(f"×{k}", k)
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
         self.k_combo.setToolTip("Heights magnified k times in the zoomed view")
         self.k_combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._k_changed, busy=False))
@@ -891,7 +889,6 @@ class ReviewPanel:
         self.zoom_controls.setLayout(zh)
         zh.setContentsMargins(0, 0, 0, 0)
         self.zoom_controls.setStyleSheet(_LOW_ROW)
-        self.zoom_controls.setFixedHeight(CONTROL_PX)
         left.addWidget(self.zoom_controls)
         self.zoom_host = QWidget()
         self.zoom_host_lay = QVBoxLayout(self.zoom_host)
@@ -941,7 +938,6 @@ class ReviewPanel:
         self.band_spin.setDecimals(1)
         self.band_spin.setSuffix(" mm")
         self.band_spin.setValue(self.band_mm)
-        self.band_spin.setMaximumWidth(78)
         self.band_spin.setToolTip("The sections show every scan's points within this distance of their lines")
         self.band_spin.valueChanged.connect(lambda v: self.win.guard(lambda: self._band_changed(v), busy=False))
         ph.addWidget(self.band_spin)
@@ -954,13 +950,14 @@ class ReviewPanel:
         self.smooth_spin.setDecimals(1)
         self.smooth_spin.setSuffix(" mm")
         self.smooth_spin.setValue(self.smooth_mm)
-        self.smooth_spin.setMaximumWidth(84)
         self.smooth_spin.setToolTip("Each scan's line in the sections: the moving median of its points over this "
                                     "length along the line")
         self.smooth_spin.valueChanged.connect(lambda v: self.win.guard(lambda: self._smooth_changed(v), busy=False))
         ph.addWidget(self.smooth_spin)
         self.map_controls.setStyleSheet(_LOW_ROW)
-        self.map_controls.setFixedHeight(CONTROL_PX)
+        for spin in (self.band_spin, self.smooth_spin):  # never narrower than their text: "1.0 mm", "5.0 mm"
+            spin.ensurePolished()
+            spin.setMinimumWidth(spin.sizeHint().width())
         return self.map_controls
 
     def _build_plots(self, pg) -> QWidget:
