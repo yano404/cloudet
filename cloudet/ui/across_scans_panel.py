@@ -49,14 +49,17 @@ def result_rows(result) -> list[tuple[str, ...]]:
 
     for kind, recs in (("plane", result.planes), ("line", result.lines), ("point", result.points)):
         for eid, rec in recs.items():
+            picks = []
             sig = rec.get("sigma") or {}
             obs = rec.get("observations") or []
             faces = " + ".join(f"{o['scan']}/{o['group']}" for o in obs)
             merge = rec.get("merge")
             if merge:
                 faces += f"  (merged {len(obs)}: χ² {merge['chi2']:.1f}/{merge['dof']})"
+            picks = [f"⚠ {s}: {pc['why']}" for s, pc in (rec.get("pick_check") or {}).items() if pc.get("warn")]
+            note = "; ".join([x for x in [sig.get("note", "")] + (picks if kind == "plane" else []) if x])
             rows.append((eid, kind, faces or "(constructed)", num(sig, "total"), num(sig, "connection"),
-                         num(sig, "fit"), num(sig, "photogrammetry"), axes(sig), sig.get("note", "")))
+                         num(sig, "fit"), num(sig, "photogrammetry"), axes(sig), note))
     for m in result.measures or []:
         sig = m.get("sigma") or {}
         rows.append((str(m["id"]), f"{m['op']} = {m['value']:.4f} {m.get('unit', '')}".strip(), "", num(sig, "total"),

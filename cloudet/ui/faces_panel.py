@@ -338,13 +338,26 @@ class FacesPanel:
                 rows.append(("photogrammetry", f"{len(stickers)} stickers", "",
                              "" if ph is None else f"1σ {ph:.0f} µm", ("photo", name)))
             quality = self._quality(name)
+            warns = [f"{s}: {pc['why']}" for s, pc in ((self.fits.get(name) or {}).get("pick_check") or {}).items()
+                     if pc.get("warn")]
+            if warns:
+                quality = "⚠ " + quality
             top = QTreeWidgetItem([name + (" *" if pend else ""), geo, f"{total:,}" if total else "", quality])
+            if warns:  # the reason under the pointer (D85)
+                top.setToolTip(3, "\n".join(warns))
+                top.setForeground(3, QBrush(QColor("#b45309")))
             top.setData(0, Qt.UserRole, ("face", name))
             top.setFlags(top.flags() | Qt.ItemIsEditable)
             if "warn" in quality:
                 top.setForeground(3, QBrush(QColor("#b45309")))
+            checks = (self.fits.get(name) or {}).get("pick_check") or {}
             for r in rows:
                 ch = QTreeWidgetItem(list(r[:4]))
+                pc = checks.get(r[0]) if r[4][0] == "member" else None
+                if pc and pc.get("warn"):
+                    ch.setText(3, "⚠ " + r[3])
+                    ch.setToolTip(3, pc["why"])
+                    ch.setForeground(3, QBrush(QColor("#b45309")))
                 ch.setData(0, Qt.UserRole, r[4])
                 ch.setFlags(ch.flags() & ~Qt.ItemIsEditable)
                 top.addChild(ch)

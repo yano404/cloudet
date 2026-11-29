@@ -85,3 +85,21 @@ def test_the_side_stickers_stand_out_to_comes_from_their_observations(tmp_path):
     T = {"a": np.eye(4), "b": np.diag([1.0, -1.0, -1.0, 1.0])}  # b turned 180° about x: its +z is −z
     np.testing.assert_allclose(outward_normal(tmp_path, ["Z1", "Z2"], T), [0, 0, -1.0], atol=1e-12)
     assert outward_normal(tmp_path, ["Z9"], T) is None
+
+
+def test_the_side_from_the_detector_shape_away_from_its_stickers_centroid():
+    """D86: a box detector ZBX with stickers on its L (x = 0), R (x = 100) and U (z = 50) faces: each face's
+    stickers stand out away from the centroid of all of the detector's stickers; a face of a detector with no
+    other face's stickers has no side."""
+    from cloudet.registration.sticker_faces import shape_outward
+
+    pts = {}
+    for i, (y, z) in enumerate([(0, 0), (80, 10), (40, 40)]):
+        pts[f"ZBXL1{i}"] = np.array([0.0, y, z])
+        pts[f"ZBXR1{i}"] = np.array([100.0, y, z])
+        pts[f"ZBXU1{i}"] = np.array([20.0 + 30 * i, y, 50.0])
+    np.testing.assert_allclose(shape_outward([f"ZBXL1{i}" for i in range(3)], pts), [-1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(shape_outward([f"ZBXR1{i}" for i in range(3)], pts), [1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(shape_outward([f"ZBXU1{i}" for i in range(3)], pts), [0, 0, 1], atol=1e-9)
+    lone = {f"ZQQD1{i}": np.array([float(i), 2.0 * i * i, 0.0]) for i in range(3)}
+    assert shape_outward(list(lone), lone) is None

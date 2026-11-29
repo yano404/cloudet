@@ -77,6 +77,27 @@ def named_face_plane(root: str | Path, name: str, *, params=None) -> tuple[Plane
     return plane_from_json(rec), rec
 
 
+def _pick_checks(model: "MultiScanModel", alias: str, resolved: list, pose: PoseCovariance) -> dict:
+    """Each scan's pick of ``alias`` checked for points of something else (registration.pick_check, D85):
+    against the photogrammetry face plane when the face has one, else against the bulk of its own points."""
+    from cloudet.registration.pick_check import pick_check
+
+    plane = None
+    if alias in model.gls and alias in model.photo:
+        g, ph = model.gls[alias], model.photo[alias]
+        th = g["photo_gain"] @ ((ph.points - g["a"]) @ g["n0"])
+        n = g["n0"] - th[1] * g["eu"] - th[2] * g["ev"]
+        plane = (n, g["a"] + (th[0] - ph.thickness_mm) * g["n0"])
+    out = {}
+    for r in resolved:
+        T = pose.transforms.get(r.face.scan)
+        if T is None or r.points is None:
+            continue
+        X = np.asarray(r.points, dtype=np.float64) @ T[:3, :3].T + T[:3, 3]
+        out[r.face.scan] = pick_check(X, plane=plane)
+    return out
+
+
 def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
     """The faces of ``recipe`` that name scans, as ``{alias: [observation spec, ...]}``; None when
     no face names a scan (a single-scan recipe: unchanged path). Mixing faces with and without a
@@ -328,6 +349,7 @@ class PhotoFace:
     thickness_mm: float = 0.285
     thickness_sigma_mm: float = 0.02
     outward: np.ndarray | None = None  # the side the stickers stand out to (registered), None: unknown
+    outward_source: str = "stickers"  # "stickers" (the registration's sticker observations) or "shape" (D86)
 
 
 LLP_MODES = ("full", "position")
@@ -638,7 +660,7 @@ class MultiScanModel:
         self.ref_points[alias] = a + theta[0] * n0
         self.weights[alias] = np.zeros(len(mine))
         self.consistency[alias] = {
-            "outward": "unknown" if ph is None or ph.outward is None else "stickers",
+            "outward": "unknown" if ph is None or ph.outward is None else ph.outward_source,
             "chi2": chi2, "dof": dof, "chi2_limit": _chi2_quantile(dof) if dof > 0 else None,
             "one_face": bool(dof <= 0 or chi2 <= _chi2_quantile(dof)), "mode": mode, "by_kind": parts,
             "residuals": {"rows": rows, "values": r.tolist()}, "at": a.tolist(), "llp_vs_photo": self._vs_photo(alias, mine, g),
@@ -1150,12 +1172,18 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
             C[3 * j:3 * j + 3, 3 * j:3 * j + 3] = M @ Cj @ M.T
         from cloudet.registration.sticker_faces import outward_normal
 
-        outward = outward_normal(root, names, pose.transforms)
+        outward, source = outward_normal(root, names, pose.transforms), "stickers"
+        if outward is None:  # not from the observations: from the detector's shape (D86)
+            from cloudet.registration.sticker_faces import shape_outward
+
+            reg_pts = {p.name: M @ np.asarray(p.xyz, dtype=np.float64) + t for p in pts.points}
+            outward, source = shape_outward(names, reg_pts), "shape"
         if outward is None:  # the thickness would be taken off on a side chosen by a sign convention (D77)
-            raise ValueError(f"faces.{alias}: none of its stickers is matched to an observed sticker, so the side "
-                             "they stand out to is unknown: match them, or leave the photogrammetry out")
+            raise ValueError(f"faces.{alias}: none of its stickers is matched to an observed sticker and its detector "
+                             "has no other face's stickers, so the side they stand out to is unknown: match them, "
+                             "or leave the photogrammetry out")
         out[alias] = PhotoFace(tuple(names), np.asarray(P), C, float(ps.get("thickness_mm", 0.285)),
-                               float(ps.get("thickness_sigma_mm", 0.02)), outward)
+                               float(ps.get("thickness_sigma_mm", 0.02)), outward, source)
     note = ("photogrammetry planes: the poses' covariance with their points included" if cross is not None else
             "photogrammetry planes: this registration has no covariance of the poses with the points (adjust "
             "again): taken as independent")
@@ -1217,6 +1245,10 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
               "no pose uncertainty)"] if lone is not None else [])
     if photo_note:
         notes.append(photo_note)
+    shaped = sorted(a for a, ph in photo.items() if ph.outward_source == "shape")
+    if shaped:
+        notes.append("the stickers' outward side from the detector's shape (no matched sticker observation): "
+                     + ", ".join(shaped))
     notes += ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
              "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
              "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
@@ -1278,8 +1310,12 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                 if eid in model.photo:
                     ph = model.photo[eid]
                     rec["photogrammetry"] = {"points": list(ph.names), "thickness_mm": ph.thickness_mm,
-                                             "thickness_sigma_mm": ph.thickness_sigma_mm}
+                                             "thickness_sigma_mm": ph.thickness_sigma_mm, "outward": ph.outward_source}
                 rec["llp"] = (model.gls[eid]["mode"] if eid in model.gls else "full")  # as used (a fallback says full)
+                rec["pick_check"] = _pick_checks(model, eid, resolved[eid], st.pose)
+                for sid, pc in rec["pick_check"].items():
+                    if pc["warn"]:
+                        warnings.append(f"faces.{eid}: {sid}'s pick: {pc['why']}")
                 rec["delta_mm"] = float(model.deltas.get(eid, delta))
                 if model.consistency.get(eid):
                     rec["merge"] = model.consistency[eid]

@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 __all__ = ["GroupResult", "StickerPart", "extract_group", "face_name", "outward_normal", "photo_points",
-           "split_by_height", "sticker_groups"]
+           "shape_outward", "split_by_height", "sticker_groups"]
 
 STICKER_RE = re.compile(r"^(?P<head>[A-Za-z]+\d*[A-Za-z]+?)(?P<num>\d+)$")
 RING_MM = (12.0, 40.0)  # the seeds' ring about a sticker's centre (off the sticker and its rim)
@@ -94,6 +94,33 @@ def outward_normal(root: str | Path, names, transforms: dict) -> np.ndarray | No
         acc += transforms[o.scan][:3, :3] @ (v / np.linalg.norm(v))
     k = float(np.linalg.norm(acc))
     return None if k == 0 else acc / k
+
+
+def shape_outward(names, points: dict) -> np.ndarray | None:
+    """The side the stickers ``names`` stand out to, from the detector's shape: away from the centroid of all
+    the photogrammetry points of the same detector (the name's head less its face letter: ZBOXU11 → ZBOX),
+    along the stickers' plane normal. ``points``: name → xyz (one frame). None when the detector has no other
+    face's stickers, or its centroid lies (within 5 mm) on the stickers' plane (D86)."""
+    def detector(n):
+        m = STICKER_RE.match(str(n))
+        return None if m is None else m.group("head")[:-1]
+
+    names = [n for n in names if n in points]
+    if len(names) < 3:
+        return None
+    dets = {detector(n) for n in names}
+    if len(dets) != 1 or None in dets:
+        return None
+    d = dets.pop()
+    others = [np.asarray(points[n], dtype=np.float64) for n in points if detector(n) == d and n not in set(names)]
+    if not others:
+        return None
+    P = np.array([np.asarray(points[n], dtype=np.float64) for n in names])
+    n, c = _plane(P)
+    off = float((c - np.mean(others + list(P), axis=0)) @ n)
+    if abs(off) < 5.0:
+        return None
+    return n if off > 0 else -n
 
 
 def _plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
