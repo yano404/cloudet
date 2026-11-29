@@ -81,6 +81,8 @@ class FacesPanel:
     select_btn = None
     sticker_tree = None
     sticker_label = None
+    delta_spin = None
+    llp_combo = None
     selected_label = None
     name_combo = None
     tree = None
@@ -253,6 +255,31 @@ class FacesPanel:
         delete.setToolTip("The name selected in the list, and the Measure groups saved under it")
         delete.clicked.connect(lambda: self.win.guard(self._delete_selected))
         row.addWidget(delete)
+        body.addLayout(row)
+        from PySide6.QtWidgets import QDoubleSpinBox
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("δ µm"))
+        self.delta_spin = QDoubleSpinBox()
+        self.delta_spin.setRange(0.0, 1000.0)
+        self.delta_spin.setDecimals(0)
+        self.delta_spin.setValue(85.0)
+        self.delta_spin.setToolTip("The face's LLP offset error δ (mirror bias), added to each LLP plane's fit")
+        self.delta_spin.setMinimumWidth(self.delta_spin.sizeHint().width())
+        row.addWidget(self.delta_spin)
+        row.addWidget(QLabel("LLP"))
+        self.llp_combo = QComboBox()
+        self.llp_combo.addItem("full", "full")
+        self.llp_combo.addItem("position only", "position")
+        self.llp_combo.setToolTip("full: each LLP plane's position and direction; position only: its position "
+                                  "at its centre (the direction from the photogrammetry and the other planes)")
+        row.addWidget(self.llp_combo)
+        apply = QPushButton("Apply")
+        apply.setObjectName("secondaryBtn")
+        apply.setToolTip("Set δ and the LLP use of the name selected in the list")
+        apply.clicked.connect(lambda: self.win.guard(self._apply_settings))
+        row.addWidget(apply)
+        row.addStretch(1)
         body.addLayout(row)
         self.relation_label = QLabel("select two names for their distance and angle")
         self.relation_label.setObjectName("muted")
@@ -471,6 +498,13 @@ class FacesPanel:
 
         root = self._root()
         self.faces = load_faces(root)
+        clash = []  # a group of that name that is not this face's (made by hand, or another face's): not touched
+        for name, (members, _settings) in entries.items():
+            mine = {m.scan for m in self._measure_groups(name)}
+            clash += [f"{sid}/{name}" for sid in members if sid not in mine and self._gids(sid, name)]
+        if clash:
+            raise UserError("these Measure groups have the face's name but are not its own: "
+                            + ", ".join(clash) + " (rename the face, or the groups)")
         model = self.win.model
         touched = set()
         with model.transaction():
@@ -610,6 +644,34 @@ class FacesPanel:
         if len(names) != 1:
             raise UserError("select one name in the list")
         return names[0]
+
+    def set_face_settings(self, name: str, *, delta_mm: float | None = None, llp: str | None = None) -> None:
+        """A name's δ and LLP use (faces.json settings); the steps using it are recomputed."""
+        from cloudet.registration.named_faces import load_faces, save_faces
+
+        faces = load_faces(self._root())
+        if name not in faces.faces:
+            raise UserError(f"no face named {name!r}")
+        if llp is not None and llp not in ("full", "position"):
+            raise UserError(f"LLP use must be full or position, not {llp!r}")
+        faces = faces.with_settings(name, delta_mm=None if delta_mm is None else float(delta_mm), llp=llp)
+        save_faces(self._root(), faces)
+        self.faces = faces
+        self.fill_names()
+        self.win.reduction_panel.faces_changed({name})
+        self.win.status(f"face {name!r}: δ {faces.setting(name, 'delta_mm', 0.085) * 1e3:.0f} µm, "
+                        f"LLP {faces.setting(name, 'llp', 'full')}")
+
+    def _apply_settings(self) -> None:
+        self.set_face_settings(self._selected_name(), delta_mm=self.delta_spin.value() / 1e3,
+                               llp=str(self.llp_combo.currentData()))
+
+    def _show_settings(self, name: str) -> None:
+        if self.faces is None or self.delta_spin is None:
+            return
+        self.delta_spin.setValue(float(self.faces.setting(name, "delta_mm", 0.085)) * 1e3)
+        i = self.llp_combo.findData(self.faces.setting(name, "llp", "full"))
+        self.llp_combo.setCurrentIndex(max(i, 0))
 
     def _rename_selected(self) -> None:
         self.rename(self._selected_name(), self.name_combo.currentText())
@@ -776,6 +838,8 @@ class FacesPanel:
 
     def _on_tree_selection(self) -> None:
         names = self.selected_names()
+        if len(names) == 1:
+            self._show_settings(names[0])
         if len(names) != 2:
             self.relation_label.setText("select two names for their distance and angle")
             return

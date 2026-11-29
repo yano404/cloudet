@@ -356,6 +356,7 @@ class MultiScanModel:
     ref_points: dict[str, np.ndarray] = field(init=False)  # GLS-weighted centroids on the merged planes
     consistency: dict[str, dict] = field(init=False)  # merged faces: χ² of their offsets, normal angles
     gls: dict = field(init=False)  # faces merged as planes by GLS (photogrammetry or position only): their setup
+    n_photo: int = field(init=False, default=0)  # the photogrammetry variables (points and thicknesses)
 
     def __post_init__(self) -> None:
         self.obs = []
@@ -481,7 +482,7 @@ class MultiScanModel:
 
     @property
     def size(self) -> int:
-        return self.n_pose + 3 * len(self.obs) + getattr(self, "n_photo", 0)
+        return self.n_pose + 3 * len(self.obs) + self.n_photo
 
     @property
     def n_fit(self) -> int:

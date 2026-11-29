@@ -2643,6 +2643,33 @@ def faces_from_stickers(tmp: Path) -> None:
     plane = win.reduction.plane("T_T")
     assert abs(abs(plane.d) - 700.0) < 0.05
     assert any("taken as independent" in n for n in res.uncertainty["notes"])  # this covariance.npz has no cross
+    # δ and the LLP use per name (§3): set in the dock, the steps' face follows (recomputed), the result says so
+    names = [fp.tree.topLevelItem(i) for i in range(fp.tree.topLevelItemCount())]
+    fp.tree.setCurrentItem(names[0])
+    names[0].setSelected(True)
+    fp.delta_spin.setValue(120.0)
+    fp.llp_combo.setCurrentIndex(fp.llp_combo.findData("position"))
+    fp._apply_settings()
+    spec = win.reduction.to_recipe()["faces"]["T_T"]
+    assert spec["delta_mm"] == 0.12 and spec["llp"] == "position"
+    win.across_scans_panel.run_steps()
+    rec = win.across_scans_panel.result.planes["T_T"]
+    assert rec["llp"] == "position" and rec["delta_mm"] == 0.12 and rec["merge"]["mode"] == "position"
+    assert rec["merge"]["dof"] == 3 + 3 - 3  # three positions and the photogrammetry plane, three parameters
+    # a Measure group made by hand with a face's name is not overwritten: the save is refused, nothing changes
+    from cloudet.registration.measure_pick import PickMember
+    from cloudet.ui.errors import UserError
+
+    win.model.add_group(np.arange(50), name="Hand", sid="b")
+    win.model.save("b", phase="measure")
+    before = sorted((root / "measure" / "b" / "groups").glob("*.json"))
+    member = PickMember("b", np.arange(100, 200), {"plane_index": 0, "normal": [0, 0, 1.0], "d": -700.0, "n_points": 100})
+    try:
+        fp._save_many({"Hand": ({"b": member}, None)})
+        raise AssertionError("a hand-made group was overwritten")
+    except UserError as e:
+        assert "b/Hand" in str(e)
+    assert sorted((root / "measure" / "b" / "groups").glob("*.json")) == before and "Hand" not in load_faces(root).faces
     assert not win.errors, win.errors
 
 
