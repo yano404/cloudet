@@ -90,7 +90,7 @@ class AppCommonMixin(WindowState):
             meas_del = QShortcut(QKeySequence("Delete"), self.rd_measure_tree)
             meas_del.setContext(Qt.WidgetWithChildrenShortcut)
             meas_del.activated.connect(
-                lambda: self.guard(self.reduction_panel._reduction_delete_measures, busy=False)
+                lambda: self.guard(self.measure_panel.delete_selected, busy=False)
             )
         QShortcut(QKeySequence("M"), self, self._unless_register(self.append_cb.toggle))
         QShortcut(QKeySequence("V"), self, self._unless_register(self.solo_cb.toggle))

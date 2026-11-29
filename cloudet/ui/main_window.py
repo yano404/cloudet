@@ -51,6 +51,7 @@ from cloudet.ui.review_panel import ReviewPanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.icons import app_icon
 from cloudet.ui.qt_helpers import install_qt_message_filter, make_vtk_view
+from cloudet.ui.measure_panel import MeasurePanel
 from cloudet.ui.reduction_panel import ReductionPanel
 from cloudet.ui.registration_panel import RegistrationPanel
 from cloudet.ui.render_panel import RenderPanel
@@ -76,6 +77,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self)
         self.reduction_panel = ReductionPanel(self)
+        self.measure_panel = MeasurePanel(self)
         self.across_scans_panel = AcrossScansPanel(self)
         self.uv_panel = UvPanel(self)
         self.feature_panel = CircularFeaturePanel(self)
@@ -131,7 +133,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.groups_panel._build_dock()
         self.uv_panel._build_uv_dock()
         self.reduction_panel._build_reduction_dock()
-        self.reduction_panel._build_measure_dock()
+        self.measure_panel.build_dock()
         self.faces_panel.build_dock()
         self.scans_panel._build_markers_dock()
         self.registration_panel._build_registration_dock()

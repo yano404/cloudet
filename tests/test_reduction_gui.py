@@ -23,6 +23,7 @@ from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.constants import RD_ALIGNED
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.frame_panel import FramePanel
+from cloudet.ui.measure_panel import MeasurePanel
 from cloudet.ui.reduction_panel import ReductionPanel
 
 
@@ -64,7 +65,7 @@ class _Reduction(ReductionPanel):
     def _reduction_update_selection_label(self) -> None:
         return
 
-    def _refresh_reduction_entity_overlays(self, _ids) -> None:
+    def _refresh_reduction_entity_overlays(self, _ids, *, render: bool = True) -> None:
         return
 
     def clear_reduction_preview(self) -> None:
@@ -91,6 +92,7 @@ class _ReductionGuiHarness(QMainWindow, EditStateMixin, AppCommonMixin):
     def __init__(self, session: ReductionSession | None = None):
         super().__init__()
         self.reduction_panel = _Reduction(self)
+        self.measure_panel = MeasurePanel(self)
         self.frame_panel = _Frame(self)
         self.across_scans_panel = AcrossScansPanel(self)
         self.project_dir = Path("/tmp/cloudet-reduction-gui-test")
@@ -271,8 +273,8 @@ def test_replay_warnings_surface_in_status(gui):
 
 
 def test_measure_op_combo_uses_metadata(gui):
-    gui.reduction_panel._build_measure_dock()
-    labels = [gui.reduction_panel.rd_measure_op.itemText(i) for i in range(gui.reduction_panel.rd_measure_op.count())]
+    gui.measure_panel.build_dock()
+    labels = [gui.measure_panel.rd_measure_op.itemText(i) for i in range(gui.measure_panel.rd_measure_op.count())]
     expected = [label for label, _key in MEASURE_MENU_ITEMS]
     assert labels == expected
 

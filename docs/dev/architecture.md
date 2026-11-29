@@ -34,7 +34,10 @@ read.
 ## The window
 
 `CloudetAppWindow` is a small core (shared state and services) plus panels, one per job
-(`groups_panel`, `scans_panel`, `registration_panel`, `review_panel`, `reduction_panel`, `uv_panel`, …).
+(`groups_panel`, `scans_panel`, `registration_panel`, `review_panel`, `reduction_panel`, `measure_panel`,
+`uv_panel`, …). A panel shows and collects; what it does to the project is a GUI-free function below `ui`
+where it can be (the Reduce panel's import of a group's fit is `cloudet.reduction.bind`), and drawing in
+the 3D view that is more than a few actors is a helper object of its own (`ui/reduction_overlays.py`).
 
 - **State has one owner.** The edit state (groups, entities, the active one) is the model's
   (`ProjectModel`); the window follows its notifications. Each window attribute is written by one module

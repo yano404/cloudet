@@ -446,7 +446,7 @@ def reduce_panel_actions(tmp: Path) -> None:
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall
     floor_g, wall_g = win.groups
     rp, ses = win.reduction_panel, lambda: win.reduction
-    mp = rp  # the Measure dock's controls
+    mp = win.measure_panel
 
     # import both planes
     _choose(rp.rd_op_combo, "bind")
@@ -464,8 +464,10 @@ def reduce_panel_actions(tmp: Path) -> None:
     # offset the floor by 50 mm: the preview shows before Apply
     _choose(rp.rd_op_combo, "offset")
     _choose(rp.rd_offset_plane, floor)
+    rp.rd_offset_slider.setValue(300)  # the ±500 mm slider: 0.1 mm a tick
+    assert rp.rd_offset_spin.value() == 30.0 and "rd_preview_offset" in win.plotter.actors
     rp.rd_offset_spin.setValue(50.0)
-    assert "rd_preview_offset" in win.plotter.actors
+    assert rp.rd_offset_slider.value() == 500
     rp.rd_apply_btn.click()
     off = next(e for e in ses().ids() if e not in (floor, wall))
     assert abs(ses().plane(off).signed_distances(np.array([[0.0, 0.0, 50.0]]))[0]) < 0.1
@@ -1735,7 +1737,8 @@ def every_button(tmp: Path) -> None:
             for key in [k for k in keys if k and k.startswith("plane:")][:2] + [k for k in keys if k and k.startswith("circle:")][:1]:
                 rp.rd_bind_combo.setCurrentIndex(keys.index(key))
                 rp._reduction_bind_active()
-        first_working([rp.rd_measure_op, rp.rd_measure_a, rp.rd_measure_b], rp.rd_measure_add_btn)
+        mp = win.measure_panel
+        first_working([mp.rd_measure_op, mp.rd_measure_a, mp.rd_measure_b], mp.rd_measure_add_btn)
         first_working([win.rd_frame_axis, win.rd_frame_origin], win.rd_frame_align_btn)
         for tree in (win.rd_tree, win.rd_measure_tree):
             if tree.topLevelItemCount() and not tree.selectedItems():

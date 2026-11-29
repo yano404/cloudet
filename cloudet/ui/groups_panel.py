@@ -2501,7 +2501,7 @@ class GroupsPanel:
         if self.win.reduction is not None:
             self.win.reduction_panel.clear_reduction_preview()
             self.win.reduction_panel.clear_reduction_actors()
-            self.win.reduction_panel.clear_measure_overlays()
+            self.win.measure_panel.clear_overlays()
 
     # ------------------------------------------------------------------
     # tree

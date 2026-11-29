@@ -1,4 +1,6 @@
-"""Reduction dock, measure dock, and interactive geometry reduction logic."""
+"""The per-scan Reduce dock: the OPERATION card, the ENTITIES table, overlay sizes, export, and one
+reduction session per scan (the 3D drawing is :mod:`cloudet.ui.reduction_overlays`, the Measure dock
+:mod:`cloudet.ui.measure_panel`)."""
 
 from __future__ import annotations
 
@@ -6,7 +8,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pyvista as pv
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QColor, QKeySequence, QShortcut
@@ -38,35 +39,18 @@ from PySide6.QtWidgets import (
 from cloudet.reduction.frame import (
     ALIGNED_ENTITY_IDS,
     ALIGNED_LABELS,
-    ALIGNED_ORIGIN_ID,
     is_aligned_axis_id,
     is_aligned_id,
     is_aligned_origin_id,
-    is_aligned_plane_id,
     transform_record,
 )
-from cloudet.reduction.geometry import (
-    Line,
-    axis_arrow_points,
-    line_segment_points,
-    plane_patch_corners,
-    project_point_to_line,
-    project_point_to_plane,
-)
-from cloudet.project.schema import (
-    circle_from_json,
-    cylinder_from_json,
-    plane_from_json,
-)
+from cloudet.reduction.bind import bind_fit, face_from_groups, fit_entry, parse_fit_key
 from cloudet.reduction import (
     ReductionSession,
     export_reduction_result,
     geometry_summary_path,
     load_recipe,
     preview_construct_step,
-    scanned_circle_point_record,
-    scanned_cylinder_line_record,
-    scanned_plane_record,
     write_geometry_json,
     write_geometry_summary_json,
     write_recipe_json,
@@ -76,8 +60,6 @@ from cloudet.reduction.ops import (
     GUI_ID_PREFIX,
     GUI_MENU_ITEMS,
     GUI_PAGE_INDEX,
-    MEASURE_MENU_ITEMS,
-    MEASURE_OP_BY_KEY,
     REDUCTION_OP_BY_GUI,
     REDUCTION_OPS,
     build_construct_step,
@@ -88,13 +70,10 @@ from cloudet.ui.constants import (
     RD_ALIGNED,
     RD_AXIS,
     RD_KIND_LABEL,
-    RD_MEASURE,
-    RD_NORMAL,
     RD_PLANE_OFFSET,
     RD_PLANE_SCANNED,
     RD_POINT,
     RD_RECIPE_TO_GUI_OP,
-    RD_SELECTED_RING,
 )
 from cloudet.ui.plane_labels import (
     circle_id_token,
@@ -104,8 +83,8 @@ from cloudet.ui.plane_labels import (
     plane_id_token,
     plane_label,
 )
-from cloudet.ui.widgets import UI_STYLE, line_tube_mesh, make_collapsible_card, reset_combo, reset_tree_widget, combo_id
-from cloudet.ui.view_coords import to_view_point, to_view_points
+from cloudet.ui.widgets import UI_STYLE, make_collapsible_card, reset_combo, reset_tree_widget, combo_id
+from cloudet.ui.reduction_overlays import ReductionOverlays, aligned_entity_ids
 
 
 # Reduction dock building blocks (no state).
@@ -154,7 +133,7 @@ def _rd_size_row(spin: QDoubleSpinBox, slider: QSlider) -> QWidget:
 
 
 class ReductionPanel:
-    """Reduction and Measure docks."""
+    """The Reduce dock and the open scan's reduction session (``win.reduction``)."""
 
     _rd_form_entity_id: str | None = None
     rd_stack = None
@@ -170,13 +149,6 @@ class ReductionPanel:
     rd_mode_update = None
     rd_offset_slider = None
     rd_op_combo = None
-    rd_measure_a = None
-    rd_measure_a_lbl = None
-    rd_measure_add_btn = None
-    rd_measure_b = None
-    rd_measure_del_btn = None
-    rd_measure_live = None
-    rd_measure_op = None
     rd_patch_spin = None
     rd_point_spin = None
     rd_selection_label = None
@@ -184,8 +156,7 @@ class ReductionPanel:
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
-        self._reduction_actor_names: list[str] = []
-        self._reduction_measure_actor_names: list[str] = []
+        self.overlays = ReductionOverlays(win)  # the entities and the preview in the 3D view
         self._rd_offset_sync = False
         self._rd_loading_step = False
         self._rd_form_entity_id: str | None = None
@@ -528,100 +499,6 @@ class ReductionPanel:
         exp_lay.addLayout(exp_row)
         lay.addWidget(exp_card)
 
-    def _build_measure_dock(self):
-        dock = QDockWidget("Measure", self.win)
-        dock.setObjectName("dockMeasure")
-        dock.setFeatures(
-            QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
-        )
-        dock.setStyleSheet(UI_STYLE)
-
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(8)
-
-        title = QLabel("MEASURE")
-        title.setObjectName("sectionTitle")
-        lay.addWidget(title)
-        hint = QLabel(
-            "Read distances and angles from Reduction entities. "
-            "Add measurement stores the pair in the recipe; values are recomputed."
-        )
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-
-        self.rd_measure_op = QComboBox()
-        for label, key in MEASURE_MENU_ITEMS:
-            self.rd_measure_op.addItem(label, key)
-        self.rd_measure_op.currentIndexChanged.connect(self._reduction_on_measure_op)
-        lay.addWidget(self.rd_measure_op)
-
-        meas_form = QFormLayout()
-        meas_form.setContentsMargins(0, 0, 0, 0)
-        meas_form.setSpacing(4)
-        self.rd_measure_a = QComboBox()
-        self.rd_measure_b = QComboBox()
-        for c in (self.rd_measure_a, self.rd_measure_b):
-            c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            c.setMinimumContentsLength(12)
-            c.currentIndexChanged.connect(self._reduction_update_live_measure)
-        self.rd_measure_a_lbl = QLabel("Point A")
-        self.rd_measure_b_lbl = QLabel("Point B")
-        meas_form.addRow(self.rd_measure_a_lbl, self.rd_measure_a)
-        meas_form.addRow(self.rd_measure_b_lbl, self.rd_measure_b)
-        lay.addLayout(meas_form)
-
-        self.rd_measure_live = QLabel("—")
-        self.rd_measure_live.setObjectName("muted")
-        self.rd_measure_live.setWordWrap(True)
-        lay.addWidget(self.rd_measure_live)
-
-        self.rd_measure_add_btn = QPushButton("Add measurement")
-        self.rd_measure_add_btn.setObjectName("primaryBtn")
-        self.rd_measure_add_btn.setEnabled(False)
-        self.rd_measure_add_btn.clicked.connect(
-            lambda: self.win.guard(self._reduction_add_measure, busy=False)
-        )
-        lay.addWidget(self.rd_measure_add_btn)
-
-        self.win.rd_measure_tree = QTreeWidget()
-        self.win.rd_measure_tree.setHeaderLabels(["id", "type", "value", "of"])
-        self.win.rd_measure_tree.setRootIsDecorated(False)
-        self.win.rd_measure_tree.setAlternatingRowColors(True)
-        self.win.rd_measure_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.win.rd_measure_tree.itemSelectionChanged.connect(
-            self._sync_measure_delete_enabled
-        )
-        lay.addWidget(self.win.rd_measure_tree, stretch=1)
-
-        self.rd_measure_del_btn = QPushButton("Delete")
-        self.rd_measure_del_btn.setObjectName("dangerBtn")
-        self.rd_measure_del_btn.setEnabled(False)
-        self.rd_measure_del_btn.clicked.connect(
-            lambda: self.win.guard(self._reduction_delete_measures, busy=False)
-        )
-        lay.addWidget(self.rd_measure_del_btn)
-
-        meas_hint = QLabel(
-            "Distances in mm (always ≥ 0). Angles in degrees (0–90): "
-            "line–plane is 0° if parallel to the plane, 90° if perpendicular."
-        )
-        meas_hint.setObjectName("muted")
-        meas_hint.setWordWrap(True)
-        lay.addWidget(meas_hint)
-
-        dock.setWidget(w)
-        dock.setMinimumWidth(340)
-        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.win.measure_dock = dock
-        if self.win.uv_dock is not None:
-            self.win.tabifyDockWidget(self.win.uv_dock, dock)
-        elif self.win.reduction_dock is not None:
-            self.win.tabifyDockWidget(self.win.reduction_dock, dock)
-
-        self._reduction_on_measure_op()
     def _reduction_new_id(self, prefix: str) -> str:
         typed = self.rd_id_edit.text().strip() if self.rd_id_edit is not None else ""
         if typed:
@@ -728,12 +605,6 @@ class ReductionPanel:
                 "frame_yaw": combo_id(
                     self.win.rd_frame_yaw_ref
                 ),
-                "measure_a": combo_id(
-                    self.rd_measure_a
-                ),
-                "measure_b": combo_id(
-                    self.rd_measure_b
-                ),
             }
         )
         if rename:
@@ -775,15 +646,7 @@ class ReductionPanel:
                 old, new = rename
                 self.win.frame_panel.replace_view_frame(self.win.view_frame.relabel(old, new))
             self.win.frame_panel.sync_frame_align_enabled()
-        if self.rd_measure_a is not None:
-            kinds, _labels = self._measure_operand_meta()
-            self.reduction_fill_combo(
-                self.rd_measure_a, kind=kinds[0], keep=keep.get("measure_a")
-            )
-            self.reduction_fill_combo(
-                self.rd_measure_b, kind=kinds[1], keep=keep.get("measure_b")
-            )
-            self._reduction_update_live_measure()
+        self.win.measure_panel.refill_operands(rename=rename)
 
     def _reduction_selected_ids(self) -> list[str]:
         """Operand ids for the current operation (from OPERATION combos) the session still has (a combo
@@ -997,9 +860,6 @@ class ReductionPanel:
         self.refresh_reduction_actors()
         self.reduction_update_live_preview()
 
-    def _reduction_on_selection_changed(self):
-        self._reduction_on_operand_combo()
-
     def _reduction_update_selection_label(self):
         if self.rd_selection_label is None:
             return
@@ -1014,24 +874,6 @@ class ReductionPanel:
             tag = RD_KIND_LABEL.get(kind, kind)
             parts.append(f"{name} [{tag}]")
         self.rd_selection_label.setText("Operands: " + ", ".join(parts))
-
-    def _reduction_entity_color(self, eid: str, *, selected: bool) -> str:
-        if is_aligned_id(eid):
-            base = RD_ALIGNED.get(eid, RD_AXIS)
-            if selected:
-                return "#ffffff" if self.win.reduction.kind_of(eid) == "line" else base
-            return base
-        kind = self.win.reduction.kind_of(eid)
-        if kind == "plane":
-            rec = self.win.reduction.record_of(eid)
-            base = RD_PLANE_SCANNED if rec.get("provenance") == "scanned" else RD_PLANE_OFFSET
-        elif kind == "line":
-            base = RD_AXIS
-        else:
-            base = RD_POINT
-        if selected:
-            return "#ffffff" if kind == "line" else base
-        return base
 
     def _reduction_attach_offset_slider(self, form: QFormLayout) -> None:
         """Offset-only extra: a ±500 mm slider beside the distance spin."""
@@ -1065,25 +907,19 @@ class ReductionPanel:
             self.reduction_update_live_preview()
 
     def _reduction_on_offset_slider(self, ticks: int):
+        """The ±500 mm slider sets the offset's distance (0.1 mm a tick); the spin box redraws the preview."""
         if self._rd_offset_sync:
             return
         self._rd_offset_sync = True
         try:
-            float(ticks) / 10.0  # the spin box this used to update no longer exists
+            self.rd_offset_spin.setValue(float(ticks) / 10.0)
         finally:
             self._rd_offset_sync = False
-        self.reduction_update_live_preview()
+        if not self._rd_loading_step:
+            self.reduction_update_live_preview()
 
     def clear_reduction_preview(self):
-        for name in (
-            "rd_preview_offset",
-            "rd_preview_offset_e",
-            "rd_preview_axis",
-            "rd_preview_point",
-            "rd_preview_end0",
-            "rd_preview_end1",
-        ):
-            self.win.plotter.remove_actor(name, render=False)
+        self.overlays.clear_preview()
 
     def _reduction_preview_step(self):
         op = self._reduction_current_op()
@@ -1101,104 +937,12 @@ class ReductionPanel:
             if preview is None:
                 self.win.plotter.render()
                 return
-            self._reduction_draw_preview(preview)
+            self.overlays.draw_preview(preview)
         except (ValueError, KeyError, TypeError) as e:
             self.win.status(f"preview: {e}")
         except Exception as e:
             report_exception(e, "reduction preview")
         self.win.plotter.render()
-
-    def _reduction_draw_preview(self, preview) -> None:
-        if preview.kind == "plane" and preview.plane is not None:
-            corners = plane_patch_corners(
-                preview.plane,
-                center=preview.anchor,
-                size_mm=preview.overlay_mm,
-            )
-            corners = to_view_points(self.win.view_frame, corners)
-            faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
-            mesh = pv.PolyData(corners, faces=faces)
-            self.win.plotter.add_mesh(
-                mesh,
-                name="rd_preview_offset",
-                color="#2ecc71",
-                opacity=0.45,
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            self.win.plotter.add_mesh(
-                mesh,
-                name="rd_preview_offset_e",
-                style="wireframe",
-                color="#27ae60",
-                line_width=2,
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            return
-        if preview.kind == "line" and preview.line is not None:
-            center = preview.anchor if preview.anchor is not None else preview.line.point
-            seg = line_segment_points(
-                preview.line,
-                half_length_mm=float(preview.overlay_mm),
-                center=center,
-            )
-            seg = to_view_points(self.win.view_frame, seg)
-            self.win.plotter.add_mesh(
-                line_tube_mesh(seg[0], seg[1], preview.overlay_width_mm),
-                name="rd_preview_axis",
-                color="#2ecc71",
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            return
-        if preview.kind == "point" and preview.point is not None:
-            if preview.segment_ends is not None:
-                end_a, end_b = preview.segment_ends
-                diam = float(
-                    preview.overlay_width_mm
-                    or self.win.reduction.display_default_mm.get("line_diameter", 1.0)
-                )
-                self.win.plotter.add_mesh(
-                    line_tube_mesh(
-                        to_view_point(self.win.view_frame, end_a),
-                        to_view_point(self.win.view_frame, end_b),
-                        diam,
-                    ),
-                    name="rd_preview_axis",
-                    color="#2ecc71",
-                    reset_camera=False,
-                    pickable=False,
-                    render=False,
-                )
-                for i, pt in enumerate((end_a, end_b)):
-                    self.win.plotter.add_mesh(
-                        pv.Sphere(
-                            radius=max(
-                                float(self.win.reduction.display_default_mm.get("point", 4.0)),
-                                0.5,
-                            ),
-                            center=to_view_point(self.win.view_frame, pt).tolist(),
-                        ),
-                        name=f"rd_preview_end{i}",
-                        color="#27ae60",
-                        reset_camera=False,
-                        pickable=False,
-                        render=False,
-                    )
-            r = max(float(self.win.reduction.display_default_mm.get("point", 4.0)), 0.5)
-            self.win.plotter.add_mesh(
-                pv.Sphere(radius=r * 1.4, center=to_view_point(self.win.view_frame, preview.point).tolist()),
-                name="rd_preview_point",
-                color="#2ecc71",
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            return
 
     def _reduction_apply(self):
         eid = self._reduction_editing_id()
@@ -1252,106 +996,21 @@ class ReductionPanel:
         return np.zeros(3, dtype=np.float64)
 
     def _reduction_bind_active(self):
+        """Import the fit chosen in "Groups fit" (a plane, a cylinder's axis or a circle's centre)."""
         key = combo_id(self.rd_bind_combo)
         if not key:
             raise UserError("choose a Groups fit entity")
-        # Keys: "plane:{gid}:{index}" | "cylinder:…" | "circle:…"
-        # Legacy plane keys were "{gid}:{index}".
-        parts = str(key).split(":")
-        if len(parts) == 2:
-            kind, gid_s, idx_s = "plane", parts[0], parts[1]
-        elif len(parts) == 3:
-            kind, gid_s, idx_s = parts[0], parts[1], parts[2]
-        else:
-            raise ValueError(f"bad Groups fit key: {key!r}")
-        kind = kind.lower()
-        g = self.win.get_group(int(gid_s))
+        kind, gid, idx = parse_fit_key(key)
+        g = self.win.get_group(gid)
         if g is None or g.get("fit") is None:
             raise UserError("that Groups fit is no longer available; Fit again")
-        idx = int(idx_s or 0)
-        fit = g["fit"]
-        quality_keys = (
-            "status",
-            "mad_sigma_mm",
-            "threshold_mm",
-            "n_points",
-            "bimodal",
-            "reasons",
-        )
-
-        if kind == "plane":
-            planes = fit.get("planes") or []
-            p = next((x for x in planes if int(x.get("plane_index", 0)) == idx), None)
-            if p is None:
-                raise UserError(f"no plane_index={idx} on {g['name']}")
-            alias = self.rd_id_edit.text().strip() or f"{g['name']}_{plane_id_token(p)}"
-            plane = plane_from_json(p)
-            quality = {k: p.get(k) for k in quality_keys if p.get(k) is not None}
-            self.win.reduction.bind_scanned(
-                alias,
-                plane,
-                group_name=str(g["name"]),
-                group_id=int(g["id"]),
-                plane_index=idx,
-                quality=quality,
-                anchor=self._reduction_anchor_for_group(g),
-            )
-            tag = f"{g['name']} / p{idx}"
-        elif kind == "cylinder":
-            cylinders = fit.get("cylinders") or []
-            c = next(
-                (x for x in cylinders if int(x.get("cylinder_index", 0)) == idx),
-                None,
-            )
-            if c is None:
-                raise UserError(f"no cylinder_index={idx} on {g['name']}")
-            alias = (
-                self.rd_id_edit.text().strip()
-                or f"{g['name']}_{cylinder_id_token(c)}"
-            )
-            cyl = cylinder_from_json(c)
-            line = Line(point=cyl.point, direction=cyl.direction)
-            quality = {k: c.get(k) for k in quality_keys if c.get(k) is not None}
-            self.win.reduction.bind_scanned_line(
-                alias,
-                line,
-                group_name=str(g["name"]),
-                group_id=int(g["id"]),
-                cylinder_index=idx,
-                diameter_mm=float(cyl.diameter_mm),
-                diameter_fixed=bool(cyl.diameter_fixed),
-                quality=quality,
-                anchor=np.asarray(cyl.point, dtype=np.float64),
-            )
-            tag = f"{g['name']} / cyl{idx}"
-        elif kind == "circle":
-            circles = fit.get("circles") or []
-            c = next(
-                (x for x in circles if int(x.get("circle_index", 0)) == idx),
-                None,
-            )
-            if c is None:
-                raise UserError(f"no circle_index={idx} on {g['name']}")
-            alias = (
-                self.rd_id_edit.text().strip() or f"{g['name']}_{circle_id_token(c)}"
-            )
-            cir = circle_from_json(c)
-            quality = {k: c.get(k) for k in quality_keys if c.get(k) is not None}
-            self.win.reduction.bind_scanned_point(
-                alias,
-                cir.center,
-                group_name=str(g["name"]),
-                group_id=int(g["id"]),
-                circle_index=idx,
-                diameter_mm=float(cir.diameter_mm),
-                diameter_fixed=bool(cir.diameter_fixed),
-                normal=cir.normal,
-                quality=quality,
-            )
-            tag = f"{g['name']} / cir{idx}"
-        else:
-            raise ValueError(f"unsupported Groups fit kind {kind!r}")
-
+        entry = fit_entry(g, kind, idx)
+        if entry is None:
+            raise UserError(f"no {kind}_index={idx} on {g['name']}")
+        token = {"plane": plane_id_token, "cylinder": cylinder_id_token, "circle": circle_id_token}[kind](entry)
+        alias = self.rd_id_edit.text().strip() or f"{g['name']}_{token}"
+        tag = bind_fit(self.win.reduction, g, kind, idx, alias,
+                       anchor=self._reduction_anchor_for_group(g) if kind == "plane" else None)
         self.rd_id_edit.clear()
         self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
@@ -1369,345 +1028,17 @@ class ReductionPanel:
     def _reduction_refresh_view(self):
         self.clear_reduction_preview()
         self.refresh_reduction_tree()
-        self._refresh_measure_tree()
+        self.win.measure_panel.refresh_tree()
         self._reduction_refresh_operand_combos()
         self.refresh_reduction_actors()
 
-    def _measure_operand_meta(self) -> tuple[tuple[str, str], tuple[str, str]]:
-        op = self.rd_measure_op.currentData() if self.rd_measure_op is not None else None
-        measure = MEASURE_OP_BY_KEY.get(op)
-        if measure is None:
-            return (("point", "point"), ("Point A", "Point B"))
-        return (
-            (measure.operands[0].kind, measure.operands[1].kind),
-            (measure.operands[0].label, measure.operands[1].label),
-        )
-
-    def _measure_operand_keys(self) -> tuple[str, str]:
-        op = self.rd_measure_op.currentData() if self.rd_measure_op is not None else None
-        measure = MEASURE_OP_BY_KEY.get(op)
-        if measure is None:
-            return ("a", "b")
-        return (measure.operands[0].key, measure.operands[1].key)
-
-    def _reduction_on_measure_op(self, *_args) -> None:
-        kinds, labels = self._measure_operand_meta()
-        if self.rd_measure_a_lbl is not None:
-            self.rd_measure_a_lbl.setText(labels[0])
-            self.rd_measure_b_lbl.setText(labels[1])
-        if self.rd_measure_a is not None:
-            self.reduction_fill_combo(self.rd_measure_a, kind=kinds[0])
-            self.reduction_fill_combo(self.rd_measure_b, kind=kinds[1])
-        self._reduction_update_live_measure()
-
-    def _measure_live_spec(self) -> dict | None:
-        if self.rd_measure_op is None:
-            return None
-        op = self.rd_measure_op.currentData()
-        a = combo_id(self.rd_measure_a)
-        b = combo_id(self.rd_measure_b)
-        if not op or not a or not b:
-            return None
-        ka, kb = self._measure_operand_keys()
-        return {"id": "_live", "op": op, ka: a, kb: b}
-
-    def _format_measure_value(self, rec: dict) -> str:
-        v = float(rec["value"])
-        unit = rec.get("unit", "mm")
-        if unit == "deg":
-            return f"{v:.3f}°"
-        return f"{v:.3f} mm"
-
-    def _reduction_update_live_measure(self, *_args) -> None:
-        if self.rd_measure_live is None:
-            return
-        spec = self._measure_live_spec()
-        ok = False
-        text = "choose two operands"
-        if spec is not None:
-            try:
-                rec = self.win.reduction.evaluate_measure(spec)
-                text = self._format_measure_value(rec)
-                ok = True
-            except (KeyError, ValueError, TypeError) as e:
-                text = str(e)
-        self.rd_measure_live.setText(text)
-        if self.rd_measure_add_btn is not None:
-            self.rd_measure_add_btn.setEnabled(ok)
-        self._refresh_measure_overlays(render=True)
-
-    def _reduction_add_measure(self) -> None:
-        spec = self._measure_live_spec()
-        if spec is None:
-            raise UserError("choose two operands")
-        spec = dict(spec)
-        spec.pop("id", None)
-        mid = self.win.reduction.add_measure(spec)
-        self._refresh_measure_tree()
-        self._refresh_measure_overlays(render=True)
-        rec = self.win.reduction.evaluate_measure(
-            next(m for m in self.win.reduction.measures if m["id"] == mid)
-        )
-        self.win.status(f"measure {mid}: {self._format_measure_value(rec)}")
-
-    def _sync_measure_delete_enabled(self) -> None:
-        if self.rd_measure_del_btn is None:
-            return
-        n = 0
-        if self.win.rd_measure_tree is not None:
-            n = len(self.win.rd_measure_tree.selectedItems())
-        self.rd_measure_del_btn.setEnabled(n > 0)
-
-    def _reduction_delete_measures(self) -> None:
-        ids = []
-        for item in self.win.rd_measure_tree.selectedItems():
-            mid = item.data(0, Qt.UserRole)
-            if mid:
-                ids.append(str(mid))
-        if not ids:
-            raise UserError("select a measurement to delete")
-        for mid in ids:
-            self.win.reduction.remove_measure(mid)
-        self._refresh_measure_tree()
-        self._refresh_measure_overlays(render=True)
-        self.win.status("deleted " + ", ".join(ids))
-
-    def _refresh_measure_tree(self) -> None:
-        if self.win.rd_measure_tree is None:
-            return
-        prev = {
-            str(item.data(0, Qt.UserRole))
-            for item in self.win.rd_measure_tree.selectedItems()
-            if item.data(0, Qt.UserRole)
-        }
-        self.win.rd_measure_tree.blockSignals(True)
-        reset_tree_widget(self.win.rd_measure_tree)
-        labels = {
-            "distance_points": "point - point",
-            "distance_point_plane": "point - plane",
-            "distance_point_line": "point - line",
-            "angle_planes": "plane - plane",
-            "angle_lines": "line - line",
-            "angle_line_plane": "line - plane",
-        }
-        for spec in self.win.reduction.measures:
-            try:
-                rec = self.win.reduction.evaluate_measure(spec)
-                val = self._format_measure_value(rec)
-            except (KeyError, ValueError, TypeError):
-                rec = spec
-                val = "—"
-            keys = [k for k in ("a", "b", "point", "plane", "line") if spec.get(k)]
-            of = " · ".join(str(spec[k]) for k in keys)
-            item = QTreeWidgetItem(
-                [spec["id"], labels.get(spec["op"], spec["op"]), val, of]
-            )
-            item.setData(0, Qt.UserRole, spec["id"])
-            self.win.rd_measure_tree.addTopLevelItem(item)
-            if spec["id"] in prev:
-                item.setSelected(True)
-        self.win.rd_measure_tree.blockSignals(False)
-        self.win.rd_measure_tree.resizeColumnToContents(0)
-        self.win.rd_measure_tree.resizeColumnToContents(1)
-        self._sync_measure_delete_enabled()
-
-    def clear_measure_overlays(self) -> None:
-        for name in self._reduction_measure_actor_names:
-            self.win.plotter.remove_actor(name, render=False)
-        self._reduction_measure_actor_names = []
-
-    def _measure_segment_survey(self, spec: dict):
-        op = spec["op"]
-        if op == "distance_points":
-            return self.win.reduction.point(spec["a"]), self.win.reduction.point(spec["b"])
-        if op == "distance_point_plane":
-            p = self.win.reduction.point(spec["point"])
-            foot = project_point_to_plane(p, self.win.reduction.plane(spec["plane"]))
-            return p, foot
-        if op == "distance_point_line":
-            p = self.win.reduction.point(spec["point"])
-            foot = project_point_to_line(p, self.win.reduction.line(spec["line"]))
-            return p, foot
-        return None
-
-    def _add_measure_segment(self, name: str, p0, p1, *, color: str, diameter: float) -> None:
-        seg = to_view_points(self.win.view_frame, np.stack([p0, p1], axis=0))
-        if float(np.linalg.norm(seg[1] - seg[0])) < 1e-9:
-            return
-        mesh = line_tube_mesh(seg[0], seg[1], diameter)
-        self.win.plotter.add_mesh(
-            mesh,
-            name=name,
-            color=color,
-            reset_camera=False,
-            pickable=False,
-            render=False,
-        )
-        self._reduction_measure_actor_names.append(name)
-
-    def _refresh_measure_overlays(self, *, render: bool = True) -> None:
-        if self.win.plotter is None:
-            return
-        self.clear_measure_overlays()
-        diam = float(self.win.reduction.display_default_mm.get("line_diameter", 1.0))
-        for spec in self.win.reduction.measures:
-            try:
-                ends = self._measure_segment_survey(spec)
-            except (KeyError, ValueError, TypeError):
-                continue
-            if ends is None:
-                continue
-            self._add_measure_segment(
-                f"rd_meas_{spec['id']}", ends[0], ends[1], color=RD_MEASURE, diameter=diam
-            )
-        live = self._measure_live_spec()
-        if live is not None:
-            try:
-                ends = self._measure_segment_survey(live)
-            except (KeyError, ValueError, TypeError):
-                ends = None
-            if ends is not None:
-                self._add_measure_segment(
-                    "rd_meas_live", ends[0], ends[1], color="#2ecc71", diameter=diam * 1.2
-                )
-        if render:
-            self.win.plotter.render()
-
     def _reduction_try_bind_face(self, alias: str, spec: dict):
-        """Resolve a recipe face from in-memory Groups, or None to use disk."""
-        if not isinstance(spec, dict):
-            raise UserError(f"faces.{alias}: expected object, got {type(spec).__name__}")
-        if "scan" in spec or "scans" in spec:  # the open scan's group of that name would be another scan's
-            raise UserError(f"faces.{alias}: names a scan: a multi-scan recipe runs with "
-                            "`cloudet reduce <project>` (not in the per-scan Reduce panel yet)")
-        src = spec.get("from", "group")
-        if src != "group":
-            raise UserError(f"faces.{alias}: unsupported from={src!r}")
-        name = spec.get("name")
-        group_id = spec.get("group_id")
-        if name is not None and group_id is not None:
-            raise UserError(f"faces.{alias}: provide name or group_id, not both")
-        if name is None and group_id is None:
-            raise UserError(f"faces.{alias}: need name or group_id")
-        g = None
-        if name is not None:
-            matches = [x for x in self.win.groups if str(x["name"]) == str(name)]
-            if len(matches) > 1:
-                raise UserError(f"faces.{alias}: multiple groups named {name!r}")
-            if len(matches) == 1:
-                g = matches[0]
-        else:
-            g = self.win.get_group(int(group_id))
-        if g is None or not g.get("fit"):
-            return None
-
-        kind = str(spec.get("kind", "plane")).lower()
-        if kind in ("", "face"):
-            kind = "plane"
-        quality_keys = (
-            "status",
-            "mad_sigma_mm",
-            "threshold_mm",
-            "n_points",
-            "bimodal",
-            "reasons",
-        )
-        anchor = self._reduction_anchor_for_group(g)
-
-        if kind == "plane":
-            plane_index = int(spec.get("plane_index", 0))
-            planes = g["fit"].get("planes") or []
-            p = next(
-                (x for x in planes if int(x.get("plane_index", 0)) == plane_index),
-                None,
-            )
-            if p is None:
-                raise KeyError(
-                    f"faces.{alias}: no plane_index={plane_index} on {g['name']}"
-                )
-            plane = plane_from_json(p)
-            record = scanned_plane_record(
-                plane,
-                group_id=int(g["id"]),
-                group_name=str(g["name"]),
-                plane_index=plane_index,
-                quality={k: p.get(k) for k in quality_keys if p.get(k) is not None},
-            )
-            return plane, record, anchor
-
-        if kind == "cylinder":
-            cylinder_index = int(spec.get("cylinder_index", 0))
-            cylinders = g["fit"].get("cylinders") or []
-            c = next(
-                (
-                    x
-                    for x in cylinders
-                    if int(x.get("cylinder_index", 0)) == cylinder_index
-                ),
-                None,
-            )
-            if c is None:
-                raise KeyError(
-                    f"faces.{alias}: no cylinder_index={cylinder_index} on {g['name']}"
-                )
-            cyl = cylinder_from_json(c)
-            if "diameter_mm" in spec:
-                from cloudet.core.cylinder import Cylinder
-
-                cyl = Cylinder(
-                    point=cyl.point,
-                    direction=cyl.direction,
-                    diameter_mm=float(spec["diameter_mm"]),
-                    diameter_fixed=bool(spec.get("diameter_fixed", True)),
-                )
-            line = Line(point=cyl.point, direction=cyl.direction)
-            record = scanned_cylinder_line_record(
-                cyl,
-                group_id=int(g["id"]),
-                group_name=str(g["name"]),
-                cylinder_index=cylinder_index,
-                quality={k: c.get(k) for k in quality_keys if c.get(k) is not None},
-            )
-            return "line", line, record, np.asarray(cyl.point, dtype=np.float64)
-
-        if kind == "circle":
-            circle_index = int(spec.get("circle_index", 0))
-            circles = g["fit"].get("circles") or []
-            c = next(
-                (x for x in circles if int(x.get("circle_index", 0)) == circle_index),
-                None,
-            )
-            if c is None:
-                raise KeyError(
-                    f"faces.{alias}: no circle_index={circle_index} on {g['name']}"
-                )
-            cir = circle_from_json(c)
-            if "diameter_mm" in spec:
-                from cloudet.core.circle import Circle
-
-                cir = Circle(
-                    center=cir.center,
-                    normal=cir.normal,
-                    diameter_mm=float(spec["diameter_mm"]),
-                    diameter_fixed=bool(spec.get("diameter_fixed", True)),
-                )
-            record = scanned_circle_point_record(
-                cir,
-                group_id=int(g["id"]),
-                group_name=str(g["name"]),
-                circle_index=circle_index,
-                quality={k: c.get(k) for k in quality_keys if c.get(k) is not None},
-            )
-            return (
-                "point",
-                np.asarray(cir.center, dtype=np.float64),
-                record,
-                np.asarray(cir.center, dtype=np.float64),
-            )
-
-        raise UserError(
-            f"faces.{alias}: unsupported kind={kind!r} (use plane, cylinder, or circle)"
-        )
+        """A recipe face from the groups in memory, or None to read the saved ones
+        (:func:`cloudet.reduction.bind.face_from_groups`)."""
+        try:
+            return face_from_groups(alias, spec, self.win.groups, self._reduction_anchor_for_group)
+        except ValueError as e:
+            raise UserError(str(e)) from e
 
     # ------------------------------------------------------------------
     # one reduction session per scan
@@ -2057,7 +1388,7 @@ class ReductionPanel:
             self.rd_reset_size_btn.setEnabled(has_size)
         self._reduction_sync_size_controls_from_selection()
         self._reduction_sync_operation_from_selection()
-        self._refresh_reduction_entity_overlays(self._reduction_overlay_ids())
+        self._refresh_reduction_entity_overlays(self.overlays.overlay_ids())
 
     def _reduction_size_spin(self, kind: str) -> QDoubleSpinBox | None:
         return {
@@ -2204,21 +1535,7 @@ class ReductionPanel:
 
     def _reduction_aligned_entity_ids(self) -> list[str]:
         """FRAME triad ids shown as virtual ENTITIES rows."""
-        available = self.win.reduction.available_aligned_ids()
-        return [eid for eid in ALIGNED_ENTITY_IDS if eid in available]
-
-    def _reduction_aligned_axis_ids(self) -> list[str]:
-        return [
-            eid
-            for eid in self._reduction_aligned_entity_ids()
-            if is_aligned_axis_id(eid)
-        ]
-
-    def _reduction_overlay_ids(self) -> list[str]:
-        return list(self.win.reduction.ids()) + self._reduction_aligned_entity_ids()
-
-    def _reduction_has_overlay(self, eid: str) -> bool:
-        return eid in self.win.reduction.ids() or eid in self._reduction_aligned_entity_ids()
+        return aligned_entity_ids(self.win.reduction)
 
     def _reduction_overlay_selected_ids(self) -> set[str]:
         return set(self._reduction_selected_ids()) | set(
@@ -2264,404 +1581,21 @@ class ReductionPanel:
             return f"({xyz[0]:.2f}, {xyz[1]:.2f}, {xyz[2]:.2f}) mm"
         return str(rec.get("provenance", ""))
 
-    def _reduction_actor_name(self, entity_id: str) -> str:
-        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in entity_id)
-        return f"rd_{safe}"
-
     def clear_reduction_actors(self):
-        for name in self._reduction_actor_names:
-            self.win.plotter.remove_actor(name, render=False)
-        self._reduction_actor_names = []
+        self.overlays.clear()
 
-    def _reduction_label_position(self, eid: str) -> np.ndarray:
-        if is_aligned_axis_id(eid):
-            line = self.win.reduction.line(eid)
-            return axis_arrow_points(line, self.win.reduction.overlay_mm(eid))[1]
-        if is_aligned_origin_id(eid):
-            return self.win.reduction.point(eid)
-        if is_aligned_plane_id(eid):
-            plane = self.win.reduction.plane(eid)
-            origin = self.win.reduction.point(ALIGNED_ORIGIN_ID)
-            size = self.win.reduction.overlay_mm(eid)
-            return origin + plane.normal * (size * 0.08)
-        kind = self.win.reduction.kind_of(eid)
-        anchor = self.win.reduction.anchors.get(eid)
-        size = self.win.reduction.overlay_mm(eid)
-        if kind == "plane":
-            plane = self.win.reduction.plane(eid)
-            center = anchor if anchor is not None else -plane.d * plane.normal
-            center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
-            return center + plane.normal * (size * 0.08)
-        if kind == "line":
-            line = self.win.reduction.line(eid)
-            seg = line_segment_points(line, half_length_mm=size, center=anchor)
-            return 0.5 * (seg[0] + seg[1])
-        return self.win.reduction.point(eid)
-
-    def _reduction_point_radius_mm(self, eid: str | None = None) -> float:
-        if eid is not None and eid in self.win.reduction.ids():
-            return max(self.win.reduction.overlay_mm(eid), 0.5)
-        return max(float(self.win.reduction.display_default_mm.get("point", 4.0)), 0.5)
-
-    def _reduction_entity_actor_names(self, eid: str) -> list[str]:
-        name = self._reduction_actor_name(eid)
-        want = {
-            name,
-            f"{name}_e",
-            f"{name}_n",
-            f"{name}_ring",
-            f"{name}_cap0",
-            f"{name}_cap1",
-            f"{name}_tip",
-        }
-        return [n for n in self._reduction_actor_names if n in want]
-
-    def _remove_reduction_entity_overlay(self, eid: str) -> None:
-        names = self._reduction_entity_actor_names(eid)
-        for n in names:
-            self.win.plotter.remove_actor(n, render=False)
-        drop = set(names)
-        self._reduction_actor_names = [n for n in self._reduction_actor_names if n not in drop]
-
-    def _add_aligned_axis_overlay(self, eid: str, *, selected: bool) -> None:
-        """RGB arrow from FRAME origin along the view +X/+Y/+Z direction."""
-        line = self.win.reduction.line(eid)
-        length = max(self.win.reduction.overlay_mm(eid), 1.0)
-        origin, tip = axis_arrow_points(line, length)
-        origin_v = to_view_point(self.win.view_frame, origin)
-        tip_v = to_view_point(self.win.view_frame, tip)
-        d = tip_v - origin_v
-        n = float(np.linalg.norm(d))
-        if n < 1e-9:
-            return
-        d = d / n
-        tip_len = max(0.16 * n, 8.0)
-        if tip_len > 0.4 * n:
-            tip_len = 0.4 * n
-        shaft_end = tip_v - tip_len * d
-        diam = self.win.reduction.overlay_width_mm(eid)
-        if selected:
-            diam *= 1.35
-        color = RD_ALIGNED.get(eid, RD_AXIS)
-        name = self._reduction_actor_name(eid)
-        self.win.plotter.add_mesh(
-            line_tube_mesh(origin_v, shaft_end, diam),
-            name=name,
-            color=color,
-            reset_camera=False,
-            pickable=False,
-            render=False,
-        )
-        self._reduction_actor_names.append(name)
-        cone = pv.Cone(
-            center=(tip_v - 0.5 * tip_len * d).tolist(),
-            direction=d.tolist(),
-            height=float(tip_len),
-            radius=max(1.1 * diam, 0.4),
-            resolution=16,
-        )
-        tname = name + "_tip"
-        self.win.plotter.add_mesh(
-            cone,
-            name=tname,
-            color=color,
-            reset_camera=False,
-            pickable=False,
-            render=False,
-        )
-        self._reduction_actor_names.append(tname)
-        if selected:
-            cap = pv.Sphere(
-                radius=max(0.7 * diam, 0.5),
-                center=tip_v.tolist(),
-            )
-            cname = name + "_cap0"
-            self.win.plotter.add_mesh(
-                cap,
-                name=cname,
-                color=RD_SELECTED_RING,
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            self._reduction_actor_names.append(cname)
-
-    def _add_aligned_origin_overlay(self, eid: str, *, selected: bool) -> None:
-        pt = to_view_point(self.win.view_frame, self.win.reduction.point(eid))
-        r = max(self.win.reduction.overlay_mm(eid), 6.0)
-        if selected:
-            r *= 1.4
-        name = self._reduction_actor_name(eid)
-        mesh = pv.Sphere(radius=r, center=pt.tolist())
-        self.win.plotter.add_mesh(
-            mesh,
-            name=name,
-            color=RD_ALIGNED.get(eid, RD_POINT),
-            reset_camera=False,
-            pickable=False,
-            render=False,
-        )
-        self._reduction_actor_names.append(name)
-        if selected:
-            ring = pv.Sphere(radius=r * 1.35, center=pt.tolist())
-            rname = name + "_ring"
-            self.win.plotter.add_mesh(
-                ring,
-                name=rname,
-                style="wireframe",
-                color=RD_SELECTED_RING,
-                line_width=2,
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            self._reduction_actor_names.append(rname)
-
-    def _add_aligned_plane_overlay(self, eid: str, *, selected: bool) -> None:
-        plane = self.win.reduction.plane(eid)
-        origin = self.win.reduction.point(ALIGNED_ORIGIN_ID)
-        size = max(self.win.reduction.overlay_mm(eid), 1.0)
-        corners_s = plane_patch_corners(plane, center=origin, size_mm=size)
-        corners = to_view_points(self.win.view_frame, corners_s)
-        faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
-        mesh = pv.PolyData(corners, faces=faces)
-        color = RD_ALIGNED.get(eid, RD_PLANE_OFFSET)
-        opacity = 0.40 if selected else 0.22
-        lw = 4 if selected else 2
-        name = self._reduction_actor_name(eid)
-        self.win.plotter.add_mesh(
-            mesh,
-            name=name,
-            color=color,
-            opacity=opacity,
-            reset_camera=False,
-            pickable=False,
-            render=False,
-        )
-        edge_name = name + "_e"
-        edge_color = RD_SELECTED_RING if selected else color
-        self.win.plotter.add_mesh(
-            mesh,
-            name=edge_name,
-            style="wireframe",
-            color=edge_color,
-            line_width=lw,
-            reset_camera=False,
-            pickable=False,
-            render=False,
-        )
-        self._reduction_actor_names.extend([name, edge_name])
-
-    def _add_reduction_entity_overlay(self, eid: str, *, selected: bool) -> None:
-        if is_aligned_id(eid):
-            try:
-                if is_aligned_axis_id(eid):
-                    self._add_aligned_axis_overlay(eid, selected=selected)
-                elif is_aligned_plane_id(eid):
-                    self._add_aligned_plane_overlay(eid, selected=selected)
-                else:
-                    self._add_aligned_origin_overlay(eid, selected=selected)
-            except Exception as e:
-                report_exception(e, "aligned overlay")
-            return
-        kind = self.win.reduction.kind_of(eid)
-        name = self._reduction_actor_name(eid)
-        anchor = self.win.reduction.anchors.get(eid)
-        size = self.win.reduction.overlay_mm(eid)
-        try:
-            if kind == "plane":
-                plane = self.win.reduction.plane(eid)
-                corners_s = plane_patch_corners(
-                    plane, center=anchor, size_mm=size
-                )
-                corners = to_view_points(self.win.view_frame, corners_s)
-                faces = np.array([3, 0, 1, 2, 3, 0, 2, 3], dtype=np.int64)
-                mesh = pv.PolyData(corners, faces=faces)
-                rec = self.win.reduction.record_of(eid)
-                color = (
-                    RD_PLANE_SCANNED
-                    if rec.get("provenance") == "scanned"
-                    else RD_PLANE_OFFSET
-                )
-                opacity = 0.55 if selected else 0.35
-                lw = 4 if selected else 2
-                self.win.plotter.add_mesh(
-                    mesh,
-                    name=name,
-                    color=color,
-                    opacity=opacity,
-                    reset_camera=False,
-                    pickable=False,
-                    render=False,
-                )
-                edge_name = name + "_e"
-                edge_color = RD_SELECTED_RING if selected else color
-                self.win.plotter.add_mesh(
-                    mesh,
-                    name=edge_name,
-                    style="wireframe",
-                    color=edge_color,
-                    line_width=lw,
-                    reset_camera=False,
-                    pickable=False,
-                    render=False,
-                )
-                self._reduction_actor_names.extend([name, edge_name])
-                center = corners.mean(axis=0)
-                tip = to_view_point(self.win.view_frame, 
-                    corners_s.mean(axis=0) + plane.normal * (size * 0.2)
-                )
-                nar = pv.Line(center, tip)
-                nname = name + "_n"
-                self.win.plotter.add_mesh(
-                    nar,
-                    name=nname,
-                    color=RD_NORMAL if not selected else "#ffffff",
-                    line_width=3 if selected else 2,
-                    reset_camera=False,
-                    pickable=False,
-                    render=False,
-                )
-                self._reduction_actor_names.append(nname)
-            elif kind == "line":
-                line = self.win.reduction.line(eid)
-                seg = line_segment_points(
-                    line, half_length_mm=size, center=anchor
-                )
-                seg = to_view_points(self.win.view_frame, seg)
-                diam = self.win.reduction.overlay_width_mm(eid)
-                if selected:
-                    diam *= 1.25
-                mesh = line_tube_mesh(seg[0], seg[1], diam)
-                self.win.plotter.add_mesh(
-                    mesh,
-                    name=name,
-                    color=RD_AXIS,
-                    reset_camera=False,
-                    pickable=False,
-                    render=False,
-                )
-                self._reduction_actor_names.append(name)
-                if selected:
-                    cap_r = max(0.5 * self.win.reduction.overlay_width_mm(eid) * 1.6, 0.4)
-                    for i, pt in enumerate(seg):
-                        cap = pv.Sphere(
-                            radius=cap_r, center=pt.tolist()
-                        )
-                        cname = f"{name}_cap{i}"
-                        self.win.plotter.add_mesh(
-                            cap,
-                            name=cname,
-                            color=RD_SELECTED_RING,
-                            reset_camera=False,
-                            pickable=False,
-                            render=False,
-                        )
-                        self._reduction_actor_names.append(cname)
-            elif kind == "point":
-                pt = to_view_point(self.win.view_frame, self.win.reduction.point(eid))
-                r = size * (1.4 if selected else 1.0)
-                mesh = pv.Sphere(radius=r, center=pt.tolist())
-                self.win.plotter.add_mesh(
-                    mesh,
-                    name=name,
-                    color=RD_POINT,
-                    reset_camera=False,
-                    pickable=False,
-                    render=False,
-                )
-                self._reduction_actor_names.append(name)
-                if selected:
-                    ring = pv.Sphere(radius=r * 1.35, center=pt.tolist())
-                    rname = name + "_ring"
-                    self.win.plotter.add_mesh(
-                        ring,
-                        name=rname,
-                        style="wireframe",
-                        color=RD_SELECTED_RING,
-                        line_width=2,
-                        reset_camera=False,
-                        pickable=False,
-                        render=False,
-                    )
-                    self._reduction_actor_names.append(rname)
-        except Exception as e:
-            report_exception(e, "reduction overlay")
-
-    def _refresh_reduction_entity_overlays(
-        self, eids: list[str], *, render: bool = True
-    ) -> None:
-        """Rebuild overlays for ``eids`` only; leave the rest in place."""
-        if not eids:
-            if render:
-                self.win.plotter.render()
-            return
-        selected = set(self._reduction_overlay_selected_ids())
-        for eid in eids:
-            self._remove_reduction_entity_overlay(eid)
-            if self._reduction_has_overlay(eid) and self.win.reduction.visible.get(eid, True):
-                self._add_reduction_entity_overlay(eid, selected=eid in selected)
-        self._refresh_reduction_labels(render=False)
-        if render:
-            self.win.plotter.render()
-
-    def _refresh_reduction_labels(self, *, render: bool = True) -> None:
-        self.win.plotter.remove_actor("rd_labels", render=False)
-        self._reduction_actor_names = [
-            n for n in self._reduction_actor_names if n != "rd_labels"
-        ]
-        label_pts: list[np.ndarray] = []
-        label_text: list[str] = []
-        for eid in self._reduction_overlay_ids():
-            if not self.win.reduction.visible.get(eid, True):
-                continue
-            try:
-                label_pts.append(self._reduction_label_position(eid))
-                label_text.append(ALIGNED_LABELS.get(eid, eid))
-            except Exception as e:
-                report_exception(e, "reduction label")
-        if label_pts:
-            pts = to_view_points(self.win.view_frame, np.stack(label_pts, axis=0))
-            self.win.plotter.add_point_labels(
-                pts,
-                label_text,
-                name="rd_labels",
-                font_size=14,
-                point_size=0,
-                shape_opacity=0.75,
-                fill_shape=True,
-                reset_camera=False,
-                pickable=False,
-                render=False,
-            )
-            self._reduction_actor_names.append("rd_labels")
-        if render:
-            self.win.plotter.render()
+    def _refresh_reduction_entity_overlays(self, eids: list[str], *, render: bool = True) -> None:
+        """Rebuild the overlays of ``eids`` only; leave the rest in place."""
+        self.overlays.redraw(eids, self._reduction_overlay_selected_ids(), render=render)
 
     def _apply_reduction_entity_visibility(self, eid: str, visible: bool) -> None:
         """Show or hide one overlay without rebuilding the rest."""
-        names = self._reduction_entity_actor_names(eid)
-        actors = getattr(self.win.plotter, "actors", None) or {}
-        if visible and not names:
-            selected = eid in self._reduction_overlay_selected_ids()
-            self._add_reduction_entity_overlay(eid, selected=selected)
-            self._refresh_reduction_labels(render=True)
-            return
-        for n in names:
-            actor = actors.get(n)
-            if actor is not None:
-                actor.SetVisibility(1 if visible else 0)
-        self._refresh_reduction_labels(render=True)
+        self.overlays.set_visible(eid, visible, self._reduction_overlay_selected_ids())
 
     def refresh_reduction_actors(self, *, render: bool = True):
-        """Redraw every reduction entity's overlay in the 3D view (``render``: render now)."""
-        self.clear_reduction_actors()
-        selected = self._reduction_overlay_selected_ids()
-        for eid in self._reduction_overlay_ids():
-            if not self.win.reduction.visible.get(eid, True):
-                continue
-            self._add_reduction_entity_overlay(eid, selected=eid in selected)
-        self._refresh_reduction_labels(render=False)
-        self._refresh_measure_overlays(render=False)
+        """Redraw every reduction entity's overlay and the measures in the 3D view (``render``: render now)."""
+        self.overlays.redraw_all(self._reduction_overlay_selected_ids())
+        self.win.measure_panel.refresh_overlays(render=False)
         if render:
             self.win.plotter.render()
+
