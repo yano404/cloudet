@@ -2329,11 +2329,14 @@ def review_register(tmp: Path) -> None:
         assert rp.map_split_top.sizes() == rp.map_split_bottom.sizes()
         ok, why = aligned()
         assert ok, (sp, why)
-    # the rows of controls above the views: at most 2/3 of the 59 px they took at 2cb0704 (offscreen)
+    # the rows of controls above the views: two rows of 22 px controls, 1 px apart (59 px at 2cb0704, offscreen)
+    from cloudet.ui.review_panel import CONTROL_PX
+
     top = rp.pick_row.mapTo(win.review_dock, rp.pick_row.rect().topLeft()).y()
     views = rp.zoom.mapTo(win.review_dock, rp.zoom.rect().topLeft()).y()
     maps = rp.proj_plot.mapTo(win.review_dock, rp.proj_plot.rect().topLeft()).y()
-    assert max(views, maps) - top <= 59 * 2 / 3, (top, views, maps)
+    assert max(views, maps) - top <= 2 * CONTROL_PX + 2 < 59, (top, views, maps)
+    assert rp.zoom_controls.height() == rp.map_controls.height() == rp.pick_row.height() == CONTROL_PX
     assert rp.proj_plot.getViewBox().state["aspectLocked"]
     # the 2D map shares u with the horizontal section and v with the vertical one, also after a zoom
     for vr in (None, ((-30.0, 40.0), (-20.0, 25.0))):

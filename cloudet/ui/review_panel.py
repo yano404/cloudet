@@ -120,9 +120,9 @@ def _thin_ticks(plot, px: float = 46.0) -> None:
     step = next(m * mag for m in (1.0, 2.0, 5.0, 10.0) if m * mag >= raw)
     plot.getAxis("bottom").setTickSpacing(major=step, minor=step / 2)
 
-CONTROL_PX = 18  # the height of the rows of controls above the views
+CONTROL_PX = 22  # the height of the rows of controls above the views (18 px cut the text on a Mac)
 _LOW_ROW = ("QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
-            " QComboBox, QPushButton, QDoubleSpinBox { padding: 0px 4px; min-height: 0px; max-height: 18px; }")
+            " QComboBox, QPushButton, QDoubleSpinBox { padding: 1px 4px; min-height: 0px; max-height: 22px; }")
 
 
 class _Splitter(QSplitter):
@@ -873,7 +873,7 @@ class ReviewPanel:
                                   "labelled in µm: read a scan's height, and its tilt, against them")
         self.planes_cb.toggled.connect(lambda on: self.win.guard(lambda: self._planes_toggled(on), busy=False))
         zh.addWidget(self.planes_cb)
-        zh.addSpacing(8)  # "every" belongs to the grid's spacing that follows, not to the check box
+        zh.addSpacing(2)  # "every" belongs to the grid's spacing that follows, not to the check box
         zh.addWidget(QLabel("every"))
         self.step_combo = QComboBox()
         self.step_combo.addItem("auto", None)
