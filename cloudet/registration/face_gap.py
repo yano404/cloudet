@@ -47,6 +47,7 @@ __all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "co
            "ZOOMS"]
 
 CUBE_MM = 1500.0  # the cube read around a pick (a side)
+MAX_CUBE_MM = 3000.0  # a face reaching the cube's faces is read again in a cube twice as large, up to this (D84)
 MAX_CACHED_POINTS = 60_000_000  # all crops held together
 MAX_BLOCK_CROP_POINTS = 25_000_000  # crops read from block caches (cheap to read again) held beyond those in use
 EDGE_MM = 10.0  # F within this of the cube's faces: "the face goes beyond the range read"
@@ -1073,7 +1074,26 @@ def seen_count(face: Face, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
 
 def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
-                     display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None):
+                     display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
+                     max_cube_mm: float = MAX_CUBE_MM):
+    """:func:`_face_gap_once`; a new face whose pick reaches the cube's faces (``beyond``) is read again in a
+    cube twice as large (up to ``max_cube_mm``; D84): a face over 1.5 m is taken whole up to that size.
+    ``info["cube_mm"]``: the cube used."""
+    while True:
+        out = _face_gap_once(root, scan, x_reg, view_dir, view_up, scans, cache=cache, cube_mm=cube_mm, face=face,
+                             gaps=gaps, display=display, screen_min=screen_min, progress=progress)
+        new, _gaps, info = out
+        info["cube_mm"] = cube_mm
+        if face is not None or not new.beyond or cube_mm * 2 > max_cube_mm + 1e-9:
+            return out
+        cube_mm *= 2
+        if progress is not None:
+            progress(f"the face reaches the cube's faces: reading a {cube_mm / 1000:g} m cube ...")
+
+
+def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
+                   cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
+                   display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None):
     """The face at x and every shown scan alike on it (read only; v2.6).
 
     The scan the pick landed on (``scan``) gives only the seed: Mark's pick on its points (P, u, v

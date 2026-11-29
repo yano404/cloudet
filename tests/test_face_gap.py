@@ -871,3 +871,17 @@ def test_a_scan_checked_after_the_pick_joins_as_if_it_had_been_shown_from_the_st
     assert np.linalg.norm(again.origin - fresh.origin) < 1e-6 and abs(float(again.n @ fresh.n)) > 1 - 1e-12
     for sid in "ABC":
         assert gaps[sid].summary["median_um"] == pytest.approx(fgaps[sid].summary["median_um"], abs=1e-6)
+
+
+def test_a_face_reaching_the_cube_is_read_again_in_a_larger_cube(tmp_path, monkeypatch):
+    """D84: a face 2.4 m wide, picked in a 1.5 m cube, reaches its faces; it is read again in a 3 m cube and
+    taken whole (no longer beyond); with the cube held at 1.5 m it stays cut."""
+    rng = np.random.default_rng(73)
+    big = np.c_[rng.uniform(-1200, 1200, (900_000, 2)) * [1, 0.1], rng.normal(0, 0.01, 900_000)]
+    fg = _project(tmp_path, monkeypatch, {"ref": big})
+    cut, _g, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, [], max_cube_mm=1500.0)
+    assert cut.beyond and info["cube_mm"] == 1500.0
+    whole, _g, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, [])
+    assert not whole.beyond and info["cube_mm"] == 3000.0
+    span = lambda f: (f.bins_i.max() - f.bins_i.min() + 1) * f.bin_mm
+    assert span(whole) > 2300 > 1600 > span(cut)
