@@ -221,6 +221,10 @@ def faces_and_features(tmp: Path) -> None:
     win.feature_panel._accept_feature_candidates(list(win.feature_panel._feat_candidates))
     assert [c["name"] for c in win.groups[0]["fit"]["circles"]] == ["S001", "S002"]
     assert win._tree_focus == "circle"
+    if not win.scans_panel.ms_is_measure():  # Register draws the scan's sticker rings and their names
+        win.guard(win.scans_panel._ms_draw_overlays, busy=False)
+        drawn = {str(n) for n in win.plotter.actors}
+        assert f"ms_overlay_cir_{win.open_scan}" in drawn, sorted(n for n in drawn if n.startswith("ms_"))
 
     win.model.select(gid, "plane", 0)
     win.uv_panel._apply_uv_rect(-50, 0, -50, 0)
@@ -445,6 +449,21 @@ def reduction_per_scan(tmp: Path) -> None:
     win.reduction_panel.reduction_save_unsaved()
     assert (root / "scans" / "scan_a" / "recipe.json").is_file()
     assert win.reduction_panel.reduction_unsaved() == []
+
+    # a recipe.json that cannot be read is skipped when the scan opens and kept (not overwritten) on save
+    import json
+
+    broken = root / "scans" / "scan_b" / "recipe.json"
+    broken.write_text("{ not json", encoding="utf-8")
+    win = _window(root)  # a scan not visited yet in this window
+    win.scans_panel.ms_choose("scan_b")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    rp = win.reduction_panel
+    rp.rd_bind_combo.setCurrentIndex(rp.rd_bind_combo.findData(f"plane:{win.groups[-1]['id']}:0"))
+    rp._reduction_bind_active()
+    rp.reduction_save_unsaved()
+    (kept,) = broken.parent.glob("recipe.unreadable-*.json")
+    assert kept.read_text(encoding="utf-8") == "{ not json" and json.loads(broken.read_text(encoding="utf-8"))
     assert not win.errors, win.errors
 
 
@@ -517,6 +536,24 @@ def reduce_panel_actions(tmp: Path) -> None:
     rp.rd_apply_btn.click()
     line = ses().line("axis")
     assert abs(abs(line.direction[0]) - 1.0) < 1e-3 and f"rd_axis" in win.plotter.actors
+    # selected in the list: drawn highlighted (the axis' end caps, the floor's ring of edges)
+    _select_rows(win.rd_tree, {"axis"})
+    assert {"rd_axis_cap0", "rd_axis_cap1"} <= set(map(str, win.plotter.actors))
+    _select_rows(win.rd_tree, set())
+    assert "rd_axis_cap0" not in win.plotter.actors
+    # a point: the floor's normal through its anchor meets the offset plane (50 mm up)
+    _choose(rp.rd_op_combo, "intersect_normal_plane")
+    _choose(rp.rd_np_src, floor)
+    _choose(rp.rd_np_dst, off)
+    rp.rd_id_edit.setText("top")
+    rp.rd_apply_btn.click()
+    assert abs(ses().point("top")[2] - 50.0) < 0.1 and "rd_top" in win.plotter.actors
+    # the FRAME from the axis and the point: its triad is drawn
+    _choose(win.rd_frame_axis, "axis")
+    _choose(win.rd_frame_origin, "top")
+    win.rd_frame_align_btn.click()
+    assert {"rd_aligned_x", "rd_aligned_x_tip", "rd_aligned_origin"} <= set(map(str, win.plotter.actors)), \
+        sorted(str(n) for n in win.plotter.actors if str(n).startswith("rd_aligned"))
 
     assert not win.errors, ('axis', win.errors)
 
@@ -532,6 +569,14 @@ def reduce_panel_actions(tmp: Path) -> None:
     _select_rows(win.rd_measure_tree, {m["id"]})
     mp.rd_measure_del_btn.click()
     assert not ses().measures and win.rd_measure_tree.topLevelItemCount() == 0
+    # a distance: its segment is drawn (the one being chosen in green, then the kept one)
+    _choose(mp.rd_measure_op, "distance_point_plane")
+    _choose(mp.rd_measure_a, "top")
+    _choose(mp.rd_measure_b, floor)
+    assert "50.0" in mp.rd_measure_live.text() and "rd_meas_live" in win.plotter.actors
+    mp.rd_measure_add_btn.click()
+    (m,) = ses().measures
+    assert f"rd_meas_{m['id']}" in win.plotter.actors
 
     assert not win.errors, ('measure', win.errors)
 
@@ -544,7 +589,8 @@ def reduce_panel_actions(tmp: Path) -> None:
         item = win.rd_tree.topLevelItem(i)
         if item.data(0, Qt.UserRole) == wall:
             item.setCheckState(0, Qt.Unchecked)
-    assert ses().visible[wall] is False and not win.plotter.actors[f"rd_{wall}"].GetVisibility()
+    assert ses().visible[wall] is False
+    assert not any(win.plotter.actors[f"rd_{wall}{s}"].GetVisibility() for s in ("", "_e", "_n"))  # face, edges, normal
 
     assert not win.errors, ('size', win.errors)
 

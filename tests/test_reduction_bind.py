@@ -10,7 +10,7 @@ from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.project.schema import circle_to_json, cylinder_to_json, plane_to_json
 from cloudet.reduction import ReductionSession
-from cloudet.reduction.bind import bind_fit, face_from_groups, fit_entry, parse_fit_key
+from cloudet.reduction.bind import FaceRefused, bind_fit, face_from_groups, fit_entry, parse_fit_key
 
 
 def _group(gid=6, name="G6"):
@@ -78,3 +78,15 @@ def test_recipe_faces_that_cannot_be_resolved(spec, message):
     groups = [_group(6, "G6"), _group(8, "Twice"), _group(9, "Twice")]
     with pytest.raises(ValueError, match=message):
         face_from_groups("f", spec, groups, lambda g: np.zeros(3))
+
+
+def test_a_broken_fit_is_a_bug_not_a_refusal():
+    """A refusal (the recipe names what is not here) is FaceRefused, shown to the user; a fit entry that
+    cannot be read is another error, reported as a bug."""
+    g = _group()
+    del g["fit"]["planes"][0]["normal"]
+    with pytest.raises(Exception) as e:
+        face_from_groups("f", {"name": "G6", "plane_index": 1}, [g], lambda g: np.zeros(3))
+    assert not isinstance(e.value, FaceRefused)
+    with pytest.raises(FaceRefused):
+        face_from_groups("f", {"name": "G6", "plane_index": 9}, [_group()], lambda g: np.zeros(3))

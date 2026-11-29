@@ -1464,27 +1464,7 @@ class GroupsPanel:
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
         self.win.log_fit_timing(timing)
-        fit = g.get("fit") or {}
-        fit_kind = timing.get("fit_kind") or "plane"
-        if fit_kind == "cylinder" and fit.get("cylinders"):
-            c = fit["cylinders"][0]
-            detail = (
-                f"cyl Φ={float(c.get('diameter_mm', 0)):.3f}mm "
-                f"mad≈{float(c.get('mad_sigma_mm') or 0)*1e3:.0f}um {c.get('status')}"
-            )
-        else:
-            planes = fit.get("planes") or []
-            n_cir = len(fit.get("circles") or [])
-            detail = (
-                f"{len(planes)} plane(s): "
-                + " | ".join(
-                    f"p{p['plane_index']} {p['mad_sigma_mm']*1e3:.0f}um {p['status']}"
-                    + (" BIMODAL" if p.get("bimodal") else "")
-                    for p in planes
-                )
-            )
-            if n_cir:
-                detail += f" · {n_cir} circle(s)"
+        detail = _fit_detail(g.get("fit") or {}, timing.get("fit_kind") or "plane")
         self.win.status(
             f"{g['name']}: {detail} [{compute}, "
             f"{self.win._fit_timing_status(timing)}]  |  fit.log"

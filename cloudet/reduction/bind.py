@@ -23,7 +23,7 @@ from cloudet.reduction.session import (
     scanned_plane_record,
 )
 
-__all__ = ["QUALITY_KEYS", "bind_fit", "face_from_groups", "fit_entry", "parse_fit_key"]
+__all__ = ["QUALITY_KEYS", "FaceRefused", "bind_fit", "face_from_groups", "fit_entry", "parse_fit_key"]
 
 # The fit's quality figures a scanned entity keeps.
 QUALITY_KEYS = ("status", "mad_sigma_mm", "threshold_mm", "n_points", "bimodal", "reasons")
@@ -31,6 +31,11 @@ QUALITY_KEYS = ("status", "mad_sigma_mm", "threshold_mm", "n_points", "bimodal",
 _LISTS = {"plane": ("planes", "plane_index"), "cylinder": ("cylinders", "cylinder_index"),
           "circle": ("circles", "circle_index")}
 _SHORT = {"plane": "p", "cylinder": "cyl", "circle": "cir"}
+
+
+class FaceRefused(ValueError):
+    """A recipe face or a fit key that names what is not there or is not allowed here (for the user to
+    fix); any other error while binding is a bug."""
 
 
 def parse_fit_key(key: str) -> tuple[str, int, int]:
@@ -42,10 +47,10 @@ def parse_fit_key(key: str) -> tuple[str, int, int]:
     elif len(parts) == 3:
         kind, gid, idx = parts
     else:
-        raise ValueError(f"bad Groups fit key: {key!r}")
+        raise FaceRefused(f"bad Groups fit key: {key!r}")
     kind = kind.lower()
     if kind not in _LISTS:
-        raise ValueError(f"unsupported Groups fit kind {kind!r}")
+        raise FaceRefused(f"unsupported Groups fit kind {kind!r}")
     return kind, int(gid), int(idx or 0)
 
 
@@ -63,7 +68,7 @@ def _quality(entry: dict) -> dict:
 def _required(group: dict, kind: str, index: int, where: str) -> dict:
     entry = fit_entry(group, kind, index)
     if entry is None:
-        raise ValueError(f"{where}no {_LISTS[kind][1]}={index} on {group['name']}")
+        raise FaceRefused(f"{where}no {_LISTS[kind][1]}={index} on {group['name']}")
     return entry
 
 
@@ -91,20 +96,20 @@ def bind_fit(session: ReductionSession, group: dict, kind: str, index: int, alia
 def _group_of(alias: str, spec: dict, groups: Iterable[dict]) -> dict | None:
     """The group a recipe face names (by ``name`` or ``group_id``), None if no such group."""
     if "scan" in spec or "scans" in spec:  # the open scan's group of that name would be another scan's
-        raise ValueError(f"faces.{alias}: names a scan: a multi-scan recipe runs with "
+        raise FaceRefused(f"faces.{alias}: names a scan: a multi-scan recipe runs with "
                          "`cloudet reduce <project>` (not in the per-scan Reduce panel yet)")
     src = spec.get("from", "group")
     if src != "group":
-        raise ValueError(f"faces.{alias}: unsupported from={src!r}")
+        raise FaceRefused(f"faces.{alias}: unsupported from={src!r}")
     name, group_id = spec.get("name"), spec.get("group_id")
     if name is not None and group_id is not None:
-        raise ValueError(f"faces.{alias}: provide name or group_id, not both")
+        raise FaceRefused(f"faces.{alias}: provide name or group_id, not both")
     if name is None and group_id is None:
-        raise ValueError(f"faces.{alias}: need name or group_id")
+        raise FaceRefused(f"faces.{alias}: need name or group_id")
     if name is not None:
         matches = [g for g in groups if str(g["name"]) == str(name)]
         if len(matches) > 1:
-            raise ValueError(f"faces.{alias}: multiple groups named {name!r}")
+            raise FaceRefused(f"faces.{alias}: multiple groups named {name!r}")
         return matches[0] if matches else None
     return next((g for g in groups if int(g["id"]) == int(group_id)), None)
 
@@ -114,7 +119,7 @@ def face_from_groups(alias: str, spec, groups: Iterable[dict], anchor_of: Callab
     anchor)``, ``("line" | "point", value, record, anchor)``, or None when no group of that name or id
     has a fit (the saved groups are read instead). ``anchor_of(group)``: where a plane is drawn."""
     if not isinstance(spec, dict):
-        raise ValueError(f"faces.{alias}: expected object, got {type(spec).__name__}")
+        raise FaceRefused(f"faces.{alias}: expected object, got {type(spec).__name__}")
     groups = list(groups)
     g = _group_of(alias, spec, groups)
     if g is None or not g.get("fit"):
@@ -122,7 +127,7 @@ def face_from_groups(alias: str, spec, groups: Iterable[dict], anchor_of: Callab
     kind = str(spec.get("kind", "plane")).lower()
     kind = "plane" if kind in ("", "face") else kind
     if kind not in _LISTS:
-        raise ValueError(f"faces.{alias}: unsupported kind={kind!r} (use plane, cylinder, or circle)")
+        raise FaceRefused(f"faces.{alias}: unsupported kind={kind!r} (use plane, cylinder, or circle)")
     index = int(spec.get(_LISTS[kind][1], 0))
     entry = _required(g, kind, index, f"faces.{alias}: ")
     common = dict(group_id=int(g["id"]), group_name=str(g["name"]), quality=_quality(entry))

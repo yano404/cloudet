@@ -5,6 +5,7 @@ reduction session per scan (the 3D drawing is :mod:`cloudet.ui.reduction_overlay
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +45,7 @@ from cloudet.reduction.frame import (
     is_aligned_origin_id,
     transform_record,
 )
-from cloudet.reduction.bind import bind_fit, face_from_groups, fit_entry, parse_fit_key
+from cloudet.reduction.bind import FaceRefused, bind_fit, face_from_groups, fit_entry, parse_fit_key
 from cloudet.reduction import (
     ReductionSession,
     export_reduction_result,
@@ -167,6 +168,7 @@ class ReductionPanel:
     _reduction_key = None
     _reduction_saved_fp = ""
     _reduction_folder = None
+    _unreadable_recipes: set = set()  # recipe.json files that could not be read (kept, not overwritten)
     """Reduction / measure docks and recipe-driven geometry construction."""
 
     def _build_reduction_dock(self):
@@ -1037,7 +1039,7 @@ class ReductionPanel:
         (:func:`cloudet.reduction.bind.face_from_groups`)."""
         try:
             return face_from_groups(alias, spec, self.win.groups, self._reduction_anchor_for_group)
-        except ValueError as e:
+        except FaceRefused as e:  # the recipe names what is not here; other errors are bugs
             raise UserError(str(e)) from e
 
     # ------------------------------------------------------------------
@@ -1082,11 +1084,24 @@ class ReductionPanel:
                 n_ent = self._reduction_load_recipe_path(recipe, confirm=False)
                 note = f", recipe.json ({n_ent} entities)"
             except Exception as e:
-                report_exception(e, "reading recipe.json")
+                if not isinstance(e, (json.JSONDecodeError, UnicodeDecodeError, UserError)):
+                    report_exception(e, "reading recipe.json")  # a file that is not JSON is not a bug
                 note = f", recipe.json skipped ({e})"
+                self._unreadable_recipes = self._unreadable_recipes | {recipe.resolve()}
         self._reduction_refresh_view()
         self._reduction_saved_fp = self._reduction_fingerprint()
         return note
+
+    def _write_recipe(self, path: Path, recipe: dict) -> None:
+        """Write ``recipe`` to ``path``; a recipe.json that could not be read when the scan was opened is
+        first kept beside it (``recipe.unreadable-<time>.json``), not overwritten."""
+        path = Path(path)
+        if path.resolve() in self._unreadable_recipes and path.is_file():
+            kept = path.with_name(f"recipe.unreadable-{time.strftime('%Y%m%d-%H%M%S')}.json")
+            path.replace(kept)
+            self._unreadable_recipes = self._unreadable_recipes - {path.resolve()}
+            self.win.status(f"the unreadable {path.name} was kept as {kept.name}")
+        write_recipe_json(path, recipe)
 
     def reduction_forget_sessions(self) -> None:
         """A new project: no session of the old one is kept."""
@@ -1107,7 +1122,7 @@ class ReductionPanel:
         """Write the unsaved sessions to their scans' ``recipe.json``."""
         self.win.frame_panel.capture_frame_spec()
         for key, session, folder in self.reduction_unsaved():
-            write_recipe_json(Path(folder) / "recipe.json", session.to_recipe())
+            self._write_recipe(Path(folder) / "recipe.json", session.to_recipe())
             fp = self._reduction_fingerprint(session)
             if key == self._reduction_key:
                 self._reduction_saved_fp = fp
@@ -1167,7 +1182,7 @@ class ReductionPanel:
         )
         if not path:
             return
-        write_recipe_json(path, recipe)
+        self._write_recipe(Path(path), recipe)
         if self._reduction_folder is not None and Path(path).resolve() == (Path(self._reduction_folder) / "recipe.json").resolve():
             self._reduction_saved_fp = self._reduction_fingerprint()
         self.win.status(f"saved recipe → {path}")
