@@ -189,98 +189,68 @@ class RenderPanel:
     def _draw_active_box(self, g) -> None:
         """Draw the wire overlay of group ``g``'s active fitted plane / cylinder / circle (from what is
         prepared: a plane's u-v box only once the residual map made its basis)."""
-
         fit = g.get("fit") or {}
-        cylinders = list(fit.get("cylinders") or [])
-        circles = list(fit.get("circles") or [])
-
-        if cylinders:
-            from cloudet.project.schema import cylinder_from_json
-
-            try:
-                cyl = cylinder_from_json(cylinders[0])
-            except (KeyError, TypeError, ValueError):
-                cyl = None
-            if cyl is not None:
-                pts = self.win.full_points[g["indices"]]
-                # Segment length from projected extent along axis.
-                t = (pts - cyl.point) @ cyl.direction
-                t0, t1 = float(np.min(t)), float(np.max(t))
-                if t1 - t0 < 1.0:
-                    t0, t1 = -50.0, 50.0
-                p0 = cyl.point + t0 * cyl.direction
-                p1 = cyl.point + t1 * cyl.direction
-                mesh = line_tube_mesh(p0, p1, max(cyl.diameter_mm, 1.0))
-                if self.win.view_frame is not None:
-                    mesh.points = to_view_points(self.win.view_frame, 
-                        np.asarray(mesh.points, dtype=np.float64)
-                    )
-                self.win.plotter.add_mesh(
-                    mesh,
-                    name="active_cylinder_overlay",
-                    style="wireframe",
-                    color="#c45c26",
-                    line_width=1.5,
-                    opacity=0.55,
-                    reset_camera=False,
-                    pickable=False,
-                )
-                return
-
-        if circles:
-            from cloudet.project.schema import circle_from_json
-
-            active_ci = int(self.win._active_circle_index)
-            for entry in circles:
-                try:
-                    cir = circle_from_json(entry)
-                except (KeyError, TypeError, ValueError):
-                    continue
-                ci = int(entry.get("circle_index", 0))
-                n = cir.normal / max(float(np.linalg.norm(cir.normal)), 1e-12)
-                tmp = (
-                    np.array([1.0, 0.0, 0.0])
-                    if abs(n[0]) < 0.9
-                    else np.array([0.0, 1.0, 0.0])
-                )
-                u = np.cross(n, tmp)
-                u /= np.linalg.norm(u)
-                v = np.cross(n, u)
-                theta = np.linspace(0.0, 2.0 * np.pi, 96 if ci == active_ci else 64)
-                r = 0.5 * float(cir.diameter_mm)
-                ring = cir.center + r * (
-                    np.cos(theta)[:, None] * u + np.sin(theta)[:, None] * v
-                )
-                if self.win.view_frame is not None:
-                    ring = to_view_points(self.win.view_frame, ring)
-                poly = pv.lines_from_points(ring, close=True)
-                is_active = ci == active_ci
-                # Active: tube (VTK ignores line_width on polylines). Inactive: thin ring.
-                if is_active:
-                    stroke_mm = max(1.5, 0.025 * float(cir.diameter_mm))
-                    mesh = poly.tube(radius=0.5 * stroke_mm, n_sides=10)
-                    self.win.plotter.add_mesh(
-                        mesh,
-                        name=f"active_circle_overlay_{ci}",
-                        color="#c45c26",
-                        opacity=0.9,
-                        reset_camera=False,
-                        pickable=False,
-                    )
-                else:
-                    self.win.plotter.add_mesh(
-                        poly,
-                        name=f"active_circle_overlay_{ci}",
-                        color="#6a8ec0",
-                        line_width=1.5,
-                        opacity=0.55,
-                        reset_camera=False,
-                        pickable=False,
-                    )
-
-        p = self.win.uv_panel.active_plane_entry()
-        if p is None:
+        if fit.get("cylinders") and self._draw_cylinder_overlay(g, fit["cylinders"][0]):
             return
+        for entry in fit.get("circles") or []:
+            self._draw_circle_overlay(entry, active=int(entry.get("circle_index", 0)) == int(self.win._active_circle_index))
+        p = self.win.uv_panel.active_plane_entry()
+        if p is not None:
+            self._draw_plane_box(p)
+
+    def _to_view(self, mesh):
+        """``mesh`` moved into the view frame (when there is one)."""
+        if self.win.view_frame is not None:
+            mesh.points = to_view_points(self.win.view_frame, np.asarray(mesh.points, dtype=np.float64))
+        return mesh
+
+    def _draw_cylinder_overlay(self, g, entry) -> bool:
+        """The cylinder as a wire tube over its points' extent along the axis; False if it cannot be read."""
+        from cloudet.project.schema import cylinder_from_json
+
+        try:
+            cyl = cylinder_from_json(entry)
+        except (KeyError, TypeError, ValueError):
+            return False
+        t = (self.win.full_points[g["indices"]] - cyl.point) @ cyl.direction
+        t0, t1 = float(np.min(t)), float(np.max(t))
+        if t1 - t0 < 1.0:
+            t0, t1 = -50.0, 50.0
+        mesh = line_tube_mesh(cyl.point + t0 * cyl.direction, cyl.point + t1 * cyl.direction,
+                              max(cyl.diameter_mm, 1.0))
+        self.win.plotter.add_mesh(self._to_view(mesh), name="active_cylinder_overlay", style="wireframe",
+                                  color="#c45c26", line_width=1.5, opacity=0.55, reset_camera=False, pickable=False)
+        return True
+
+    def _draw_circle_overlay(self, entry, *, active: bool) -> None:
+        """A circle as a ring: the active one a tube (VTK ignores line_width on polylines), others thin."""
+        from cloudet.project.schema import circle_from_json
+
+        try:
+            cir = circle_from_json(entry)
+        except (KeyError, TypeError, ValueError):
+            return
+        ci = int(entry.get("circle_index", 0))
+        n = cir.normal / max(float(np.linalg.norm(cir.normal)), 1e-12)
+        u = np.cross(n, np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0]))
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        theta = np.linspace(0.0, 2.0 * np.pi, 96 if active else 64)
+        ring = cir.center + 0.5 * float(cir.diameter_mm) * (np.cos(theta)[:, None] * u + np.sin(theta)[:, None] * v)
+        if self.win.view_frame is not None:
+            ring = to_view_points(self.win.view_frame, ring)
+        poly = pv.lines_from_points(ring, close=True)
+        name = f"active_circle_overlay_{ci}"
+        if active:
+            stroke_mm = max(1.5, 0.025 * float(cir.diameter_mm))
+            self.win.plotter.add_mesh(poly.tube(radius=0.5 * stroke_mm, n_sides=10), name=name, color="#c45c26",
+                                      opacity=0.9, reset_camera=False, pickable=False)
+        else:
+            self.win.plotter.add_mesh(poly, name=name, color="#6a8ec0", line_width=1.5, opacity=0.55,
+                                      reset_camera=False, pickable=False)
+
+    def _draw_plane_box(self, p) -> None:
+        """The active plane's u–v box (the residual map's minimal rectangle, padded; its height ±3 MAD)."""
         basis = self.win.aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
         if basis.get("basis") != "minrect" or "lo" not in basis or "hi" not in basis:
             return
@@ -294,32 +264,15 @@ class RenderPanel:
         if float(np.dot(np.cross(u_ax, v_ax), n_ax)) < 0:
             v_ax = -v_ax
             lo[1], hi[1] = -hi[1], -lo[1]
-        span = np.maximum(hi - lo, 1e-6)
-        pad = np.maximum(0.01 * span, 0.2)
-        mad = float(p.get("mad_sigma_mm", 0.05))
-        pad[2] = max(float(pad[2]), 3.0 * mad, 0.15)
-        lo = lo - pad
-        hi = hi + pad
-        box = pv.Box(bounds=(float(lo[0]), float(hi[0]),
-                             float(lo[1]), float(hi[1]),
-                             float(lo[2]), float(hi[2])))
+        pad = np.maximum(0.01 * np.maximum(hi - lo, 1e-6), 0.2)
+        pad[2] = max(float(pad[2]), 3.0 * float(p.get("mad_sigma_mm", 0.05)), 0.15)
+        lo, hi = lo - pad, hi + pad
+        box = pv.Box(bounds=(float(lo[0]), float(hi[0]), float(lo[1]), float(hi[1]), float(lo[2]), float(hi[2])))
         tf = np.eye(4, dtype=np.float64)
-        tf[:3, 0] = u_ax
-        tf[:3, 1] = v_ax
-        tf[:3, 2] = n_ax
-        tf[:3, 3] = center
+        tf[:3, 0], tf[:3, 1], tf[:3, 2], tf[:3, 3] = u_ax, v_ax, n_ax, center
         box.transform(tf, inplace=True)
-        if self.win.view_frame is not None:
-            box.points = to_view_points(self.win.view_frame, np.asarray(box.points, dtype=np.float64))
-        self.win.plotter.add_mesh(
-            box,
-            name="active_plane_bbox",
-            style="wireframe",
-            color="#1a4a9a",
-            line_width=2.5,
-            reset_camera=False,
-            pickable=False,
-        )
+        self.win.plotter.add_mesh(self._to_view(box), name="active_plane_bbox", style="wireframe", color="#1a4a9a",
+                                  line_width=2.5, reset_camera=False, pickable=False)
 
     def _sync_group_actors(self) -> bool:
         """Add, remove or redraw group actors so they match the open scan's groups.

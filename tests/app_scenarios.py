@@ -577,6 +577,37 @@ def reduce_panel_actions(tmp: Path) -> None:
     assert (tmp / "geometry_recipe.json").is_file()
     assert QFileDialog is not None and not win.errors, win.errors
 
+
+def marker_overlays(tmp: Path) -> None:
+    """Register draws the open scan's markers (cone crosses and points, their names) and those of a scan
+    shown with it; Names off drops the names; Measure draws none."""
+    from cloudet.registration import MarkerSet, Observation, save_markers
+
+    root = _multi_project(tmp, np.random.default_rng(3))
+    save_markers(root, MarkerSet([Observation("scan_a", "T1", (10.0, 10.0, 0.0)),
+                                  Observation("scan_a", "T2", (150.0, 10.0, 0.0)),
+                                  Observation("scan_b", "T1", (12.0, 10.0, 0.0))]))
+    win = _window(root)
+    sp = win.scans_panel
+    sp.ms_choose("scan_a")
+    APP.processEvents()
+
+    def names():
+        return {str(n) for n in win.plotter.actors if str(n).startswith("ms_overlay_")}
+
+    mine = {"ms_overlay_cone_scan_a", "ms_overlay_cone_pt_scan_a"}
+    assert mine <= names() and any(n.startswith("ms_overlay_lbl_scan_a") for n in names()), sorted(names())
+    assert not any("scan_b" in n for n in names())
+    sp._ms_overlay_ids.add("scan_b")  # shown with the open scan: its cloud and its markers
+    win.guard(sp._ms_draw_overlays, busy=False)
+    assert {"ms_overlay_scan_b", "ms_overlay_cone_pt_scan_b"} <= names(), sorted(names())
+    sp.sc_names_cb.setChecked(False)
+    assert not any(n.startswith("ms_overlay_lbl_") for n in names()), sorted(names())
+    sp.ms_set_phase("measure")
+    APP.processEvents()
+    assert not any(n.startswith("ms_overlay_cone") for n in names()), sorted(names())
+    assert not win.errors, win.errors
+
 def active_plane_box(tmp: Path) -> None:
     """The active fitted plane is outlined in the 3D view (its u–v box), and follows the active group."""
     win = _window(_multi_project(tmp, np.random.default_rng(5)))

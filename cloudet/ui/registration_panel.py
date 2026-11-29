@@ -480,7 +480,39 @@ class RegistrationPanel:
         title.setObjectName("sectionTitle")
         lay.addWidget(title)
         self.rg_inputs: dict[str, QWidget] = {}
+        lay.addLayout(self._rg_build_use_row())
+        lay.addLayout(self._rg_build_reference_row())
+        lay.addLayout(self._rg_build_buttons())
+        self.rg_progress = QProgressBar()
+        self.rg_progress.setRange(0, 1000)
+        self.rg_progress.setTextVisible(True)
+        self.rg_progress.hide()
+        lay.addWidget(self.rg_progress)
+        self.rg_summary = QLabel("")
+        self.rg_summary.setObjectName("muted")
+        self.rg_summary.setWordWrap(True)
+        self.rg_summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(self.rg_summary)
 
+        self.rg_tabs = QTabWidget()
+        self.rg_tabs.setDocumentMode(True)
+        self.rg_tabs.addTab(self._rg_build_scans_tab(), "Scans")
+        self.rg_tabs.addTab(self._rg_build_cones_tab(), "Cones")
+        self.rg_tabs.addTab(self._rg_build_stickers_tab(), "Stickers · photogrammetry")
+        self.rg_tabs.addTab(self._rg_build_edges_tab(), "ICP edges")
+        self.rg_tabs.currentChanged.connect(lambda _i: self.win.guard(self._rg_tab_changed, busy=False))
+        lay.addWidget(self.rg_tabs, 1)
+
+        dock.setWidget(w)
+        dock.setMinimumWidth(320)
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.registration_dock = dock
+        if self.win.markers_dock is not None:
+            self.win.tabifyDockWidget(self.win.markers_dock, dock)
+        dock.setVisible(False)
+
+    def _rg_build_use_row(self) -> QHBoxLayout:
+        """Use: a check box per kind of observation."""
         use = QHBoxLayout()
         use.setSpacing(8)
         lab = QLabel("Use")
@@ -494,8 +526,10 @@ class RegistrationPanel:
             use.addWidget(cb)
             self.rg_inputs[name] = cb
         use.addStretch(1)
-        lay.addLayout(use)
+        return use
 
+    def _rg_build_reference_row(self) -> QHBoxLayout:
+        """Reference (a scan, or the photogrammetry frame) and Variance components."""
         ref = QHBoxLayout()
         lab = QLabel("Reference")
         self._rg_ref_tip = (
@@ -515,8 +549,10 @@ class RegistrationPanel:
         vc.toggled.connect(lambda _=None: self._rg_on_form_changed())
         self.rg_inputs["variance_components"] = vc
         ref.addWidget(vc)
-        lay.addLayout(ref)
+        return ref
 
+    def _rg_build_buttons(self) -> QHBoxLayout:
+        """Compute edges, Cancel, Adjust, Restore previous, Check."""
         btns = QHBoxLayout()
         self.rg_edges_btn = QPushButton("Compute edges")
         self.rg_edges_btn.setObjectName("primaryBtn")
@@ -555,34 +591,7 @@ class RegistrationPanel:
         self.rg_check_btn.clicked.connect(lambda: self.win.guard(self._rg_check, busy=False))
         btns.addWidget(self.rg_check_btn)
         btns.addStretch(1)
-        lay.addLayout(btns)
-        self.rg_progress = QProgressBar()
-        self.rg_progress.setRange(0, 1000)
-        self.rg_progress.setTextVisible(True)
-        self.rg_progress.hide()
-        lay.addWidget(self.rg_progress)
-        self.rg_summary = QLabel("")
-        self.rg_summary.setObjectName("muted")
-        self.rg_summary.setWordWrap(True)
-        self.rg_summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        lay.addWidget(self.rg_summary)
-
-        self.rg_tabs = QTabWidget()
-        self.rg_tabs.setDocumentMode(True)
-        self.rg_tabs.addTab(self._rg_build_scans_tab(), "Scans")
-        self.rg_tabs.addTab(self._rg_build_cones_tab(), "Cones")
-        self.rg_tabs.addTab(self._rg_build_stickers_tab(), "Stickers · photogrammetry")
-        self.rg_tabs.addTab(self._rg_build_edges_tab(), "ICP edges")
-        self.rg_tabs.currentChanged.connect(lambda _i: self.win.guard(self._rg_tab_changed, busy=False))
-        lay.addWidget(self.rg_tabs, 1)
-
-        dock.setWidget(w)
-        dock.setMinimumWidth(320)
-        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.win.registration_dock = dock
-        if self.win.markers_dock is not None:
-            self.win.tabifyDockWidget(self.win.markers_dock, dock)
-        dock.setVisible(False)
+        return btns
 
     def _rg_table(self, columns) -> QTableWidget:
         t = QTableWidget(0, len(columns))
@@ -1123,7 +1132,24 @@ class RegistrationPanel:
         doc = self._rg_tested_doc() or {}
         markers = self._rg_markers()
         rows, unmatched = tables.sticker_rows(doc, markers, points, res, tables.marker_positions(doc, markers))
-        if points is None and not parts:
+        self.rg_photo_summary.setText("  ".join(parts + self._rg_stickers_summary(doc, points, res, bool(parts))))
+        t = self.rg_photo_tree
+        t.setSortingEnabled(False)
+        t.clear()
+        for row in rows:
+            self._rg_sticker_item(t, row)
+        if unmatched:
+            self._rg_unmatched_items(t, unmatched)
+        t.setSortingEnabled(True)
+        _fit_columns(t)
+        n_match = 0 if res is None else len(res.used_pairs())
+        self.rg_tabs.setTabText(2, f"Stickers · photogrammetry ({len(rows)}, {n_match} matched)")
+
+    def _rg_stickers_summary(self, doc: dict, points, res, failed: bool) -> list[str]:
+        """The Stickers tab's summary: the photogrammetry points, the matches, how the adjustment used them,
+        the leave-one-out tests. ``failed``: reading the photogrammetry failed (already said)."""
+        parts = []
+        if points is None and not failed:
             parts.append("No photogrammetry points (Import CSV…).")
         elif points is not None:
             # the same lines as `cloudet photogrammetry import` prints, from the saved points
@@ -1159,70 +1185,66 @@ class RegistrationPanel:
                          f"{_suspects(cp)} of {cp['tested']} photogrammetry points"
                          + (f"; sticker observations: {_suspects(cs)} of {cs['tested']} tested" if cs["tested"] else "")
                          + " (sort by Judgement; double-click a row to exclude its pair).")
-        self.rg_photo_summary.setText("  ".join(parts))
+        return parts
 
-        t = self.rg_photo_tree
-        t.setSortingEnabled(False)
-        t.clear()
-        for row in rows:
-            top = _TreeItem(t)
-            top.setData(0, Qt.UserRole, ("sticker", row.name, None))
-            used = [o for o in row.obs if o.used]
-            p = row.photo
-            excluded = p is not None and p.state == "excluded"
-            _set(top, SC["Sticker"], row.name)
-            _set(top, SC["Seen by"], ", ".join(o.scan for o in row.obs), len(row.obs))
-            n = _largest(o.normal_um for o in used)
-            tg = _largest(o.tangent_um for o in used)
-            _set(top, SC["Residual normal µm"], _num(n, "{:+.0f}"), n, right=True)
-            _set(top, SC["Residual in face µm"], _num(tg, "{:.0f}"), tg, right=True)
+    def _rg_sticker_item(self, t, row) -> None:
+        """A sticker's row (its photogrammetry point, the largest residuals) and one child per scan seeing it."""
+        top = _TreeItem(t)
+        top.setData(0, Qt.UserRole, ("sticker", row.name, None))
+        used = [o for o in row.obs if o.used]
+        p = row.photo
+        excluded = p is not None and p.state == "excluded"
+        _set(top, SC["Sticker"], row.name)
+        _set(top, SC["Seen by"], ", ".join(o.scan for o in row.obs), len(row.obs))
+        n = _largest(o.normal_um for o in used)
+        tg = _largest(o.tangent_um for o in used)
+        _set(top, SC["Residual normal µm"], _num(n, "{:+.0f}"), n, right=True)
+        _set(top, SC["Residual in face µm"], _num(tg, "{:.0f}"), tg, right=True)
+        if p is not None:
+            top.setData(0, PHOTO_ROLE, p.name)
+            _set(top, SC["Photogrammetry point"], p.name, grey=excluded)
+            _set(top, SC["Distance at match µm"], _num(p.distance_um, "{:.0f}"), p.distance_um, grey=excluded, right=True)
+            _set(top, SC["Photogrammetry residual normal µm"], _num(p.normal_um, "{:+.0f}"), p.normal_um, grey=excluded, right=True)
+            _set(top, SC["Photogrammetry residual in face µm"], _num(p.tangent_um, "{:.0f}"), p.tangent_um, grey=excluded, right=True)
+            _set(top, SC["State"], p.state, grey=excluded)
+            size = (None if p.normal_um is None or p.tangent_um is None
+                    else float(np.hypot(p.normal_um, p.tangent_um)))
+            _set(top, SC["|Residual| µm"], _num(size, "{:.0f}"), size, grey=excluded, right=True)
+            if not excluded:
+                _judge(top, SC["Judgement"], p.test)
+        for o in row.obs:
+            ch = _TreeItem(top)
+            ch.setData(0, Qt.UserRole, ("sticker", row.name, o.scan))
+            _set(ch, SC["Sticker"], o.scan, grey=not o.used, tip="This scan's observation of the sticker")
             if p is not None:
-                top.setData(0, PHOTO_ROLE, p.name)
-                _set(top, SC["Photogrammetry point"], p.name, grey=excluded)
-                _set(top, SC["Distance at match µm"], _num(p.distance_um, "{:.0f}"), p.distance_um, grey=excluded, right=True)
-                _set(top, SC["Photogrammetry residual normal µm"], _num(p.normal_um, "{:+.0f}"), p.normal_um, grey=excluded, right=True)
-                _set(top, SC["Photogrammetry residual in face µm"], _num(p.tangent_um, "{:.0f}"), p.tangent_um, grey=excluded, right=True)
-                _set(top, SC["State"], p.state, grey=excluded)
-                size = (None if p.normal_um is None or p.tangent_um is None
-                        else float(np.hypot(p.normal_um, p.tangent_um)))
-                _set(top, SC["|Residual| µm"], _num(size, "{:.0f}"), size, grey=excluded, right=True)
-                if not excluded:
-                    _judge(top, SC["Judgement"], p.test)
-            for o in row.obs:
-                ch = _TreeItem(top)
-                ch.setData(0, Qt.UserRole, ("sticker", row.name, o.scan))
-                _set(ch, SC["Sticker"], o.scan, grey=not o.used, tip="This scan's observation of the sticker")
-                if p is not None:
-                    ch.setData(0, PHOTO_ROLE, p.name)
-                _set(ch, SC["Seen by"], o.scan + ("" if o.used else " (not used)"), grey=not o.used)
-                _set(ch, SC["Residual normal µm"], _num(o.normal_um, "{:+.0f}"), o.normal_um, right=True)
-                _set(ch, SC["Residual in face µm"], _num(o.tangent_um, "{:.0f}"), o.tangent_um, right=True)
-                _set(ch, SC["|Residual| µm"], _num(o.residual_um if o.used else None, "{:.0f}"), o.residual_um,
-                     right=True)
-                if o.used:
-                    _judge(ch, SC["Judgement"], o.test)
-        if unmatched:
-            grp = _TreeItem(t)
-            grp.setData(0, LAST_ROLE, True)
-            grp.setData(0, Qt.UserRole, ("unmatched", None, None))
-            tip = (f"{len(unmatched)} photogrammetry points no sticker was paired with (open: each point under "
-                   "Photo point, the nearest sticker under Sticker, their distance under Match dist.).")
-            _set(grp, SC["Sticker"], "Unmatched", tip=tip)  # short: the first column stays narrow at 1240 px
-            _set(grp, SC["Photogrammetry point"], f"{len(unmatched)} point{'' if len(unmatched) == 1 else 's'}", len(unmatched), tip=tip)
-            f = QFont()
-            f.setItalic(True)
-            grp.setFont(0, f)
-            for u in unmatched:
-                ch = _TreeItem(grp)
-                ch.setData(0, Qt.UserRole, ("unmatched", u.nearest, u.name))
-                _set(ch, SC["Sticker"], u.nearest or "", tip="The nearest sticker")
-                _set(ch, SC["Photogrammetry point"], u.name)
-                d = None if u.distance_mm is None else u.distance_mm * 1e3
-                _set(ch, SC["Distance at match µm"], _num(d, "{:.0f}"), d, right=True, tip="Distance to the nearest sticker")
-        t.setSortingEnabled(True)
-        _fit_columns(t)
-        n_match = 0 if res is None else len(res.used_pairs())
-        self.rg_tabs.setTabText(2, f"Stickers · photogrammetry ({len(rows)}, {n_match} matched)")
+                ch.setData(0, PHOTO_ROLE, p.name)
+            _set(ch, SC["Seen by"], o.scan + ("" if o.used else " (not used)"), grey=not o.used)
+            _set(ch, SC["Residual normal µm"], _num(o.normal_um, "{:+.0f}"), o.normal_um, right=True)
+            _set(ch, SC["Residual in face µm"], _num(o.tangent_um, "{:.0f}"), o.tangent_um, right=True)
+            _set(ch, SC["|Residual| µm"], _num(o.residual_um if o.used else None, "{:.0f}"), o.residual_um,
+                 right=True)
+            if o.used:
+                _judge(ch, SC["Judgement"], o.test)
+
+    def _rg_unmatched_items(self, t, unmatched) -> None:
+        """The photogrammetry points no sticker was paired with, under one "Unmatched" row."""
+        grp = _TreeItem(t)
+        grp.setData(0, LAST_ROLE, True)
+        grp.setData(0, Qt.UserRole, ("unmatched", None, None))
+        tip = (f"{len(unmatched)} photogrammetry points no sticker was paired with (open: each point under "
+               "Photo point, the nearest sticker under Sticker, their distance under Match dist.).")
+        _set(grp, SC["Sticker"], "Unmatched", tip=tip)  # short: the first column stays narrow at 1240 px
+        _set(grp, SC["Photogrammetry point"], f"{len(unmatched)} point{'' if len(unmatched) == 1 else 's'}", len(unmatched), tip=tip)
+        f = QFont()
+        f.setItalic(True)
+        grp.setFont(0, f)
+        for u in unmatched:
+            ch = _TreeItem(grp)
+            ch.setData(0, Qt.UserRole, ("unmatched", u.nearest, u.name))
+            _set(ch, SC["Sticker"], u.nearest or "", tip="The nearest sticker")
+            _set(ch, SC["Photogrammetry point"], u.name)
+            d = None if u.distance_mm is None else u.distance_mm * 1e3
+            _set(ch, SC["Distance at match µm"], _num(d, "{:.0f}"), d, right=True, tip="Distance to the nearest sticker")
 
     def _rg_fill_summary(self) -> None:
         doc = self.win.registration_doc

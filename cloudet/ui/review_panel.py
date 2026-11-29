@@ -746,7 +746,6 @@ class ReviewPanel:
 
     def build_dock(self) -> None:
         import pyqtgraph as pg
-        from cloudet.ui.qt_helpers import make_vtk_view
 
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         dock = QDockWidget("Review", self.win)
@@ -757,7 +756,25 @@ class ReviewPanel:
         outer = QVBoxLayout(w)
         outer.setContentsMargins(6, 4, 6, 4)
         outer.setSpacing(4)
-        # the pick's row
+        outer.addLayout(self._build_pick_row())
+        # the zoomed view | the projection, its two sections and the legend
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        body.addLayout(self._build_zoom_column(), 2)
+        right = QVBoxLayout()
+        right.addLayout(self._build_map_controls())
+        right.addLayout(self._build_plots(pg), 1)
+        body.addLayout(right, 3)
+        outer.addLayout(body, 1)
+        dock.setWidget(w)
+        self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        self.win.review_dock = dock
+        dock.visibilityChanged.connect(lambda shown: None if shown or not self.swapped else self.set_swapped(False))
+        dock.setVisible(False)
+        self._show()
+
+    def _build_pick_row(self) -> QHBoxLayout:
+        """The pick's row: the P badge, the depth steps, "P from all scans", what was picked, stale."""
         band = QHBoxLayout()
         badge = QLabel(" P  pick a face ")
         badge.setStyleSheet("border: 1px solid palette(mid); border-radius: 4px; font-weight: 600;")
@@ -791,17 +808,18 @@ class ReviewPanel:
         self.stale_label.setObjectName("badgeWarn")
         self.stale_label.setVisible(False)
         band.addWidget(self.stale_label)
-        outer.addLayout(band)
-        # the zoomed view | the projection, its two sections and the legend
-        body = QHBoxLayout()
-        body.setSpacing(8)
+        return band
+
+    def _build_zoom_column(self) -> QVBoxLayout:
+        """The zoomed view and its controls (right-aligned above it, in the smaller text)."""
+        from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
+        from cloudet.ui.qt_helpers import make_vtk_view
+
         left = QVBoxLayout()
         zh = QHBoxLayout()  # the zoomed view's controls, right-aligned above it, in the smaller text (1a7a920)
         zh.setSpacing(4)
         zh.addStretch(1)
         self.k_combo = QComboBox()
-        from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
-
         for k in ZOOMS:
             self.k_combo.addItem(f"heights ×{k}", k)
         self.k_combo.setCurrentIndex(list(ZOOMS).index(100))
@@ -852,8 +870,10 @@ class ReviewPanel:
         self._zoom_style()
         self.zoom_host_lay.addWidget(self.zoom)
         left.addWidget(self.zoom_host, 1)
-        body.addLayout(left, 2)
-        right = QVBoxLayout()
+        return left
+
+    def _build_map_controls(self) -> QHBoxLayout:
+        """Above the 2D map: the section lines' steps, the band and the median's length."""
         ph = QHBoxLayout()
         ph.setSpacing(4)
         ph.addStretch(1)
@@ -893,7 +913,10 @@ class ReviewPanel:
                                     "length along the line")
         self.smooth_spin.valueChanged.connect(lambda v: self.win.guard(lambda: self._smooth_changed(v), busy=False))
         ph.addWidget(self.smooth_spin)
-        right.addLayout(ph)
+        return ph
+
+    def _build_plots(self, pg) -> QGridLayout:
+        """The 2D map (the projection), its horizontal and vertical sections (sharing u and v) and the legend."""
         self.plots = QGridLayout()
         self.plots.setSpacing(2)
         self.proj_plot = pg.PlotWidget()
@@ -943,15 +966,7 @@ class ReviewPanel:
         self.plots.setRowStretch(1, MAP_SHARE[1])
         self.plots.setColumnStretch(0, MAP_SHARE[0])
         self.plots.setColumnStretch(1, MAP_SHARE[1])
-        right.addLayout(self.plots, 1)
-        body.addLayout(right, 3)
-        outer.addLayout(body, 1)
-        dock.setWidget(w)
-        self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
-        self.win.review_dock = dock
-        dock.visibilityChanged.connect(lambda shown: None if shown or not self.swapped else self.set_swapped(False))
-        dock.setVisible(False)
-        self._show()
+        return self.plots
 
     def _zoom_style(self) -> None:
         """The zoomed view: parallel projection; the face's normal stays up on the screen; the mouse turns

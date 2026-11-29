@@ -1204,71 +1204,10 @@ class MultiScanPanel:
 
         if register:
             for sid in marker_sids:
-                color = self.ms_scan_color(sid)
                 M = self._ms_overlay_matrix(sid)
-                if M is None and self.sc_reg_cb.isChecked() and sid != self.win.open_scan:
-                    if sid not in unplaced:
-                        unplaced.append(sid)
-
-                def place(xyz, M=M):
-                    return to_view_points(self.win.view_frame, 
-                        xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3]
-                    )
-
-                label_pts: list[np.ndarray] = []
-                label_txt: list[str] = []
-
-                pts, lines, centers, labels = _rings(self._ms_sticker_circles(sid))
-                if pts is not None:
-                    ring = pv.PolyData(place(pts))
-                    ring.lines = lines
-                    name = f"ms_overlay_cir_{sid}"
-                    self.win.plotter.add_mesh(
-                        ring, name=name, color=color, line_width=2.0,
-                        reset_camera=False, pickable=False,
-                    )
-                    self._ms_overlay_actors.append(name)
-                    for c, lab in zip(centers, labels):
-                        label_pts.append(c)
-                        label_txt.append(f"{sid}:{lab}")
-
-                cones = self._ms_cone_observations(sid)
-                if cones:
-                    cxyz = np.asarray([o.xyz for o in cones], dtype=np.float64)
-                    cross_pts, cross_lines = _cone_axes(cxyz)
-                    if cross_pts is not None:
-                        cross = pv.PolyData(place(cross_pts))
-                        cross.lines = cross_lines
-                        name = f"ms_overlay_cone_{sid}"
-                        self.win.plotter.add_mesh(
-                            cross, name=name, color=color, line_width=2.5,
-                            reset_camera=False, pickable=False,
-                        )
-                        self._ms_overlay_actors.append(name)
-                    name = f"ms_overlay_cone_pt_{sid}"
-                    self.win.plotter.add_points(
-                        place(cxyz),
-                        name=name, color=color,
-                        point_size=max(10.0, float(v.active_point_size) * 2.0),
-                        render_points_as_spheres=True,
-                        reset_camera=False, pickable=False,
-                    )
-                    self._ms_overlay_actors.append(name)
-                    for o in cones:
-                        label_pts.append(np.asarray(o.xyz, dtype=np.float64))
-                        label_txt.append(f"{sid}:{o.marker}")
-
-                if names_on and label_pts:
-                    name = f"ms_overlay_lbl_{sid}"
-                    self.win.plotter.add_point_labels(
-                        place(np.vstack(label_pts)),
-                        label_txt,
-                        name=name,
-                        # Black on light clouds; scan tint is for rings/points only.
-                        font_size=11, text_color="black", show_points=False, shape=None,
-                        always_visible=True, reset_camera=False,
-                    )
-                    self._ms_overlay_actors.append(name)
+                if M is None and self.sc_reg_cb.isChecked() and sid != self.win.open_scan and sid not in unplaced:
+                    unplaced.append(sid)
+                self._ms_draw_scan_markers(sid, M, names_on=names_on)
 
         if unplaced:
             self.win.status(f"not in the last registration (shown as exported): {', '.join(unplaced)}")
@@ -1276,6 +1215,51 @@ class MultiScanPanel:
             self.win.plotter.reset_camera()
         if render:
             self.win.plotter.render()
+
+    def _ms_draw_scan_markers(self, sid: str, M, *, names_on: bool) -> None:
+        """Scan ``sid``'s sticker rings, cone crosses and points, and their names, in its colour
+        (``M``: the scan's registration, None: shown as exported)."""
+        color = self.ms_scan_color(sid)
+        v = self.win.settings.view
+
+        def place(xyz):
+            return to_view_points(self.win.view_frame, xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3])
+
+        def add(kind, mesh, **kw):
+            name = f"ms_overlay_{kind}_{sid}"
+            if kind == "cone_pt":
+                self.win.plotter.add_points(mesh, name=name, reset_camera=False, pickable=False, **kw)
+            else:
+                self.win.plotter.add_mesh(mesh, name=name, reset_camera=False, pickable=False, **kw)
+            self._ms_overlay_actors.append(name)
+
+        label_pts: list[np.ndarray] = []
+        label_txt: list[str] = []
+        pts, lines, centers, labels = _rings(self._ms_sticker_circles(sid))
+        if pts is not None:
+            ring = pv.PolyData(place(pts))
+            ring.lines = lines
+            add("cir", ring, color=color, line_width=2.0)
+            label_pts += list(centers)
+            label_txt += [f"{sid}:{lab}" for lab in labels]
+        cones = self._ms_cone_observations(sid)
+        if cones:
+            cxyz = np.asarray([o.xyz for o in cones], dtype=np.float64)
+            cross_pts, cross_lines = _cone_axes(cxyz)
+            if cross_pts is not None:
+                cross = pv.PolyData(place(cross_pts))
+                cross.lines = cross_lines
+                add("cone", cross, color=color, line_width=2.5)
+            add("cone_pt", place(cxyz), color=color, point_size=max(10.0, float(v.active_point_size) * 2.0),
+                render_points_as_spheres=True)
+            label_pts += [np.asarray(o.xyz, dtype=np.float64) for o in cones]
+            label_txt += [f"{sid}:{o.marker}" for o in cones]
+        if names_on and label_pts:
+            name = f"ms_overlay_lbl_{sid}"
+            self.win.plotter.add_point_labels(  # black on light clouds; the scan's tint is for rings and points
+                place(np.vstack(label_pts)), label_txt, name=name, font_size=11, text_color="black",
+                show_points=False, shape=None, always_visible=True, reset_camera=False)
+            self._ms_overlay_actors.append(name)
 
     # ------------------------------------------------------------------
     # Markers dock
@@ -1306,7 +1290,31 @@ class MultiScanPanel:
         summary_row.addWidget(self.mk_summary, stretch=1)
         summary_row.addWidget(self.mk_warn_btn)
         lay.addLayout(summary_row)
+        lay.addLayout(self._markers_build_filter_row())
+        self.mk_table = QTableWidget(0, len(MARKER_COLUMNS))
+        self.mk_table.setHorizontalHeaderLabels(list(MARKER_COLUMNS))
+        self.mk_table.verticalHeader().setVisible(False)
+        self.mk_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.mk_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.mk_table.setSortingEnabled(True)
+        self.mk_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.mk_table.setToolTip("Double-click: a sticker opens its scan and circle; "
+                                 "another class opens Enter markers… at that row.")
+        self.mk_table.cellDoubleClicked.connect(
+            lambda r, _c: self.win.guard(lambda: self._markers_open_row(r)))
+        lay.addWidget(self.mk_table, stretch=1)
+        lay.addLayout(self._markers_build_buttons())
 
+        dock.setWidget(w)
+        dock.setMinimumWidth(340)
+        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.win.markers_dock = dock
+        if self.win.uv_dock is not None:
+            self.win.tabifyDockWidget(self.win.uv_dock, dock)
+        dock.setVisible(False)
+
+    def _markers_build_filter_row(self) -> QHBoxLayout:
+        """Φ, σ, include warned (what is exported) and Class (what is shown)."""
         row = QHBoxLayout()
         row.addWidget(QLabel("Φ (mm)"))
         self.mk_diam_spin = QDoubleSpinBox()
@@ -1334,24 +1342,13 @@ class MultiScanPanel:
         self.mk_class_combo.currentIndexChanged.connect(
             lambda _=None: self.win.guard(self._markers_fill, busy=False))
         row.addWidget(self.mk_class_combo)
-        lay.addLayout(row)
         for wdg in (self.mk_diam_spin, self.mk_sigma_spin):
             wdg.valueChanged.connect(lambda _=None: self.win.guard(lambda: self._markers_refresh(), busy=False))
         self.mk_warned_cb.toggled.connect(lambda _=None: self.win.guard(lambda: self._markers_refresh(), busy=False))
+        return row
 
-        self.mk_table = QTableWidget(0, len(MARKER_COLUMNS))
-        self.mk_table.setHorizontalHeaderLabels(list(MARKER_COLUMNS))
-        self.mk_table.verticalHeader().setVisible(False)
-        self.mk_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.mk_table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.mk_table.setSortingEnabled(True)
-        self.mk_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.mk_table.setToolTip("Double-click: a sticker opens its scan and circle; "
-                                 "another class opens Enter markers… at that row.")
-        self.mk_table.cellDoubleClicked.connect(
-            lambda r, _c: self.win.guard(lambda: self._markers_open_row(r)))
-        lay.addWidget(self.mk_table, stretch=1)
-
+    def _markers_build_buttons(self) -> QHBoxLayout:
+        """Refresh, Enter markers…, Measure marker points, Export markers…"""
         btns = QHBoxLayout()
         refresh = QPushButton("Refresh")
         refresh.setObjectName("secondaryBtn")
@@ -1384,15 +1381,7 @@ class MultiScanPanel:
         )
         self.mk_export_btn.clicked.connect(lambda: self.win.guard(self._markers_export))
         btns.addWidget(self.mk_export_btn)
-        lay.addLayout(btns)
-
-        dock.setWidget(w)
-        dock.setMinimumWidth(340)
-        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.win.markers_dock = dock
-        if self.win.uv_dock is not None:
-            self.win.tabifyDockWidget(self.win.uv_dock, dock)
-        dock.setVisible(False)
+        return btns
 
     def _markers_table(self):
         sids = self.project_scan_ids()
