@@ -1,36 +1,37 @@
-"""Register: how the surfaces of the shown scans lie against one picked face (design notes §3, §5, v2.1).
+"""Register: how the surfaces of the shown scans lie against each other on one picked face
+(design notes §3, §4; v2.6: every scan alike).
 
 For a pick on the registered view (read only: source clouds, ``transforms.json``, ``covariance.npz``):
 
-* S: the picked point's scan. Its source points around the pick are read in a cube (``CUBE_MM`` on a
-  side, registered frame: :class:`CropCache`), never the whole cloud;
-* face F: the region Mark's pick takes there (``pick_plane_region`` with the project's
-  ``settings.detection``; not saved); datum P: the plane of that pick;
-* n: P's normal facing the camera at the pick (+ near, − far); u: the camera's right projected on P,
-  v = n × u (the screen's up); origin: the pick's foot on P;
-* bins of 5 mm in u, v; the range: the bins with F's points; h_S: per bin, the median height of F's
-  points above P (n); bins with fewer than 10 points: no value;
-* every scan seeing the face, S included (v2.1): its points in the range's bins, within ±3 mm of P,
-  whose local surface is within 10° of n (:func:`band_points`). Each point's height h above P is
-  what the pictures show (the zoomed points at k × h, the section's points);
-* for each scan s other than S: h_s per bin; d_s = h_s − h_S, and its summary
-  (:func:`gap_summary`): the median of the gaps to S in the same bins,
-  bins, spread, tilt, predicted 1σ (with δ). For S: the spread (mad) of its points' heights;
-* a section (:func:`point_section`): every scan's points within ±band of a line along u or v,
-  their heights, and a moving median along the line of the same points.
+* the scan the pick landed on gives only the seed: Mark's pick on its points around the pick
+  (``pick_plane_region``, the project's ``settings.detection``; a cube read, never the whole cloud);
+* every other shown scan seeing that pick is read within ±10 mm of its plane and picked as Mark does,
+  from its point on the seed's pick nearest the pick; a pick within 10° is the same face
+  (:func:`scan_region`);
+* face F (:func:`common_face`): P the mean of the scans' own planes (each fitted to its pick, weighted
+  by the bins it covers); n facing the camera, u the camera's right on P, v = n × u; the range: the
+  union of the picks' 5 mm bins. It does not depend on which scan's point was picked;
+* each scan's height per bin h_s: from its pick's points, or from its band points (within ±3 mm of
+  P, local surface within 10° of n: :func:`band_points`) when it has no pick;
+* d_s per bin = h_s − the median of the other scans' h there; its summary (:func:`compare_scans`):
+  the median, bins, spread, tilt, the predicted 1σ from the poses of the scans it combines (with δ)
+  and how many of it; and each scan's one-to-one gaps to every other scan;
+* a section (:func:`point_section`): every scan's points within ±band of a line along u or v, their
+  heights, and a moving median along the line of the same points.
 
 GUI-independent; ``cloudet face-gap`` writes json and pictures with the same functions.
 """
 
 from __future__ import annotations
 
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from cloudet.registration.propagate import PoseCovariance, gap_pose_variance, scan_block
+from cloudet.registration.propagate import PoseCovariance, scan_block
 from cloudet.registration.scans import scan_cloud_path
 
 BIN_MM = 5.0  # the bins over the face (mm)
@@ -39,10 +40,10 @@ MAX_ANGLE_DEG = 10.0  # their local surface within this angle of the face's norm
 MIN_POINTS = 10  # a bin's median with fewer points: none
 FEW_BINS = 20  # a gap over fewer bins: "few bins"
 
-__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "region_gap", "scan_region", "union_face", "PointSection", "band_points", "datum_words",
+__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "common_face", "compare_scans", "scan_heights", "scan_region", "spread_per_bin", "PointSection", "band_points", "datum_words",
            "face_gap_project", "gap_summary", "local_normals_exact",
-           "line_extent", "mean_plane", "on_mean_plane", "scan_plane",
-           "height_range", "moving_median", "pick_face", "shown_points", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
+           "line_extent", "scan_plane",
+           "height_range", "moving_median", "pick_face", "shown_points", "point_section", "seen_count", "step_line", "thin", "words",
            "ZOOMS"]
 
 CUBE_MM = 1500.0  # the cube read around a pick (a side)
@@ -308,12 +309,26 @@ class CropCache:
 # --------------------------------------------------------------------------- the gap of one scan
 
 
+def _combination(pose: PoseCovariance, coeffs: dict) -> np.ndarray:
+    """The 6 × 6 pose covariance of Σ c_s · (scan s's twist): Σ_s Σ_t c_s c_t C[s, t] (cross blocks included)."""
+    Q = np.zeros((6, 6))
+    for s, cs in coeffs.items():
+        for t, ct in coeffs.items():
+            if cs and ct:
+                Q += cs * ct * scan_block(pose, s, t, include_cross=True)
+    return Q
+
+
 def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: float, origin, n, u, v, *, a: str,
-                b: str, pose: PoseCovariance | None, delta_mm: float, block_mm: float, n_points_b: int) -> dict:
-    """The summary of one gap d = h_b − h_a over the bins (mm, nan without a value): count, median,
-    spread (1.4826 MAD), the tilt difference (robust linear fit over u, v), the predicted 1σ at the
-    bins' centre along n from a's and b's relative pose covariance (cross blocks included) and with
-    each scan's surface error δ (common within a block_mm square); the same for the tilt."""
+                b: str, pose: PoseCovariance | None, delta_mm: float, block_mm: float, n_points_b: int,
+                coeffs: dict | None = None) -> dict:
+    """The summary of one gap d over the bins (mm, nan without a value): count, median, spread (1.4826
+    MAD), the tilt difference (robust linear fit over u, v), the predicted 1σ at the bins' centre along
+    n from the pose covariance of the scans d combines (cross blocks included) and with each scan's
+    surface error δ (common within a block_mm square); the same for the tilt. d combines the scans'
+    heights as ``coeffs`` ({scan: c}, d = Σ c_s h_s); default d = h_b − h_a."""
+    coeffs = {b: 1.0, a: -1.0} if coeffs is None else dict(coeffs)
+    c2 = float(sum(c * c for c in coeffs.values()))
     origin, n, u, v = (np.asarray(x, dtype=np.float64) for x in (origin, n, u, v))
     has = np.isfinite(d)
     out: dict = {"n_bins": int(has.sum()), "few_bins": bool(has.sum() < FEW_BINS)}
@@ -341,16 +356,17 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
     centre = origin + cu.mean() * u + cv.mean() * v
     out["centre"] = centre.tolist()
     if pose is not None:
-        var = gap_pose_variance(centre, centre, n, pose, b, a)
+        jc = np.r_[np.cross(centre - pose.origin, n), n]
+        Q = _combination(pose, coeffs)
+        var = max(float(jc @ Q @ jc), 0.0)
         out["sigma_um"] = float(np.sqrt(var)) * 1e3
-        out["sigma_delta_um"] = float(np.sqrt(var + 2 * delta_mm ** 2)) * 1e3
+        out["sigma_delta_um"] = float(np.sqrt(var + c2 * delta_mm ** 2)) * 1e3
         if "tilt_urad" in out:
             # the fit's 3 × 3 covariance only: L (3 × N) times the bins' gap covariance, never N × N
             L = np.linalg.pinv(X[use])
             C = np.c_[cu, cv][use]
             P3 = origin + C[:, :1] * u + C[:, 1:] * v
             J = np.c_[np.cross(P3 - pose.origin, n), np.tile(n, (len(P3), 1))]  # gap per bin over the pose (6)
-            Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
             LJ = L @ J
             Cg = LJ @ Q @ LJ.T
             # each scan's surface error δ, common within a block_mm square: sum L's columns per square
@@ -358,7 +374,7 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
             _u, ids = np.unique(cell, axis=0, return_inverse=True)
             W = np.zeros((3, len(_u)))
             np.add.at(W.T, ids.ravel(), L.T)
-            Cgd = Cg + 2 * delta_mm ** 2 * (W @ W.T)
+            Cgd = Cg + c2 * delta_mm ** 2 * (W @ W.T)
             for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_delta_urad", Cgd)):
                 out[name] = float(np.sqrt(max(np.linalg.eigvalsh(M[1:, 1:]).max(), 0.0))) * 1e6
     return out
@@ -652,48 +668,6 @@ def _bin_keys(uvh: np.ndarray, bin_mm: float) -> np.ndarray:
     return (i + off) << 32 | (j + off)
 
 
-def union_face(base: Face, regions: dict, refused: dict | None = None, *, min_points: int = MIN_POINTS) -> Face:
-    """The face whose range is the union of S's pick (``base``) and the other scans' picks (``regions``):
-    P, u, v and the origin are S's; h_S per bin from S's pick (none where only others' picks reach);
-    ``owners`` says which bins each pick covers. With no region, the range and h_S are S's pick's."""
-    off = 1 << 20
-    b = base.bin_mm
-    own = {base.scan: _bin_keys(base.uvh, b)}
-    for sid, reg in regions.items():
-        own[sid] = _bin_keys(reg.uvh, b)
-    keys = np.unique(np.concatenate(list(own.values()))) if own else np.zeros(0, dtype=np.int64)
-    pos = np.searchsorted(keys, own[base.scan])
-    h = _bin_medians_dense(pos, base.uvh[:, 2], len(keys), min_points)
-    owners = {}
-    for sid, k in own.items():
-        m = np.zeros(len(keys), dtype=bool)
-        m[np.searchsorted(keys, k)] = True
-        owners[sid] = m
-    from dataclasses import replace as _replace
-
-    root = base.base if base.base is not None else base
-    return _replace(root, bins_i=(keys >> 32) - off, bins_j=(keys & 0xFFFFFFFF) - off, h=h, regions=dict(regions),
-                    owners=owners, refused=dict(refused or {}), base=root)
-
-
-def region_gap(face: Face, region: Region, *, pose=None, delta_mm: float = 0.05, block_mm: float = 100.0,
-               min_points: int = MIN_POINTS) -> Gap:
-    """A scan with its own pick of the face: h_s per bin from its pick's points, d_s = h_s − h_S in the
-    bins both have, the summary as :func:`scan_gap`'s, and its pick's size and spread."""
-    pos = _positions(face, region.uvh)
-    keep = pos >= 0
-    uvh, idx, pos = region.uvh[keep], np.asarray(region.index)[keep], pos[keep]
-    h = _bin_medians_dense(pos, uvh[:, 2], len(face.bins_i), min_points)
-    d = h - face.h
-    s = gap_summary(d, face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v, a=face.scan,
-                    b=region.scan, pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh))
-    if "median_um" in s:
-        s["words"] = words(s["median_um"])
-    s["n_points"] = int(len(uvh))
-    s["region"] = region_size(face, region.scan, len(uvh), region.mad_um)
-    return Gap(region.scan, h, d, uvh, idx, s)
-
-
 def region_size(face: Face, scan: str, n_points: int, mad_um: float) -> dict:
     """A pick's size in the range (its bins, points) and its spread about its own plane."""
     m = face.owners.get(scan)
@@ -712,12 +686,154 @@ def _positions(face: Face, uvh: np.ndarray) -> np.ndarray:
     return pos
 
 
+# --------------------------------------------------------------------------- every scan alike (v2.6)
+
+
+def common_face(base: Face, regions: dict, refused: dict | None = None, *, view_dir=None, view_up=None,
+                min_points: int = MIN_POINTS) -> Face:
+    """The face as every seeing scan alike sees it (v2.6): the picks of all of them (``base``: the pick
+    of the scan the pick landed on, only the seed; ``regions``: the others' picks, in base's u, v, h).
+    P: the mean of the scans' own planes, each fitted to its pick (:func:`scan_plane`) and weighted by
+    the 5 mm bins its pick covers; n facing the camera, u the camera's right on P, v = n × u; the origin:
+    the foot on P of the centroid of all the picks' points; the range: the union of the picks' bins.
+    None of it depends on which scan's point was picked (only on the picks, the camera and P).
+    ``h`` is the median of the scans' heights per bin (set by :func:`compare_scans`)."""
+    b = base.bin_mm
+    picks = {base.scan: base.uvh, **{sid: r.uvh for sid, r in regions.items()}}
+    planes, bins = {}, {}
+    for sid, uvh in picks.items():
+        fit = scan_plane(uvh)
+        if fit is not None:
+            planes[sid], bins[sid] = fit, int(len(np.unique(_bin_keys(uvh, b))))
+    if not planes:  # no pick large enough for a plane of its own: the seed's pick's plane
+        planes[base.scan], bins[base.scan] = (np.array([0.0, 0.0, 1.0]), 0.0), 1
+    total = float(sum(bins.values()))
+    w = {sid: bins[sid] / total for sid in planes}
+    allp = np.concatenate(list(picks.values()))
+    c_u, c_v = float(allp[:, 0].mean()), float(allp[:, 1].mean())
+    n_l = np.sum([w[sid] * nrm for sid, (nrm, _) in planes.items()], axis=0)
+    n_l /= np.linalg.norm(n_l)
+    h_c = float(sum(w[sid] * (h0 - (nrm[0] * c_u + nrm[1] * c_v) / nrm[2]) for sid, (nrm, h0) in planes.items()))
+    axes = np.vstack([base.u, base.v, base.n])  # base's u, v, h → world
+    n_w = n_l @ axes
+    centroid = base.to_world(c_u, c_v, float(allp[:, 2].mean()))
+    on_p = base.to_world(c_u, c_v, h_c)  # a point on P
+    vd, up = (base.camera if base.camera else (None, None)) if view_dir is None else (view_dir, view_up)
+    if vd is None:
+        vd, up = -base.n, base.v
+    n, u, v = _axes(n_w, None, vd, up)
+    origin = centroid - float((centroid - on_p) @ n) * n
+
+    def moved(uvh):
+        r = base.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - origin
+        return np.c_[r @ u, r @ v, r @ n]
+
+    picks = {sid: moved(uvh) for sid, uvh in picks.items()}
+    new_regions = {sid: Region(r.scan, picks[sid], r.index, r.mad_um, r.angle_deg, r.seed_h_mm)
+                   for sid, r in regions.items()}
+    off = 1 << 20
+    own = {sid: _bin_keys(uvh, b) for sid, uvh in picks.items()}
+    keys = np.unique(np.concatenate(list(own.values())))
+    owners = {}
+    for sid, k in own.items():
+        owners[sid] = np.zeros(len(keys), dtype=bool)
+        owners[sid][np.searchsorted(keys, k)] = True
+    root = base.base if base.base is not None else base
+    return Face(root.scan, root.seed, origin, n, u, v, b, root.n_points, root.mad_um, root.beyond,
+                (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, np.full(len(keys), np.nan), picks[base.scan], root.index,
+                (np.asarray(vd, float), np.asarray(up, float)), tuple(planes), tuple(w[sid] for sid in planes),
+                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root)
+
+
+def scan_heights(face: Face, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:
+    """A scan's height per range bin: the median of its points' h (nan with fewer than ``min_points``)."""
+    pos = _positions(face, uvh)
+    keep = pos >= 0
+    return _bin_medians_dense(pos[keep], uvh[keep, 2], len(face.bins_i), min_points)
+
+
+def compare_scans(face: Face, seen: dict, *, pose=None, delta_mm: float = 0.05, block_mm: float = 100.0):
+    """Every scan against the others (v2.6). ``seen``: {scan: (its points on the face (u, v, h), their
+    vertex numbers, "pick" | "band", its pick's mad µm or None)}. Per scan s: h_s per bin; d_s(bin) =
+    h_s − the median of the other scans' h in that bin (where at least one other has one); its summary
+    (:func:`gap_summary`: the median of d_s, its bins, spread, tilt; the predicted 1σ from the pose
+    covariance of s and the others as d_s combines them, δ included; and |median| / that 1σ), and the
+    one-to-one gaps to each other scan (``summary["pairs"]``: h_s − h_t in their common bins).
+    Returns (the face with h the median of every scan's h per bin, {scan: Gap})."""
+    from dataclasses import replace as _replace
+
+    H = {sid: scan_heights(face, uvh) for sid, (uvh, _idx, _k, _m) in seen.items()}
+    order = list(H)
+    M = np.vstack([H[s] for s in order]) if order else np.zeros((0, len(face.bins_i)))
+    valid = np.isfinite(M)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
+        consensus = np.nanmedian(np.where(valid, M, np.nan), axis=0) if len(order) else np.full(len(face.bins_i), np.nan)
+    geo = (face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v)
+    out = {}
+    for k, s in enumerate(order):
+        others = [j for j in range(len(order)) if j != k]
+        d = np.full(len(face.bins_i), np.nan)
+        coeffs = {s: 1.0}
+        if others:
+            sub = np.where(valid[others], M[others], np.nan)
+            m_bin = valid[others].sum(axis=0)
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
+                med = np.nanmedian(sub, axis=0)
+            has = valid[k] & (m_bin > 0)
+            d[has] = H[s][has] - med[has]
+            if has.any():  # d_s as a combination of the scans' heights (the median taken as the mean)
+                for j in others:
+                    coeffs[order[j]] = -float(np.mean(valid[j, has] / m_bin[has]))
+        uvh, idx, kind, mad = seen[s]
+        summ = gap_summary(d, *geo, a=s, b=s, pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh),
+                           coeffs=coeffs)
+        if "median_um" in summ:
+            summ["words"] = words(summ["median_um"])
+            if summ.get("sigma_delta_um"):
+                summ["times_sigma"] = abs(summ["median_um"]) / summ["sigma_delta_um"]
+        summ["n_points"] = int(len(uvh))
+        summ["points"] = kind
+        if kind == "pick":
+            summ["region"] = region_size(face, s, len(uvh), mad)
+        pairs = {}
+        for j in others:
+            t = order[j]
+            dd = H[s] - H[t]
+            if np.isfinite(dd).any():
+                ps = gap_summary(dd, *geo, a=t, b=s, pose=pose, delta_mm=delta_mm, block_mm=block_mm,
+                                 n_points_b=len(uvh))
+                pairs[t] = {k2: ps[k2] for k2 in ("median_um", "n_bins", "sigma_um", "sigma_delta_um", "few_bins")
+                            if k2 in ps}
+        summ["pairs"] = pairs
+        out[s] = Gap(s, H[s], d, uvh, idx, summ)
+    return _replace(face, h=consensus), out
+
+
+def spread_per_bin(gaps) -> np.ndarray:
+    """Per range bin, how far the scans' heights there lie apart: max − min of h over the scans with a
+    value (nan where fewer than two have one)."""
+    gaps = list(gaps)
+    if not gaps:
+        return np.zeros(0)
+    M = np.vstack([g.h for g in gaps])
+    ok = np.isfinite(M)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
+        hi = np.nanmax(np.where(ok, M, np.nan), axis=0)
+        lo = np.nanmin(np.where(ok, M, np.nan), axis=0)
+    out = hi - lo
+    out[ok.sum(axis=0) < 2] = np.nan
+    return out
+
+
 # --------------------------------------------------------------------------- one scan against the face
 
 
 @dataclass(frozen=True)
 class Gap:
-    """One scan's points on the face: s against S, or S itself (``summary["reference"]``)."""
+    """One scan on the face: its heights per bin, d against the other scans, the points drawn."""
 
     scan: str
     h: np.ndarray  # h_s per range bin (mm; nan without a value)
@@ -730,9 +846,6 @@ class Gap:
     def has(self) -> np.ndarray:
         return np.isfinite(self.d)
 
-    @property
-    def reference(self) -> bool:
-        return bool(self.summary.get("reference"))
 
 
 def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
@@ -772,37 +885,6 @@ def _bins_of(face: Face, uvh: np.ndarray, min_points: int, pos: np.ndarray | Non
     return _bin_medians_dense(pos, uvh[:, 2], len(face.bins_i), min_points)
 
 
-def scan_gap(face: Face, points_reg: np.ndarray, index: np.ndarray, *, scan: str, pose=None, delta_mm: float = 0.05,
-             block_mm: float = 100.0, band_mm: float = BAND_MM, max_angle_deg: float = MAX_ANGLE_DEG,
-             min_points: int = MIN_POINTS) -> Gap:
-    """s's surface against the face (§3): its points near P in the range, facing as n; h_s, d_s, summary.
-    Depends on the face and s only (adding another scan leaves it as it is)."""
-    uvh, idx, pos = band_points(face, points_reg, index, band_mm=band_mm, max_angle_deg=max_angle_deg, with_bins=True)
-    h = _bins_of(face, uvh, min_points, pos)
-    d = h - face.h
-    s = gap_summary(d, face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v, a=face.scan, b=scan,
-                    pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh))
-    if "median_um" in s:
-        s["words"] = words(s["median_um"])
-    s["n_points"] = int(len(uvh))
-    return Gap(scan, h, d, uvh, idx, s)
-
-
-def reference_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
-                     max_angle_deg: float = MAX_ANGLE_DEG, min_points: int = MIN_POINTS) -> Gap:
-    """S's own points on the face, chosen as every other scan's (:func:`band_points`): how far they lie
-    from P (unevenness, layers, steps). Summary: their number and the spread (1.4826 MAD) of their heights."""
-    from cloudet.core.plane import mad_sigma
-
-    uvh, idx, pos = band_points(face, points_reg, index, band_mm=band_mm, max_angle_deg=max_angle_deg, with_bins=True)
-    h = _bins_of(face, uvh, min_points, pos)
-    s = {"reference": True, "n_points": int(len(uvh))}
-    if len(uvh):
-        s["mad_um"] = float(mad_sigma(uvh[:, 2])) * 1e3
-        s["median_um"] = float(np.median(uvh[:, 2])) * 1e3
-    return Gap(face.scan, h, h - face.h, uvh, idx, s)
-
-
 # --------------------------------------------------------------------------- P from every scan (v2.3 D)
 
 MEAN_PLANE_MIN_POINTS = 200  # a scan with fewer points on the face has no plane of its own in the mean
@@ -825,118 +907,15 @@ def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
     return nrm, -d / nrm[2]
 
 
-def mean_plane(face: Face, gaps: dict) -> tuple[np.ndarray, np.ndarray, tuple[str, ...], dict]:
-    """P as the weighted mean of the planes of every scan that sees the face, S included, each fitted
-    to its own points (never one fit to them all: an offset scan's points would be thrown out as
-    outliers), each weighing as much as the face it covers: its number of range bins with a value
-    (v2.3 D; a scan that sees only a narrow strip barely tilts P). Returns (P's normal and a point on
-    it at the range's centre, both in the face's u, v, h; the scans; {scan: (its tilt from P in µrad,
-    its height at the centre in µm, its weight as a fraction, its bins)})."""
-    c_u = float((face.bins_i.mean() + 0.5) * face.bin_mm)
-    c_v = float((face.bins_j.mean() + 0.5) * face.bin_mm)
-    planes, bins = {}, {}
-    union = len(face.owners) > 1  # each scan's own pick (S's too), not its points in the band
-    for sid, g in gaps.items():
-        if g.summary.get("screened") is not None and not len(g.uvh):
-            continue
-        k = int(np.count_nonzero(np.isfinite(g.h)))
-        fit = scan_plane(face.uvh if union and sid == face.scan else g.uvh) if k else None
-        if fit is not None:
-            planes[sid], bins[sid] = fit, k
-    if not planes:
-        raise ValueError("no scan has enough points on the face for a plane of its own")
-    total = float(sum(bins.values()))
-    w = {sid: bins[sid] / total for sid in planes}
-    heights = {sid: h0 - (nrm[0] * c_u + nrm[1] * c_v) / nrm[2] for sid, (nrm, h0) in planes.items()}
-    n = np.sum([w[sid] * nrm for sid, (nrm, _) in planes.items()], axis=0)
-    n /= np.linalg.norm(n)
-    point = np.array([c_u, c_v, float(sum(w[sid] * heights[sid] for sid in planes))])
-    info = {sid: (float(np.arccos(min(1.0, float(nrm @ n)))) * 1e6, (heights[sid] - point[2]) * 1e3, w[sid],
-                  bins[sid]) for sid, (nrm, _h) in planes.items()}
-    return n, point, tuple(planes), info
-
-
-def on_mean_plane(face: Face, gaps: dict, *, pose=None, delta_mm: float = 0.05, block_mm: float = 100.0,
-                  min_points: int = MIN_POINTS) -> tuple[Face, dict, dict]:
-    """The face and every scan's gap with P the mean plane (:func:`mean_plane`) instead of S's: the
-    same points (S's pick, each scan's points on the face) measured from the new P, u kept as near
-    the old as P allows, the origin the old one's foot on P; the range and h_S binned again from S's
-    points; every gap's heights, d and summary made again. Returns (face, gaps, {scan: (tilt µrad,
-    height µm)} of each scan's own plane from P)."""
-    from cloudet.core.plane import mad_sigma
-
-    n_l, c_l, used, info = mean_plane(face, gaps)
-    u_l = np.array([1.0, 0.0, 0.0]) - n_l[0] * n_l
-    u_l /= np.linalg.norm(u_l)
-    v_l = np.cross(n_l, u_l)
-    R = np.vstack([u_l, v_l, n_l])  # rows: the new axes in the old u, v, h
-    o_l = float(c_l @ n_l) * n_l  # the old origin's foot on the new P
-
-    def moved(uvh):
-        return (np.asarray(uvh, dtype=np.float64) - o_l) @ R.T
-
-    axes = np.vstack([face.u, face.v, face.n])  # old u, v, h → world
-    n_w, u_w = n_l @ axes, u_l @ axes
-    v_w = np.cross(n_w, u_w)
-    F = moved(face.uvh)
-    b = face.bin_mm
-    off = 1 << 20
-    regions = {sid: Region(r.scan, moved(r.uvh), r.index, r.mad_um, r.angle_deg, r.seed_h_mm)
-               for sid, r in face.regions.items()}
-    own = {face.scan: _bin_keys(F, b), **{sid: _bin_keys(r.uvh, b) for sid, r in regions.items()}}
-    keys = np.unique(np.concatenate(list(own.values())))  # the range: the union of the picks, binned again
-    h = _bin_medians_dense(np.searchsorted(keys, own[face.scan]), F[:, 2], len(keys), min_points)
-    owners = {}
-    for sid, k in own.items():
-        owners[sid] = np.zeros(len(keys), dtype=bool)
-        owners[sid][np.searchsorted(keys, k)] = True
-    # mad_um stays the pick's spread about its own plane (what "suspect" judges), not about the mean P
-    new = Face(face.scan, face.seed, face.to_world(*o_l), n_w, u_w, v_w, b, face.n_points, face.mad_um, face.beyond, (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, h, F,
-               face.index, face.camera, used, tuple(info[sid][2] for sid in used),
-               regions=regions if face.regions else {}, owners=owners if face.owners else {}, refused=dict(face.refused))
-    grid, i0, j0 = _range_grid(new)
-    out = {}
-    for sid, g in gaps.items():
-        q = moved(g.uvh) if len(g.uvh) else np.zeros((0, 3))
-        gi = np.floor(q[:, 0] / b).astype(np.int64) - i0
-        gj = np.floor(q[:, 1] / b).astype(np.int64) - j0
-        ok = (gi >= 0) & (gi < grid.shape[0]) & (gj >= 0) & (gj < grid.shape[1])
-        p = np.full(len(q), -1, dtype=np.int64)
-        p[ok] = grid[gi[ok], gj[ok]]
-        keep = p >= 0
-        q, idx, p = q[keep], np.asarray(g.index)[keep], p[keep]
-        hs = _bin_medians_dense(p, q[:, 2], len(new.bins_i), min_points)
-        if g.reference:
-            summ = {"reference": True, "n_points": int(len(q))}
-            if len(q):
-                summ["mad_um"] = float(mad_sigma(q[:, 2])) * 1e3
-                summ["median_um"] = float(np.median(q[:, 2])) * 1e3
-            out[sid] = Gap(sid, hs, hs - new.h, q, idx, summ)
-            continue
-        d = hs - new.h
-        summ = gap_summary(d, new.bins_i, new.bins_j, b, new.origin, new.n, new.u, new.v, a=new.scan, b=sid,
-                           pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(q))
-        if "median_um" in summ:
-            summ["words"] = words(summ["median_um"])
-        summ["n_points"] = int(len(q))
-        if "screened" in g.summary:
-            summ["screened"] = g.summary["screened"]
-        if "region" in g.summary:
-            summ["region"] = region_size(new, sid, len(q), g.summary["region"]["mad_um"])
-        if "region_note" in g.summary:
-            summ["region_note"] = g.summary["region_note"]
-        out[sid] = Gap(sid, hs, d, q, idx, summ)
-    return new, out, info
-
-
 def datum_words(face: Face, short: bool = False) -> str:
     """Which plane P is, in words (``short``: without the scans and their weights)."""
-    if not face.datum:
-        return f"P: {face.scan}'s plane"
+    if len(face.datum) <= 1:
+        who = face.datum[0] if face.datum else face.scan
+        return f"P: {who}'s plane (the only scan with a pick)"
     if short:
-        return f"P: the mean of {len(face.datum)} scans' planes"
-    parts = [f"{sid} {w * 100:.0f} %" for sid, w in zip(face.datum, face.datum_weights)] or list(face.datum)
-    return f"P: the mean of {len(face.datum)} scans' planes, weighted by area ({', '.join(parts)})"
+        return f"P: the common plane of {len(face.datum)} scans"
+    parts = [f"{sid} {w * 100:.0f} %" for sid, w in zip(face.datum, face.datum_weights)]
+    return f"P: the common plane of {len(face.datum)} scans' picks, weighted by area ({', '.join(parts)})"
 
 
 # --------------------------------------------------------------------------- sections (points)
@@ -1037,15 +1016,10 @@ def plane_step_um(lo_um: float, hi_um: float, k: float, span_mm: float, *, plane
 
 
 def shown_points(face: Face, gap: Gap) -> tuple[np.ndarray, str]:
-    """What the zoomed view draws of a scan (u, v, h above P) and which points they are: a scan with its
-    own pick of the face (S's pick for S) draws that pick's points, the points the fit used ("pick");
-    another its points within ±3 mm of P passing the local plane test ("band"). The gaps and the
-    legend's numbers are computed as before (S's reference numbers: its band points)."""
-    if gap.reference and len(face.uvh):
-        return face.uvh, "pick"
-    if "region" in gap.summary:
-        return gap.uvh, "pick"
-    return gap.uvh, "band"
+    """What the zoomed view and the sections draw of a scan (u, v, h above P) and which points they are:
+    a scan with its own pick of the face draws that pick's points, the points its plane was fitted to
+    ("pick"); another its points within ±3 mm of P passing the local plane test ("band")."""
+    return gap.uvh, ("pick" if gap.summary.get("points") == "pick" else "band")
 
 
 def thin(n: int, cap: int, key: str = "") -> np.ndarray:
@@ -1080,21 +1054,19 @@ def seen_count(face: Face, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
 def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                      display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None):
-    """S's face at x and every shown scan against it (read only; v2.5, plan B).
+    """The face at x and every shown scan alike on it (read only; v2.6).
 
-    S's pick gives P, u, v. Every other shown, registered scan whose display points see S's pick
+    The scan the pick landed on (``scan``) gives only the seed: Mark's pick on its points (P, u, v
+    provisional). Every other shown, registered scan whose display points see that pick
     (:func:`seen_count`; all of them without ``display``) is read within ±10 mm of P about the pick
-    (:func:`read_pick_slab`, not held) and picked there as Mark does (:func:`scan_region`); the picks
-    taken as this face widen the range to their union
-    (:func:`union_face`). Each scan with its own pick is compared from its pick's points
-    (:func:`region_gap`), a read scan without one from its points in the band (:func:`scan_gap`, the
-    reason in ``summary["region_note"]``), a scan whose display points miss the face is not read.
-    ``face``: the face of an earlier call (same pick): its picks are reused, only new scans are read
-    and picked; ``gaps``: that call's gaps, reused when the range did not change. ``progress(text)``
-    is told each step (from this thread).
-    Returns (face, {scan: Gap} with S's (reference) first, info: {"crop_points", "crop_bytes",
-    "skipped": {scan: why}, "screen": {scan: count}, "read": {scan: "blocks" | "file"},
-    "regions": {scan: size}, "refused": {scan: why}, "seconds": {..}})."""
+    (:func:`read_pick_slab`, not held) and picked there (:func:`scan_region`). The face is then every
+    scan's alike (:func:`common_face`: P the mean of the picks' planes, the range their union) and
+    each scan is compared with the others (:func:`compare_scans`): from its pick's points, or (a read
+    scan without a pick) from its band points over the range; a scan whose display points miss the
+    face is not read. ``face``: an earlier call's face (same pick): its picks are reused, only new
+    scans are read and picked. ``gaps``: not used (kept for callers). ``progress(text)``: each step.
+    Returns (face, {scan: Gap} in the order of ``scan`` then ``scans``, info: {"crop_points",
+    "crop_bytes", "skipped", "screen", "read", "regions", "refused", "seconds"})."""
     import time
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1112,16 +1084,16 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     cache.begin()
     x = np.asarray(x_reg, dtype=np.float64)
     say = progress or (lambda _text: None)
-    gaps = dict(gaps or {})
     skipped, screen, read, secs = {}, {}, {}, {}
     others = [s for s in scans if s != scan]
+    delta, block = float(reg.long_sigma_mm), float(reg.block_mm)
 
-    t0 = time.perf_counter()
-    say(f"reading {scan} around the pick ...")
-    crop_s = cache.get(root, scan, T[scan], x, cube_mm)
-    read[scan] = crop_s.via
-    secs[f"read {scan}"] = time.perf_counter() - t0
     if face is None:
+        t0 = time.perf_counter()
+        say(f"reading {scan} around the pick ...")
+        crop_s = cache.get(root, scan, T[scan], x, cube_mm)
+        read[scan] = crop_s.via
+        secs[f"read {scan}"] = time.perf_counter() - t0
         t1 = time.perf_counter()
         say(f"picking the face on {scan} ...")
         base = pick_face(crop_s.registered(T[scan]), crop_s.index, x, view_dir, view_up, det, scan=scan,
@@ -1157,9 +1129,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
                 if screen[s] < screen_min:
                     continue  # not read: it does not see this face
             todo.append(s)
-        # each new scan's slab about the pick (read one after another), the picks side by side; the slab
-        # is dropped with its pick
-        for k, s in enumerate(todo, 1):
+        for k, s in enumerate(todo, 1):  # each new scan's slab about the pick; the picks side by side
             if s in regions or s in refused:
                 continue
             t = time.perf_counter()
@@ -1178,50 +1148,43 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
             except RegionRefused as e:
                 refused[s] = str(e)
 
-        new = union_face(base, {s: regions[s] for s in others if s in regions}, refused)
-        same = face is not None and len(new.bins_i) == len(face.bins_i) and set(new.regions) == set(face.regions)
         say("comparing the scans on the face ...")
-        jobs = {}
-        if same and scan in gaps:
-            out = {scan: gaps[scan]}
-        else:
-            out = {}
-            jobs[scan] = timed(f"points {scan}", lambda: reference_points(new, crop_s.registered(T[scan]), crop_s.index))
+        new = common_face(base, {s: regions[s] for s in others if s in regions}, refused,
+                          view_dir=view_dir, view_up=view_up)
+        seen = {scan: (new.uvh, np.asarray(base.index), "pick", base.mad_um)}
+        bands = {}
         for s in others:
-            if s in skipped:
-                continue
-            if same and s in gaps:
-                out[s] = gaps[s]
-                continue
             if s in new.regions:
-                jobs[s] = timed(f"points {s}", region_gap, new, new.regions[s], pose=pose,
-                                delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm))
-            elif s in todo:  # read, without its own pick: its points in the band over the range, as before
+                r = new.regions[s]
+                seen[s] = (r.uvh, np.asarray(r.index), "pick", r.mad_um)
+            elif s in todo:  # read, without its own pick: its points in the band over the range
                 t = time.perf_counter()
                 crop = cache.get_face(root, s, T[s], new, cube_mm)
-                read[s] = crop.via
+                read.setdefault(s, crop.via)
                 secs[f"read {s} (face)"] = time.perf_counter() - t
-                jobs[s] = timed(f"points {s}", lambda c, Ts, name: scan_gap(new, c.registered(Ts), c.index, scan=name,
-                                                                            pose=pose, delta_mm=float(reg.long_sigma_mm),
-                                                                            block_mm=float(reg.block_mm)),
-                                crop, T[s], s)
-            else:  # its display points miss the face: not read
-                g = scan_gap(new, np.zeros((0, 3)), np.zeros(0, dtype=np.int64), scan=s, pose=pose)
-                g.summary["screened"] = screen.get(s, 0)
-                out[s] = g
-        for s, fut in jobs.items():
-            out[s] = fut.result()
-            if s in screen:
-                out[s].summary["screened"] = screen[s]
-            if s in new.refused:
+                bands[s] = timed(f"points {s}", lambda c, Ts: band_points(new, c.registered(Ts), c.index), crop, T[s])
+        for s, fut in bands.items():
+            uvh, idx = fut.result()
+            seen[s] = (uvh, idx, "band", None)
+    seen = {s: seen[s] for s in [scan] + others if s in seen}
+    new, out = compare_scans(new, seen, pose=pose, delta_mm=delta, block_mm=block)
+    for s in others:
+        if s in skipped or s in out:
+            if s in out and s in new.refused:
                 out[s].summary["region_note"] = new.refused[s]
-    if scan in out:
-        out[scan].summary["region"] = region_size(new, scan, base.n_points, base.mad_um)
+            continue
+        out[s] = Gap(s, np.full(len(new.bins_i), np.nan), np.full(len(new.bins_i), np.nan), np.zeros((0, 3)),
+                     np.zeros(0, dtype=np.int64), {"n_bins": 0, "few_bins": True, "n_points": 0,
+                                                   "note": "this scan does not see this face",
+                                                   "screened": screen.get(s, 0)})
+    for s, n_seen in screen.items():
+        if s in out:
+            out[s].summary["screened"] = n_seen
     order = [scan] + [s for s in scans if s != scan and s in out]
     out = {s: out[s] for s in order if s in out}
     return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
                       "skipped": skipped, "screen": screen, "read": read, "seconds": secs,
-                      "regions": {s: region_size(new, s, len(r.uvh), r.mad_um) for s, r in new.regions.items()},
+                      "regions": {s: out[s].summary["region"] for s in out if "region" in out[s].summary},
                       "refused": dict(new.refused)}
 
 
@@ -1244,28 +1207,21 @@ def default_colour(scan: str, scan_ids) -> str:
 
 
 def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
-    """(scan, text, warn) per scan: the reference first (the spread of its points' heights from the
-    plane), then each other scan's summary number: the median of its gaps to the reference in the same
-    bins, in words, bins, predicted 1σ; "does not see this face"; "few bins"."""
-    gaps = list(gaps)
-    ref = next((g for g in gaps if g.reference), None)
-    if ref is not None and "mad_um" in ref.summary:
-        rows = [(face.scan, f"{face.scan} (reference): {ref.summary['n_points']:,} points on the face, their heights "
-                            f"from the plane: mad {ref.summary['mad_um']:.0f} µm", False)]
-    else:
-        rows = [(face.scan, f"{face.scan} (reference): face of {face.n_points:,} points, mad {face.mad_um:.0f} µm", False)]
+    """(scan, text, warn) per scan: the median of its gaps to the other scans (d_s: its height minus the
+    median of the others' in each bin), its bins, the predicted 1σ and how many of it; "does not see
+    this face"; "few bins"."""
+    rows = []
     for g in gaps:
-        if g.reference:
-            continue
         s = g.summary
         if "median_um" not in s:
-            rows.append((g.scan, f"{g.scan}: {'does not see this face' if s.get('n_points', 0) == 0 else s.get('note', '')}",
-                         True))
+            rows.append((g.scan, f"{g.scan}: {s.get('note', 'no bin it shares with another scan')}", True))
             continue
-        sig = (f", predicted 1σ {s['sigma_um']:.0f} µm (with δ {s['sigma_delta_um']:.0f})" if "sigma_um" in s else "")
-        rows.append((g.scan, f"{g.scan}: {s['median_um']:+.0f} µm {s['words']} — median of its gaps to {face.scan} in the "
-                             f"same {face.bin_mm:g} mm bins ({s['n_bins']:,} bins{sig})"
-                     + ("  few bins" if s["few_bins"] else ""), bool(s["few_bins"])))
+        sig = (f", predicted 1σ {s['sigma_delta_um']:.0f} µm (δ included), {s['times_sigma']:.1f}σ"
+               if "times_sigma" in s else "")
+        pairs = "; ".join(f"vs {t} {q['median_um']:+.0f} µm ({q['n_bins']} bins)" for t, q in s.get("pairs", {}).items())
+        rows.append((g.scan, f"{g.scan}: {s['median_um']:+.0f} µm {s['words']} — median of its gaps to the other scans "
+                             f"({s['n_bins']:,} bins{sig}){'  few bins' if s['few_bins'] else ''}"
+                             + (f" [{pairs}]" if pairs else ""), bool(s["few_bins"])))
     return rows
 
 
@@ -1277,64 +1233,39 @@ class LegendEntry:
     short: str
     detail: str
     warn: bool = False
-    reference: bool = False
 
 
 def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
-    """The legend: one row per scan that sees the face (the reference first: its points and the mad of
-    their heights from the plane; every other scan: the median of its gaps to the reference in words,
-    and its bins), and the scans that do not see the face (not given rows)."""
-    gaps = list(gaps)
-    ref = next((g for g in gaps if g.reference), None)
-    if ref is not None and "mad_um" in ref.summary:
-        n, mad = ref.summary["n_points"], ref.summary["mad_um"]
-        detail = (f"{face.scan}, the reference: {n:,} of its points on the face (within ±3 mm of the plane, normals "
-                  f"within 10° and its local surface flat to 0.3 mm in 10 mm cells: the band points); mad of their "
-                  f"heights from the plane {mad:.0f} µm. The plane is fitted to Mark's pick ({face.n_points:,} points, "
-                  f"mad {face.mad_um:.0f} µm about it): the zoomed view draws the pick's points.")
-    else:
-        n, mad = face.n_points, face.mad_um
-        detail = f"{face.scan}, the reference: Mark's pick of {n:,} points, mad {mad:.0f} µm about its plane."
-    short = f"reference · {n / 1e6:.2f} M points · mad {mad:.0f} µm"
-    if len(face.owners) > 1 and ref is not None and "region" in ref.summary:  # the range: the union of the picks
-        rs = ref.summary["region"]
-        short += f" · pick {rs['bins']:,} of {len(face.bins_i):,} bins"
-        detail += (f" The range is the union of the picks of {len(face.owners)} scans ({len(face.bins_i):,} bins); "
-                   f"{face.scan}'s own pick covers {rs['bins']:,} of them ({rs['points']:,} points, mad "
-                   f"{rs['mad_um']:.0f} µm). Gaps are taken in the bins {face.scan}'s pick and the other scan's both have.")
-    if face.datum and ref is not None and "median_um" in ref.summary:  # P is the mean plane: S sits off it
-        short = f"reference · {ref.summary['median_um']:+.0f} µm from P · mad {mad:.0f} µm"
-        detail += (f" P is the mean of {len(face.datum)} scans' planes ({', '.join(face.datum)}), each fitted to "
-                   f"its own points and weighted by the range bins it covers; {face.scan}'s points lie "
-                   f"{ref.summary['median_um']:+.0f} µm from it (median).")
-    rows = [LegendEntry(face.scan, short, detail, reference=True)]
-    unseen = []
+    """The legend (v2.6, every scan alike): one row per scan that shares bins with another scan: the
+    median of d_s (its height minus the median of the other scans' in each bin), its bins, the predicted
+    1σ and how many of it; the detail: what the points are, its pick, and its one-to-one gaps to each
+    other scan. Returns (rows, the scans that do not see the face or share no bin)."""
+    rows, unseen = [], []
     for g in gaps:
-        if g.reference:
-            continue
         s = g.summary
         if "median_um" not in s:
             unseen.append(g.scan)
             continue
         side = "behind" if s["median_um"] < 0 else "in front"
-        sig = (f" Predicted 1σ of the gap from the registration: {s['sigma_um']:.0f} µm "
-               f"(with δ {s['sigma_delta_um']:.0f} µm)." if "sigma_um" in s else "")
-        few = " Few bins: the number is not reliable." if s["few_bins"] else ""
         short = f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins"
-        if "region" in s:
-            rs = s["region"]
-            short += f" · pick {rs['bins']:,} bins, mad {rs['mad_um']:.0f} µm"
-            own = (f" Its own pick of the face: {rs['bins']:,} bins, {rs['points']:,} points, mad {rs['mad_um']:.0f} µm "
-                   "about its own plane; its heights come from that pick.")
-        elif "region_note" in s:
-            short += " · own pick not used"
-            own = f" Its own pick was not taken as this face ({s['region_note']}); its points within ±3 mm of P are used."
-        else:
-            own = ""
+        if "times_sigma" in s:
+            short += f" · 1σ {s['sigma_delta_um']:.0f} µm ({s['times_sigma']:.1f}σ)"
+        pts = (f"its own pick of the face ({s['region']['bins']:,} bins, {s['n_points']:,} points, mad "
+               f"{s['region']['mad_um']:.0f} µm about its own plane)" if s.get("points") == "pick" else
+               f"its {s['n_points']:,} points within ±3 mm of P passing the local plane test (no pick of its own"
+               + (f": {s['region_note']}" if "region_note" in s else "") + ")")
+        sig = (f" Predicted 1σ from the poses of {g.scan} and the scans it is compared with: {s['sigma_um']:.0f} µm, "
+               f"{s['sigma_delta_um']:.0f} µm with δ; the median is {s['times_sigma']:.1f} times that."
+               if "times_sigma" in s else "")
+        pairs = "".join(f"\n  vs {t}: {q['median_um']:+.0f} µm in {q['n_bins']:,} common bins"
+                        + (f", 1σ {q['sigma_delta_um']:.0f} µm" if "sigma_delta_um" in q else "")
+                        for t, q in s.get("pairs", {}).items())
+        few = " Few bins: the number is not reliable." if s["few_bins"] else ""
         rows.append(LegendEntry(
             g.scan, short,
-            f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median of its gaps to {face.scan} in the same "
-            f"{face.bin_mm:g} mm bins ({s['n_bins']:,} bins, {len(g.uvh):,} points).{sig}{few}{own}",
+            f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its height "
+            f"minus the median of the other scans' heights in the same {face.bin_mm:g} mm bin. Its heights: {pts}."
+            f"{sig}{few}\nOne to one (its height minus the other's, the median over their common bins):{pairs}",
             warn=bool(s["few_bins"])))
     return rows, unseen
 
@@ -1360,7 +1291,7 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
                   stem: str | None = None, shown_points: int = 60_000) -> list[Path]:
     """The pictures of the GUI's Review: the zoomed points (every scan's, S's included, heights × k), the
     projection with the section's band and the section's points along it (sharing the axis), and json.
-    ``gaps``: every scan's :class:`Gap`, S's (reference) among them; ``at_mm``: the line's place
+    ``gaps``: every scan's :class:`Gap`; ``at_mm``: the line's place
     (default: through the pick)."""
     import json
 
@@ -1373,7 +1304,7 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     out.mkdir(parents=True, exist_ok=True)
     stem = stem or f"face_{face.scan}"
     gaps = list(gaps)
-    order = [g.scan for g in gaps if g.reference] + [g.scan for g in gaps if not g.reference]
+    order = [g.scan for g in gaps]
     if at_mm is None:
         r = face.seed - face.origin
         at_mm = float(r @ (face.v if along == "u" else face.u))
@@ -1402,7 +1333,7 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     ax.set_xlabel("u (mm), right in the view")
     ax.set_ylabel("v (mm), up in the view")
     ax.set_zlabel(f"height × {k} (mm on screen = µm × {k}/1000)")
-    ax.set_title(f"×{k}: every scan's points on {face.scan}'s face, height from the plane × {k} (up = nearer to you)\n"
+    ax.set_title(f"×{k}: every scan's points on the face, height from P × {k} (up = nearer to you)\n"
                  + "\n".join(t for _s, t, _w in legend), fontsize=7)
     ax.view_init(elev=10, azim=-80)  # low: the layers lie one above another on the picture
     ax.legend(fontsize=7, loc="upper left", markerscale=10)
@@ -1415,14 +1346,15 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
         fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     else:
         fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(13, 7), sharey=True, gridspec_kw={"width_ratios": [3, 2]})
+    spread = spread_per_bin(gaps) * 1e3  # µm: how far the scans' heights lie apart in each bin
     for i0, j0 in zip(face.bins_i, face.bins_j):
         ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color="#dddddd", lw=0))
-    for g in gaps:
-        if g.reference:
-            continue
-        m = g.has
-        for i0, j0 in zip(face.bins_i[m], face.bins_j[m]):
-            ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color=colours[g.scan], alpha=0.35, lw=0))
+    ok = np.isfinite(spread)
+    if ok.any():
+        sc = ax0.scatter((face.bins_i[ok] + 0.5) * b, (face.bins_j[ok] + 0.5) * b, c=spread[ok], marker="s",
+                         s=max(2.0, 4000.0 / max(len(face.bins_i), 1)), cmap="viridis", lw=0,
+                         vmin=0.0, vmax=float(np.nanpercentile(spread[ok], 98)))
+        fig.colorbar(sc, ax=ax0, label="max − min of the scans' heights in the bin (µm)", shrink=0.8)
     ax0.set_xlim(lo_u - 10, hi_u + 10)
     ax0.set_ylim(lo_v - 10, hi_v + 10)
     ax0.set_aspect("equal", adjustable="box")  # the limits stay (datalim would widen them past the face)
@@ -1432,8 +1364,8 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     ax0.set_ylabel("v (mm), up in the view")
     if along == "v":
         ax0.set_xlabel("u (mm), right in the view")
-    ax0.set_title(f"{face.scan}'s face seen as at the pick (grey: its range; colour: bins a scan sees; "
-                  f"band: the section ±{band_mm:g} mm)", fontsize=9)
+    ax0.set_title(f"the face seen as at the pick (grey: the range, the union of the picks; colour: how far the "
+                  f"scans lie apart; band: the section ±{band_mm:g} mm)", fontsize=9)
     _draw_section(ax1, sec, colours, order, rotated=along == "v")
     if along == "u":
         ax1.set_xlabel("u (mm), right in the view")

@@ -570,6 +570,7 @@ def _run_face_gap(argv: list[str]) -> int:
         SECTION_BAND_MM,
         SMOOTH_MM,
         CropCache,
+        datum_words,
         default_colour,
         face_gap_project,
         save_pictures,
@@ -625,22 +626,25 @@ def _run_face_gap(argv: list[str]) -> int:
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(f"{face.scan}: face of {face.n_points:,} points, mad {face.mad_um:.0f} µm, {len(face.bins_i):,} bins; "
-          f"n {np.round(face.n, 3).tolist()}" + ("  (the face goes beyond the range read)" if face.beyond else ""))
+    print(f"the face (seed: {face.scan}'s pick, {face.n_points:,} points, mad {face.mad_um:.0f} µm): "
+          f"{len(face.bins_i):,} bins; {datum_words(face)}; n {np.round(face.n, 3).tolist()}"
+          + ("  (the seed's pick goes beyond the range read)" if face.beyond else ""))
+    print("each scan: d = its height minus the median of the other scans' in each bin")
     for s, g in gaps.items():
         m = g.summary
-        if g.reference:
-            print(f"  {s} (reference): {m['n_points']:,} points on the face, heights from the plane: mad "
-                  f"{m.get('mad_um', float('nan')):.0f} µm, median {m.get('median_um', float('nan')):+.0f} µm")
-        elif "median_um" in m:
+        if "median_um" in m:
             print(f"  {s}: median {m['median_um']:+.0f} µm {m['words']}, {m['n_bins']} bins, spread {m['spread_um']:.0f} µm, "
                   f"tilt {m.get('tilt_urad', float('nan')):.0f} µrad, predicted 1σ {m.get('sigma_um', float('nan')):.0f} "
-                  f"(with δ {m.get('sigma_delta_um', float('nan')):.0f}) µm" + ("  few bins" if m["few_bins"] else ""))
+                  f"(with δ {m.get('sigma_delta_um', float('nan')):.0f}) µm, {m.get('times_sigma', float('nan')):.1f}σ; "
+                  f"{m['points']} points" + ("  few bins" if m["few_bins"] else ""))
+            for t, q in m.get("pairs", {}).items():
+                print(f"      vs {t}: {q['median_um']:+.0f} µm in {q['n_bins']} common bins, 1σ "
+                      f"{q.get('sigma_delta_um', float('nan')):.0f} µm (with δ)")
         else:
             print(f"  {s}: {m.get('note', '')}")
     for s, why in info["skipped"].items():
         print(f"  {s}: left out ({why})")
-    picks = {face.scan: (gaps[face.scan].summary.get("region") if face.scan in gaps else None), **info.get("regions", {})}
+    picks = info.get("regions", {})
     if len(face.owners) > 1:
         print(f"range: the union of the picks of {', '.join(picks)} ({len(face.bins_i):,} bins)")
     for s, r in picks.items():

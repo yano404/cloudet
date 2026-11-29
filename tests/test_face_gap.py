@@ -14,9 +14,8 @@ from cloudet.registration.face_gap import (
     moving_median,
     pick_face,
     point_section,
+    compare_scans,
     read_crop,
-    reference_points,
-    scan_gap,
     step_line,
     thin,
     words,
@@ -41,11 +40,25 @@ def scene():
     step = _plane(rng, 150_000)
     step[step[:, 0] > 50.0, 2] += 0.4  # a 400 µm step at u = 50
     face = pick_face(S, np.arange(len(S)), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
+    global _SCENE_S
+    _SCENE_S = S
     return S, {"par": par, "tilt": tilt, "step": step}, face
 
 
-def _gap(face, pts, name):
-    return scan_gap(face, pts, np.arange(len(pts)), scan=name)
+_SCENE_S = None
+
+
+def _pair(face, S, pts, name):
+    """S and another scan compared (every scan alike: each one's d is its height minus the other's), from
+    their band points over the face. Returns (the other's Gap, S's Gap)."""
+    us, ids = band_points(face, S, np.arange(len(S)))
+    uo, io = band_points(face, pts, np.arange(len(pts)))
+    _f, gaps = compare_scans(face, {"S": (us, ids, "band", None), name: (uo, io, "band", None)})
+    return gaps[name], gaps["S"]
+
+
+def _gap(face, pts, name, S=None):
+    return _pair(face, _SCENE_S if S is None else S, pts, name)[0]
 
 
 def test_parallel_tilt_and_step_come_back(scene):
@@ -67,11 +80,12 @@ def test_parallel_tilt_and_step_come_back(scene):
 def test_every_picture_comes_from_the_same_points(scene):
     """The zoomed view draws each scan's points (u, v, h); the section's points are those of them
     near its line, its lines their moving median; the bins' medians and the legend's number (the
-    median of the gaps to S in the same bins) come from the same points."""
+    median of d over the bins) come from the same points."""
     S, s, face = scene
-    g = _gap(face, s["step"], "step")
-    ref = reference_points(face, S, np.arange(len(S)))
-    np.testing.assert_array_equal(g.d, g.h - face.h)
+    g, ref = _pair(face, S, s["step"], "step")
+    both = np.isfinite(g.h) & np.isfinite(ref.h)
+    np.testing.assert_array_equal(g.d[both], (g.h - ref.h)[both])  # two scans: d is the one minus the other
+    np.testing.assert_array_equal(ref.d[both], -g.d[both])
     assert g.summary["median_um"] == pytest.approx(float(np.median(g.d[g.has])) * 1e3)
     for along, at in (("u", -12.3), ("u", 0.0), ("v", 31.0)):
         sec = point_section(face, [ref, g], along=along, at_mm=at, band_mm=1.0, smooth_mm=5.0)
@@ -92,36 +106,31 @@ def test_every_picture_comes_from_the_same_points(scene):
     assert g.h[q] == pytest.approx(float(np.median(g.uvh[inb, 2])))
 
 
-def test_the_reference_scans_own_points_show_how_far_they_lie_from_the_plane():
-    """S's points are chosen as every other scan's; their heights keep S's unevenness (here a
-    150 µm bump on a part of the face), which the gaps of the others do not show."""
+def test_a_scans_own_points_show_its_unevenness_and_the_legend_says_what_d_is():
+    """A scan's points keep its own unevenness (here a 150 µm bump on a part of the face) in its
+    section; the legend gives each scan's d (its height minus the other scans' median) with its bins,
+    and its one-to-one gaps on hovering."""
+    from cloudet.registration.face_gap import legend_entries
+
     rng = np.random.default_rng(16)
     S = _plane(rng, 200_000)
     bump = (S[:, 0] > 40) & (S[:, 0] < 80)
     S[bump, 2] += 0.15
     face = pick_face(S, np.arange(len(S)), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
-    ref = reference_points(face, S, np.arange(len(S)))
-    assert ref.reference and ref.scan == "S" and ref.summary["n_points"] > 0.9 * len(S)
+    s_gap, ref = _pair(face, S, S + [0, 0, 0.3], "s")
     sec = point_section(face, [ref], along="u", at_mm=0.0, band_mm=2.0)
     gs, gm = sec.smooth["S"]
     on, off = gm[(gs > 50) & (gs < 70)], gm[((gs > 20) & (gs < 35)) | ((gs > 85) & (gs < 100))]  # both sides
     assert np.nanmedian(on) - np.nanmedian(off) == pytest.approx(150.0, abs=10.0)
-    assert ref.summary["mad_um"] > 10.0  # more than the 10 µm noise: the bump spreads the heights
-    flat = reference_points(*(lambda P: (pick_face(P, np.arange(len(P)), [0, 0, 0], DOWN, NORTH, PickParams(),
-                                                   scan="S"), P, np.arange(len(P))))(_plane(rng, 200_000)))
-    assert flat.summary["mad_um"] == pytest.approx(10.0, abs=1.5)
-    rows = legend_rows(face, [ref, _gap(face, S + [0, 0, 0.3], "s")])
-    assert rows[0][0] == "S" and f"mad {ref.summary['mad_um']:.0f} µm" in rows[0][1]
-    assert "median of its gaps to S in the same 5 mm bins" in rows[1][1]
-    from cloudet.registration.face_gap import legend_entries
-
-    s_gap = _gap(face, S + [0, 0, 0.3], "s")
+    assert s_gap.summary["median_um"] == pytest.approx(300.0, abs=5.0)
+    assert ref.summary["median_um"] == pytest.approx(-300.0, abs=5.0)  # the same gap, seen from S
+    rows = legend_rows(face, [ref, s_gap])
+    assert rows[0][0] == "S" and "median of its gaps to the other scans" in rows[1][1] and "vs S +300 µm" in rows[1][1]
     entries, unseen = legend_entries(face, [ref, s_gap])
-    assert unseen == [] and [e.scan for e in entries] == ["S", "s"] and entries[0].reference
-    assert entries[0].short == f"reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
+    assert unseen == [] and [e.scan for e in entries] == ["S", "s"]
     m = s_gap.summary["median_um"]
-    assert entries[1].short == f"{m:+.0f} µm {'in front' if m > 0 else 'behind'} · {s_gap.summary['n_bins']:,} bins"
-    assert "median of its gaps to S in the same 5 mm bins" in entries[1].detail  # the rest: on hovering
+    assert entries[1].short.startswith(f"{m:+.0f} µm in front · {s_gap.summary['n_bins']:,} bins")
+    assert "vs S: +300 µm" in entries[1].detail and "minus the median of the other scans' heights" in entries[1].detail
 
 
 def test_the_planes_spacing_is_round_and_readable():
@@ -342,7 +351,7 @@ def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, mon
     monkeypatch.setattr(prop, "load_pose_covariance", lambda root: pose)
     monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
     face, gaps, _info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"])
-    assert list(gaps) == ["ref", "other"] and gaps["ref"].reference and gaps["ref"].summary["n_points"] > 0
+    assert list(gaps) == ["ref", "other"] and gaps["ref"].summary["points"] == "pick" and gaps["ref"].summary["n_points"] > 0
     fresh = gaps["other"]
     cache = CropCache()
     cache.get(tmp_path, "other", np.eye(4), [-370.0, 0, 0])  # an earlier pick's crop of s
@@ -425,9 +434,9 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     assert info["screen"]["near"] > 1000 and info["screen"]["away"] == 0
     assert gaps["near"].summary["median_um"] == pytest.approx(400.0, abs=5.0)
     assert gaps["away"].summary["n_points"] == 0 and gaps["away"].summary["screened"] == 0
-    assert "does not see this face" in legend_rows(face, gaps.values())[2][1]
-    rows, unseen = fg.legend_entries(face, [ref_gap for ref_gap in gaps.values()])
-    assert [e.scan for e in rows if not e.reference] == ["near"] and unseen == ["away"]  # no row for "away"
+    assert "does not see this face" in dict((r[0], r[1]) for r in legend_rows(face, gaps.values()))["away"]
+    rows, unseen = fg.legend_entries(face, list(gaps.values()))
+    assert [e.scan for e in rows] == ["ref", "near"] and unseen == ["away"]  # no row for "away"
 
 
 def test_the_dense_grid_sums_are_the_sorted_ones():
@@ -470,11 +479,10 @@ def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path,
     whole = CropCache(use_blocks=False).get_face(tmp_path, "other", T, face)
     slab = CropCache().get_face(tmp_path, "other", T, face)
     assert whole.via == "file" and slab.via == "blocks" and len(slab.index) < len(whole.index) / 2
-    a = scan_gap(face, whole.registered(T), whole.index, scan="other")
-    b = scan_gap(face, slab.registered(T), slab.index, scan="other")
-    np.testing.assert_array_equal(np.sort(a.index), np.sort(b.index))
+    a = _pair(face, S, whole.registered(T), "other")[0]  # read whole: its band points, heights and gaps
+    b = _pair(face, S, slab.registered(T), "other")[0]
     np.testing.assert_allclose(a.h, b.h, rtol=0, atol=2e-5, equal_nan=True)  # 20 nm: float32 about another centre
-    assert a.summary["n_bins"] == b.summary["n_bins"] > 1000
+    assert len(a.uvh) == len(b.uvh) and a.summary["n_bins"] == b.summary["n_bins"] > 1000
     assert a.summary["median_um"] == pytest.approx(b.summary["median_um"], abs=1e-3)
 
 
@@ -534,59 +542,38 @@ def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp
     np.testing.assert_array_equal(np.sort(a), np.sort(b))
 
 
-def test_p_as_the_mean_of_every_scans_plane_keeps_the_gaps_between_scans(scene):
-    """v2.3 D: each scan's own plane, the mean of them (each weighted by the range bins it covers) as
-    P; the scans' gaps to S stay as they were, their heights move by the mean's offset and tilt."""
-    from cloudet.registration.face_gap import datum_words, mean_plane, on_mean_plane
+def test_p_as_the_common_plane_keeps_the_gaps_between_scans(tmp_path, monkeypatch):
+    """P is the mean of the scans' own planes (each its pick, weighted by its bins); the scans' heights
+    move with P but their gaps to each other do not: a parallel +400 µm scan stays 400 µm off another,
+    a scan tilted 200 µrad tilts P by its share."""
+    from cloudet.registration.face_gap import datum_words
 
-    S, s, face = scene
-    tilt = s["tilt"].copy()
-    tilt[:, 2] += 0.3  # +300 µm and 200 µrad about u
-    gaps = {"S": reference_points(face, S, np.arange(len(S))), "par": _gap(face, s["par"], "par"),
-            "tilt": _gap(face, tilt, "tilt")}
-    n, point, used, info = mean_plane(face, gaps)
-    assert used == ("S", "par", "tilt")
-    w = {k: info[k][2] for k in used}
-    assert sum(w.values()) == pytest.approx(1.0)
-    for k in used:
-        assert info[k][3] == np.count_nonzero(np.isfinite(gaps[k].h)) and w[k] == pytest.approx(
-            info[k][3] / sum(info[j][3] for j in used))
-    # heights 0, 400, 300 µm (at the centre), normals tilted 0, 0, 200 µrad: their weighted means
-    assert point[2] * 1e3 == pytest.approx(400 * w["par"] + (300 + 2e-4 * point[1] * 1e3) * w["tilt"], abs=4.0)
-    assert np.degrees(np.arctan2(n[1], n[2])) == pytest.approx(-np.degrees(2e-4 * w["tilt"]), abs=np.degrees(5e-6))
-    assert info["S"][1] == pytest.approx(-point[2] * 1e3, abs=4.0)
-    assert info["tilt"][0] == pytest.approx(200 * (1 - w["tilt"]), abs=8)
-    face2, gaps2, _ = on_mean_plane(face, gaps)
-    assert face2.datum == ("S", "par", "tilt") and face2.datum_weights == tuple(w[k] for k in used)
-    assert "mean of 3 scans" in datum_words(face2) and f"par {w['par'] * 100:.0f} %" in datum_words(face2)
-    assert datum_words(face2, short=True) == "P: the mean of 3 scans' planes"
-    assert datum_words(face) == "P: S's plane"
-    for k in ("par", "tilt"):
-        assert gaps2[k].summary["median_um"] == pytest.approx(gaps[k].summary["median_um"], abs=3.0)
-        assert gaps2[k].summary["tilt_v_urad"] == pytest.approx(gaps[k].summary["tilt_v_urad"], abs=3.0)
-    # the heights now from the mean plane: S lies below it, par above, all with the mean tilt gone
-    assert gaps2["S"].summary["median_um"] == pytest.approx(-point[2] * 1e3, abs=5.0)
-    assert np.nanmedian(gaps2["par"].h) * 1e3 == pytest.approx(400 - point[2] * 1e3, abs=5.0)
-    assert face2.n @ face.n == pytest.approx(1.0, abs=1e-8) and face2.u @ face.u == pytest.approx(1.0, abs=1e-8)
-    assert len(face2.bins_i) == pytest.approx(len(face.bins_i), rel=0.01)
-    # a scan that does not see the face gives no plane
-    gaps["off"] = _gap(face, s["par"] + [0, 0, 10.0], "off")
-    assert mean_plane(face, gaps)[2] == ("S", "par", "tilt")
+    rng = np.random.default_rng(51)
+    tilt = _plane(rng, 150_000)
+    tilt[:, 2] += 2e-4 * tilt[:, 1]
+    fg = _project(tmp_path, monkeypatch, {"ref": _plane(rng, 150_000), "par": _plane(rng, 150_000, z=0.4),
+                                          "tilt": tilt})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["par", "tilt"])
+    assert set(face.datum) == {"ref", "par", "tilt"} and sum(face.datum_weights) == pytest.approx(1.0)
+    assert "common plane of 3 scans" in datum_words(face)
+    tilt_of_p = float(np.degrees(np.arccos(abs(face.n @ [0, 0, 1.0])))) * np.pi / 180 * 1e6
+    assert tilt_of_p == pytest.approx(200.0 / 3, abs=10.0)  # one scan of three tilted 200 µrad
+    assert gaps["par"].summary["pairs"]["ref"]["median_um"] == pytest.approx(400.0, abs=5.0)
+    assert gaps["ref"].summary["pairs"]["par"]["median_um"] == pytest.approx(-400.0, abs=5.0)
 
 
-def test_a_scan_seeing_a_narrow_strip_barely_tilts_the_mean_plane(scene):
-    """v2.3 D (weights): a scan that sees a tenth of the face, its plane tilted by 3 mrad, moves P's
-    tilt by about a tenth as much as an equal weight would (the case of scan_11 on 8–11–5)."""
-    from cloudet.registration.face_gap import mean_plane
-
-    S, s, face = scene
-    strip = s["par"][s["par"][:, 1] < np.quantile(s["par"][:, 1], 0.1)].copy()
-    strip[:, 2] += 3e-3 * (strip[:, 1] - strip[:, 1].mean())  # 3 mrad about u (the face's n ≈ z, v ≈ y)
-    gaps = {"S": reference_points(face, S, np.arange(len(S))), "strip": _gap(face, strip, "strip")}
-    n, _point, used, info = mean_plane(face, gaps)
-    assert used == ("S", "strip") and info["strip"][2] < 0.2
-    tilt = np.arccos(min(1.0, float(n @ [0, 0, 1]))) * 1e3
-    assert tilt < 0.6 and tilt == pytest.approx(3.0 * info["strip"][2], abs=0.15)
+def test_a_scan_seeing_a_narrow_strip_barely_tilts_the_common_plane(tmp_path, monkeypatch):
+    """Each scan's plane weighs as much as the bins its pick covers: a scan seeing a 15 mm strip of the face,
+    tilted 2 mrad, tilts P far less than its plane."""
+    rng = np.random.default_rng(52)
+    strip = _plane(rng, 120_000)
+    strip = strip[np.abs(strip[:, 1]) < 7.5]
+    strip[:, 2] += 2e-3 * strip[:, 0]
+    fg = _project(tmp_path, monkeypatch, {"ref": _plane(rng, 200_000), "strip": strip})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["strip"])
+    w = dict(zip(face.datum, face.datum_weights))
+    assert set(w) == {"ref", "strip"} and w["strip"] < 0.08
+    assert float(np.arccos(abs(face.n @ [0, 0, 1.0]))) * 1e6 < 0.1 * 2000
 
 
 def test_the_points_kept_do_not_depend_on_the_frame(scene):
@@ -651,30 +638,32 @@ def _half(rng, n, u_max, z=0.0, noise=0.01):
     return p[p[:, 0] <= u_max]
 
 
-def test_a_face_only_one_scan_sees_is_as_before(tmp_path, monkeypatch):
-    """S alone (another scan off the face, refused): the range, h_S and S's own points are those of S's
-    pick, exactly as before the union."""
+def test_with_two_scans_d_is_the_gap_between_them_as_before(tmp_path, monkeypatch):
+    """Two scans on a face: each one's d is its height minus the other's, so it is the gap of before (the
+    other scan against the picked one) with the sign of the scan it belongs to; the one-to-one gaps are the
+    same numbers. A scan off the face (refused) adds nothing."""
     rng = np.random.default_rng(41)
-    S = _plane(rng, 200_000)
-    fg = _project(tmp_path, monkeypatch, {"ref": S, "off": _plane(rng, 100_000, z=5.0)})
-    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["off"])
-    crop = CropCache().get(tmp_path, "ref", np.eye(4), [0, 0, 0])  # the points the pick read before, too
-    Sr = crop.registered(np.eye(4))
-    old = pick_face(Sr, crop.index, [0, 0, 0], DOWN, NORTH, PickParams(), scan="ref",
-                    crop_centre=crop.centre, cube_mm=fg.CUBE_MM)
-    np.testing.assert_array_equal(face.bins_i, old.bins_i)
-    np.testing.assert_array_equal(face.bins_j, old.bins_j)
-    np.testing.assert_array_equal(face.h, old.h)
-    ref_old = reference_points(old, Sr, crop.index)
-    np.testing.assert_array_equal(gaps["ref"].h, ref_old.h)
-    assert gaps["ref"].summary["mad_um"] == ref_old.summary["mad_um"]
-    assert "off" in info["refused"] and "lies on ref's pick" in info["refused"]["off"]
-    assert list(face.owners) == ["ref"] and face.owners["ref"].all()
+    S = _half(rng, 200_000, 50.0)
+    other = _plane(rng, 200_000, z=0.1)
+    other[:, 2] += 1e-4 * other[:, 0]  # and tilted 100 µrad about v
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "wide": other, "off": _plane(rng, 100_000, z=5.0)})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide", "off"])
+    a, b = gaps["ref"], gaps["wide"]
+    both = np.isfinite(a.h) & np.isfinite(b.h)
+    np.testing.assert_allclose(b.d[both], (b.h - a.h)[both], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(a.d[both], -b.d[both], rtol=0, atol=1e-12)
+    assert b.summary["median_um"] == pytest.approx(-a.summary["median_um"], abs=1e-6)
+    # the gap of before: wide's points above ref's in ref's bins: 100 µm + 100 µrad × u over ref's half (u < 50)
+    u = (face.bins_i[both] + 0.5) * face.bin_mm
+    assert b.summary["median_um"] == pytest.approx(100.0 + 0.1 * float(np.median(u)), abs=3.0)
+    assert b.summary["pairs"]["ref"]["median_um"] == pytest.approx(b.summary["median_um"], abs=1e-6)
+    assert b.summary["sigma_um"] == pytest.approx(b.summary["pairs"]["ref"]["sigma_um"], rel=1e-9)
+    assert "off" in info["refused"] and "off" not in face.owners
 
 
 def test_another_scans_pick_widens_the_range(tmp_path, monkeypatch):
-    """S sees the face to u = 50 mm, another scan all of it (+100 µm): the range is the union of both
-    picks; h_S has values only in S's bins; the other's gap is taken in the bins both have."""
+    """The picked scan sees the face to u = 50 mm, another all of it (+100 µm): the range is the union of
+    both picks; each scan's heights cover its own pick; d is taken in the bins both have."""
     rng = np.random.default_rng(42)
     S = _half(rng, 200_000, 50.0)
     other = _plane(rng, 200_000, z=0.1)
@@ -682,19 +671,11 @@ def test_another_scans_pick_widens_the_range(tmp_path, monkeypatch):
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide"])
     own_s, own_w = face.owners["ref"], face.owners["wide"]
     assert own_w.sum() > 1.4 * own_s.sum() and (own_s | own_w).all()
-    assert (face.bins_i[own_s].max() + 1) * face.bin_mm <= 55.0 and face.bins_i.max() * face.bin_mm >= 140.0
-    assert np.isnan(face.h[~own_s]).all()
-    g = gaps["wide"]
-    assert g.summary["median_um"] == pytest.approx(100.0, abs=5.0)
-    assert g.summary["n_bins"] <= own_s.sum() and np.isfinite(g.h[~own_s]).sum() > 0.9 * (~own_s).sum()
+    g, r = gaps["wide"], gaps["ref"]
+    assert np.isfinite(g.h[~own_s]).sum() > 0.9 * (~own_s).sum() and np.isnan(r.h[~own_s]).all()
+    assert g.summary["median_um"] == pytest.approx(100.0, abs=5.0) and g.summary["n_bins"] <= own_s.sum()
     assert g.summary["region"]["bins"] == int(own_w.sum()) and info["regions"]["wide"]["points"] == len(g.uvh)
-    assert gaps["ref"].summary["region"]["bins"] == int(own_s.sum())
-    # P from every scan: the mean of each scan's own pick's plane, over the same union
-    from cloudet.registration.face_gap import on_mean_plane
-
-    mface, mgaps, _ = on_mean_plane(face, gaps)
-    assert len(mface.bins_i) == len(face.bins_i) and set(mface.owners) == {"ref", "wide"}
-    assert mgaps["wide"].summary["median_um"] == pytest.approx(100.0, abs=10.0)  # its gap to S, whatever P is
+    assert r.summary["region"]["bins"] == int(own_s.sum())
 
 
 def test_a_scan_off_the_face_or_turned_from_it_is_not_in_the_range(tmp_path, monkeypatch):
@@ -742,26 +723,58 @@ def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
     assert "other" in face.owners and all(not k.startswith("other") for k in cache.sizes())
 
 
-def test_the_zoomed_view_draws_the_picks_and_the_numbers_stay_the_band_points(tmp_path, monkeypatch):
-    """The zoomed view draws S's pick and another scan's own pick (the points the fits used), a scan
-    without a pick its band points; d, the gaps' numbers and S's reference numbers are computed as before
-    (S's reference: its band points, which the local plane test thins near the face's edges)."""
+def test_the_zoomed_view_draws_each_scans_pick_or_its_band_points(tmp_path, monkeypatch):
+    """The zoomed view and the sections draw a scan's pick (the points its plane was fitted to), and a
+    scan without a pick its band points; the legend says which."""
     from cloudet.registration.face_gap import legend_entries, shown_points
 
     rng = np.random.default_rng(46)
     S = _half(rng, 200_000, 50.0)
-    S = np.vstack([S, np.c_[rng.uniform(40, 50, 20_000), rng.uniform(-150, 150, 20_000), rng.uniform(0.4, 2.5, 20_000)]])
     fg = _project(tmp_path, monkeypatch, {"ref": S, "wide": _plane(rng, 200_000, z=0.1),
                                           "far": _plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide", "far"])
     ref, wide, far = gaps["ref"], gaps["wide"], gaps["far"]
-    pts, what = shown_points(face, ref)
-    assert what == "pick" and pts is face.uvh and len(pts) == face.n_points != ref.summary["n_points"]
-    assert shown_points(face, wide)[1] == "pick" and shown_points(face, wide)[0] is wide.uvh
-    assert "far" in info["refused"] and shown_points(face, far)[1] == "band" and shown_points(face, far)[0] is far.uvh
-    # the numbers: from the band points (S) and each scan's own points, as computed
-    np.testing.assert_array_equal(wide.d, wide.h - face.h)
-    assert wide.summary["median_um"] == pytest.approx(float(np.median(wide.d[wide.has])) * 1e3)
+    assert shown_points(face, ref) == (ref.uvh, "pick") or shown_points(face, ref)[1] == "pick"
+    assert len(ref.uvh) == face.n_points and shown_points(face, wide)[1] == "pick"
+    assert "far" in info["refused"] and shown_points(face, far)[1] == "band" and len(far.uvh) > 0
     rows, _ = legend_entries(face, gaps.values())
-    assert f"{ref.summary['n_points'] / 1e6:.2f} M points" in rows[0].short and "the band points" in rows[0].detail
-    assert "the zoomed view draws the pick's points" in rows[0].detail
+    detail = {e.scan: e.detail for e in rows}
+    assert "its own pick of the face" in detail["ref"] and "passing the local plane test" in detail["far"]
+
+
+def test_which_scan_is_picked_changes_nothing(tmp_path, monkeypatch):
+    """Picking the same face on another scan's point gives the same range, P and every scan's d (every
+    scan alike: the picked scan only seeds the picks)."""
+    rng = np.random.default_rng(47)
+    clouds = {"a": _plane(rng, 200_000), "b": _plane(rng, 200_000, z=0.2), "c": _half(rng, 150_000, 60.0, z=-0.1)}
+    fg = _project(tmp_path, monkeypatch, clouds)
+    fa, ga, _ = fg.face_gap_project(tmp_path, "a", [3.0, -2.0, 0.0], DOWN, NORTH, ["b", "c"])
+    fb, gb, _ = fg.face_gap_project(tmp_path, "b", [4.0, -1.0, 0.2], DOWN, NORTH, ["a", "c"])
+    assert set(fa.owners) == set(fb.owners) == {"a", "b", "c"}
+    assert set(zip(fa.bins_i, fa.bins_j)) == set(zip(fb.bins_i, fb.bins_j))
+    np.testing.assert_allclose(fa.n, fb.n, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(fa.origin, fb.origin, rtol=0, atol=1e-6)
+    ka = {(i, j): q for q, (i, j) in enumerate(zip(fa.bins_i, fa.bins_j))}
+    order = [ka[(i, j)] for i, j in zip(fb.bins_i, fb.bins_j)]
+    for s in "abc":
+        np.testing.assert_allclose(ga[s].d[order], gb[s].d, rtol=0, atol=1e-6, equal_nan=True)
+        assert ga[s].summary["median_um"] == pytest.approx(gb[s].summary["median_um"], abs=1e-3)
+
+
+def test_with_one_scan_off_only_its_d_is_large(tmp_path, monkeypatch):
+    """Four scans on a face, one of them 300 µm off: its d is +300 µm, the others' stay near 0 (each scan
+    against the median of the others), and the spread per bin shows the 300 µm."""
+    from cloudet.registration.face_gap import spread_per_bin
+
+    rng = np.random.default_rng(48)
+    clouds = {"a": _plane(rng, 150_000), "b": _plane(rng, 150_000), "c": _plane(rng, 150_000),
+              "d": _plane(rng, 150_000, z=0.3)}
+    fg = _project(tmp_path, monkeypatch, clouds)
+    face, gaps, _ = fg.face_gap_project(tmp_path, "a", [0, 0, 0], DOWN, NORTH, ["b", "c", "d"])
+    assert gaps["d"].summary["median_um"] == pytest.approx(300.0, abs=5.0)
+    for s in "abc":
+        assert abs(gaps[s].summary["median_um"]) < 5.0, (s, gaps[s].summary["median_um"])
+        assert gaps[s].summary["pairs"]["d"]["median_um"] == pytest.approx(-300.0, abs=5.0)
+    assert gaps["d"].summary["times_sigma"] > 3.0 > max(gaps[s].summary["times_sigma"] for s in "abc")
+    spread = spread_per_bin(gaps.values())
+    assert np.nanmedian(spread) * 1e3 == pytest.approx(300.0, abs=10.0)

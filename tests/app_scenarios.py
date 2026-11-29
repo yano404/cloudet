@@ -2189,29 +2189,29 @@ def review_register(tmp: Path) -> None:
     cam = win.plotter.camera
     cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
-    assert rp.face is not None and len(rp.candidates) >= 2
-    while rp.face.scan != "a":
-        rp.cycle(+1)
-    assert rp.face.scan == "a" and rp.face.n @ np.array([0, 0, 1.0]) > 0.99
-    gb, gc = rp.gaps["b"].summary, rp.gaps["c"].summary
+    assert rp.face is not None and rp.face.n @ np.array([0, 0, 1.0]) > 0.99
+    # one candidate per surface on the ray: a, b (0.4 mm off) and c are one surface, whichever seeds it
+    first = rp.candidates[rp.cand_i]
+    assert set(first["scans"]) == {"a", "b", "c"} and first["scan"] == rp.face.scan
+    # every scan alike (v2.6): each one's d is its height minus the median of the others' (b is 400 µm off a and c)
+    ga, gb, gc = rp.gaps["a"].summary, rp.gaps["b"].summary, rp.gaps["c"].summary
     assert abs(gb["median_um"] - 400.0) < 15.0 and gb["words"] == "in front (nearer)", gb
-    assert abs(gc["median_um"]) < 15.0
+    assert abs(ga["median_um"] + 200.0) < 15.0 and abs(gc["median_um"] + 200.0) < 15.0  # the median of two: their mean
+    assert abs(gb["pairs"]["a"]["median_um"] - 400.0) < 15.0 and abs(gc["pairs"]["a"]["median_um"]) < 15.0
+    assert gb["times_sigma"] > ga["times_sigma"] and gb["sigma_delta_um"] > gb["sigma_um"]
     legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
     assert set(legend) == {None, "a", "b", "c"}  # which plane P is, then one row per scan that sees the face
-    assert legend[None].text() == "P: a's plane" and "P = a's plane" in rp.pick_label.text()
-    assert legend["b"].text().startswith(f"b  {gb['median_um']:+.0f} µm in front · ") and " bins" in legend["b"].text()
-    assert "median of its gaps to a in the same 5 mm bins" in legend["b"].toolTip()
-    assert "Pick: " in rp.pick_label.text() and " a</b>" in rp.pick_label.text().replace(">a<", " a<")
+    assert legend[None].text().startswith("P: the common plane of 3 scans' picks, weighted by area (")
+    assert "Face: " in rp.pick_label.text() and "P = the common plane of 3 scans" in rp.pick_label.text()
+    assert "reference" not in rp.pick_label.text() and not any("reference" in v.text() for v in legend.values())
+    assert legend["b"].text().startswith(f"b  {gb['median_um']:+.0f} µm in front · ") and " 1σ " in legend["b"].text()
+    assert "minus the median of the other scans' heights" in legend["b"].toolTip() and "vs a: +" in legend["b"].toolTip()
     assert sorted(str(p.relative_to(root)) for p in (root / "scans").glob("*/groups/**/*") if p.is_file()) == groups_before  # no group was made
-    # every scan's points, S's too: S's heights about its plane, the others' gaps in the legend
-    ref = rp.reference()
-    assert ref is not None and ref.scan == "a" and ref.summary["n_points"] > 50_000
-    assert abs(ref.summary["mad_um"] - 10.0) < 3.0
-    head = f"a  reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
-    assert len(rp.face.owners) > 1, rp.face.refused  # b and c picked the face too: the range is the union of the picks (v2.5)
-    head += f" · pick {ref.summary['region']['bins']:,} of {len(rp.face.bins_i):,} bins"
-    assert " · pick " in legend["b"].text() and "Its own pick of the face" in legend["b"].toolTip()
-    assert legend["a"].text() == head, legend["a"].text()
+    # each scan's points: its own pick (a's too)
+    assert ga["points"] == "pick" and ga["n_points"] > 50_000 and ga["region"]["bins"] > 1000
+    assert len(rp.face.owners) > 1, rp.face.refused  # b and c picked the face too: the range is the union of the picks
+    w = dict(zip(rp.face.datum, rp.face.datum_weights))  # P: each scan's plane weighted by the range bins it covers
+    assert set(w) == {"a", "b", "c"} and abs(sum(w.values()) - 1.0) < 1e-9
     # a scan hidden in the list leaves the range (its pick no longer widens it); shown again, it comes back
     union_bins, owners = len(rp.face.bins_i), set(rp.face.owners)
     for k in range(t.topLevelItemCount()):
@@ -2223,34 +2223,23 @@ def review_register(tmp: Path) -> None:
         t.topLevelItem(k).setCheckState(0, Qt.Checked)
     APP.processEvents()
     assert set(rp.face.owners) == owners and len(rp.face.bins_i) == union_bins
-    # P from every scan (v2.3 D): the mean of a's, b's (+400 µm) and c's planes; the gaps between scans kept
-    rp.mean_cb.setChecked(True)
-    assert rp.face.datum == ("a", "b", "c") and rp.face is not rp._s_face
-    assert abs(rp.gaps["b"].summary["median_um"] - gb["median_um"]) < 5.0
-    w = dict(zip(rp.face.datum, rp.face.datum_weights))  # each plane weighted by the range bins it covers
-    assert abs(sum(w.values()) - 1.0) < 1e-9 and all(rp.plane_info[k][2] == w[k] for k in w)
-    assert abs(rp.gaps["a"].summary["median_um"] + 400.0 * w["b"]) < 15.0  # a lies b's share of 400 µm below P
-    legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
-    assert legend[None].text() == ("P: the mean of 3 scans' planes, weighted by area ("
-                                   + ", ".join(f"{k} {w[k] * 100:.0f} %" for k in ("a", "b", "c")) + ")")
-    assert "from P" in legend["a"].text()
-    assert "b: " in legend[None].toolTip() and " bins)" in legend[None].toolTip() and "mean of 3" in rp.pick_label.text()
-    rp.mean_cb.setChecked(False)
-    assert rp.face is rp._s_face and rp.face.datum == ()
-    # the zoomed view: S and the scan with the most bins by default; a legend row chooses the other; "all"
-    first = rp.compared()
-    assert first in ("b", "c") and {"p_a", f"p_{first}"} == {n for n in rp.zoom.actors if n.startswith("p_")}
-    other = "c" if first == "b" else "b"
-    rp.choose(other)
-    assert rp.compared() == other and {"p_a", f"p_{other}"} == {n for n in rp.zoom.actors if n.startswith("p_")}
-    rp.all_cb.setChecked(True)
-    assert {"p_a", "p_b", "p_c"} <= set(rp.zoom.actors)
-    rp.all_cb.setChecked(False)
+    # the zoomed view draws every scan; a legend row draws that scan strong (the others faint) and its d on the map
+    assert {"p_a", "p_b", "p_c"} == {n for n in rp.zoom.actors if n.startswith("p_")}
+    assert "max − min" in rp._proj_bar.axis.labelText
     rp.choose("b")
-    # the planes parallel to P: 0 and round heights reaching b's +400 µm, labelled; switched off
+    op = {s: rp.zoom.actors[f"p_{s}"].GetProperty().GetOpacity() for s in "abc"}
+    assert rp.focus == "b" and op["b"] == 1.0 and op["a"] < 0.5 and op["c"] < 0.5, op
+    assert "b: d" in rp._proj_bar.axis.labelText
+    rp.choose("b")  # again: every scan alike
+    assert rp.focus is None and all(rp.zoom.actors[f"p_{s}"].GetProperty().GetOpacity() == 1.0 for s in "abc")
+    rp.choose("b")
+    # the planes parallel to P: 0 and round heights reaching b's height, labelled; switched off
     step = rp.plane_step()
     assert step in (50.0, 100.0, 200.0) and "plane_0" in rp.zoom.actors and f"plane_{step:g}" in rp.zoom.actors
-    assert any(n.startswith("plane_") and float(n[6:]) >= 380 for n in rp.zoom.actors if n != "plane_labels")
+    hb = float(np.nanmedian(rp.gaps["b"].h)) * 1e3  # b's height above P (P: the common plane, b 400 µm above a, c)
+    assert 200.0 < hb < 330.0, hb
+    assert any(n.startswith("plane_") and not n.startswith("plane_labels") and float(n[6:]) >= hb - step
+               for n in rp.zoom.actors), sorted(rp.zoom.actors)
     assert rp.zoom.camera.parallel_projection and rp.zoom.camera.up == (0.0, 0.0, 1.0)
     cam_z = rp.zoom.camera  # the camera kept within 0–30° looking down, the normal up
     cam_z.elevation = 70
@@ -2280,7 +2269,7 @@ def review_register(tmp: Path) -> None:
     assert rp.k_combo.currentText() == "heights ×300"
     z300 = np.asarray(rp.zoom.actors["p_b"].GetMapper().GetInput().points)[:, 2]
     assert rp.k == 300 and abs(np.median(z300) - 3.0 * np.median(z100)) < 1e-6 * abs(np.median(z100))
-    assert abs(np.median(z100) - 0.4 * 100) < 5.0  # b about 400 µm in front: 0.4 mm × 100
+    assert abs(np.median(z100) - hb / 1000 * 100) < 5.0  # b drawn at its height above P × 100 (µm → mm)
     rp.k_combo.setCurrentIndex(rp.k_combo.findData(100))
     rp.planes_cb.setChecked(False)
     assert not any(n.startswith(("plane_", "rim_")) for n in rp.zoom.actors)
@@ -2338,20 +2327,22 @@ def review_register(tmp: Path) -> None:
     # P on the same face moves the section only
     face = rp.face
     gp._on_pick(np.array([1000.0, 1040.0, 700.0]))
-    while rp.candidates[rp.cand_i]["scan"] != "a":
-        rp.cycle(+1)
     assert rp.face is face
-    # the camera turned below: P on the face keeps it, and < > to another face takes the camera of that P
+    # the camera turned below: P on the face keeps it; < > only steps to another surface on the ray (here none:
+    # the scans on this face are one candidate)
     cam.position, cam.up = (1000.0, 1000.0, -1100.0), (0.0, 1.0, 0.0)
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
-    assert rp.face is face
+    assert rp.face is face and len(rp.candidates) == 1
     from cloudet.ui.errors import UserError
 
-    try:
-        rp.cycle(+1)
-    except UserError:
-        rp.cycle(-1)
-    assert rp.face is not face and rp.face.n @ np.array([0, 0, 1.0]) < -0.99, rp.face.n
+    for step in (+1, -1):
+        try:
+            rp.cycle(step)
+        except UserError as e:
+            assert "candidate (1)" in str(e)
+        else:
+            raise AssertionError("< > moved with one surface on the ray")
+    assert rp.face is face
     # the clouds were read whole: their block caches are built in the background, one at a time; the next
     # pick reads only the blocks it needs, and only the clouds whose shown points see the face
     import time as _time
