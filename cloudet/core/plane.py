@@ -208,7 +208,6 @@ def fit_plane_lsq(
     ctx = get_context(compute_backend, n_points=len(points))
     if ctx.name == "numpy":
         return _plane_from_scatter(points)
-    xp = ctx.xp
     pts = ctx.to_device(points)
     return fit_plane_lsq_device(pts, ctx)
 

@@ -5,19 +5,19 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.project.groups import load_groups
+from cloudet.core.plyio import read_ply_xyz
 from cloudet.fit.picking import PickParams, pick_plane_region
+from cloudet.project.group_files import scan_group_files
 from cloudet.project import (
     CloudetSettings,
     SourceInfo,
     load_group_indices,
-    load_plane_inlier_indices,
     load_settings,
     load_manifest,
-    save_group,
     save_settings,
     save_manifest,
 )
+from support import load_inlier_indices, save_group
 
 SIGMA = 0.03
 
@@ -260,14 +260,9 @@ def test_project_roundtrip(tmp_path):
         tmp_path, SourceInfo(path="/data/scan.ply", n_points=100_000), params, n_groups=1
     )
 
-    # loads through the same loader the fit pipeline uses
-    groups = load_groups(tmp_path)
-    assert len(groups) == 1
-    g = groups[0]
-    assert g.name == "TopFace"
-    assert g.num_points == 5_000
-    back = g.load_points()
-    assert np.array_equal(back, pts)
+    (g,), bad = scan_group_files(tmp_path)
+    assert not bad and g.doc["name"] == "TopFace"
+    assert np.array_equal(read_ply_xyz(g.ply), pts)
 
     idx = load_group_indices(tmp_path, 0)
     assert np.array_equal(idx, indices)
@@ -325,8 +320,8 @@ def test_plane_inlier_indices_roundtrip(tmp_path):
             ]
         },
     )
-    src0 = load_plane_inlier_indices(tmp_path, 2, 0)
-    src1 = load_plane_inlier_indices(tmp_path, 2, 1)
+    src0 = load_inlier_indices(tmp_path, 2, "planes", 0)
+    src1 = load_inlier_indices(tmp_path, 2, "planes", 1)
     assert src0 is not None and src1 is not None
     assert np.array_equal(src0, group_idx[local0])
     assert np.array_equal(src1, group_idx[local1])

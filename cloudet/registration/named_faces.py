@@ -22,7 +22,6 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.registration.faces import FacePlane
 
 __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
            "faces_path", "load_faces", "plane_fingerprint", "recipe_from_faces", "save_faces"]

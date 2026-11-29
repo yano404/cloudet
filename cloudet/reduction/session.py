@@ -29,7 +29,6 @@ from cloudet.reduction.geometry import (
     intersect_three_planes,
     line_from_point_normal,
     line_from_two_points,
-    midpoint_line_planes,
     offset_plane,
     plane_from_line_point,
     plane_from_plane_point,
@@ -60,7 +59,6 @@ from cloudet.project.schema import (
     migrate_construct_step,
     migrate_measure_spec,
     migrate_recipe,
-    plane_from_json,
     plane_to_json,
 )
 from cloudet.project import (
@@ -1291,7 +1289,6 @@ def geometry_summary_dict(result: ReductionResult) -> dict:
 
     wanted = [str(x) for x in (result.exported or [])]
     if wanted:
-        wanted_set = set(wanted)
 
         def _select(mapping: dict) -> dict:
             return {k: mapping[k] for k in wanted if k in mapping}

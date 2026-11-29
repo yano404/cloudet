@@ -1,6 +1,5 @@
 """Saved project layout (manifest, groups, spatial cache)."""
 
-from cloudet.project.groups import load_groups
 from cloudet.project.schema import (
     RECIPE_VERSION,
     circle_from_json,
@@ -28,8 +27,6 @@ from cloudet.project.store import (
     FittedPlane,
     SourceInfo,
     ViewSettings,
-    load_circle_inlier_indices,
-    load_cylinder_inlier_indices,
     load_fitted_circle,
     load_fitted_cylinder,
     load_fitted_plane,
@@ -38,9 +35,7 @@ from cloudet.project.store import (
     load_group_fit,
     load_group_indices,
     load_manifest,
-    load_plane_inlier_indices,
     load_settings,
-    save_group,
     save_manifest,
     save_settings,
 )
@@ -58,8 +53,6 @@ __all__ = [
     "circle_to_json",
     "cylinder_from_json",
     "cylinder_to_json",
-    "load_circle_inlier_indices",
-    "load_cylinder_inlier_indices",
     "load_display_xyz",
     "load_fitted_circle",
     "load_fitted_cylinder",
@@ -68,9 +61,7 @@ __all__ = [
     "load_group_docs",
     "load_group_fit",
     "load_group_indices",
-    "load_groups",
     "load_manifest",
-    "load_plane_inlier_indices",
     "load_settings",
     "load_voxel_grid",
     "migrate_geometry",
@@ -80,7 +71,6 @@ __all__ = [
     "plane_from_json",
     "plane_to_json",
     "save_display_xyz",
-    "save_group",
     "save_manifest",
     "save_settings",
     "save_voxel_grid",

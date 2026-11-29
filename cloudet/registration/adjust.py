@@ -61,7 +61,6 @@ __all__ = [
     "Adjustment",
     "ClassStats",
     "EdgeResidual",
-    "edge_prediction_test",
     "ObservationResidual",
     "OutlierTest",
     "PairEdge",
@@ -683,15 +682,6 @@ def adjust(
         solution=sol,
         kinds=observations,
     )
-
-
-def edge_prediction_test(b: Adjustment, edge: PairEdge, weight_scale: float = 1.0) -> OutlierTest | None:
-    """The edge against adjustment ``b`` made without it (the exact leave-one-out test): its gap
-    ``log(Tj⁻¹ Ti Tij⁻¹)`` over its covariance (``information`` / ``weight_scale``) plus the
-    prediction's (J Q Jᵀ), only in the directions the edge observes (the rank of its information)."""
-    if b.solution is None:
-        raise ValueError("this adjustment keeps no solution to predict from")
-    return obs_mod.EdgeObservation(edge).prediction_test(b.solution, weight_scale)
 
 
 def _normal_equations(n, observations, sol):

@@ -432,7 +432,6 @@ def test_the_dense_grid_sums_are_the_sorted_ones():
     """The face's local normals and bin medians on a dense grid give exactly what the exact (sorted)
     versions give (a step, a wall and an edge in the points)."""
     from cloudet.registration.face_gap import _bin_medians_dense, _local_normals_ok_dense
-    from cloudet.registration.face_gap import bin_medians_exact as _bin_medians
     from cloudet.registration.face_gap import local_normals_exact as _local_normals_ok
 
     rng = np.random.default_rng(34)
@@ -603,3 +602,24 @@ def test_the_points_kept_do_not_depend_on_the_frame(scene):
     a_uvh, a_idx = band_points(face, pts, np.arange(len(pts)))
     b_uvh, b_idx = band_points(turned, pts @ Q.T + t, np.arange(len(pts)))
     np.testing.assert_array_equal(np.sort(a_idx), np.sort(b_idx))
+
+
+def _bin_medians(i: np.ndarray, j: np.ndarray, h: np.ndarray, bi: np.ndarray, bj: np.ndarray,
+                 min_points: int) -> np.ndarray:
+    """The medians by sorting the bin keys (written apart from cloudet's dense grid): per bin (bi, bj),
+    the median of h over its points (nan with fewer than min_points)."""
+    out = np.full(len(bi), np.nan)
+    if not len(h):
+        return out
+    key = i.astype(np.int64) * 2_000_003 + j
+    order = np.argsort(key, kind="stable")
+    ks, hs = key[order], h[order]
+    starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    ends = np.r_[starts[1:], len(ks)]
+    ukeys = ks[starts]
+    want = bi.astype(np.int64) * 2_000_003 + bj
+    pos = np.searchsorted(ukeys, want)
+    for q, (p, w) in enumerate(zip(pos, want)):
+        if p < len(ukeys) and ukeys[p] == w and ends[p] - starts[p] >= min_points:
+            out[q] = float(np.median(hs[starts[p]:ends[p]]))
+    return out

@@ -18,9 +18,9 @@ from cloudet.project import (
     cylinder_to_json,
     load_fitted_circle,
     load_fitted_cylinder,
-    save_group,
     save_manifest,
 )
+from support import save_group
 
 
 def _cylinder_cloud(
@@ -651,7 +651,8 @@ def test_load_group_fit_cylinder_only_without_planes(tmp_path):
 def test_load_fitted_circle_by_index(tmp_path):
     from cloudet.core.circle import Circle
     from cloudet.project.schema import circle_to_json
-    from cloudet.project.store import load_fitted_circle, save_group, save_manifest
+    from cloudet.project.store import load_fitted_circle, save_manifest
+    from support import save_group
     from cloudet.project import SourceInfo
     from cloudet.fit.picking import PickParams
 
@@ -680,11 +681,8 @@ def test_load_fitted_circle_by_index(tmp_path):
 
 def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
     """Cylinder / circle inliers persist like plane ``*_p*_indices.npy``."""
-    from cloudet.project.store import (
-        load_circle_inlier_indices,
-        load_cylinder_inlier_indices,
-        load_group_fit,
-    )
+    from cloudet.project.store import load_group_fit
+    from support import load_inlier_indices
 
     pts = _cylinder_cloud(n=120, seed=9)
     group_idx = np.arange(500, 620, dtype=np.int64)
@@ -735,8 +733,8 @@ def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
             ],
         },
     )
-    src_cyl = load_cylinder_inlier_indices(tmp_path, 3, 0)
-    src_cir = load_circle_inlier_indices(tmp_path, 3, 0)
+    src_cyl = load_inlier_indices(tmp_path, 3, "cylinders", 0)
+    src_cir = load_inlier_indices(tmp_path, 3, "circles", 0)
     assert src_cyl is not None and src_cir is not None
     assert np.array_equal(src_cyl, group_idx[local_cyl])
     assert np.array_equal(src_cir, group_idx[local_cir])

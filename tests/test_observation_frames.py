@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from cloudet.registration import adjust
-from cloudet.registration.adjust import edge_prediction_test
+from support import edge_prediction_test
 from cloudet.registration.observations import MarkerObservation, PhotogrammetryObservations
 from cloudet.registration.scans import ScanSet
 from cloudet.registration.se3 import adjoint_of, translate

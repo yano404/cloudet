@@ -110,7 +110,6 @@ def _resolve_name(name: str, *, n_points: int | None, required: str) -> str:
 
 def resolve_compute_backend(name: str = "auto", *, n_points: int | None = None) -> str:
     """Return ``'numpy'`` or ``'cupy'``."""
-    global _default_backend
     if name == "auto" and _default_backend is not None:
         name = _default_backend
     return _resolve_name(name, n_points=n_points, required="compute")

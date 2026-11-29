@@ -41,7 +41,6 @@ common frame. ``scans.json`` itself stores no transforms.
 from __future__ import annotations
 
 import os
-import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
@@ -141,15 +140,6 @@ def scans_path(project_dir: str | Path) -> Path:
 
 
 _DRIVE = re.compile(r"[A-Za-z]:/")
-
-
-def cloud_key(cloud: str) -> str:
-    """``cloud`` with ``/`` separators, ``.`` and doubled separators removed
-    (the same file written on Windows and on macOS gives the same key)."""
-    s = cloud.replace("\\", "/")
-    unc = s.startswith("//")
-    s = posixpath.normpath(s) if s else s
-    return "/" + s if unc and not s.startswith("//") else s
 
 
 def cloud_is_absolute(cloud: str) -> bool:

@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -28,7 +27,6 @@ from cloudet.core.circle import rim_fit_finish, rim_fit_from_seed, robust_fit_ci
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import bimodality_flag
 from cloudet.fit.pipeline import residual_uv_map
-from cloudet.core.plane import Plane
 from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
@@ -1232,7 +1230,6 @@ class UvPanel:
         self.win.view_inputs_changed()  # the u-v basis (the outline's input) may have changed
 
     def _clear_hist_items(self):
-        import pyqtgraph as pg
 
         if self._hist_plot is None:
             return
@@ -1304,7 +1301,6 @@ class UvPanel:
             self._hist_plot.setTitle("no points in selection", size="9pt")
 
     def _redraw_uv_view(self, *, keep_selector: bool = False):
-        import pyqtgraph as pg
         from PySide6.QtCore import QRectF
 
         if self.win._uv_view is None or self._uv_img is None or self.win._uv_plot is None:

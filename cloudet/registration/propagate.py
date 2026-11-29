@@ -27,13 +27,11 @@ from cloudet.registration.se3 import apply, skew
 __all__ = [
     "DEFAULT_DELTA_MM",
     "GapResult",
-    "MergedPlane",
     "PlaneObservation",
     "PoseCovariance",
     "RegisteredPlane",
     "gap_pose_variance",
     "load_pose_covariance",
-    "merge_planes",
     "plane_fit_variance",
     "plane_pair_gap",
     "register_plane",
@@ -203,13 +201,6 @@ def scan_block(
     return pose.covariance[ca : ca + 6, cb : cb + 6].copy()
 
 
-def _align_normal(n: np.ndarray, ref: np.ndarray) -> np.ndarray:
-    n = np.asarray(n, dtype=np.float64).reshape(3)
-    if float(n @ np.asarray(ref, dtype=np.float64).reshape(3)) < 0.0:
-        return -n
-    return n
-
-
 # ---------------------------------------------------------------------------
 # Register one plane
 # ---------------------------------------------------------------------------
@@ -259,24 +250,6 @@ def register_plane(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class MergedPlane:
-    """GLS-merged plane in the registered frame (offset along a common normal)."""
-
-    normal: np.ndarray
-    center: np.ndarray
-    d: float
-    offset: float
-    offset_var_mm2: float
-    offset_var_pose_mm2: float
-    offset_var_fit_mm2: float
-    observations: tuple[RegisteredPlane, ...]
-
-    @property
-    def offset_sigma_mm(self) -> float:
-        return float(np.sqrt(max(self.offset_var_mm2, 0.0)))
-
-
 def _offset_pose_jacobian(center_world, normal, origin) -> np.ndarray:
     """1×6 Jacobian of ``n · c_w`` w.r.t. the scan twist (``n`` held fixed)."""
     G = twist_jacobian_point(center_world, origin)
@@ -309,75 +282,6 @@ def observation_offset_covariance(
             C[i, j] += float((Js[i] @ Q @ Js[j].T).item())
     # Numerical symmetry.
     return 0.5 * (C + C.T)
-
-
-def merge_planes(
-    observations: list[PlaneObservation],
-    pose: PoseCovariance,
-    *,
-    include_cross: bool = True,
-    normal: np.ndarray | None = None,
-) -> MergedPlane:
-    """Merge several observations of the same physical plane (GLS).
-
-    Normals are mapped to the registered frame, sign-aligned, and averaged
-    (or replaced by ``normal`` if given). Offsets ``o_i = n · c_i`` are then
-    combined with the full covariance ``J C J^T`` (pose cross-blocks included
-    unless ``include_cross=False``) plus independent fit variances.
-    """
-    if not observations:
-        raise ValueError("need at least one plane observation")
-    registered = [register_plane(o, pose) for o in observations]
-    if normal is None:
-        n = registered[0].normal.copy()
-        acc = np.zeros(3)
-        for r in registered:
-            acc += _align_normal(r.normal, n)
-        n = acc / np.linalg.norm(acc)
-    else:
-        n = np.asarray(normal, dtype=np.float64).reshape(3)
-        n = n / np.linalg.norm(n)
-
-    offsets = np.array([float(n @ r.center) for r in registered], dtype=np.float64)
-    C = observation_offset_covariance(
-        registered, pose, n, include_cross=include_cross
-    )
-    C_pose = observation_offset_covariance(
-        registered, pose, n, include_cross=include_cross, include_fit=False
-    )
-    C_fit = observation_offset_covariance(
-        registered, pose, n, include_cross=include_cross, include_pose=False
-    )
-
-    # GLS: minimise (o - o*1)^T W (o - o*1).
-    try:
-        W = np.linalg.inv(C)
-    except np.linalg.LinAlgError:
-        W = np.linalg.pinv(C)
-    ones = np.ones(len(offsets))
-    denom = float(ones @ W @ ones)
-    if abs(denom) < 1e-30:
-        raise ValueError("singular offset covariance in merge_planes")
-    o_hat = float((ones @ W @ offsets) / denom)
-    var = 1.0 / denom
-    # Linear decomposition of the merged variance into pose / fit parts via
-    # the same GLS weights: var_part = (1^T W C_part W 1) / (1^T W 1)^2.
-    var_pose = float(ones @ W @ C_pose @ W @ ones) / (denom * denom)
-    var_fit = float(ones @ W @ C_fit @ W @ ones) / (denom * denom)
-
-    center = np.mean([r.center for r in registered], axis=0)
-    # Put the representative point on the merged plane.
-    center = center + (o_hat - float(n @ center)) * n
-    return MergedPlane(
-        normal=n,
-        center=center,
-        d=float(-o_hat),
-        offset=o_hat,
-        offset_var_mm2=float(var),
-        offset_var_pose_mm2=float(max(var_pose, 0.0)),
-        offset_var_fit_mm2=float(max(var_fit, 0.0)),
-        observations=tuple(registered),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -419,7 +323,6 @@ def gap_pose_variance(
     the same-scan case cancels identically.
     """
     ca = np.asarray(center_a, dtype=np.float64).reshape(3)
-    cb = np.asarray(center_b, dtype=np.float64).reshape(3)
     nb = np.asarray(normal_b, dtype=np.float64).reshape(3)
     nb = nb / np.linalg.norm(nb)
     o = pose.origin
@@ -439,27 +342,22 @@ def gap_pose_variance(
 
 
 def plane_pair_gap(
-    plane_a: PlaneObservation | RegisteredPlane | MergedPlane,
-    plane_b: PlaneObservation | RegisteredPlane | MergedPlane,
+    plane_a: PlaneObservation | RegisteredPlane,
+    plane_b: PlaneObservation | RegisteredPlane,
     pose: PoseCovariance,
     *,
-    scan_a: str | None = None,
-    scan_b: str | None = None,
     include_cross: bool = True,
     point_a: np.ndarray | None = None,
 ) -> GapResult:
     """Signed distance of a point on A to plane B along ``n_B``, with 1σ.
 
-    Accepts scan-frame :class:`PlaneObservation`s (registered internally),
-    already-registered planes, or :class:`MergedPlane` results. When either
-    side is a multi-scan merge, pass the original observations if you need
-    exact cross-terms between every contributing scan; the merged-plane path
-    uses the representative center and a single scan id.
+    Accepts scan-frame :class:`PlaneObservation`s (registered internally) or
+    already-registered planes.
 
     Fit contribution: ``(n_B·n_A)² var_fit_A + var_fit_B``.
     """
-    ca0, sa, fa, na = _as_registered_gap_side(plane_a, pose, scan_a)
-    cb, sb, fb, nb = _as_registered_gap_side(plane_b, pose, scan_b)
+    ca0, sa, fa, na = _as_registered_gap_side(plane_a, pose)
+    cb, sb, fb, nb = _as_registered_gap_side(plane_b, pose)
     ca = np.asarray(point_a, dtype=np.float64).reshape(3) if point_a is not None else ca0
     gap = float(nb @ (ca - cb))
     var_pose = gap_pose_variance(
@@ -485,9 +383,8 @@ def plane_pair_gap(
 
 
 def _as_registered_gap_side(
-    plane: PlaneObservation | RegisteredPlane | MergedPlane,
+    plane: PlaneObservation | RegisteredPlane,
     pose: PoseCovariance,
-    scan: str | None,
 ) -> tuple[np.ndarray, str, float, np.ndarray]:
     """Return ``(center_world, scan_id, fit_var, normal_world)``."""
     if isinstance(plane, PlaneObservation):
@@ -495,9 +392,4 @@ def _as_registered_gap_side(
         return r.center, r.scan, r.fit_var_mm2, r.normal
     if isinstance(plane, RegisteredPlane):
         return plane.center, plane.scan, plane.fit_var_mm2, plane.normal
-    if isinstance(plane, MergedPlane):
-        sid = scan if scan is not None else (
-            plane.observations[0].scan if plane.observations else ""
-        )
-        return plane.center, sid, plane.offset_var_fit_mm2, plane.normal
     raise TypeError(f"unsupported plane type: {type(plane)!r}")

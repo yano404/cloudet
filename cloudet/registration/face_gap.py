@@ -39,7 +39,7 @@ MAX_ANGLE_DEG = 10.0  # their local surface within this angle of the face's norm
 MIN_POINTS = 10  # a bin's median with fewer points: none
 FEW_BINS = 20  # a gap over fewer bins: "few bins"
 
-__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "bin_medians_exact", "datum_words",
+__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "datum_words",
            "face_gap_project", "gap_summary", "local_normals_exact",
            "line_extent", "mean_plane", "on_mean_plane", "scan_plane",
            "height_range", "moving_median", "pick_face", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
@@ -342,29 +342,9 @@ def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) ->
     return planar[pos] & (np.abs(normal[pos] @ n) >= np.cos(np.radians(max_angle_deg)))
 
 
-def bin_medians_exact(i: np.ndarray, j: np.ndarray, h: np.ndarray, bi: np.ndarray, bj: np.ndarray,
-                 min_points: int) -> np.ndarray:
-    """Per bin (bi, bj): the median of h over its points (nan with fewer than min_points)."""
-    out = np.full(len(bi), np.nan)
-    if not len(h):
-        return out
-    key = i.astype(np.int64) * 2_000_003 + j
-    order = np.argsort(key, kind="stable")
-    ks, hs = key[order], h[order]
-    starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
-    ends = np.r_[starts[1:], len(ks)]
-    ukeys = ks[starts]
-    want = bi.astype(np.int64) * 2_000_003 + bj
-    pos = np.searchsorted(ukeys, want)
-    for q, (p, w) in enumerate(zip(pos, want)):
-        if p < len(ukeys) and ukeys[p] == w and ends[p] - starts[p] >= min_points:
-            out[q] = float(np.median(hs[starts[p]:ends[p]]))
-    return out
-
-
 # --------------------------------------------------------------------------- the same sums, on a dense grid
-# (a face is a small box of bins and voxels: indexing it beats sorting millions of keys; the results are
-# those of local_normals_exact / bin_medians_exact, which these fall back to when the box is large)
+# (a face is a small box of bins and voxels: indexing it beats sorting millions of keys; the normals are
+# those of local_normals_exact, which they fall back to when the box is large)
 
 _DENSE_MAX = 40_000_000
 
@@ -421,7 +401,7 @@ def _range_grid(face) -> tuple[np.ndarray, int, int]:
 
 def _bin_medians_dense(pos: np.ndarray, h: np.ndarray, n_bins: int, min_points: int) -> np.ndarray:
     """Per bin (``pos``: each point's bin, 0 … n_bins − 1): the median of h over its points (nan with fewer
-    than ``min_points``) — :func:`bin_medians_exact`, sorted by a radix sort when the bins fit 16 bits."""
+    than ``min_points``), sorted by a radix sort when the bins fit 16 bits."""
     out = np.full(n_bins, np.nan)
     if not len(h):
         return out

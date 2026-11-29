@@ -218,9 +218,3 @@ def test_project_and_clouds_moved_together_still_resolve(tmp_path):
     s = load_scans(b / "cloudet_survey").scans[0]
     assert resolve_cloud_path(b / "cloudet_survey", s).is_file()
 
-
-def test_the_same_cloud_written_two_ways_is_one_file():
-    from cloudet.registration.checks import check_scans
-
-    issues = check_scans(ScanSet([Scan("a", "../ply/a.ply", fixed=True), Scan("b", r"..\ply\a.ply")]))
-    assert [i.code for i in issues if i.code == "duplicate_cloud"] == ["duplicate_cloud"]

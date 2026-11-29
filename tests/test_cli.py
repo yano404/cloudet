@@ -11,7 +11,8 @@ import cloudet
 from cloudet.cli import build_app_parser, build_reduce_parser, main
 from cloudet.fit.picking import PickParams
 from cloudet.core.plane import Plane
-from cloudet.project import SourceInfo, save_group, save_manifest
+from cloudet.project import SourceInfo, save_manifest
+from support import save_group
 
 
 def test_version():

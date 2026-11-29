@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workspace import (
     WORKSPACE_INFO,
     WORKSPACES,

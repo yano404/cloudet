@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.project.store import SourceInfo, prune_groups, save_group, save_manifest
+from cloudet.project.store import SourceInfo, save_manifest
+from support import save_group
 from cloudet.fit.picking import PickParams
 from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
 from cloudet.registration.markers import markers_path
@@ -17,12 +18,9 @@ from cloudet.registration.multiscan import (
     PHASE_MEASURE,
     PHASE_REGISTER,
     add_scans,
-    groups_fingerprint,
     import_single_project,
     is_multiscan,
     is_new_project,
-    load_phase_docs,
-    load_scan_docs,
     marker_rows,
     measure_dir,
     phase_dir,
@@ -33,6 +31,7 @@ from cloudet.registration.multiscan import (
     sticker_table,
     export_markers,
 )
+from support import load_phase_docs, load_scan_docs
 from cloudet.registration.scans import load_scans, save_scans
 from cloudet.registration.stickers import merge_stickers, StickerCircle
 
@@ -161,28 +160,6 @@ def test_import_single_project_checks_size_and_refuses_overwrite(tmp_path):
         import_single_project(root, "scan_5", src, expected_n_points=100)
     assert is_multiscan(root) and not is_multiscan(src)
     assert load_scan_docs(root, "scan_6") == []
-
-
-def test_prune_groups_removes_all_files_of_dropped_ids(tmp_path):
-    d = tmp_path / "p"
-    _save_project(d, [_feature(0, (0, 0, 0))], gid=1)
-    _save_project(d, [], gid=10)
-    removed = prune_groups(d, [10])
-    assert removed and all(p.name.startswith("group_001") for p in removed)
-    assert sorted(p.name for p in (d / "groups").glob("group_*.json")) == ["group_010.json"]
-
-
-def test_groups_fingerprint_tracks_saved_content():
-    g = [{"id": 0, "name": "G0", "indices": np.arange(5), "visible": True,
-          "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 2, 3))]}}]
-    fp = groups_fingerprint(g)
-    g[0]["visible"] = False  # display state is not saved
-    assert groups_fingerprint(g) == fp
-    g[0]["fit"]["circles"][0]["name"] = "P_A"
-    assert groups_fingerprint(g) != fp
-    g[0]["fit"]["circles"][0]["name"] = "S001"
-    g[0]["indices"] = np.arange(6)
-    assert groups_fingerprint(g) != fp
 
 
 def test_merge_stickers_clears_scans_without_circles():
@@ -416,13 +393,17 @@ def _with_stickers(root):
 
 
 def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
-    from cloudet.registration.multiscan import manual_observations, write_manual_markers
+    """Export markers… with hand-entered markers (as the Markers dock does)."""
+    from cloudet.registration.multiscan import manual_observations
+
+    def export(manual):
+        export_markers(root, sticker_table(root, [], manual=manual)[1])
 
     root = _root(tmp_path)
     _with_stickers(root)
-    write_manual_markers(root, [Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.2))])
+    export([Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.2))])
     assert [o.marker for o in manual_observations(root)] == ["T1", "T1"]
-    write_manual_markers(root, [Observation("scan_6", "T2", (4, 5, 6), sigma_mm=0.02, note="probe")])
+    export([Observation("scan_6", "T2", (4, 5, 6), sigma_mm=0.02, note="probe")])
     m = load_markers(root)
     assert [(o.kind, o.scan, o.marker) for o in m.observations] == [("cone", "scan_6", "T2"), ("sticker", "scan_5", "P1")]
     assert m.observations[0].sigma_mm == 0.02 and m.observations[0].note == "probe"
@@ -430,7 +411,7 @@ def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
 
 
 def test_hand_entered_markers_are_checked(tmp_path):
-    from cloudet.registration.multiscan import check_manual_markers, write_manual_markers
+    from cloudet.registration.multiscan import check_manual_markers
 
     root = _root(tmp_path)
     _with_stickers(root)
@@ -446,8 +427,6 @@ def test_hand_entered_markers_are_checked(tmp_path):
     joined = " | ".join(errors)
     for part in ("'scan_9' is not in scans.json", "marker 'T2'", "marker 'P1'", "class 'sticker'"):
         assert part in joined, joined
-    with pytest.raises(ValueError):
-        write_manual_markers(root, bad)
     far = [Observation("scan_5", "T1", (0, 0, 0)), Observation("scan_6", "T1", (0, 0, 2.0))]
     errors, warnings = check_manual_markers(root, far)
     assert not errors and len(warnings) == 1 and "'T1'" in warnings[0]

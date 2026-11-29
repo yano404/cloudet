@@ -26,7 +26,6 @@ __all__ = [
     "intersect_normal_plane",
     "line_from_point_normal",
     "line_from_two_points",
-    "midpoint_line_planes",
     "plane_from_line_point",
     "plane_from_plane_point",
     "plane_from_two_lines",
@@ -178,13 +177,6 @@ def line_from_two_points(p1: np.ndarray, p2: np.ndarray) -> Line:
     if float(d @ d) < _PARALLEL_EPS:
         raise ValueError("points coincide; no unique line")
     return Line(a, d)
-
-
-def midpoint_line_planes(line: Line, plane_a: Plane, plane_b: Plane) -> np.ndarray:
-    """Midpoint of the segment where ``line`` meets two planes."""
-    a = intersect_line_plane(line, plane_a)
-    b = intersect_line_plane(line, plane_b)
-    return 0.5 * (a + b)
 
 
 def plane_from_plane_point(plane: Plane, point: np.ndarray) -> Plane:

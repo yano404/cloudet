@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 import time
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,12 +29,10 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QSpinBox,
     QTabWidget,
     QTreeWidget,
@@ -45,12 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.core.array_backend import (
-    cupy_unavailable_reason,
-    device_name,
-    resolve_compute_backend,
-    set_default_backend,
-)
+from cloudet.core.array_backend import resolve_compute_backend, set_default_backend
 from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.fit.multiplane import MultiPlaneParams, bimodality_flag, extract_planes
 from cloudet.core.neighbors import (
@@ -92,7 +83,7 @@ from cloudet.ui.constants import (
 from cloudet.ui.feature_panel import feature_quality_text
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
-from cloudet.ui.plane_labels import circle_label, plane_id_token, plane_label
+from cloudet.ui.plane_labels import circle_label, plane_label
 from cloudet.ui.widgets import UI_STYLE, make_collapsible_card, reset_tree_widget
 from cloudet.ui.view_coords import to_survey_point, to_view_point, to_view_points
 from cloudet.ui.window_state import display_key

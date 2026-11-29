@@ -276,16 +276,12 @@ scan_2,T4,-1107.086,102.274,76.874
 
 ## Checks
 
-Loading never silently repairs anything. `check_scans` and `check_markers`
-return a list of findings (`error`, `warning`, `info`) for the app to show:
+Loading never silently repairs anything. `check_markers` returns a list of
+findings (`error`, `warning`, `info`) for the app to show:
 
 | Code | Severity | Meaning |
 |------|----------|---------|
-| `no_scans`, `no_enabled_scans`, `no_observations` | error | Nothing to register. |
-| `fixed_disabled` | error | A scan is both reference and disabled. |
-| `no_fixed_scan` | error | No enabled scan is marked `fixed`; the reference frame is undefined. |
-| `duplicate_cloud` | error | Two scans use the same file. |
-| `missing_cloud` | error / warning | File not found (warning if the scan is disabled). |
+| `no_observations` | error | Nothing to register. |
 | `unknown_scan` | error | An observation names a scan not in `scans.json`. |
 | `duplicate_observation` | error | A scan has two used observations of one marker. |
 | `scan_without_markers`, `few_markers` | warning | A scan has no / fewer than 3 markers; it can only be tied to the others through point-cloud overlap. |
@@ -295,10 +291,10 @@ return a list of findings (`error`, `warning`, `info`) for the app to show:
 | `single_scan_markers` | info | Markers measured by one scan only add no constraint. |
 
 ```python
-from cloudet.registration import load_markers, load_scans, check_scans, check_markers
+from cloudet.registration import load_markers, load_scans, check_markers
 
 scans, markers = load_scans("proj"), load_markers("proj")
-issues = check_scans(scans, "proj") + check_markers(markers, scans)
+issues = check_markers(markers, scans)
 ```
 
 ## Photogrammetry

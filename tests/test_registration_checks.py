@@ -11,8 +11,6 @@ from cloudet.registration import (
     Scan,
     ScanSet,
     check_markers,
-    check_scans,
-    has_errors,
     marker_links,
 )
 
@@ -44,47 +42,6 @@ def chain_markers():
         + _obs("scan_2", TRI2)
         + _obs("scan_3", TRI2)
     )
-
-
-# --- check_scans ---------------------------------------------------------------
-
-def test_clean_scans_have_no_issues(tmp_path):
-    ss = _scans("a", "b")
-    for s in ss:
-        (tmp_path / s.cloud).write_bytes(b"x")
-    assert check_scans(ss, tmp_path) == []
-
-
-def test_scans_empty_and_all_disabled():
-    assert codes(check_scans(ScanSet([]))) == ["no_scans"]
-    ss = ScanSet([Scan("a", "a.ply", enabled=False)])
-    assert "no_enabled_scans" in codes(check_scans(ss))
-
-
-def test_scans_fixed_rules():
-    got = check_scans(_scans("a", "b", fixed_first=False))
-    assert "no_fixed_scan" in codes(got) and has_errors(got)
-    ss = ScanSet([Scan("a", "a.ply", fixed=True, enabled=False), Scan("b", "b.ply")])
-    got = check_scans(ss)
-    assert "fixed_disabled" in codes(got) and has_errors(got)
-
-
-def test_scans_duplicate_cloud_and_missing_files(tmp_path):
-    ss = ScanSet(
-        [
-            Scan("a", "x.ply", fixed=True),
-            Scan("b", "x.ply"),
-            Scan("c", "gone.ply"),
-            Scan("d", "gone_too.ply", enabled=False),
-        ]
-    )
-    (tmp_path / "x.ply").write_bytes(b"x")
-    issues = check_scans(ss, tmp_path)
-    assert "duplicate_cloud" in codes(issues)
-    missing = {i.scan: i.severity for i in issues if i.code == "missing_cloud"}
-    assert missing == {"c": "error", "d": "warning"}  # disabled: only a warning
-    # without project_dir, files are not examined
-    assert "missing_cloud" not in codes(check_scans(ss))
 
 
 # --- marker_links ----------------------------------------------------------------
@@ -127,7 +84,7 @@ def test_unknown_scan_and_duplicate_observation():
     ms.observations.append(Observation("scan_1", "A", TRI["A"]))  # second used row
     issues = check_markers(ms, _scans("scan_1", "scan_2", "scan_3"))
     assert {"unknown_scan", "duplicate_observation"} <= set(codes(issues))
-    assert has_errors(issues)
+    assert all(i.severity == "error" for i in issues if i.code in ("unknown_scan", "duplicate_observation"))
     # an unused duplicate row is fine
     ms2 = chain_markers()
     ms2.observations.append(Observation("scan_1", "A", TRI["A"], use=False))
@@ -195,9 +152,7 @@ def test_markers_without_scans_skip_scan_dependent_checks():
     assert not [i for i in issues if i.code in ("unknown_scan", "scan_without_markers", "disconnected")]
 
 
-def test_issue_str_and_has_errors():
+def test_issue_str():
     ms = MarkerSet([Observation("ghost", "A", (0, 0, 0))])
     issues = check_markers(ms, _scans("s1"))
-    assert has_errors(issues)
     assert str(issues[0]).startswith("error: ")
-    assert not has_errors([])

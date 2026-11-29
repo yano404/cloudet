@@ -9,13 +9,8 @@ import pytest
 
 from cloudet.fit.picking import PickParams
 from cloudet.core.plane import Plane
-from cloudet.project import (
-    SourceInfo,
-    load_fitted_plane,
-    load_group_docs,
-    save_group,
-    save_manifest,
-)
+from cloudet.project import SourceInfo, load_fitted_plane, load_group_docs, save_manifest
+from support import save_group
 from cloudet.reduction import load_recipe, run_reduction, write_geometry_json
 
 

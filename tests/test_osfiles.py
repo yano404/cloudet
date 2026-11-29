@@ -79,7 +79,8 @@ def test_group_readers_ignore_junk(tmp_path):
 
 def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
     from cloudet.project.group_files import parse_name
-    from cloudet.project.store import load_group_indices, save_group
+    from cloudet.project.store import load_group_indices
+    from support import save_group
 
     pts = np.zeros((4, 3))
     save_group(tmp_path, 1, "G1", points=pts, indices=np.arange(4), coarse_plane=None, clicked=None)
@@ -95,15 +96,15 @@ def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
 
 
 def test_store_listings_ignore_junk(tmp_path):
-    from cloudet.project.store import prune_groups
+    from cloudet.project.group_files import scan_group_files
 
     g = tmp_path / "groups"
     g.mkdir()
     for gid in (1, 2):
         (g / f"group_{gid:03d}.json").write_text(json.dumps(_group_doc(gid)))
     _junk(g, "group_001.json", "group_002.json")
-    removed = prune_groups(tmp_path, keep_ids=[1])
-    assert sorted(p.name for p in removed) == ["group_002.json"]
+    groups, bad = scan_group_files(tmp_path)
+    assert sorted(x.gid for x in groups) == [1, 2] and not bad
 
 
 def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):

@@ -18,7 +18,6 @@ from cloudet.reduction.geometry import (
     intersect_three_planes,
     line_from_point_normal,
     line_from_two_points,
-    midpoint_line_planes,
     offset_plane,
     plane_patch_corners,
     plane_from_line_point,
@@ -171,22 +170,6 @@ def test_line_from_two_points():
     assert np.allclose(line.point_at(t), b)
     with pytest.raises(ValueError, match="coincide"):
         line_from_two_points(a, a)
-
-
-def test_midpoint_line_planes():
-    line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
-    z0 = Plane(np.array([0.0, 0.0, 1.0]), 0.0)     # z = 0
-    z10 = Plane(np.array([0.0, 0.0, 1.0]), -10.0)  # z = 10
-    mid = midpoint_line_planes(line, z0, z10)
-    assert np.allclose(mid, [0.0, 0.0, 5.0])
-    # Order of planes does not matter.
-    assert np.allclose(midpoint_line_planes(line, z10, z0), mid)
-    with pytest.raises(ValueError, match="parallel"):
-        midpoint_line_planes(
-            line,
-            Plane(np.array([1.0, 0.0, 0.0]), 0.0),
-            z10,
-        )
 
 
 def test_plane_patch_and_line_segment_helpers():

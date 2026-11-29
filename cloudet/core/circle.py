@@ -212,8 +212,6 @@ def marker_circle_stats(
     mask = np.asarray(inlier_mask, dtype=bool)
     u, v = plane_uv_basis(circle.normal)
     xy = _to_uv(pts, circle.center, u, v)
-    R = circle.radius_mm
-
     rim = xy[mask]
     centers = []
     if len(rim) >= 3:

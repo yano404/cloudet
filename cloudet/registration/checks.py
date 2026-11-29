@@ -11,19 +11,16 @@ from __future__ import annotations
 import itertools
 from collections import defaultdict
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
 from cloudet.registration.markers import MarkerSet
-from cloudet.registration.scans import ScanSet, cloud_key, resolve_cloud_path
+from cloudet.registration.scans import ScanSet
 
 __all__ = [
     "Issue",
     "MarkerLink",
     "check_markers",
-    "check_scans",
-    "has_errors",
     "marker_links",
 ]
 
@@ -45,71 +42,6 @@ class Issue:
 
     def __str__(self) -> str:
         return f"{self.severity}: {self.message}"
-
-
-def has_errors(issues: list[Issue]) -> bool:
-    return any(i.severity == "error" for i in issues)
-
-
-def check_scans(
-    scans: ScanSet,
-    project_dir: str | Path | None = None,
-) -> list[Issue]:
-    """Check a scan list; with ``project_dir`` also check that files exist."""
-    out: list[Issue] = []
-    if len(scans) == 0:
-        return [Issue("error", "no_scans", "scans.json lists no scans")]
-
-    enabled = scans.enabled()
-    if not enabled:
-        out.append(Issue("error", "no_enabled_scans", "every scan is disabled"))
-
-    for s in scans.scans:
-        if s.fixed and not s.enabled:
-            out.append(
-                Issue(
-                    "error",
-                    "fixed_disabled",
-                    f"scan {s.id!r} is both fixed (reference) and disabled",
-                    scan=s.id,
-                )
-            )
-    if enabled and not any(s.fixed for s in enabled):
-        out.append(
-            Issue(
-                "error",
-                "no_fixed_scan",
-                "no enabled scan is marked fixed; registration needs one scan "
-                "to define the reference frame",
-            )
-        )
-
-    by_cloud: dict[str, list[str]] = defaultdict(list)
-    for s in scans.scans:
-        by_cloud[cloud_key(s.cloud)].append(s.id)
-    for cloud, ids in by_cloud.items():
-        if len(ids) > 1:
-            out.append(
-                Issue(
-                    "error",
-                    "duplicate_cloud",
-                    f"scans {', '.join(map(repr, ids))} use the same file {cloud!r}",
-                    scan=ids[0],
-                )
-            )
-
-    if project_dir is not None:
-        for s in scans.scans:
-            if not resolve_cloud_path(project_dir, s).is_file():
-                out.append(
-                    Issue(
-                        "error" if s.enabled else "warning",
-                        "missing_cloud",
-                        f"scan {s.id!r}: file not found: {s.cloud}",
-                        scan=s.id,
-                    )
-                )
-    return out
 
 
 @dataclass(frozen=True)

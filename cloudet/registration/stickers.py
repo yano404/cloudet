@@ -6,8 +6,8 @@ map → Fit marker on a rim selection or from a click (rim fits), or Detect on f
 Φ = sticker diameter). A circle's name is the marker label: the same sticker
 should get the same name in every scan.
 
-:func:`sticker_observations` reads the circles of one project into plain
-:class:`StickerCircle` records (no project paths);
+:func:`circles_from_docs` reads the circles of one scan's group documents into
+plain :class:`StickerCircle` records (no project paths);
 :func:`merge_stickers` puts the records of several scans into a
 :class:`MarkerSet` (class ``sticker``), naming unnamed circles by position.
 
@@ -26,7 +26,6 @@ different scans closer than ``match_mm`` are the same sticker.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 import numpy as np
@@ -34,7 +33,6 @@ import numpy as np
 from cloudet.core.circle import plane_uv_basis, marker_circle_stats, marker_dot, rim_fit_finish, scan_line_coverage
 from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
 from cloudet.project.schema import circle_from_json, circle_to_json, plane_from_json
-from cloudet.project.store import load_group_docs
 from cloudet.registration.markers import MarkerSet, Observation
 
 __all__ = [
@@ -73,7 +71,6 @@ __all__ = [
     "measure_marker_point",
     "merge_stickers",
     "select_features",
-    "sticker_observations",
 ]
 
 STICKER_CLASS = "sticker"
@@ -456,31 +453,18 @@ def _kept_unused(o: Observation) -> bool:
     return o.kind == STICKER_CLASS and not o.use and o.has_dot_point() and o.dot_point_error() is None
 
 
-def sticker_observations(
-    cloudet_project: str | Path,
-    scan: str,
-    *,
-    select: Callable[[dict], bool] | None = None,
-) -> list[StickerCircle]:
-    """Circles saved in a Cloudet project, as sticker circles of ``scan``.
-
-    ``select(circle_json)`` keeps only the circles used for registration
-    (default: all); see :func:`select_features`. Names given automatically in
-    Cloudet (``name_auto``, e.g. S001 from feature detection) are per project,
-    so they are dropped here and matched by position instead.
-    """
-    return circles_from_docs(load_group_docs(cloudet_project), scan, select=select)
-
-
 def circles_from_docs(
     docs: list[dict],
     scan: str,
     *,
     select: Callable[[dict], bool] | None = None,
 ) -> list[StickerCircle]:
-    """:func:`sticker_observations` on group documents already in memory.
+    """The circles of a scan's group documents, as sticker circles of ``scan``.
 
-    ``docs`` need ``name`` (or ``group_id``) and ``fit.circles`` as saved in
+    ``select(circle_json)`` keeps only the circles used for registration
+    (default: all); see :func:`select_features`. Names given automatically in
+    Cloudet (``name_auto``, e.g. S001 from feature detection) are per project,
+    so they are dropped here and matched by position instead. ``docs`` need ``name`` (or ``group_id``) and ``fit.circles`` as saved in
     ``groups/group_*.json``. ``center`` is the :func:`marker_point`; circles
     without one are left out.
     """

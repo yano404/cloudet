@@ -9,7 +9,8 @@ import numpy as np
 from cloudet.cli import build_migrate_parser, main
 from cloudet.core.plane import Plane
 from cloudet.fit.picking import PickParams
-from cloudet.project import SourceInfo, save_group, save_manifest
+from cloudet.project import SourceInfo, save_manifest
+from support import save_group
 from cloudet.project.schema import (
     RECIPE_VERSION,
     migrate_geometry,

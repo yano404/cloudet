@@ -59,3 +59,39 @@ def test_the_command_line_opens_the_window_only_when_asked():
     names = [a.name for n in top if isinstance(n, ast.Import) for a in n.names]
     names += [n.module for n in top if isinstance(n, ast.ImportFrom) and n.module]
     assert not [m for m in names if m.startswith(("cloudet.ui", "cloudet.app_window") + GUI)], names
+
+
+# Public names cloudet itself does not use, each with its reason. Do not add to this without one.
+UNUSED_PUBLIC = {
+    # the hook tests/ui_test_hooks.py uses to fail a test on any exception the window reports
+    ("ui/errors.py", "add_listener"),
+}
+
+
+def _public_definitions():
+    for path in sorted(ROOT.rglob("*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and not node.name.startswith("_"):
+                yield str(path.relative_to(ROOT)), node.name
+
+
+def _names_used():
+    used = set()
+    for path in ROOT.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Name):
+                used.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                used.add(node.attr)
+            elif isinstance(node, ast.alias) and path.name != "__init__.py":  # a re-export is not a use
+                used.add(node.name)
+    return used
+
+
+def test_every_public_function_and_class_is_used_by_cloudet():
+    """A function only the tests call is not part of cloudet: delete it, or move it to tests/support.py
+    (a fixture writer, a reference implementation the code is checked against, a test double)."""
+    used = _names_used()
+    unused = {(rel, name) for rel, name in _public_definitions() if name not in used}
+    assert unused <= UNUSED_PUBLIC, sorted(unused - UNUSED_PUBLIC)
+    assert UNUSED_PUBLIC <= unused, f"used now, remove from UNUSED_PUBLIC: {sorted(UNUSED_PUBLIC - unused)}"

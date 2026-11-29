@@ -9,12 +9,12 @@ from cloudet.registration.propagate import (
     PlaneObservation,
     PoseCovariance,
     gap_pose_variance,
-    merge_planes,
     plane_fit_variance,
     plane_pair_gap,
     register_plane,
     scan_block,
 )
+from support import merge_planes
 from cloudet.registration.se3 import apply, make_transform, so3_exp, twist_retract
 
 

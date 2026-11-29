@@ -71,7 +71,6 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Iterable
 
 from cloudet.registration._jsonio import read_json, write_json_atomic
 

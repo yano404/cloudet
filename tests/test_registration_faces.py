@@ -8,7 +8,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.project.store import RegistrationParams, save_group
+from cloudet.project.store import RegistrationParams
+from support import save_group
 from cloudet.registration.faces import evaluate_faces, load_face_planes
 from cloudet.registration.multiscan import measure_dir
 from cloudet.registration.photogrammetry import match_project

@@ -6,10 +6,10 @@ from typing import Any
 
 from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from cloudet.reduction.frame import RigidFrame, transform_record, with_aligned_copy
+from cloudet.reduction.frame import RigidFrame
 from cloudet.reduction import build_frame_spec
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import make_collapsible_card, reset_combo, combo_id
+from cloudet.ui.widgets import make_collapsible_card, combo_id
 
 
 class FramePanel:

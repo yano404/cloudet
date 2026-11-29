@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.registration import Scan, ScanSet
-from cloudet.registration.multiscan import load_phase_docs
+from support import load_phase_docs
 from cloudet.registration.scans import save_scans
 
 APP = QApplication.instance() or QApplication([])
@@ -1886,7 +1886,7 @@ def _pair_project(tmp: Path) -> Path:
     import test_registration_faces as tf
 
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.project.store import save_group
+    from support import save_group
     from cloudet.registration.multiscan import scan_dir
     from cloudet.registration.propagate import load_pose_covariance
     from cloudet.registration.scans import load_scans, resolve_cloud_path

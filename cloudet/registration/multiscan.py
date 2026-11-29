@@ -27,8 +27,6 @@ clouds).
 
 from __future__ import annotations
 
-import hashlib
-import json
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -39,7 +37,7 @@ import numpy as np
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
-from cloudet.project.store import jsonable_fit_summary, load_group_docs, load_manifest
+from cloudet.project.store import load_manifest
 from cloudet.project.group_files import scan_group_docs
 from cloudet.registration.markers import MarkerSet, load_markers, markers_path, save_markers
 from cloudet.registration.scans import (
@@ -53,7 +51,6 @@ from cloudet.registration.scans import (
     scans_path,
 )
 from cloudet.registration.stickers import (
-    MATCH_MM,
     dot_warnings,
     rim_check_warnings,
     RIM_FINISH_FAILED_WARNING,
@@ -85,12 +82,9 @@ __all__ = [
     "MarkerRow",
     "StickerRow",
     "add_scans",
-    "groups_fingerprint",
     "import_single_project",
     "is_multiscan",
     "is_new_project",
-    "load_phase_docs",
-    "load_scan_docs",
     "measure_dir",
     "phase_dir",
     "ply_files_in",
@@ -102,7 +96,6 @@ __all__ = [
     "manual_observations",
     "sticker_table",
     "marker_rows",
-    "write_manual_markers",
     "write_markers",
     "export_markers",
     "manual_changes",
@@ -242,37 +235,12 @@ def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
     return scans
 
 
-def load_scan_docs(root: str | Path, scan_id: str) -> list[dict]:
-    """Saved Register-phase group documents of one scan ([] if it has none yet)."""
-    return load_phase_docs(root, scan_id, PHASE_REGISTER)
-
-
-def load_phase_docs(root: str | Path, scan_id: str, phase: str) -> list[dict]:
-    """Saved group documents of one scan in ``phase`` ([] if it has none yet)."""
-    d = phase_dir(root, scan_id, phase)
-    if not (d / "groups").is_dir():
-        return []
-    return load_group_docs(d)
-
-
 def _json_default(v):
     if isinstance(v, np.generic):
         return v.item()
     if isinstance(v, np.ndarray):
         return v.tolist()
     return str(v)
-
-
-def groups_fingerprint(groups: Sequence[dict]) -> str:
-    """Digest of the saved content of GUI groups (ids, names, members, fits)."""
-    h = hashlib.sha1()
-    for g in sorted(groups, key=lambda g: int(g["id"])):
-        h.update(json.dumps([int(g["id"]), str(g["name"])]).encode())
-        idx = g.get("indices")
-        h.update(np.asarray([] if idx is None else idx, dtype=np.int64).tobytes())
-        fit = jsonable_fit_summary(g.get("fit"))
-        h.update(json.dumps(fit, sort_keys=True, default=_json_default).encode())
-    return h.hexdigest()
 
 
 def import_single_project(
@@ -565,11 +533,3 @@ def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str],
     return errors, warnings
 
 
-def write_manual_markers(root: str | Path, manual: Sequence) -> Path:
-    """Replace the hand-entered observations by ``manual``; stickers are kept."""
-    errors, _ = check_manual_markers(root, manual)
-    if errors:
-        raise ValueError("; ".join(errors))
-    old = load_markers(root)
-    stickers = [] if old is None else [o for o in old.observations if o.kind == STICKER_CLASS]
-    return write_markers(root, MarkerSet(list(manual) + stickers, sigma_mm=None if old is None else old.sigma_mm))

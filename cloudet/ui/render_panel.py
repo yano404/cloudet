@@ -9,7 +9,6 @@ import pyvista as pv
 from PySide6.QtCore import Signal
 
 from cloudet.core.neighbors import display_xyz
-from cloudet.core.plane import Plane
 from cloudet.project.schema import plane_from_json
 from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime

@@ -641,7 +641,7 @@ def _run_face_gap(argv: list[str]) -> int:
     for s, why in info["skipped"].items():
         print(f"  {s}: left out ({why})")
     print(f"{dt:.1f} s; read " + ", ".join(f"{k} ({v})" for k, v in info["read"].items())
-          + (f"; not read (display points on the face: " + ", ".join(f"{k} {n}" for k, n in info["screen"].items()
+          + ("; not read (display points on the face: " + ", ".join(f"{k} {n}" for k, n in info["screen"].items()
                                                                      if k not in info["read"]) + ")"
              if any(k not in info["read"] for k in info["screen"]) else "")
           + f"; {info['crop_points']:,} points held ({info['crop_bytes'] / 1e6:.0f} MB)")

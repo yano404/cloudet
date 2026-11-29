@@ -86,7 +86,6 @@ __all__ = [
     "PartialCommit",
     "commit_groups",
     "file_name",
-    "owned_id",
     "parse_name",
     "read_group",
     "recover",
@@ -143,12 +142,6 @@ def parse_name(name: str) -> Name | None:
             return None
         return Name(gid, gen, kind, int(idx))
     return Name(gid, gen, _ROLE[rest])
-
-
-def owned_id(name: str) -> int | None:
-    """The group id of a file cloudet writes (canonical name only), else None."""
-    n = parse_name(name)
-    return None if n is None else n.gid
 
 
 def _json_name(gid: int) -> str:

@@ -18,7 +18,8 @@ import pytest
 
 from cloudet.project import group_files
 from cloudet.project.model import DiskGroupRepository, ProjectModel
-from cloudet.project.store import load_group_fit, load_group_indices, save_group
+from cloudet.project.store import load_group_fit, load_group_indices
+from support import save_group
 
 POINTS = np.random.default_rng(0).normal(size=(80, 3))
 
@@ -54,8 +55,14 @@ def _referenced(gdir: Path, gid: int) -> set[str]:
     return {n for n in names if n}
 
 
+def _owner(name: str) -> int | None:
+    """The group id of a file cloudet writes (canonical names only), else None."""
+    n = group_files.parse_name(name)
+    return None if n is None else n.gid
+
+
 def _own_files(gdir: Path, gid: int) -> set[str]:
-    return {p.name for p in gdir.iterdir() if group_files.owned_id(p.name) == gid}
+    return {p.name for p in gdir.iterdir() if _owner(p.name) == gid}
 
 
 def _consistent(gdir: Path, gid: int) -> None:
@@ -110,7 +117,7 @@ def test_generation_skips_numbers_left_by_a_stopped_save(tmp_path, monkeypatch):
 
 def test_unchanged_groups_keep_their_files(tmp_path):
     gdir = _saved_scan(tmp_path)
-    keep = {p.name: (p.stat().st_ino, p.read_bytes()) for p in gdir.iterdir() if group_files.owned_id(p.name) != 1}
+    keep = {p.name: (p.stat().st_ino, p.read_bytes()) for p in gdir.iterdir() if _owner(p.name) != 1}
     m = _model(tmp_path)
     m.update_group(1, name="renamed")
     m.save()
@@ -552,18 +559,6 @@ def test_the_folder_reaches_the_disk_after_the_commit_and_before_any_removal(tmp
     assert "sync dir" in events[last_replace:first_unlink_after]
 
 
-def test_prune_groups_keeps_foreign_files_and_unreadable_groups(tmp_path):
-    from cloudet.project.store import prune_groups
-
-    gdir = _saved_scan(tmp_path)
-    (gdir / "group_002_notes.txt").write_bytes(b"mine")
-    (gdir / "group_001.json").write_text("{ broken", encoding="utf-8")
-    prune_groups(gdir.parent, keep_ids=[0])
-    assert (gdir / "group_002_notes.txt").read_bytes() == b"mine"
-    assert (gdir / "group_001.json").read_text(encoding="utf-8") == "{ broken"
-    assert not list(gdir.glob("group_002*.json")) and not list(gdir.glob("group_002_s*"))
-
-
 def test_save_group_alone_is_one_group_saved_the_same_way(tmp_path):
     save_group(tmp_path, 4, "G4", points=POINTS[:5], indices=np.arange(5), coarse_plane=None, clicked=None)
     gdir = tmp_path / "groups"
@@ -775,21 +770,6 @@ def test_a_failure_after_the_commit_is_no_failure_of_the_save(tmp_path, monkeypa
     m.save()
     assert _doc(gdir, 0)["name"] == "G0"
     _consistent(gdir, 0)
-
-
-def test_load_groups_reads_the_folder_it_is_given(tmp_path):
-    """3: a groups folder of another name is read itself, not its sibling groups/."""
-    from cloudet.project.groups import load_groups
-
-    save_group(tmp_path, 0, "G0", points=POINTS[:4], indices=np.arange(4), coarse_plane=None, clicked=None)
-    other = tmp_path / "other"
-    save_group(other, 7, "G7", points=POINTS[:3], indices=np.arange(3), coarse_plane=None, clicked=None)
-    (other / "groups").rename(tmp_path / "set_b")
-    assert [g.group_id for g in load_groups(tmp_path / "set_b")] == [7]
-    alone = tmp_path / "alone"
-    (tmp_path / "set_b").rename(alone)
-    assert [g.group_id for g in load_groups(alone)] == [7]
-    assert [g.group_id for g in load_groups(tmp_path)] == [0]
 
 
 def test_an_odd_tmp_hides_no_other_group(tmp_path):

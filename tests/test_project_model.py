@@ -7,14 +7,8 @@ import random
 import numpy as np
 import pytest
 
-from cloudet.project.model import (
-    DiskGroupRepository,
-    Group,
-    InMemoryRepository,
-    ProjectModel,
-    ScanDoc,
-    fingerprint,
-)
+from cloudet.project.model import DiskGroupRepository, Group, ProjectModel, ScanDoc, fingerprint
+from support import InMemoryRepository
 from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
 
 
@@ -758,7 +752,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     import json
 
     from cloudet.project.store import load_group_docs
-    from cloudet.registration.multiscan import load_phase_docs
+    from support import load_phase_docs
 
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_000.json").write_text("[]", encoding="utf-8")
@@ -780,7 +774,8 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
 
 def test_inlier_positions_match_the_reference_lookup(tmp_path):
     """load_group_fit maps saved inliers to group positions exactly as the dict lookup did."""
-    from cloudet.project.store import load_group_fit, save_group
+    from cloudet.project.store import load_group_fit
+    from support import save_group
 
     rng = np.random.default_rng(4)
 
@@ -824,7 +819,7 @@ def _set_fit(gdir, gid, fit):
 
 
 def test_older_flat_fit_is_not_editable_and_survives_saving(tmp_path):
-    from cloudet.registration.multiscan import load_phase_docs
+    from support import load_phase_docs
 
     points, gdir = _saved_scan(tmp_path, n_groups=2)
     _set_fit(gdir, 0, {"normal": [0, 0, 1], "d": 0.5, "status": "ok"})  # what registration still reads

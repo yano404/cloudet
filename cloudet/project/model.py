@@ -49,7 +49,6 @@ __all__ = [
     "Group",
     "GroupRepository",
     "GroupSummary",
-    "InMemoryRepository",
     "LoadedScan",
     "ProjectModel",
     "ScanDoc",
@@ -456,28 +455,6 @@ class GroupRepository(Protocol):
 
     def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
         """Write ``groups`` (new or changed) and remove the groups ``delete``; leave every other group alone."""
-
-
-@dataclass
-class InMemoryRepository:
-    """Repository for tests."""
-
-    data: dict[tuple[str, str], tuple[Group, ...]] = field(default_factory=dict)
-    n_loads: int = 0
-    n_saves: int = 0
-
-    def load(self, phase: str, sid: str) -> LoadedScan:
-        self.n_loads += 1
-        return LoadedScan(tuple(self.data.get((phase, sid), ())))
-
-    def peek(self, phase: str, sid: str) -> list[GroupSummary]:
-        return [GroupSummary.of(g) for g in self.data.get((phase, sid), ())]
-
-    def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
-        self.n_saves += 1
-        gone = {int(i) for i in delete} | {g.id for g in groups}
-        kept = [g for g in self.data.get((phase, sid), ()) if g.id not in gone]
-        self.data[(phase, sid)] = tuple(sorted([*kept, *groups], key=lambda g: g.id))
 
 
 def _dir_signature(groups_dir: Path) -> tuple:

@@ -10,7 +10,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.project.model import Group, InMemoryRepository  # noqa: E402
+from cloudet.project.model import Group  # noqa: E402
+from support import InMemoryRepository  # noqa: E402
 from cloudet.ui.edit_state import EditStateMixin, EntityAux, entity_signature  # noqa: E402
 
 # Attributes owned by ProjectModel; UI code reads them, never assigns them.

@@ -56,7 +56,14 @@ from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
 )
-from cloudet.project.group_files import GroupFiles, GroupWriter, commit_groups, recover, scan_group_docs, scan_group_files, warn_unreadable
+from cloudet.project.group_files import (
+    GroupFiles,
+    GroupWriter,
+    recover,
+    scan_group_docs,
+    scan_group_files,
+    warn_unreadable,
+)
 
 __all__ = [
     "SourceInfo",
@@ -66,15 +73,10 @@ __all__ = [
     "FittedPlane",
     "FittedCylinder",
     "FittedCircle",
-    "save_group",
     "stage_group",
     "save_manifest",
     "load_manifest",
     "load_group_indices",
-    "prune_groups",
-    "load_plane_inlier_indices",
-    "load_cylinder_inlier_indices",
-    "load_circle_inlier_indices",
     "load_group_doc",
     "load_group_docs",
     "load_group_fit",
@@ -460,47 +462,6 @@ def stage_group(
     })
 
 
-def save_group(
-    project_dir: str | Path,
-    group_id: int,
-    name: str,
-    points: np.ndarray,
-    indices: np.ndarray | None,
-    coarse_plane: np.ndarray | None,
-    clicked: np.ndarray | None,
-    color: np.ndarray | None = None,
-    detection: PickParams | None = None,
-    fit_summary: dict | None = None,
-) -> Path:
-    """Save one group in ``project_dir/groups`` (a one-group
-    :func:`~cloudet.project.group_files.commit_groups`). Returns its json path."""
-    def stage(stager) -> None:
-        stage_group(stager.group(group_id), group_id, name, points, indices, coarse_plane, clicked,
-                    color=color, detection=detection, fit_summary=fit_summary)
-
-    commit_groups(Path(project_dir), stage, replaced={int(group_id)})
-    return Path(project_dir) / "groups" / f"group_{int(group_id):03d}.json"
-
-
-def prune_groups(project_dir: str | Path, keep_ids) -> list[Path]:
-    """Delete the saved groups whose id is not in ``keep_ids`` (readable ones;
-    unreadable groups and files that are not cloudet's are kept). Returns the
-    json paths of the deleted groups.
-
-    For a session that holds every saved group (loaded or switched in), so
-    groups deleted in the session do not come back on the next load.
-    """
-    d = Path(project_dir)
-    if not (d / "groups").is_dir():
-        return []
-    keep = {int(k) for k in keep_ids}
-    groups, _bad = scan_group_files(d)
-    drop = sorted(g.gid for g in groups if g.gid not in keep)
-    if drop:
-        commit_groups(d, lambda stager: None, replaced=drop)
-    return [d / "groups" / f"group_{gid:03d}.json" for gid in drop]
-
-
 def _group_files(project_dir: str | Path, group_id: int) -> GroupFiles | None:
     """The readable group ``group_id`` of ``project_dir`` (None: no such group; raises when unreadable)."""
     groups, bad = scan_group_files(Path(project_dir))
@@ -525,21 +486,6 @@ def _load_inliers(project_dir, group_id: int, kind: str, index: int) -> np.ndarr
     files = _group_files(project_dir, group_id)
     path = None if files is None else files.inliers.get((kind, int(index)))
     return None if path is None else np.load(path)
-
-
-def load_plane_inlier_indices(project_dir: str | Path, group_id: int, plane_index: int) -> np.ndarray | None:
-    """Indices into the source cloud used to fit one plane (int64 npy)."""
-    return _load_inliers(project_dir, group_id, "planes", plane_index)
-
-
-def load_cylinder_inlier_indices(project_dir: str | Path, group_id: int, cylinder_index: int) -> np.ndarray | None:
-    """Indices into the source cloud used to fit one cylinder (int64 npy)."""
-    return _load_inliers(project_dir, group_id, "cylinders", cylinder_index)
-
-
-def load_circle_inlier_indices(project_dir: str | Path, group_id: int, circle_index: int) -> np.ndarray | None:
-    """Indices into the source cloud used to fit one circle (int64 npy)."""
-    return _load_inliers(project_dir, group_id, "circles", circle_index)
 
 
 def _source_inliers_from_entry(

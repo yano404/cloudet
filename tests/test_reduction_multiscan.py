@@ -10,7 +10,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.project.store import save_group
+from support import save_group
 from cloudet.reduction.multiscan import (
     reduction_registration_stale,
     run_multiscan_reduction,
@@ -18,7 +18,8 @@ from cloudet.reduction.multiscan import (
     suggest_face_merges,
 )
 from cloudet.registration.multiscan import measure_dir
-from cloudet.registration.propagate import PlaneObservation, load_pose_covariance, merge_planes
+from cloudet.registration.propagate import PlaneObservation, load_pose_covariance
+from support import merge_planes
 
 import test_registration_faces as tf
 

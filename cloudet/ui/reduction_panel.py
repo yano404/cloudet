@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +11,6 @@ import pyvista as pv
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -27,7 +25,6 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSlider,
-    QSpinBox,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -90,7 +87,6 @@ from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import (
     RD_ALIGNED,
     RD_AXIS,
-    RD_GUI_TO_RECIPE_OP,
     RD_KIND_LABEL,
     RD_MEASURE,
     RD_NORMAL,

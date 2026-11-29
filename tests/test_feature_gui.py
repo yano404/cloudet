@@ -16,7 +16,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QTableWidget
 
 from cloudet.core.plane import Plane
-from cloudet.project.model import Group, InMemoryRepository
+from cloudet.project.model import Group
+from support import InMemoryRepository
 from cloudet.project.schema import plane_to_json
 from cloudet.project.store import CloudetSettings, load_settings, save_settings
 from cloudet.ui.app_common import AppCommonMixin

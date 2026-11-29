@@ -19,8 +19,8 @@ from cloudet.registration import (
     merge_stickers,
     save_markers,
     select_features,
-    sticker_observations,
 )
+from support import sticker_observations
 from cloudet.registration.markers import parse_markers_text
 from cloudet.registration.se3 import apply, make_transform, so3_exp
 

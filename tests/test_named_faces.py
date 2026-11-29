@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.project.store import save_group
+from support import save_group
 from cloudet.reduction.multiscan import face_relation, run_multiscan_reduction, suggest_face_merges
 from cloudet.registration.multiscan import scan_dir
 from cloudet.registration.named_faces import (

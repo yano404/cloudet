@@ -19,6 +19,10 @@ Nothing below `ui` imports Qt. A computation the GUI shows has a CLI or library 
 without Qt. `tests/test_layers.py` checks the table (lazy imports included); its one exception, with the
 reason, is `project/schema.py` reading `registration.markers` to migrate an old markers file.
 
+Every public function and class is used by cloudet itself (`tests/test_layers.py`). A helper only the
+tests need (a fixture writer, a short reader, a test double, a reference implementation the code is
+checked against) lives in `tests/support.py`; a feature nothing uses any more is deleted with its tests.
+
 ## Projects
 
 Every project is a multi-scan project (a project of one scan too). `scans.json` lists the scans;

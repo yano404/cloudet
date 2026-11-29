@@ -16,13 +16,12 @@ flip together, so the offset used by registration is the same either way.
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, replace
+from dataclasses import replace
 
 import numpy as np
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
     QDialog,
     QDoubleSpinBox,
     QHBoxLayout,
@@ -42,7 +41,7 @@ from cloudet.core.circular_feature import (
     FeatureFrame,
     detect_circular_features,
 )
-from cloudet.project.schema import circle_to_json, plane_from_json
+from cloudet.project.schema import plane_from_json
 from cloudet.registration.stickers import is_marker_circle, rim_fit_from_detect
 from cloudet.ui.errors import UserError
 from cloudet.ui.plane_labels import circle_label, plane_label
