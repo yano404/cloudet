@@ -786,15 +786,17 @@ class ReductionPanel:
             self._reduction_update_live_measure()
 
     def _reduction_selected_ids(self) -> list[str]:
-        """Operand ids for the current operation (from OPERATION combos)."""
+        """Operand ids for the current operation (from OPERATION combos) the session still has (a combo
+        keeps its choice until it is refilled, also after Clear session or Delete)."""
         op = self._reduction_current_op()
         op_def = REDUCTION_OP_BY_GUI.get(op)
         if op_def is None:
             return []
+        known = set(self.win.reduction.ids()) | self.win.reduction.available_aligned_ids()
         ids: list[str] = []
         for field in op_def.operands:
             eid = combo_id(getattr(self, field.widget, None))
-            if eid:
+            if eid and eid in known:
                 ids.append(eid)
         return ids
 

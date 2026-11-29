@@ -414,6 +414,133 @@ def reduction_per_scan(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+
+def _choose(combo, data) -> None:
+    """Choose the item of ``combo`` whose data is ``data`` (as the user does: the combo's signal runs)."""
+    i = combo.findData(data)
+    assert i >= 0, (data, [combo.itemData(k) for k in range(combo.count())])
+    combo.setCurrentIndex(i)
+
+
+def _select_rows(tree, ids) -> None:
+    tree.clearSelection()
+    for i in range(tree.topLevelItemCount()):
+        item = tree.topLevelItem(i)
+        if item.data(0, Qt.UserRole) in ids:
+            item.setSelected(True)
+
+
+def reduce_panel_actions(tmp: Path) -> None:
+    """The per-scan Reduce panel driven through its controls: import two fitted planes, offset one,
+    intersect them into an axis, measure an angle, size and hide an overlay, delete, save, load and
+    export. Checked on the session, the 3D view's actors and the files written."""
+    from PySide6.QtWidgets import QFileDialog
+
+    import cloudet.ui.reduction_panel as rp_mod
+
+    root = _multi_project(tmp, np.random.default_rng(6))
+    win = _window(root)
+    win.show()
+    win.scans_panel.ms_choose("scan_a")
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))    # the floor
+    win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall
+    floor_g, wall_g = win.groups
+    rp, ses = win.reduction_panel, lambda: win.reduction
+    mp = rp  # the Measure dock's controls
+
+    # import both planes
+    _choose(rp.rd_op_combo, "bind")
+    for g in (floor_g, wall_g):
+        _choose(rp.rd_bind_combo, f"plane:{g['id']}:0")
+        rp.rd_apply_btn.click()
+    floor, wall = (f"{g['name']}_p0" for g in (floor_g, wall_g))
+    assert list(ses().ids()) == [floor, wall], list(ses().ids())
+    assert ses().record_of(floor)["provenance"] == "scanned"
+    actors = win.plotter.actors
+    assert {f"rd_{floor}", f"rd_{wall}", "rd_labels-labels"} <= set(actors), sorted(map(str, actors))
+
+    assert not win.errors, ('import', win.errors)
+
+    # offset the floor by 50 mm: the preview shows before Apply
+    _choose(rp.rd_op_combo, "offset")
+    _choose(rp.rd_offset_plane, floor)
+    rp.rd_offset_spin.setValue(50.0)
+    assert "rd_preview_offset" in win.plotter.actors
+    rp.rd_apply_btn.click()
+    off = next(e for e in ses().ids() if e not in (floor, wall))
+    assert abs(ses().plane(off).signed_distances(np.array([[0.0, 0.0, 50.0]]))[0]) < 0.1
+    assert "rd_preview_offset" not in win.plotter.actors and f"rd_{off}" in win.plotter.actors
+
+    assert not win.errors, ('offset', win.errors)
+
+    # the wall and the offset plane meet in an axis along x at y = 300, z = 50
+    _choose(rp.rd_op_combo, "intersect_planes")
+    _choose(rp.rd_p2_a, wall)
+    _choose(rp.rd_p2_b, off)
+    rp.rd_id_edit.setText("axis")
+    rp.rd_apply_btn.click()
+    line = ses().line("axis")
+    assert abs(abs(line.direction[0]) - 1.0) < 1e-3 and f"rd_axis" in win.plotter.actors
+
+    assert not win.errors, ('axis', win.errors)
+
+    # measure the angle between the floor and the wall; add it; delete it
+    _choose(mp.rd_measure_op, "angle_planes")
+    _choose(mp.rd_measure_a, floor)
+    _choose(mp.rd_measure_b, wall)
+    assert "90.0" in mp.rd_measure_live.text() and mp.rd_measure_add_btn.isEnabled()
+    mp.rd_measure_add_btn.click()
+    (m,) = ses().measures
+    assert win.rd_measure_tree.topLevelItemCount() == 1
+    assert abs(float(ses().evaluate_measure(m)["value"]) - 90.0) < 0.05
+    _select_rows(win.rd_measure_tree, {m["id"]})
+    mp.rd_measure_del_btn.click()
+    assert not ses().measures and win.rd_measure_tree.topLevelItemCount() == 0
+
+    assert not win.errors, ('measure', win.errors)
+
+    # size the floor's overlay alone; hide the wall's
+    _select_rows(win.rd_tree, {floor})
+    rp.rd_patch_spin.setValue(500.0)
+    assert ses().overlay_mm(floor) == 500.0 and ses().overlay_mm(wall) != 500.0
+    _select_rows(win.rd_tree, set())
+    for i in range(win.rd_tree.topLevelItemCount()):
+        item = win.rd_tree.topLevelItem(i)
+        if item.data(0, Qt.UserRole) == wall:
+            item.setCheckState(0, Qt.Unchecked)
+    assert ses().visible[wall] is False and not win.plotter.actors[f"rd_{wall}"].GetVisibility()
+
+    assert not win.errors, ('size', win.errors)
+
+    # delete the offset plane: the axis built from it goes too
+    _select_rows(win.rd_tree, {off})
+    rp.rd_delete_btn.click()
+    assert list(ses().ids()) == [floor, wall]
+    assert f"rd_{off}" not in win.plotter.actors and "rd_axis" not in win.plotter.actors
+
+    assert not win.errors, ('delete', win.errors)
+
+    # save, clear, load: the session comes back
+    win.guard(rp.reduction_save_unsaved)
+    assert (root / "scans" / "scan_a" / "recipe.json").is_file() and rp.reduction_unsaved() == []
+    rp_mod.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(root / "scans" / "scan_a" / "recipe.json"), ""))
+    win.guard(rp._reduction_clear)
+    assert not ses().ids()
+    win.guard(rp._reduction_load_recipe)
+    assert list(ses().ids()) == [floor, wall]
+
+    assert not win.errors, ('load', win.errors)
+
+    # export geometry (and its recipe beside it)
+    rp_mod.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(tmp / "geometry.json"), ""))
+    win.guard(rp._reduction_export_geometry)
+    import json
+
+    geo = json.loads((tmp / "geometry.json").read_text())
+    assert set(geo["planes"]) == {floor, wall}, geo.keys()
+    assert (tmp / "geometry_recipe.json").is_file()
+    assert QFileDialog is not None and not win.errors, win.errors
+
 def active_plane_box(tmp: Path) -> None:
     """The active fitted plane is outlined in the 3D view (its u–v box), and follows the active group."""
     win = _window(_multi_project(tmp, np.random.default_rng(5)))
