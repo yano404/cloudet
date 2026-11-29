@@ -124,6 +124,7 @@ def test_a_recipe_from_the_names_reduces_as_a_hand_written_one(tmp_path):
         "construct": [], "export": ["floor", "top", "x_b"]}
     for spec in hand["faces"].values():  # a named face's δ is its own (85 µm unless set), not long_sigma (D73)
         spec["delta_mm"] = 0.085
+        spec["llp"] = "position"  # and its LLP planes by their position (D74)
     ra, rh = run_multiscan_reduction(root, auto), run_multiscan_reduction(root, hand)
     for name in ("floor", "top", "x_b"):
         assert ra.planes[name]["normal"] == pytest.approx(rh.planes[name]["normal"])
@@ -191,7 +192,7 @@ def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
         {"scan": "a", "phase": "measure", "group": "top", "plane_index": 0, "fingerprint": ""}]}}))
     f = load_faces(root)
     spec = face_spec(f, "top")
-    assert spec["delta_mm"] == 0.085 and spec["llp"] == "full" and "photogrammetry" not in spec
+    assert spec["delta_mm"] == 0.085 and spec["llp"] == "position" and "photogrammetry" not in spec
     f = f.with_settings("top", stickers=["ZT11", "ZT12", "ZT13"], delta_mm=0.12, llp="position")
     save_faces(root, f)
     back = load_faces(root)

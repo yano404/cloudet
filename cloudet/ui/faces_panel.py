@@ -662,7 +662,7 @@ class FacesPanel:
         self.fill_names()
         self.win.reduction_panel.faces_changed({name})
         self.win.status(f"face {name!r}: δ {faces.setting(name, 'delta_mm', 0.085) * 1e3:.0f} µm, "
-                        f"LLP {faces.setting(name, 'llp', 'full')}")
+                        f"LLP {faces.setting(name, 'llp', 'position')}")
 
     def _apply_settings(self) -> None:
         self.set_face_settings(self._selected_name(), delta_mm=self.delta_spin.value() / 1e3,
@@ -672,7 +672,9 @@ class FacesPanel:
         if self.faces is None or self.delta_spin is None:
             return
         self.delta_spin.setValue(float(self.faces.setting(name, "delta_mm", 0.085)) * 1e3)
-        i = self.llp_combo.findData(self.faces.setting(name, "llp", "full"))
+        from cloudet.registration.named_faces import DEFAULT_LLP
+
+        i = self.llp_combo.findData(self.faces.setting(name, "llp", DEFAULT_LLP))
         self.llp_combo.setCurrentIndex(max(i, 0))
 
     def _rename_selected(self) -> None:

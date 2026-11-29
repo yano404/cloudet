@@ -396,7 +396,7 @@ class MultiScanModel:
         self.weights, self.normals, self.ref_points, self.consistency, self.gls = {}, {}, {}, {}, {}
         for alias in self.faces:
             mine = [o for o in self.obs if o.alias == alias]
-            if alias in self.photo or (self.llp.get(alias) == "position" and len(mine) >= 3):
+            if alias in self.photo:  # position only needs the photogrammetry plane for the direction (D74)
                 self._setup_gls(alias, mine)
                 continue
             if not mine:
