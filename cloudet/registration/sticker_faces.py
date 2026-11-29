@@ -19,8 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["GroupResult", "StickerPart", "extract_group", "face_name", "photo_points", "split_by_height",
-           "sticker_groups"]
+__all__ = ["GroupResult", "StickerPart", "extract_group", "face_name", "outward_normal", "photo_points",
+           "split_by_height", "sticker_groups"]
 
 STICKER_RE = re.compile(r"^(?P<head>[A-Za-z]+\d*[A-Za-z]+?)(?P<num>\d+)$")
 RING_MM = (12.0, 40.0)  # the seeds' ring about a sticker's centre (off the sticker and its rim)
@@ -64,6 +64,36 @@ def photo_points(root: str | Path, reg: dict) -> dict[str, tuple[np.ndarray, np.
     t = np.asarray(sim["translation"], dtype=np.float64)
     return {p.name: (M @ np.asarray(p.xyz, dtype=np.float64) + t, M @ pts.covariance_of(p, 0.1) @ M.T)
             for p in pts.points}
+
+
+def outward_normal(root: str | Path, names, transforms: dict) -> np.ndarray | None:
+    """The side the stickers ``names`` stand out to (registered frame): from the registration's sticker
+    observations of the stickers they are matched to (each dot top is its face point plus its offset along
+    the normal: xyz − face_xyz, else the observation's normal), turned by their scans' transforms. None when
+    none of them is matched or observed with a normal (the side is then unknown)."""
+    from cloudet.registration.markers import load_markers
+    from cloudet.registration.photogrammetry import load_matches
+
+    matches, markers = load_matches(root), load_markers(root)
+    if matches is None or markers is None:
+        return None
+    marker_of = {p.photo: p.marker for p in matches.used_pairs()}
+    want = {marker_of[n] for n in names if n in marker_of}
+    acc = np.zeros(3)
+    for o in markers.observations:
+        if o.marker not in want or o.scan not in transforms or not o.use:
+            continue
+        if o.face_xyz is not None and o.offset_mm:
+            v = np.asarray(o.xyz, dtype=np.float64) - np.asarray(o.face_xyz, dtype=np.float64)
+        elif o.normal is not None:
+            v = np.asarray(o.normal, dtype=np.float64)
+        else:
+            continue
+        if np.linalg.norm(v) == 0:
+            continue
+        acc += transforms[o.scan][:3, :3] @ (v / np.linalg.norm(v))
+    k = float(np.linalg.norm(acc))
+    return None if k == 0 else acc / k
 
 
 def _plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -327,6 +327,7 @@ class PhotoFace:
     covariance: np.ndarray
     thickness_mm: float = 0.285
     thickness_sigma_mm: float = 0.02
+    outward: np.ndarray | None = None  # the side the stickers stand out to (registered), None: unknown
 
 
 LLP_MODES = ("full", "position")
@@ -577,8 +578,11 @@ class MultiScanModel:
         else:
             n0 = np.sum([o.n_world if o.n_world @ mine[0].n_world >= 0 else -o.n_world for o in mine], axis=0)
         n0 = n0 / np.linalg.norm(n0)
-        if mine and np.sum([np.sign(o.n_world @ n0) for o in mine]) < 0:
-            n0 = -n0  # as the LLP planes' normals (towards the scanners)
+        if ph is not None and ph.outward is not None:  # the stickers stand out: the thickness is taken off there
+            if float(ph.outward @ n0) < 0:
+                n0 = -n0
+        elif mine and np.sum([np.sign(o.n_world @ n0) for o in mine]) < 0:
+            n0 = -n0  # (the planes' sign rule: the side is not known)
         elif not mine and ph is not None and np.linalg.norm(self._outward(alias)) > 0 and self._outward(alias) @ n0 < 0:
             n0 = -n0
         eu = np.cross(n0, [0.0, 0.0, 1.0]) if abs(n0[2]) < 0.9 else np.cross(n0, [1.0, 0.0, 0.0])
@@ -634,6 +638,7 @@ class MultiScanModel:
         self.ref_points[alias] = a + theta[0] * n0
         self.weights[alias] = np.zeros(len(mine))
         self.consistency[alias] = {
+            "outward": "unknown" if ph is None or ph.outward is None else "stickers",
             "chi2": chi2, "dof": dof, "chi2_limit": _chi2_quantile(dof) if dof > 0 else None,
             "one_face": bool(dof <= 0 or chi2 <= _chi2_quantile(dof)), "mode": mode, "by_kind": parts,
             "residuals": {"rows": rows, "values": r.tolist()}, "at": a.tolist(), "llp_vs_photo": self._vs_photo(alias, mine, g),
@@ -1110,6 +1115,11 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
     sim = (reg.get("photogrammetry") or {}).get("similarity")
     if sim is None:
         raise ValueError("the registration does not relate the photogrammetry to the scans (adjust with it)")
+    if (reg.get("reference") or {}).get("kind") != "photogrammetry":
+        # in another frame the points are moved by the estimated similarity, whose uncertainty (and its
+        # covariance with the poses) the planes would leave out (D77)
+        raise ValueError("photogrammetry planes need the registration in the photogrammetry frame (Adjust with the "
+                         "reference: photogrammetry)")
     M = float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], dtype=np.float64)
     t = np.asarray(sim["translation"], dtype=np.float64)
     names_used, cross, cov_used = [], None, None
@@ -1138,8 +1148,14 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
             else:  # not in the adjustment: as given, over the class's weight scale; independent of the poses
                 Cj = pts.covariance_of(pt) / scale
             C[3 * j:3 * j + 3, 3 * j:3 * j + 3] = M @ Cj @ M.T
+        from cloudet.registration.sticker_faces import outward_normal
+
+        outward = outward_normal(root, names, pose.transforms)
+        if outward is None:  # the thickness would be taken off on a side chosen by a sign convention (D77)
+            raise ValueError(f"faces.{alias}: none of its stickers is matched to an observed sticker, so the side "
+                             "they stand out to is unknown: match them, or leave the photogrammetry out")
         out[alias] = PhotoFace(tuple(names), np.asarray(P), C, float(ps.get("thickness_mm", 0.285)),
-                               float(ps.get("thickness_sigma_mm", 0.02)))
+                               float(ps.get("thickness_sigma_mm", 0.02)), outward)
     note = ("photogrammetry planes: the poses' covariance with their points included" if cross is not None else
             "photogrammetry planes: this registration has no covariance of the poses with the points (adjust "
             "again): taken as independent")
@@ -1231,8 +1247,10 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     from cloudet.registration.named_faces import follow_names
 
     root = Path(root)
-    recipe, _changed = follow_names(root, recipe)  # faces saved by name: their members as named now
+    recipe, changed = follow_names(root, recipe)  # faces saved by name: their members and settings as named now
     st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions, include_photo_cross)
+    if changed:
+        st.notes.append("faces taken as named now (members or settings differ from the recipe's): " + ", ".join(changed))
     params, delta, resolved, faces, model = st.params, st.delta, st.resolved, st.faces, st.model
     tilt_info, perfect, notes, used, warnings = st.tilt_info, st.perfect, st.notes, st.used, st.warnings
     if model_out is not None:
@@ -1261,7 +1279,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                     ph = model.photo[eid]
                     rec["photogrammetry"] = {"points": list(ph.names), "thickness_mm": ph.thickness_mm,
                                              "thickness_sigma_mm": ph.thickness_sigma_mm}
-                rec["llp"] = model.llp.get(eid, "full")
+                rec["llp"] = (model.gls[eid]["mode"] if eid in model.gls else "full")  # as used (a fallback says full)
                 rec["delta_mm"] = float(model.deltas.get(eid, delta))
                 if model.consistency.get(eid):
                     rec["merge"] = model.consistency[eid]

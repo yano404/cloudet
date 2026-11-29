@@ -16,7 +16,7 @@ def _spd(rng, n, scale):
     return scale * (A @ A.T / n + 0.2 * np.eye(n))
 
 
-def _model(rng, *, cross=True, llp=None, joint=None):
+def _model(rng, *, cross=True, llp=None, joint=None, nz=1.0, outward=(0.0, 0.0, 1.0)):
     """Scans a, b (free, correlated poses) see the face z = 0 at x = −300 and +300; five stickers on it;
     the stickers' points correlated with the poses."""
     if joint is None:
@@ -33,10 +33,11 @@ def _model(rng, *, cross=True, llp=None, joint=None):
     P, X, Ph = joint[:12, :12], joint[:12, 12:], joint[12:, 12:]
     pose = PoseCovariance(P, np.zeros(3), {"a": 0, "b": 6}, {"a": np.eye(4), "b": np.eye(4)})
     sq = np.array([[-50, -50, 0], [50, -50, 0], [50, 50, 0], [-50, 50, 0]], float)
-    faces = {"F": [FacePlane("a", "F", 0, np.array([0, 0, 1.0]), np.array([-300.0, 0, 0]), sq + [-300, 0, 0], 5000, 0.05),
-                   FacePlane("b", "F", 0, np.array([0, 0, 1.0]), np.array([300.0, 0, 0]), sq + [300, 0, 0], 5000, 0.05)]}
+    faces = {"F": [FacePlane("a", "F", 0, np.array([0, 0, nz]), np.array([-300.0, 0, 0]), sq + [-300, 0, 0], 5000, 0.05),
+                   FacePlane("b", "F", 0, np.array([0, 0, nz]), np.array([300.0, 0, 0]), sq + [300, 0, 0], 5000, 0.05)]}
     pts = np.array([[-400, -40, 0.285], [-200, 40, 0.285], [0, 0, 0.285], [200, -40, 0.285], [400, 40, 0.285]], float)
-    ph = PhotoFace(tuple(f"Z{i}" for i in range(5)), pts, Ph, 0.285, 0.02)
+    ph = PhotoFace(tuple(f"Z{i}" for i in range(5)), pts, Ph, 0.285, 0.02,
+                   None if outward is None else np.asarray(outward, dtype=np.float64))
     pc = {(s, f"Z{j}"): X[6 * i:6 * i + 6, 3 * j:3 * j + 3] for i, s in enumerate("ab") for j in range(5)}
     tilt = np.diag([1e-8, 1e-8])
     m = MultiScanModel(pose, faces, 0.085, tilts={"a/F/p0": tilt, "b/F/p0": tilt}, photo={"F": ph},
@@ -93,3 +94,15 @@ def test_each_llp_plane_is_compared_with_the_photogrammetry_plane_less_the_thick
     for r in rows:  # the LLP planes are z = 0, the stickers' points z = t: no height, no angle
         assert abs(r["height_mm"]) < 1e-9 and r["angle_mrad"] < 1e-6
     assert m.consistency["F"]["one_face"] and set(m.consistency["F"]["by_kind"]) == {"llp:a", "llp:b", "photogrammetry"}
+
+
+def test_the_thickness_is_taken_off_on_the_side_the_stickers_stand_out_to():
+    """The LLP planes' normals follow Plane's sign rule, not the face's outside: the stickers' outward side
+    (from the registration's sticker observations) decides where the face is: below the points by t."""
+    for nz in (1.0, -1.0):
+        m, _ = _model(np.random.default_rng(5), nz=nz)
+        assert m.consistency["F"]["outward"] == "stickers"
+        assert abs(_height(m, np.zeros(m.size))) < 1e-9  # the face z = 0, the stickers' points at z = t
+        assert all(abs(r["height_mm"]) < 1e-9 for r in m.consistency["F"]["llp_vs_photo"])
+    m, _ = _model(np.random.default_rng(5), nz=-1.0, outward=None)  # side unknown: by the planes' rule
+    assert m.consistency["F"]["outward"] == "unknown"

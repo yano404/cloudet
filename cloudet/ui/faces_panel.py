@@ -522,7 +522,8 @@ class FacesPanel:
                     if m.scan not in members and self._gids(m.scan, name):
                         model.delete_groups(self._gids(m.scan, name), sid=m.scan)
                 touched |= set(members) | {m.scan for m in old}
-        self._save_scans(touched)
+        # faces.json first, then the groups: a scan whose save fails stays unsaved in the model with the
+        # name already its face's (saved again, or by Save All, it is not taken for a foreign group; D76)
         faces = self.faces
         for name, (members, settings) in entries.items():
             faces = faces_with_pick(faces, name, members, allow_empty=bool((settings or {}).get("stickers")))
@@ -530,6 +531,7 @@ class FacesPanel:
                 faces = faces.with_settings(name, **settings)
         save_faces(root, faces)
         self.faces = faces
+        self._save_scans(touched)
         self._after_names_changed(touched, set(entries))
         if len(entries) == 1:
             (name, (members, _s)), = entries.items()
@@ -680,11 +682,13 @@ class FacesPanel:
         self.delete(self._selected_name())
 
     def rename(self, old: str, new: str) -> None:
-        """``old`` → ``new`` in faces.json, and its Measure groups renamed with it."""
-        from cloudet.registration.named_faces import FaceMember, NamedFaces, save_faces
+        """``old`` → ``new`` in faces.json (its settings with it), and its Measure groups renamed with it.
+        faces.json is written first (its new member names), then the groups (D76)."""
+        from cloudet.registration.named_faces import load_faces, save_faces
 
+        self.faces = load_faces(self._root())
         new = str(new).strip()
-        if self.faces is None or old not in self.faces.faces:
+        if old not in self.faces.faces:
             raise UserError(f"no face named {old!r}")
         if not new or new == old or new in self.faces.faces:
             raise UserError(f"cannot rename {old!r} to {new!r}")
@@ -697,21 +701,19 @@ class FacesPanel:
             for m in mine:
                 for gid in self._gids(m.scan, old):
                     model.update_group(gid, sid=m.scan, name=new)
-        self._save_scans(m.scan for m in mine)
-        faces = dict(self.faces.renamed(old, new).faces)
-        faces[new] = tuple(FaceMember(m.scan, m.phase, new, m.plane_index, m.fingerprint) if m in mine else m
-                           for m in faces[new])
-        self.faces = NamedFaces(faces)
+        self.faces = self.faces.renamed(old, new, groups=True)
         save_faces(self._root(), self.faces)
+        self._save_scans(m.scan for m in mine)
         self.win.reduction_panel.face_renamed(old, new)
         self._after_names_changed({m.scan for m in mine}, set())
         self.win.status(f"face {old!r} is now {new!r}")
 
     def delete(self, name: str) -> None:
-        """``name`` out of faces.json, and the Measure groups saved under it deleted."""
-        from cloudet.registration.named_faces import NamedFaces, save_faces
+        """``name`` out of faces.json (the others and their settings kept), and its Measure groups deleted."""
+        from cloudet.registration.named_faces import load_faces, save_faces
 
-        if self.faces is None or name not in self.faces.faces:
+        self.faces = load_faces(self._root())
+        if name not in self.faces.faces:
             raise UserError(f"no face named {name!r}")
         mine = self._measure_groups(name)
         model = self.win.model
@@ -720,9 +722,9 @@ class FacesPanel:
                 gids = self._gids(m.scan, name)
                 if gids:
                     model.delete_groups(gids, sid=m.scan)
-        self._save_scans(m.scan for m in mine)
-        self.faces = NamedFaces({n: ms for n, ms in self.faces.faces.items() if n != name})
+        self.faces = self.faces.without_name(name)
         save_faces(self._root(), self.faces)
+        self._save_scans(m.scan for m in mine)
         self._after_names_changed({m.scan for m in mine}, {name})
         self.win.status(f"face {name!r} deleted")
 

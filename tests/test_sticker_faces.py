@@ -66,3 +66,22 @@ def test_a_face_cut_by_a_blind_spot_is_one_face_from_its_stickers_and_a_level_ab
             c = points[name][0]
             assert np.hypot(pts[:, 0] - c[0], pts[:, 1] - c[1]).min() >= 12.0
     assert set(high.members) == {"b"} and abs(np.median(clouds["b"][high.members["b"].indices][:, 2]) - 20) < 0.1
+
+
+def test_the_side_stickers_stand_out_to_comes_from_their_observations(tmp_path):
+    """D77: the dot top is the face point plus its offset along the normal (xyz − face_xyz), turned by the
+    scan's transform; unmatched stickers give no side."""
+    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+    from cloudet.registration.photogrammetry import MatchPair, MatchResult, Similarity, save_matches
+    from cloudet.registration.sticker_faces import outward_normal
+
+    (tmp_path / "registration").mkdir()
+    obs = [Observation("a", "S1", (0.0, 0.0, -0.3), kind="sticker", normal=(0.0, 0.0, -1.0), offset_mm=0.3,
+                       face_xyz=(0.0, 0.0, 0.0)),  # its face below the plate: stands out to −z
+           Observation("b", "S2", (10.0, 0.0, 0.3), kind="sticker", normal=(0.0, 0.0, 1.0))]
+    save_markers(tmp_path, MarkerSet(obs))
+    save_matches(tmp_path, MatchResult(Similarity(np.eye(3), np.zeros(3)), [MatchPair("Z1", "S1"), MatchPair("Z2", "S2")],
+                                       tolerance_mm=2.0))
+    T = {"a": np.eye(4), "b": np.diag([1.0, -1.0, -1.0, 1.0])}  # b turned 180° about x: its +z is −z
+    np.testing.assert_allclose(outward_normal(tmp_path, ["Z1", "Z2"], T), [0, 0, -1.0], atol=1e-12)
+    assert outward_normal(tmp_path, ["Z9"], T) is None

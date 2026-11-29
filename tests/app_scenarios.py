@@ -445,6 +445,19 @@ def reduction_per_scan(tmp: Path) -> None:
 
     win.scans_panel.ms_choose("scan_b")
     assert list(win.reduction.ids()) == ids  # the project's reduction: another scan opened changes nothing
+    # scan_b's own fit cannot join scan_a's (each in its own frame; review 3, D78): refused, nothing added
+    win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
+    rp_b = win.reduction_panel
+    rp_b.rd_bind_combo.setCurrentIndex(rp_b.rd_bind_combo.findData(f"plane:{win.groups[-1]['id']}:0"))
+    said = []
+    status = win.status
+    win.status = lambda m, *a, **k: (said.append(str(m)), status(m, *a, **k))
+    win.guard(rp_b._reduction_bind_active)
+    win.status = status
+    assert list(win.reduction.ids()) == ids and any("scan_a" in m and "own frame" in m for m in said), said
+    assert win.reduction.to_recipe()["faces"][ids[0]]["frame_scan"] == "scan_a"
+    win.errors.clear()
+    win.model.discard("scan_b")
 
     win.reduction_panel.reduction_save_unsaved()
     assert (root / "reduction" / "recipe.json").is_file() and not (root / "scans" / "scan_a" / "recipe.json").exists()
@@ -2616,7 +2629,11 @@ def faces_from_stickers(tmp: Path) -> None:
     tpath = root / "registration" / "transforms.json"
     doc = json.loads(tpath.read_text())
     doc["photogrammetry"] = {"similarity": {"rotation": np.eye(3).tolist(), "translation": [0, 0, 0], "scale": 1.0}}
+    doc["reference"] = {"kind": "photogrammetry"}  # photogrammetry planes need its frame (D77)
     tpath.write_text(json.dumps(doc))
+    import cloudet.registration.sticker_faces as sf  # this project has no sticker observations: the side by hand
+
+    sf.outward_normal = lambda *_a, **_k: np.array([0.0, 0.0, 1.0])
     win = _window(root)
     win.show()
     fp, rp, rv = win.faces_panel, win.reduction_panel, win.review_panel

@@ -119,17 +119,26 @@ class NamedFaces:
     def without_member(self, name: str, key: tuple) -> "NamedFaces":
         faces = dict(self.faces)
         kept = tuple(m for m in faces.get(name, ()) if m.key != key)
-        if kept:
+        if kept or self.setting(name, "stickers"):  # a face with stickers stays without LLP planes
             faces[name] = kept
         else:
             faces.pop(name, None)
         return NamedFaces(faces, self._kept_settings(faces))
 
-    def renamed(self, old: str, new: str) -> "NamedFaces":
+    def without_name(self, name: str) -> "NamedFaces":
+        faces = {n: ms for n, ms in self.faces.items() if n != name}
+        return NamedFaces(faces, self._kept_settings(faces))
+
+    def renamed(self, old: str, new: str, *, groups: bool = False) -> "NamedFaces":
+        """``old`` → ``new``, its settings with it; ``groups``: its Measure groups named ``old`` are renamed too
+        (as the dock renames them)."""
         new = str(new).strip()
         if not new or new in self.faces:
             raise ValueError(f"cannot rename {old!r} to {new!r}")
         faces = {(new if n == old else n): ms for n, ms in self.faces.items()}
+        if groups and new in faces:
+            faces[new] = tuple(FaceMember(m.scan, m.phase, new, m.plane_index, m.fingerprint)
+                               if m.phase == "measure" and m.group == old else m for m in faces[new])
         st = {(new if n == old else n): v for n, v in self.settings.items()}
         return NamedFaces(faces, st)
 

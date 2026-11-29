@@ -1010,6 +1010,10 @@ class ReductionPanel:
         if self._holds_registered() and not self._scan_is_frame():
             raise UserError("the steps are in the registered frame (named faces): the open scan's own fits are "
                             "in its frame; name its face instead (P, then Save picked face)")
+        others = self._frame_scans() - {self.win.open_scan}
+        if others:  # one project's steps, each scan in its own frame: not mixed (D78)
+            raise UserError(f"the steps hold fits of {', '.join(sorted(others))} (its own frame): another scan's fits "
+                            "cannot join them; name the faces instead (P, then Save picked face)")
         kind, gid, idx = parse_fit_key(key)
         g = self.win.get_group(gid)
         if g is None or g.get("fit") is None:
@@ -1021,6 +1025,8 @@ class ReductionPanel:
         alias = self.rd_id_edit.text().strip() or f"{g['name']}_{token}"
         tag = bind_fit(self.win.reduction, g, kind, idx, alias,
                        anchor=self._reduction_anchor_for_group(g) if kind == "plane" else None)
+        if self.win.open_scan is not None:  # the frame its values are in (checked when the recipe is read)
+            self.win.reduction._face_specs[alias]["frame_scan"] = str(self.win.open_scan)
         self.rd_id_edit.clear()
         self.refresh_reduction_tree()
         self._reduction_refresh_operand_combos()
@@ -1060,6 +1066,11 @@ class ReductionPanel:
         """Whether the session has faces in the registered frame (faces naming scans)."""
         specs = self.win.reduction._face_specs if self.win.reduction is not None else {}
         return any(isinstance(s, dict) and ("scans" in s or "scan" in s or "face" in s) for s in specs.values())
+
+    def _frame_scans(self) -> set:
+        """The scans whose own fits the steps hold (their frames)."""
+        specs = self.win.reduction._face_specs if self.win.reduction is not None else {}
+        return {str(s["frame_scan"]) for s in specs.values() if isinstance(s, dict) and s.get("frame_scan")}
 
     def _holds_scan_frame(self) -> bool:
         specs = self.win.reduction._face_specs if self.win.reduction is not None else {}
@@ -1129,22 +1140,27 @@ class ReductionPanel:
         if self.win.reduction is None or self.win.project_root is None:
             return
         faces = load_faces(self.win.project_root)
-        redone, gone = [], []
+        redone, gone, failed = [], [], {}
         for alias, spec in list(self.win.reduction._face_specs.items()):
             name = spec.get("face") if isinstance(spec, dict) else None
             if name not in names:
                 continue
             if name in faces.faces:
-                self._bind_named(name, alias, quiet=True)
-                redone.append(alias)
+                try:  # each alone: one that cannot be made again does not stop the others (D79)
+                    self._bind_named(name, alias, quiet=True)
+                    redone.append(alias)
+                except UserError as e:
+                    failed[alias] = str(e)
             else:
                 gone.append(alias)
-        if not redone and not gone:
+        if not redone and not gone and not failed:
             return
         self._reduction_refresh_view()
         self.win.across_scans_panel.set_result(None)
-        self.win.status("recomputed from the faces saved again: " + (", ".join(redone) or "none")
-                        + (f"; no longer named (kept as they were): {', '.join(gone)}" if gone else ""))
+        self.win.status("the faces are saved; recomputed: " + (", ".join(redone) or "none")
+                        + (f"; no longer named (kept as they were): {', '.join(gone)}" if gone else "")
+                        + ("; NOT recomputed (kept as they were, out of date): "
+                           + "; ".join(f"{a}: {why}" for a, why in failed.items()) if failed else ""))
 
     def _reduction_try_bind_face(self, alias: str, spec: dict):
         """A recipe face from the groups in memory, or None to read the saved ones
@@ -1167,6 +1183,9 @@ class ReductionPanel:
                     {"group_name": spec.get("face") or alias, "group_id": -1, "plane_index": 0,
                      "quality": {"scans": [o["scan"] for o in rec.get("observations") or []]}},
                     None if ref is None else np.asarray(ref, dtype=np.float64))
+        frame = spec.get("frame_scan") if isinstance(spec, dict) else None
+        if frame and frame != self.win.open_scan:
+            raise UserError(f"faces.{alias} is a fit of {frame} (its own frame): open {frame} to read these steps")
         try:
             return face_from_groups(alias, spec, self.win.groups, self._reduction_anchor_for_group)
         except FaceRefused as e:  # the recipe names what is not here; other errors are bugs

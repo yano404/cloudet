@@ -203,4 +203,21 @@ def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
     moved = back.renamed("top", "upper")
     assert moved.setting("upper", "llp") == "position" and moved.setting("top", "llp") is None
     gone = moved.without_member("upper", ("a", "measure", "top", 0))
-    assert "upper" not in gone.faces and "upper" not in gone.settings
+    assert gone.faces["upper"] == () and gone.settings["upper"]["stickers"]  # its stickers keep the face
+
+
+def test_renaming_or_removing_a_name_keeps_every_settings_and_a_face_of_stickers_only():
+    """Review 1: the dock changes faces.json only through these: a rename carries the name's settings and its
+    Measure groups' names; removing a name keeps the others' settings; a face with stickers stays when its
+    last LLP plane goes."""
+    m = FaceMember("a", "measure", "A", 0, "x")
+    f = (NamedFaces({"A": (m,), "B": (FaceMember("b", "measure", "B"),), "S": ()},
+                    {"A": {"delta_mm": 0.14, "llp": "position", "stickers": ["Z1", "Z2", "Z3"]},
+                     "B": {"delta_mm": 0.12}, "S": {"stickers": ["Y1", "Y2", "Y3"]}}))
+    g = f.renamed("A", "A2", groups=True)
+    assert g.settings["A2"] == f.settings["A"] and g.settings["B"] == {"delta_mm": 0.12} and "S" in g.faces
+    assert g.faces["A2"][0].group == "A2"
+    h = g.without_name("B")
+    assert set(h.faces) == {"A2", "S"} and h.settings["A2"]["llp"] == "position" and h.settings["S"]["stickers"]
+    k = h.without_member("A2", ("a", "measure", "A2", 0))
+    assert k.faces["A2"] == () and k.settings["A2"]["stickers"] == ["Z1", "Z2", "Z3"]

@@ -854,3 +854,20 @@ def test_the_range_grows_with_each_scan_so_any_scan_pressed_gives_the_same_face(
     # the heights as built: over A's bins only B is there (50 µm higher): A's d is −50 µm; C's +50 µm
     assert got["B"][1]["A"].summary["median_um"] == pytest.approx(-50.0, abs=3.0)
     assert got["B"][1]["C"].summary["median_um"] == pytest.approx(50.0, abs=3.0)
+
+
+def test_a_scan_checked_after_the_pick_joins_as_if_it_had_been_shown_from_the_start(tmp_path, monkeypatch):
+    """Review 7: the face reused (face=) with another scan shown: the earlier picks are taken in the pressed
+    scan's frame, C joins through B, and the face is the one a fresh pick with all three gives."""
+    rng = np.random.default_rng(72)
+    clouds = {"A": _strip(rng, 600_000, -150, -20, z=0.0), "B": _strip(rng, 600_000, -60, 60, z=0.05),
+              "C": _strip(rng, 600_000, 20, 150, z=0.10)}
+    fg = _project(tmp_path, monkeypatch, clouds)
+    first, _g, _i = fg.face_gap_project(tmp_path, "A", [-100.0, 0, 0], DOWN, NORTH, ["B"])
+    assert set(first.owners) == {"A", "B"}
+    again, gaps, info = fg.face_gap_project(tmp_path, "A", [-100.0, 0, 0], DOWN, NORTH, ["B", "C"], face=first)
+    fresh, fgaps, _ = fg.face_gap_project(tmp_path, "A", [-100.0, 0, 0], DOWN, NORTH, ["B", "C"])
+    assert set(again.owners) == {"A", "B", "C"}
+    assert np.linalg.norm(again.origin - fresh.origin) < 1e-6 and abs(float(again.n @ fresh.n)) > 1 - 1e-12
+    for sid in "ABC":
+        assert gaps[sid].summary["median_um"] == pytest.approx(fgaps[sid].summary["median_um"], abs=1e-6)
