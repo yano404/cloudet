@@ -416,6 +416,8 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     reads = []
     real = fg.read_crop
     monkeypatch.setattr(fg, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    real_slab = fg.read_slab  # another scan's own pick reads only a slab about P
+    monkeypatch.setattr(fg, "read_slab", lambda *a, **k: reads.append(a[1]) or real_slab(*a, **k))
     display = {k: v[::100] for k, v in clouds.items()}  # 1 in 100, as decimated display points
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["near", "away"],
                                            display=display)
@@ -666,7 +668,7 @@ def test_a_face_only_one_scan_sees_is_as_before(tmp_path, monkeypatch):
     ref_old = reference_points(old, Sr, crop.index)
     np.testing.assert_array_equal(gaps["ref"].h, ref_old.h)
     assert gaps["ref"].summary["mad_um"] == ref_old.summary["mad_um"]
-    assert "off" in info["refused"] and "from P" in info["refused"]["off"]
+    assert "off" in info["refused"] and "lies on ref's pick" in info["refused"]["off"]
     assert list(face.owners) == ["ref"] and face.owners["ref"].all()
 
 
@@ -706,6 +708,35 @@ def test_a_scan_off_the_face_or_turned_from_it_is_not_in_the_range(tmp_path, mon
     fg = _project(tmp_path, monkeypatch, {"ref": S, "far": far, "turned": turned})
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["far", "turned"])
     assert list(face.owners) == ["ref"] and face.owners["ref"].all()
-    assert "µm from P (over 3 mm)" in info["refused"]["far"] and "15.0°" in info["refused"]["turned"]
+    assert "within 3 mm of P" in info["refused"]["far"] and "15.0°" in info["refused"]["turned"]
     assert gaps["turned"].summary["region_note"] == info["refused"]["turned"]
     assert "region" not in gaps["turned"].summary
+
+
+def test_a_scan_seeing_the_face_only_beside_s_pick_has_no_seed(tmp_path, monkeypatch):
+    """The seed is a point of the scan on S's pick (its range, within 3 mm of P): a scan seeing the same
+    plane only beside S's pick (u from 80 mm, S to 50 mm) gets none, and its pick is not used."""
+    rng = np.random.default_rng(44)
+    S = _half(rng, 200_000, 50.0)
+    beside = _plane(rng, 150_000)
+    beside = beside[beside[:, 0] >= 80.0]
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "beside": beside})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["beside"])
+    assert list(face.owners) == ["ref"] and face.owners["ref"].all()
+    assert "none of its points lies on ref's pick" in info["refused"]["beside"]
+
+
+def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
+    """Another scan is read for its pick within ±10 mm of P only, and nothing of it is kept in the cache."""
+    rng = np.random.default_rng(45)
+    S = _plane(rng, 100_000)
+    other = np.vstack([_plane(rng, 100_000, z=0.2), _plane(rng, 100_000, z=30.0)])  # the face, and a plate 30 mm above
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "other": other})
+    seen = {}
+    real = fg.read_slab
+    monkeypatch.setattr(fg, "read_slab", lambda *a, **k: seen.setdefault(a[1], real(*a, **k)))
+    cache = CropCache()
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"], cache=cache)
+    slab = seen["other"].registered(np.eye(4))
+    assert len(slab) > 90_000 and np.abs(slab[:, 2]).max() <= 10.0  # the plate is not read
+    assert "other" in face.owners and all(not k.startswith("other") for k in cache.sizes())

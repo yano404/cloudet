@@ -148,38 +148,72 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
                 _identity(path), T.copy(), offset, via)
 
 
+def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, vs, band_mm: float, blocks=None) -> Crop:
+    """A scan's points within ±``band_mm`` of the plane (``origin``, normal ``n``) over u in ``us`` and v
+    in ``vs`` (registered frame, mm): from its block cache, only the blocks the plane passes through;
+    without one, through the whole file in chunks (only the slab's points are kept)."""
+    from cloudet.core.plyio import read_ply_xyz_in_box
+
+    T = np.asarray(T, dtype=np.float64)
+    R, t = T[:3, :3], T[:3, 3]
+    origin, n, u, v = (np.asarray(a, dtype=np.float64) for a in (origin, n, u, v))
+    corners = np.array([origin + a * u + b * v + h * n for a in us for b in vs for h in (-band_mm, band_mm)])
+    n_e, o_e = R.T @ n, R.T @ (origin - t)
+    u_e, v_e = R.T @ u, R.T @ v
+    offset = np.round(o_e)
+    d0 = (o_e - offset).astype(np.float32)
+    A = np.c_[u_e, v_e, n_e].astype(np.float32)
+
+    def inside(rel):  # points relative to ``offset`` in the cloud's frame (float32 is enough to decide)
+        q = (np.asarray(rel, dtype=np.float32) - d0) @ A  # u, v, h
+        return ((np.abs(q[:, 2]) <= band_mm) & (q[:, 0] >= us[0]) & (q[:, 0] <= us[1])
+                & (q[:, 1] >= vs[0]) & (q[:, 1] <= vs[1]))
+
+    if blocks is not None:
+        ce = (corners - t) @ R  # the cloud's frame
+        pos = blocks.positions(ce.min(axis=0), ce.max(axis=0))
+        if len(pos):  # only the blocks the plane passes through
+            half = blocks.block_mm / 2.0
+            centre = np.array([blocks.corner(q) for q in pos]) + half
+            pos = pos[np.abs((centre - o_e) @ n_e) <= half * np.abs(n_e).sum() + band_mm]
+        rel, idx = blocks.read_positions(pos, offset)
+        keep = np.zeros(len(rel), dtype=bool)
+        for k in range(0, len(rel), 4_000_000):
+            keep[k:k + 4_000_000] = inside(rel[k:k + 4_000_000])
+        pts, idx, via = rel[keep], np.asarray(idx[keep]), "blocks"
+    else:
+        xyz, idx = read_ply_xyz_in_box(path, lambda xyz: inside(xyz - offset))
+        pts, idx, via = (xyz - offset).astype(np.float32), np.asarray(idx), "file"
+    lo, hi = corners.min(axis=0), corners.max(axis=0)
+    return Crop(scan, (lo + hi) / 2.0, float(np.max(hi - lo)), pts, idx.astype(np.int64), _identity(Path(path)),
+                T.copy(), offset, via)
+
+
 def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, band_mm: float = BAND_MM) -> Crop:
     """From a scan's block cache, only its points that may be on the face: in the blocks the face's plane
     passes through, within ±(band + 0.5 mm) of P and over the range's box (widened by a bin). What
     :func:`band_points` takes from them is what it takes from a whole crop."""
-    T = np.asarray(T, dtype=np.float64)
-    R, t = T[:3, :3], T[:3, 3]
     b = face.bin_mm
     us = (face.bins_i.min() * b - b, (face.bins_i.max() + 1) * b + b)
     vs = (face.bins_j.min() * b - b, (face.bins_j.max() + 1) * b + b)
-    band = band_mm + 0.5
-    corners = np.array([face.to_world(u, v, h) for u in us for v in vs for h in (-band, band)])
-    ce = (corners - t) @ R  # the cloud's frame
-    pos = blocks.positions(ce.min(axis=0), ce.max(axis=0))
-    n_e, o_e = R.T @ face.n, R.T @ (face.origin - t)
-    u_e, v_e = R.T @ face.u, R.T @ face.v
-    if len(pos):  # only the blocks the plane passes through
-        half = blocks.block_mm / 2.0
-        centre = np.array([blocks.corner(p) for p in pos]) + half
-        pos = pos[np.abs((centre - o_e) @ n_e) <= half * np.abs(n_e).sum() + band]
-    offset = np.round(o_e)
-    rel, idx = blocks.read_positions(pos, offset)
-    d0 = (o_e - offset).astype(np.float32)
-    keep = np.zeros(len(rel), dtype=bool)
-    A = np.c_[u_e, v_e, n_e].astype(np.float32)
-    for a in range(0, len(rel), 4_000_000):
-        q = (rel[a:a + 4_000_000] - d0) @ A  # u, v, h (float32: only deciding in or out)
-        keep[a:a + 4_000_000] = ((np.abs(q[:, 2]) <= band) & (q[:, 0] >= us[0]) & (q[:, 0] <= us[1])
-                                 & (q[:, 1] >= vs[0]) & (q[:, 1] <= vs[1]))
-    idx = np.asarray(idx[keep])
-    lo, hi = face.box(band)
-    return Crop(scan, (lo + hi) / 2.0, float(np.max(hi - lo)), rel[keep], idx.astype(np.int64), _identity(Path(path)),
-                T.copy(), offset, "blocks")
+    return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, us, vs, band_mm + 0.5, blocks)
+
+
+PICK_SLAB_MM = 10.0  # another scan is read for its own pick within this of S's plane (over the cube's u, v)
+
+
+def read_pick_slab(root: str | Path, scan: str, T: np.ndarray, face, x, *, cube_mm: float = CUBE_MM,
+                   band_mm: float = PICK_SLAB_MM, use_blocks: bool = True, read_only: bool = False) -> Crop:
+    """Another scan's points for its own pick of the face: within ±``band_mm`` of P over the cube's width
+    about the pick (u, v), from its block cache when it has one. Not held by any cache."""
+    from cloudet.registration.block_cache import load_blocks
+
+    path = scan_cloud_path(Path(root), scan)
+    blocks = load_blocks(root, scan, path, write_memo=not read_only) if use_blocks else None
+    r = np.asarray(x, dtype=np.float64) - face.origin
+    cu, cv, half = float(r @ face.u), float(r @ face.v), cube_mm / 2.0
+    return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, (cu - half, cu + half), (cv - half, cv + half),
+                     band_mm, blocks)
 
 
 class CropCache:
@@ -564,9 +598,10 @@ class RegionRefused(ValueError):
 
 def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detection, *, scan: str,
                 same_mm: float = SAME_FACE_MM, same_deg: float = SAME_FACE_DEG) -> Region:
-    """Mark's pick on another scan's points (registered) from its point nearest the pick x: taken as the
-    face when that seed lies within ``same_mm`` of P and the pick's plane within ``same_deg`` of n;
-    otherwise (or when the pick fails) :class:`RegionRefused` with the reason."""
+    """Mark's pick on another scan's points (registered) from a seed on S's pick: of its points in the
+    bins of S's range and within ``same_mm`` of P, the one nearest the pick x. Taken as the face when
+    the pick's plane lies within ``same_deg`` of n; otherwise (no such seed, the pick fails)
+    :class:`RegionRefused` with the reason."""
     from cloudet.core.plane import mad_sigma
     from cloudet.fit.picking import pick_plane_region
 
@@ -574,18 +609,19 @@ def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detect
     if not len(P):
         raise RegionRefused("no point of it here")
     x = np.asarray(x, dtype=np.float64)
-    sq = P @ (-2.0 * x)
-    sq += np.einsum("ij,ij->i", P, P)
-    sq += float(x @ x)
-    k = int(np.argmin(sq))
+    base = face.base if face.base is not None else face  # S's pick alone: the seed lies on it
+    r = P - base.origin
+    h = r @ base.n
+    on = np.abs(h) <= same_mm
+    on[on] = _positions(base, np.c_[r[on] @ base.u, r[on] @ base.v]) >= 0
+    if not on.any():
+        raise RegionRefused(f"none of its points lies on {base.scan}'s pick (in its range, within {same_mm:g} mm "
+                            "of P)")
+    cand = np.flatnonzero(on)
+    k = int(cand[np.argmin(np.einsum("ij,ij->i", P[cand] - x, P[cand] - x))])
     seed = P[k]
+    seed_h = float(h[k])
     reach = float(detection.local_radius_mm)
-    if float(np.sqrt(max(sq[k], 0.0))) > reach:
-        raise RegionRefused(f"no point within {reach:g} mm of the pick")
-    seed_h = float((seed - face.origin) @ face.n)
-    if abs(seed_h) > same_mm:
-        raise RegionRefused(f"its surface at the pick is {seed_h * 1e3:+.0f} µm from P (over {same_mm:g} mm): "
-                            "another surface")
     d2 = P @ (-2.0 * seed)
     d2 += np.einsum("ij,ij->i", P, P)
     d2 += float(seed @ seed)
@@ -1035,8 +1071,9 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     """S's face at x and every shown scan against it (read only; v2.5, plan B).
 
     S's pick gives P, u, v. Every other shown, registered scan whose display points see S's pick
-    (:func:`seen_count`; all of them without ``display``) is read around the pick and picked there
-    as Mark does (:func:`scan_region`); the picks taken as this face widen the range to their union
+    (:func:`seen_count`; all of them without ``display``) is read within ±10 mm of P about the pick
+    (:func:`read_pick_slab`, not held) and picked there as Mark does (:func:`scan_region`); the picks
+    taken as this face widen the range to their union
     (:func:`union_face`). Each scan with its own pick is compared from its pick's points
     (:func:`region_gap`), a read scan without one from its points in the band (:func:`scan_gap`, the
     reason in ``summary["region_note"]``), a scan whose display points miss the face is not read.
@@ -1065,7 +1102,6 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     say = progress or (lambda _text: None)
     gaps = dict(gaps or {})
     skipped, screen, read, secs = {}, {}, {}, {}
-    half = np.full(3, cube_mm / 2.0)
     others = [s for s in scans if s != scan]
 
     t0 = time.perf_counter()
@@ -1087,7 +1123,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
     refused = {s: why for s, why in refused.items() if s in shown}
 
-    crops, picks = {}, {}
+    picks = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
 
         def timed(name, fn, *a, **k):
@@ -1109,17 +1145,20 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
                 if screen[s] < screen_min:
                     continue  # not read: it does not see this face
             todo.append(s)
-        # each scan's cube about the pick (the crops are read one after another: the cache has one reader),
-        # the picks side by side
+        # each new scan's slab about the pick (read one after another), the picks side by side; the slab
+        # is dropped with its pick
         for k, s in enumerate(todo, 1):
+            if s in regions or s in refused:
+                continue
             t = time.perf_counter()
-            say(f"reading {s} ({k}/{len(todo)}) ...")
-            crops[s] = cache.get(root, s, T[s], need=(x - half, x + half))
-            read[s] = crops[s].via
+            say(f"reading {s} near the face ({k}/{len(todo)}) ...")
+            slab = read_pick_slab(root, s, T[s], base, x, cube_mm=cube_mm, use_blocks=cache.use_blocks,
+                                  read_only=cache.read_only)
+            read[s] = slab.via
             secs[f"read {s}"] = time.perf_counter() - t
-            if s not in regions and s not in refused:
-                picks[s] = timed(f"pick {s}", lambda c, Ts, name: scan_region(base, c.registered(Ts), c.index, x, det,
-                                                                               scan=name), crops[s], T[s], s)
+            picks[s] = timed(f"pick {s}", lambda c, Ts, name: scan_region(base, c.registered(Ts), c.index, x, det,
+                                                                           scan=name), slab, T[s], s)
+            del slab
         for k, (s, fut) in enumerate(picks.items(), 1):
             say(f"picking the face on the other scans ({k}/{len(picks)}) ...")
             try:
@@ -1145,11 +1184,15 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
             if s in new.regions:
                 jobs[s] = timed(f"points {s}", region_gap, new, new.regions[s], pose=pose,
                                 delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm))
-            elif s in crops:
+            elif s in todo:  # read, without its own pick: its points in the band over the range, as before
+                t = time.perf_counter()
+                crop = cache.get_face(root, s, T[s], new, cube_mm)
+                read[s] = crop.via
+                secs[f"read {s} (face)"] = time.perf_counter() - t
                 jobs[s] = timed(f"points {s}", lambda c, Ts, name: scan_gap(new, c.registered(Ts), c.index, scan=name,
                                                                             pose=pose, delta_mm=float(reg.long_sigma_mm),
                                                                             block_mm=float(reg.block_mm)),
-                                crops[s], T[s], s)
+                                crop, T[s], s)
             else:  # its display points miss the face: not read
                 g = scan_gap(new, np.zeros((0, 3)), np.zeros(0, dtype=np.int64), scan=s, pose=pose)
                 g.summary["screened"] = screen.get(s, 0)

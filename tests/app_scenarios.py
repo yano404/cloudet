@@ -2308,9 +2308,9 @@ def review_register(tmp: Path) -> None:
     assert abs(np.nanmedian(sec.smooth["b"][1]) - np.nanmedian(sec.smooth["a"][1]) - 400.0) < 20.0
     assert {"rv_line_u", "rv_line_v"} <= set(win.plotter.actors) and {"line_u", "line_v"} <= set(rp.zoom.actors)
     rp.step("v", +1)
-    assert rp.cross_v == v0 + 30.0 and rp.cross_u == u0 + 10.0
+    assert abs(rp.cross_v - (v0 + 30.0)) < 1e-9 and abs(rp.cross_u - (u0 + 10.0)) < 1e-9  # a bin a press
     rp.step("u", -1)
-    assert rp.cross_u == u0 + 5.0
+    assert abs(rp.cross_u - (u0 + 5.0)) < 1e-9, (rp.cross_u, u0)
     n1 = len(rp.current_section().points["a"][0])
     rp.band_spin.setValue(3.0)
     assert rp.band_mm == 3.0 and len(rp.current_section().points["a"][0]) > 2 * n1
