@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-__all__ = ["PickMember", "faces_with_pick", "pick_members"]
+__all__ = ["PickMember", "faces_with_pick", "fit_member_plane", "pick_members"]
 
 MIN_PICK_POINTS = 10
 
@@ -37,8 +37,6 @@ def pick_members(face, transforms: dict) -> dict[str, PickMember]:
     """Each scan's pick of ``face`` as a plane of the scan's own frame (``transforms``: scan → 4×4, exported
     → registered). The normal faces the camera of the pick. Scans with fewer than ``MIN_PICK_POINTS``
     points in their pick are left out."""
-    from cloudet.core.plane import robust_fit_plane
-
     picks = {face.scan: (face.uvh, face.index)}
     picks.update({s: (r.uvh, r.index) for s, r in face.regions.items()})
     out = {}
@@ -50,24 +48,30 @@ def pick_members(face, transforms: dict) -> dict[str, PickMember]:
         T = np.asarray(transforms[sid], dtype=np.float64)
         world = face.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2])
         local = (world - T[:3, 3]) @ T[:3, :3]
-        res = robust_fit_plane(local)
-        n = np.asarray(res.plane.normal, dtype=np.float64)
-        k = float(np.linalg.norm(n))
-        n, d = n / k, float(res.plane.d) / k
-        if (T[:3, :3] @ n) @ face.n < 0:  # towards the camera, as the face's n
-            n, d = -n, -d
-        mask = np.asarray(res.inlier_mask, dtype=bool)
-        resid = local[mask] @ n + d
-        mad = float(1.4826 * np.median(np.abs(resid - np.median(resid)))) if len(resid) else 0.0
-        out[sid] = PickMember(sid, idx, {
-            "plane_index": 0, "normal": n.tolist(), "d": d, "n_points": int(mask.sum()),
-            "status": "ok", "reasons": ["measure_pick"], "mad_sigma_mm": mad, "threshold_mm": float(res.threshold),
-            "inlier_local": np.flatnonzero(mask).astype(np.int64),
-        })
+        out[sid] = PickMember(sid, idx, fit_member_plane(local, T[:3, :3].T @ face.n))  # towards the camera
     return out
 
 
-def faces_with_pick(faces, name: str, members: dict, phase: str = "measure"):
+def fit_member_plane(local: np.ndarray, toward: np.ndarray, reason: str = "measure_pick") -> dict:
+    """A Measure group's plane entry (plane_index 0) for a scan's pick (``local``: its points in the scan's
+    frame): Mark's robust fit, the normal on the side of ``toward``, its inliers."""
+    from cloudet.core.plane import robust_fit_plane
+
+    res = robust_fit_plane(np.asarray(local, dtype=np.float64))
+    n = np.asarray(res.plane.normal, dtype=np.float64)
+    k = float(np.linalg.norm(n))
+    n, d = n / k, float(res.plane.d) / k
+    if n @ np.asarray(toward, dtype=np.float64) < 0:
+        n, d = -n, -d
+    mask = np.asarray(res.inlier_mask, dtype=bool)
+    resid = local[mask] @ n + d
+    mad = float(1.4826 * np.median(np.abs(resid - np.median(resid)))) if len(resid) else 0.0
+    return {"plane_index": 0, "normal": n.tolist(), "d": d, "n_points": int(mask.sum()), "status": "ok",
+            "reasons": [reason], "mad_sigma_mm": mad, "threshold_mm": float(res.threshold),
+            "inlier_local": np.flatnonzero(mask).astype(np.int64)}
+
+
+def faces_with_pick(faces, name: str, members: dict, phase: str = "measure", *, allow_empty: bool = False):
     """``faces`` (NamedFaces) with ``name`` mapped to exactly ``members`` (its earlier members dropped: a
     re-pick replaces them); each member is the group named ``name`` of its scan, plane 0."""
     from cloudet.registration.named_faces import FaceMember, NamedFaces
@@ -75,7 +79,7 @@ def faces_with_pick(faces, name: str, members: dict, phase: str = "measure"):
     name = str(name).strip()
     if not name:
         raise ValueError("a face needs a name")
-    if not members:
+    if not members and not allow_empty:
         raise ValueError(f"{name}: no scan's pick to save")
     out = dict(faces.faces)
     out.pop(name, None)
@@ -88,4 +92,4 @@ def faces_with_pick(faces, name: str, members: dict, phase: str = "measure"):
         else:
             out.pop(other)
     out[name] = new
-    return NamedFaces(out)
+    return NamedFaces(out, {n: v for n, v in faces.settings.items() if n in out})

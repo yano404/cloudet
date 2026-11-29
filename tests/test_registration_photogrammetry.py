@@ -675,3 +675,34 @@ def test_register_report_describes_the_saved_registration_without_changing_it(tm
     assert doc["common_stickers"] == 0  # every sticker of this network is seen by one scan only
     assert main(["register", str(tmp_path / "none"), "--report", str(out)]) == 1
     capsys.readouterr()
+
+
+@pytest.mark.parametrize("datum", [False, True])
+def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivity_times_the_points_noise(datum):
+    """D71: Cov(pose, photogrammetry point) from the solution equals (dx/dy) · C, here checked against the
+    adjustment solved again with one coordinate moved (finite differences), in the frame of the result
+    (the photogrammetry frame, or a fixed scan's)."""
+    from cloudet.registration.se3 import skew
+
+    scans, markers, names, xyz = _network()
+    sigma = 0.1
+    xyz = xyz * TRUE_PHOTO.scale
+    photo = _photo(names, xyz, sigma=sigma, fixed_scale=True)
+    if datum:
+        photo = replace(photo, initial=Similarity(TRUE_PHOTO.rotation, TRUE_PHOTO.translation, 1.0))
+    base = adjust(scans, markers, photogrammetry=photo, photogrammetry_datum=datum)
+    assert base.photo_cross.shape == (base.covariance.shape[0], 3 * len(names)) and len(base.photo_names) == len(names)
+    np.testing.assert_allclose(base.photo_covariance, photo.covariance)
+    probe = np.array([300.0, 1000.0, 700.0])
+    eps = 1e-3
+    for s in ("b", "c"):
+        k = base.scan_columns[s]
+        y = apply(base.transforms[s], probe[None])[0]
+        J = np.hstack([-skew(y - base.origin), np.eye(3)])
+        for i, coord in ((0, 0), (7, 2), (15, 1)):
+            moved = xyz.copy()
+            moved[i, coord] += eps
+            res = adjust(scans, markers, photogrammetry=replace(photo, xyz=moved), photogrammetry_datum=datum)
+            dp = (apply(res.transforms[s], probe[None])[0] - y) / eps
+            predicted = J @ base.photo_cross[k:k + 6, 3 * i + coord] / sigma ** 2
+            np.testing.assert_allclose(dp, predicted, atol=2e-4 + 2e-3 * np.abs(predicted).max())

@@ -64,7 +64,7 @@ def test_faces_json_round_trips_and_is_written_whole(tmp_path):
     back = load_faces(root)
     assert back == f and back.names() == ["floor", "top", "x_b"]
     doc = json.loads(path.read_text())
-    assert doc["version"] == 1 and doc["faces"]["floor"][0] == {
+    assert doc["version"] == 2 and "settings" not in doc and doc["faces"]["floor"][0] == {
         "scan": "a", "phase": "register", "group": "R_a", "plane_index": 0,
         "fingerprint": f.faces["floor"][0].fingerprint}
 
@@ -122,6 +122,8 @@ def test_a_recipe_from_the_names_reduces_as_a_hand_written_one(tmp_path):
         "top": {"from": "group", "kind": "plane", "scan": "a", "phase": "register", "name": "R2_a"},
         "x_b": {"from": "group", "kind": "plane", "scan": "b", "name": "X_b"}},  # measure by default
         "construct": [], "export": ["floor", "top", "x_b"]}
+    for spec in hand["faces"].values():  # a named face's δ is its own (85 µm unless set), not long_sigma (D73)
+        spec["delta_mm"] = 0.085
     ra, rh = run_multiscan_reduction(root, auto), run_multiscan_reduction(root, hand)
     for name in ("floor", "top", "x_b"):
         assert ra.planes[name]["normal"] == pytest.approx(rh.planes[name]["normal"])
@@ -176,3 +178,29 @@ def test_cli_names_faces_lists_them_and_makes_the_recipe(tmp_path, capsys):
     assert main(["faces", str(root), "rename", "top", "upper"]) == 0
     assert main(["faces", str(root), "remove", "upper", "a", "R2_a", "--phase", "register"]) == 0
     assert load_faces(root).names() == ["floor"]
+
+
+def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
+    """Stage 2: faces.json version 2 keeps settings per name (stickers, δ, llp, thickness); a version 1 file
+    (names only) still reads, with the defaults; settings follow a rename and go with the name."""
+    from cloudet.registration.named_faces import face_spec
+
+    root = tmp_path
+    (root / "measure").mkdir()
+    faces_path(root).write_text(json.dumps({"version": 1, "faces": {"top": [
+        {"scan": "a", "phase": "measure", "group": "top", "plane_index": 0, "fingerprint": ""}]}}))
+    f = load_faces(root)
+    spec = face_spec(f, "top")
+    assert spec["delta_mm"] == 0.085 and spec["llp"] == "full" and "photogrammetry" not in spec
+    f = f.with_settings("top", stickers=["ZT11", "ZT12", "ZT13"], delta_mm=0.12, llp="position")
+    save_faces(root, f)
+    back = load_faces(root)
+    assert back == f and json.loads(faces_path(root).read_text())["version"] == 2
+    spec = face_spec(back, "top")
+    assert spec["photogrammetry"] == {"points": ["ZT11", "ZT12", "ZT13"], "thickness_mm": 0.285,
+                                      "thickness_sigma_mm": 0.02}
+    assert spec["delta_mm"] == 0.12 and spec["llp"] == "position"
+    moved = back.renamed("top", "upper")
+    assert moved.setting("upper", "llp") == "position" and moved.setting("top", "llp") is None
+    gone = moved.without_member("upper", ("a", "measure", "top", 0))
+    assert "upper" not in gone.faces and "upper" not in gone.settings

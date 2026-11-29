@@ -27,8 +27,13 @@ __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "
            "face_spec", "faces_path", "follow_names", "load_faces", "plane_fingerprint", "recipe_from_faces",
            "save_faces"]
 
-FACES_VERSION = 1
+FACES_VERSION = 2  # 2: "settings" per name (stage 2); version 1 files are read as names without settings
 PHASES = ("register", "measure")
+DEFAULT_FACE_DELTA_MM = 0.085  # a named face's δ unless set (D73)
+DEFAULT_LLP = "full"  # how its LLP planes are used unless set (D74)
+DEFAULT_THICKNESS_MM = 0.285  # the stickers' thickness (D75)
+DEFAULT_THICKNESS_SIGMA_MM = 0.02
+SETTING_KEYS = ("stickers", "delta_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group")
 
 
 def faces_path(root: str | Path) -> Path:
@@ -73,6 +78,25 @@ class NamedFaces:
     """Immutable: ``with_member`` / ``without_member`` / ``renamed`` return a new value."""
 
     faces: dict = field(default_factory=dict)  # name -> tuple[FaceMember, ...]
+    settings: dict = field(default_factory=dict)  # name -> {stickers, delta_mm, llp, thickness_mm, …} (stage 2)
+
+    def setting(self, name: str, key: str, default=None):
+        return (self.settings.get(name) or {}).get(key, default)
+
+    def with_settings(self, name: str, **values) -> "NamedFaces":
+        bad = set(values) - set(SETTING_KEYS)
+        if bad:
+            raise ValueError(f"unknown face settings {sorted(bad)}")
+        st = dict(self.settings)
+        cur = {**(st.get(name) or {}), **{k: v for k, v in values.items() if v is not None}}
+        for k, v in values.items():
+            if v is None:
+                cur.pop(k, None)
+        st[name] = cur
+        return NamedFaces(dict(self.faces), st)
+
+    def _kept_settings(self, faces: dict) -> dict:
+        return {n: v for n, v in self.settings.items() if n in faces and v}
 
     def names(self) -> list[str]:
         return sorted(self.faces)
@@ -90,7 +114,7 @@ class NamedFaces:
         faces = dict(self.faces)
         kept = tuple(m for m in faces.get(name, ()) if m.key != member.key)
         faces[name] = kept + (member,)
-        return NamedFaces(faces)
+        return NamedFaces(faces, self._kept_settings(faces))
 
     def without_member(self, name: str, key: tuple) -> "NamedFaces":
         faces = dict(self.faces)
@@ -99,17 +123,22 @@ class NamedFaces:
             faces[name] = kept
         else:
             faces.pop(name, None)
-        return NamedFaces(faces)
+        return NamedFaces(faces, self._kept_settings(faces))
 
     def renamed(self, old: str, new: str) -> "NamedFaces":
         new = str(new).strip()
         if not new or new in self.faces:
             raise ValueError(f"cannot rename {old!r} to {new!r}")
         faces = {(new if n == old else n): ms for n, ms in self.faces.items()}
-        return NamedFaces(faces)
+        st = {(new if n == old else n): v for n, v in self.settings.items()}
+        return NamedFaces(faces, st)
 
     def to_json(self) -> dict:
-        return {"version": FACES_VERSION, "faces": {n: [m.to_json() for m in self.faces[n]] for n in self.names()}}
+        out = {"version": FACES_VERSION, "faces": {n: [m.to_json() for m in self.faces[n]] for n in self.names()}}
+        st = {n: dict(v) for n, v in sorted(self.settings.items()) if v and n in self.faces}
+        if st:
+            out["settings"] = st
+        return out
 
 
 def load_faces(root: str | Path) -> NamedFaces:
@@ -127,9 +156,11 @@ def load_faces(root: str | Path) -> NamedFaces:
                 raise ValueError(f"{path}: face {name!r}: phase must be one of {PHASES}")
             ms.append(FaceMember(str(m["scan"]), str(m["phase"]), str(m["group"]), int(m.get("plane_index", 0)),
                                  str(m.get("fingerprint", ""))))
-        if ms:
+        if ms or (doc.get("settings") or {}).get(name, {}).get("stickers"):
             faces[str(name)] = tuple(ms)
-    return NamedFaces(faces)
+    settings = {str(n): {k: v for k, v in (st or {}).items() if k in SETTING_KEYS}
+                for n, st in (doc.get("settings") or {}).items() if str(n) in faces}
+    return NamedFaces(faces, settings)
 
 
 def save_faces(root: str | Path, faces: NamedFaces) -> Path:
@@ -257,9 +288,18 @@ def face_spec(faces: NamedFaces, name: str) -> dict:
     not know names)."""
     if name not in faces.faces:
         raise KeyError(f"no face named {name!r}")
-    return {"from": "group", "kind": "plane", "face": str(name),
+    spec = {"from": "group", "kind": "plane", "face": str(name),
             "scans": [{"scan": m.scan, "phase": m.phase, "name": m.group, "plane_index": m.plane_index}
-                      for m in faces.faces[name]]}
+                      for m in faces.faces[name]],
+            "delta_mm": float(faces.setting(name, "delta_mm", DEFAULT_FACE_DELTA_MM)),
+            "llp": str(faces.setting(name, "llp", DEFAULT_LLP))}
+    stickers = faces.setting(name, "stickers")
+    if stickers:  # its photogrammetry plane (stage 2)
+        spec["photogrammetry"] = {"points": list(stickers),
+                                  "thickness_mm": float(faces.setting(name, "thickness_mm", DEFAULT_THICKNESS_MM)),
+                                  "thickness_sigma_mm": float(faces.setting(name, "thickness_sigma_mm",
+                                                                            DEFAULT_THICKNESS_SIGMA_MM))}
+    return spec
 
 
 def follow_names(root: str | Path, recipe: dict) -> tuple[dict, list[str]]:
@@ -274,12 +314,17 @@ def follow_names(root: str | Path, recipe: dict) -> tuple[dict, list[str]]:
     for _alias, spec in (out.get("faces") or {}).items():
         if not isinstance(spec, dict) or not spec.get("face") or spec["face"] not in faces.faces:
             continue
-        now = face_spec(faces, spec["face"])["scans"]
-        if now != spec.get("scans"):
+        fresh = face_spec(faces, spec["face"])
+        keys = ("scans", "photogrammetry", "delta_mm", "llp")
+        if any(fresh.get(k) != spec.get(k) for k in keys):
             changed.append(str(spec["face"]))
         spec.pop("scan", None)
         spec.pop("name", None)
-        spec["scans"] = now
+        for k in keys:
+            if k in fresh:
+                spec[k] = fresh[k]
+            else:
+                spec.pop(k, None)
     return out, changed
 
 

@@ -79,6 +79,8 @@ class FacesPanel:
     layer_cb = None
     grey_cb = None
     select_btn = None
+    sticker_tree = None
+    sticker_label = None
     selected_label = None
     name_combo = None
     tree = None
@@ -114,6 +116,7 @@ class FacesPanel:
         title.setObjectName("sectionTitle")
         lay.addWidget(title)
         self._build_scans_card(lay)
+        self._build_stickers_card(lay)
         self._build_select_card(lay)
         self._build_names_card(lay)
         self._build_suggest_card(lay)
@@ -162,6 +165,33 @@ class FacesPanel:
         refresh.setToolTip("Read the shown scans' planes again where their groups changed (Mark refits)")
         refresh.clicked.connect(lambda: self.win.guard(self.refresh))
         body.addWidget(refresh)
+        lay.addWidget(card)
+
+    def _build_stickers_card(self, lay) -> None:
+        card, body = make_collapsible_card("FROM STICKERS (photogrammetry)", expanded=True)
+        self.sticker_tree = QTreeWidget()
+        self.sticker_tree.setColumnCount(3)
+        self.sticker_tree.setHeaderLabels(["group / sticker", "face name", "scans"])
+        self.sticker_tree.header().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.sticker_tree.setToolTip("Each group's stickers (uncheck one to leave it out); the face name can be "
+                                     "edited (double-click). Extract picks the face on every scan from seeds "
+                                     "around its stickers and adds their photogrammetry plane to it")
+        self.sticker_tree.setMinimumHeight(110)
+        body.addWidget(self.sticker_tree)
+        row = QHBoxLayout()
+        for text, fn, tip in (("Groups", self.fill_sticker_groups, "Read the photogrammetry's sticker groups again"),
+                              ("Extract", self.extract_selected, "The selected group's face(s)"),
+                              ("Extract all", self.extract_all, "Every group's face(s)")):
+            b = QPushButton(text)
+            b.setObjectName("primaryBtn" if text == "Extract" else "secondaryBtn")
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, f=fn: self.win.guard(f))
+            row.addWidget(b)
+        body.addLayout(row)
+        self.sticker_label = QLabel("")
+        self.sticker_label.setObjectName("muted")
+        self.sticker_label.setWordWrap(True)
+        body.addWidget(self.sticker_label)
         lay.addWidget(card)
 
     def _build_select_card(self, lay) -> None:
@@ -415,8 +445,7 @@ class FacesPanel:
         """The face P picked (Measure): each scan's pick a group ``name`` of ``measure/<scan>/`` (a fitted
         plane, through the model), and ``name`` → those groups in ``measure/faces.json``. Saved again under
         the same name, it replaces them (the groups of scans no longer in the pick are deleted)."""
-        from cloudet.registration.measure_pick import faces_with_pick, pick_members
-        from cloudet.registration.named_faces import load_faces, save_faces
+        from cloudet.registration.measure_pick import pick_members
 
         name = str(name).strip()
         if not name:
@@ -431,29 +460,150 @@ class FacesPanel:
         members = self.win.compute_with_pump(lambda: pick_members(face, T))
         if not members:
             raise UserError("no scan's pick has enough points for a plane")
+        self._save_many({name: (members, None)})
+
+    def _save_many(self, entries: dict) -> None:
+        """Save faces: name → (scan → PickMember, its settings or None): each scan's member a group of that
+        name in measure/<scan>/ (through the model; a scan's groups saved once for all the names), the name
+        mapped to them in faces.json (its earlier members replaced; a name with stickers may have none)."""
+        from cloudet.registration.measure_pick import faces_with_pick
+        from cloudet.registration.named_faces import load_faces, save_faces
+
         root = self._root()
         self.faces = load_faces(root)
-        old = self._measure_groups(name)
         model = self.win.model
+        touched = set()
         with model.transaction():
-            for sid, m in members.items():
-                fit = {"planes": [m.plane]}
-                gids = self._gids(sid, name)
-                if gids:
-                    model.update_group(gids[0], sid=sid, indices=m.indices, fit=fit, clicked=None, coarse_plane=None)
-                else:
-                    model.add_group(m.indices, name=name, fit=fit, sid=sid)
-            for m in old:
-                if m.scan not in members and self._gids(m.scan, name):
-                    model.delete_groups(self._gids(m.scan, name), sid=m.scan)
-        touched = set(members) | {m.scan for m in old}
+            for name, (members, _settings) in entries.items():
+                old = self._measure_groups(name)
+                for sid, m in members.items():
+                    fit = {"planes": [m.plane]}
+                    gids = self._gids(sid, name)
+                    if gids:
+                        model.update_group(gids[0], sid=sid, indices=m.indices, fit=fit, clicked=None,
+                                           coarse_plane=None)
+                    else:
+                        model.add_group(m.indices, name=name, fit=fit, sid=sid)
+                for m in old:
+                    if m.scan not in members and self._gids(m.scan, name):
+                        model.delete_groups(self._gids(m.scan, name), sid=m.scan)
+                touched |= set(members) | {m.scan for m in old}
         self._save_scans(touched)
-        faces = faces_with_pick(self.faces, name, members)
+        faces = self.faces
+        for name, (members, settings) in entries.items():
+            faces = faces_with_pick(faces, name, members, allow_empty=bool((settings or {}).get("stickers")))
+            if settings:
+                faces = faces.with_settings(name, **settings)
         save_faces(root, faces)
         self.faces = faces
-        self._after_names_changed(touched, {name})
-        self.win.status(f"face {name!r}: " + ", ".join(
-            f"{sid} {m.plane['n_points']:,} pts, mad {m.plane['mad_sigma_mm'] * 1e3:.0f} µm" for sid, m in members.items()))
+        self._after_names_changed(touched, set(entries))
+        if len(entries) == 1:
+            (name, (members, _s)), = entries.items()
+            self.win.status(f"face {name!r}: " + (", ".join(
+                f"{sid} {m.plane['n_points']:,} pts, mad {m.plane['mad_sigma_mm'] * 1e3:.0f} µm"
+                for sid, m in members.items()) or "no scan's pick (its photogrammetry only)"))
+
+    # ------------------------------------------------------------------ faces from the stickers (stage 2)
+
+    def _registration_doc(self) -> dict:
+        import json
+
+        path = self._root() / "registration" / "transforms.json"
+        if not path.is_file():
+            raise UserError("faces from stickers need a registration with the photogrammetry (adjust first)")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def fill_sticker_groups(self) -> None:
+        """The photogrammetry's sticker groups (name head → stickers), each with its face name."""
+        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.registration.sticker_faces import face_name, sticker_groups
+
+        t = self.sticker_tree
+        if t is None:
+            return
+        pts = load_photogrammetry(self._root()) if self.win.project_root is not None else None
+        t.clear()
+        if pts is None:
+            self.sticker_label.setText("no photogrammetry in this project")
+            return
+        faces = self.faces
+        for head, names in sticker_groups([p.name for p in pts.points]).items():
+            top = QTreeWidgetItem([f"{head} ({len(names)})", face_name(head), ""])
+            top.setData(0, Qt.UserRole, ("group", head))
+            top.setFlags(top.flags() | Qt.ItemIsEditable)
+            used = None
+            if faces is not None:
+                hit = [n for n in faces.names() if faces.setting(n, "group") == head]
+                if hit:
+                    used = set().union(*(set(faces.setting(n, "stickers") or []) for n in hit))
+                    top.setText(2, "; ".join(f"{n}: {', '.join(sorted({m.scan for m in faces.faces[n]})) or '—'}"
+                                             for n in hit))
+            for n in names:
+                ch = QTreeWidgetItem([n, "", ""])
+                ch.setData(0, Qt.UserRole, ("sticker", n))
+                ch.setFlags(ch.flags() | Qt.ItemIsUserCheckable)
+                ch.setCheckState(0, Qt.Checked if used is None or n in used else Qt.Unchecked)
+                top.addChild(ch)
+            t.addTopLevelItem(top)
+        self.sticker_label.setText(f"{t.topLevelItemCount()} group(s) of stickers")
+
+    def _group_items(self) -> list:
+        t = self.sticker_tree
+        return [t.topLevelItem(i) for i in range(t.topLevelItemCount())]
+
+    def extract_selected(self) -> None:
+        item = self.sticker_tree.currentItem()
+        if item is not None and item.parent() is not None:
+            item = item.parent()
+        if item is None:
+            raise UserError("select a sticker group")
+        self.extract([item])
+
+    def extract_all(self) -> None:
+        if not self.sticker_tree.topLevelItemCount():
+            self.fill_sticker_groups()
+        self.extract(self._group_items())
+
+    def extract(self, items: list) -> None:
+        """Each group's face(s): picked on every scan from seeds around its checked stickers, saved with
+        the stickers (their photogrammetry plane joins the face); a group on several levels is several faces."""
+        from cloudet.registration.sticker_faces import extract_group, photo_points
+
+        if self.win.workspace != "measure" or self.win.phase != "measure":
+            raise UserError("extract faces in Measure")
+        dirty = self.win.model.dirty_sids(phase="measure")
+        if dirty:
+            raise UserError(f"save the Measure groups of {', '.join(dirty)} first")
+        root = self._root()
+        points = photo_points(root, self._registration_doc())
+        rv = self.win.review_panel
+        T = rv.registered()
+        shown = [s for s in rv.shown() if s in T] or list(T)
+        display = {s: rv._display(s) for s in shown}
+        det = self.win.settings.detection
+        entries, notes, rows = {}, [], {}
+        for item in items:
+            head = item.data(0, Qt.UserRole)[1]
+            names = [item.child(k).data(0, Qt.UserRole)[1] for k in range(item.childCount())
+                     if item.child(k).checkState(0) == Qt.Checked]
+            base = item.text(1).strip() or None
+            step = {"text": ""}
+            res = self.win.compute_with_pump(
+                lambda: extract_group(root, head, names, transforms=T, points=points, detection=det, scans=shown,
+                                      display=display, name=base, progress=lambda t: step.__setitem__("text", t)),
+                progress=lambda: step["text"])
+            if res.note:
+                notes.append(res.note)
+            for part in res.parts:
+                entries[part.name] = (part.members, {"stickers": list(part.stickers), "group": head})
+            rows[head] = "; ".join(f"{p.name}: {', '.join(sorted(p.members)) or '—'}" for p in res.parts)
+        if entries:
+            self._save_many(entries)
+        for item in items:
+            item.setText(2, rows.get(item.data(0, Qt.UserRole)[1], ""))
+        self.sticker_label.setText("\n".join([f"{len(entries)} face(s) from {len(items)} group(s)", *notes]))
+        self.win.status(f"faces from stickers: {', '.join(entries) or 'none'}"
+                        + (f" — split: {'; '.join(notes)}" if notes else ""))
 
     def _selected_name(self) -> str:
         names = self.selected_names()
@@ -705,6 +855,8 @@ class FacesPanel:
         again and the names checked against them (once the dock has read any)."""
         if workspace == "measure" and self._signatures:
             self.refresh()
+        if workspace == "measure" and self.sticker_tree is not None and not self.sticker_tree.topLevelItemCount():
+            self.fill_sticker_groups()
 
     def wants_pick(self) -> bool:
         return self.select_btn is not None and self.select_btn.isChecked() and self.win.phase == "measure"

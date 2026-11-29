@@ -82,7 +82,8 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
     no face names a scan (a single-scan recipe: unchanged path). Mixing faces with and without a
     scan, or naming a scan for a cylinder or circle, is an error."""
     faces = recipe.get("faces") or {}
-    named = {a: s for a, s in faces.items() if isinstance(s, dict) and ("scan" in s or "scans" in s)}
+    named = {a: s for a, s in faces.items() if isinstance(s, dict) and ("scan" in s or "scans" in s
+                                                                      or s.get("photogrammetry"))}
     if not named:
         return None
     from cloudet.project.schema import MULTISCAN_RECIPE_VERSION
@@ -102,7 +103,7 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
         if "scan" in spec and "scans" in spec:
             raise ValueError(f"faces.{alias}: give scan or scans, not both")
         obs = [spec] if "scan" in spec else list(spec.get("scans") or [])
-        if not obs:
+        if not obs and not spec.get("photogrammetry"):
             raise ValueError(f"faces.{alias}: scans is empty")
         parsed = []
         for k, o in enumerate(obs):
@@ -315,6 +316,22 @@ class _Obs:
     tilt_cov: np.ndarray = None  # 2 × 2 about a1, a2 (rad²)
 
 
+@dataclass(frozen=True)
+class PhotoFace:
+    """A face's photogrammetry: its stickers' points (registered frame), their covariance (3k × 3k, as the
+    registration weighted them), the sticker thickness and its 1σ (the face lies that far below the points,
+    against the face's normal). ``names``: the points' names (their columns in the pose cross covariance)."""
+
+    names: tuple
+    points: np.ndarray
+    covariance: np.ndarray
+    thickness_mm: float = 0.285
+    thickness_sigma_mm: float = 0.02
+
+
+LLP_MODES = ("full", "position")
+
+
 @dataclass
 class MultiScanModel:
     """The faces of a recipe as functions of the random variables ``z = [twist of every registered
@@ -327,12 +344,18 @@ class MultiScanModel:
     tilts: dict = field(default_factory=dict)  # face label -> 2 × 2 tilt covariance (none: no tilt error)
     include_cross: bool = True
     sign_faces: frozenset | None = None  # faces whose results depend on their normal's sign (None: all)
+    deltas: dict = field(default_factory=dict)  # face → its δ (mm; none: delta_mm), stage 2 (D73)
+    llp: dict = field(default_factory=dict)  # face → "full" | "position": how its LLP planes are used (D74)
+    photo: dict = field(default_factory=dict)  # face → PhotoFace: its photogrammetry plane as an observation
+    photo_cross: dict = field(default_factory=dict)  # (scan, point name) → 6 × 3 Cov(twist, point), registered
+    include_photo_cross: bool = True
     obs: list[_Obs] = field(init=False)
     scans: list[str] = field(init=False)
     weights: dict[str, np.ndarray] = field(init=False)  # fixed GLS weights per face
     normals: dict[str, np.ndarray] = field(init=False)  # nominal merged normals
     ref_points: dict[str, np.ndarray] = field(init=False)  # GLS-weighted centroids on the merged planes
     consistency: dict[str, dict] = field(init=False)  # merged faces: χ² of their offsets, normal angles
+    gls: dict = field(init=False)  # faces merged as planes by GLS (photogrammetry or position only): their setup
 
     def __post_init__(self) -> None:
         self.obs = []
@@ -343,7 +366,7 @@ class MultiScanModel:
                 if p.scan not in self.pose.scan_columns and p.scan not in self.fixed:
                     raise KeyError(f"faces.{alias}: {p.scan} is neither fixed nor in covariance.npz: its pose "
                                    "uncertainty is unknown (adjust again)")
-                r = register_plane(self._observation(p), self.pose)
+                r = register_plane(self._observation(p, alias), self.pose)
                 # Plane's sign rule (largest normal component positive) decides the direction of offsets,
                 # rotations and flips in the recipe: refused where it differs between the scan's frame and
                 # the registered one (the recipe would build on the other side).
@@ -356,15 +379,31 @@ class MultiScanModel:
                 a1, a2, _L1, _L2 = _face_axes(p)
                 tilt = np.asarray(self.tilts.get(id(p), self.tilts.get(p.label, np.zeros((2, 2)))), dtype=np.float64)
                 self.obs.append(_Obs(alias, p, p.scan, r.normal, r.center, r.fit_var_mm2, R @ a1, R @ a2, tilt))
-        self.scans = sorted({o.scan for o in self.obs if o.scan in self.pose.scan_columns})
-        self.weights, self.normals, self.ref_points, self.consistency = {}, {}, {}, {}
+        self.scans = sorted({o.scan for o in self.obs if o.scan in self.pose.scan_columns}
+                            | {s for (s, _n) in self.photo_cross if s in self.pose.scan_columns and self.photo})
+        for alias, mode in self.llp.items():
+            if mode not in LLP_MODES:
+                raise ValueError(f"faces.{alias}: llp must be one of {LLP_MODES}, not {mode!r}")
+        self._photo_col, k = {}, 0  # face → its first photogrammetry variable (after the observations')
+        for alias, ph in self.photo.items():
+            if len(ph.points) < 3:
+                raise ValueError(f"faces.{alias}: a photogrammetry plane needs 3 points ({len(ph.points)})")
+            self._photo_col[alias] = k
+            k += 3 * len(ph.points) + 1  # the points, then the sticker thickness
+        self.n_photo = k
+        self.weights, self.normals, self.ref_points, self.consistency, self.gls = {}, {}, {}, {}, {}
         for alias in self.faces:
             mine = [o for o in self.obs if o.alias == alias]
+            if alias in self.photo or (self.llp.get(alias) == "position" and len(mine) >= 3):
+                self._setup_gls(alias, mine)
+                continue
+            if not mine:
+                raise ValueError(f"faces.{alias}: no plane observes it")
             n = np.zeros(3)
             for o in mine:
                 n += o.n_world if o.n_world @ mine[0].n_world >= 0 else -o.n_world
             n /= np.linalg.norm(n)
-            regs = [register_plane(self._observation(o.face), self.pose) for o in mine]
+            regs = [register_plane(self._observation(o.face, alias), self.pose) for o in mine]
             C = observation_offset_covariance(regs, self.pose, n, include_cross=self.include_cross)
             W = np.linalg.pinv(C)
             one = np.ones(len(mine))
@@ -420,7 +459,7 @@ class MultiScanModel:
 
         z0 = np.zeros(self.size)
         h0 = heights(z0)
-        steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(self.scans)), np.tile([1e-4, 1e-7, 1e-7], len(self.obs))]
+        steps = self._steps()
         cols = sorted({c for k in ks if self.obs[k].scan in col for c in range(col[self.obs[k].scan], col[self.obs[k].scan] + 6)}
                       | {self.n_pose + 3 * k + j for k in ks for j in range(3)})
         J = np.zeros((len(ks), self.size))
@@ -428,15 +467,13 @@ class MultiScanModel:
             dz = np.zeros(self.size)
             dz[c] = steps[c]
             J[:, c] = (heights(dz) - heights(-dz)) / (2.0 * steps[c])
-        Cz = np.zeros((self.size, self.size))
-        Cz[:self.n_pose, :self.n_pose] = self.pose_block()
-        Cz[self.n_pose:, self.n_pose:] = self.fit_block()
+        Cz = self.joint_covariance()
         Ch = J @ Cz @ J.T
         return h0, 0.5 * (Ch + Ch.T)
 
-    def _observation(self, p: FacePlane) -> PlaneObservation:
-        return PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, delta_mm=self.delta_mm,
-                                sigma_point_mm=p.sigma_point_mm)
+    def _observation(self, p: FacePlane, alias: str | None = None) -> PlaneObservation:
+        return PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points,
+                                delta_mm=float(self.deltas.get(alias, self.delta_mm)), sigma_point_mm=p.sigma_point_mm)
 
     @property
     def n_pose(self) -> int:
@@ -444,7 +481,190 @@ class MultiScanModel:
 
     @property
     def size(self) -> int:
-        return self.n_pose + 3 * len(self.obs)
+        return self.n_pose + 3 * len(self.obs) + getattr(self, "n_photo", 0)
+
+    @property
+    def n_fit(self) -> int:
+        return 3 * len(self.obs)
+
+    def photo_block(self) -> np.ndarray:
+        """The photogrammetry variables' covariance: each face's points (as weighted), its thickness."""
+        B = np.zeros((self.n_photo, self.n_photo))
+        for alias, ph in self.photo.items():
+            c, k3 = self._photo_col[alias], 3 * len(ph.points)
+            B[c:c + k3, c:c + k3] = ph.covariance
+            B[c + k3, c + k3] = ph.thickness_sigma_mm ** 2
+        return B
+
+    def cross_block(self, pose: PoseCovariance | None = None) -> np.ndarray:
+        """Cov(scan twists, photogrammetry points) (n_pose × n_photo): the points are observations of the
+        registration too (D71); zeros when not included or not known."""
+        X = np.zeros((self.n_pose, self.n_photo))
+        if not self.include_photo_cross or pose is not None:
+            return X
+        col = {s: 6 * i for i, s in enumerate(self.scans)}
+        for alias, ph in self.photo.items():
+            c = self._photo_col[alias]
+            for j, name in enumerate(ph.names):
+                for s, i in col.items():
+                    blk = self.photo_cross.get((s, name))
+                    if blk is not None:
+                        X[i:i + 6, c + 3 * j:c + 3 * j + 3] = blk
+        return X
+
+    def joint_covariance(self) -> np.ndarray:
+        """Cov(z): poses, the LLP planes' fit errors, the photogrammetry points and thicknesses, and the
+        poses' covariance with the points."""
+        n0, n1 = self.n_pose, self.n_pose + self.n_fit
+        C = np.zeros((self.size, self.size))
+        C[:n0, :n0] = self.pose_block()
+        C[n0:n1, n0:n1] = self.fit_block()
+        C[n1:, n1:] = self.photo_block()
+        X = self.cross_block()
+        C[:n0, n1:] = X
+        C[n1:, :n0] = X.T
+        return C
+
+    # ------------------------------------------------------------------ a face merged as a plane (GLS)
+
+    def _photo_heights(self, alias: str, z: np.ndarray, g: dict) -> np.ndarray:
+        ph = self.photo[alias]
+        c = self.n_pose + self.n_fit + self._photo_col[alias]
+        k = len(ph.points)
+        P = ph.points + z[c:c + 3 * k].reshape(k, 3)
+        return (P - g["a"]) @ g["n0"]
+
+    def _gls_y(self, alias: str, z: np.ndarray) -> np.ndarray:
+        """The face's observations for the variables ``z``: each LLP plane as (height at a, slopes along
+        e_u, e_v) along n0, or (position only) its height at its own centre; then the photogrammetry plane
+        (weighted fit of the stickers' heights) less the sticker thickness."""
+        g = self.gls[alias]
+        col = {s: 6 * i for i, s in enumerate(self.scans)}
+        o0 = self.pose.origin
+        a, n0, eu, ev = g["a"], g["n0"], g["eu"], g["ev"]
+        out = []
+        for k, (uk, vk) in zip(g["ks"], g["uv"]):
+            nk, ck = self._obs_plane(k, z, col, o0)
+            den = float(nk @ n0)
+            if g["mode"] == "position":
+                out.append(float(nk @ (ck - a - uk * eu - vk * ev)) / den)
+            else:
+                out += [float(nk @ (ck - a)) / den, -float(nk @ eu) / den, -float(nk @ ev) / den]
+        if alias in self.photo:
+            h = self._photo_heights(alias, z, g)
+            th = self.photo[alias].thickness_mm + z[self.n_pose + self.n_fit + self._photo_col[alias]
+                                                    + 3 * len(self.photo[alias].points)]
+            theta = g["photo_gain"] @ h
+            out += [float(theta[0]) - th, float(theta[1]), float(theta[2])]
+        return np.asarray(out)
+
+    def _setup_gls(self, alias: str, mine: list) -> None:
+        """A face merged by GLS of plane parameters θ = (height at a, slope u, slope v) along n0 (D72):
+        observations its LLP planes (full: θ each; position only: the height at each plane's centre) and its
+        photogrammetry plane, with their full covariance (poses, fits, points, thickness, and the poses'
+        covariance with the points). The gain is fixed at the nominal values (linear propagation)."""
+        ph = self.photo.get(alias)
+        mode = self.llp.get(alias, "full")
+        pts = [np.asarray(ph.points)] if ph is not None else []
+        for o in mine:
+            T = self.pose.transforms[o.scan]
+            pts.append(np.asarray(o.face.corners, dtype=np.float64) @ T[:3, :3].T + T[:3, 3])
+        a = np.vstack(pts).mean(axis=0)
+        if ph is not None:  # the stickers' plane's normal (their scatter's least direction)
+            Q = ph.points - ph.points.mean(axis=0)
+            n0 = np.linalg.eigh(Q.T @ Q)[1][:, 0]
+        else:
+            n0 = np.sum([o.n_world if o.n_world @ mine[0].n_world >= 0 else -o.n_world for o in mine], axis=0)
+        n0 = n0 / np.linalg.norm(n0)
+        if mine and np.sum([np.sign(o.n_world @ n0) for o in mine]) < 0:
+            n0 = -n0  # as the LLP planes' normals (towards the scanners)
+        elif not mine and ph is not None and np.linalg.norm(self._outward(alias)) > 0 and self._outward(alias) @ n0 < 0:
+            n0 = -n0
+        eu = np.cross(n0, [0.0, 0.0, 1.0]) if abs(n0[2]) < 0.9 else np.cross(n0, [1.0, 0.0, 0.0])
+        eu /= np.linalg.norm(eu)
+        ev = np.cross(n0, eu)
+        ks = [self.obs.index(o) for o in mine]
+        uv = [(float((o.c_world - a) @ eu), float((o.c_world - a) @ ev)) for o in mine]
+        g = {"a": a, "n0": n0, "eu": eu, "ev": ev, "ks": ks, "uv": uv, "mode": mode}
+        H = []
+        for uk, vk in uv:
+            H += [[1.0, uk, vk]] if mode == "position" else [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        if ph is not None:
+            Pc = ph.points - a
+            A = np.c_[np.ones(len(Pc)), Pc @ eu, Pc @ ev]
+            s2 = np.array([float(n0 @ ph.covariance[3 * j:3 * j + 3, 3 * j:3 * j + 3] @ n0) for j in range(len(Pc))])
+            L = A.T / s2
+            g["photo_gain"] = np.linalg.solve(L @ A, L)
+            H += [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        H = np.asarray(H, dtype=np.float64)
+        self.gls[alias] = g
+        y0 = self._gls_y(alias, np.zeros(self.size))
+        # Cov(y) by central differences over the variables (y is nearly linear in z)
+        steps = self._steps()
+        J = np.zeros((len(y0), self.size))
+        for c in range(self.size):
+            dz = np.zeros(self.size)
+            dz[c] = steps[c]
+            J[:, c] = (self._gls_y(alias, dz) - self._gls_y(alias, -dz)) / (2.0 * steps[c])
+        Cz = self.joint_covariance()
+        Cy = J @ Cz @ J.T
+        Cy = 0.5 * (Cy + Cy.T)
+        W = np.linalg.pinv(Cy)
+        N = H.T @ W @ H
+        K = np.linalg.solve(N, H.T @ W)
+        theta = K @ y0
+        r = y0 - H @ theta
+        R = np.eye(len(y0)) - H @ K
+        g.update({"H": H, "K": K, "theta": theta, "Cy": Cy, "J": J})
+        rows = []  # which observation each row is (for the χ² by kind)
+        for o in mine:
+            rows += [f"llp:{o.scan}"] * (1 if mode == "position" else 3)
+        rows += ["photogrammetry"] * (3 if ph is not None else 0)
+        chi_rows = r * (W @ r)
+        dof = len(y0) - 3
+        parts = {}
+        for kind in dict.fromkeys(rows):
+            m = np.array([x == kind for x in rows])
+            parts[kind] = {"chi2": float(chi_rows[m].sum()), "redundancy": float(np.trace(R[np.ix_(m, m)]))}
+        chi2 = float(r @ W @ r)
+        n_m = n0 - theta[1] * eu - theta[2] * ev
+        n_m /= np.linalg.norm(n_m)
+        self.normals[alias] = n_m
+        self.ref_points[alias] = a + theta[0] * n0
+        self.weights[alias] = np.zeros(len(mine))
+        self.consistency[alias] = {
+            "chi2": chi2, "dof": dof, "chi2_limit": _chi2_quantile(dof) if dof > 0 else None,
+            "one_face": bool(dof <= 0 or chi2 <= _chi2_quantile(dof)), "mode": mode, "by_kind": parts,
+            "residuals": {"rows": rows, "values": r.tolist()}, "at": a.tolist(), "llp_vs_photo": self._vs_photo(alias, mine, g),
+            "max_angle_deg": max([float(np.degrees(np.arccos(min(1.0, abs(float(o.n_world @ n0)))))) for o in mine] or [0.0]),
+        }
+
+    def _outward(self, alias: str) -> np.ndarray:
+        return np.zeros(3)
+
+    def _vs_photo(self, alias: str, mine: list, g: dict) -> list:
+        """Each LLP plane against the photogrammetry plane (less the thickness): its height above it at the
+        stickers' centroid (mm, along n0) and the angle between them (mrad)."""
+        ph = self.photo.get(alias)
+        if ph is None:
+            return []
+        c = ph.points.mean(axis=0)
+        th0 = g["photo_gain"] @ ((ph.points - g["a"]) @ g["n0"])
+        uc, vc = float((c - g["a"]) @ g["eu"]), float((c - g["a"]) @ g["ev"])
+        h_ph = th0[0] - ph.thickness_mm + th0[1] * uc + th0[2] * vc
+        n_ph = g["n0"] - th0[1] * g["eu"] - th0[2] * g["ev"]
+        n_ph /= np.linalg.norm(n_ph)
+        out = []
+        for o in mine:
+            den = float(o.n_world @ g["n0"])
+            h = float(o.n_world @ (o.c_world - g["a"] - uc * g["eu"] - vc * g["ev"])) / den
+            out.append({"scan": o.scan, "group": o.face.group, "height_mm": h - h_ph,
+                        "angle_mrad": float(np.arccos(min(1.0, abs(float(o.n_world @ n_ph))))) * 1e3})
+        return out
+
+    def _steps(self) -> np.ndarray:
+        return np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(self.scans)),
+                     np.tile([1e-4, 1e-7, 1e-7], len(self.obs)), np.full(self.n_photo, 1e-4)]
 
     def pose_block(self, pose: PoseCovariance | None = None) -> np.ndarray:
         """The scans' twist covariance (registered scans in :attr:`scans` order); blocks between scans
@@ -478,6 +698,13 @@ class MultiScanModel:
         col = {s: 6 * i for i, s in enumerate(self.scans)}
         out = {}
         for alias in self.faces:
+            if alias in self.gls:
+                g = self.gls[alias]
+                th = g["K"] @ self._gls_y(alias, z)
+                n = g["n0"] - th[1] * g["eu"] - th[2] * g["ev"]
+                n = n / np.linalg.norm(n)
+                out[alias] = Plane(n, -float(n @ (g["a"] + th[0] * g["n0"])))
+                continue
             ns, offs = [], []
             for k, o in enumerate(self.obs):
                 if o.alias != alias:
@@ -644,8 +871,7 @@ def _propagate(recipe, model: MultiScanModel, records, perfect: PoseCovariance |
     nominal = _session_for(recipe, model.planes(), records)
     lay = _layout(nominal, model.ref_points)
     y0 = _outputs(nominal, lay)
-    steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(model.scans)),
-                  np.tile([1e-4, 1e-7, 1e-7], len(model.obs))]
+    steps = model._steps()
     J = np.zeros((lay.size, model.size))
     kinked = np.zeros(lay.size, dtype=bool)
     for k in range(model.size):
@@ -657,10 +883,16 @@ def _propagate(recipe, model: MultiScanModel, records, perfect: PoseCovariance |
         fwd, bwd = (yp - y0) / steps[k], (y0 - ym) / steps[k]
         noise = 1e-11 * (np.abs(y0) + 1.0) / steps[k]  # rounding of the outputs, seen through the step
         kinked |= np.abs(fwd - bwd) > 1e-2 * (np.abs(fwd) + np.abs(bwd)) + noise
-    Jx, Je = J[:, :model.n_pose], J[:, model.n_pose:]
+    n0, n1 = model.n_pose, model.n_pose + model.n_fit
+    Jx, Je, Jp = J[:, :n0], J[:, n0:n1], J[:, n1:]
     conn = Jx @ model.pose_block() @ Jx.T
     fit = Je @ model.fit_block() @ Je.T
     cov = {"connection": conn, "fit": fit, "total": conn + fit}
+    if model.n_photo:  # the photogrammetry planes' points and thickness, and their covariance with the poses
+        X = Jx @ model.cross_block() @ Jp.T
+        cov["photo_plane"] = Jp @ model.photo_block() @ Jp.T
+        cov["cross"] = X + X.T
+        cov["total"] = conn + fit + cov["photo_plane"] + cov["cross"]
     if perfect is not None:
         cov["photogrammetry"] = conn - Jx @ model.pose_block(perfect) @ Jx.T
     units = {("measure", str(m["id"])): nominal.evaluate_measure(m)["unit"] for m in nominal.measures}
@@ -689,19 +921,23 @@ def _sigma_of(unc: Uncertainty, key, value: float | None = None, op: str | None 
     vals, vecs = np.linalg.eigh(T[:head, :head])
     v = vecs[:, -1]
     out: dict = {}
-    for part in ("total", "connection", "fit", "photogrammetry"):
+    for part in ("total", "connection", "fit", "photogrammetry", "photo_plane", "cross"):
         if part not in unc.cov:
-            out[f"{part}_{unit}"] = None
+            if part not in ("photo_plane", "cross"):
+                out[f"{part}_{unit}"] = None
             continue
         B = unc.block(part, key)[:head, :head]
-        out[f"{part}_{unit}"] = float(np.sqrt(max(float(v @ B @ v), 0.0)))
+        val = float(v @ B @ v)
+        # the cross part is a covariance (it may lower the total): its sign kept, as ±√|·|
+        out[f"{part}_{unit}"] = float(np.sign(val) * np.sqrt(abs(val))) if part == "cross" else float(np.sqrt(max(val, 0.0)))
     if kind in ("plane", "line"):
         out["tilt_urad"] = float(np.sqrt(max(np.linalg.eigvalsh(T[head:, head:]).max(), 0.0))) * 1e6
     if kind == "point":
         out["axes_mm"] = [float(np.sqrt(max(x, 0.0))) for x in np.diag(T)]
     if kind != "measure":
         out["covariance"] = T.tolist()
-        out["covariance_parts"] = {part: unc.block(part, key).tolist() for part in ("connection", "fit", "photogrammetry")
+        out["covariance_parts"] = {part: unc.block(part, key).tolist() for part in ("connection", "fit", "photogrammetry",
+                                                                                    "photo_plane", "cross")
                                    if part in unc.cov}
     sig = out[f"total_{unit}"]
     if op in FOLDS and value is not None and any(abs(value - f) < 3.0 * sig for f in FOLDS[op]):
@@ -854,7 +1090,63 @@ class _Setup:
     warnings: list
 
 
-def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions) -> _Setup:
+def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCovariance, lone) -> tuple:
+    """The faces' photogrammetry planes (``"photogrammetry": {"points", "thickness_mm", "thickness_sigma_mm"}``
+    in their spec): the points moved into the registered frame by the registration's similarity, with their
+    covariance as the registration weighted them, and the poses' covariance with them (covariance.npz's
+    ``photo_cross``, D71; absent in an older file: none, said in the note)."""
+    wanted = {a: s["photogrammetry"] for a, s in fspecs.items() if a in faces and isinstance(s, dict) and s.get("photogrammetry")}
+    if not wanted:
+        return {}, {}, ""
+    from cloudet.registration.photogrammetry import load_photogrammetry
+
+    if lone is not None:
+        raise ValueError("a photogrammetry plane needs a registration with the photogrammetry (none: one scan, "
+                         "never registered)")
+    pts = load_photogrammetry(root)
+    if pts is None:
+        raise FileNotFoundError("the recipe uses photogrammetry planes but the project has no photogrammetry")
+    sim = (reg.get("photogrammetry") or {}).get("similarity")
+    if sim is None:
+        raise ValueError("the registration does not relate the photogrammetry to the scans (adjust with it)")
+    M = float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], dtype=np.float64)
+    t = np.asarray(sim["translation"], dtype=np.float64)
+    names_used, cross, cov_used = [], None, None
+    path = root / "registration" / "covariance.npz"
+    with np.load(path, allow_pickle=False) as z:
+        if "photo_cross" in z.files and z["photo_cross"].size:
+            names_used = [str(x) for x in z["photo_names"]]
+            cross, cov_used = np.asarray(z["photo_cross"]), np.asarray(z["photo_covariance"])
+    scale = float(((reg.get("classes") or {}).get("photogrammetry") or {}).get("weight_scale") or 1.0)
+    out, xc = {}, {}
+    for alias, ps in wanted.items():
+        names = [str(n) for n in ps.get("points") or []]
+        P, C = [], np.zeros((3 * len(names), 3 * len(names)))
+        for j, name in enumerate(names):
+            pt = pts.get(name)
+            if pt is None:
+                raise KeyError(f"faces.{alias}: no photogrammetry point {name!r}")
+            P.append(M @ np.asarray(pt.xyz, dtype=np.float64) + t)
+            if name in names_used:
+                i = names_used.index(name)
+                Cj = cov_used[3 * i:3 * i + 3, 3 * i:3 * i + 3]
+                for sid, c in pose.scan_columns.items():
+                    blk = cross[c:c + 6, 3 * i:3 * i + 3] @ M.T
+                    if np.any(blk):
+                        xc[(sid, name)] = blk
+            else:  # not in the adjustment: as given, over the class's weight scale; independent of the poses
+                Cj = pts.covariance_of(pt) / scale
+            C[3 * j:3 * j + 3, 3 * j:3 * j + 3] = M @ Cj @ M.T
+        out[alias] = PhotoFace(tuple(names), np.asarray(P), C, float(ps.get("thickness_mm", 0.285)),
+                               float(ps.get("thickness_sigma_mm", 0.02)))
+    note = ("photogrammetry planes: the poses' covariance with their points included" if cross is not None else
+            "photogrammetry planes: this registration has no covariance of the poses with the points (adjust "
+            "again): taken as independent")
+    return out, xc, note
+
+
+def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions,
+           include_photo_cross: bool = True) -> _Setup:
     """What a reduction across scans needs: the faces resolved, the registration checked and loaded,
     the faces' tilt errors, the model, the saved photogrammetry share, the records of what was used."""
     import json
@@ -890,16 +1182,24 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
             raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): "
                              "adjust again")
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
+    fspecs = recipe.get("faces") or {}
+    deltas = {a: float(fspecs[a]["delta_mm"]) for a in faces if isinstance(fspecs.get(a), dict)
+              and fspecs[a].get("delta_mm") is not None}
+    llp = {a: str(fspecs[a]["llp"]) for a in faces if isinstance(fspecs.get(a), dict) and fspecs[a].get("llp")}
     tilts, tilt_info = {}, {}
-    for rs in resolved.values():
+    for alias, rs in resolved.items():
         for r in rs:
-            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm), delta_mm=delta,
-                                             max_regions=max_tilt_regions)
+            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm),
+                                             delta_mm=deltas.get(alias, delta), max_regions=max_tilt_regions)
             tilts[id(r.face)], tilt_info[r.key] = cov, info
+    photo, photo_cross, photo_note = _photo_faces(root, fspecs, faces, reg, pose, lone)
     model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts,
-                           sign_faces=sign_dependent_faces(recipe))
+                           sign_faces=sign_dependent_faces(recipe), deltas=deltas, llp=llp, photo=photo,
+                           photo_cross=photo_cross, include_photo_cross=include_photo_cross)
     notes = ([f"one scan ({lone}) and no registration: it is the frame, held fixed (transform the identity, "
               "no pose uncertainty)"] if lone is not None else [])
+    if photo_note:
+        notes.append(photo_note)
     notes += ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
              "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
              "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
@@ -920,7 +1220,7 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
 
 def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
                             include_cross: bool = True, model_out: list | None = None,
-                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS):
+                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS, include_photo_cross: bool = True):
     """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
     with a 1σ per result. Returns a :class:`~cloudet.reduction.session.ReductionResult` whose
     records carry ``sigma`` and whose ``uncertainty`` says what was used. Observations may name their
@@ -931,7 +1231,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
 
     root = Path(root)
     recipe, _changed = follow_names(root, recipe)  # faces saved by name: their members as named now
-    st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions)
+    st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions, include_photo_cross)
     params, delta, resolved, faces, model = st.params, st.delta, st.resolved, st.faces, st.model
     tilt_info, perfect, notes, used, warnings = st.tilt_info, st.perfect, st.notes, st.used, st.warnings
     if model_out is not None:
@@ -956,6 +1256,12 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                 rec["observations"] = [{"scan": r.face.scan, "phase": r.phase, "group": r.face.group,
                                         "plane_index": r.face.plane_index, "n_points": r.face.n_points}
                                        for r in resolved[eid]]
+                if eid in model.photo:
+                    ph = model.photo[eid]
+                    rec["photogrammetry"] = {"points": list(ph.names), "thickness_mm": ph.thickness_mm,
+                                             "thickness_sigma_mm": ph.thickness_sigma_mm}
+                rec["llp"] = model.llp.get(eid, "full")
+                rec["delta_mm"] = float(model.deltas.get(eid, delta))
                 if model.consistency.get(eid):
                     rec["merge"] = model.consistency[eid]
             result.planes[eid] = rec
@@ -971,6 +1277,10 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                     ref = unc.layout.nominal[key][1 if kind == "aligned_plane" else 0]
                     sig = {**sig, "reference_point": np.asarray(ref).tolist()}
                 result.aligned[group][eid] = {**result.aligned[group][eid], "sigma": sig}
+    for alias, c in model.consistency.items():
+        if alias in model.gls and not c.get("one_face", True):
+            warnings.append(f"faces.{alias}: its planes disagree (χ² {c['chi2']:.1f} > {c['chi2_limit']:.1f} for "
+                            f"{c['dof']} dof): not one face, or a σ too small (merged anyway; see its merge)")
     result.uncertainty = {
         **used,
         "phase": phase,
@@ -1077,16 +1387,19 @@ def face_relation(root: str | Path, recipe: dict, a: str, b: str, *, phase: str 
         return np.array([nb @ p + db, t @ u, t @ v])
 
     y0 = y(None)
-    steps = np.r_[np.tile([1e-7, 1e-7, 1e-7, 1e-4, 1e-4, 1e-4], len(model.scans)),
-                  np.tile([1e-4, 1e-7, 1e-7], len(model.obs))]
+    steps = model._steps()
     J = np.zeros((3, model.size))
     for k in range(model.size):
         dz = np.zeros(model.size)
         dz[k] = steps[k]
         J[:, k] = (y(dz) - y(-dz)) / (2 * steps[k])
-    Jx, Je = J[:, :model.n_pose], J[:, model.n_pose:]
+    n0, n1 = model.n_pose, model.n_pose + model.n_fit
+    Jx, Je, Jp = J[:, :n0], J[:, n0:n1], J[:, n1:]
     cov = {"connection": Jx @ model.pose_block() @ Jx.T, "fit": Je @ model.fit_block() @ Je.T}
     cov["total"] = cov["connection"] + cov["fit"]
+    if model.n_photo:
+        X = Jx @ model.cross_block() @ Jp.T
+        cov["total"] = cov["total"] + Jp @ model.photo_block() @ Jp.T + X + X.T
     if st.perfect is not None:
         cov["photogrammetry"] = cov["connection"] - Jx @ model.pose_block(st.perfect) @ Jx.T
     nb = model.planes()[b].normal

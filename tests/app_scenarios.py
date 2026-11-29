@@ -2600,6 +2600,52 @@ def measure_named_face(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def faces_from_stickers(tmp: Path) -> None:
+    """Stage 2: stickers ZTT11–14 on the face z = 700 (registered = photogrammetry frame) and a plate ZTX
+    100 mm off it: "Extract all" makes face T_T from every scan that sees it (seeds around its stickers) with
+    the stickers in its settings; imported into the steps its plane is the GLS of the scans' planes and the
+    photogrammetry plane (less the sticker thickness)."""
+    import json
+
+    from cloudet.registration.named_faces import load_faces
+
+    root = _pair_project(tmp, dz_b=0.0)
+    pts = [{"name": f"ZTT{11 + i}", "xyz": [1000.0 + x, 1000.0 + y, 700.285], "covariance": (0.01 * np.eye(3)).tolist()}
+           for i, (x, y) in enumerate([(-100, -100), (100, -100), (100, 100), (-100, 100)])]
+    (root / "registration" / "photogrammetry.json").write_text(json.dumps({"version": 1, "units": "mm", "points": pts}))
+    tpath = root / "registration" / "transforms.json"
+    doc = json.loads(tpath.read_text())
+    doc["photogrammetry"] = {"similarity": {"rotation": np.eye(3).tolist(), "translation": [0, 0, 0], "scale": 1.0}}
+    tpath.write_text(json.dumps(doc))
+    win = _window(root)
+    win.show()
+    fp, rp, rv = win.faces_panel, win.reduction_panel, win.review_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    t = rv.scan_list
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
+    APP.processEvents()
+    assert fp.sticker_tree.topLevelItemCount() == 1 and fp.sticker_tree.topLevelItem(0).text(1) == "T_T"
+    fp.extract_all()
+    assert not win.errors, win.errors
+    faces = load_faces(root)
+    assert faces.names() == ["T_T"] and sorted(m.scan for m in faces.faces["T_T"]) == ["a", "b", "c"]
+    assert faces.setting("T_T", "stickers") == [f"ZTT{11 + i}" for i in range(4)] and faces.setting("T_T", "group") == "ZTT"
+    assert "a" in fp.sticker_tree.topLevelItem(0).text(2)
+    _choose(rp.rd_bind_combo, "face:T_T")
+    rp._reduction_bind_active()
+    win.across_scans_panel.run_steps()
+    res = win.across_scans_panel.result
+    rec = res.planes["T_T"]
+    assert rec["photogrammetry"]["points"] == [f"ZTT{11 + i}" for i in range(4)] and rec["delta_mm"] == 0.085
+    assert set(rec["merge"]["by_kind"]) == {"llp:a", "llp:b", "llp:c", "photogrammetry"} and rec["merge"]["one_face"]
+    plane = win.reduction.plane("T_T")
+    assert abs(abs(plane.d) - 700.0) < 0.05
+    assert any("taken as independent" in n for n in res.uncertainty["notes"])  # this covariance.npz has no cross
+    assert not win.errors, win.errors
+
+
 def one_scan_named_faces(tmp: Path) -> None:
     """A project of one scan, never registered (acceptance of Measure stage 1): in Measure, P on the floor and
     on the wall, each saved under a name, both imported into the steps and their angle built: 90° with a 1σ,

@@ -383,6 +383,12 @@ class Adjustment:
     # the solution in the frames it was solved in and its observations (for the exact leave-one-out test)
     solution: obs_mod.Solution | None = field(default=None, repr=False, compare=False)
     kinds: list = field(default_factory=list, repr=False, compare=False)
+    # Cov(unknowns, photogrammetry points as given): rows as ``covariance``, columns 3 per point of
+    # ``photo_names`` (photogrammetry frame); ``photo_covariance``: those points' covariance as weighted
+    # (the given one over the class's weight scale). Empty without photogrammetry.
+    photo_cross: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)), repr=False, compare=False)
+    photo_names: tuple = ()
+    photo_covariance: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)), repr=False, compare=False)
 
     def scan_covariance(self, scan: str) -> np.ndarray:
         """6×6 covariance of the scan's correction twist about :attr:`origin`."""
@@ -530,7 +536,10 @@ def adjust(
         lin = ob.linearize(sol) if ob.classes() else None
         tests = obs_mod.quick_tests(lin, Ninv) if lin is not None else []
         ob.report(sol, tests, Rg, ctx)
+    photo_cross, photo_names, photo_cov = _photo_cross(observations, sol, Ninv)
     if G is not None:
+        if photo_cross.size:
+            photo_cross = _turned_rows(photo_cross, Rg, scan_col, marker_col)
         transforms = {s: G_inv @ Ts for s, Ts in transforms.items()}
         marker_xyz = {m: G_inv[:3, :3] @ xm + G_inv[:3, 3] for m, xm in marker_xyz.items()}
         scan_diag = {s: replace(d, translation_weak_direction=Rg.T @ d.translation_weak_direction)
@@ -554,7 +563,34 @@ def adjust(
         marker_columns=dict(marker_col),
         solution=sol,
         kinds=observations,
+        photo_cross=photo_cross,
+        photo_names=photo_names,
+        photo_covariance=photo_cov,
     )
+
+
+def _photo_cross(observations, sol, Ninv):
+    """Cov(unknowns, the photogrammetry points as given) (D71): the solution moves with a point y as
+    dx/dy = −N⁻¹ Jᵀ W ∂r/∂y, ∂r/∂y = s R per point; with W = scale (s² R C Rᵀ)⁻¹ and the points'
+    covariance C / scale (as weighted), dx/dy · C/scale = −N⁻¹ Jᵀ blockdiag(R / s). Returns (n × 3k, the
+    points' names, their covariance as weighted)."""
+    ob = next((o for o in observations if isinstance(o, obs_mod.PhotogrammetryObservations) and o.k), None)
+    if ob is None or not Ninv.size:
+        return np.zeros((0, 0)), (), np.zeros((0, 0))
+    lin = ob.linearize(sol)
+    M = np.kron(np.eye(ob.k), ob.R / ob.s)
+    cross = -Ninv[:, lin.cols] @ lin.J.T @ M
+    return cross, tuple(ob.names), ob.C / sol.scale[obs_mod.PHOTO]
+
+
+def _turned_rows(X, Rg, scan_col, marker_col):
+    """``X``'s rows of each scan's twist and each marker's correction turned by Rgᵀ (as the covariance)."""
+    A = np.zeros((X.shape[0], X.shape[0]))
+    for c in scan_col.values():
+        A[c : c + 3, c : c + 3] = A[c + 3 : c + 6, c + 3 : c + 6] = Rg.T
+    for c in marker_col.values():
+        A[c : c + 3, c : c + 3] = Rg.T
+    return A @ X
 
 
 def _datum_scans(scans: ScanSet, photogrammetry_datum: bool) -> tuple[list[str], set[str], list[str]]:

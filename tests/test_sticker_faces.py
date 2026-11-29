@@ -1,0 +1,68 @@
+"""Faces from the photogrammetry's stickers (stage 2, §1)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from cloudet.project.store import CloudetSettings
+from cloudet.registration.face_gap import Crop
+from cloudet.registration.sticker_faces import extract_group, face_name, split_by_height, sticker_groups
+
+
+def test_groups_and_names():
+    g = sticker_groups(["ZBOXU11", "ZBOXU12", "ZBL1D11", "ZBL1D21", "ZBOXU3", "odd"])
+    assert g == {"ZBL1D": ["ZBL1D11", "ZBL1D21"], "ZBOXU": ["ZBOXU3", "ZBOXU11", "ZBOXU12"]}
+    assert face_name("ZBOXU") == "BOX_U" and face_name("ZBL1D") == "B1_D" and face_name("ZFRD") == "SQ_D"
+
+
+def test_stickers_on_two_levels_are_two_faces():
+    rng = np.random.default_rng(1)
+    low = np.c_[rng.uniform(0, 300, (5, 2)), rng.normal(0, 0.1, 5)]
+    high = np.c_[rng.uniform(0, 300, (4, 2)), 25 + rng.normal(0, 0.1, 4)]
+    parts = split_by_height(np.vstack([low, high]))
+    assert sorted(map(sorted, (p.tolist() for p in parts))) == [[0, 1, 2, 3, 4], [5, 6, 7, 8]]
+    assert len(split_by_height(low)) == 1
+
+
+def _scene(rng):
+    """The face z = 0 seen by a (x < −100) and b (x > 100), nothing between (a blind spot); stickers
+    (points 0.285 above it) on both parts; a plate at z = 20 with three stickers of the same group."""
+    def patch(x0, x1, z, n):
+        return np.c_[rng.uniform(x0, x1, n), rng.uniform(-150, 150, n), z + rng.normal(0, 0.01, n)]
+    clouds = {"a": np.vstack([patch(-400, -100, 0.0, 150_000)]),
+              "b": np.vstack([patch(100, 400, 0.0, 150_000), patch(150, 350, 20.0, 60_000)])}
+    pts = {f"ZTU{11 + i}": np.array([x, y, 0.285]) for i, (x, y) in enumerate([(-300, -80), (-200, 90), (-150, 0),
+                                                                              (200, -90), (300, 60)])}
+    pts.update({f"ZTU{21 + i}": np.array([x, y, 20.285]) for i, (x, y) in enumerate([(200, 0), (300, -60), (250, 80)])})
+    return clouds, {k: (v, 0.01 * np.eye(3)) for k, v in pts.items()}
+
+
+def _reader(clouds):
+    def read(scan, origin, n, u, v, us, vs, band):
+        X = clouds[scan]
+        r = X - origin
+        m = (np.abs(r @ n) <= band) & (r @ u >= us[0]) & (r @ u <= us[1]) & (r @ v >= vs[0]) & (r @ v <= vs[1])
+        idx = np.flatnonzero(m)
+        return Crop(scan, np.asarray(origin, float), 0.0, X[idx].astype(np.float32), idx)
+    return read
+
+
+def test_a_face_cut_by_a_blind_spot_is_one_face_from_its_stickers_and_a_level_above_is_another():
+    rng = np.random.default_rng(2)
+    clouds, points = _scene(rng)
+    T = {"a": np.eye(4), "b": np.eye(4)}
+    for s in T:  # the scanners above the face (their normals point up)
+        T[s] = np.eye(4)
+    res = extract_group(None, "ZTU", sorted(points), transforms=T, points=points,
+                        detection=CloudetSettings().detection, read=_reader(clouds))
+    assert res.split and len(res.parts) == 2 and "different heights" in res.note
+    low, high = sorted(res.parts, key=lambda p: len(p.stickers), reverse=True)
+    assert low.name == "T_U_1" and set(low.stickers) == {f"ZTU{11 + i}" for i in range(5)}
+    assert set(low.members) == {"a", "b"}  # both parts of the cut face, one face
+    for s, m in low.members.items():
+        pts = clouds[s][m.indices]
+        assert np.abs(pts[:, 2]).max() < 0.1  # the face's points only, not the plate's
+        for name in low.stickers:  # nothing within 12 mm of a sticker's centre
+            c = points[name][0]
+            assert np.hypot(pts[:, 0] - c[0], pts[:, 1] - c[1]).min() >= 12.0
+    assert set(high.members) == {"b"} and abs(np.median(clouds["b"][high.members["b"].indices][:, 2]) - 20) < 0.1

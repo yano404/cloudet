@@ -335,6 +335,10 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         marker_ids=np.array(list(a.marker_columns), dtype=str),
         marker_columns=np.array(list(a.marker_columns.values()), dtype=np.int64),
         adjustment_id=np.array(doc["adjustment_id"]),
+        # the photogrammetry points' covariance with the unknowns (rows as covariance) and as weighted (D71)
+        photo_cross=a.photo_cross,
+        photo_names=np.array(list(a.photo_names), dtype=str),
+        photo_covariance=a.photo_covariance,
     )
     os.replace(tmp, cov)
     perfect_path = perfect_photogrammetry_path(root, name)
