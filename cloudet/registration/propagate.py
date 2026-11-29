@@ -32,6 +32,8 @@ __all__ = [
     "RegisteredPlane",
     "gap_pose_variance",
     "load_pose_covariance",
+    "lone_scan",
+    "project_pose",
     "plane_fit_variance",
     "plane_pair_gap",
     "register_plane",
@@ -163,6 +165,27 @@ def load_pose_covariance(
         scan_columns=scan_columns,
         transforms=transforms,
     )
+
+
+def lone_scan(root: str | Path) -> str | None:
+    """The project's scan when it has exactly one enabled scan and no registration, else None: that scan is
+    the frame, held fixed and known exactly (a project of one scan: Mark and Register skipped, D57)."""
+    from cloudet.registration.scans import load_scans
+
+    root = Path(root)
+    if (root / "registration" / "transforms.json").exists():
+        return None
+    scans = load_scans(root)
+    enabled = [] if scans is None else [s.id for s in scans.enabled()]
+    return enabled[0] if len(enabled) == 1 else None
+
+
+def project_pose(root: str | Path) -> PoseCovariance:
+    """The registration's poses and their covariance; a lone scan without one: its own frame, exact."""
+    lone = lone_scan(root)
+    if lone is not None:
+        return PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
+    return load_pose_covariance(root)
 
 
 # ---------------------------------------------------------------------------

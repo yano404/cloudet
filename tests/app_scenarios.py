@@ -343,7 +343,7 @@ def resources(tmp: Path) -> None:
     win.model.save_all()
     from cloudet.ui.workspace import WORKSPACES
 
-    shown = {"register": "registration_dock", "reduce": "reduction_dock", "measure": "measure_dock"}
+    shown = {"register": "registration_dock", "measure": "reduction_dock"}
     for ws in WORKSPACES:
         win.workspace_panel._ws_set(ws, confirm=False)
         APP.processEvents()
@@ -428,7 +428,8 @@ def grid_builds(tmp: Path) -> None:
 
 
 def reduction_per_scan(tmp: Path) -> None:
-    """Unsaved reduction steps of a scan survive switching away and back; saving clears them."""
+    """The project's one reduction (Measure, D59): steps stay when another scan is opened; saving writes
+    reduction/recipe.json and clears "unsaved"; a recipe.json that cannot be read is kept, not overwritten."""
     root = _multi_project(tmp, np.random.default_rng(6))
     win = _window(root)
     win.scans_panel.ms_choose("scan_a")
@@ -439,23 +440,22 @@ def reduction_per_scan(tmp: Path) -> None:
     win.reduction_panel.rd_bind_combo.setCurrentIndex(idx)
     win.reduction_panel._reduction_bind_active()
     ids = list(win.reduction.ids())
-    assert ids and [k[1] for k, _s, _f in win.reduction_panel.reduction_unsaved()] == ["scan_a"]
+    unsaved = win.reduction_panel.reduction_unsaved()
+    assert ids and [k[0] for k, _s, _f in unsaved] == ["project"] and Path(unsaved[0][2]) == root / "reduction"
 
     win.scans_panel.ms_choose("scan_b")
-    assert not win.reduction.ids()
-    win.scans_panel.ms_choose("scan_a")
-    assert list(win.reduction.ids()) == ids  # not lost by the switch
+    assert list(win.reduction.ids()) == ids  # the project's reduction: another scan opened changes nothing
 
     win.reduction_panel.reduction_save_unsaved()
-    assert (root / "scans" / "scan_a" / "recipe.json").is_file()
+    assert (root / "reduction" / "recipe.json").is_file() and not (root / "scans" / "scan_a" / "recipe.json").exists()
     assert win.reduction_panel.reduction_unsaved() == []
 
-    # a recipe.json that cannot be read is skipped when the scan opens and kept (not overwritten) on save
+    # a recipe.json that cannot be read is skipped when the project opens and kept (not overwritten) on save
     import json
 
-    broken = root / "scans" / "scan_b" / "recipe.json"
+    broken = root / "reduction" / "recipe.json"
     broken.write_text("{ not json", encoding="utf-8")
-    win = _window(root)  # a scan not visited yet in this window
+    win = _window(root)
     win.scans_panel.ms_choose("scan_b")
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))
     rp = win.reduction_panel
@@ -465,7 +465,6 @@ def reduction_per_scan(tmp: Path) -> None:
     (kept,) = broken.parent.glob("recipe.unreadable-*.json")
     assert kept.read_text(encoding="utf-8") == "{ not json" and json.loads(broken.read_text(encoding="utf-8"))
     assert not win.errors, win.errors
-
 
 
 def _choose(combo, data) -> None:
@@ -604,8 +603,8 @@ def reduce_panel_actions(tmp: Path) -> None:
 
     # save, clear, load: the session comes back
     win.guard(rp.reduction_save_unsaved)
-    assert (root / "scans" / "scan_a" / "recipe.json").is_file() and rp.reduction_unsaved() == []
-    rp_mod.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(root / "scans" / "scan_a" / "recipe.json"), ""))
+    assert (root / "reduction" / "recipe.json").is_file() and rp.reduction_unsaved() == []
+    rp_mod.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (str(root / "reduction" / "recipe.json"), ""))
     win.guard(rp._reduction_clear)
     assert not ses().ids()
     win.guard(rp._reduction_load_recipe)
@@ -1860,7 +1859,7 @@ def every_button(tmp: Path) -> None:
         groups(n)
         reduction(n)
 
-    setups = {"mark": groups, "register": groups, "measure": measure, "reduce": reduction}
+    setups = {"mark": groups, "register": groups, "measure": measure}
     menus = []
     for menu in win.menuBar().findChildren(QMenu):  # the menu bar's entries, once
         for act in menu.actions():
@@ -1887,8 +1886,11 @@ def every_button(tmp: Path) -> None:
     in_register = {">": "Review's next candidate: needs a pick in Register (review_register presses it)",
                    "Restore previous": "needs an adjustment before the one Adjust made here "
                                        "(test_registration_run's dock test presses it)"}
+    in_measure = {">": "Review's next candidate: needs a pick (as in Register)",
+                  "Delete": "the Browser's group Delete: Measure makes groups by naming a picked face, not by hand"}
     for ws, (_pressed, left) in report.items():
-        allowed = cannot.keys() | (in_register.keys() if ws == "register" else set())
+        allowed = cannot.keys() | (in_register.keys() if ws == "register" else set()) | (
+            in_measure.keys() if ws == "measure" else set())
         assert left <= allowed, (ws, left - allowed)
     assert not win.errors, win.errors
 
@@ -1952,7 +1954,7 @@ def reduce_across_scans(tmp: Path) -> None:
     assert not panel.warn_label.isHidden() and "faces.Z" in panel.warn_label.text()
     assert "registration of" in panel.info_label.text()
     win.show()
-    win.workspace_panel._ws_set("reduce", confirm=False)
+    win.workspace_panel._ws_set("measure", confirm=False)
     APP.processEvents()
     assert win.reduction_dock.isVisible() and panel.table.isVisibleTo(win) and panel.warn_label.isVisibleTo(win)
     assert panel.stale_label.isHidden()
@@ -1961,7 +1963,7 @@ def reduce_across_scans(tmp: Path) -> None:
     from cloudet.registration.run import EdgeSet, adjust_project
 
     adjust_project(root, trm.tf.PARAMS, EdgeSet())
-    win.workspace_panel._ws_set("reduce", confirm=False)  # what the user sees next
+    win.workspace_panel._ws_set("measure", confirm=False)  # what the user sees next
     assert not panel.stale_label.isHidden() and "registration changed" in panel.stale_label.text()
     exported = []
     from PySide6.QtWidgets import QFileDialog
@@ -2523,6 +2525,12 @@ def one_scan_measure_reduce(tmp: Path) -> None:
     win.workspace_panel._ws_set("measure", confirm=False)
     APP.processEvents()
     assert win.scans_panel.ms_is_measure() and win.open_scan == ONE
+    # Measure shows the checked scans in the registered frame; a lone scan without one: its own frame (D60)
+    rv = win.review_panel
+    assert rv.active() and set(rv.registered()) == {ONE} and np.allclose(rv.registered()[ONE], np.eye(4))
+    win.view_inputs_changed()
+    APP.processEvents()
+    assert f"rv_scan_{ONE}" in win.plotter.actors
     _open_scan_cloud(win)
     win.groups_panel._handle_pick(np.array([100.0, 100.0, 0.0]))    # the floor
     win.groups_panel._handle_pick(np.array([100.0, 300.0, 100.0]))  # the wall
@@ -2534,7 +2542,7 @@ def one_scan_measure_reduce(tmp: Path) -> None:
 
     assert sorted(p.name for p in (measure_dir(proj, ONE) / "groups").glob("group_*.json"))
     assert not (proj / "registration" / "transforms.json").exists()  # never registered
-    win.workspace_panel._ws_set("reduce", confirm=False)
+    win.workspace_panel._ws_set("measure", confirm=False)
     APP.processEvents()
     panel = win.across_scans_panel
     assert panel.card is not None and panel.card.isVisibleTo(win)

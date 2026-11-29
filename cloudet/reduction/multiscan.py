@@ -41,6 +41,7 @@ from cloudet.registration.propagate import (
     PoseCovariance,
     observation_offset_covariance,
     load_pose_covariance,
+    lone_scan,
     register_plane,
 )
 
@@ -647,7 +648,7 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
         if now["transforms_sha256"] is not None:
             return f"a registration was made since ({now['created']}); run cloudet reduce again"
         lone = unc.get("lone_scan")
-        if lone is not None and _lone_scan(root) != lone:
+        if lone is not None and lone_scan(root) != lone:
             return f"the scan held fixed ({lone}) is no longer the project's only enabled scan; run cloudet reduce again"
         return None
     if now["transforms_sha256"] is None:
@@ -752,15 +753,6 @@ class _Setup:
     warnings: list
 
 
-def _lone_scan(root: Path) -> str | None:
-    """The project's scan when it has exactly one enabled scan, else None."""
-    from cloudet.registration.scans import load_scans
-
-    scans = load_scans(root)
-    enabled = [] if scans is None else [s.id for s in scans.enabled()]
-    return enabled[0] if len(enabled) == 1 else None
-
-
 def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions) -> _Setup:
     """What a reduction across scans needs: the faces resolved, the registration checked and loaded,
     the faces' tilt errors, the model, the saved photogrammetry share, the records of what was used."""
@@ -778,7 +770,7 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
     resolved = _resolve(root, specs, phase)
     faces = {a: [r.face for r in rs] for a, rs in resolved.items()}
     tpath = root / "registration" / "transforms.json"
-    lone = None if tpath.exists() else _lone_scan(root)
+    lone = lone_scan(root)
     if lone is not None:  # one scan and no registration: it is the frame, held fixed, known exactly
         reg = {"scans": {lone: {"fixed": True}}}
         pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})

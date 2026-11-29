@@ -834,11 +834,11 @@ class GroupsPanel:
 
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
-        if self.win.review_panel.active():  # Register: a face to review (no group is made)
-            self.win.guard(lambda: self.win.review_panel.pick_at(world))
-            return
         if self.win.faces_panel.wants_pick():  # Measure's Faces dock selects a plane of any shown scan
             self.win.guard(lambda: self.win.faces_panel.pick_at(world), busy=False)
+            return
+        if self.win.review_panel.active():  # Register and Measure: a face on every checked scan (no group is made)
+            self.win.guard(lambda: self.win.review_panel.pick_at(world))
             return
         self.win.guard(lambda: self._start_pick_at(world))
 

@@ -56,6 +56,9 @@ class ReductionStandIn(StandIn):
     def enter_scan(self, key):
         return ""
 
+    def enter_project(self):
+        return ""
+
     def reduction_forget_sessions(self):
         pass
 

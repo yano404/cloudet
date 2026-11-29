@@ -61,7 +61,7 @@ class MeasurePanel:
     # ------------------------------------------------------------------ the dock
 
     def build_dock(self) -> None:
-        dock = QDockWidget("Measure", self.win)
+        dock = QDockWidget("Dimensions", self.win)
         dock.setObjectName("dockMeasure")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
@@ -70,7 +70,7 @@ class MeasurePanel:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
-        title = QLabel("MEASURE")
+        title = QLabel("DIMENSIONS")
         title.setObjectName("sectionTitle")
         lay.addWidget(title)
         hint = QLabel("Read distances and angles from Reduction entities. "

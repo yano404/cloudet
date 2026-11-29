@@ -24,7 +24,7 @@ from cloudet.ui.workspace import (
     WORKSPACE_INFO,
     WS_MARK,
     WS_MEASURE,
-    WS_REDUCE,
+    WORKSPACES,
     WS_REGISTER,
 )
 from cloudet.ui.workspace_panel import WorkspacePanel
@@ -105,7 +105,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
             ("uv_dock", "Face", Qt.RightDockWidgetArea),
             ("markers_dock", "Markers", Qt.RightDockWidgetArea),
             ("registration_dock", "Registration", Qt.RightDockWidgetArea),
-            ("measure_dock", "Measure", Qt.RightDockWidgetArea),
+            ("measure_dock", "Dimensions", Qt.RightDockWidgetArea),
             ("reduction_dock", "Reduction", Qt.RightDockWidgetArea),
         ):
             dock = QDockWidget(title, self)
@@ -172,16 +172,13 @@ def test_workspace_dock_matrix(ws_win, qapp):
     assert not ws_win.markers_dock.isVisibleTo(ws_win)
     assert not ws_win.uv_dock.isVisibleTo(ws_win)
 
-    ws_win.workspace_panel._ws_set(WS_MEASURE, confirm=False)
+    ws_win.workspace_panel._ws_set(WS_MEASURE, confirm=False)  # Measure holds what Reduce was (D59)
     qapp.processEvents()
     assert ws_win.phase == PHASE_MEASURE
-    assert ws_win.uv_dock.isVisibleTo(ws_win) and ws_win.measure_dock.isVisibleTo(ws_win)
-    assert not ws_win.markers_dock.isVisibleTo(ws_win)
-
-    ws_win.workspace_panel._ws_set(WS_REDUCE, confirm=False)
-    qapp.processEvents()
-    assert ws_win.reduction_dock.isVisibleTo(ws_win)
-    assert not ws_win.uv_dock.isVisibleTo(ws_win)
+    assert ws_win.reduction_dock.isVisibleTo(ws_win) and ws_win.measure_dock.isVisibleTo(ws_win)
+    assert not ws_win.markers_dock.isVisibleTo(ws_win) and not ws_win.uv_dock.isVisibleTo(ws_win)
+    assert ws_win.measure_dock.windowTitle() == "Dimensions"
+    assert WORKSPACES == (WS_MARK, WS_REGISTER, WS_MEASURE)
 
 
 def test_workspace_toolbar_actions_swap(ws_win, qapp):
@@ -217,4 +214,4 @@ def test_mark_and_register_share_folder_hint():
     assert WORKSPACE_INFO[WS_MARK].data_phase == PHASE_REGISTER
     assert WORKSPACE_INFO[WS_REGISTER].data_phase == PHASE_REGISTER
     assert WORKSPACE_INFO[WS_MEASURE].data_phase == PHASE_MEASURE
-    assert WORKSPACE_INFO[WS_REDUCE].data_phase is None
+    assert set(WORKSPACE_INFO) == {WS_MARK, WS_REGISTER, WS_MEASURE}  # no Reduce (it is in Measure)

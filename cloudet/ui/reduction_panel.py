@@ -1056,12 +1056,25 @@ class ReductionPanel:
             return json.dumps(sorted(session.ids()))
         return json.dumps(recipe, sort_keys=True, default=str)
 
-    def enter_scan(self, key) -> str:
-        """Show the reduction steps of ``key`` (phase, scan) in the open folder.
+    def _reduction_dir(self) -> Path:
+        """Where the reduction's recipe and geometry go: its folder (created when written)."""
+        d = Path(self._reduction_folder) if self._reduction_folder is not None else self.win.project_dir
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def enter_project(self) -> str:
+        """The project's reduction (Measure: built from the named faces, every scan alike), kept in
+        ``reduction/recipe.json`` and left as it is when another scan is opened (D59)."""
+        return self.enter_scan(("project", str(self.win.project_root)), folder=Path(self.win.project_root) / "reduction")
+
+    def enter_scan(self, key, folder: Path | None = None) -> str:
+        """Show the reduction steps of ``key`` kept in ``folder`` (default: the open folder).
 
         The session left there on the last visit comes back as it was (saved
         or not); a first visit reads ``recipe.json``. Returns a status note.
         """
+        if key == self._reduction_key and self.win.reduction is not None:
+            return ""  # the same reduction: nothing to change
         if self._reduction_key is not None and self._reduction_key != key:
             self._reduction_sessions[self._reduction_key] = (
                 self.win.reduction, self._reduction_saved_fp, self._reduction_folder,
@@ -1076,9 +1089,9 @@ class ReductionPanel:
             return ""
         self.win.reduction = ReductionSession()
         self.win.signals.notify(self.win.signals.reduction_changed)
-        self._reduction_folder = self.win.project_dir
+        self._reduction_folder = Path(folder) if folder is not None else self.win.project_dir
         note = ""
-        recipe = self.win.project_dir / "recipe.json"
+        recipe = self._reduction_folder / "recipe.json"
         if recipe.is_file():
             try:
                 n_ent = self._reduction_load_recipe_path(recipe, confirm=False)
@@ -1158,7 +1171,7 @@ class ReductionPanel:
         path, _ = QFileDialog.getOpenFileName(
             self.win,
             "Load reduction recipe",
-            str(self.win.project_dir / "recipe.json"),
+            str(self._reduction_dir() / "recipe.json"),
             "JSON (*.json)",
         )
         if not path:
@@ -1177,7 +1190,7 @@ class ReductionPanel:
         path, _ = QFileDialog.getSaveFileName(
             self.win,
             "Save reduction recipe",
-            str(self.win.project_dir / "recipe.json"),
+            str(self._reduction_dir() / "recipe.json"),
             "JSON (*.json)",
         )
         if not path:
@@ -1197,13 +1210,13 @@ class ReductionPanel:
         aligned_frame = self.win.reduction.rigid_frame() if want_aligned else None
         result = export_reduction_result(
             self.win.reduction,
-            source_project=str(self.win.project_dir.resolve()),
+            source_project=str(Path(self.win.project_root).resolve()),
             aligned_frame=aligned_frame,
         )
         path, _ = QFileDialog.getSaveFileName(
             self.win,
             "Export geometry.json",
-            str(self.win.project_dir / "geometry.json"),
+            str(self._reduction_dir() / "geometry.json"),
             "JSON (*.json)",
         )
         if not path:

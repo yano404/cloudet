@@ -1078,12 +1078,12 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     from concurrent.futures import ThreadPoolExecutor
 
     from cloudet.project.store import load_settings
-    from cloudet.registration.propagate import load_pose_covariance
+    from cloudet.registration.propagate import project_pose
 
     root = Path(root)
     settings = load_settings(root)
     det, reg = settings.detection, settings.registration
-    pose = load_pose_covariance(root)
+    pose = project_pose(root)  # a lone scan without a registration: its own frame
     T = pose.transforms
     if scan not in T:
         raise ValueError(f"{scan} is not in the registration")

@@ -55,7 +55,7 @@ from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workers import Worker
 
-WS = "register"
+WS = ("register", "measure")  # the workspaces that show every checked scan registered and pick faces on them
 PREFIX = "rv_"
 SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect (open-decisions §4)
 FOCUS_HALF_MM = 80.0  # a Registration row's marker: the camera takes in this much around it
@@ -258,7 +258,15 @@ class ReviewPanel:
         self.scan_list = t
 
     def registered(self) -> dict:
-        return self.win.scans_panel.ms_transforms or {}
+        """The scans' poses (exported → common frame); a lone scan without a registration: its own frame."""
+        T = self.win.scans_panel.ms_transforms or {}
+        if not T and self.win.project_root is not None:
+            from cloudet.registration.propagate import lone_scan
+
+            lone = lone_scan(self.win.project_root)
+            if lone is not None:
+                return {lone: np.eye(4)}
+        return T
 
     def left_out(self) -> set[str]:
         """Scans the last adjustment left out (their positions are not determined by it)."""
@@ -354,12 +362,12 @@ class ReviewPanel:
     # ================================================================== workspace
 
     def active(self) -> bool:
-        return self.win.workspace == WS
+        return self.win.workspace in WS
 
     def on_workspace(self, workspace: str) -> None:
         """Register shows its scan list instead of Mark's pick and group controls (§4.4)."""
         gp = self.win.groups_panel
-        reg = workspace == WS
+        reg = workspace in WS
         for w in (getattr(gp, "pick_card", None), getattr(gp, "depth_card", None), getattr(gp, "group_list_box", None),
                   getattr(self.win.workspace_panel, "ws_hint", None)):
             if w is not None:
@@ -510,8 +518,9 @@ class ReviewPanel:
                     actor.SetVisibility(True)
                 self._hidden, self._drawn = [], None
             return
+        keep = ("rd_",) if self.win.workspace == "measure" else ()  # Measure: the built entities stay drawn
         for name, actor in list(plotter.actors.items()):
-            if str(name).startswith(PREFIX) or not hasattr(actor, "GetVisibility"):
+            if str(name).startswith(PREFIX) or str(name).startswith(keep or (PREFIX,)) or not hasattr(actor, "GetVisibility"):
                 continue
             if actor.GetVisibility():
                 actor.SetVisibility(False)
@@ -534,7 +543,10 @@ class ReviewPanel:
                 if sid in self.left_out():
                     continue  # no position in this registration: not drawn, not compared
                 # otherwise shown as exported: it is "not registered" (in the list)
-            plotter.add_points(self._display(sid), name=name, color=self.colour(sid),
+            pts = self._display(sid)
+            if not len(pts):  # no display points (its cloud is not found): nothing to draw
+                continue
+            plotter.add_points(pts, name=name, color=self.colour(sid),
                                point_size=float(self.win.settings.view.base_point_size),
                                render_points_as_spheres=False, reset_camera=False, pickable=True)
             drawn.add(name)
@@ -570,9 +582,10 @@ class ReviewPanel:
             return
         if shown and not self._fitted:
             P = np.vstack([self._display(s) for s in shown])
-            lo, hi = P.min(axis=0), P.max(axis=0)
-            plotter.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
-            self._fitted = True
+            if len(P):  # (scans without a cloud have no display points)
+                lo, hi = P.min(axis=0), P.max(axis=0)
+                plotter.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+                self._fitted = True
 
     def _line_ends(self, along: str):
         """The ends (u, v) of the cross's line along u (the horizontal one, at v = cross_v) or along v."""

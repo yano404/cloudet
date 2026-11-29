@@ -1,10 +1,10 @@
-"""Fusion-style workspaces (Mark / Register / Measure / Reduce).
+"""Workspaces: Mark → Register → Measure (Measure holds what Reduce was: the faces, the steps, the export).
 
-UI-only. Data folders stay as today:
+UI-only. Data folders:
 
 * Mark and Register both edit ``scans/<id>/`` (data phase ``register``).
-* Measure edits ``measure/<id>/``.
-* Reduce uses ``reduction/`` (no per-scan group folder switch).
+* Measure picks a face once on every shown scan (``measure/<id>/`` groups, ``measure/faces.json`` names) and
+  builds from the named faces (``reduction/recipe.json``).
 """
 
 from __future__ import annotations
@@ -16,9 +16,7 @@ from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
 WS_MARK = "mark"
 WS_REGISTER = "register"
 WS_MEASURE = "measure"
-WS_REDUCE = "reduce"
-
-WORKSPACES = (WS_MARK, WS_REGISTER, WS_MEASURE, WS_REDUCE)
+WORKSPACES = (WS_MARK, WS_REGISTER, WS_MEASURE)
 
 
 @dataclass(frozen=True)
@@ -70,26 +68,14 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
         short="Measure",
         color="#0d7a6f",
         data_phase=PHASE_MEASURE,
-        folder_hint="measure/<id>/",
-        docks=("uv_dock", "measure_dock", "faces_dock"),
-        toolbar=(
-            ("pick", "Pick"),
-            ("fit", "Fit"),
-        ),
-    ),
-    WS_REDUCE: WorkspaceInfo(
-        key=WS_REDUCE,
-        title="Reduce",
-        short="Reduce",
-        color="#a05a00",
-        data_phase=None,
-        folder_hint="reduction/",
-        docks=("reduction_dock",),
+        folder_hint="measure/ · reduction/",
+        docks=("reduction_dock", "measure_dock", "faces_dock"),
         toolbar=(
             ("rd_offset", "Offset"),
             ("rd_intersect", "Intersect"),
             ("rd_export", "Export geometry"),
         ),
+        bottom_docks=("review_dock",),
     ),
 }
 

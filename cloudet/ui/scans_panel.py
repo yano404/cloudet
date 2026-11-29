@@ -716,7 +716,7 @@ class MultiScanPanel:
             self.win._set_cloud_source(str(cloud), note=" (not loaded)")
             self.win._update_source_meta()  # the base goes with the cloud (the batch's sync)
         self.win.after_view_sync(self.win.groups_panel.update_project_labels)  # counts what is drawn
-        self.win.reduction_panel.enter_scan((self.win.phase, sid))
+        self.win.reduction_panel.enter_project()  # one reduction for the project (Measure), whichever scan is open
         self.win.after_view_sync(lambda: self._ms_set_camera(cam))  # after load_cloud's reset
         self._markers_refresh(reload_disk=False)
         phase = "measure" if self.ms_is_measure() else "register"
@@ -948,8 +948,12 @@ class MultiScanPanel:
         self.win.view_inputs_changed()
 
     def display_points(self, sid: str) -> np.ndarray:
-        """A scan's display points (exported frame; decimated, capped as overlays are)."""
-        return self._ms_overlay_points(sid)
+        """A scan's display points (exported frame; decimated, capped as overlays are); none when its cloud is
+        not found (moved, or a project of results only)."""
+        try:
+            return self._ms_overlay_points(sid)
+        except FileNotFoundError:
+            return np.zeros((0, 3))
 
     def preload_overlay(self, sid: str) -> None:
         """Read (or decimate once) a scan's display points off the UI thread, before it is shown."""
@@ -968,7 +972,11 @@ class MultiScanPanel:
             return xyz
 
         self.win.status(f"{sid}: reading its display points ...")
-        self._ms_overlay_cache[key] = self.win.compute_with_pump(read)
+        try:
+            self._ms_overlay_cache[key] = self.win.compute_with_pump(read)
+        except FileNotFoundError as e:  # its cloud is not there (moved, or a project of results only): not drawn
+            self._ms_overlay_cache[key] = np.zeros((0, 3))
+            self.win.status(f"{sid}: its cloud is not found ({Path(e.filename or '').name or e}); not drawn")
 
     def ms_scan_color(self, sid: str) -> str:
         if sid in self._scan_colours:

@@ -33,7 +33,6 @@ from cloudet.ui.workspace import (
     WS_LAYOUT_ORG,
     WS_MARK,
     WS_MEASURE,
-    WS_REDUCE,
     WS_REGISTER,
 )
 
@@ -517,9 +516,9 @@ class WorkspacePanel:
         markers = root / "registration" / "markers.json"
         transforms = root / "registration" / "transforms.json"
         stale = False
-        if markers.is_file() and self.win.workspace in (WS_MEASURE, WS_REDUCE, WS_REGISTER):
+        if markers.is_file() and self.win.workspace in (WS_MEASURE, WS_REGISTER):
             if not transforms.is_file():
-                stale = self.win.workspace in (WS_MEASURE, WS_REDUCE)
+                stale = self.win.workspace == WS_MEASURE
             else:
                 stale = markers.stat().st_mtime > transforms.stat().st_mtime + 1.0
         if stale:
@@ -538,7 +537,7 @@ class WorkspacePanel:
             ("markers_dock", "Markers"),
             ("registration_dock", "Registration"),
             ("review_dock", "Review"),
-            ("measure_dock", "Measure"),
+            ("measure_dock", "Dimensions"),
             ("faces_dock", "Faces"),
             ("reduction_dock", "Reduction"),
         ):
