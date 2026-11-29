@@ -88,11 +88,14 @@ class FacesPanel:
         self.planes: dict = {}  # (scan, phase, group, plane_index) -> (FacePlane, quality with points)
         self._signatures: dict = {}
         self.pending: dict = {}  # name -> {scan: PickMember}: picked, not saved yet (Ctrl+S saves)
+        self.deleted: set = set()  # saved faces deleted, not written until Save All (as Mark's groups; D87)
+        self.renames: dict = {}  # saved name -> its new name, written at Save All
         self.fits: dict = {}  # name -> the merged plane's record (after Fit)
         self._undo = None  # (name, its picks before the last P or None, "new" | "join"): what < > undo
         self.selected_name = None
         self._layer_key = None
         self._filling = False
+        self._project = None  # the project the unsaved faces belong to (Add scans keeps them; review 3)
 
     # ------------------------------------------------------------------ the Browser
 
@@ -238,7 +241,10 @@ class FacesPanel:
         self.tabs.setTabVisible(0, workspace == "measure")
         self.tabs.setCurrentIndex(0 if workspace == "measure" else 1)
         if workspace == "measure":
-            self.refresh()
+            try:
+                self.refresh()
+            except ValueError as e:  # faces.json unreadable: said, the workspace still switches (review 6)
+                self.win.status(f"measure/faces.json cannot be read: {e}")
         elif self.stickers_dialog is not None:
             self.stickers_dialog.hide()
 
@@ -248,8 +254,12 @@ class FacesPanel:
         """A project opened or changed: its names; nothing pending carries over."""
         from cloudet.registration.named_faces import NamedFaces, load_faces
 
-        self.planes, self._signatures, self.pending, self.fits = {}, {}, {}, {}
-        self._undo = self.selected_name = None
+        same = self.win.project_root is not None and self._project == Path(self.win.project_root).resolve()
+        self.planes, self._signatures = {}, {}
+        if not same:  # another project (switching asked first): its unsaved faces are not this one's
+            self.pending, self.fits, self.deleted, self.renames = {}, {}, set(), {}
+            self._undo = self.selected_name = None
+        self._project = None if self.win.project_root is None else Path(self.win.project_root).resolve()
         if self.win.project_root is None:
             return
         try:
@@ -294,8 +304,18 @@ class FacesPanel:
     # ------------------------------------------------------------------ the tree
 
     def names(self) -> list[str]:
+        """The faces' stored names: saved ones (deleted or renamed included), then picked and not saved."""
         saved = self.faces.names() if self.faces is not None else []
         return [*saved, *[n for n in self.pending if n not in saved]]
+
+    def shown_name(self, name: str) -> str:
+        return self.renames.get(name, name)
+
+    def unsaved(self) -> list[str]:
+        """What Save All would write: faces picked or joined, deleted, renamed."""
+        return ([f"{self.shown_name(n)} (picked)" for n in self.pending]
+                + [f"{n} (deleted)" for n in sorted(self.deleted)]
+                + [f"{o} → {n} (renamed)" for o, n in self.renames.items() if o not in self.deleted])
 
     def fill_tree(self) -> None:
         """One row per face (saved, then picked and not saved: *), Mark's columns; children: each scan's LLP
@@ -338,11 +358,21 @@ class FacesPanel:
                 rows.append(("photogrammetry", f"{len(stickers)} stickers", "",
                              "" if ph is None else f"1σ {ph:.0f} µm", ("photo", name)))
             quality = self._quality(name)
+            gone = name in self.deleted
+            if gone:
+                quality = "deleted (Save All writes it)"
             warns = [f"{s}: {pc['why']}" for s, pc in ((self.fits.get(name) or {}).get("pick_check") or {}).items()
                      if pc.get("warn")]
             if warns:
                 quality = "⚠ " + quality
-            top = QTreeWidgetItem([name + (" *" if pend else ""), geo, f"{total:,}" if total else "", quality])
+            mark = " *" if (pend or gone or name in self.renames) else ""
+            top = QTreeWidgetItem([self.shown_name(name) + mark, geo, f"{total:,}" if total else "", quality])
+            if gone:
+                f = top.font(0)
+                f.setStrikeOut(True)
+                top.setFont(0, f)
+                for col in range(4):
+                    top.setForeground(col, QBrush(QColor("#9e9e9e")))
             if warns:  # the reason under the pointer (D85)
                 top.setToolTip(3, "\n".join(warns))
                 top.setForeground(3, QBrush(QColor("#b45309")))
@@ -388,27 +418,27 @@ class FacesPanel:
         return txt or "ok"
 
     def _item_renamed(self, item, col: int) -> None:
+        """A name edited in the tree: kept until Save All (as Mark's renames; D87)."""
         data = item.data(0, Qt.UserRole)
         if self._filling or col != 0 or not data or data[0] != "face":
             return
-        old, new = data[1], item.text(0).replace(" *", "").strip()
-        if new == old:
+        stored = data[1]
+        new = item.text(0).replace(" *", "").strip()
+        if new == self.shown_name(stored):
             return
-        if old in self.pending and (self.faces is None or old not in self.faces.faces):
-            if not new or new in self.names():
-                self.fill_tree()
-                raise UserError(f"cannot rename {old!r} to {new!r}")
-            self.pending[new] = self.pending.pop(old)
+        taken = {self.shown_name(n) for n in self.names() if n != stored}
+        if not new or new in taken:
+            self.fill_tree()
+            raise UserError(f"cannot rename {self.shown_name(stored)!r} to {new!r}")
+        if stored in self.pending and (self.faces is None or stored not in self.faces.faces):
+            self.pending[new] = self.pending.pop(stored)  # a face not saved: its name is just its key
             self._undo = None
             self.selected_name = new
-            self.fill_tree()
-            return
-        try:
-            self.rename(old, new)
-        finally:
-            if self.selected_name == old:
-                self.selected_name = new if self.faces is not None and new in self.faces.faces else old
-            self.fill_tree()
+        elif new == stored:
+            self.renames.pop(stored, None)
+        else:
+            self.renames[stored] = new
+        self.fill_tree()
 
     def _on_select(self, item) -> None:
         if self._filling:
@@ -476,6 +506,7 @@ class FacesPanel:
             name, mode = self._new_name(), "new"
         prev = self.pending.get(name)
         self.pending[name] = self._join(name, members) if mode == "join" else members
+        self.fits.pop(name, None)  # its merge is of the planes before
         self._undo = (name, prev, mode)
         self.selected_name = name
         self.fill_tree()
@@ -484,7 +515,7 @@ class FacesPanel:
             f"{sid} {m.plane['n_points']:,} pts" for sid, m in self.pending[name].items()))
 
     def _new_name(self) -> str:
-        taken = set(self.names())
+        taken = set(self.names()) | set(self.renames.values())
         k = 1
         while f"F{k}" in taken:
             k += 1
@@ -503,6 +534,12 @@ class FacesPanel:
             out[sid] = merged_member(base.get(sid), m)
         return out
 
+    def _other_members(self, name: str) -> tuple:
+        """The saved face's members that are not its own Measure groups (Mark's planes, other groups)."""
+        if self.faces is None or name not in self.faces.faces:
+            return ()
+        return tuple(m for m in self.faces.faces[name] if not (m.phase == "measure" and m.group == name))
+
     def _saved_members(self, name: str) -> dict:
         """The saved face's groups as picks (indices, points, plane fitted again from them)."""
         from cloudet.core.plyio import read_ply_xyz
@@ -513,8 +550,8 @@ class FacesPanel:
         for m in self._measure_groups(name):
             found, _bad = scan_group_files(self._root() / "measure" / m.scan)
             g = next((g for g in found if g.doc.get("name") == name), None)
-            if g is None or g.ply is None or g.indices is None:
-                continue
+            if g is None or g.ply is None or g.indices is None:  # not on disk (a save cut short): not dropped silently
+                raise UserError(f"{m.scan}'s group {name!r} is not saved on disk: Save All first, then add the pick")
             idx = np.load(g.indices).astype(np.int64)
             pts = read_ply_xyz(g.ply)
             planes = (g.doc.get("fit") or {}).get("planes") or [{}]
@@ -523,17 +560,36 @@ class FacesPanel:
         return out
 
     def save_pending(self) -> None:
-        """Ctrl+S / Save All: the faces picked and not saved yet, each a group of its name per scan and the
-        name in measure/faces.json (a face with M picks added: its groups replaced by the joined ones)."""
-        if not self.pending:
+        """Ctrl+S / Save All: the deletions, then the renames, then the faces picked or joined (each a group of
+        its name per scan and the name in measure/faces.json)."""
+        if not (self.pending or self.deleted or self.renames):
             self.win.status("no face to save")
             return
-        entries = {name: (members, None) for name, members in self.pending.items()}
-        self._save_many(entries)
+        done = []
+        for name in sorted(self.deleted):
+            self.pending.pop(name, None)
+            self.renames.pop(name, None)
+            if self.faces is not None and name in self.faces.faces:
+                self.delete(name)
+                done.append(f"{name} deleted")
+        self.deleted = set()
+        for old, new in list(self.renames.items()):
+            self.rename(old, new)
+            if old in self.pending:
+                self.pending[new] = self.pending.pop(old)
+            if self.selected_name == old:
+                self.selected_name = new
+            self.renames.pop(old)
+            done.append(f"{old} → {new}")
+        if self.pending:
+            # a saved face joined (M): its other planes (Mark's, other groups) are kept (review 1)
+            entries = {name: (members, None, self._other_members(name)) for name, members in self.pending.items()}
+            self._save_many(entries)
+            done += list(entries)
         self.pending = {}
         self._undo = None
         self.fill_tree()
-        self.win.status(f"saved: {', '.join(entries)}")
+        self.win.status(f"saved: {', '.join(done)}")
 
     def fit_selected(self) -> None:
         """F: the selected face merged over its scans (and its photogrammetry plane): its 1σ and χ²."""
@@ -574,7 +630,8 @@ class FacesPanel:
         self.win.status(f"{name}: {self._quality(name)}")
 
     def delete_selected(self) -> None:
-        """Backspace / Delete: the selected face (picked: dropped; saved: its name and groups)."""
+        """Backspace / Delete: the selected face — not saved: dropped; saved: marked deleted, written at Save All
+        (pressed again: kept; D87)."""
         name = self.selected()
         if name in self.pending and (self.faces is None or name not in self.faces.faces):
             self.pending.pop(name)
@@ -583,9 +640,12 @@ class FacesPanel:
             self.fill_tree()
             self.win.status(f"{name} dropped (it was not saved)")
             return
-        self.pending.pop(name, None)
-        self.delete(name)
-        self.selected_name = None
+        if name in self.deleted:
+            self.deleted.discard(name)
+            self.win.status(f"{self.shown_name(name)} kept")
+        else:
+            self.deleted.add(name)
+            self.win.status(f"{self.shown_name(name)} deleted: Save All (Ctrl+S) writes it")
         self.fill_tree()
 
     def _apply_settings(self) -> None:
@@ -684,7 +744,7 @@ class FacesPanel:
         root = self._root()
         self.faces = load_faces(root)
         clash = []  # a group of that name that is not this face's (made by hand, or another face's): not touched
-        for name, (members, _settings) in entries.items():
+        for name, (members, _settings, *_keep) in entries.items():
             mine = {m.scan for m in self._measure_groups(name)}
             clash += [f"{sid}/{name}" for sid in members if sid not in mine and self._gids(sid, name)]
         if clash:
@@ -693,7 +753,7 @@ class FacesPanel:
         model = self.win.model
         touched = set()
         with model.transaction():
-            for name, (members, _settings) in entries.items():
+            for name, (members, _settings, *_keep) in entries.items():
                 old = self._measure_groups(name)
                 for sid, m in members.items():
                     fit = {"planes": [m.plane]}
@@ -710,8 +770,9 @@ class FacesPanel:
         # faces.json first, then the groups: a scan whose save fails stays unsaved in the model with the
         # name already its face's (saved again, or by Save All, it is not taken for a foreign group; D76)
         faces = self.faces
-        for name, (members, settings) in entries.items():
-            faces = faces_with_pick(faces, name, members, allow_empty=bool((settings or {}).get("stickers")))
+        for name, (members, settings, *keep) in entries.items():
+            faces = faces_with_pick(faces, name, members, allow_empty=bool((settings or {}).get("stickers")),
+                                    keep=keep[0] if keep else ())
             if settings:
                 faces = faces.with_settings(name, **settings)
         save_faces(root, faces)
@@ -719,7 +780,7 @@ class FacesPanel:
         self._save_scans(touched)
         self._after_names_changed(touched, set(entries))
         if len(entries) == 1:
-            (name, (members, _s)), = entries.items()
+            (name, (members, *_rest)), = entries.items()
             self.win.status(f"face {name!r}: " + (", ".join(
                 f"{sid} {m.plane['n_points']:,} pts, mad {m.plane['mad_sigma_mm'] * 1e3:.0f} µm"
                 for sid, m in members.items()) or "no scan's pick (its photogrammetry only)"))

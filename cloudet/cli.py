@@ -567,6 +567,7 @@ def _run_face_gap(argv: list[str]) -> int:
 
     from cloudet.registration.face_gap import (
         CUBE_MM,
+        MAX_CUBE_MM,
         SECTION_BAND_MM,
         SMOOTH_MM,
         CropCache,
@@ -616,7 +617,8 @@ def _run_face_gap(argv: list[str]) -> int:
             display = _display_points(Path(args.project_dir), scans)
         t0 = time.perf_counter()
         face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
-                                            cache=cache, cube_mm=args.cube, display=display)
+                                            cache=cache, cube_mm=args.cube, display=display,
+                                            max_cube_mm=max(args.cube, MAX_CUBE_MM) if args.cube == CUBE_MM else args.cube)
         dt = time.perf_counter() - t0
         colours = {s: default_colour(s, ids) for s in gaps}
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)

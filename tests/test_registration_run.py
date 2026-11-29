@@ -836,6 +836,7 @@ from panel_stubs import (  # noqa: E402
     RenderStandIn,
     UvStandIn,
     ReviewStandIn,
+    FacesStandIn,
     WorkspaceStandIn,
 )
 
@@ -866,6 +867,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
         self.reduction_panel = ReductionStandIn(self)
         self.workspace_panel = WorkspaceStandIn(self)
         self.review_panel = ReviewStandIn(self)
+        self.faces_panel = FacesStandIn(self)
         self.project_dir = root
         self.settings = load_settings(root)
         self.messages: list[str] = []

@@ -881,6 +881,8 @@ class MultiScanPanel:
 
     def confirm_close(self) -> bool:
         """Ask about unsaved groups / reduction steps before the window closes; False = keep it open."""
+        if not self.confirm_drop_faces("Save them before closing?"):
+            return False
         if not self.confirm_drop_reduction("Save the reduction steps before closing?"):
             return False
         if not self.confirm_drop_markers("Export them before closing?"):
@@ -903,6 +905,26 @@ class MultiScanPanel:
     # ------------------------------------------------------------------
     # Scan list (PROJECT card): open a scan, other scans as view-only overlays
     # ------------------------------------------------------------------
+
+    def confirm_drop_faces(self, action: str) -> bool:
+        """Ask before Measure's unsaved faces (picked, deleted, renamed) are lost; False = cancel (D87)."""
+        unsaved = self.win.faces_panel.unsaved()
+        if not unsaved:
+            return True
+        box = QMessageBox(self.win)
+        box.setWindowTitle("Unsaved faces")
+        box.setText(f"Faces not saved: {', '.join(unsaved[:8])}\n\n{action}")
+        box.setStandardButtons(QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Save)
+        ans = box.exec()
+        if ans == QMessageBox.Save:
+            try:
+                self.win.faces_panel.save_pending()
+            except Exception as e:
+                report_exception(e, "saving faces")  # OSError: shown only
+                QMessageBox.warning(self.win, "Save failed", f"Nothing was closed: {e}")
+                return False
+        return ans in (QMessageBox.Save, QMessageBox.Discard)
 
     def confirm_drop_reduction(self, action: str) -> bool:
         """Ask before unsaved reduction steps (of any scan) are lost; False = cancel."""

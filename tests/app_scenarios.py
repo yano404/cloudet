@@ -2582,7 +2582,9 @@ def measure_like_mark(tmp: Path) -> None:
     assert win.plotter.actors.get("faces_layer") is not None  # the face picked, drawn over the view
     key("Ctrl+S")
     assert load_faces(root).names() == ["F1"] and not fp.pending
-    fp.tree.topLevelItem(0).setText(0, "Top")  # double-click rename
+    fp.tree.topLevelItem(0).setText(0, "Top")  # double-click rename: kept until Save All (as Mark's, D87)
+    assert load_faces(root).names() == ["F1"] and fp.tree.topLevelItem(0).text(0) == "Top *"
+    key("Ctrl+S")
     assert load_faces(root).names() == ["Top"]
 
     # M: the next pick joins the selected face (here: scan c's pick, c now overlaid)
@@ -2626,8 +2628,74 @@ def measure_like_mark(tmp: Path) -> None:
     assert "F1" not in fp.pending
 
     fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
-    key("Backspace")  # the saved face and its groups
+    key("Backspace")  # the saved face: marked deleted, written at Save All (D87)
+    assert load_faces(root).names() == ["Top"] and "deleted" in fp.tree.topLevelItem(0).text(3)
+    key("Ctrl+S")
     assert load_faces(root).names() == [] and fp.tree.topLevelItemCount() == 0
+    assert not win.errors, win.errors
+
+
+def measure_holds_until_save(tmp: Path) -> None:
+    """Stage 3 follow-up (D87, review): a saved face's deletion and renaming are kept until Save All, as Mark's;
+    M then P on the face shown in Review adds the scan (no reset needed); the join keeps the face's other
+    planes (a Mark plane); a rename with a join pending saves one face, not two; Add scans (project_changed in
+    the same project) keeps the unsaved faces; closing asks."""
+    from PySide6.QtWidgets import QMessageBox
+
+    import cloudet.ui.scans_panel as sp
+    from cloudet.registration.named_faces import FaceMember, load_faces, save_faces
+
+    root = _pair_project(tmp, dz_b=0.0)
+    win = _window(root)
+    win.show()
+    gp, rv, fp = win.groups_panel, win.review_panel, win.faces_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    t = rv.scan_list
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked if t.topLevelItem(k).data(0, Qt.UserRole) in ("a", "b") else Qt.Unchecked)
+    APP.processEvents()
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    fp.tree.topLevelItem(0).setText(0, "Top")
+    win.groups_panel._save_all()
+    # the face also holds Mark's plane of a (as a stage-2 name could)
+    save_faces(root, load_faces(root).with_member("Top", FaceMember("a", "register", "G0", 0, "")))
+    fp.refresh()
+    win.signals.notify(win.signals.project_changed)  # Add scans: the same project, nothing unsaved lost
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
+    APP.processEvents()
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))  # Top shown in Review
+    APP.processEvents()
+    win.append_cb.setChecked(True)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # M + P on the face shown (no reset)
+    win.append_cb.setChecked(False)
+    assert set(fp.pending.get("Top", {})) == {"a", "b", "c"}, fp.pending
+    win.signals.notify(win.signals.project_changed)
+    assert "Top" in fp.pending  # kept
+    fp.tree.topLevelItem(0).setText(0, "Top2")  # renamed with the join pending: nothing written yet
+    assert load_faces(root).names() == ["Top"] and fp.tree.topLevelItem(0).text(0) == "Top2 *"
+    asked = []
+    sp.QMessageBox.exec = lambda self: (asked.append(self.text()), QMessageBox.Cancel)[1]
+    assert not win.scans_panel.confirm_close() and asked and "Top2" in asked[0]  # closing asks
+    win.groups_panel._save_all()
+    faces = load_faces(root)
+    assert faces.names() == ["Top2"]  # one face, renamed and joined
+    assert sorted(m.key for m in faces.faces["Top2"]) == sorted(
+        [("a", "measure", "Top2", 0), ("b", "measure", "Top2", 0), ("c", "measure", "Top2", 0), ("a", "register", "G0", 0)])
+    # deleted: kept until Save All, Backspace again keeps it
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
+    gp._delete_active()
+    assert load_faces(root).names() == ["Top2"] and "deleted" in fp.tree.topLevelItem(0).text(3)
+    gp._delete_active()
+    assert fp.unsaved() == []
+    gp._delete_active()
+    assert fp.unsaved() == ["Top2 (deleted)"]
+    win.groups_panel._save_all()
+    assert load_faces(root).names() == [] and fp.tree.topLevelItemCount() == 0
+    assert win.scans_panel.confirm_close()  # nothing unsaved: no question
     assert not win.errors, win.errors
 
 

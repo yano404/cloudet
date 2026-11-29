@@ -88,7 +88,8 @@ def merged_member(old: PickMember | None, new: PickMember | None) -> PickMember:
     return PickMember(parts[0].scan, idx, plane, pts)
 
 
-def faces_with_pick(faces, name: str, members: dict, phase: str = "measure", *, allow_empty: bool = False):
+def faces_with_pick(faces, name: str, members: dict, phase: str = "measure", *, allow_empty: bool = False,
+                    keep=()):
     """``faces`` (NamedFaces) with ``name`` mapped to exactly ``members`` (its earlier members dropped: a
     re-pick replaces them); each member is the group named ``name`` of its scan, plane 0."""
     from cloudet.registration.named_faces import FaceMember, NamedFaces
@@ -101,6 +102,7 @@ def faces_with_pick(faces, name: str, members: dict, phase: str = "measure", *, 
     out = dict(faces.faces)
     out.pop(name, None)
     new = tuple(FaceMember(m.scan, phase, name, 0, m.fingerprint) for m in members.values())
+    new = new + tuple(m for m in keep if m.key not in {x.key for x in new})  # its other planes (a join keeps them)
     keys = {m.key for m in new}
     for other, ms in list(out.items()):  # a group belongs to one name
         kept = tuple(m for m in ms if m.key not in keys)

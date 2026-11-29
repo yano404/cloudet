@@ -579,6 +579,8 @@ class GroupsPanel:
             )
             if answer != QMessageBox.Yes:
                 return
+        if not self.win.scans_panel.confirm_drop_faces(f"Save them before switching to {path}?"):
+            return
         if not self.win.scans_panel.confirm_drop_reduction(f"Save them before switching to {path}?"):
             return
         if not self.win.scans_panel.confirm_drop_markers(f"Export them before switching to {path}?"):

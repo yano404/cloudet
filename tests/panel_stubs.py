@@ -143,5 +143,8 @@ class FacesStandIn(StandIn):
     def wants_pick(self):
         return False
 
+    def unsaved(self):
+        return []
+
     def on_workspace(self, workspace):
         pass

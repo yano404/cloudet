@@ -885,3 +885,17 @@ def test_a_face_reaching_the_cube_is_read_again_in_a_larger_cube(tmp_path, monke
     assert not whole.beyond and info["cube_mm"] == 3000.0
     span = lambda f: (f.bins_i.max() - f.bins_i.min() + 1) * f.bin_mm
     assert span(whole) > 2300 > 1600 > span(cut)
+
+
+def test_a_large_face_reused_is_read_in_the_cube_it_was_taken_in(tmp_path, monkeypatch):
+    """Review 5: a 2.4 m face taken in the 3 m cube, a scan checked later is read in that cube too: the same
+    face as when both were shown from the start."""
+    rng = np.random.default_rng(74)
+    strip = lambda n, z: np.c_[rng.uniform(-1200, 1200, (n, 2)) * [1, 0.1], rng.normal(z, 0.01, n)]
+    fg = _project(tmp_path, monkeypatch, {"ref": strip(900_000, 0.0), "other": strip(900_000, 0.05)})
+    first, _g, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, [])
+    assert info["cube_mm"] == 3000.0 and first.cube_mm == 3000.0
+    later, _g, info2 = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"], face=first)
+    fresh, _g, _i = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"])
+    assert info2["cube_mm"] == 3000.0 and len(later.bins_i) == len(fresh.bins_i)
+    assert len(later.regions["other"].index) == len(fresh.regions["other"].index)

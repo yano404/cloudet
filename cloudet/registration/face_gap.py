@@ -499,6 +499,7 @@ class Face:
     # {scan: (its pick's plane against P: the turn about u, about v, in mrad)} (v2.6); the weighted mean is 0
     plane_tilts: dict = field(default_factory=dict)
     base: "Face | None" = None
+    cube_mm: float = 1500.0  # the cube the seed scan's pick was read in (a face reused is read in the same; review 5)
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
@@ -763,7 +764,8 @@ def common_face(base: Face, regions: dict, refused: dict | None = None, *, view_
     return Face(root.scan, root.seed, origin, n, u, v, b, root.n_points, root.mad_um, root.beyond,
                 (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, np.full(len(keys), np.nan), picks[base.scan], root.index,
                 (np.asarray(vd, float), np.asarray(up, float)), tuple(planes), tuple(w[sid] for sid in planes),
-                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts)
+                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts,
+                cube_mm=root.cube_mm)
 
 
 def scan_heights(face: Face, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:
@@ -1079,6 +1081,8 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     """:func:`_face_gap_once`; a new face whose pick reaches the cube's faces (``beyond``) is read again in a
     cube twice as large (up to ``max_cube_mm``; D84): a face over 1.5 m is taken whole up to that size.
     ``info["cube_mm"]``: the cube used."""
+    if face is not None:  # a face reused (a scan checked later): read as it was first (review 5)
+        cube_mm = float(face.cube_mm)
     while True:
         out = _face_gap_once(root, scan, x_reg, view_dir, view_up, scans, cache=cache, cube_mm=cube_mm, face=face,
                              gaps=gaps, display=display, screen_min=screen_min, progress=progress)
@@ -1139,6 +1143,9 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
         say(f"picking the face on {scan} ...")
         base = pick_face(crop_s.registered(T[scan]), crop_s.index, x, view_dir, view_up, det, scan=scan,
                          crop_centre=crop_s.centre, cube_mm=cube_mm)
+        from dataclasses import replace as _replace
+
+        base = _replace(base, cube_mm=float(cube_mm))
         secs["face"] = time.perf_counter() - t1
         regions, refused = {}, {}
     else:

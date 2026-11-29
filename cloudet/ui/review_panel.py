@@ -685,6 +685,9 @@ class ReviewPanel:
             self.cross_u, self.cross_v = self._through(f, x)
             self.message = ""
             self._show()
+            source, self._pick_source = self._pick_source, None
+            if source == "P" and self.win.workspace == "measure":  # Measure: P on it is a pick all the same (review 4)
+                self.win.faces_panel.face_picked(replace=False)
             return
         self.pick = (x, view_dir, view_up)
         self._set_face(None, {})
