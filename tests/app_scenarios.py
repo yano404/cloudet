@@ -291,6 +291,40 @@ def cylinder(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+
+def pick_without_autofit(tmp: Path) -> None:
+    """With Auto-fit off a pick only makes the group (no fit; the pick written in fit.log) and Fit
+    fits it; the same for the 3-point cylinder seed."""
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(5)))
+    win = _window(proj, ply)
+    gp = win.groups_panel
+    _open_scan_cloud(win)
+    gp.autofit_cb.setChecked(False)
+    shown = []
+    status = win.status
+    win.status = lambda msg: (shown.append(str(msg)), status(msg))
+    gp._handle_pick(np.array([100.0, 100.0, 0.0]))
+    (g,) = win.groups
+    assert not g.get("fit") and "coarse mad" in shown[-1] and "fit.log" in shown[-1], shown[-3:]
+    gp._fit_active()
+    assert win.groups[0]["fit"]["planes"], win.groups[0].get("fit")
+    first = (win.project_dir / "fit.log").read_text(encoding="utf-8").splitlines()[-2]
+    assert f"  pick  {g['name']}  " in first and "pick=" in first, first  # the pick alone, then Fit's line
+    # the 3-point cylinder seed on a cylinder: the group without a fit, "autofit off" said
+    rng = np.random.default_rng(4)
+    th, zz = rng.uniform(0, 2 * np.pi, 100000), rng.uniform(0, 300, 100000)
+    cyl = np.c_[50.0 * np.cos(th), 50.0 * np.sin(th) + 600.0, zz]
+    win._set_cloud(np.vstack([win.full_points, cyl]), path=str(ply))
+    gp.fit_kind_cb.setCurrentIndex(gp.fit_kind_cb.findData("cylinder"))
+    gp._cyl_seed_points = [np.array([50.0, 600.0, 150.0]), np.array([0.0, 650.0, 150.0])]
+    gp._pick_layers = [{"seed": np.array([-50.0, 600.0, 150.0]), "depth_mm": 100.0, "n_points": 100}]
+    gp._pick_layer_i = 0
+    gp._handle_cylinder_3pt_pick(wall_t0=None, replace_last=False)
+    assert len(win.groups) == 2 and not win.groups[-1].get("fit") and shown[-1].endswith("autofit off"), shown[-2:]
+    gp._fit_active()
+    assert abs(win.groups[-1]["fit"]["cylinders"][0]["diameter_mm"] - 100.0) < 0.5
+    assert not win.errors, win.errors
+
 def resources(tmp: Path) -> None:
     """Workspaces, settings apply, overlays kept across edits, stale pick index refused."""
     root = _multi_project(tmp, np.random.default_rng(5))
@@ -317,15 +351,15 @@ def resources(tmp: Path) -> None:
 
     win.settings.view = replace(win.settings.view, cloud_cache_max_points=1_234_567)  # not in the form
     win.settings.detection = replace(win.settings.detection, final_refit_rounds=7, final_refit_tolerance=0.001)
-    win.groups_panel.s_maxoverlay.setValue(10_000)
-    win.groups_panel._apply_settings()
+    win.settings_panel.s_maxoverlay.setValue(10_000)
+    win.settings_panel.apply()
     assert win.settings.view.cloud_cache_max_points == 1_234_567  # kept by Apply
     assert (win.settings.detection.final_refit_rounds, win.settings.detection.final_refit_tolerance) == (7, 0.001)
     assert win.settings.view.overlay_max_points == 10_000
     overlay = win.plotter.actors.get("ms_overlay_scan_b")
     assert overlay is not None and overlay.GetMapper().GetInput().GetNumberOfPoints() == 10_000
-    win.groups_panel.s_ptsize.setValue(win.settings.view.base_point_size + 2.0)
-    win.groups_panel._apply_settings()  # point sizes only: the overlay clouds follow the cloud's size
+    win.settings_panel.s_ptsize.setValue(win.settings.view.base_point_size + 2.0)
+    win.settings_panel.apply()  # point sizes only: the overlay clouds follow the cloud's size
     assert win.plotter.actors["ms_overlay_scan_b"].GetProperty().GetPointSize() == win.settings.view.base_point_size
     assert win.plotter.actors["base"].GetProperty().GetPointSize() == win.settings.view.base_point_size
 
@@ -571,8 +605,8 @@ def display_follows_settings(tmp: Path) -> None:
     win.scans_panel.ms_choose("scan_a")
     n_old = len(win.base_display_xyz)
     win.scans_panel.ms_choose("scan_b")  # scan_a's cloud and display points stay in RAM
-    gp.s_voxel.setValue(gp.s_voxel.value() + 2.0)
-    gp._apply_settings()
+    win.settings_panel.s_voxel.setValue(win.settings_panel.s_voxel.value() + 2.0)
+    win.settings_panel.apply()
     win.scans_panel.ms_choose("scan_a")
     APP.processEvents()
     v = win.settings.view
@@ -726,15 +760,15 @@ def view_follows_inputs(tmp: Path) -> None:
     check("solo on")
     win.solo_cb.setChecked(False)
     check("solo off")
-    gp.s_ptsize.setValue(gp.s_ptsize.value() + 1.0)
-    gp.s_inactive_pt.setValue(gp.s_inactive_pt.value() + 1.0)
-    gp._apply_settings()
+    win.settings_panel.s_ptsize.setValue(win.settings_panel.s_ptsize.value() + 1.0)
+    win.settings_panel.s_inactive_pt.setValue(win.settings_panel.s_inactive_pt.value() + 1.0)
+    win.settings_panel.apply()
     check("point sizes")
     sp._ms_overlay_ids.add("scan_b")
     sp._ms_draw_overlays()
     check("overlay on")
-    gp.s_ptsize.setValue(gp.s_ptsize.value() + 1.0)
-    gp._apply_settings()
+    win.settings_panel.s_ptsize.setValue(win.settings_panel.s_ptsize.value() + 1.0)
+    win.settings_panel.apply()
     check("point sizes with an overlay")
     p = win.uv_panel.active_plane_entry()  # the outline follows the u-v basis it is drawn from
     basis = dict(win.aux(p)["uv_basis"])
@@ -742,11 +776,11 @@ def view_follows_inputs(tmp: Path) -> None:
     win.aux(p)["uv_basis"] = basis
     win.uv_panel.show_uv_for_selection()
     check("u-v basis")
-    gp.s_voxel.setValue(gp.s_voxel.value() + 1.0)
-    gp._apply_settings()
+    win.settings_panel.s_voxel.setValue(win.settings_panel.s_voxel.value() + 1.0)
+    win.settings_panel.apply()
     check("display voxel with an overlay")
-    gp.s_maxoverlay.setValue(5_000)
-    gp._apply_settings()
+    win.settings_panel.s_maxoverlay.setValue(5_000)
+    win.settings_panel.apply()
     check("overlay max points")
     frame = RigidFrame.align_z([0.0, 0.3, 1.0], [100.0, 100.0, 0.0], axis_id="ax", origin_id="o")
     win.frame_panel.set_view_frame(frame)
@@ -901,8 +935,8 @@ def settings_controls(tmp: Path) -> None:
 
     win = _window(_multi_project(tmp, np.random.default_rng(4)))
     gp = win.groups_panel
-    assert gp._settings_controls and win.settings_dirty_label.text() == "Saved"
-    for w in gp._settings_controls:
+    assert win.settings_panel.controls and win.settings_dirty_label.text() == "Saved"
+    for w in win.settings_panel.controls:
         assert w.toolTip() == ""  # the help is the HELP card's, not a native tooltip
         win.set_settings_dirty(False)
         if isinstance(w, (QDoubleSpinBox, QSpinBox)):

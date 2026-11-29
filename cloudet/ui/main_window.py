@@ -53,6 +53,7 @@ from cloudet.ui.icons import app_icon
 from cloudet.ui.qt_helpers import install_qt_message_filter, make_vtk_view
 from cloudet.ui.measure_panel import MeasurePanel
 from cloudet.ui.reduction_panel import ReductionPanel
+from cloudet.ui.settings_panel import SettingsPanel
 from cloudet.ui.registration_panel import RegistrationPanel
 from cloudet.ui.render_panel import RenderPanel
 from cloudet.ui.scans_panel import MultiScanPanel
@@ -74,6 +75,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
     def __init__(self, project_dir: str, cloud_path: str | None = None):
         super().__init__()
         self.groups_panel = GroupsPanel(self)
+        self.settings_panel = SettingsPanel(self)
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self)
         self.reduction_panel = ReductionPanel(self)
