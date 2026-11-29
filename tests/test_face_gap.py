@@ -623,3 +623,89 @@ def _bin_medians(i: np.ndarray, j: np.ndarray, h: np.ndarray, bi: np.ndarray, bj
         if p < len(ukeys) and ukeys[p] == w and ends[p] - starts[p] >= min_points:
             out[q] = float(np.median(hs[starts[p]:ends[p]]))
     return out
+
+
+# --------------------------------------------------------------------------- the range: every seeing scan's pick (v2.5)
+
+
+def _project(tmp_path, monkeypatch, clouds: dict):
+    """A project of these clouds (registered as they are) for face_gap_project."""
+    import cloudet.project.store as store
+    import cloudet.registration.face_gap as fg
+    import cloudet.registration.propagate as prop
+
+    for k, v in clouds.items():
+        write_ply_xyz(tmp_path / f"{k}.ply", v)
+    monkeypatch.setattr(fg, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    ids = {k: 6 * i for i, k in enumerate(clouds)}
+    pose = prop.PoseCovariance(np.eye(6 * len(ids)) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
+    monkeypatch.setattr(prop, "load_pose_covariance", lambda root: pose)
+    monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
+    return fg
+
+
+def _half(rng, n, u_max, z=0.0, noise=0.01):
+    p = _plane(rng, n, noise=noise, z=z)
+    return p[p[:, 0] <= u_max]
+
+
+def test_a_face_only_one_scan_sees_is_as_before(tmp_path, monkeypatch):
+    """S alone (another scan off the face, refused): the range, h_S and S's own points are those of S's
+    pick, exactly as before the union."""
+    rng = np.random.default_rng(41)
+    S = _plane(rng, 200_000)
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "off": _plane(rng, 100_000, z=5.0)})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["off"])
+    crop = CropCache().get(tmp_path, "ref", np.eye(4), [0, 0, 0])  # the points the pick read before, too
+    Sr = crop.registered(np.eye(4))
+    old = pick_face(Sr, crop.index, [0, 0, 0], DOWN, NORTH, PickParams(), scan="ref",
+                    crop_centre=crop.centre, cube_mm=fg.CUBE_MM)
+    np.testing.assert_array_equal(face.bins_i, old.bins_i)
+    np.testing.assert_array_equal(face.bins_j, old.bins_j)
+    np.testing.assert_array_equal(face.h, old.h)
+    ref_old = reference_points(old, Sr, crop.index)
+    np.testing.assert_array_equal(gaps["ref"].h, ref_old.h)
+    assert gaps["ref"].summary["mad_um"] == ref_old.summary["mad_um"]
+    assert "off" in info["refused"] and "from P" in info["refused"]["off"]
+    assert list(face.owners) == ["ref"] and face.owners["ref"].all()
+
+
+def test_another_scans_pick_widens_the_range(tmp_path, monkeypatch):
+    """S sees the face to u = 50 mm, another scan all of it (+100 µm): the range is the union of both
+    picks; h_S has values only in S's bins; the other's gap is taken in the bins both have."""
+    rng = np.random.default_rng(42)
+    S = _half(rng, 200_000, 50.0)
+    other = _plane(rng, 200_000, z=0.1)
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "wide": other})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide"])
+    own_s, own_w = face.owners["ref"], face.owners["wide"]
+    assert own_w.sum() > 1.4 * own_s.sum() and (own_s | own_w).all()
+    assert (face.bins_i[own_s].max() + 1) * face.bin_mm <= 55.0 and face.bins_i.max() * face.bin_mm >= 140.0
+    assert np.isnan(face.h[~own_s]).all()
+    g = gaps["wide"]
+    assert g.summary["median_um"] == pytest.approx(100.0, abs=5.0)
+    assert g.summary["n_bins"] <= own_s.sum() and np.isfinite(g.h[~own_s]).sum() > 0.9 * (~own_s).sum()
+    assert g.summary["region"]["bins"] == int(own_w.sum()) and info["regions"]["wide"]["points"] == len(g.uvh)
+    assert gaps["ref"].summary["region"]["bins"] == int(own_s.sum())
+    # P from every scan: the mean of each scan's own pick's plane, over the same union
+    from cloudet.registration.face_gap import on_mean_plane
+
+    mface, mgaps, _ = on_mean_plane(face, gaps)
+    assert len(mface.bins_i) == len(face.bins_i) and set(mface.owners) == {"ref", "wide"}
+    assert mgaps["wide"].summary["median_um"] == pytest.approx(100.0, abs=10.0)  # its gap to S, whatever P is
+
+
+def test_a_scan_off_the_face_or_turned_from_it_is_not_in_the_range(tmp_path, monkeypatch):
+    """Another scan whose surface at the pick is 4 mm from P, or whose plane crosses it at 15°, is not
+    taken as the face: the range stays S's and the reason is given."""
+    rng = np.random.default_rng(43)
+    S = _half(rng, 200_000, 50.0)
+    far = _plane(rng, 150_000, z=4.0)
+    turned = _plane(rng, 150_000)
+    turned[:, 2] = np.tan(np.radians(15.0)) * turned[:, 0]  # through the pick, 15° about v
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "far": far, "turned": turned})
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["far", "turned"])
+    assert list(face.owners) == ["ref"] and face.owners["ref"].all()
+    assert "µm from P (over 3 mm)" in info["refused"]["far"] and "15.0°" in info["refused"]["turned"]
+    assert gaps["turned"].summary["region_note"] == info["refused"]["turned"]
+    assert "region" not in gaps["turned"].summary

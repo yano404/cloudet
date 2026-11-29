@@ -39,7 +39,7 @@ MAX_ANGLE_DEG = 10.0  # their local surface within this angle of the face's norm
 MIN_POINTS = 10  # a bin's median with fewer points: none
 FEW_BINS = 20  # a gap over fewer bins: "few bins"
 
-__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "PointSection", "band_points", "datum_words",
+__all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "region_gap", "scan_region", "union_face", "PointSection", "band_points", "datum_words",
            "face_gap_project", "gap_summary", "local_normals_exact",
            "line_extent", "mean_plane", "on_mean_plane", "scan_plane",
            "height_range", "moving_median", "pick_face", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
@@ -439,6 +439,13 @@ class Face:
     camera: tuple = ()  # (view_dir, view_up) at the pick
     datum: tuple = ()  # the scans whose planes P is the mean of (v2.3 D); () = S's own plane (Mark's pick)
     datum_weights: tuple = ()  # their weights (fractions, the same order): the share of the range bins each covers
+    # the range as the union of every seeing scan's own pick (v2.5, plan B): {scan: Region} of the scans other
+    # than S whose pick was taken as this face, and {scan: bool per range bin} which bins each pick covers
+    # (S's included); {} for S's pick alone. ``base``: S's pick alone (its range), the union rebuilt from it.
+    regions: dict = field(default_factory=dict)
+    owners: dict = field(default_factory=dict)
+    refused: dict = field(default_factory=dict)  # {scan: why its pick was not taken as this face}
+    base: "Face | None" = None
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
@@ -531,6 +538,142 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
         beyond = bool(np.any(np.abs(F - np.asarray(crop_centre, dtype=np.float64)) >= cube_mm / 2.0 - EDGE_MM))
     return Face(scan, seed, origin, n, u, v, float(bin_mm), int(len(F)), float(mad_sigma(uvh[:, 2])) * 1e3, beyond,
                 foot[:, 0], foot[:, 1], h, uvh, np.asarray(index)[idx], (np.asarray(view_dir, float), np.asarray(view_up, float)))
+
+
+# --------------------------------------------------------------------------- every seeing scan's pick (v2.5, plan B)
+
+SAME_FACE_MM = 3.0  # another scan's pick is this face when its seed lies within this of P …
+SAME_FACE_DEG = 10.0  # … and its plane's normal within this of n
+
+
+@dataclass(frozen=True)
+class Region:
+    """Another scan's own pick of the face (Mark's pick on its points), in the face's u, v, h."""
+
+    scan: str
+    uvh: np.ndarray  # the pick's points: u, v, h above P (mm)
+    index: np.ndarray  # their vertex numbers in the scan's source cloud
+    mad_um: float  # their spread about the scan's own plane (1.4826 MAD)
+    angle_deg: float  # its plane's normal from n
+    seed_h_mm: float  # its seed's height above P
+
+
+class RegionRefused(ValueError):
+    """Another scan's pick that is not taken as the face (the reason, for the legend and the status)."""
+
+
+def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detection, *, scan: str,
+                same_mm: float = SAME_FACE_MM, same_deg: float = SAME_FACE_DEG) -> Region:
+    """Mark's pick on another scan's points (registered) from its point nearest the pick x: taken as the
+    face when that seed lies within ``same_mm`` of P and the pick's plane within ``same_deg`` of n;
+    otherwise (or when the pick fails) :class:`RegionRefused` with the reason."""
+    from cloudet.core.plane import mad_sigma
+    from cloudet.fit.picking import pick_plane_region
+
+    P = np.asarray(points_reg, dtype=np.float64)
+    if not len(P):
+        raise RegionRefused("no point of it here")
+    x = np.asarray(x, dtype=np.float64)
+    sq = P @ (-2.0 * x)
+    sq += np.einsum("ij,ij->i", P, P)
+    sq += float(x @ x)
+    k = int(np.argmin(sq))
+    seed = P[k]
+    reach = float(detection.local_radius_mm)
+    if float(np.sqrt(max(sq[k], 0.0))) > reach:
+        raise RegionRefused(f"no point within {reach:g} mm of the pick")
+    seed_h = float((seed - face.origin) @ face.n)
+    if abs(seed_h) > same_mm:
+        raise RegionRefused(f"its surface at the pick is {seed_h * 1e3:+.0f} µm from P (over {same_mm:g} mm): "
+                            "another surface")
+    d2 = P @ (-2.0 * seed)
+    d2 += np.einsum("ij,ij->i", P, P)
+    d2 += float(seed @ seed)
+    nb = np.flatnonzero(d2 <= reach ** 2)
+    if len(nb) < int(detection.min_neighbor_points):
+        raise RegionRefused(f"too few points at the pick ({len(nb)}, fewer than {int(detection.min_neighbor_points)})")
+    try:
+        idx, plane = pick_plane_region(P, seed, nb, detection)
+    except (ValueError, RuntimeError) as e:
+        raise RegionRefused(f"the pick failed ({e})") from e
+    idx = np.asarray(idx, dtype=np.int64)
+    if len(idx) < int(detection.min_neighbor_points):
+        raise RegionRefused(f"the pick took too few points ({len(idx)})")
+    nrm = np.asarray(plane.normal, dtype=np.float64)
+    nrm = nrm / np.linalg.norm(nrm)
+    angle = float(np.degrees(np.arccos(min(1.0, abs(float(nrm @ face.n))))))
+    if angle > same_deg:
+        raise RegionRefused(f"its plane is {angle:.1f}° from the face's (over {same_deg:g}°): another surface")
+    r = P[idx] - face.origin
+    uvh = np.c_[r @ face.u, r @ face.v, r @ face.n]
+    mad = float(mad_sigma(plane.signed_distances(P[idx]))) * 1e3
+    return Region(scan, uvh, np.asarray(index)[idx], mad, angle, seed_h)
+
+
+def _bin_keys(uvh: np.ndarray, bin_mm: float) -> np.ndarray:
+    off = 1 << 20  # one int64 key per (i, j) (np.unique(axis=0) sorts rows: seconds)
+    i, j = np.floor(uvh[:, 0] / bin_mm).astype(np.int64), np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
+    return (i + off) << 32 | (j + off)
+
+
+def union_face(base: Face, regions: dict, refused: dict | None = None, *, min_points: int = MIN_POINTS) -> Face:
+    """The face whose range is the union of S's pick (``base``) and the other scans' picks (``regions``):
+    P, u, v and the origin are S's; h_S per bin from S's pick (none where only others' picks reach);
+    ``owners`` says which bins each pick covers. With no region, the range and h_S are S's pick's."""
+    off = 1 << 20
+    b = base.bin_mm
+    own = {base.scan: _bin_keys(base.uvh, b)}
+    for sid, reg in regions.items():
+        own[sid] = _bin_keys(reg.uvh, b)
+    keys = np.unique(np.concatenate(list(own.values()))) if own else np.zeros(0, dtype=np.int64)
+    pos = np.searchsorted(keys, own[base.scan])
+    h = _bin_medians_dense(pos, base.uvh[:, 2], len(keys), min_points)
+    owners = {}
+    for sid, k in own.items():
+        m = np.zeros(len(keys), dtype=bool)
+        m[np.searchsorted(keys, k)] = True
+        owners[sid] = m
+    from dataclasses import replace as _replace
+
+    root = base.base if base.base is not None else base
+    return _replace(root, bins_i=(keys >> 32) - off, bins_j=(keys & 0xFFFFFFFF) - off, h=h, regions=dict(regions),
+                    owners=owners, refused=dict(refused or {}), base=root)
+
+
+def region_gap(face: Face, region: Region, *, pose=None, delta_mm: float = 0.05, block_mm: float = 100.0,
+               min_points: int = MIN_POINTS) -> Gap:
+    """A scan with its own pick of the face: h_s per bin from its pick's points, d_s = h_s − h_S in the
+    bins both have, the summary as :func:`scan_gap`'s, and its pick's size and spread."""
+    pos = _positions(face, region.uvh)
+    keep = pos >= 0
+    uvh, idx, pos = region.uvh[keep], np.asarray(region.index)[keep], pos[keep]
+    h = _bin_medians_dense(pos, uvh[:, 2], len(face.bins_i), min_points)
+    d = h - face.h
+    s = gap_summary(d, face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v, a=face.scan,
+                    b=region.scan, pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh))
+    if "median_um" in s:
+        s["words"] = words(s["median_um"])
+    s["n_points"] = int(len(uvh))
+    s["region"] = region_size(face, region.scan, len(uvh), region.mad_um)
+    return Gap(region.scan, h, d, uvh, idx, s)
+
+
+def region_size(face: Face, scan: str, n_points: int, mad_um: float) -> dict:
+    """A pick's size in the range (its bins, points) and its spread about its own plane."""
+    m = face.owners.get(scan)
+    return {"bins": int(np.count_nonzero(m)) if m is not None else int(len(face.bins_i)), "points": int(n_points),
+            "mad_um": float(mad_um)}
+
+
+def _positions(face: Face, uvh: np.ndarray) -> np.ndarray:
+    """Each point's bin (its position in face.bins), −1 outside the range."""
+    grid, i0, j0 = _range_grid(face)
+    i = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0
+    j = np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64) - j0
+    ok = (i >= 0) & (i < grid.shape[0]) & (j >= 0) & (j < grid.shape[1])
+    pos = np.full(len(i), -1, dtype=np.int64)
+    pos[ok] = grid[i[ok], j[ok]]
+    return pos
 
 
 # --------------------------------------------------------------------------- one scan against the face
@@ -656,11 +799,12 @@ def mean_plane(face: Face, gaps: dict) -> tuple[np.ndarray, np.ndarray, tuple[st
     c_u = float((face.bins_i.mean() + 0.5) * face.bin_mm)
     c_v = float((face.bins_j.mean() + 0.5) * face.bin_mm)
     planes, bins = {}, {}
+    union = len(face.owners) > 1  # each scan's own pick (S's too), not its points in the band
     for sid, g in gaps.items():
         if g.summary.get("screened") is not None and not len(g.uvh):
             continue
         k = int(np.count_nonzero(np.isfinite(g.h)))
-        fit = scan_plane(g.uvh) if k else None
+        fit = scan_plane(face.uvh if union and sid == face.scan else g.uvh) if k else None
         if fit is not None:
             planes[sid], bins[sid] = fit, k
     if not planes:
@@ -700,13 +844,20 @@ def on_mean_plane(face: Face, gaps: dict, *, pose=None, delta_mm: float = 0.05, 
     v_w = np.cross(n_w, u_w)
     F = moved(face.uvh)
     b = face.bin_mm
-    i, j = np.floor(F[:, 0] / b).astype(np.int64), np.floor(F[:, 1] / b).astype(np.int64)
     off = 1 << 20
-    keys, pos = np.unique((i + off) << 32 | (j + off), return_inverse=True)
-    h = _bin_medians_dense(pos.ravel(), F[:, 2], len(keys), min_points)
+    regions = {sid: Region(r.scan, moved(r.uvh), r.index, r.mad_um, r.angle_deg, r.seed_h_mm)
+               for sid, r in face.regions.items()}
+    own = {face.scan: _bin_keys(F, b), **{sid: _bin_keys(r.uvh, b) for sid, r in regions.items()}}
+    keys = np.unique(np.concatenate(list(own.values())))  # the range: the union of the picks, binned again
+    h = _bin_medians_dense(np.searchsorted(keys, own[face.scan]), F[:, 2], len(keys), min_points)
+    owners = {}
+    for sid, k in own.items():
+        owners[sid] = np.zeros(len(keys), dtype=bool)
+        owners[sid][np.searchsorted(keys, k)] = True
     # mad_um stays the pick's spread about its own plane (what "suspect" judges), not about the mean P
     new = Face(face.scan, face.seed, face.to_world(*o_l), n_w, u_w, v_w, b, face.n_points, face.mad_um, face.beyond, (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, h, F,
-               face.index, face.camera, used, tuple(info[sid][2] for sid in used))
+               face.index, face.camera, used, tuple(info[sid][2] for sid in used),
+               regions=regions if face.regions else {}, owners=owners if face.owners else {}, refused=dict(face.refused))
     grid, i0, j0 = _range_grid(new)
     out = {}
     for sid, g in gaps.items():
@@ -734,6 +885,10 @@ def on_mean_plane(face: Face, gaps: dict, *, pose=None, delta_mm: float = 0.05, 
         summ["n_points"] = int(len(q))
         if "screened" in g.summary:
             summ["screened"] = g.summary["screened"]
+        if "region" in g.summary:
+            summ["region"] = region_size(new, sid, len(q), g.summary["region"]["mad_um"])
+        if "region_note" in g.summary:
+            summ["region_note"] = g.summary["region_note"]
         out[sid] = Gap(sid, hs, d, q, idx, summ)
     return new, out, info
 
@@ -876,20 +1031,30 @@ def seen_count(face: Face, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
 
 def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
-                     display: dict | None = None, screen_min: int = SCREEN_MIN):
-    """S's face at x, S's own points on it and every shown scan's gap (read only). ``face``: reuse it
-    (same pick); ``gaps``: already computed gaps for this face (by scan, S's own under S), reused.
-    ``display``: {scan: its display points, registered}: a scan with fewer than ``screen_min`` of them
-    on the face (:func:`seen_count`) is not read and "does not see this face".
+                     display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None):
+    """S's face at x and every shown scan against it (read only; v2.5, plan B).
+
+    S's pick gives P, u, v. Every other shown, registered scan whose display points see S's pick
+    (:func:`seen_count`; all of them without ``display``) is read around the pick and picked there
+    as Mark does (:func:`scan_region`); the picks taken as this face widen the range to their union
+    (:func:`union_face`). Each scan with its own pick is compared from its pick's points
+    (:func:`region_gap`), a read scan without one from its points in the band (:func:`scan_gap`, the
+    reason in ``summary["region_note"]``), a scan whose display points miss the face is not read.
+    ``face``: the face of an earlier call (same pick): its picks are reused, only new scans are read
+    and picked; ``gaps``: that call's gaps, reused when the range did not change. ``progress(text)``
+    is told each step (from this thread).
     Returns (face, {scan: Gap} with S's (reference) first, info: {"crop_points", "crop_bytes",
-    "skipped": {scan: why}, "screen": {scan: count}, "read": {scan: "blocks" | "file"}, "seconds": {..}})."""
+    "skipped": {scan: why}, "screen": {scan: count}, "read": {scan: "blocks" | "file"},
+    "regions": {scan: size}, "refused": {scan: why}, "seconds": {..}})."""
     import time
+    from concurrent.futures import ThreadPoolExecutor
 
     from cloudet.project.store import load_settings
     from cloudet.registration.propagate import load_pose_covariance
 
     root = Path(root)
     settings = load_settings(root)
+    det, reg = settings.detection, settings.registration
     pose = load_pose_covariance(root)
     T = pose.transforms
     if scan not in T:
@@ -897,70 +1062,112 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     cache = CropCache() if cache is None else cache
     cache.begin()
     x = np.asarray(x_reg, dtype=np.float64)
-    from concurrent.futures import ThreadPoolExecutor
+    say = progress or (lambda _text: None)
+    gaps = dict(gaps or {})
+    skipped, screen, read, secs = {}, {}, {}, {}
+    half = np.full(3, cube_mm / 2.0)
+    others = [s for s in scans if s != scan]
 
-    gaps = gaps or {}
-    out, skipped, screen, read, secs = {}, {}, {}, {}, {}
-    jobs = {}  # scan → future: S's own points and each other scan's gap are computed side by side (numpy
-    # releases the GIL); the crops are read one after another on this thread (the cache has one reader)
-    reg = settings.registration
+    t0 = time.perf_counter()
+    say(f"reading {scan} around the pick ...")
+    crop_s = cache.get(root, scan, T[scan], x, cube_mm)
+    read[scan] = crop_s.via
+    secs[f"read {scan}"] = time.perf_counter() - t0
+    if face is None:
+        t1 = time.perf_counter()
+        say(f"picking the face on {scan} ...")
+        base = pick_face(crop_s.registered(T[scan]), crop_s.index, x, view_dir, view_up, det, scan=scan,
+                         crop_centre=crop_s.centre, cube_mm=cube_mm)
+        secs["face"] = time.perf_counter() - t1
+        regions, refused = {}, {}
+    else:
+        base = face.base if face.base is not None else face
+        regions, refused = dict(face.regions), dict(face.refused)
+    shown = set(others)
+    regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
+    refused = {s: why for s, why in refused.items() if s in shown}
+
+    crops, picks = {}, {}
     with ThreadPoolExecutor(max_workers=4) as pool:
 
         def timed(name, fn, *a, **k):
             def run():
                 t = time.perf_counter()
-                r = fn(*a, **k)
-                secs[name] = time.perf_counter() - t
-                return r
+                try:
+                    return fn(*a, **k)
+                finally:
+                    secs[name] = time.perf_counter() - t
             return pool.submit(run)
 
-        if face is None or scan not in gaps:
-            t0 = time.perf_counter()
-            crop = cache.get(root, scan, T[scan], x, cube_mm)
-            read[scan] = crop.via
-            t1 = time.perf_counter()
-            P = crop.registered(T[scan])
-            if face is None:
-                face = pick_face(P, crop.index, x, view_dir, view_up, settings.detection, scan=scan,
-                                 crop_centre=crop.centre, cube_mm=cube_mm)
-            secs.update({f"read {scan}": t1 - t0, "face": time.perf_counter() - t1})
-            jobs[scan] = timed(f"points {scan}", reference_points, face, P, crop.index)
-            del P
-        else:
-            out[scan] = gaps[scan]
-        for s in scans:
-            if s == scan:
-                continue
+        todo = []
+        for s in others:
             if s not in T:
                 skipped[s] = "not registered"
                 continue
-            if s in gaps:
+            if display is not None and s in display:
+                screen[s] = seen_count(base, display[s])
+                if screen[s] < screen_min:
+                    continue  # not read: it does not see this face
+            todo.append(s)
+        # each scan's cube about the pick (the crops are read one after another: the cache has one reader),
+        # the picks side by side
+        for k, s in enumerate(todo, 1):
+            t = time.perf_counter()
+            say(f"reading {s} ({k}/{len(todo)}) ...")
+            crops[s] = cache.get(root, s, T[s], need=(x - half, x + half))
+            read[s] = crops[s].via
+            secs[f"read {s}"] = time.perf_counter() - t
+            if s not in regions and s not in refused:
+                picks[s] = timed(f"pick {s}", lambda c, Ts, name: scan_region(base, c.registered(Ts), c.index, x, det,
+                                                                               scan=name), crops[s], T[s], s)
+        for k, (s, fut) in enumerate(picks.items(), 1):
+            say(f"picking the face on the other scans ({k}/{len(picks)}) ...")
+            try:
+                regions[s] = fut.result()
+            except RegionRefused as e:
+                refused[s] = str(e)
+
+        new = union_face(base, {s: regions[s] for s in others if s in regions}, refused)
+        same = face is not None and len(new.bins_i) == len(face.bins_i) and set(new.regions) == set(face.regions)
+        say("comparing the scans on the face ...")
+        jobs = {}
+        if same and scan in gaps:
+            out = {scan: gaps[scan]}
+        else:
+            out = {}
+            jobs[scan] = timed(f"points {scan}", lambda: reference_points(new, crop_s.registered(T[scan]), crop_s.index))
+        for s in others:
+            if s in skipped:
+                continue
+            if same and s in gaps:
                 out[s] = gaps[s]
                 continue
-            if display is not None and s in display:
-                screen[s] = seen_count(face, display[s])
-                if screen[s] < screen_min:  # not read: it does not see this face
-                    g = scan_gap(face, np.zeros((0, 3)), np.zeros(0, dtype=np.int64), scan=s, pose=pose)
-                    g.summary["screened"] = screen[s]
-                    out[s] = g
-                    continue
-            t0 = time.perf_counter()
-            crop = cache.get_face(root, s, T[s], face, cube_mm)  # the whole face, whatever was read before
-            read[s] = crop.via
-            secs[f"read {s}"] = time.perf_counter() - t0
-            # the registered (float64) points are made in the job and dropped there: at most max_workers at once
-            jobs[s] = timed(f"points {s}", lambda c, Ts, name: scan_gap(face, c.registered(Ts), c.index, scan=name,
-                                                                        pose=pose, delta_mm=float(reg.long_sigma_mm),
-                                                                        block_mm=float(reg.block_mm)),
-                            crop, T[s], s)
+            if s in new.regions:
+                jobs[s] = timed(f"points {s}", region_gap, new, new.regions[s], pose=pose,
+                                delta_mm=float(reg.long_sigma_mm), block_mm=float(reg.block_mm))
+            elif s in crops:
+                jobs[s] = timed(f"points {s}", lambda c, Ts, name: scan_gap(new, c.registered(Ts), c.index, scan=name,
+                                                                            pose=pose, delta_mm=float(reg.long_sigma_mm),
+                                                                            block_mm=float(reg.block_mm)),
+                                crops[s], T[s], s)
+            else:  # its display points miss the face: not read
+                g = scan_gap(new, np.zeros((0, 3)), np.zeros(0, dtype=np.int64), scan=s, pose=pose)
+                g.summary["screened"] = screen.get(s, 0)
+                out[s] = g
         for s, fut in jobs.items():
             out[s] = fut.result()
             if s in screen:
                 out[s].summary["screened"] = screen[s]
+            if s in new.refused:
+                out[s].summary["region_note"] = new.refused[s]
+    if scan in out:
+        out[scan].summary["region"] = region_size(new, scan, base.n_points, base.mad_um)
     order = [scan] + [s for s in scans if s != scan and s in out]
     out = {s: out[s] for s in order if s in out}
-    return face, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
-                       "skipped": skipped, "screen": screen, "read": read, "seconds": secs}
+    return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
+                      "skipped": skipped, "screen": screen, "read": read, "seconds": secs,
+                      "regions": {s: region_size(new, s, len(r.uvh), r.mad_um) for s, r in new.regions.items()},
+                      "refused": dict(new.refused)}
 
 
 __all__ += ["FEW_BINS"]
