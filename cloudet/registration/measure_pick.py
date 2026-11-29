@@ -11,11 +11,11 @@ robust fit), with its inliers. The window saves them as groups named after the f
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["PickMember", "faces_with_pick", "fit_member_plane", "pick_members"]
+__all__ = ["PickMember", "faces_with_pick", "fit_member_plane", "merged_member", "pick_members"]
 
 MIN_PICK_POINTS = 10
 
@@ -25,6 +25,7 @@ class PickMember:
     scan: str
     indices: np.ndarray  # vertex numbers in the scan's source cloud
     plane: dict  # the fit entry (plane_index 0): normal, d (scan frame), n_points, mad_sigma_mm, inlier_local …
+    points: np.ndarray | None = field(default=None, compare=False, repr=False)  # the pick's points (scan frame)
 
     @property
     def fingerprint(self) -> str:
@@ -48,7 +49,7 @@ def pick_members(face, transforms: dict) -> dict[str, PickMember]:
         T = np.asarray(transforms[sid], dtype=np.float64)
         world = face.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2])
         local = (world - T[:3, 3]) @ T[:3, :3]
-        out[sid] = PickMember(sid, idx, fit_member_plane(local, T[:3, :3].T @ face.n))  # towards the camera
+        out[sid] = PickMember(sid, idx, fit_member_plane(local, T[:3, :3].T @ face.n), local)  # towards the camera
     return out
 
 
@@ -69,6 +70,22 @@ def fit_member_plane(local: np.ndarray, toward: np.ndarray, reason: str = "measu
     return {"plane_index": 0, "normal": n.tolist(), "d": d, "n_points": int(mask.sum()), "status": "ok",
             "reasons": [reason], "mad_sigma_mm": mad, "threshold_mm": float(res.threshold),
             "inlier_local": np.flatnonzero(mask).astype(np.int64)}
+
+
+def merged_member(old: PickMember | None, new: PickMember | None) -> PickMember:
+    """One scan's pick with another of the same face (M: a pick added to a name): their points together,
+    the plane fitted again (its normal on the side of the first's)."""
+    parts = [m for m in (old, new) if m is not None]
+    if not parts:
+        raise ValueError("nothing to merge")
+    if len(parts) == 1:
+        return parts[0]
+    idx = np.concatenate([m.indices for m in parts])
+    pts = np.vstack([m.points for m in parts])
+    idx, first = np.unique(idx, return_index=True)
+    pts = pts[first]
+    plane = fit_member_plane(pts, np.asarray(parts[0].plane["normal"], dtype=np.float64), "measure_pick")
+    return PickMember(parts[0].scan, idx, plane, pts)
 
 
 def faces_with_pick(faces, name: str, members: dict, phase: str = "measure", *, allow_empty: bool = False):

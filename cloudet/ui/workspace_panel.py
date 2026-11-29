@@ -47,7 +47,6 @@ _WS_RIGHT_DOCKS = (
     "registration_dock",
     "review_dock",
     "measure_dock",
-    "faces_dock",
     "reduction_dock",
 )
 
@@ -93,7 +92,6 @@ class WorkspacePanel:
             "registration_dock": "dockRegistration",
             "review_dock": "dockReview",
             "measure_dock": "dockMeasure",
-            "faces_dock": "dockFaces",
             "reduction_dock": "dockReduction",
         }
         for attr, name in mapping.items():
@@ -246,7 +244,7 @@ class WorkspacePanel:
             gl = gw.layout() if gw is not None else None
             if gl is not None:
                 gl.insertWidget(0, bar)
-                self.win.review_panel.build_scan_list(gl)
+                self.win.faces_panel.build_browser(gl)  # the Faces / Scans tabs (Measure, Register)
             else:
                 dock.setWidget(bar)
         else:
@@ -538,7 +536,6 @@ class WorkspacePanel:
             ("registration_dock", "Registration"),
             ("review_dock", "Review"),
             ("measure_dock", "Dimensions"),
-            ("faces_dock", "Faces"),
             ("reduction_dock", "Reduction"),
         ):
             dock = getattr(self.win, attr, None)

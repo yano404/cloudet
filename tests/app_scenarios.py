@@ -2011,84 +2011,6 @@ def reduce_across_scans(tmp: Path) -> None:
     assert panel.recipe is None and panel.result is None and panel.table.rowCount() == 0
 
 
-def faces_named_across_scans(tmp: Path) -> None:
-    """Measure's Faces dock: scans shown in the registered frame with their planes as inliers, a plane
-    selected by a pick on another scan, named (measure/faces.json), the names' planes compared, two
-    names related, a candidate added, and a refit in Mark said."""
-    import json
-
-    import test_named_faces as tnf
-
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration.multiscan import scan_dir
-    from cloudet.registration.named_faces import faces_path, load_faces
-    from cloudet.registration.scans import load_scans, resolve_cloud_path
-
-    root = tnf._project(tmp / "proj")
-    rng = np.random.default_rng(3)
-    for sc in load_scans(root).scans:  # clouds: each scan's Mark planes' points
-        pts = []
-        for f in (scan_dir(root, sc.id) / "groups").glob("group_*.ply"):
-            from cloudet.core.plyio import read_ply_xyz
-
-            pts.append(read_ply_xyz(f))
-        path = resolve_cloud_path(root, sc)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_ply_xyz(path, np.vstack(pts) if pts else rng.normal(size=(100, 3)))
-    win = _window(root)
-    win.show()
-    win.workspace_panel._ws_set("measure", confirm=False)
-    APP.processEvents()
-    fp = win.faces_panel
-    assert win.faces_dock.isVisible() and fp.scan_table.rowCount() == 3
-    for sid in ("b", "c"):
-        win.guard(lambda s=sid: fp.show_scan(s, True))
-    APP.processEvents()
-    assert [fp.scan_table.cellWidget(i, 1).isChecked() for i in range(3)] == [True, True, True]  # a open, b c shown
-    assert win.plotter.actors.get("faces_layer") is not None
-    assert {k[0] for k in fp.planes} == {"a", "b", "c"} and ("b", "register", "R_b", 0) in fp.planes
-    # a pick on scan c's plane Y_c (another scan than the open one; in the view: its drawn inlier point)
-    j = fp._layer_keys.index(("c", "measure", "Y_c", 0))
-    point = fp._layer_points[int(np.flatnonzero(fp._layer_index == j)[0])]
-    fp.select_btn.setChecked(True)
-    win.groups_panel._on_pick(point + 0.5)  # routed to the dock while selecting
-    assert fp.selected == ("c", "measure", "Y_c", 0), fp.selected
-    assert "c / Y_c" in fp.selected_label.text()
-    for key in (("b", "register", "R_b", 0), ("a", "register", "R_a", 0), ("c", "register", "R_c", 0)):
-        win.guard(lambda k=key: fp.select(k))
-        fp.name_combo.setCurrentText("floor")
-        win.guard(fp.add_selected)
-    fp.select_btn.setChecked(False)
-    assert load_faces(root).names() == ["floor"] and len(load_faces(root).faces["floor"]) == 3
-    assert json.loads(faces_path(root).read_text())["faces"]["floor"][0]["fingerprint"]
-    top = fp.tree.topLevelItem(0)
-    kinds = [top.child(i).data(0, Qt.UserRole)[0] for i in range(top.childCount())]
-    assert kinds.count("member") == 3 and kinds.count("pair") == 3
-    win.guard(lambda: fp.select(("a", "register", "R2_a", 0)))
-    fp.name_combo.setCurrentText("top")
-    win.guard(fp.add_selected)
-    fp.tree.clearSelection()
-    for i in range(fp.tree.topLevelItemCount()):
-        fp.tree.topLevelItem(i).setSelected(True)
-    APP.processEvents()
-    assert "from floor" in fp.relation_label.text() and "µm" in fp.relation_label.text(), fp.relation_label.text()
-    # candidates: X_b (Measure) with nothing; R_* already named; the dock lists, a person adds
-    fp.overlap_cb.setChecked(True)
-    win.guard(fp.suggest)
-    assert fp.suggest_table.rowCount() == len(fp.suggestions)
-    # Mark refits R_b: back in Measure the dock reads b's planes again and says so
-    gdir = scan_dir(root, "b") / "groups"
-    doc_path = next(p for p in gdir.glob("group_*.json") if json.loads(p.read_text()).get("name") == "R_b")
-    doc = json.loads(doc_path.read_text())
-    doc["fit"]["planes"][0]["d"] = float(doc["fit"]["planes"][0]["d"]) + 0.05
-    doc_path.write_text(json.dumps(doc))
-    win.workspace_panel._ws_set("register", confirm=False)
-    win.workspace_panel._ws_set("measure", confirm=False)
-    APP.processEvents()
-    assert not fp.warn_label.isHidden() and "R_b" in fp.warn_label.text() and "refitted" in fp.warn_label.text()
-    assert not win.errors, win.errors
-
-
 def layout_rules(tmp: Path) -> None:
     """Every workspace's docks: the right ones tabbed together (not stacked), the bottom ones tabbed,
     every dock's content scrollable; a layout saved for another dock composition (or garbage) is not
@@ -2557,8 +2479,10 @@ def measure_named_face(tmp: Path) -> None:
     assert rv.face is not None and set([rv.face.scan, *rv.face.regions]) == {"a", "b", "c"}
     assert sorted((root / "measure").glob("*/groups/*.json")) == before
 
-    fp.name_combo.setCurrentText("Top")
-    fp.save_pick_btn.click()
+    assert list(fp.pending) == ["F1"]  # P made a face, not saved yet (as Mark's P makes a group)
+    fp.tree.topLevelItem(0).setText(0, "Top")  # renamed in the tree (double-click), as in Mark
+    assert list(fp.pending) == ["Top"]
+    win.groups_panel._save_all()  # Ctrl+S
     APP.processEvents()
     assert not win.errors, win.errors
     faces = load_faces(root)
@@ -2613,6 +2537,100 @@ def measure_named_face(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def measure_like_mark(tmp: Path) -> None:
+    """Stage 3: Measure's Browser and keys are Mark's. The Faces tree has Mark's columns, the PICK (Mode, Show
+    only active) and DEPTH cards are there, the Scans tab holds the scans to overlay. With the keys (the
+    window's shortcuts): P makes a face not saved yet (*), Ctrl+S saves it, the tree renames it; M then P adds
+    a scan's pick to it; F merges it (1σ, χ²); V shows only it; selecting it shows its scans' differences in
+    Review; Backspace deletes it."""
+    from PySide6.QtGui import QShortcut
+
+    from cloudet.registration.named_faces import load_faces
+
+    root = _pair_project(tmp, dz_b=0.0)
+    win = _window(root)
+    win.show()
+    gp, rv, fp = win.groups_panel, win.review_panel, win.faces_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+
+    def key(seq):
+        hit = [k for k in win.findChildren(QShortcut) if k.key().toString() == seq]
+        assert hit, seq
+        hit[0].activated.emit()
+        APP.processEvents()
+
+    # the Browser as Mark's
+    mark_cols = [win.tree.headerItem().text(i) for i in range(win.tree.columnCount())]
+    assert [fp.tree.headerItem().text(i) for i in range(fp.tree.columnCount())] == mark_cols
+    assert gp.pick_card.isVisibleTo(win) and gp.depth_card.isVisibleTo(win) and not gp.group_list_box.isVisibleTo(win)
+    assert gp.mode_new_rb.isVisibleTo(win) and win.solo_cb.isVisibleTo(win) and not gp.fit_kind_cb.isVisibleTo(win)
+    assert fp.tabs.currentIndex() == 0 and fp.tabs.tabText(0) == "Faces" and fp.tabs.tabText(1) == "Scans"
+    assert fp.tabs.widget(1).isAncestorOf(rv.scan_list)
+    texts = {b.text() for b in fp.box.findChildren(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)}
+    assert {"Fit", "Fit All", "From stickers…", "Delete", "Save All"} <= texts
+
+    t = rv.scan_list
+    for k in range(t.topLevelItemCount()):  # a and b overlaid (Scans tab); c later
+        t.topLevelItem(k).setCheckState(0, Qt.Checked if t.topLevelItem(k).data(0, Qt.UserRole) in ("a", "b") else Qt.Unchecked)
+    APP.processEvents()
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # P
+    assert list(fp.pending) == ["F1"] and set(fp.pending["F1"]) == {"a", "b"}
+    assert fp.tree.topLevelItem(0).text(0) == "F1 *" and fp.tree.topLevelItem(0).text(3) == "not saved"
+    assert win.plotter.actors.get("faces_layer") is not None  # the face picked, drawn over the view
+    key("Ctrl+S")
+    assert load_faces(root).names() == ["F1"] and not fp.pending
+    fp.tree.topLevelItem(0).setText(0, "Top")  # double-click rename
+    assert load_faces(root).names() == ["Top"]
+
+    # M: the next pick joins the selected face (here: scan c's pick, c now overlaid)
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
+    APP.processEvents()
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
+    assert fp.selected_name == "Top"
+    key("M")
+    assert win.append_cb.isChecked()
+    rv._set_face(None, {})
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert list(fp.pending) == ["Top"] and set(fp.pending["Top"]) == {"a", "b", "c"}
+    key("M")
+    key("Ctrl+S")
+    assert sorted(m.scan for m in load_faces(root).faces["Top"]) == ["a", "b", "c"]
+
+    # F: merged over a, b, c; V: only the selected face; selecting it: its differences in Review
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
+    key("F")
+    row = fp.tree.topLevelItem(0)
+    assert "1σ" in row.text(3) and "χ²" in row.text(3) and row.childCount() == 3, row.text(3)
+    assert rv.face is not None and set(rv.gaps) >= {"a", "b", "c"}  # shown in Review
+    key("V")
+    assert win.solo_cb.isChecked() and not any(n.startswith("rv_scan_") for n in win.plotter.actors)
+    assert win.plotter.actors.get("faces_layer") is not None
+    key("V")
+    assert "rv_scan_a" in win.plotter.actors
+
+    # < >: the last pick replaced (as Mark's)
+    rv._set_face(None, {})
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert "F1" in fp.pending
+    before = fp.pending["F1"]
+    if len(rv.candidates) > 1:
+        gp._cycle_pick_depth(+1)
+        assert "F1" in fp.pending and fp.pending["F1"] is not before and "F2" not in fp.pending
+    fp.tree.setCurrentItem(next(fp.tree.topLevelItem(i) for i in range(fp.tree.topLevelItemCount())
+                                if fp.tree.topLevelItem(i).text(0) == "F1 *"))
+    key("Backspace")  # a face not saved: dropped
+    assert "F1" not in fp.pending
+
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
+    key("Backspace")  # the saved face and its groups
+    assert load_faces(root).names() == [] and fp.tree.topLevelItemCount() == 0
+    assert not win.errors, win.errors
+
+
 def faces_from_stickers(tmp: Path) -> None:
     """Stage 2: stickers ZTT11–14 on the face z = 700 (registered = photogrammetry frame) and a plate ZTX
     100 mm off it: "Extract all" makes face T_T from every scan that sees it (seeds around its stickers) with
@@ -2643,8 +2661,11 @@ def faces_from_stickers(tmp: Path) -> None:
     for k in range(t.topLevelItemCount()):
         t.topLevelItem(k).setCheckState(0, Qt.Checked)
     APP.processEvents()
+    fp.open_stickers()  # From stickers… (under the Faces tree)
+    assert fp.stickers_dialog.isVisible()
     assert fp.sticker_tree.topLevelItemCount() == 1 and fp.sticker_tree.topLevelItem(0).text(1) == "T_T"
     fp.extract_all()
+    fp.stickers_dialog.hide()
     assert not win.errors, win.errors
     faces = load_faces(root)
     assert faces.names() == ["T_T"] and sorted(m.scan for m in faces.faces["T_T"]) == ["a", "b", "c"]
@@ -2715,8 +2736,10 @@ def one_scan_named_faces(tmp: Path) -> None:
         rv._set_face(None, {})
         gp._on_pick(np.array(at))
         assert rv.face is not None and rv.face.scan == ONE, (name, rv.message, win.errors)
-        fp.name_combo.setCurrentText(name)
-        fp.save_pick(name)
+        new = next(fp.tree.topLevelItem(i) for i in range(fp.tree.topLevelItemCount())
+                   if fp.tree.topLevelItem(i).text(0).endswith("*"))
+        new.setText(0, name)  # the face P made, renamed in the tree
+        win.groups_panel._save_all()  # Ctrl+S
     faces = load_faces(proj)
     assert faces.names() == ["floor", "wall"] and all(m.scan == ONE for n in faces.names() for m in faces.faces[n])
     for name in ("floor", "wall"):

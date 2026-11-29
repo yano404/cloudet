@@ -239,6 +239,7 @@ class ReviewPanel:
         self._focus = None  # a Registration row shown in the main view (show_focus), or None
         self._focus_camera = None  # the camera before it, given back when the row is let go
         self._focus_fit = False
+        self._pick_source = None  # "P" / "cycle" (Measure: the face goes to the Faces tab) / "show" (a face shown)
 
     # ================================================================== Browser (Register)
 
@@ -254,7 +255,7 @@ class ReviewPanel:
         t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._item_changed(item, col), busy=False))
         t.itemClicked.connect(lambda item, col: self.win.guard(lambda: self._item_clicked(item, col), busy=False))
         t.setVisible(False)
-        layout.insertWidget(1, t, 1)
+        layout.addWidget(t, 1)
         self.scan_list = t
 
     def registered(self) -> dict:
@@ -368,10 +369,14 @@ class ReviewPanel:
         """Register shows its scan list instead of Mark's pick and group controls (§4.4)."""
         gp = self.win.groups_panel
         reg = workspace in WS
-        for w in (getattr(gp, "pick_card", None), getattr(gp, "depth_card", None), getattr(gp, "group_list_box", None),
-                  getattr(self.win.workspace_panel, "ws_hint", None)):
+        # Register: the scan list only; Measure: Mark's PICK and DEPTH cards (as in Mark) over the Faces/Scans tabs
+        for w in (getattr(gp, "pick_card", None), getattr(gp, "depth_card", None)):
+            if w is not None:
+                w.setVisible(workspace != "register")
+        for w in (getattr(gp, "group_list_box", None), getattr(self.win.workspace_panel, "ws_hint", None)):
             if w is not None:
                 w.setVisible(not reg)
+        gp.show_measure_pick(workspace == "measure")
         if self.scan_list is not None:
             self.scan_list.setVisible(reg)
         if reg:
@@ -518,7 +523,7 @@ class ReviewPanel:
                     actor.SetVisibility(True)
                 self._hidden, self._drawn = [], None
             return
-        keep = ("rd_",) if self.win.workspace == "measure" else ()  # Measure: the built entities stay drawn
+        keep = ("rd_", "faces_layer") if self.win.workspace == "measure" else ()  # Measure: entities, the selected face
         for name, actor in list(plotter.actors.items()):
             if str(name).startswith(PREFIX) or str(name).startswith(keep or (PREFIX,)) or not hasattr(actor, "GetVisibility"):
                 continue
@@ -528,6 +533,8 @@ class ReviewPanel:
         T = self.registered()
         focus = self._focus
         shown = focus["scans"] if focus is not None else self.shown()
+        if self.win.faces_panel.solo():  # V in Measure: only the selected face (the faces layer)
+            shown = []
         f = self.face if focus is None else None
         key = (tuple(shown), tuple(self.colours.get(s) for s in shown), id(T), float(self.win.settings.view.base_point_size),
                id(f), self.cross_u, self.cross_v, self.message, id(focus))
@@ -627,6 +634,7 @@ class ReviewPanel:
             self._show()
             return
         cands = _surfaces(cands)  # one candidate per surface on the ray, not per scan (every scan alike)
+        self._pick_source = "P"
         cam = self.win.plotter.camera
         view_dir = np.asarray(cam.focal_point, dtype=np.float64) - np.asarray(cam.position, dtype=np.float64)
         first = 0
@@ -638,6 +646,21 @@ class ReviewPanel:
         self._cand_camera = (view_dir / np.linalg.norm(view_dir), np.asarray(cam.up, dtype=np.float64))
         self._take()
 
+    def show_face_at(self, x, normal, scan: str) -> None:
+        """A face named in Measure shown here: picked on ``scan`` at ``x`` (registered), seen along ``normal``
+        (the main camera is not moved); it makes no new face in the Faces tab."""
+        n = np.asarray(normal, dtype=np.float64)
+        n = n / np.linalg.norm(n)
+        up = np.array([0.0, 0.0, 1.0]) if abs(n[2]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        x = np.asarray(x, dtype=np.float64)
+        self.candidates = [{"scan": scan, "seed": x, "depth_mm": 0.0, "n_points": 1, "scans": [scan]}]
+        self.cand_i = 0
+        self._cand_camera = (-n, up)
+        self.pick = (x, -n, up)
+        self._set_face(None, {})
+        self._pick_source = "show"
+        self.compute()
+
     def cycle(self, delta: int) -> None:
         """< >: the next surface on the view ray (the scans on one surface are one candidate)."""
         if not self.candidates:
@@ -647,6 +670,7 @@ class ReviewPanel:
             raise UserError(f"already at the {'nearest' if delta < 0 else 'farthest'} candidate "
                             f"({len(self.candidates)})")
         self.cand_i = i
+        self._pick_source = "cycle"
         self._take()
 
     def _take(self) -> None:
@@ -729,7 +753,8 @@ class ReviewPanel:
             self.message = "the comparison failed (see the error)"
             self._show()
             raise
-        if self.face is None:  # a new face: the cross through the pick
+        fresh = self.face is None
+        if fresh:  # a new face: the cross through the pick
             self.cross_u, self.cross_v = self._through(face, face.seed)
             self._zoom_camera_set = False
             self.focus = None
@@ -748,6 +773,9 @@ class ReviewPanel:
                          + f"; {info['crop_points']:,} points held ({info['crop_bytes'] / 1e6:.0f} MB)")
         self._queue_blocks(root, [s for s, v in info.get("read", {}).items() if v == "file"])
         self._show()
+        source, self._pick_source = self._pick_source, None
+        if fresh and source in ("P", "cycle") and self.win.workspace == "measure":
+            self.win.faces_panel.face_picked(replace=source == "cycle")  # as Mark's P makes (< > replace) a group
 
     # ------------------------------------------------------------------ block caches (one build at a time)
 

@@ -173,6 +173,9 @@ class GroupsPanel:
     _pick_raw_hit: Any = None
     project_label = None
     fit_kind_cb = None
+    fit_kind_label = None
+    autofit_cb = None
+    snap_front_cb = None
     multiplane_cb = None
     diam_box = None
     diameter_fixed_cb = None
@@ -320,7 +323,8 @@ class GroupsPanel:
         p_lay.addWidget(self.multiplane_cb)
 
         fit_kind_row = QHBoxLayout()
-        fit_kind_row.addWidget(QLabel("Fit kind"))
+        self.fit_kind_label = QLabel("Fit kind")
+        fit_kind_row.addWidget(self.fit_kind_label)
         self.fit_kind_cb = QComboBox()
         self.fit_kind_cb.addItem("plane", "plane")
         self.fit_kind_cb.addItem("cylinder", "cylinder")
@@ -350,6 +354,20 @@ class GroupsPanel:
         gl.addWidget(pick_card)
         self.pick_card = pick_card
 
+
+    def show_measure_pick(self, measure: bool) -> None:
+        """Measure: the PICK card keeps Mark's Mode (New / Append: M) and Show only active (V); its fit kind,
+        diameter, several planes, auto-fit and nearer surface are Mark's group fit's (Measure picks planes on
+        every scan, the frontmost surface, fitted at once; D82)."""
+        for w in (self.fit_kind_label, self.fit_kind_cb, self.multiplane_cb, self.autofit_cb, self.snap_front_cb):
+            if w is not None:
+                w.setVisible(not measure)
+        if self.diam_box is None:
+            return
+        if measure:
+            self.diam_box.setVisible(False)
+        else:
+            self._sync_fit_kind_widgets()
 
     def _build_diameter_box(self, p_lay) -> None:
         """PICK: the cylinder Fit diameter (Fix Φ, Φ) and its hint."""
@@ -834,9 +852,6 @@ class GroupsPanel:
 
     def _on_pick(self, picked_point, *_):
         world = np.asarray(picked_point, dtype=np.float64)
-        if self.win.faces_panel.wants_pick():  # Measure's Faces dock selects a plane of any shown scan
-            self.win.guard(lambda: self.win.faces_panel.pick_at(world), busy=False)
-            return
         if self.win.review_panel.active():  # Register and Measure: a face on every checked scan (no group is made)
             self.win.guard(lambda: self.win.review_panel.pick_at(world))
             return
@@ -866,6 +881,9 @@ class GroupsPanel:
         self._extract_at_current_layer(replace=False, wall_t0=wall_t0)
 
     def _cycle_pick_depth(self, delta: int):
+        if self.win.review_panel.active():  # Register and Measure: the next surface of the face pick
+            self.win.review_panel.cycle(delta)
+            return
         if not self._pick_layers:
             raise UserError("no depth candidates — press P to pick first")
         n = len(self._pick_layers)
@@ -1448,6 +1466,9 @@ class GroupsPanel:
         return timing
 
     def _fit_active(self):
+        if self.win.workspace == "measure":  # the selected named face (D83)
+            self.win.faces_panel.fit_selected()
+            return
         g = self.win.active_group()
         if g is None:
             raise UserError("no active group")
@@ -1499,8 +1520,14 @@ class GroupsPanel:
     def _save_all(self):
         """Write every scan with unsaved groups (multi-scan: all scans of the phase).
 
-        Groups of the open scan that have no fit yet are fitted first.
+        Groups of the open scan that have no fit yet are fitted first. Measure: the faces picked and not
+        saved yet first (D83).
         """
+        if self.win.workspace == "measure":
+            self.win.faces_panel.save_pending()
+            for sid in self.win.model.save_all(phase="measure"):
+                self.win.status(f"{sid}: Measure groups saved")
+            return
         if self.win.model is None or self.win.model.open_sid is None:
             raise UserError("open a scan first")
         self._fit_unfitted_groups()
@@ -1553,6 +1580,9 @@ class GroupsPanel:
     def _delete_active(self):
         if self.win.rd_tree is not None and self.win.rd_tree.hasFocus():
             self.win.reduction_panel.reduction_delete_selected()
+            return
+        if self.win.workspace == "measure":  # the selected named face (D83)
+            self.win.faces_panel.delete_selected()
             return
         plane_sel: list[tuple[int, int]] = []
         circle_sel: list[tuple[int, int]] = []

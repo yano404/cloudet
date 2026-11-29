@@ -279,7 +279,7 @@ def _member(scan: str, crop, sel: np.ndarray, T: np.ndarray, n_world: np.ndarray
     local = crop.exported()[sel]
     toward = -local.mean(axis=0)  # the scanner at the scan's origin
     plane = fit_member_plane(local, toward, "stickers")
-    return PickMember(scan, np.asarray(crop.index)[sel].astype(np.int64), plane)
+    return PickMember(scan, np.asarray(crop.index)[sel].astype(np.int64), plane, local)
 
 
 def _reader(root, transforms):

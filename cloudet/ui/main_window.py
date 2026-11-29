@@ -138,7 +138,6 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.uv_panel._build_uv_dock()
         self.reduction_panel._build_reduction_dock()
         self.measure_panel.build_dock()
-        self.faces_panel.build_dock()
         self.scans_panel._build_markers_dock()
         self.registration_panel._build_registration_dock()
         self.review_panel.build_dock()
