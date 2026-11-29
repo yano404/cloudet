@@ -551,6 +551,8 @@ class ReductionPanel:
         combo.blockSignals(True)
         reset_combo(combo)
         combo.addItem("(choose a fitted Groups entity)", None)
+        for name, n in self._named_faces():  # Measure: the faces picked on every scan, by name (D64)
+            combo.addItem(f"{name}  (face of {n} scan{'s' if n != 1 else ''})", f"face:{name}")
         for g in self.win.groups:
             fit = g.get("fit") or {}
             for p in fit.get("planes") or []:
@@ -1002,6 +1004,12 @@ class ReductionPanel:
         key = combo_id(self.rd_bind_combo)
         if not key:
             raise UserError("choose a Groups fit entity")
+        if key.startswith("face:"):
+            self._bind_named(key[len("face:"):], self.rd_id_edit.text().strip())
+            return
+        if self._holds_registered() and not self._scan_is_frame():
+            raise UserError("the steps are in the registered frame (named faces): the open scan's own fits are "
+                            "in its frame; name its face instead (P, then Save picked face)")
         kind, gid, idx = parse_fit_key(key)
         g = self.win.get_group(gid)
         if g is None or g.get("fit") is None:
@@ -1034,9 +1042,131 @@ class ReductionPanel:
         self._reduction_refresh_operand_combos()
         self.refresh_reduction_actors()
 
+    # ------------------------------------------------------------------ named faces (Measure, every scan)
+
+    def _named_faces(self) -> list[tuple[str, int]]:
+        """(name, number of scans) of measure/faces.json, in Measure; [] elsewhere or when unreadable."""
+        if self.win.workspace != "measure" or self.win.project_root is None:
+            return []
+        from cloudet.registration.named_faces import load_faces
+
+        try:
+            faces = load_faces(self.win.project_root)
+        except (OSError, ValueError, KeyError):
+            return []
+        return [(n, len({m.scan for m in faces.faces[n]})) for n in faces.names()]
+
+    def _holds_registered(self) -> bool:
+        """Whether the session has faces in the registered frame (faces naming scans)."""
+        specs = self.win.reduction._face_specs if self.win.reduction is not None else {}
+        return any(isinstance(s, dict) and ("scans" in s or "scan" in s or "face" in s) for s in specs.values())
+
+    def _holds_scan_frame(self) -> bool:
+        specs = self.win.reduction._face_specs if self.win.reduction is not None else {}
+        return any(isinstance(s, dict) and not ("scans" in s or "scan" in s or "face" in s) for s in specs.values())
+
+    def _scan_is_frame(self) -> bool:
+        """The open scan's frame is the registered one (a lone scan without a registration)."""
+        from cloudet.registration.propagate import lone_scan
+
+        return self.win.project_root is not None and lone_scan(self.win.project_root) == self.win.open_scan
+
+    def _bind_named(self, name: str, alias: str = "", *, quiet: bool = False) -> None:
+        """Bind the named face ``name`` as ``alias`` (default: the name): its scans' planes merged by GLS
+        with the registration's covariance; the recipe keeps it by name (D64)."""
+        from cloudet.reduction.multiscan import named_face_plane
+        from cloudet.registration.named_faces import face_spec, load_faces
+
+        if self._holds_scan_frame() and not self._scan_is_frame():
+            raise UserError("the steps hold the open scan's own fits (its frame): a named face is in the "
+                            "registered frame; clear the steps first")
+        root = Path(self.win.project_root)
+        dirty = self.win.model.dirty_sids(phase="measure")
+        if dirty:
+            raise UserError(f"save the Measure groups of {', '.join(dirty)} first: the faces are read as saved")
+        alias = alias or name
+        spec = face_spec(load_faces(root), name)
+        self.win.status(f"merging {name!r} over its scans ...")
+        try:
+            plane, rec = self.win.compute_with_pump(lambda: named_face_plane(root, name))
+        except (KeyError, ValueError) as e:
+            raise UserError(f"{name}: {e}") from e
+        sig = rec.get("sigma") or {}
+        quality = {"n_points": int(sum(o.get("n_points", 0) for o in rec.get("observations") or [])),
+                   "scans": [o["scan"] for o in rec.get("observations") or []]}
+        ref = sig.get("reference_point")
+        self.win.reduction.bind_scanned(alias, plane, group_name=name, group_id=-1, quality=quality,
+                                        anchor=None if ref is None else np.asarray(ref, dtype=np.float64),
+                                        face_spec=spec)
+        if quiet:
+            return
+        self.rd_id_edit.clear()
+        self.refresh_reduction_tree()
+        self._reduction_refresh_operand_combos()
+        self.refresh_reduction_actors()
+        tot = sig.get("total_mm")
+        self._reduction_status_with_replay(
+            f"imported {alias!r} ← face {name!r} ({', '.join(quality['scans'])}"
+            + (f"; 1σ {tot * 1e3:.0f} µm" if tot is not None else "") + ")")
+
+    def face_renamed(self, old: str, new: str) -> None:
+        """A named face renamed: the steps' faces that name it name the new one (and are read again)."""
+        if self.win.reduction is None:
+            return
+        hit = False
+        for spec in self.win.reduction._face_specs.values():
+            if isinstance(spec, dict) and spec.get("face") == old:
+                spec["face"] = new
+                hit = True
+        self.faces_changed({new} if hit else set())
+
+    def faces_changed(self, names: set) -> None:
+        """Named faces saved again, renamed or deleted (Faces dock): the steps using them are recomputed
+        from the faces as saved now (D65); a face that is gone stays as it was, said in the status."""
+        from cloudet.registration.named_faces import load_faces
+
+        self.fill_bind_combo()
+        if self.win.reduction is None or self.win.project_root is None:
+            return
+        faces = load_faces(self.win.project_root)
+        redone, gone = [], []
+        for alias, spec in list(self.win.reduction._face_specs.items()):
+            name = spec.get("face") if isinstance(spec, dict) else None
+            if name not in names:
+                continue
+            if name in faces.faces:
+                self._bind_named(name, alias, quiet=True)
+                redone.append(alias)
+            else:
+                gone.append(alias)
+        if not redone and not gone:
+            return
+        self._reduction_refresh_view()
+        self.win.across_scans_panel.set_result(None)
+        self.win.status("recomputed from the faces saved again: " + (", ".join(redone) or "none")
+                        + (f"; no longer named (kept as they were): {', '.join(gone)}" if gone else ""))
+
     def _reduction_try_bind_face(self, alias: str, spec: dict):
         """A recipe face from the groups in memory, or None to read the saved ones
-        (:func:`cloudet.reduction.bind.face_from_groups`)."""
+        (:func:`cloudet.reduction.bind.face_from_groups`); a face naming scans (or a named face): its
+        scans' planes merged in the registered frame."""
+        if isinstance(spec, dict) and ("scan" in spec or "scans" in spec or "face" in spec):
+            from cloudet.project.schema import MULTISCAN_RECIPE_VERSION, plane_from_json
+            from cloudet.reduction.multiscan import run_multiscan_reduction
+
+            root = Path(self.win.project_root)
+            one = {"version": MULTISCAN_RECIPE_VERSION, "units": "mm", "faces": {alias: dict(spec)},
+                   "construct": [], "export": [alias]}
+            try:
+                res = self.win.compute_with_pump(lambda: run_multiscan_reduction(root, one))
+            except (KeyError, ValueError) as e:
+                raise UserError(f"faces.{alias}: {e}") from e
+            rec = res.planes[alias]
+            ref = (rec.get("sigma") or {}).get("reference_point")
+            return ("plane", plane_from_json(rec),
+                    {"group_name": spec.get("face") or alias, "group_id": -1, "plane_index": 0,
+                     "quality": {"scans": [o["scan"] for o in rec.get("observations") or []]}},
+                    None if ref is None else np.asarray(ref, dtype=np.float64))
         try:
             return face_from_groups(alias, spec, self.win.groups, self._reduction_anchor_for_group)
         except FaceRefused as e:  # the recipe names what is not here; other errors are bugs

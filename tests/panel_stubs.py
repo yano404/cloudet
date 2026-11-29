@@ -59,6 +59,12 @@ class ReductionStandIn(StandIn):
     def enter_project(self):
         return ""
 
+    def faces_changed(self, names):
+        pass
+
+    def face_renamed(self, old, new):
+        pass
+
     def reduction_forget_sessions(self):
         pass
 

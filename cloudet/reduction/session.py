@@ -1509,8 +1509,10 @@ class ReductionSession:
         plane_index: int = 0,
         quality: dict | None = None,
         anchor: np.ndarray | None = None,
+        face_spec: dict | None = None,
     ) -> None:
-        """Register a fitted face under ``alias`` (overwrites if same alias)."""
+        """Register a fitted face under ``alias`` (overwrites if same alias). ``face_spec``: how the recipe
+        names it, when not by its group (a named face of several scans, version 3)."""
         alias = str(alias)
         if alias in self._store and self._store[alias].kind != "plane":
             raise ValueError(f"{alias!r} exists as non-plane")
@@ -1527,7 +1529,7 @@ class ReductionSession:
             quality=quality,
         )
         self._store[alias] = _Entity(kind="plane", value=plane, record=record)
-        self._face_specs[alias] = {
+        self._face_specs[alias] = dict(face_spec) if face_spec else {
             "from": "group",
             "name": str(group_name),
             "kind": "plane",

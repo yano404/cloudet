@@ -562,6 +562,10 @@ def test_the_table_rows_say_which_scans_each_result_comes_from_and_its_1sigma(tm
     assert z[1] == "plane" and "a/M_a + b/M_b + c/M_c" in z[2] and "merged 3" in z[2]
     assert float(z[3]) > 0 and float(z[4]) >= 0 and float(z[5]) > 0 and z[6] == "—"
     assert rows["X"][2] == "b/X_b" and rows["P"][2] == "(constructed)"
+    # a point's 1σ along x, y and z (µm), besides its largest direction (§5); the largest is not below any
+    xyz = [float(x) for x in rows["P"][7].split(" / ")]
+    assert len(xyz) == 3 and all(x > 0 for x in xyz) and float(rows["P"][3]) >= max(xyz) - 0.05
+    assert rows["Z"][7] == "" and rows["d"][7] == ""
     assert rows["d"][1].startswith("distance_point_plane = ") and float(rows["d"][3]) > 0
 
 
@@ -723,3 +727,67 @@ def test_a_project_of_one_scan_reduces_across_scans_without_a_registration(tmp_p
     save_scans(root, ScanSet([Scan("only", "only.ply"), Scan("other", "other.ply")]))
     with pytest.raises(FileNotFoundError, match="no readable registration"):
         run_multiscan_reduction(root, recipe)
+
+
+def test_only_offsets_rotations_and_the_frame_depend_on_a_faces_sign():
+    """§4 (D63): the faces an offset, a rotation or the frame is built from (directly or through steps)."""
+    from cloudet.reduction.multiscan import sign_dependent_faces
+
+    faces = {k: {"from": "group", "kind": "plane", "scan": "a", "name": k} for k in "ABCDE"}
+    recipe = {"version": 3, "faces": faces, "construct": [
+        {"op": "intersect_planes", "id": "L", "plane_a": "A", "plane_b": "B"},
+        {"op": "intersect_line_plane", "id": "P", "line": "L", "plane": "C"},
+        {"op": "offset", "id": "D5", "plane": "D", "distance_mm": 5.0},
+    ]}
+    assert sign_dependent_faces(recipe) == {"D"}
+    recipe["construct"].append({"op": "rotate_point_about_line", "id": "Q", "point": "P", "line": "L",
+                                "angle_deg": 30.0})
+    assert sign_dependent_faces(recipe) == {"A", "B", "C", "D"}
+    assert sign_dependent_faces({"faces": faces, "construct": [], "frame": {"axis": "E"}}) == {"E"}
+
+
+def test_a_face_whose_sign_convention_flips_is_refused_only_where_it_matters():
+    """A scan turned 180° about z: its +x face is −x registered (another sign by Plane's rule). Its centre or
+    an intersection does not depend on that; an offset of it does (refused, as before)."""
+    from cloudet.reduction.multiscan import MultiScanModel
+    from cloudet.registration.faces import FacePlane
+    from cloudet.registration.propagate import PoseCovariance
+
+    T = np.eye(4)
+    T[:3, :3] = np.diag([-1.0, -1.0, 1.0])
+    pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {"a": T})
+    corners = np.array([[0, -50, -50], [0, 50, -50], [0, 50, 50], [0, -50, 50]], float) + [10.0, 0, 0]
+    face = FacePlane("a", "X", 0, np.array([1.0, 0, 0]), np.array([10.0, 0, 0]), corners, 5000, 0.02)
+    MultiScanModel(pose, {"X": [face]}, 0.05, fixed=frozenset({"a"}), sign_faces=frozenset())
+    with pytest.raises(ValueError, match="sign convention"):
+        MultiScanModel(pose, {"X": [face]}, 0.05, fixed=frozenset({"a"}), sign_faces=frozenset({"X"}))
+    with pytest.raises(ValueError, match="sign convention"):  # None: every face (as before)
+        MultiScanModel(pose, {"X": [face]}, 0.05, fixed=frozenset({"a"}))
+
+
+def test_a_face_saved_by_name_follows_the_name_and_old_recipes_still_run(tmp_path):
+    """§3: a recipe face {"face": name, "scans": [...]} takes the name's members as faces.json has them now
+    (a re-pick is followed); a name no longer there keeps the saved members; version 2 / 3 recipes without
+    names are unchanged. named_face_plane is the GLS merge of the name's members."""
+    from cloudet.reduction.multiscan import named_face_plane
+    from cloudet.registration.named_faces import (FaceMember, NamedFaces, face_spec, follow_names, load_faces,
+                                                  save_faces)
+
+    root = _project(tmp_path)
+    save_faces(root, NamedFaces({"Top": tuple(FaceMember(s, "measure", f"M_{s}") for s in "abc")}))
+    spec = face_spec(load_faces(root), "Top")
+    assert spec["face"] == "Top" and [o["scan"] for o in spec["scans"]] == ["a", "b", "c"]
+    old = {"version": 3, "units": "mm", "faces": {"Z": {"from": "group", "kind": "plane", "face": "Top",
+                                                         "scans": [_obs("a", "M_a")]}}, "construct": [], "export": ["Z"]}
+    followed, changed = follow_names(root, old)
+    assert changed == ["Top"] and len(followed["faces"]["Z"]["scans"]) == 3 and len(old["faces"]["Z"]["scans"]) == 1
+    res = run_multiscan_reduction(root, old)
+    assert len(res.planes["Z"]["observations"]) == 3
+    save_faces(root, NamedFaces({}))  # the name is gone: the members saved in the recipe
+    assert len(run_multiscan_reduction(root, old).planes["Z"]["observations"]) == 1
+    assert len(run_multiscan_reduction(root, _recipe()).planes["Z"]["observations"]) == 3  # no names: as before
+    save_faces(root, NamedFaces({"Top": tuple(FaceMember(s, "measure", f"M_{s}") for s in "abc")}))
+    plane, rec = named_face_plane(root, "Top")
+    n = np.asarray(plane.normal) * np.sign(plane.normal[2])
+    assert np.allclose(n, [0, 0, 1], atol=1e-3) and abs(-plane.d * np.sign(plane.normal[2]) - 700.0) < 0.05
+    assert rec["sigma"]["total_mm"] > 0 and len(rec["observations"]) == 3

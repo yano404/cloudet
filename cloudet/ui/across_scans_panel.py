@@ -28,14 +28,19 @@ from PySide6.QtWidgets import (
 from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import make_collapsible_card
 
-COLUMNS = ("Entity", "Kind", "Faces (scan/group)", "1σ", "connection", "fit", "photo", "Note")
+COLUMNS = ("Entity", "Kind", "Faces (scan/group)", "1σ", "connection", "fit", "photo", "1σ x / y / z", "Note")
 
 
 def result_rows(result) -> list[tuple[str, ...]]:
     """One table row per plane, line, point and measure of a reduction across scans: its id, kind,
     the scans and groups its face comes from (merged faces: every observation, with χ²/dof), its 1σ
-    and parts in µm (angles: millidegrees), and its note."""
+    (a point's: along its largest direction) and parts in µm (angles: millidegrees), a point's 1σ along
+    x, y and z (µm), and its note."""
     rows = []
+
+    def axes(sig: dict) -> str:
+        a = sig.get("axes_mm")
+        return "" if not a else " / ".join(f"{x * 1e3:.1f}" for x in a)
 
     def num(sig: dict, part: str) -> str:
         unit = "deg" if "total_deg" in sig else "mm"
@@ -51,11 +56,11 @@ def result_rows(result) -> list[tuple[str, ...]]:
             if merge:
                 faces += f"  (merged {len(obs)}: χ² {merge['chi2']:.1f}/{merge['dof']})"
             rows.append((eid, kind, faces or "(constructed)", num(sig, "total"), num(sig, "connection"),
-                         num(sig, "fit"), num(sig, "photogrammetry"), sig.get("note", "")))
+                         num(sig, "fit"), num(sig, "photogrammetry"), axes(sig), sig.get("note", "")))
     for m in result.measures or []:
         sig = m.get("sigma") or {}
         rows.append((str(m["id"]), f"{m['op']} = {m['value']:.4f} {m.get('unit', '')}".strip(), "", num(sig, "total"),
-                     num(sig, "connection"), num(sig, "fit"), num(sig, "photogrammetry"), sig.get("note", "")))
+                     num(sig, "connection"), num(sig, "fit"), num(sig, "photogrammetry"), "", sig.get("note", "")))
     return rows
 
 
@@ -100,8 +105,14 @@ class AcrossScansPanel:
         row.addWidget(self.phase_combo)
         body.addLayout(row)
         row2 = QHBoxLayout()
-        run_btn = QPushButton("Run")
-        run_btn.setObjectName("primaryBtn")
+        steps_btn = QPushButton("1σ of the steps")
+        steps_btn.setObjectName("primaryBtn")
+        steps_btn.setToolTip("The steps above (named faces, constructions, measures) run across the scans: "
+                             "each result's 1σ from the registration and the plane fits")
+        steps_btn.clicked.connect(lambda: self.win.guard(self.run_steps))
+        row2.addWidget(steps_btn)
+        run_btn = QPushButton("Run recipe")
+        run_btn.setObjectName("secondaryBtn")
         run_btn.clicked.connect(lambda: self.win.guard(self.run))
         row2.addWidget(run_btn)
         export_btn = QPushButton("Export geometry…")
@@ -197,6 +208,18 @@ class AcrossScansPanel:
                                   f"{len(recipe.get('measures') or [])} measure(s)")
         self.set_result(None)
 
+    def run_steps(self) -> None:
+        """The reduction's steps (their recipe: faces by name, version 3) run across the scans."""
+        sess = self.win.reduction
+        if sess is None or not sess.bound_faces:
+            raise UserError("import a named face into the steps first")
+        recipe = sess.to_recipe()
+        if int(recipe.get("version", 1)) < 3:
+            raise UserError("the steps use the open scan's own fits: name the faces (P, Save picked face) to "
+                            "get their 1σ across scans")
+        self.set_recipe(recipe)
+        self.run()
+
     def run(self) -> None:
         from cloudet.reduction.multiscan import run_multiscan_reduction
 
@@ -224,7 +247,7 @@ class AcrossScansPanel:
         for i, row in enumerate(rows):
             for j, text in enumerate(row):
                 item = QTableWidgetItem(text)
-                if 3 <= j <= 6:
+                if 3 <= j <= 7:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(i, j, item)
         self.refresh_stale()

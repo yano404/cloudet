@@ -46,6 +46,9 @@ from cloudet.registration.propagate import (
 )
 
 __all__ = [
+    "SIGN_OPS",
+    "named_face_plane",
+    "sign_dependent_faces",
     "MultiScanModel",
     "Uncertainty",
     "reduction_registration_stale",
@@ -59,6 +62,19 @@ PARTS = ("total", "connection", "fit")
 
 
 # --------------------------------------------------------------------------- recipe
+
+
+def named_face_plane(root: str | Path, name: str, *, params=None) -> tuple[Plane, dict]:
+    """The named face (``measure/faces.json``) as one registered-frame plane: its members merged by GLS with
+    the registration's covariance (as a version-3 face with ``scans``), and its record with the 1σ."""
+    from cloudet.project.schema import MULTISCAN_RECIPE_VERSION, plane_from_json
+    from cloudet.registration.named_faces import face_spec, load_faces
+
+    spec = face_spec(load_faces(root), name)
+    res = run_multiscan_reduction(root, {"version": MULTISCAN_RECIPE_VERSION, "units": "mm", "faces": {name: spec},
+                                         "construct": [], "export": [name]}, params=params)
+    rec = res.planes[name]
+    return plane_from_json(rec), rec
 
 
 def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
@@ -305,6 +321,7 @@ class MultiScanModel:
     fixed: frozenset = frozenset()  # scans fixed by the registration (no pose covariance by definition)
     tilts: dict = field(default_factory=dict)  # face label -> 2 × 2 tilt covariance (none: no tilt error)
     include_cross: bool = True
+    sign_faces: frozenset | None = None  # faces whose results depend on their normal's sign (None: all)
     obs: list[_Obs] = field(init=False)
     scans: list[str] = field(init=False)
     weights: dict[str, np.ndarray] = field(init=False)  # fixed GLS weights per face
@@ -325,7 +342,9 @@ class MultiScanModel:
                 # Plane's sign rule (largest normal component positive) decides the direction of offsets,
                 # rotations and flips in the recipe: refused where it differs between the scan's frame and
                 # the registered one (the recipe would build on the other side).
-                if (Plane(p.normal, 0.0).normal @ p.normal) * (Plane(r.normal, 0.0).normal @ r.normal) < 0:
+                # Only where a result depends on it (offset, rotate, the frame: sign_dependent_faces), D63.
+                matters = self.sign_faces is None or alias in self.sign_faces
+                if matters and (Plane(p.normal, 0.0).normal @ p.normal) * (Plane(r.normal, 0.0).normal @ r.normal) < 0:
                     raise ValueError(f"faces.{alias}: {p.label}'s normal changes sign convention in the registered "
                                      "frame; offsets and rotations of the recipe would reverse (not supported yet)")
                 R = self.pose.transforms[p.scan][:3, :3]
@@ -529,6 +548,33 @@ class Uncertainty:
     def block(self, part: str, key) -> np.ndarray:
         r = self.layout.rows[key]
         return self.cov[part][r, r]
+
+
+SIGN_OPS = frozenset({"offset", "rotate_plane_about_line", "rotate_point_about_line", "rotate_line_about_line"})
+
+
+def sign_dependent_faces(recipe: dict) -> frozenset:
+    """The faces of ``recipe`` whose normal's sign changes a result: those an offset or a rotation (or the
+    frame) is built from, directly or through other steps. An intersection, a mid-plane, a distance or an
+    angle (folded) does not depend on it."""
+    from cloudet.reduction.session import _frame_ref_ids, _step_operand_ids
+
+    faces = set((recipe.get("faces") or {}).keys())
+    reads = {str(st["id"]): _step_operand_ids(st) for st in recipe.get("construct") or [] if "id" in st}
+    todo = set()
+    for st in recipe.get("construct") or []:
+        if str(st.get("op")) in SIGN_OPS:
+            todo |= _step_operand_ids(st)
+    if recipe.get("frame"):
+        todo |= _frame_ref_ids(recipe["frame"])
+    seen: set[str] = set()
+    while todo:
+        k = todo.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        todo |= reads.get(k, set())
+    return frozenset(seen & faces)
 
 
 def _session_for(recipe: dict, planes: dict[str, Plane], records: dict[str, dict]):
@@ -795,7 +841,8 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
             cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm), delta_mm=delta,
                                              max_regions=max_tilt_regions)
             tilts[id(r.face)], tilt_info[r.key] = cov, info
-    model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts)
+    model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts,
+                           sign_faces=sign_dependent_faces(recipe))
     notes = ([f"one scan ({lone}) and no registration: it is the frame, held fixed (transform the identity, "
               "no pose uncertainty)"] if lone is not None else [])
     notes += ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
@@ -825,8 +872,10 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     phase (``"phase": "register"``: Mark's planes); ``phase`` is for those that do not."""
     from cloudet.reduction.session import export_reduction_result
 
+    from cloudet.registration.named_faces import follow_names
+
     root = Path(root)
-    recipe = copy.deepcopy(recipe)
+    recipe, _changed = follow_names(root, recipe)  # faces saved by name: their members as named now
     st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions)
     params, delta, resolved, faces, model = st.params, st.delta, st.resolved, st.faces, st.model
     tilt_info, perfect, notes, used, warnings = st.tilt_info, st.perfect, st.notes, st.used, st.warnings
@@ -954,8 +1003,10 @@ def face_relation(root: str | Path, recipe: dict, a: str, b: str, *, phase: str 
     A's reference point (on A, along B's normal; µm) and the angle between their normals (degrees; its
     1σ from the relative tilt's two components, the larger)."""
     root = Path(root)
-    recipe = copy.deepcopy(recipe)
-    st = _setup(root, recipe, phase, params, True, max_tilt_regions)
+    from cloudet.registration.named_faces import follow_names
+
+    recipe, _changed = follow_names(Path(root), recipe)
+    st = _setup(Path(root), recipe, phase, params, True, max_tilt_regions)
     model = st.model
     pA = model.ref_points[a]
     nA0, nB0 = model.normals[a], model.normals[b]

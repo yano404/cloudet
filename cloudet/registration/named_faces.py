@@ -24,7 +24,8 @@ import numpy as np
 
 
 __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
-           "faces_path", "load_faces", "plane_fingerprint", "recipe_from_faces", "save_faces"]
+           "face_spec", "faces_path", "follow_names", "load_faces", "plane_fingerprint", "recipe_from_faces",
+           "save_faces"]
 
 FACES_VERSION = 1
 PHASES = ("register", "measure")
@@ -250,6 +251,38 @@ def compare_members(root: str | Path, faces: NamedFaces, name: str, planes: dict
     return out
 
 
+def face_spec(faces: NamedFaces, name: str) -> dict:
+    """A recipe face (version 3) that is the named face: by its name (``"face"``, followed when the name is
+    picked again, :func:`follow_names`) and its members as they are now (``"scans"``, for a reader that does
+    not know names)."""
+    if name not in faces.faces:
+        raise KeyError(f"no face named {name!r}")
+    return {"from": "group", "kind": "plane", "face": str(name),
+            "scans": [{"scan": m.scan, "phase": m.phase, "name": m.group, "plane_index": m.plane_index}
+                      for m in faces.faces[name]]}
+
+
+def follow_names(root: str | Path, recipe: dict) -> tuple[dict, list[str]]:
+    """``recipe`` (a copy) with each face that names a face (``"face"``) given that name's members as
+    ``measure/faces.json`` has them now; returns it and the names whose members changed. A name no longer
+    in faces.json keeps the members saved in the recipe (they are still read from their groups)."""
+    import copy
+
+    out = copy.deepcopy(recipe)
+    faces = load_faces(root)
+    changed = []
+    for _alias, spec in (out.get("faces") or {}).items():
+        if not isinstance(spec, dict) or not spec.get("face") or spec["face"] not in faces.faces:
+            continue
+        now = face_spec(faces, spec["face"])["scans"]
+        if now != spec.get("scans"):
+            changed.append(str(spec["face"]))
+        spec.pop("scan", None)
+        spec.pop("name", None)
+        spec["scans"] = now
+    return out, changed
+
+
 def recipe_from_faces(faces: NamedFaces, names: list[str] | None = None) -> dict:
     """The version-3 Reduce recipe whose faces are the names (each a merge of its members)."""
     from cloudet.project.schema import MULTISCAN_RECIPE_VERSION
@@ -260,8 +293,6 @@ def recipe_from_faces(faces: NamedFaces, names: list[str] | None = None) -> dict
         raise KeyError(f"no face named {missing}")
     return {
         "version": MULTISCAN_RECIPE_VERSION, "units": "mm",
-        "faces": {n: {"from": "group", "kind": "plane",
-                      "scans": [{"scan": m.scan, "phase": m.phase, "name": m.group, "plane_index": m.plane_index}
-                                for m in faces.faces[n]]} for n in names},
+        "faces": {n: face_spec(faces, n) for n in names},
         "construct": [], "export": list(names),
     }

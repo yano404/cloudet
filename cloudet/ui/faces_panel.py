@@ -166,6 +166,10 @@ class FacesPanel:
 
     def _build_select_card(self, lay) -> None:
         card, body = make_collapsible_card("SELECT AND NAME", expanded=True)
+        self.pick_label = QLabel("P on the view picks a face on every shown scan; save it under a name")
+        self.pick_label.setObjectName("muted")
+        self.pick_label.setWordWrap(True)
+        body.addWidget(self.pick_label)
         self.select_btn = QPushButton("Select a plane by pick")
         self.select_btn.setCheckable(True)
         self.select_btn.setToolTip("While on, a pick on any shown scan selects the plane there (its scan and "
@@ -189,6 +193,13 @@ class FacesPanel:
         remove.clicked.connect(lambda: self.win.guard(self.remove_selected_member, busy=False))
         row.addWidget(remove)
         body.addLayout(row)
+        self.save_pick_btn = QPushButton("Save picked face as the name")
+        self.save_pick_btn.setObjectName("primaryBtn")
+        self.save_pick_btn.setToolTip("The face P picked: each scan's pick becomes a group of this name in "
+                                      "measure/<scan>/ (a fitted plane), and the name maps to them (a name "
+                                      "saved again is replaced)")
+        self.save_pick_btn.clicked.connect(lambda: self.win.guard(lambda: self.save_pick(self.name_combo.currentText())))
+        body.addWidget(self.save_pick_btn)
         lay.addWidget(card)
 
     def _build_names_card(self, lay) -> None:
@@ -201,6 +212,18 @@ class FacesPanel:
         self.tree.itemSelectionChanged.connect(lambda: self.win.guard(self._on_tree_selection, busy=False))
         self.tree.setMinimumHeight(120)
         body.addWidget(self.tree)
+        row = QHBoxLayout()
+        rename = QPushButton("Rename to the name above")
+        rename.setObjectName("secondaryBtn")
+        rename.setToolTip("The name selected in the list gets the name typed above (its Measure groups too)")
+        rename.clicked.connect(lambda: self.win.guard(self._rename_selected))
+        row.addWidget(rename)
+        delete = QPushButton("Delete name")
+        delete.setObjectName("secondaryBtn")
+        delete.setToolTip("The name selected in the list, and the Measure groups saved under it")
+        delete.clicked.connect(lambda: self.win.guard(self._delete_selected))
+        row.addWidget(delete)
+        body.addLayout(row)
         self.relation_label = QLabel("select two names for their distance and angle")
         self.relation_label.setObjectName("muted")
         self.relation_label.setWordWrap(True)
@@ -363,6 +386,133 @@ class FacesPanel:
         self.fill_names()
         self.win.view_inputs_changed()
         self.win.status(f"face {name!r}: {len(faces.faces[name])} plane(s)")
+
+    # ------------------------------------------------------------------ a face picked on every scan (P)
+
+    def _measure_groups(self, name: str) -> list:
+        """The Measure groups saved under ``name`` (the name's members in Measure whose group is the name)."""
+        ms = () if self.faces is None else self.faces.faces.get(name, ())
+        return [m for m in ms if m.phase == "measure" and m.group == name]
+
+    def _gids(self, sid: str, group: str) -> list[int]:
+        return [g.id for g in self.win.model.summaries(sid, phase="measure") if g.name == group]
+
+    def _save_scans(self, sids) -> None:
+        for sid in sorted(set(sids)):
+            self.win.status(f"{sid}: saving its Measure groups ...")
+            self.win.model.save(sid, phase="measure")
+
+    def _after_names_changed(self, sids, names) -> None:
+        for sid in sids:
+            self._signatures.pop(sid, None)
+        if self.win.faces_dock is not None and self.win.faces_dock.isVisible():
+            self.refresh()
+        else:
+            self.fill_names()
+        self.win.reduction_panel.faces_changed(set(names))
+
+    def save_pick(self, name: str) -> None:
+        """The face P picked (Measure): each scan's pick a group ``name`` of ``measure/<scan>/`` (a fitted
+        plane, through the model), and ``name`` → those groups in ``measure/faces.json``. Saved again under
+        the same name, it replaces them (the groups of scans no longer in the pick are deleted)."""
+        from cloudet.registration.measure_pick import faces_with_pick, pick_members
+        from cloudet.registration.named_faces import load_faces, save_faces
+
+        name = str(name).strip()
+        if not name:
+            raise UserError("give the face a name")
+        if self.win.workspace != "measure" or self.win.phase != "measure":
+            raise UserError("save a picked face in Measure")
+        rv = self.win.review_panel
+        face = rv.face
+        if face is None:
+            raise UserError("press P on a face first")
+        T = rv.registered()
+        members = self.win.compute_with_pump(lambda: pick_members(face, T))
+        if not members:
+            raise UserError("no scan's pick has enough points for a plane")
+        root = self._root()
+        self.faces = load_faces(root)
+        old = self._measure_groups(name)
+        model = self.win.model
+        with model.transaction():
+            for sid, m in members.items():
+                fit = {"planes": [m.plane]}
+                gids = self._gids(sid, name)
+                if gids:
+                    model.update_group(gids[0], sid=sid, indices=m.indices, fit=fit, clicked=None, coarse_plane=None)
+                else:
+                    model.add_group(m.indices, name=name, fit=fit, sid=sid)
+            for m in old:
+                if m.scan not in members and self._gids(m.scan, name):
+                    model.delete_groups(self._gids(m.scan, name), sid=m.scan)
+        touched = set(members) | {m.scan for m in old}
+        self._save_scans(touched)
+        faces = faces_with_pick(self.faces, name, members)
+        save_faces(root, faces)
+        self.faces = faces
+        self._after_names_changed(touched, {name})
+        self.win.status(f"face {name!r}: " + ", ".join(
+            f"{sid} {m.plane['n_points']:,} pts, mad {m.plane['mad_sigma_mm'] * 1e3:.0f} µm" for sid, m in members.items()))
+
+    def _selected_name(self) -> str:
+        names = self.selected_names()
+        if len(names) != 1:
+            raise UserError("select one name in the list")
+        return names[0]
+
+    def _rename_selected(self) -> None:
+        self.rename(self._selected_name(), self.name_combo.currentText())
+
+    def _delete_selected(self) -> None:
+        self.delete(self._selected_name())
+
+    def rename(self, old: str, new: str) -> None:
+        """``old`` → ``new`` in faces.json, and its Measure groups renamed with it."""
+        from cloudet.registration.named_faces import FaceMember, NamedFaces, save_faces
+
+        new = str(new).strip()
+        if self.faces is None or old not in self.faces.faces:
+            raise UserError(f"no face named {old!r}")
+        if not new or new == old or new in self.faces.faces:
+            raise UserError(f"cannot rename {old!r} to {new!r}")
+        mine = self._measure_groups(old)
+        clash = [m.scan for m in mine if self._gids(m.scan, new)]
+        if clash:
+            raise UserError(f"{', '.join(clash)} already has a group {new!r}")
+        model = self.win.model
+        with model.transaction():
+            for m in mine:
+                for gid in self._gids(m.scan, old):
+                    model.update_group(gid, sid=m.scan, name=new)
+        self._save_scans(m.scan for m in mine)
+        faces = dict(self.faces.renamed(old, new).faces)
+        faces[new] = tuple(FaceMember(m.scan, m.phase, new, m.plane_index, m.fingerprint) if m in mine else m
+                           for m in faces[new])
+        self.faces = NamedFaces(faces)
+        save_faces(self._root(), self.faces)
+        self.win.reduction_panel.face_renamed(old, new)
+        self._after_names_changed({m.scan for m in mine}, set())
+        self.win.status(f"face {old!r} is now {new!r}")
+
+    def delete(self, name: str) -> None:
+        """``name`` out of faces.json, and the Measure groups saved under it deleted."""
+        from cloudet.registration.named_faces import NamedFaces, save_faces
+
+        if self.faces is None or name not in self.faces.faces:
+            raise UserError(f"no face named {name!r}")
+        mine = self._measure_groups(name)
+        model = self.win.model
+        with model.transaction():
+            for m in mine:
+                gids = self._gids(m.scan, name)
+                if gids:
+                    model.delete_groups(gids, sid=m.scan)
+        self._save_scans(m.scan for m in mine)
+        self.faces = NamedFaces({n: ms for n, ms in self.faces.faces.items() if n != name})
+        save_faces(self._root(), self.faces)
+        self._after_names_changed({m.scan for m in mine}, {name})
+        self.win.status(f"face {name!r} deleted")
 
     def remove_selected_member(self) -> None:
         from cloudet.registration.named_faces import save_faces

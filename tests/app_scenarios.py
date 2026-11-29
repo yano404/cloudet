@@ -2122,7 +2122,7 @@ def layout_rules(tmp: Path) -> None:
     assert QSettings is not None and not win.errors, win.errors
 
 
-def _pair_project(tmp: Path) -> Path:
+def _pair_project(tmp: Path, dz_b: float = 0.4) -> Path:
     """A registered project (scans a, b, c) where a and b see one face z = 700 (registered frame): a's
     source cloud holds it with a Mark plane of it (its inliers are source-cloud indices), b's holds it
     0.4 mm higher."""
@@ -2137,7 +2137,7 @@ def _pair_project(tmp: Path) -> Path:
     root = tf._project(tmp / "proj")
     T = load_pose_covariance(root).transforms
     rng = np.random.default_rng(8)
-    for sid, dz in (("a", 0.0), ("b", 0.4), ("c", 0.0)):
+    for sid, dz in (("a", 0.0), ("b", dz_b), ("c", 0.0)):
         xy = rng.uniform(-150, 150, (150_000, 2))
         world = np.c_[xy, 700.0 + dz + rng.normal(0, 0.01, len(xy))] + [1000.0, 1000.0, 0.0]
         local = (world - T[sid][:3, 3]) @ T[sid][:3, :3]
@@ -2513,6 +2513,91 @@ def pytest_approx(value, tol):
         def __repr__(self):
             return f"{value} ± {tol}"
     return _Near()
+
+
+def measure_named_face(tmp: Path) -> None:
+    """Measure (stage 1, §2–§3): P on the overlaid scans picks the face on every scan, whichever scan's point
+    is pressed; saved under a name it becomes a group of that name in measure/<scan>/ (a fitted plane) and
+    faces.json maps the name to them; the name is a choice of the steps, merged over its scans with the
+    registration's covariance, saved in the recipe by name; picked and saved again, the steps using it are
+    recomputed; renamed and deleted, its groups follow."""
+    import json
+
+    from cloudet.registration.named_faces import load_faces
+
+    root = _pair_project(tmp, dz_b=0.0)
+    before = sorted((root / "measure").glob("*/groups/*.json"))
+    win = _window(root)
+    win.show()
+    gp, rv, fp, rp = win.groups_panel, win.review_panel, win.faces_panel, win.reduction_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    assert win.workspace == "measure" and win.phase == "measure" and rv.active()
+    t = rv.scan_list
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
+    APP.processEvents()
+    assert rv.shown() == ["a", "b", "c"] and {"rv_scan_a", "rv_scan_b", "rv_scan_c"} <= set(win.plotter.actors)
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # P: no group is made by the pick itself
+    assert rv.face is not None and set([rv.face.scan, *rv.face.regions]) == {"a", "b", "c"}
+    assert sorted((root / "measure").glob("*/groups/*.json")) == before
+
+    fp.name_combo.setCurrentText("Top")
+    fp.save_pick_btn.click()
+    APP.processEvents()
+    assert not win.errors, win.errors
+    faces = load_faces(root)
+    assert [(m.scan, m.phase, m.group) for m in faces.faces["Top"]] == [(s, "measure", "Top") for s in "abc"] or \
+        sorted((m.scan, m.phase, m.group) for m in faces.faces["Top"]) == [(s, "measure", "Top") for s in "abc"]
+    for sid in "abc":
+        docs = [json.loads(f.read_text()) for f in (root / "measure" / sid / "groups").glob("group_*.json")]
+        (doc,) = [d for d in docs if d["name"] == "Top"]
+        pl = doc["fit"]["planes"][0]
+        assert pl["n_points"] > 1000 and pl["mad_sigma_mm"] < 0.05, pl
+    assert not win.model.dirty_sids(phase="measure")
+    names = [fp.tree.topLevelItem(i).text(0) for i in range(fp.tree.topLevelItemCount())]
+    assert names == ["Top"], names
+
+    # the name is a choice of the steps; bound, it is the GLS merge over a, b and c
+    _choose(rp.rd_bind_combo, "face:Top")
+    rp._reduction_bind_active()
+    assert "Top" in win.reduction.ids()
+    spec = win.reduction.to_recipe()["faces"]["Top"]
+    assert spec["face"] == "Top" and sorted(o["scan"] for o in spec["scans"]) == ["a", "b", "c"]
+    plane = win.reduction.plane("Top")
+    assert abs(abs(plane.normal[2]) - 1.0) < 1e-3 and abs(abs(plane.d) - 700.0) < 0.05
+    win.across_scans_panel.run_steps()
+    rows = {win.across_scans_panel.table.item(i, 0).text(): win.across_scans_panel.table.item(i, 2).text()
+            for i in range(win.across_scans_panel.table.rowCount())}
+    assert "merged 3" in rows["Top"], rows
+    rp.reduction_save_unsaved()
+    saved = json.loads((root / "reduction" / "recipe.json").read_text())
+    assert saved["version"] == 3 and saved["faces"]["Top"]["face"] == "Top"
+
+    # picked and saved again (b only now, a and c unchecked): the steps using it are recomputed
+    for k in range(t.topLevelItemCount()):
+        if t.topLevelItem(k).data(0, Qt.UserRole) != "b":
+            t.topLevelItem(k).setCheckState(0, Qt.Unchecked)
+    APP.processEvents()
+    rv._set_face(None, {})
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert rv.face is not None and rv.face.scan == "b" and not rv.face.regions
+    fp.save_pick("Top")
+    assert [m.scan for m in load_faces(root).faces["Top"]] == ["b"]
+    assert not any(json.loads(f.read_text())["name"] == "Top" for f in (root / "measure" / "a" / "groups").glob("group_*.json"))
+    assert [o["scan"] for o in win.reduction.to_recipe()["faces"]["Top"]["scans"]] == ["b"]
+    assert win.across_scans_panel.result is None  # the 1σ table was of the old face
+
+    # renamed: faces.json, the group and the steps follow; deleted: the name and its group go
+    fp.rename("Top", "Upper")
+    assert load_faces(root).names() == ["Upper"] and win.reduction.to_recipe()["faces"]["Top"]["face"] == "Upper"
+    assert any(json.loads(f.read_text())["name"] == "Upper" for f in (root / "measure" / "b" / "groups").glob("group_*.json"))
+    fp.delete("Upper")
+    assert load_faces(root).names() == []
+    assert sorted((root / "measure").glob("*/groups/*.json")) == before
+    assert not win.errors, win.errors
 
 
 def one_scan_measure_reduce(tmp: Path) -> None:
