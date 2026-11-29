@@ -2600,6 +2600,47 @@ def measure_named_face(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def one_scan_named_faces(tmp: Path) -> None:
+    """A project of one scan, never registered (acceptance of Measure stage 1): in Measure, P on the floor and
+    on the wall, each saved under a name, both imported into the steps and their angle built: 90° with a 1σ,
+    "no registration" said; the names are groups of measure/<scan>/ and faces.json maps them."""
+    from cloudet.registration.named_faces import load_faces
+
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(5)))
+    win = _window(proj, ply)
+    win.show()
+    gp, rv, fp, rp = win.groups_panel, win.review_panel, win.faces_panel, win.reduction_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    assert not (proj / "registration" / "transforms.json").exists() and rv.active()
+    t = rv.scan_list
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
+    APP.processEvents()
+    assert rv.shown() == [ONE]
+    cam = win.plotter.camera
+    for name, at, eye, up in (("floor", (100.0, 100.0, 0.0), (100.0, 100.0, 1500.0), (0.0, 1.0, 0.0)),
+                              ("wall", (100.0, 300.0, 100.0), (100.0, -1200.0, 100.0), (0.0, 0.0, 1.0))):
+        cam.focal_point, cam.position, cam.up = at, eye, up
+        rv._set_face(None, {})
+        gp._on_pick(np.array(at))
+        assert rv.face is not None and rv.face.scan == ONE, (name, rv.message, win.errors)
+        fp.name_combo.setCurrentText(name)
+        fp.save_pick(name)
+    faces = load_faces(proj)
+    assert faces.names() == ["floor", "wall"] and all(m.scan == ONE for n in faces.names() for m in faces.faces[n])
+    for name in ("floor", "wall"):
+        _choose(rp.rd_bind_combo, f"face:{name}")
+        rp._reduction_bind_active()
+    win.reduction.add_measure({"id": "ang", "op": "angle_planes", "plane_a": "floor", "plane_b": "wall"})
+    win.across_scans_panel.run_steps()
+    res = win.across_scans_panel.result
+    ang = next(m for m in res.measures if m["id"] == "ang")
+    assert abs(float(ang["value"]) - 90.0) < 0.05 and ang["sigma"]["total_deg"] > 0, ang
+    assert "no registration" in win.across_scans_panel.info_label.text()
+    assert not win.errors, win.errors
+
+
 def one_scan_measure_reduce(tmp: Path) -> None:
     """A project of one scan (D57): Mark and Register skipped, straight to Measure — pick and fit the
     floor and the wall, save — then Reduce across scans with a recipe naming the scan: it runs with no
