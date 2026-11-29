@@ -2201,7 +2201,8 @@ def review_register(tmp: Path) -> None:
     assert gb["times_sigma"] > ga["times_sigma"] and gb["sigma_delta_um"] > gb["sigma_um"]
     legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
     assert set(legend) == {None, "a", "b", "c"}  # which plane P is, then one row per scan that sees the face
-    assert legend[None].text().startswith("P: the common plane of 3 scans' picks, weighted by area (")
+    assert legend[None].text() == "P: the common plane of 3 scans"  # short; the weights on hovering
+    assert "weighted by area (" in legend[None].toolTip()
     assert "Face: " in rp.pick_label.text() and "P = the common plane of 3 scans" in rp.pick_label.text()
     assert "reference" not in rp.pick_label.text() and not any("reference" in v.text() for v in legend.values())
     assert legend["b"].text().startswith(f"b  {gb['median_um']:+.0f} µm in front · ") and " 1σ " in legend["b"].text()
@@ -2299,9 +2300,40 @@ def review_register(tmp: Path) -> None:
     rp.planes_cb.setChecked(True)
     rp.step_combo.setCurrentIndex(0)
     # the cross: both sections at once; the projection's click; ▲ ▼ ◀ ▶; band
-    assert rp.plots.getItemPosition(rp.plots.indexOf(rp.section_plot))[:2] == (1, 0)
-    assert rp.plots.getItemPosition(rp.plots.indexOf(rp.vsection_plot))[:2] == (0, 1)
-    assert rp.plots.getItemPosition(rp.plots.indexOf(rp.legend_list))[:2] == (1, 1)
+    # the map | the vertical section over the horizontal section | the legend, at splitters (v2.6)
+    assert [rp.map_split_top.widget(k) for k in (0, 1)] == [rp.proj_plot, rp.vsection_plot]
+    assert [rp.map_split_bottom.widget(k) for k in (0, 1)] == [rp.section_plot, rp.legend_list]
+    assert [rp.map_split_v.widget(k) for k in (0, 1)] == [rp.map_split_top, rp.map_split_bottom]
+    from cloudet.ui.widgets import SEPARATOR_PX
+
+    assert rp.body_split.count() == 2 and rp.body_split.widget(0).isAncestorOf(rp.zoom)
+    assert all(sp.handleWidth() == SEPARATOR_PX for sp in (rp.body_split, rp.map_split_top, rp.map_split_bottom,
+                                                            rp.map_split_v))
+
+    def aligned():
+        APP.processEvents()
+        (x0, x1), (y0, y1) = rp.proj_plot.getViewBox().viewRange()
+        sx, sy = rp.section_plot.getViewBox().viewRange()[0], rp.vsection_plot.getViewBox().viewRange()[1]
+        return (rp.proj_plot.width() == rp.section_plot.width() and rp.proj_plot.height() == rp.vsection_plot.height()
+                and np.allclose(sx, (x0, x1)) and np.allclose(sy, (y0, y1))), (
+            rp.proj_plot.size(), rp.section_plot.size(), rp.vsection_plot.size(), sx, (x0, x1), sy, (y0, y1))
+
+    ok, why = aligned()
+    assert ok, why
+    w0 = sum(rp.map_split_top.sizes())
+    for sp, sizes in ((rp.map_split_top, [int(w0 * 0.45), w0 - int(w0 * 0.45)]),   # drag the map narrower
+                      (rp.map_split_bottom, [int(w0 * 0.8), w0 - int(w0 * 0.8)]),  # the lower one: the upper follows
+                      (rp.map_split_v, [100, 300]),                                 # the rows
+                      (rp.body_split, [300, 900])):                                 # the zoomed view | the rest
+        sp.setSizes(sizes)
+        assert rp.map_split_top.sizes() == rp.map_split_bottom.sizes()
+        ok, why = aligned()
+        assert ok, (sp, why)
+    # the rows of controls above the views: at most 2/3 of the 59 px they took at 2cb0704 (offscreen)
+    top = rp.pick_row.mapTo(win.review_dock, rp.pick_row.rect().topLeft()).y()
+    views = rp.zoom.mapTo(win.review_dock, rp.zoom.rect().topLeft()).y()
+    maps = rp.proj_plot.mapTo(win.review_dock, rp.proj_plot.rect().topLeft()).y()
+    assert max(views, maps) - top <= 59 * 2 / 3, (top, views, maps)
     assert rp.proj_plot.getViewBox().state["aspectLocked"]
     # the 2D map shares u with the horizontal section and v with the vertical one, also after a zoom
     for vr in (None, ((-30.0, 40.0), (-20.0, 25.0))):

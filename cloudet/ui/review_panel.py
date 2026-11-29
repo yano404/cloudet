@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
     QFrame,
-    QGridLayout,
+    QSplitter,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -119,6 +119,52 @@ def _thin_ticks(plot, px: float = 46.0) -> None:
     mag = 10.0 ** np.floor(np.log10(raw))
     step = next(m * mag for m in (1.0, 2.0, 5.0, 10.0) if m * mag >= raw)
     plot.getAxis("bottom").setTickSpacing(major=step, minor=step / 2)
+
+CONTROL_PX = 18  # the height of the rows of controls above the views
+_LOW_ROW = ("QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
+            " QComboBox, QPushButton, QDoubleSpinBox { padding: 0px 4px; min-height: 0px; max-height: 18px; }")
+
+
+class _Splitter(QSplitter):
+    """A splitter with the docks' grab (7 px, thin to the eye); ``partner``: another splitter kept at the same
+    sizes (dragged, or set by setSizes)."""
+
+    partner = None
+    leads = False  # on a resize, the leading one of two partners sets the sizes, the other follows
+
+    def __init__(self, orientation, linked: bool = False):
+        super().__init__(orientation)
+        from cloudet.ui.widgets import SEPARATOR_PX, SPLITTER_STYLE
+
+        self.setHandleWidth(SEPARATOR_PX)
+        self.setChildrenCollapsible(False)
+        self.setStyleSheet(SPLITTER_STYLE)
+        if linked:
+            self.splitterMoved.connect(lambda *_: self._sync())
+
+    def setSizes(self, sizes) -> None:  # noqa: N802 (Qt's name)
+        super().setSizes(sizes)
+        self._sync()
+
+    def _sync(self) -> None:
+        p = self.partner
+        if p is not None and p.sizes() != self.sizes():
+            QSplitter.setSizes(p, self.sizes())
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802 (Qt's name)
+        super().resizeEvent(ev)
+        p = self.partner
+        if p is None:
+            return
+        if self.leads:
+            self._sync()
+        elif p.sizes() != self.sizes() and sum(p.sizes()) == sum(self.sizes()):
+            QSplitter.setSizes(self, p.sizes())
+
+
+def _splitter(orientation, linked: bool = False) -> _Splitter:
+    return _Splitter(orientation, linked)
+
 
 def _surfaces(cands: list[dict], same_mm: float = 3.0) -> list[dict]:
     """The candidates on the view ray, one per surface: by depth, those within ``same_mm`` of the one
@@ -741,27 +787,37 @@ class ReviewPanel:
         dock.setStyleSheet(UI_STYLE)
         w = QWidget()
         outer = QVBoxLayout(w)
-        outer.setContentsMargins(6, 4, 6, 4)
-        outer.setSpacing(4)
-        outer.addLayout(self._build_pick_row())
-        # the zoomed view | the projection, its two sections and the legend
-        body = QHBoxLayout()
-        body.setSpacing(8)
-        body.addLayout(self._build_zoom_column(), 2)
-        right = QVBoxLayout()
-        right.addLayout(self._build_map_controls())
-        right.addLayout(self._build_plots(pg), 1)
-        body.addLayout(right, 3)
-        outer.addLayout(body, 1)
+        outer.setContentsMargins(4, 2, 4, 2)
+        outer.setSpacing(1)
+        outer.addWidget(self._build_pick_row())
+        # the zoomed view | the 2D map, its two sections and the legend: dragged apart at the splitters
+        self.body_split = _splitter(Qt.Horizontal)
+        left = QWidget()
+        left.setLayout(self._build_zoom_column())
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(1)
+        rl.addWidget(self._build_map_controls())
+        rl.addWidget(self._build_plots(pg), 1)
+        self.body_split.addWidget(left)
+        self.body_split.addWidget(right)
+        self.body_split.setStretchFactor(0, 2)
+        self.body_split.setStretchFactor(1, 3)
+        outer.addWidget(self.body_split, 1)
         dock.setWidget(w)
         self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.win.review_dock = dock
         dock.setVisible(False)
         self._show()
 
-    def _build_pick_row(self) -> QHBoxLayout:
-        """The pick's row: the P badge, the depth steps, "P from all scans", what was picked, stale."""
-        band = QHBoxLayout()
+    def _build_pick_row(self) -> QWidget:
+        """The pick's row: the P badge, the depth steps, what was picked, stale (low: small text, tight)."""
+        self.pick_row = QWidget()
+        self.pick_row.setObjectName("pickRow")
+        band = QHBoxLayout(self.pick_row)
+        band.setContentsMargins(0, 0, 0, 0)
+        band.setSpacing(4)
         badge = QLabel(" P  pick a face ")
         badge.setStyleSheet("border: 1px solid palette(mid); border-radius: 4px; font-weight: 600;")
         badge.setToolTip("Hover the main 3D view and press P on a surface; < > step to the next candidate on the ray")
@@ -786,7 +842,12 @@ class ReviewPanel:
         self.stale_label.setObjectName("badgeWarn")
         self.stale_label.setVisible(False)
         band.addWidget(self.stale_label)
-        return band
+        self.pick_row.setStyleSheet(_LOW_ROW)
+        for b in (self.prev_btn, self.next_btn):
+            b.setFixedSize(22, CONTROL_PX)
+        badge.setFixedHeight(CONTROL_PX)
+        self.pick_row.setFixedHeight(CONTROL_PX)
+        return self.pick_row
 
     def _build_zoom_column(self) -> QVBoxLayout:
         """The zoomed view and its controls (right-aligned above it, in the smaller text)."""
@@ -794,6 +855,8 @@ class ReviewPanel:
         from cloudet.ui.qt_helpers import make_vtk_view
 
         left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(1)
         zh = QHBoxLayout()  # the zoomed view's controls, right-aligned above it, in the smaller text (1a7a920)
         zh.setSpacing(4)
         zh.addStretch(1)
@@ -810,6 +873,7 @@ class ReviewPanel:
                                   "labelled in µm: read a scan's height, and its tilt, against them")
         self.planes_cb.toggled.connect(lambda on: self.win.guard(lambda: self._planes_toggled(on), busy=False))
         zh.addWidget(self.planes_cb)
+        zh.addSpacing(8)  # "every" belongs to the grid's spacing that follows, not to the check box
         zh.addWidget(QLabel("every"))
         self.step_combo = QComboBox()
         self.step_combo.addItem("auto", None)
@@ -826,8 +890,8 @@ class ReviewPanel:
         self.zoom_controls.setObjectName("zoomControls")
         self.zoom_controls.setLayout(zh)
         zh.setContentsMargins(0, 0, 0, 0)
-        self.zoom_controls.setStyleSheet("#zoomControls QComboBox, #zoomControls QCheckBox, #zoomControls QLabel,"
-                                         " #zoomControls QPushButton { font-size: 11px; }")
+        self.zoom_controls.setStyleSheet(_LOW_ROW)
+        self.zoom_controls.setFixedHeight(CONTROL_PX)
         left.addWidget(self.zoom_controls)
         self.zoom_host = QWidget()
         self.zoom_host_lay = QVBoxLayout(self.zoom_host)
@@ -840,10 +904,13 @@ class ReviewPanel:
         left.addWidget(self.zoom_host, 1)
         return left
 
-    def _build_map_controls(self) -> QHBoxLayout:
+    def _build_map_controls(self) -> QWidget:
         """Above the 2D map: what it shows (scans | gaps), the section lines' steps, the band and the
         median's length."""
-        ph = QHBoxLayout()
+        self.map_controls = QWidget()
+        self.map_controls.setObjectName("mapControls")
+        ph = QHBoxLayout(self.map_controls)
+        ph.setContentsMargins(0, 0, 0, 0)
         ph.setSpacing(4)
         ph.addWidget(QLabel("map"))
         self.map_combo = QComboBox()
@@ -892,12 +959,15 @@ class ReviewPanel:
                                     "length along the line")
         self.smooth_spin.valueChanged.connect(lambda v: self.win.guard(lambda: self._smooth_changed(v), busy=False))
         ph.addWidget(self.smooth_spin)
-        return ph
+        self.map_controls.setStyleSheet(_LOW_ROW)
+        self.map_controls.setFixedHeight(CONTROL_PX)
+        return self.map_controls
 
-    def _build_plots(self, pg) -> QGridLayout:
-        """The 2D map (the projection), its horizontal and vertical sections (sharing u and v) and the legend."""
-        self.plots = QGridLayout()
-        self.plots.setSpacing(2)
+    def _build_plots(self, pg) -> QWidget:
+        """The 2D map (the projection), its horizontal and vertical sections (sharing u and v) and the legend,
+        at splitters: the map | the vertical section over the horizontal section | the legend, the two rows'
+        splitters moving together (the map and the section below it keep one width), and the rows apart (the
+        map and the section right of it keep one height)."""
         self.proj_plot = pg.PlotWidget()
         self.proj_plot.setBackground("w")
         self.proj_plot.setAspectLocked(True)  # u and v at one scale (v2.2): the face as it is
@@ -936,16 +1006,22 @@ class ReviewPanel:
         self.legend_list.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 1px 2px; }")
         self.legend_list.setToolTip("")
         self.legend_list.itemClicked.connect(lambda it: self.win.guard(lambda: self._legend_clicked(it), busy=False))
-        self.plots.addWidget(self.proj_plot, 0, 0)
-        self.plots.addWidget(self.vsection_plot, 0, 1)
-        self.plots.addWidget(self.section_plot, 1, 0)
-        self.plots.addWidget(self.legend_list, 1, 1)
-        # the 2D map (the projection) twice its sections: 2:1 down and across (v2.4)
-        self.plots.setRowStretch(0, MAP_SHARE[0])
-        self.plots.setRowStretch(1, MAP_SHARE[1])
-        self.plots.setColumnStretch(0, MAP_SHARE[0])
-        self.plots.setColumnStretch(1, MAP_SHARE[1])
-        return self.plots
+        self.map_split_top = _splitter(Qt.Horizontal, linked=True)
+        self.map_split_top.addWidget(self.proj_plot)
+        self.map_split_top.addWidget(self.vsection_plot)
+        self.map_split_bottom = _splitter(Qt.Horizontal, linked=True)
+        self.map_split_bottom.addWidget(self.section_plot)
+        self.map_split_bottom.addWidget(self.legend_list)
+        self.map_split_top.partner, self.map_split_bottom.partner = self.map_split_bottom, self.map_split_top
+        self.map_split_top.leads = True
+        self.map_split_v = _splitter(Qt.Vertical)
+        self.map_split_v.addWidget(self.map_split_top)
+        self.map_split_v.addWidget(self.map_split_bottom)
+        # the 2D map twice its sections: 2:1 down and across (v2.4), as it starts
+        for sp in (self.map_split_top, self.map_split_bottom, self.map_split_v):
+            sp.setStretchFactor(0, MAP_SHARE[0])
+            sp.setStretchFactor(1, MAP_SHARE[1])
+        return self.map_split_v
 
     def _zoom_style(self) -> None:
         """The zoomed view: parallel projection; the face's normal stays up on the screen; the mouse turns
@@ -1279,12 +1355,12 @@ class ReviewPanel:
         rows, unseen = legend_entries(f, self.drawn_gaps())
         bold = QFont(lst.font())
         bold.setBold(True)
-        head = QListWidgetItem(datum_words(f))
+        head = QListWidgetItem(datum_words(f, short=True))  # short: the weights on hovering (the row never cut)
         head.setFlags(Qt.ItemIsEnabled)
         head.setForeground(QColor("#333333"))
-        head.setToolTip("P is the mean of the scans' own planes, each fitted to its pick and weighted by the range "
-                        "bins it covers. Each scan's number: the median over the bins of its height minus the median "
-                        "of the other scans' heights there.")
+        head.setToolTip(datum_words(f) + ".\nP is the mean of the scans' own planes, each fitted to its pick and "
+                        "weighted by the range bins it covers. Each scan's number: the median over the bins of its "
+                        "height minus the median of the other scans' heights there.")
         lst.addItem(head)
         for e in rows:
             text = f"{e.scan}  {e.short}" + (f"\n    {e.pairs} µm" if e.pairs else "")  # one to one: always shown

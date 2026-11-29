@@ -24,6 +24,11 @@ SEPARATOR_STYLE = f"""
 QMainWindow::separator {{ width: {SEPARATOR_PX}px; height: {SEPARATOR_PX}px; background: transparent; }}
 QMainWindow::separator:hover {{ background: rgba(0, 0, 0, 38); }}
 """
+# A splitter's handle: the same grab, as thin to the eye
+SPLITTER_STYLE = """
+QSplitter::handle { background: transparent; }
+QSplitter::handle:hover { background: rgba(0, 0, 0, 38); }
+"""
 
 UI_STYLE = """
 QFrame#card {
