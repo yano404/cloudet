@@ -1337,12 +1337,12 @@ class ReviewPanel:
     def plane_step(self) -> float:
         """The reference planes' spacing (µm): the one chosen, else a round value that puts about six
         planes over the heights drawn and keeps them apart on the screen."""
-        from cloudet.registration.face_gap import plane_step_um
+        from cloudet.registration.face_gap import plane_step_um, shown_points
 
         if self.plane_step_um:
             return float(self.plane_step_um)
         f = self.face
-        hz = [g.uvh[:, 2] for g in self.zoom_gaps() if len(g.uvh)]
+        hz = [p[:, 2] for p in (shown_points(f, g)[0] for g in self.zoom_gaps()) if len(p)] if f is not None else []
         if f is None or not hz:
             return 100.0
         lo, hi = np.quantile(np.concatenate(hz), [0.002, 0.998]) * 1e3
@@ -1356,7 +1356,7 @@ class ReviewPanel:
         parallel to P at round heights, labelled; the cross at height 0; optionally each bin's median."""
         import pyvista as pv
 
-        from cloudet.registration.face_gap import SHOWN_POINTS, thin
+        from cloudet.registration.face_gap import SHOWN_POINTS, shown_points, thin
 
         z = self.zoom
         if z is None:
@@ -1375,14 +1375,17 @@ class ReviewPanel:
             return
         b, k = f.bin_mm, self.k
         counts = []
+        shown = {g.scan: shown_points(f, g) for g in drawn}
         for g in drawn:
-            if not len(g.uvh):
+            pts, what = shown[g.scan]
+            if not len(pts):
                 continue
-            q = thin(len(g.uvh), SHOWN_POINTS, g.scan)
-            P = np.c_[g.uvh[q, 0], g.uvh[q, 1], g.uvh[q, 2] * k]
+            q = thin(len(pts), SHOWN_POINTS, g.scan)
+            P = np.c_[pts[q, 0], pts[q, 1], pts[q, 2] * k]
             z.add_points(P, color=self.colour(g.scan), name=f"p_{g.scan}", point_size=2.0,
                          render_points_as_spheres=False, lighting=False)
-            counts.append(f"{g.scan}: {len(q):,}" + (f" of {len(g.uvh):,}" if len(q) < len(g.uvh) else "") + " points")
+            counts.append(f"{g.scan}: {len(q):,}" + (f" of {len(pts):,}" if len(q) < len(pts) else "")
+                          + (" pick points" if what == "pick" else " band points"))
             if self.show_bins:
                 m = np.isfinite(g.h)
                 if m.any():
@@ -1394,7 +1397,7 @@ class ReviewPanel:
                        position="lower_left", font_size=8, color="#444444", name="counts")
         lo_u, hi_u = f.bins_i.min() * b, (f.bins_i.max() + 1) * b
         lo_v, hi_v = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
-        hz = [g.uvh[:, 2] for g in drawn if len(g.uvh)]
+        hz = [pts[:, 2] for pts, _what in shown.values() if len(pts)]
         lo_h, hi_h = (np.quantile(np.concatenate(hz), [0.002, 0.998])) if hz else (0.0, 0.0)
         if self.show_planes:
             self._draw_planes(f, step, float(lo_h) * 1e3, float(hi_h) * 1e3)

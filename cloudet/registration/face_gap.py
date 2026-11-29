@@ -42,7 +42,7 @@ FEW_BINS = 20  # a gap over fewer bins: "few bins"
 __all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "region_gap", "scan_region", "union_face", "PointSection", "band_points", "datum_words",
            "face_gap_project", "gap_summary", "local_normals_exact",
            "line_extent", "mean_plane", "on_mean_plane", "scan_plane",
-           "height_range", "moving_median", "pick_face", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
+           "height_range", "moving_median", "pick_face", "shown_points", "point_section", "reference_points", "scan_gap", "seen_count", "step_line", "thin", "words",
            "ZOOMS"]
 
 CUBE_MM = 1500.0  # the cube read around a pick (a side)
@@ -1036,6 +1036,18 @@ def plane_step_um(lo_um: float, hi_um: float, k: float, span_mm: float, *, plane
     return PLANE_STEPS_UM[-1]
 
 
+def shown_points(face: Face, gap: Gap) -> tuple[np.ndarray, str]:
+    """What the zoomed view draws of a scan (u, v, h above P) and which points they are: a scan with its
+    own pick of the face (S's pick for S) draws that pick's points, the points the fit used ("pick");
+    another its points within ±3 mm of P passing the local plane test ("band"). The gaps and the
+    legend's numbers are computed as before (S's reference numbers: its band points)."""
+    if gap.reference and len(face.uvh):
+        return face.uvh, "pick"
+    if "region" in gap.summary:
+        return gap.uvh, "pick"
+    return gap.uvh, "band"
+
+
 def thin(n: int, cap: int, key: str = "") -> np.ndarray:
     """At most ``cap`` of ``n`` indices (sorted), the same each time for the same key."""
     if n <= cap:
@@ -1277,8 +1289,9 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
     if ref is not None and "mad_um" in ref.summary:
         n, mad = ref.summary["n_points"], ref.summary["mad_um"]
         detail = (f"{face.scan}, the reference: {n:,} of its points on the face (within ±3 mm of the plane, normals "
-                  f"within 10°); mad of their heights from the plane {mad:.0f} µm. The plane is fitted to Mark's "
-                  f"pick ({face.n_points:,} points, mad {face.mad_um:.0f} µm).")
+                  f"within 10° and its local surface flat to 0.3 mm in 10 mm cells: the band points); mad of their "
+                  f"heights from the plane {mad:.0f} µm. The plane is fitted to Mark's pick ({face.n_points:,} points, "
+                  f"mad {face.mad_um:.0f} µm about it): the zoomed view draws the pick's points.")
     else:
         n, mad = face.n_points, face.mad_um
         detail = f"{face.scan}, the reference: Mark's pick of {n:,} points, mad {mad:.0f} µm about its plane."

@@ -740,3 +740,28 @@ def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
     slab = seen["other"].registered(np.eye(4))
     assert len(slab) > 90_000 and np.abs(slab[:, 2]).max() <= 10.0  # the plate is not read
     assert "other" in face.owners and all(not k.startswith("other") for k in cache.sizes())
+
+
+def test_the_zoomed_view_draws_the_picks_and_the_numbers_stay_the_band_points(tmp_path, monkeypatch):
+    """The zoomed view draws S's pick and another scan's own pick (the points the fits used), a scan
+    without a pick its band points; d, the gaps' numbers and S's reference numbers are computed as before
+    (S's reference: its band points, which the local plane test thins near the face's edges)."""
+    from cloudet.registration.face_gap import legend_entries, shown_points
+
+    rng = np.random.default_rng(46)
+    S = _half(rng, 200_000, 50.0)
+    S = np.vstack([S, np.c_[rng.uniform(40, 50, 20_000), rng.uniform(-150, 150, 20_000), rng.uniform(0.4, 2.5, 20_000)]])
+    fg = _project(tmp_path, monkeypatch, {"ref": S, "wide": _plane(rng, 200_000, z=0.1),
+                                          "far": _plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
+    face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide", "far"])
+    ref, wide, far = gaps["ref"], gaps["wide"], gaps["far"]
+    pts, what = shown_points(face, ref)
+    assert what == "pick" and pts is face.uvh and len(pts) == face.n_points != ref.summary["n_points"]
+    assert shown_points(face, wide)[1] == "pick" and shown_points(face, wide)[0] is wide.uvh
+    assert "far" in info["refused"] and shown_points(face, far)[1] == "band" and shown_points(face, far)[0] is far.uvh
+    # the numbers: from the band points (S) and each scan's own points, as computed
+    np.testing.assert_array_equal(wide.d, wide.h - face.h)
+    assert wide.summary["median_um"] == pytest.approx(float(np.median(wide.d[wide.has])) * 1e3)
+    rows, _ = legend_entries(face, gaps.values())
+    assert f"{ref.summary['n_points'] / 1e6:.2f} M points" in rows[0].short and "the band points" in rows[0].detail
+    assert "the zoomed view draws the pick's points" in rows[0].detail

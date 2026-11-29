@@ -2258,6 +2258,10 @@ def review_register(tmp: Path) -> None:
     d = np.asarray(cam_z.position) - np.asarray(cam_z.focal_point)
     assert abs(np.degrees(np.arctan2(d[2], np.hypot(d[0], d[1]))) - 30.0) < 1e-6 and cam_z.up == (0.0, 0.0, 1.0)
     assert _zoom_note(rp).endswith(f"height grid every {step:g} µm")
+    # the zoomed view draws the picks' points (S's, and b's / c's own picks), and says so
+    note = _zoom_note(rp)
+    assert f"a: " in note and "pick points" in note and "band points" not in note, note
+    assert any(n.startswith("a: ") and str(f"{len(rp.face.uvh):,}") in n for n in note.splitlines()), note
     # the height grid's spacing chosen ("every"): the planes drawn and the note follow
     def grid():
         return sorted(float(n[6:]) for n in rp.zoom.actors if n.startswith("plane_") and not n.startswith("plane_labels"))
