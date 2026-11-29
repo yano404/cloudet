@@ -483,32 +483,13 @@ def adjust(
 
     Every kind of observation is handled through :mod:`cloudet.registration.observations`.
     """
-    enabled = [s.id for s in scans.enabled()]
-    known = {s.id for s in scans.scans}
-    fixed = [s.id for s in scans.enabled() if s.fixed]
-    if not enabled:
-        raise ValueError("no enabled scans")
-    if photogrammetry_datum:  # the frame is held by an observation (build checks it can), no scan is fixed
-        fixed = []
-    elif not fixed:
-        raise ValueError("no enabled scan is fixed; the reference frame is undefined")
-    in_use = set(enabled)
-
-    observations = obs_mod.build(known, in_use, markers=markers, edges=edges, photogrammetry=photogrammetry,
+    enabled, known, fixed = _datum_scans(scans, photogrammetry_datum)
+    observations = obs_mod.build(known, set(enabled), markers=markers, edges=edges, photogrammetry=photogrammetry,
                                  default_sigma_mm=default_sigma_mm, photogrammetry_datum=photogrammetry_datum)
     sighted = [s for o in observations for s in o.sightings()]  # (scan, marker, x)
-
     class_keys = obs_mod.class_order(c for o in observations for c, _n, _d in o.classes())
     parent = {sub: up for o in observations for sub, up in o.parents().items()}  # a sub-class → the class it splits
-
-    by_marker: dict[str, set[str]] = {}
-    for s, m, _x in sighted:
-        by_marker.setdefault(m, set()).add(s)
-    hops = _hops(enabled, fixed, by_marker, observations, from_photo=photogrammetry_datum)
-    unlinked = [s for s in enabled if s not in hops]
-    if unlinked:
-        to = "the photogrammetry" if photogrammetry_datum else "a fixed scan"
-        raise UndeterminedScans(f"scans not linked to {to}: {', '.join(unlinked)}", unlinked)
+    hops = _linked(enabled, fixed, sighted, observations, photogrammetry_datum)
 
     centers_xyz = _centers(enabled, sighted, centers)
     if origin is None:
@@ -516,127 +497,26 @@ def adjust(
         o = np.mean(pts, axis=0) if pts else np.zeros(3)
     else:
         o = np.asarray(origin, dtype=np.float64)
-
-    free = [s for s in enabled if s not in set(fixed)]
-    scan_col = {s: 6 * i for i, s in enumerate(free)}
-    marker_names = list(dict.fromkeys(m for _, m, _ in sighted))
-    marker_col = {m: 6 * len(free) + 3 * i for i, m in enumerate(marker_names)}
-    n = 6 * len(free) + 3 * len(marker_names)
-    extra_names = []
-    for ob in observations:  # each kind's own unknowns (the photogrammetry's similarity) after the markers
-        ob.start(o, n)
-        n += ob.extra_width()
-        extra_names += ob.extra_names()
-
-    T = {s: np.eye(4) for s in enabled}
-    if initial_transforms is not None and not photogrammetry_datum:
-        for s in free:  # the fixed scans stay at the identity
-            if s in initial_transforms:
-                T[s] = pose_in_shifted_frames(np.asarray(initial_transforms[s], dtype=np.float64), o)
-    X = {}
-    for m in marker_names:  # each marker where its observations put it, moved by their scans' start
-        X[m] = np.mean([T[ss][:3, :3] @ (x - o) + T[ss][:3, 3] for ss, mm, x in sighted if mm == m], axis=0)
+    free, scan_col, marker_names, marker_col, n, extra_names = _unknowns(enabled, fixed, sighted, observations, o)
+    T, X = _start(enabled, free, marker_names, sighted, o,
+                  None if photogrammetry_datum else initial_transforms)
 
     held = {c for c in class_keys if c in fixed_variance or parent.get(c) in fixed_variance}
     scale = {c: float((initial_weights or {}).get(c, 1.0)) if variance_components and c not in held else 1.0
              for c in class_keys}
     sol = obs_mod.Solution(o, T, X, scan_col, marker_col, scale, n)
-    counts = {c: 0 for c in class_keys}
-    dofs = {c: 0 for c in class_keys}
-    for ob in observations:
-        for c, count, dof in ob.classes():
-            counts[c] += count
-            dofs[c] += dof
-    iterations = 0
-    converged = False
-    stats: dict[str, ClassStats] = {}
-    Ninv = np.zeros((n, n))
-
-    for _round in range(20 if variance_components else 1):
-        converged = n == 0
-        for _ in range(max_iterations if n else 0):
-            iterations += 1
-            N, b, _, _ = _normal_equations(n, observations, sol)
-            if iterations == 1:  # the structure, not the weights, decides it: scaling the classes keeps it
-                _check_singular(N, free, marker_names, extra_names)
-            delta = np.linalg.solve(N, -b)
-            for s, c in scan_col.items():
-                T[s] = twist_retract(delta[c : c + 6]) @ T[s]
-            for m, c in marker_col.items():
-                X[m] = X[m] + delta[c : c + 3]
-            for ob in observations:
-                ob.update(delta)
-            if float(np.max(np.abs(delta))) < tol:
-                converged = True
-                break
-
-        N, b, Nc, chi = _normal_equations(n, observations, sol)
-        Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
-        factors = {}
-        for c in class_keys:
-            red = dofs[c] - float(np.trace(Ninv @ Nc[c])) if n else float(dofs[c])
-            vf = chi[c] / red if red > 1e-9 else float("nan")
-            factors[c] = vf
-            stats[c] = ClassStats(
-                count=counts[c],
-                dof=dofs[c],
-                chi2=chi[c],
-                redundancy=red,
-                variance_factor=vf / scale[c] if np.isfinite(vf) else vf,
-                weight_scale=scale[c],
-            )
-        if not variance_components:
-            break
-        done = True
-        for c, vf in factors.items():
-            if c in fixed_variance or parent.get(c) in fixed_variance:
-                continue
-            if np.isfinite(vf) and vf > 0 and stats[c].redundancy > 0.5:
-                if abs(vf - 1.0) > 1e-3:
-                    done = False
-                scale[c] = scale[c] / vf
-        if done:
-            break
+    iterations, converged, stats, Ninv = _solve(
+        observations, sol, class_keys, held, variance_components=variance_components,
+        max_iterations=max_iterations, tol=tol, names=(free, marker_names, extra_names))
     sol.Ninv = Ninv
 
     total_chi = sum(s.chi2 for s in stats.values())
     total_red = sum(s.redundancy for s in stats.values())
     sigma0_sq = total_chi / total_red if total_red > 1e-9 else float("nan")
-
     transforms = {s: pose_from_shifted_frames(T[s], o) for s in enabled}
     marker_xyz = {m: X[m] + o for m in marker_names}
-
-    scan_diag = {}
-    for s in enabled:
-        Ts = transforms[s]
-        c = centers_xyz.get(s)
-        c = o if c is None else c
-        disp = Ts[:3, :3] @ c + Ts[:3, 3] - c  # the photogrammetry frame: in the solving frame (without the move)
-        rot = float(np.linalg.norm(so3_log(Ts[:3, :3])))
-        if s in scan_col:
-            k = scan_col[s]
-            Q = Ninv[k : k + 6, k : k + 6]
-            A = np.eye(6)
-            A[3:, :3] = -skew(c - o)
-            Qc = A @ Q @ A.T
-            wt, vt = np.linalg.eigh(Qc[3:, 3:])
-            wr = np.linalg.eigvalsh(Qc[:3, :3])
-            t_std = float(np.sqrt(max(wt[-1], 0.0)))
-            t_dir = vt[:, -1]
-            r_std = float(np.sqrt(max(wr[-1], 0.0)))
-        else:
-            t_std, t_dir, r_std = 0.0, np.zeros(3), 0.0
-        scan_diag[s] = ScanDiagnostics(
-            scan=s,
-            fixed=s in set(fixed),
-            hops=hops[s],
-            center=np.asarray(c, dtype=np.float64),
-            displacement=disp,
-            rotation_rad=rot,
-            translation_std_max_mm=t_std,
-            translation_weak_direction=t_dir,
-            rotation_std_max_rad=r_std,
-        )
+    scan_diag = {s: _scan_diagnostics(s, transforms[s], centers_xyz.get(s), o, scan_col, Ninv, s in set(fixed), hops[s])
+                 for s in enabled}
 
     # the photogrammetry frame: solved with the similarity held at G (photogrammetry → solving frame);
     # every result is moved by G⁻¹ (a rotation of the covariance about the moved origin)
@@ -644,30 +524,23 @@ def adjust(
              None)
     Rg = np.eye(3) if G is None else G[:3, :3]
     G_inv = np.eye(4) if G is None else np.linalg.inv(G)
-    o_out = G_inv[:3, :3] @ o + G_inv[:3, 3]
     ctx = {"observations": [], "edges": [], "photogrammetry": None,
            "normals": [nm for ob in observations for nm in ob.normals(sol)]}
     for ob in observations:
         lin = ob.linearize(sol) if ob.classes() else None
         tests = obs_mod.quick_tests(lin, Ninv) if lin is not None else []
         ob.report(sol, tests, Rg, ctx)
-
     if G is not None:
         transforms = {s: G_inv @ Ts for s, Ts in transforms.items()}
         marker_xyz = {m: G_inv[:3, :3] @ xm + G_inv[:3, 3] for m, xm in marker_xyz.items()}
         scan_diag = {s: replace(d, translation_weak_direction=Rg.T @ d.translation_weak_direction)
                      for s, d in scan_diag.items()}
-        A = np.zeros((n, n))  # each scan's twist and each marker's correction turned by Rgᵀ
-        for c in scan_col.values():
-            A[c : c + 3, c : c + 3] = A[c + 3 : c + 6, c + 3 : c + 6] = Rg.T
-        for c in marker_col.values():
-            A[c : c + 3, c : c + 3] = Rg.T
-        Ninv = A @ Ninv @ A.T
+        Ninv = _turned_covariance(Ninv, Rg, scan_col, marker_col)
 
     return Adjustment(
         transforms=transforms,
         markers=marker_xyz,
-        origin=o_out,
+        origin=G_inv[:3, :3] @ o + G_inv[:3, 3],
         iterations=iterations,
         converged=converged,
         sigma0_sq=sigma0_sq,
@@ -682,6 +555,149 @@ def adjust(
         solution=sol,
         kinds=observations,
     )
+
+
+def _datum_scans(scans: ScanSet, photogrammetry_datum: bool) -> tuple[list[str], set[str], list[str]]:
+    """The enabled scans, every scan's id, and the fixed scans (none when the photogrammetry holds the
+    frame: an observation holds it, which ``build`` checks)."""
+    enabled = [s.id for s in scans.enabled()]
+    known = {s.id for s in scans.scans}
+    fixed = [s.id for s in scans.enabled() if s.fixed]
+    if not enabled:
+        raise ValueError("no enabled scans")
+    if photogrammetry_datum:
+        fixed = []
+    elif not fixed:
+        raise ValueError("no enabled scan is fixed; the reference frame is undefined")
+    return enabled, known, fixed
+
+
+def _linked(enabled, fixed, sighted, observations, photogrammetry_datum: bool) -> dict[str, int]:
+    """Each scan's hops to the datum (a fixed scan, or the photogrammetry); raises when one is not linked."""
+    by_marker: dict[str, set[str]] = {}
+    for s, m, _x in sighted:
+        by_marker.setdefault(m, set()).add(s)
+    hops = _hops(enabled, fixed, by_marker, observations, from_photo=photogrammetry_datum)
+    unlinked = [s for s in enabled if s not in hops]
+    if unlinked:
+        to = "the photogrammetry" if photogrammetry_datum else "a fixed scan"
+        raise UndeterminedScans(f"scans not linked to {to}: {', '.join(unlinked)}", unlinked)
+    return hops
+
+
+def _unknowns(enabled, fixed, sighted, observations, o):
+    """The unknowns' columns: each free scan's twist (6), each marker's position (3), then each kind's
+    own (the photogrammetry's similarity). Returns (free scans, scan columns, marker names, marker
+    columns, width, the kinds' unknowns' names)."""
+    free = [s for s in enabled if s not in set(fixed)]
+    scan_col = {s: 6 * i for i, s in enumerate(free)}
+    marker_names = list(dict.fromkeys(m for _, m, _ in sighted))
+    marker_col = {m: 6 * len(free) + 3 * i for i, m in enumerate(marker_names)}
+    n = 6 * len(free) + 3 * len(marker_names)
+    extra_names = []
+    for ob in observations:
+        ob.start(o, n)
+        n += ob.extra_width()
+        extra_names += ob.extra_names()
+    return free, scan_col, marker_names, marker_col, n, extra_names
+
+
+def _start(enabled, free, marker_names, sighted, o, initial_transforms):
+    """The starting poses (the identity, or ``initial_transforms`` for the free scans) in the frames
+    shifted to ``o``, and each marker where its observations put it from those poses."""
+    T = {s: np.eye(4) for s in enabled}
+    for s in free if initial_transforms is not None else ():  # the fixed scans stay at the identity
+        if s in initial_transforms:
+            T[s] = pose_in_shifted_frames(np.asarray(initial_transforms[s], dtype=np.float64), o)
+    X = {m: np.mean([T[ss][:3, :3] @ (x - o) + T[ss][:3, 3] for ss, mm, x in sighted if mm == m], axis=0)
+         for m in marker_names}
+    return T, X
+
+
+def _solve(observations, sol, class_keys, held, *, variance_components, max_iterations, tol, names):
+    """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
+    (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.
+    Returns (iterations, converged, each class's statistics, the inverse normal matrix)."""
+    n, T, X = sol.n, sol.T, sol.X
+    counts = {c: 0 for c in class_keys}
+    dofs = {c: 0 for c in class_keys}
+    for ob in observations:
+        for c, count, dof in ob.classes():
+            counts[c] += count
+            dofs[c] += dof
+    iterations, converged = 0, False
+    stats: dict[str, ClassStats] = {}
+    Ninv = np.zeros((n, n))
+    for _round in range(20 if variance_components else 1):
+        converged = n == 0
+        for _ in range(max_iterations if n else 0):
+            iterations += 1
+            N, b, _, _ = _normal_equations(n, observations, sol)
+            if iterations == 1:  # the structure, not the weights, decides it: scaling the classes keeps it
+                _check_singular(N, *names)
+            delta = np.linalg.solve(N, -b)
+            for s, c in sol.scan_col.items():
+                T[s] = twist_retract(delta[c : c + 6]) @ T[s]
+            for m, c in sol.marker_col.items():
+                X[m] = X[m] + delta[c : c + 3]
+            for ob in observations:
+                ob.update(delta)
+            if float(np.max(np.abs(delta))) < tol:
+                converged = True
+                break
+
+        N, b, Nc, chi = _normal_equations(n, observations, sol)
+        Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
+        factors = {}
+        for c in class_keys:
+            red = dofs[c] - float(np.trace(Ninv @ Nc[c])) if n else float(dofs[c])
+            vf = chi[c] / red if red > 1e-9 else float("nan")
+            factors[c] = vf
+            stats[c] = ClassStats(count=counts[c], dof=dofs[c], chi2=chi[c], redundancy=red,
+                                  variance_factor=vf / sol.scale[c] if np.isfinite(vf) else vf,
+                                  weight_scale=sol.scale[c])
+        if not variance_components:
+            break
+        done = True
+        for c, vf in factors.items():
+            if c in held:
+                continue
+            if np.isfinite(vf) and vf > 0 and stats[c].redundancy > 0.5:
+                if abs(vf - 1.0) > 1e-3:
+                    done = False
+                sol.scale[c] = sol.scale[c] / vf
+        if done:
+            break
+    return iterations, converged, stats, Ninv
+
+
+def _scan_diagnostics(s, Ts, centre, o, scan_col, Ninv, fixed: bool, hops: int) -> ScanDiagnostics:
+    """How far scan ``s`` moved at its centre, and its weakest translation and rotation (1σ)."""
+    c = o if centre is None else centre
+    disp = Ts[:3, :3] @ c + Ts[:3, 3] - c  # the photogrammetry frame: in the solving frame (without the move)
+    rot = float(np.linalg.norm(so3_log(Ts[:3, :3])))
+    t_std, t_dir, r_std = 0.0, np.zeros(3), 0.0
+    if s in scan_col:
+        k = scan_col[s]
+        A = np.eye(6)
+        A[3:, :3] = -skew(c - o)
+        Qc = A @ Ninv[k : k + 6, k : k + 6] @ A.T  # the twist about the scan's centre
+        wt, vt = np.linalg.eigh(Qc[3:, 3:])
+        wr = np.linalg.eigvalsh(Qc[:3, :3])
+        t_std, t_dir, r_std = float(np.sqrt(max(wt[-1], 0.0))), vt[:, -1], float(np.sqrt(max(wr[-1], 0.0)))
+    return ScanDiagnostics(scan=s, fixed=fixed, hops=hops, center=np.asarray(c, dtype=np.float64),
+                           displacement=disp, rotation_rad=rot, translation_std_max_mm=t_std,
+                           translation_weak_direction=t_dir, rotation_std_max_rad=r_std)
+
+
+def _turned_covariance(Ninv, Rg, scan_col, marker_col):
+    """The covariance with each scan's twist and each marker's correction turned by Rgᵀ."""
+    A = np.zeros(Ninv.shape)
+    for c in scan_col.values():
+        A[c : c + 3, c : c + 3] = A[c + 3 : c + 6, c + 3 : c + 6] = Rg.T
+    for c in marker_col.values():
+        A[c : c + 3, c : c + 3] = Rg.T
+    return A @ Ninv @ A.T
 
 
 def _normal_equations(n, observations, sol):
