@@ -622,7 +622,7 @@ def _run_face_gap(argv: list[str]) -> int:
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)
         files = save_pictures(face, gaps.values(), args.out, colours=colours, along=along, at_mm=at, band_mm=args.band,
                               smooth_mm=args.smooth, k=args.k,
-                              stem=f"face_{args.scan}_{'_'.join(s for s in gaps if s != args.scan)}")
+                              stem=f"face_{args.scan}_{'_'.join(s for s, g in gaps.items() if s != args.scan and 'median_um' in g.summary)}")
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

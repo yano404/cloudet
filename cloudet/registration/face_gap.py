@@ -1233,6 +1233,7 @@ class LegendEntry:
     short: str
     detail: str
     warn: bool = False
+    pairs: str = ""  # its one-to-one gaps to the other scans, short ("vs scan_2 −146 · vs scan_3 −125")
 
 
 def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
@@ -1261,12 +1262,13 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
                         + (f", 1σ {q['sigma_delta_um']:.0f} µm" if "sigma_delta_um" in q else "")
                         for t, q in s.get("pairs", {}).items())
         few = " Few bins: the number is not reliable." if s["few_bins"] else ""
+        brief = " · ".join(f"vs {t} {q['median_um']:+.0f}" for t, q in s.get("pairs", {}).items())
         rows.append(LegendEntry(
             g.scan, short,
             f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its height "
             f"minus the median of the other scans' heights in the same {face.bin_mm:g} mm bin. Its heights: {pts}."
             f"{sig}{few}\nOne to one (its height minus the other's, the median over their common bins):{pairs}",
-            warn=bool(s["few_bins"])))
+            warn=bool(s["few_bins"]), pairs=brief))
     return rows, unseen
 
 
@@ -1309,7 +1311,14 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
         r = face.seed - face.origin
         at_mm = float(r @ (face.v if along == "u" else face.u))
     sec = point_section(face, gaps, along=along, at_mm=at_mm, band_mm=band_mm, smooth_mm=smooth_mm)
-    legend = legend_rows(face, gaps)
+    seeing = [g for g in gaps if "median_um" in g.summary]
+    legend = legend_rows(face, seeing)  # the scans that do not see the face: counted, not listed
+    n_unseen = len(gaps) - len(seeing)
+    if n_unseen:
+        legend.append(("", f"{n_unseen} other scan{'s' if n_unseen > 1 else ''} shown do{'' if n_unseen > 1 else 'es'} "
+                           "not see this face", False))
+    gaps = seeing + [g for g in gaps if g not in seeing and len(g.uvh)]
+    order = [g.scan for g in gaps]
     files = []
     b = face.bin_mm
     lo_u, hi_u = face.bins_i.min() * b, (face.bins_i.max() + 1) * b

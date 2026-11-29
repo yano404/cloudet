@@ -2225,11 +2225,34 @@ def review_register(tmp: Path) -> None:
     assert set(rp.face.owners) == owners and len(rp.face.bins_i) == union_bins
     # the zoomed view draws every scan; a legend row draws that scan strong (the others faint) and its d on the map
     assert {"p_a", "p_b", "p_c"} == {n for n in rp.zoom.actors if n.startswith("p_")}
-    assert "max − min" in rp._proj_bar.axis.labelText
+    # every legend row shows its one-to-one gaps (second line), without hovering
+    legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
+    assert "vs a +4" in legend["b"].text() and "vs b -4" in legend["a"].text() and "vs c" in legend["b"].text()
+
+    def section_now():
+        sec = rp.current_section("u")
+        return (rp.cross_u, rp.cross_v, {k: v[0].tolist() for k, v in sec.points.items()})
+
+    # the 2D map: "scans" (default) where each scan's picks are; "gaps": the spread, or the chosen scan's d
+    before = section_now()
+    assert rp.map_mode == "scans" and rp.map_drawn[0] == "scans"
+    assert rp.map_drawn[1] == {s: int(rp.face.owners[s].sum()) for s in "abc"}
+    assert rp._proj_bar is None or not rp._proj_bar.isVisible()
+    rp.map_combo.setCurrentIndex(rp.map_combo.findData("gaps"))
+    assert rp.map_mode == "gaps" and rp.map_drawn[:2] == ("gaps", None) and rp._proj_bar.isVisible()
+    from cloudet.registration.face_gap import spread_per_bin
+
+    np.testing.assert_array_equal(rp.map_drawn[2], spread_per_bin(rp.drawn_gaps()) * 1e3)
+    assert "max − min" in rp._proj_bar.axis.labelText, rp._proj_bar.axis.labelText
+    assert section_now()[:2] == before[:2] and section_now()[2] == before[2], (section_now()[:2], before[:2])
     rp.choose("b")
     op = {s: rp.zoom.actors[f"p_{s}"].GetProperty().GetOpacity() for s in "abc"}
     assert rp.focus == "b" and op["b"] == 1.0 and op["a"] < 0.5 and op["c"] < 0.5, op
-    assert "b: d" in rp._proj_bar.axis.labelText
+    assert rp.map_drawn[1] == "b" and "b: d" in rp._proj_bar.axis.labelText
+    np.testing.assert_array_equal(rp.map_drawn[2], rp.gaps["b"].d * 1e3)
+    rp.set_map_mode("scans")  # the chosen scan strong on the scans' map; the cross and the sections stay
+    assert rp.map_drawn[0] == "scans" and not rp._proj_bar.isVisible() and section_now() == before
+    assert rp.map_combo.currentData() == "scans"
     rp.choose("b")  # again: every scan alike
     assert rp.focus is None and all(rp.zoom.actors[f"p_{s}"].GetProperty().GetOpacity() == 1.0 for s in "abc")
     rp.choose("b")

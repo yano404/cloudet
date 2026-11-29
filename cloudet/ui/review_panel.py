@@ -149,6 +149,7 @@ class ReviewPanel:
     _restore_camera = None
     zoom = None  # the second 3D view (pyvistaqt)
     proj_plot = None
+    map_combo = None
     _proj_bar = None  # the 2D map's colour scale
     section_plot = None
     last_info = None  # the last computation's info (what was read, how, how long)
@@ -161,6 +162,8 @@ class ReviewPanel:
         self.cross_u = 0.0  # the cross on the face (mm): the vertical section's line is at u = cross_u,
         self.cross_v = 0.0  # the horizontal section's at v = cross_v
         self.focus = None  # the scan chosen in the legend: drawn strong (the others faint), its d on the 2D map
+        self.map_mode = "scans"  # the 2D map: "scans" (where each scan's points are) or "gaps" (spread, or d)
+        self.map_drawn: tuple = ()  # what the 2D map draws now (for tests): ("scans", {scan: bins}) / ("gaps", None | scan)
         self.show_planes = True  # the zoomed view: planes parallel to P at round heights
         self.plane_step_um = None  # their spacing (None: chosen from the heights and k)
         self.band_mm = 1.0
@@ -847,9 +850,20 @@ class ReviewPanel:
         return left
 
     def _build_map_controls(self) -> QHBoxLayout:
-        """Above the 2D map: the section lines' steps, the band and the median's length."""
+        """Above the 2D map: what it shows (scans | gaps), the section lines' steps, the band and the
+        median's length."""
         ph = QHBoxLayout()
         ph.setSpacing(4)
+        ph.addWidget(QLabel("map"))
+        self.map_combo = QComboBox()
+        self.map_combo.addItem("scans", "scans")
+        self.map_combo.addItem("gaps", "gaps")
+        self.map_combo.setToolTip("scans: where each scan's points are (its pick, or its points on the face), in its "
+                                  "colour; gaps: how far the scans lie apart in each bin (max − min), or the chosen "
+                                  "scan's gaps to the others")
+        self.map_combo.currentIndexChanged.connect(
+            lambda _i: self.win.guard(lambda: self.set_map_mode(self.map_combo.currentData()), busy=False))
+        ph.addWidget(self.map_combo)
         ph.addStretch(1)
         for text, axis, delta, tip in (("▲", "v", +1, "Move the horizontal line 5 mm up"),
                                        ("▼", "v", -1, "Move the horizontal line 5 mm down"),
@@ -997,6 +1011,15 @@ class ReviewPanel:
     def _legend_clicked(self, item) -> None:
         self.choose(item.data(Qt.UserRole))
 
+    def set_map_mode(self, mode: str) -> None:
+        """The 2D map: "scans" or "gaps" (the cross and the sections stay)."""
+        self.map_mode = "gaps" if mode == "gaps" else "scans"
+        if self.map_combo is not None and self.map_combo.currentData() != self.map_mode:
+            self.map_combo.blockSignals(True)
+            self.map_combo.setCurrentIndex(self.map_combo.findData(self.map_mode))
+            self.map_combo.blockSignals(False)
+        self._draw_proj()
+
     def choose(self, sid) -> None:
         """A legend row's click: that scan drawn strong (the others faint) and its d on the 2D map; the same
         row again: every scan alike, the spread on the map."""
@@ -1141,9 +1164,53 @@ class ReviewPanel:
             plot.addItem(img)
             return img
 
+        self._proj_items = [image(np.ones(len(i), dtype=bool), "#e3e3e3", 1.0)]  # the range
+        if self.map_mode == "scans":
+            self._draw_map_scans(image)
+        else:
+            self._draw_map_gaps(plot, ni, nj, rect)
+        for at, orient, angle in ((self.cross_v, "horizontal", 0), (self.cross_u, "vertical", 90)):  # the cross
+            plot.addItem(pg.LinearRegionItem(values=(at - self.band_mm, at + self.band_mm), orientation=orient,
+                                             movable=False, brush=pg.mkBrush(0, 0, 0, 50),
+                                             pen=pg.mkPen((0, 0, 0, 140), width=1)))
+            plot.addItem(pg.InfiniteLine(pos=at, angle=angle, pen=pg.mkPen("k", width=1)))
+        plot.addItem(pg.ScatterPlotItem([0.0], [0.0], symbol="+", size=12, pen=pg.mkPen("k", width=1.5)))
+        grid = pg.GridItem(textPen=None)
+        grid.setTickSpacing(x=[50.0, 5.0], y=[50.0, 5.0])
+        grid.setPen(pg.mkPen((0, 0, 0, 40)))
+        plot.addItem(grid)
+        plot.setRange(xRange=(i.min() * b - 10, (i.max() + 1) * b + 10), yRange=(j.min() * b - 10, (j.max() + 1) * b + 10),
+                      padding=0)
+
+    def _map_bins(self, g) -> np.ndarray:
+        """The bins where a scan's points are: its pick's (owners), else the bins where it has a height."""
+        m = self.face.owners.get(g.scan)
+        return m if m is not None else np.isfinite(g.h)
+
+    def _draw_map_scans(self, image) -> None:
+        """Where each scan's points are, in its colour, pale and laid over each other (overlaps darker);
+        the chosen scan strong, the others fainter."""
+        if self._proj_bar is not None:
+            self._proj_bar.setVisible(False)
+        painted = {}
+        for g in self.drawn_gaps():
+            m = self._map_bins(g)
+            if not m.any():
+                continue
+            alpha = 0.25 if self.focus is None else (0.65 if g.scan == self.focus else 0.07)
+            self._proj_items.append(image(m, self.colour(g.scan), alpha))
+            painted[g.scan] = int(m.sum())
+        self.map_drawn = ("scans", painted)
+
+    def _draw_map_gaps(self, plot, ni: int, nj: int, rect) -> None:
+        """How far the scans lie apart in each bin (max − min, µm), or the chosen scan's d (µm, 0 in the
+        middle), with a colour scale."""
+        import pyqtgraph as pg
+
         from cloudet.registration.face_gap import spread_per_bin
 
-        self._proj_items = [image(np.ones(len(i), dtype=bool), "#e3e3e3", 1.0)]  # the range
+        f = self.face
+        i, j = f.bins_i, f.bins_j
         g = self.gaps.get(self.focus) if self.focus is not None else None
         if g is not None:  # the chosen scan's d: its height minus the median of the others' (µm)
             values, title, cmap = g.d * 1e3, f"{g.scan}: d (µm)", pg.colormap.get("CET-D1")
@@ -1166,18 +1233,9 @@ class ReviewPanel:
             self._proj_bar.setColorMap(cmap)
             self._proj_bar.setLevels(levels)
             self._proj_bar.axis.setLabel(title)
-        for at, orient, angle in ((self.cross_v, "horizontal", 0), (self.cross_u, "vertical", 90)):  # the cross
-            plot.addItem(pg.LinearRegionItem(values=(at - self.band_mm, at + self.band_mm), orientation=orient,
-                                             movable=False, brush=pg.mkBrush(0, 0, 0, 50),
-                                             pen=pg.mkPen((0, 0, 0, 140), width=1)))
-            plot.addItem(pg.InfiniteLine(pos=at, angle=angle, pen=pg.mkPen("k", width=1)))
-        plot.addItem(pg.ScatterPlotItem([0.0], [0.0], symbol="+", size=12, pen=pg.mkPen("k", width=1.5)))
-        grid = pg.GridItem(textPen=None)
-        grid.setTickSpacing(x=[50.0, 5.0], y=[50.0, 5.0])
-        grid.setPen(pg.mkPen((0, 0, 0, 40)))
-        plot.addItem(grid)
-        plot.setRange(xRange=(i.min() * b - 10, (i.max() + 1) * b + 10), yRange=(j.min() * b - 10, (j.max() + 1) * b + 10),
-                      padding=0)
+        self._proj_bar.axis.setLabel(title)
+        self._proj_bar.setVisible(True)
+        self.map_drawn = ("gaps", None if g is None else g.scan, values)
 
     def _share_ranges(self) -> None:
         """The horizontal section's u and the vertical one's v: the projection's."""
@@ -1259,7 +1317,8 @@ class ReviewPanel:
                         "of the other scans' heights there.")
         lst.addItem(head)
         for e in rows:
-            it = QListWidgetItem(_swatch(self.colour(e.scan)), f"{e.scan}  {e.short}")
+            text = f"{e.scan}  {e.short}" + (f"\n    {e.pairs} µm" if e.pairs else "")  # one to one: always shown
+            it = QListWidgetItem(_swatch(self.colour(e.scan)), text)
             it.setData(Qt.UserRole, e.scan)
             it.setToolTip(e.detail + ("\nClick again: every scan alike." if e.scan == self.focus else
                                       "\nClick: draw it strong (the others faint) and its gaps on the 2D map."))
