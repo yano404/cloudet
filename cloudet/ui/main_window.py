@@ -42,6 +42,7 @@ from cloudet.project import load_manifest, load_settings
 from cloudet.reduction import ReductionSession
 from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.workers import Worker
+from cloudet.ui.widgets import SEPARATOR_STYLE
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.across_scans_panel import AcrossScansPanel
@@ -110,6 +111,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.view_frame: RigidFrame | None = None
 
         self.setWindowTitle(f"cloudet - {self.project_dir.name}")
+        self.setStyleSheet(SEPARATOR_STYLE)  # the docks' borders: easier to grab and drag
         self.resize(1760, 980)
 
         # --- 3D view -----------------------------------------------------

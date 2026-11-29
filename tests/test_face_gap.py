@@ -778,3 +778,45 @@ def test_with_one_scan_off_only_its_d_is_large(tmp_path, monkeypatch):
     assert gaps["d"].summary["times_sigma"] > 3.0 > max(gaps[s].summary["times_sigma"] for s in "abc")
     spread = spread_per_bin(gaps.values())
     assert np.nanmedian(spread) * 1e3 == pytest.approx(300.0, abs=10.0)
+
+
+def _tilted(rng, n, x0, x1, z=0.0, noise=0.01):
+    """Points of the plane h = 1e-3 x + 2e-3 y (+ z) over x in [x0, x1], y in ±150 mm."""
+    xy = np.c_[rng.uniform(x0, x1, n), rng.uniform(-150, 150, n)]
+    return np.c_[xy, z + 1e-3 * xy[:, 0] + 2e-3 * xy[:, 1] + rng.normal(0, noise, n)]
+
+
+def test_p_is_the_plane_the_scans_lie_on_whatever_part_each_sees(tmp_path, monkeypatch):
+    """Scans on one tilted plane, each over another part of it: P is that plane (its normal and its place),
+    every scan's own plane lies on it (tilts 0) and the weighted mean of the tilts is 0."""
+    rng = np.random.default_rng(61)
+    fg = _project(tmp_path, monkeypatch, {"a": _tilted(rng, 150_000, -150, 40), "b": _tilted(rng, 150_000, -40, 150),
+                                          "c": _tilted(rng, 80_000, -100, 100)})
+    face, gaps, _ = fg.face_gap_project(tmp_path, "a", [0, 0, 0], DOWN, NORTH, ["b", "c"])
+    true_n = np.array([-1e-3, -2e-3, 1.0]) / np.linalg.norm([-1e-3, -2e-3, 1.0])
+    assert float(np.degrees(np.arccos(abs(face.n @ true_n)))) * np.pi / 180 * 1e6 < 20.0  # within 20 µrad
+    assert abs(float((face.origin - [0, 0, 0]) @ true_n)) < 0.005  # on the plane (5 µm)
+    for s in "abc":
+        assert max(abs(t) for t in face.plane_tilts[s]) < 0.05, (s, face.plane_tilts[s])  # mrad
+        assert abs(gaps[s].summary["median_um"]) < 5.0
+    w = dict(zip(face.datum, face.datum_weights))
+    for k in (0, 1):
+        assert abs(sum(w[s] * face.plane_tilts[s][k] for s in w)) < 1e-9
+
+
+def test_scans_shifted_parallel_leave_p_turned_as_their_plane(tmp_path, monkeypatch):
+    """The same tilted plane in every scan, each shifted along it by its own offset: P keeps the planes'
+    direction (the offsets move P, not turn it), whatever part each scan sees."""
+    rng = np.random.default_rng(62)
+    fg = _project(tmp_path, monkeypatch, {"a": _tilted(rng, 150_000, -150, 40, z=0.0),
+                                          "b": _tilted(rng, 150_000, -40, 150, z=0.3),
+                                          "c": _tilted(rng, 80_000, -100, 100, z=-0.2)})
+    face, gaps, _ = fg.face_gap_project(tmp_path, "a", [0, 0, 0], DOWN, NORTH, ["b", "c"])
+    true_n = np.array([-1e-3, -2e-3, 1.0]) / np.linalg.norm([-1e-3, -2e-3, 1.0])
+    assert float(np.arccos(min(1.0, abs(face.n @ true_n)))) * 1e6 < 20.0
+    assert gaps["b"].summary["pairs"]["a"]["median_um"] == pytest.approx(300.0, abs=5.0)
+    assert gaps["c"].summary["pairs"]["a"]["median_um"] == pytest.approx(-200.0, abs=5.0)
+    from cloudet.registration.face_gap import legend_entries
+
+    rows, _ = legend_entries(face, gaps.values())
+    assert all("Its own plane against P:" in e.detail and " mrad about u" in e.detail for e in rows)

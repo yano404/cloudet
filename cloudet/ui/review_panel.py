@@ -12,7 +12,7 @@
 * The Review dock (bottom), one quantity throughout: each point's height from the face's plane P.
   The pick's row; the zoomed 3D view (parallel projection, the normal always up on the screen, turned
   about it and looking down 0–30°; every scan's points at (u, v, k × h), the scan chosen in the legend
-  strong and the others faint; "heights ×k"; the "height grid"; ⤢ swaps it with the main view); the
+  strong and the others faint; "heights ×k"; the "height grid"); the
   2D map, twice its sections down and across (u and v at one scale; the spread between the scans per
   bin, or the chosen scan's d, with a colour scale; the cross: a click puts it there, ▲ ▼ ◀ ▶ move it);
   both sections always (every scan's points within ±band of the line, with a moving median per scan);
@@ -174,7 +174,6 @@ class ReviewPanel:
         self.candidates: list[dict] = []
         self.cand_i = 0
         self.pick = None  # (world point, view_dir, view_up) of the last pick
-        self.swapped = False
         self.message = ""
         self._cache = None  # CropCache (lazily)
         self._hidden: list = []
@@ -331,8 +330,6 @@ class ReviewPanel:
             self._fitted = False
         elif self._camera is not None:
             self._focus = self._focus_camera = None  # a Registration row's view ends with Register
-            if self.swapped:
-                self.set_swapped(False)
             self._restore_camera = self._camera
             self._camera = None
         self.win.view_inputs_changed()
@@ -759,7 +756,6 @@ class ReviewPanel:
         dock.setWidget(w)
         self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.win.review_dock = dock
-        dock.visibilityChanged.connect(lambda shown: None if shown or not self.swapped else self.set_swapped(False))
         dock.setVisible(False)
         self._show()
 
@@ -826,11 +822,6 @@ class ReviewPanel:
         self.bins_cb.setToolTip("Also draw each 5 mm bin's median height as a square")
         self.bins_cb.toggled.connect(lambda on: self.win.guard(lambda: self._bins_toggled(on), busy=False))
         zh.addWidget(self.bins_cb)
-        self.swap_btn = QPushButton("⤢")
-        self.swap_btn.setToolTip("Swap the zoomed view with the main 3D view")
-        self.swap_btn.setFixedWidth(36)
-        self.swap_btn.clicked.connect(lambda: self.win.guard(lambda: self.set_swapped(not self.swapped), busy=False))
-        zh.addWidget(self.swap_btn)
         self.zoom_controls = QWidget()
         self.zoom_controls.setObjectName("zoomControls")
         self.zoom_controls.setLayout(zh)
@@ -1053,27 +1044,6 @@ class ReviewPanel:
             return
         p = vb.mapSceneToView(ev.scenePos())
         self.select_at(float(p.x()), float(p.y()))
-
-    def set_swapped(self, on: bool) -> None:
-        """⤢: the zoomed view takes the main view's place (and back)."""
-        if on == self.swapped:
-            return
-        central = self.win.centralWidget().layout()
-        main = self.win.plotter
-        # out of both layouts first (adding a widget to a layout takes it from its old one), then across
-        big, small = (self.zoom, main) if on else (main, self.zoom)
-        for lay in (central, self.zoom_host_lay):
-            lay.removeWidget(main)
-            lay.removeWidget(self.zoom)
-        central.addWidget(big)
-        self.zoom_host_lay.addWidget(small)
-        main.show()  # a widget moved to another parent is hidden until shown
-        self.zoom.show()
-        self.swapped = on
-        self.swap_btn.setDown(on)
-        self._zoom_drawn = None
-        self._draw_zoom()
-        self.win.plotter.render()
 
     # ------------------------------------------------------------------ drawing the dock
 

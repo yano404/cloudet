@@ -18,6 +18,13 @@ from PySide6.QtWidgets import (
 
 from cloudet.ui.constants import GROUP_COLORS
 
+# The window's dock separators: a wider grab (the line between the docks stays thin: transparent until hovered)
+SEPARATOR_PX = 7
+SEPARATOR_STYLE = f"""
+QMainWindow::separator {{ width: {SEPARATOR_PX}px; height: {SEPARATOR_PX}px; background: transparent; }}
+QMainWindow::separator:hover {{ background: rgba(0, 0, 0, 38); }}
+"""
+
 UI_STYLE = """
 QFrame#card {
     background: palette(base);

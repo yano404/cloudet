@@ -2158,7 +2158,7 @@ def review_register(tmp: Path) -> None:
     frame and nothing else; P picks a face (no group is made), < > step to another scan's face, each
     shown scan's gap comes with its sign from the camera; every scan's points (S's too) are drawn with
     their heights from the plane; the projection moves the section; row / column, ▲ ▼, band, bins, ×k
-    and ⤢ work; Mark is as before."""
+    work; Mark is as before."""
     root = _pair_project(tmp)
     win = _window(root)
     win.resize(1440, 900)
@@ -2334,19 +2334,17 @@ def review_register(tmp: Path) -> None:
     assert rp.show_bins and "s_a" in rp.zoom.actors
     rp.k_combo.setCurrentIndex(rp.k_combo.findData(1000))
     assert rp.k == 1000
-    # ⤢: the zoomed view in the main view's place, and back
-    rp.swap_btn.click()
-    APP.processEvents()
-    assert rp.swapped and win.centralWidget().layout().indexOf(rp.zoom) >= 0
-    assert rp.zoom.isVisible() and win.plotter.isVisible()
-    assert rp.zoom.parentWidget() is win.centralWidget() and win.plotter.parentWidget() is rp.zoom_host
-    assert rp.zoom_host_lay.indexOf(win.plotter) >= 0 and rp.zoom_host_lay.count() == 1
-    rp.swap_btn.click()
-    APP.processEvents()
-    assert not rp.swapped and win.centralWidget().layout().indexOf(win.plotter) >= 0
-    assert rp.zoom.isVisible() and win.plotter.isVisible()
-    assert win.plotter.parentWidget() is win.centralWidget() and rp.zoom.parentWidget() is rp.zoom_host
-    assert win.centralWidget().layout().count() == 1 and rp.zoom_host_lay.count() == 1
+    assert not hasattr(rp, "swap_btn") and not hasattr(rp, "set_swapped")  # ⤢ is gone (v2.6)
+    # the docks' borders: 7 px to grab (macOS's own style gives 1–2 px), the line itself transparent until hovered
+    from PySide6.QtWidgets import QStyle
+
+    from cloudet.ui.widgets import SEPARATOR_PX
+
+    assert "QMainWindow::separator" in win.styleSheet()
+    assert win.style().pixelMetric(QStyle.PM_DockWidgetSeparatorExtent, None, win) == SEPARATOR_PX >= 6
+    gap = win.review_dock.geometry().top() - win.centralWidget().geometry().bottom() - 1
+    assert gap == SEPARATOR_PX, gap  # the separator between the main view and the Review dock below it
+    assert rp.zoom.parentWidget() is rp.zoom_host and win.centralWidget().layout().indexOf(win.plotter) >= 0
     # P on the same face moves the section only
     face = rp.face
     gp._on_pick(np.array([1000.0, 1040.0, 700.0]))

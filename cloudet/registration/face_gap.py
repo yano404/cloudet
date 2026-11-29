@@ -495,6 +495,8 @@ class Face:
     regions: dict = field(default_factory=dict)
     owners: dict = field(default_factory=dict)
     refused: dict = field(default_factory=dict)  # {scan: why its pick was not taken as this face}
+    # {scan: (its pick's plane against P: the turn about u, about v, in mrad)} (v2.6); the weighted mean is 0
+    plane_tilts: dict = field(default_factory=dict)
     base: "Face | None" = None
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
@@ -723,6 +725,11 @@ def common_face(base: Face, regions: dict, refused: dict | None = None, *, view_
         vd, up = -base.n, base.v
     n, u, v = _axes(n_w, None, vd, up)
     origin = centroid - float((centroid - on_p) @ n) * n
+    tilts = {}
+    for sid, (nrm, _h0) in planes.items():  # each scan's plane against P: a slope dh/dv is a turn about u
+        nw = nrm @ axes
+        nw = nw if nw @ n > 0 else -nw
+        tilts[sid] = (float(-(nw @ v) / (nw @ n)) * 1e3, float(-(nw @ u) / (nw @ n)) * 1e3)
 
     def moved(uvh):
         r = base.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - origin
@@ -742,7 +749,7 @@ def common_face(base: Face, regions: dict, refused: dict | None = None, *, view_
     return Face(root.scan, root.seed, origin, n, u, v, b, root.n_points, root.mad_um, root.beyond,
                 (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, np.full(len(keys), np.nan), picks[base.scan], root.index,
                 (np.asarray(vd, float), np.asarray(up, float)), tuple(planes), tuple(w[sid] for sid in planes),
-                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root)
+                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts)
 
 
 def scan_heights(face: Face, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:
@@ -1262,6 +1269,10 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
                         + (f", 1σ {q['sigma_delta_um']:.0f} µm" if "sigma_delta_um" in q else "")
                         for t, q in s.get("pairs", {}).items())
         few = " Few bins: the number is not reliable." if s["few_bins"] else ""
+        if g.scan in face.plane_tilts:
+            tu, tv = face.plane_tilts[g.scan]
+            few += (f" Its own plane against P: {tu:+.2f} mrad about u, {tv:+.2f} mrad about v (P is the mean of the "
+                    f"scans' planes; × k in the zoomed view, 1 mrad looks like {np.degrees(np.arctan(0.1)):.0f}° at ×100).")
         brief = " · ".join(f"vs {t} {q['median_um']:+.0f}" for t, q in s.get("pairs", {}).items())
         rows.append(LegendEntry(
             g.scan, short,
