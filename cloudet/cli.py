@@ -640,6 +640,14 @@ def _run_face_gap(argv: list[str]) -> int:
             print(f"  {s}: {m.get('note', '')}")
     for s, why in info["skipped"].items():
         print(f"  {s}: left out ({why})")
+    picks = {face.scan: (gaps[face.scan].summary.get("region") if face.scan in gaps else None), **info.get("regions", {})}
+    if len(face.owners) > 1:
+        print(f"range: the union of the picks of {', '.join(picks)} ({len(face.bins_i):,} bins)")
+    for s, r in picks.items():
+        if r:
+            print(f"  {s}'s pick: {r['bins']:,} bins, {r['points']:,} points, mad {r['mad_um']:.0f} µm")
+    for s, why in info.get("refused", {}).items():
+        print(f"  {s}'s pick not used: {why}")
     print(f"{dt:.1f} s; read " + ", ".join(f"{k} ({v})" for k, v in info["read"].items())
           + ("; not read (display points on the face: " + ", ".join(f"{k} {n}" for k, n in info["screen"].items()
                                                                      if k not in info["read"]) + ")"

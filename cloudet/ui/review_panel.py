@@ -659,7 +659,8 @@ class ReviewPanel:
         if S not in self.registered():
             raise UserError(f"{S} is not registered: it cannot be picked")
         others = [s for s in self.shown() if s != S and s in self.registered()]
-        if self._s_face is not None and all(s in self._s_gaps for s in [S, *others]):
+        gone = self._s_face is not None and any(s not in others for s in self._s_face.regions)  # its pick widens the range
+        if self._s_face is not None and not gone and all(s in self._s_gaps for s in [S, *others]):
             self._derive()  # the scans shown changed: the mean plane is theirs
             self._show()
             return
@@ -673,9 +674,16 @@ class ReviewPanel:
         import time
 
         t_start = time.perf_counter()
+        step = {"text": ""}
+
+        def told(text: str) -> None:  # from the worker thread: only a str is set
+            step["text"] = f"{S}: {text}"
+
         try:
             face, new, info = self.win.compute_with_pump(
-                lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps, display=display))
+                lambda: face_gap_project(root, S, x, vd, up, others, cache=cache, face=face, gaps=gaps, display=display,
+                                         progress=told),
+                progress=lambda: step["text"])
         except ValueError as e:
             self._set_base(None, {})
             self.message = str(e)
@@ -690,14 +698,19 @@ class ReviewPanel:
             self._zoom_camera_set = False
             self.compare = None
         self._s_face = face
-        self._s_gaps.update(new)
+        self._s_gaps = dict(new)  # the range may have changed: every gap is the new face's
         self.message = ("the face goes beyond the range read (only a part is used)" if face.beyond else "")
         self._derive()
         self.last_info = info
         skipped = [s for s, n in info.get("screen", {}).items() if s not in info.get("read", {})]
         secs = time.perf_counter() - t_start  # elapsed (the steps partly run side by side)
-        self.win.status(f"face of {S}: {face.n_points:,} points; {secs:.1f} s; read "
+        regions, refused = info.get("regions", {}), info.get("refused", {})
+        self.win.status(f"face of {S}: {face.n_points:,} points; range {len(face.bins_i):,} bins"
+                         + (f" (the picks of {S}, {', '.join(regions)})" if regions else "")
+                         + f"; {secs:.1f} s; read "
                          + (", ".join(f"{s} ({v})" for s, v in info.get("read", {}).items()) or "nothing")
+                         + ("; own pick not used: " + "; ".join(f"{s}: {why}" for s, why in refused.items())
+                            if refused else "")
                          + (f"; not read (their shown points miss the face): {', '.join(skipped)}" if skipped else "")
                          + f"; {info['crop_points']:,} points held ({info['crop_bytes'] / 1e6:.0f} MB)")
         self._queue_blocks(root, [s for s, v in info.get("read", {}).items() if v == "file"])
@@ -1191,7 +1204,16 @@ class ReviewPanel:
             plot.addItem(img)
             return img
 
-        self._proj_items = [image(np.ones(len(i), dtype=bool), "#d9d9d9", 1.0)]
+        own = f.owners.get(f.scan)
+        if own is None or len(f.owners) < 2:
+            self._proj_items = [image(np.ones(len(i), dtype=bool), "#d9d9d9", 1.0)]
+        else:  # the range: S's pick grey; the bins only another scan's pick reaches, pale in its colour
+            self._proj_items = [image(own, "#d9d9d9", 1.0)]
+            rest = ~own
+            for sid, m in f.owners.items():
+                if sid != f.scan and (m & rest).any():
+                    self._proj_items.append(image(m & rest, self.colour(sid), 0.25))
+                    rest = rest & ~m
         for g in self.visible_gaps():
             self._proj_items.append(image(g.has, self.colour(g.scan), 0.7))
         for at, orient, angle in ((self.cross_v, "horizontal", 0), (self.cross_u, "vertical", 90)):  # the cross
@@ -1307,7 +1329,7 @@ class ReviewPanel:
         for text, names in (("not seeing the face", unseen), ("no position (not compared)", no_pos)):
             if names:
                 it = QListWidgetItem(f"{text}: {len(names)} scan{'s' if len(names) > 1 else ''}")
-                it.setToolTip(", ".join(names))
+                it.setToolTip("\n".join(f"{s}: {f.refused[s]}" if s in f.refused else s for s in names))
                 it.setForeground(QColor("#777777"))
                 it.setFlags(Qt.ItemIsEnabled)
                 lst.addItem(it)

@@ -2207,7 +2207,22 @@ def review_register(tmp: Path) -> None:
     ref = rp.reference()
     assert ref is not None and ref.scan == "a" and ref.summary["n_points"] > 50_000
     assert abs(ref.summary["mad_um"] - 10.0) < 3.0
-    assert legend["a"].text() == f"a  reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
+    head = f"a  reference · {ref.summary['n_points'] / 1e6:.2f} M points · mad {ref.summary['mad_um']:.0f} µm"
+    assert len(rp.face.owners) > 1, rp.face.refused  # b and c picked the face too: the range is the union of the picks (v2.5)
+    head += f" · pick {ref.summary['region']['bins']:,} of {len(rp.face.bins_i):,} bins"
+    assert " · pick " in legend["b"].text() and "Its own pick of the face" in legend["b"].toolTip()
+    assert legend["a"].text() == head, legend["a"].text()
+    # a scan hidden in the list leaves the range (its pick no longer widens it); shown again, it comes back
+    union_bins, owners = len(rp.face.bins_i), set(rp.face.owners)
+    for k in range(t.topLevelItemCount()):
+        if t.topLevelItem(k).data(0, Qt.UserRole) in ("b", "c"):
+            t.topLevelItem(k).setCheckState(0, Qt.Unchecked)
+    APP.processEvents()
+    assert set(rp.face.owners) == {"a"} and len(rp.face.bins_i) <= union_bins, (rp.face.owners.keys(), rp.shown())
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked)
+    APP.processEvents()
+    assert set(rp.face.owners) == owners and len(rp.face.bins_i) == union_bins
     # P from every scan (v2.3 D): the mean of a's, b's (+400 µm) and c's planes; the gaps between scans kept
     rp.mean_cb.setChecked(True)
     assert rp.face.datum == ("a", "b", "c") and rp.face is not rp._s_face

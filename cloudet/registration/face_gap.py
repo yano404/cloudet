@@ -1240,6 +1240,12 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
         n, mad = face.n_points, face.mad_um
         detail = f"{face.scan}, the reference: Mark's pick of {n:,} points, mad {mad:.0f} µm about its plane."
     short = f"reference · {n / 1e6:.2f} M points · mad {mad:.0f} µm"
+    if len(face.owners) > 1 and ref is not None and "region" in ref.summary:  # the range: the union of the picks
+        rs = ref.summary["region"]
+        short += f" · pick {rs['bins']:,} of {len(face.bins_i):,} bins"
+        detail += (f" The range is the union of the picks of {len(face.owners)} scans ({len(face.bins_i):,} bins); "
+                   f"{face.scan}'s own pick covers {rs['bins']:,} of them ({rs['points']:,} points, mad "
+                   f"{rs['mad_um']:.0f} µm). Gaps are taken in the bins {face.scan}'s pick and the other scan's both have.")
     if face.datum and ref is not None and "median_um" in ref.summary:  # P is the mean plane: S sits off it
         short = f"reference · {ref.summary['median_um']:+.0f} µm from P · mad {mad:.0f} µm"
         detail += (f" P is the mean of {len(face.datum)} scans' planes ({', '.join(face.datum)}), each fitted to "
@@ -1258,10 +1264,21 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
         sig = (f" Predicted 1σ of the gap from the registration: {s['sigma_um']:.0f} µm "
                f"(with δ {s['sigma_delta_um']:.0f} µm)." if "sigma_um" in s else "")
         few = " Few bins: the number is not reliable." if s["few_bins"] else ""
+        short = f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins"
+        if "region" in s:
+            rs = s["region"]
+            short += f" · pick {rs['bins']:,} bins, mad {rs['mad_um']:.0f} µm"
+            own = (f" Its own pick of the face: {rs['bins']:,} bins, {rs['points']:,} points, mad {rs['mad_um']:.0f} µm "
+                   "about its own plane; its heights come from that pick.")
+        elif "region_note" in s:
+            short += " · own pick not used"
+            own = f" Its own pick was not taken as this face ({s['region_note']}); its points within ±3 mm of P are used."
+        else:
+            own = ""
         rows.append(LegendEntry(
-            g.scan, f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins",
+            g.scan, short,
             f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median of its gaps to {face.scan} in the same "
-            f"{face.bin_mm:g} mm bins ({s['n_bins']:,} bins, {len(g.uvh):,} points).{sig}{few}",
+            f"{face.bin_mm:g} mm bins ({s['n_bins']:,} bins, {len(g.uvh):,} points).{sig}{few}{own}",
             warn=bool(s["few_bins"])))
     return rows, unseen
 
