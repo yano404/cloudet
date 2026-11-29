@@ -102,6 +102,9 @@ def build_register_parser() -> argparse.ArgumentParser:
     for kind, what in (("cones", "the cones (and other non-sticker markers)"), ("stickers", "the stickers"),
                        ("edges", "the ICP edges"), ("photogrammetry", "the photogrammetry points")):
         k.add_argument(f"--no-{kind}", action="store_true", help=f"adjust without {what}")
+    k.add_argument("--exclude-photogrammetry", metavar="GROUPS", default=None,
+                   help="leave these detectors' photogrammetry points out of this run, comma-separated (e.g. ZBOX,ZFR: "
+                        "the names' heads less the face letter); '' uses them all. Recorded in transforms.json")
     k.add_argument("--leave-out-undetermined", action="store_true",
                    help="when the kinds used leave some scans undetermined, adjust without them "
                         "(they get no transform); otherwise they are listed and nothing is written")
@@ -859,6 +862,8 @@ def _run_register(argv: list[str]) -> int:
                   if getattr(args, f"no_{kind}")}
     if args.reference is not None:
         overrides["reference"] = "" if args.reference in ("", "scans.json") else args.reference
+    if args.exclude_photogrammetry is not None:
+        overrides["photogrammetry_exclude"] = ",".join(g.strip() for g in args.exclude_photogrammetry.split(",") if g.strip())
     for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"):
         if key in overrides and not overrides[key] > 0:
             print(f"error: {key} must be positive", file=sys.stderr)

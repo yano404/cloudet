@@ -39,6 +39,9 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 
 __all__ = [
     "checked_pairs",
+    "excluded_groups",
+    "photo_group",
+    "photo_groups",
     "PHOTOGRAMMETRY_VERSION",
     "UNITS",
     "LLP_POINT_SIGMA_MM",
@@ -912,6 +915,26 @@ def checked_pairs(points: PhotoSet, matches: MatchResult, markers) -> list[tuple
     return rows
 
 
+def photo_group(name: str) -> str:
+    """A photogrammetry point's detector: its name's head less the trailing number and the face letter
+    (ZBOXU11 → ZBOX, ZBL1D21 → ZBL1); a name of another form is its own group."""
+    import re
+
+    m = re.match(r"^([A-Za-z]+\d*[A-Za-z]+?)\d+$", str(name))
+    return str(name) if m is None else m.group(1)[:-1]
+
+
+def photo_groups(points) -> list[str]:
+    """The detectors of the photogrammetry points (sorted)."""
+    return sorted({photo_group(p.name) for p in (points.points if points is not None else [])})
+
+
+def excluded_groups(params) -> set[str]:
+    """The detectors left out (``params.photogrammetry_exclude``, or that text itself)."""
+    text = params if isinstance(params, str) else str(params.photogrammetry_exclude or "")
+    return {g.strip() for g in text.split(",") if g.strip()}
+
+
 def photogrammetry_observations(root: str | Path, params, markers):
     """The adjustment's photogrammetry observations
     (:class:`cloudet.registration.adjust.PhotoObservations`) from the
@@ -928,6 +951,9 @@ def photogrammetry_observations(root: str | Path, params, markers):
     if points is None or matches is None:
         return None
     rows = checked_pairs(points, matches, markers)
+    left_out = excluded_groups(params)
+    if left_out:  # a detector's points left out of this adjustment (D88)
+        rows = [r for r in rows if photo_group(r[2]) not in left_out]
     if not rows:
         return None
     C = np.zeros((3 * len(rows), 3 * len(rows)))

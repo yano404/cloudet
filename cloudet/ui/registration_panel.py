@@ -455,6 +455,8 @@ class RegistrationPanel:
     """Registration dock."""
 
     rg_inputs = None
+    rg_photo_group_row = None
+    rg_photo_group_checks: dict = {}
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
@@ -653,6 +655,54 @@ class RegistrationPanel:
             self.rg_inputs[name] = box
         return grid
 
+    def _rg_photo_groups_row(self) -> QHBoxLayout:
+        """Use photogrammetry of: one check per detector (the stored setting is the excluded list; D88)."""
+        from PySide6.QtWidgets import QLineEdit
+
+        row = QHBoxLayout()
+        lab = QLabel("Photo of")
+        lab.setToolTip("The photogrammetry points of each detector used at Adjust (uncheck to leave a detector's "
+                       "points out of the adjustment, e.g. one that may have moved). Recorded with the result.")
+        row.addWidget(lab)
+        self.rg_photo_group_row = row
+        self.rg_photo_group_checks = {}
+        hidden = QLineEdit()
+        hidden.setVisible(False)
+        hidden.textChanged.connect(lambda _=None: self._rg_on_form_changed())
+        self.rg_inputs["photogrammetry_exclude"] = hidden
+        row.addWidget(hidden)
+        row.addStretch(1)
+        return row
+
+    def _rg_fill_photo_groups(self) -> None:
+        """One check per detector of the project's photogrammetry, checked unless excluded."""
+        from cloudet.registration.photogrammetry import excluded_groups, load_photogrammetry, photo_groups
+
+        row = self.rg_photo_group_row
+        if row is None or self.win.project_root is None:
+            return
+        for cb in self.rg_photo_group_checks.values():
+            row.removeWidget(cb)
+            cb.deleteLater()
+        self.rg_photo_group_checks = {}
+        try:
+            groups = photo_groups(load_photogrammetry(self.win.project_root))
+        except (OSError, ValueError):
+            groups = []
+        hidden = self.rg_inputs["photogrammetry_exclude"]
+        out = excluded_groups(hidden.text())
+        for k, g in enumerate(groups + sorted(out - set(groups))):
+            cb = QCheckBox(g)
+            cb.setChecked(g not in out)
+            cb.setToolTip(f"Adjust with the photogrammetry points of {g}")
+            cb.toggled.connect(lambda _=None: self._rg_sync_photo_exclude())
+            row.insertWidget(1 + k, cb)
+            self.rg_photo_group_checks[g] = cb
+
+    def _rg_sync_photo_exclude(self) -> None:
+        self.rg_inputs["photogrammetry_exclude"].setText(
+            ",".join(g for g, cb in self.rg_photo_group_checks.items() if not cb.isChecked()))
+
     def _rg_checks(self, specs) -> QHBoxLayout:
         row = QHBoxLayout()
         for name, label, tip in specs:
@@ -708,6 +758,7 @@ class RegistrationPanel:
         self.rg_inputs["photogrammetry_units"] = units
         lay.addLayout(grid)
         lay.addLayout(self._rg_checks(STICKER_CHECK_FIELDS + PHOTO_CHECK_FIELDS))
+        lay.addLayout(self._rg_photo_groups_row())
         btns = QHBoxLayout()
         imp = QPushButton("Import CSV…")
         imp.setObjectName("secondaryBtn")
@@ -832,6 +883,8 @@ class RegistrationPanel:
             v = getattr(params, name)
             if name == "reference":
                 self._rg_fill_reference(v)
+            elif name == "photogrammetry_exclude":
+                box.setText(str(v or ""))
             elif isinstance(box, QCheckBox):
                 box.setChecked(bool(v))
             elif isinstance(box, QComboBox):
@@ -839,6 +892,7 @@ class RegistrationPanel:
             else:
                 box.setValue(v)
             box.blockSignals(False)
+        self._rg_fill_photo_groups()
         self._rg_sync_holds()
         self._rg_sync_reference()
 
@@ -882,6 +936,8 @@ class RegistrationPanel:
             box = self.rg_inputs[f.name]
             if f.name == "reference":
                 vals[f.name] = box.currentData() or ""
+            elif f.name == "photogrammetry_exclude":
+                vals[f.name] = box.text()
             elif isinstance(box, QCheckBox):
                 vals[f.name] = box.isChecked()
             elif isinstance(box, QComboBox):
