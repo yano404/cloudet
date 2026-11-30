@@ -247,14 +247,29 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") ->
         cov = None
         try:
             if cell(r, "sigma"):
-                s = _num(cell(r, "sigma"))
-                cov = np.eye(3) * s * s
-            elif all(cell(r, k) for k in ("sx", "sy", "sz")):
-                cov = np.diag([_num(cell(r, k)) ** 2 for k in ("sx", "sy", "sz")])
+                sig = [_num(cell(r, "sigma"))] * 3
+            elif any(cell(r, k) for k in ("sx", "sy", "sz")):
+                if not all(cell(r, k) for k in ("sx", "sy", "sz")):
+                    checks.append(RowCheck(i, "error", f"{name}: σ given for some axes only"))
+                    continue
+                sig = [_num(cell(r, k)) for k in ("sx", "sy", "sz")]
+            else:
+                sig = None
+            if sig is not None:
+                if min(sig) < 0:
+                    raise ValueError("negative")
+                cov = np.diag(np.square(sig))
         except ValueError:
-            checks.append(RowCheck(i, "error", f"{name}: σ is not a number"))
+            checks.append(RowCheck(i, "error", f"{name}: σ is not a number of 0 or more"))
             continue
         scan = cell(r, "scan") if per_scan else None
+        if per_scan and not scan:
+            checks.append(RowCheck(i, "error", f"{name}: no scan"))
+            continue
+        use_text = cell(r, "use").lower()
+        if use_text not in ("", "true", "1", "yes", "false", "0", "no"):
+            checks.append(RowCheck(i, "error", f"{name}: use is {cell(r, 'use')!r} (true or false)"))
+            continue
         key = (scan, name)
         if key in seen:
             checks.append(RowCheck(i, "error", f"{name}" + (f" in {scan}" if scan else "") + " twice; the first is kept"))
@@ -273,7 +288,7 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") ->
             p = RefPoint(name)
             refs.points.append(p)
         if per_scan:
-            use = cell(r, "use").lower() not in ("false", "0", "no")
+            use = use_text not in ("false", "0", "no")
             p.observations.append(RefObservation(scan, xyz, cov, use, cell(r, "note"), f"{source}:{i}"))
         else:
             p.world = World(xyz, cov, "none")

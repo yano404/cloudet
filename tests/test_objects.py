@@ -13,7 +13,8 @@ from cloudet.objects.model import Objects, load_objects, save_objects
 from cloudet.objects.names import parse_photo_name
 from cloudet.objects.photo import objects_from_photo
 from cloudet.objects.references import (References, World, import_table, load_references, save_references)
-from cloudet.objects.runs import check_run, record_run, save_run, load_runs
+from cloudet.objects.model import to_json
+from cloudet.objects.runs import check_run, input_versions, record_run, save_run, load_runs
 from cloudet.registration.named_faces import FaceMember, NamedFaces
 
 
@@ -229,36 +230,66 @@ def test_cones_import_csv_is_read_as_it_is_and_each_row_checked(tmp_path):
 # ---------------------------------------------------------------------- runs
 
 
-def test_a_run_knows_when_its_inputs_changed(tmp_path):
-    (tmp_path / "registration").mkdir()
+def _run_project(tmp_path):
+    (tmp_path / "registration" / "edges").mkdir(parents=True)
+    (tmp_path / "registration" / "edges" / "index.json").write_text('{"pairs": []}')
+    (tmp_path / "registration" / "edges" / "a__b.npz").write_bytes(b"x")
     (tmp_path / "registration" / "photogrammetry.json").write_text('{"points": []}')
+    (tmp_path / "registration" / "photogrammetry_matches.json").write_text('{"pairs": []}')
     (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
+    (tmp_path / "scans.json").write_text('{"scans": ["a", "b"]}')
     (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 5}, "view": {"a": 1}}))
-    (tmp_path / "cones_import.csv").write_text("scan,marker,x,y,z\n")
-    run = record_run(tmp_path, "r1", note="first")
+
+
+def test_a_run_knows_when_its_inputs_changed(tmp_path):
+    _run_project(tmp_path)
+    run = record_run("r1", input_versions(tmp_path), note="first")
     save_run(tmp_path, run)
     (back,) = load_runs(tmp_path)
-    assert check_run(tmp_path, back) == (False, check_run(tmp_path, back)[1])
+    assert check_run(tmp_path, back)[0] is False
     with pytest.raises(FileExistsError):
         save_run(tmp_path, run)
     # the same content written again, and the view's settings changed: the same inputs
     (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
     (tmp_path / "settings.json").write_text(json.dumps({"view": {"a": 2}, "registration": {"voxel_mm": 5}}, indent=2))
     assert not check_run(tmp_path, back)[0]
-    # markers changed, a registration setting changed: stale, and which
-    (tmp_path / "registration" / "markers.json").write_text('{"observations": [1, 2]}')
-    (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 4}}))
-    stale, checks = check_run(tmp_path, back)
-    assert stale and {c.input: c.status for c in checks} == {"markers": "changed", "photogrammetry": "same",
-                                                              "references": "same", "settings": "changed"}
-    # the reference table now read from objects/references.json; the photogrammetry gone
+    # each of the adjustment's inputs changed is seen
+    for path, text in (("registration/markers.json", '{"observations": [1, 2]}'),
+                       ("registration/photogrammetry_matches.json", '{"pairs": [1]}'),
+                       ("scans.json", '{"scans": ["a"]}'),
+                       ("registration/edges/a__b.npz", "y"),
+                       ("settings.json", json.dumps({"registration": {"voxel_mm": 4}}))):
+        old = (tmp_path / path).read_bytes()
+        (tmp_path / path).write_text(text)
+        stale, checks = check_run(tmp_path, back)
+        assert stale and [c.input for c in checks if c.status != "same"] == \
+            [next(k for k, v in __import__("cloudet.objects.runs", fromlist=["INPUTS"]).INPUTS.items()
+                  if path.startswith(v))], path
+        (tmp_path / path).write_bytes(old)
+    assert not check_run(tmp_path, back)[0]
+    # a reference table appears, the photogrammetry goes, the settings cannot be read
     save_references(tmp_path, References())
     (tmp_path / "registration" / "photogrammetry.json").unlink()
+    (tmp_path / "settings.json").write_text("{broken")
     st = {c.input: c.status for c in check_run(tmp_path, back)[1]}
-    assert st["references"] == "moved" and st["photogrammetry"] == "gone"
-    child = record_run(tmp_path, "r2", parent="r1")
+    assert (st["references"], st["photogrammetry"], st["settings"]) == ("new", "gone", "unreadable")
+    with pytest.raises(ValueError):
+        record_run("r2", input_versions(tmp_path))  # an input not readable: no record
+    (tmp_path / "settings.json").write_text("{}")
+    child = record_run("r2", input_versions(tmp_path), parent="r1", id="not this", version=99, created="nor this")
     save_run(tmp_path, child)
-    assert [r.parent for r in load_runs(tmp_path)] == [None, "r1"] and not check_run(tmp_path, child)[0]
+    assert [(r.id, r.parent) for r in load_runs(tmp_path)] == [("r1", None), ("r2", "r1")]
+    assert not check_run(tmp_path, load_runs(tmp_path)[1])[0]
+
+
+def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):
+    """A run records the inputs as it read them: markers.json saved while it computed makes it stale."""
+    _run_project(tmp_path)
+    read = input_versions(tmp_path)  # the run reads its inputs …
+    (tmp_path / "registration" / "markers.json").write_text('{"observations": [9]}')  # … Mark saves meanwhile
+    run = record_run("r1", read)  # … the run ends
+    stale, checks = check_run(tmp_path, run)
+    assert stale and {c.input for c in checks if c.status == "changed"} == {"markers"}
 
 
 # ---------------------------------------------------------------------- faces.json
@@ -285,13 +316,16 @@ def test_faces_json_is_migrated_without_losing_anything():
     assert [g.id for g in objs.object("B1").faces] == ["B1_D_1", "B1_D_2"]
     d1, d2 = objs.face("B1_D_1"), objs.face("B1_D_2")
     assert len(d1.photo) == 5 and len(d2.photo) == 4  # all the face's points, as the proposal shares them
-    assert [(s.scan, s.ref) for s in d1.sources] == [("s2", ("measure", "B1_D_1", 0)), ("s3", ("measure", "B1_D_1", 0))]
-    assert d1.made["settings"] == {"delta_mm": 0.12} and d2.made["settings"] == {"excluded_scans": ["s9"]}
+    assert [(s.scan, s.refs) for s in d1.sources] == [("s2", (("measure", "B1_D_1", 0, "x"),)),
+                                                      ("s3", (("measure", "B1_D_1", 0, "x"),))]
+    (r1,), (r2,) = d1.made["faces.json"], d2.made["faces.json"]
+    assert r1["settings"] == {"stickers": ["ZBL1D11", "ZBL1D12", "ZBL1D13"], "delta_mm": 0.12}
+    assert r2["settings"] == {"stickers": ["ZBL1D21", "ZBL1D22"], "excluded_scans": ["s9"]}
     assert objs.proposals[0]["status"] == "applied" and "faces.json agrees" in objs.edits[0]["op"]
-    assert [s.ref for s in objs.face("BOX_L").sources] == [("measure", "BOX_L_st", 0)]
+    assert [s.refs for s in objs.face("BOX_L").sources] == [(("measure", "BOX_L_st", 0, ""),)]
     assert [s.scan for s in objs.face("FRAME_D").sources] == ["s4"]
     u = next(g for g in objs.unassigned if g.name == "U")
-    assert u.sources[0].ref == ("measure", "U", 0) and any("U: unassigned; it overlaps BOX_U" in n for n in notes)
+    assert u.sources[0].refs == (("measure", "U", 0, ""),) and any("U: unassigned; it overlaps BOX_U" in n for n in notes)
     fl = next(g for g in objs.unassigned if g.name == "floor28")
     assert [(s.kind, s.scan, s.group_id, s.group) for s in fl.sources] == [("mark", "s2", 0, "G0"), ("mark", "s8", 7, "G7")]
     assert any("SQ_D: no stickers; into FRAME_D by its name" == n for n in notes)
@@ -315,9 +349,125 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     csv = tmp_path / "photo.csv"
     csv.write_text("name,x,y,z,sx,sy,sz\n" + "".join(f"{n},{x:.3f},{y:.3f},{z:.3f},0.1,0.1,0.1\n"
                                                     for n, (x, y, z) in _points().items()))
-    before = sorted(p for p in root.rglob("*"))
+    def state():
+        return {str(p): (p.stat().st_mtime_ns, p.read_bytes()) for p in root.rglob("*") if p.is_file()} | \
+            {str(p): "dir" for p in root.rglob("*") if p.is_dir()}
+
+    before = state()
     assert main(["objects", str(root), "--photogrammetry", str(csv)]) == 0
     out = capsys.readouterr().out
     assert "== Objects › faces › sources" in out and "Block One  [B1]" in out and "B1_D: proposed; parallel planes" in out
     assert "== Mark faces:" in out and "== Runs" in out and "no run record" in out
-    assert sorted(p for p in root.rglob("*")) == before
+    assert state() == before  # no file written, changed or touched
+
+
+# ---------------------------------------------------------------------- what the review found (dabb823)
+
+
+def _with_regions():
+    objs, _ = objects_from_photo(_points())
+    for fid, r in (("BOX_L", np.arange(0, 10)), ("BOX_U", np.arange(500, 503))):
+        add_pick(objs, route_pick(objs, PickInfo("s1", r), {}, add_to=fid), PickInfo("s1", r))
+    return objs
+
+
+def test_ids_are_unique_ignoring_case_and_regions_never_share_a_file(tmp_path):
+    objs = _with_regions()
+    a = objs.add_face(__import__("cloudet.objects.model", fromlist=["Face"]).Face("fj_U", "U"))
+    b = objs.add_face(__import__("cloudet.objects.model", fromlist=["Face"]).Face("fj_u", "u"))
+    assert (a.id, b.id) == ("fj_U", "fj_u_2")  # exFAT / APFS: one file name for both otherwise
+    for f, r in ((a, np.arange(7)), (b, np.arange(100, 104))):
+        add_pick(objs, route_pick(objs, PickInfo("s__1", r), {}, add_to=f.id), PickInfo("s__1", r))
+    save_objects(tmp_path, objs)
+    back = load_objects(tmp_path)
+    for fid, r in (("BOX_L", np.arange(10)), ("BOX_U", np.arange(500, 503)), ("fj_U", np.arange(7)),
+                   ("fj_u_2", np.arange(100, 104))):
+        (src,) = back.face(fid).sources
+        np.testing.assert_array_equal(src.region, r)
+    objs.face("fj_u_2").id = "FJ_U"  # by hand: two ids differing in case only
+    with pytest.raises(ValueError, match="ignoring case"):
+        save_objects(tmp_path, objs)
+
+
+def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_path, monkeypatch):
+    objs = _with_regions()
+    save_objects(tmp_path, objs)
+    old = to_json(load_objects(tmp_path))
+    for fid in ("BOX_L", "BOX_U"):  # both regions change
+        add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(20, 30)), {}, add_to=fid), PickInfo("s1", np.arange(20, 30)))
+    real, calls = np.save, []
+
+    def failing(fh, a, *k, **kw):
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(fh, a, *k, **kw)
+
+    monkeypatch.setattr(np, "save", failing)
+    with pytest.raises(OSError):
+        save_objects(tmp_path, objs)
+    monkeypatch.setattr(np, "save", real)
+    assert to_json(load_objects(tmp_path)) == old  # the old file, with the regions it was written with
+    save_objects(tmp_path, objs)  # done: the new one, the old regions removed
+    assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
+    np.testing.assert_array_equal(load_objects(tmp_path).face("BOX_U").sources[0].region,
+                                  np.union1d(np.arange(500, 503), np.arange(20, 30)))
+    # a region file not the one written (changed by hand): refused, not read as if it were
+    f = next((tmp_path / "objects" / "picks").glob("*.npy"))
+    real(f, np.arange(3))
+    with pytest.raises(ValueError, match="not the one objects.json was written with"):
+        load_objects(tmp_path)
+
+
+def test_a_split_with_wrong_arguments_changes_nothing():
+    objs, _ = objects_from_photo(_points())
+    add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="B1_D"), PickInfo("s1", np.arange(5)))
+    parts = objs.proposals[0]["parts"]
+    before = to_json(objs)
+    for kw in ({"names": ["only"]}, {"picks_to": 2}, {"picks_to": -1}, {"names": ["a", "a"]},
+               {"names": ["BOX_L", "x"]}):  # a name another face has
+        with pytest.raises(ValueError):
+            objs.split_face("B1_D", parts, **kw)
+        assert to_json(objs) == before, kw
+
+
+def test_a_register_plane_is_in_one_face_and_a_face_has_one_pick_per_scan():
+    objs, _ = objects_from_photo(_points())
+    f = NamedFaces().with_member("floor28", FaceMember("s1", "register", "G0", 0, "fp0"))
+    f = f.with_member("BOX_L_st", FaceMember("s1", "register", "G3", 0, "fp3"))
+    f = f.with_member("BOX_L_st", FaceMember("s6", "measure", "BOX_L_st", 0, "fpm"))
+    f = f.with_member("BOX_L_x", FaceMember("s6", "measure", "BOX_L_x", 0, "fpx"))
+    f = f.with_settings("BOX_L_st", stickers=["ZBOXL11"])
+    f = f.with_settings("BOX_L_x", stickers=["ZBOXL12"])
+    migrate_faces(objs, f, group_ids={("s1", "G0"): 0, ("s1", "G3"): 3}, at="t")
+    left = objs.face("BOX_L")
+    (pk,) = left.picks("s6")  # two names of faces.json, one scan: one pick, both planes as its union
+    assert pk.refs == (("measure", "BOX_L_st", 0, "fpm"), ("measure", "BOX_L_x", 0, "fpx"))
+    marks = [MarkFace("s1", 0, 0, "G0", 2, ("S1",), ("ZBOXU11",)),  # named floor28; its stickers: BOX_U
+             MarkFace("s1", 3, 0, "G3", 2, ("S2",), ("ZBOXL13",))]  # named into BOX_L; its stickers: BOX_L too
+    a = assign_mark_faces(objs, marks)
+    assert a.given == {}
+    why = {m.group_id: w for m, w in a.not_given}
+    assert "named fj_floor28" in why[0] and "BOX_U" in why[0] and len(a.warnings) == 1
+    assert "not given twice" in why[3]
+    # a P of s6 on that face: joined to the pick there (its region, the planes kept)
+    face, n = add_pick(objs, route_pick(objs, PickInfo("s6", np.arange(10)), {}, add_to="BOX_L"),
+                       PickInfo("s6", np.arange(10)))
+    (pk,) = face.picks("s6")
+    assert n == 10 and len(pk.region) == 10 and len(pk.refs) == 2 and not objs.problems()
+
+
+def test_the_migration_keeps_every_member_fingerprint_and_setting():
+    objs, _ = objects_from_photo(_points())
+    f = NamedFaces().with_member("B1_D_1", FaceMember("s2", "measure", "B1_D_1", 0, "a1"))
+    f = f.with_member("B1_D_2", FaceMember("s3", "measure", "B1_D_2", 0, "a2"))
+    f = f.with_settings("B1_D_1", stickers=["ZBL1D11"], planes={"1": {"scans": ["s2"], "stickers": []}}, llp="both")
+    f = f.with_settings("B1_D_2", stickers=["ZBL1D21"])
+    f = f.with_member("gone", FaceMember("s9", "register", "G42", 0, "g"))  # its Register group is not there
+    notes = migrate_faces(objs, f, group_ids={}, at="t")
+    records = {r["name"]: r for _o, g in objs.faces() for r in (g.made.get("faces.json") or [])}
+    assert sorted(records) == f.names()
+    for name in f.names():
+        assert records[name]["members"] == [m.to_json() for m in f.faces[name]]
+        assert records[name]["settings"] == dict(f.settings.get(name) or {})
+    assert any("gone" in n and "G42" in n and "kept in its record" in n for n in notes)

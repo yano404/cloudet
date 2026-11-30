@@ -152,13 +152,14 @@ def face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[Fac
     return out
 
 
-def face_planes_shown(root: str | Path, phase: str, keys, thin: int = 20_000
+def face_planes_shown(root: str | Path, phase: str, keys, thin: int = 20_000, *, read_only: bool = False
                       ) -> list[tuple[FacePlane, np.ndarray, bool, int]]:
     """The planes ``keys`` ((scan, group, plane_index)) of ``phase`` to show, each with at most about ``thin`` of
     its inlier points (scan frame; every k-th of its inlier list, read from the group's files memory-mapped, not
     the whole group), whether they are its inliers (as :func:`face_planes`) and its inlier count (the length of its
     inlier list; the group's point count when not known). For the view and the tree only: the plane's centre and
-    corners are of those points, not all of them — the computations read :func:`face_planes`."""
+    corners are of those points, not all of them — the computations read :func:`face_planes`. ``read_only``: the
+    groups' folders are read as they are (a save that stopped half way is not recovered: nothing is written)."""
     from cloudet.core.plyio import read_ply_count, read_ply_xyz_rows
     from cloudet.registration.scans import load_scans
 
@@ -174,7 +175,12 @@ def face_planes_shown(root: str | Path, phase: str, keys, thin: int = 20_000
         if s.id not in want:
             continue
         gdir = scan_groups_dir(root, s.id, phase)
-        found, bad = scan_group_files(gdir.parent)
+        if read_only:
+            from cloudet.project.group_files import scan_groups_folder
+
+            found, bad = scan_groups_folder(gdir)
+        else:
+            found, bad = scan_group_files(gdir.parent)
         warn_unreadable(gdir.parent, bad)
         for g in found:
             doc = g.doc

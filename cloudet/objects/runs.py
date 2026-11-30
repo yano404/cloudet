@@ -1,8 +1,15 @@
 """A run's record (``objects/runs/<id>.json``): its parent run, when it was made, and the version of each input it
-used — the photogrammetry table, the reference points' table, markers.json and the settings. A version is the
-SHA-256 of the input's content (of the settings, without the "view" section: how the view draws changes no
-result), so a file written again with the same content is the same version and one changed under the same
-name is not. :func:`check_run` says, per input, whether it is the same, changed, gone or new since.
+used. The inputs are what the adjustment reads (``registration/inputs.py``, ``adjustment_inputs``): scans.json,
+markers.json, the overlaps (``registration/edges/``), the photogrammetry table and its matches to the stickers,
+the settings — and the reference points' table (``objects/references.json``) once there is one. (Today's
+cones_import.csv is not an input: the cones reach the adjustment through markers.json.)
+
+A version is the SHA-256 of the input's content (of the settings, without the "view" section: how the view
+draws changes no result; of the overlaps, of every file in the folder), so a file written again with the same
+content is the same version and one changed under the same name is not. The versions are taken when the inputs
+are read (:func:`input_versions`, by whoever reads them) and given to :func:`record_run`: a file changed while
+the run computed is then seen as changed. :func:`check_run` says, per input, whether it is the same, changed,
+gone or new since.
 """
 
 from __future__ import annotations
@@ -20,15 +27,18 @@ __all__ = ["INPUTS", "InputCheck", "Run", "check_run", "input_versions", "load_r
            "save_run"]
 
 RUN_VERSION = 1
-# input -> the files it is read from, the first present one (the reference points: objects/references.json once
-# there is one; until then the table Register reads them from)
+# input -> the file (or folder) it is read from
 INPUTS = {
-    "photogrammetry": ("registration/photogrammetry.json",),
-    "references": ("objects/references.json", "cones_import.csv"),
-    "markers": ("registration/markers.json",),
-    "settings": ("settings.json",),
+    "scans": "scans.json",
+    "markers": "registration/markers.json",
+    "overlaps": "registration/edges",
+    "photogrammetry": "registration/photogrammetry.json",
+    "photogrammetry_matches": "registration/photogrammetry_matches.json",
+    "settings": "settings.json",
+    "references": "objects/references.json",
 }
 SETTINGS_LEFT_OUT = ("view",)
+_RECORD_KEYS = ("version", "id", "parent", "created", "inputs", "note")
 
 
 def runs_dir(root: str | Path) -> Path:
@@ -36,6 +46,12 @@ def runs_dir(root: str | Path) -> Path:
 
 
 def _digest(path: Path, kind: str) -> str:
+    if path.is_dir():
+        h = hashlib.sha256()
+        for f in sorted(glob_files(path, "*")):
+            if f.is_file():
+                h.update(f.name.encode("utf-8") + b"\0" + hashlib.sha256(f.read_bytes()).digest())
+        return h.hexdigest()
     data = path.read_bytes()
     if kind == "settings":
         doc = json.loads(data.decode("utf-8"))
@@ -45,13 +61,19 @@ def _digest(path: Path, kind: str) -> str:
 
 
 def input_versions(root: str | Path) -> dict:
-    """Each input's version now: {"path", "sha256", "size"}, or {"path": None} when none of its files is there."""
+    """Each input's version now: {"path", "sha256"}; {"path": None} when it is not there; {"path", "error"} when
+    it cannot be read (said, not taken as any version)."""
     root = Path(root)
     out = {}
-    for kind, names in INPUTS.items():
-        f = next((root / n for n in names if (root / n).is_file()), None)
-        out[kind] = {"path": None} if f is None else \
-            {"path": str(f.relative_to(root)), "sha256": _digest(f, kind), "size": f.stat().st_size}
+    for kind, name in INPUTS.items():
+        f = root / name
+        if not f.exists():
+            out[kind] = {"path": None}
+            continue
+        try:
+            out[kind] = {"path": name, "sha256": _digest(f, kind)}
+        except (OSError, ValueError) as e:
+            out[kind] = {"path": name, "error": f"{type(e).__name__}: {e}"}
     return out
 
 
@@ -65,14 +87,19 @@ class Run:
     extra: dict = field(default_factory=dict)  # what the run made (its transforms file, …): not read here
 
     def to_json(self) -> dict:
-        return {"version": RUN_VERSION, "id": self.id, "parent": self.parent, "created": self.created,
-                "inputs": self.inputs, **({"note": self.note} if self.note else {}), **self.extra}
+        extra = {k: v for k, v in self.extra.items() if k not in _RECORD_KEYS}
+        return {**extra, "version": RUN_VERSION, "id": self.id, "parent": self.parent, "created": self.created,
+                "inputs": self.inputs, **({"note": self.note} if self.note else {})}
 
 
-def record_run(root: str | Path, run_id: str, *, parent: str | None = None, note: str = "",
-               at: str | None = None, **extra) -> Run:
-    """A run's record with its inputs' versions now (not written: :func:`save_run`)."""
-    return Run(str(run_id), parent, at or now(), input_versions(root), note, dict(extra))
+def record_run(run_id: str, inputs: dict, *, parent: str | None = None, note: str = "", at: str | None = None,
+               **extra) -> Run:
+    """A run's record (not written: :func:`save_run`). ``inputs``: :func:`input_versions` taken when the run read
+    its inputs — not now, so that a file changed while it computed is seen as changed."""
+    bad = [k for k, v in inputs.items() if "error" in v]
+    if bad:
+        raise ValueError(f"run {run_id}: inputs that could not be read: {', '.join(bad)}")
+    return Run(str(run_id), parent, at or now(), dict(inputs), note, dict(extra))
 
 
 def save_run(root: str | Path, run: Run) -> Path:
@@ -98,7 +125,7 @@ def load_runs(root: str | Path) -> list[Run]:
         doc = json.loads(f.read_text(encoding="utf-8"))
         if int(doc.get("version", 1)) > RUN_VERSION:
             raise ValueError(f"{f.name}: run record version {doc.get('version')} is newer than this cloudet reads")
-        extra = {k: v for k, v in doc.items() if k not in ("version", "id", "parent", "created", "inputs", "note")}
+        extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}
         out.append(Run(str(doc["id"]), doc.get("parent"), str(doc["created"]), dict(doc["inputs"]),
                        str(doc.get("note", "")), extra))
     return sorted(out, key=lambda r: r.created)
@@ -107,25 +134,25 @@ def load_runs(root: str | Path) -> list[Run]:
 @dataclass(frozen=True)
 class InputCheck:
     input: str
-    status: str  # same | changed | gone | new | moved (read from another file now, same content or not)
+    status: str  # same | changed | gone | new | unreadable
     then: dict
     now: dict
 
 
 def check_run(root: str | Path, run: Run) -> tuple[bool, list[InputCheck]]:
-    """Whether ``run`` is stale (any input not the same as it used), and each input's check."""
+    """Whether ``run`` is stale (any input not the same as it used, or not readable now), and each input's check."""
     cur = input_versions(root)
     out = []
     for kind in sorted(set(cur) | set(run.inputs)):
         a, b = run.inputs.get(kind, {"path": None}), cur.get(kind, {"path": None})
-        if a.get("path") is None and b.get("path") is None:
+        if "error" in b:
+            st = "unreadable"
+        elif a.get("path") is None and b.get("path") is None:
             st = "same"
         elif a.get("path") is None:
             st = "new"
         elif b.get("path") is None:
             st = "gone"
-        elif a["path"] != b["path"]:
-            st = "moved"
         else:
             st = "same" if a.get("sha256") == b.get("sha256") else "changed"
         out.append(InputCheck(kind, st, a, b))

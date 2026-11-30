@@ -28,32 +28,52 @@ _NAME = re.compile(r"^(?P<sym>[A-Za-z][A-Za-z0-9]*?)_(?P<dir>[LRTUDB])(?:_(?:st|
 
 
 def _sources(faces, name: str, group_ids: dict) -> tuple[list[Source], list[str]]:
-    out, notes = [], []
+    """The name's members as sources: its Measure members as one pick per scan (their planes as ``refs``, a
+    union), its Register members as Mark faces (with their fingerprints). A member whose group is gone is said
+    (it stays in the face's record of faces.json, ``made``)."""
+    out, notes, picks = [], [], {}
     for m in faces.faces[name]:
         if m.phase == "measure":
-            out.append(Source("pick", m.scan, ref=("measure", m.group, m.plane_index)))
+            picks.setdefault(m.scan, []).append((m.phase, m.group, m.plane_index, m.fingerprint))
         else:
             gid = group_ids.get((m.scan, m.group))
             if gid is None:
-                notes.append(f"{name}: {m.label} — no such Register group now; left out")
+                notes.append(f"{name}: {m.label} — no such Register group now; kept in its record, not a source")
                 continue
-            out.append(Source("mark", m.scan, gid, m.plane_index, group=m.group))
+            out.append(Source("mark", m.scan, gid, m.plane_index, group=m.group, fingerprint=m.fingerprint))
+    out += [Source("pick", sid, refs=tuple(refs)) for sid, refs in picks.items()]
     return out, notes
 
 
-def _made(faces, name: str, how: str, at: str) -> dict:
-    st = {k: v for k, v in (faces.settings.get(name) or {}).items() if k != "stickers"}
-    return {"by": "faces.json", "name": name, "how": how, "at": at, **({"settings": st} if st else {})}
+def _join(face: Face, sources: list[Source]) -> None:
+    """``sources`` into ``face``: one pick per scan (refs joined), a Mark face once."""
+    for s in sources:
+        if s.kind == "pick":
+            old = next((x for x in face.sources if x.kind == "pick" and x.scan == s.scan), None)
+            if old is not None:
+                refs = old.refs + tuple(r for r in s.refs if r not in old.refs)
+                face.sources[face.sources.index(old)] = Source("pick", s.scan, region=old.region, refs=refs)
+                continue
+        elif any(x.kind == "mark" and x.mark_key == s.mark_key for x in face.sources):
+            continue
+        face.sources.append(s)
+
+
+def _record(faces, name: str, how: str, at: str) -> dict:
+    """The name as faces.json has it, whole: members (with fingerprints) and every setting (stickers too)."""
+    return {"name": name, "how": how, "at": at, "members": [m.to_json() for m in faces.faces[name]],
+            "settings": dict(faces.settings.get(name) or {})}
 
 
 def migrate_faces(objs: Objects, faces, *, group_ids: dict | None = None, suggest=None,
-                  at: str | None = None) -> list[str]:
+                  at: str | None = None, faces_sha256: str | None = None) -> list[str]:
     """Put the names of ``faces`` (NamedFaces) into ``objs`` (changed in place). ``group_ids``: (scan, Register
     group name) -> group_id. ``suggest(name) -> [(face id, mm, deg)]``: faces a name without stickers overlaps
     (rule 3). Returns the notices."""
     at = at or now()
     group_ids = group_ids or {}
     notes = []
+    objs.origin["faces.json"] = {"sha256": faces_sha256, "at": at, "names": faces.names()}
     by_face: dict = {}  # face id -> [(faces.json name, its stickers)]
     rest = []
     for name in faces.names():
@@ -91,16 +111,18 @@ def migrate_faces(objs: Objects, faces, *, group_ids: dict | None = None, sugges
             objs.edits[-1]["op"] = "split face (faces.json agrees with the proposal)"
             for g, j in zip(new, order):
                 name = items[j][0]
-                g.sources, extra = _sources(faces, name, group_ids)
+                g.sources = []
+                src, extra = _sources(faces, name, group_ids)
+                _join(g, src)
                 notes += extra
-                g.made = {**_made(faces, name, "its stickers; the face split as faces.json and the proposal agree", at),
-                          "of": fid}
+                g.made = {"by": "split", "of": fid, "faces.json": [
+                    _record(faces, name, "its stickers; the face split as faces.json and the proposal agree", at)]}
             continue
         for name, st in items:
             src, extra = _sources(faces, name, group_ids)
             notes += extra
-            face.sources += src
-            face.made.setdefault("faces.json", []).append(_made(faces, name, "its stickers", at))
+            _join(face, src)
+            face.made.setdefault("faces.json", []).append(_record(faces, name, "its stickers", at))
         if len(items) > 1:
             notes.append(f"{fid}: faces.json names {', '.join(n for n, _s in items)} joined into it"
                          + (" (they do not follow its proposed levels)" if pr is not None else ""))
@@ -117,12 +139,14 @@ def migrate_faces(objs: Objects, faces, *, group_ids: dict | None = None, sugges
         src, extra = _sources(faces, name, group_ids)
         notes += extra
         if target is not None:
-            target.sources += src
-            target.made.setdefault("faces.json", []).append(_made(faces, name, "its name", at))
+            _join(target, src)
+            target.made.setdefault("faces.json", []).append(_record(faces, name, "its name", at))
             notes.append(f"{name}: no stickers; into {target.id} by its name")
             continue
-        face = Face(objs.new_face_id(f"fj_{name}"), name, None, (), src, _made(faces, name, "no stickers, no known name", at))
-        objs.unassigned.append(face)
+        shown = name if not any(g.name == name for _o, g in objs.faces()) else f"{name} (faces.json)"
+        face = objs.add_face(Face(f"fj_{name}", shown, None, (), [],
+                                  {"by": "faces.json", "faces.json": [_record(faces, name, "no stickers, no known name", at)]}))
+        _join(face, src)
         sug = suggest(name) if suggest is not None else []
         if sug:
             notes.append(f"{name}: unassigned; it overlaps " + ", ".join(f"{f} ({d:.1f} mm, {a:.1f}°)" for f, d, a in sug)

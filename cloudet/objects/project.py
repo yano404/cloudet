@@ -6,6 +6,7 @@ the runs are stale. Nothing is written.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -48,6 +49,7 @@ class ProjectView:
     run_estimate: dict | None = None
     photo_vs_project: dict | None = None
     pick_counts: dict = field(default_factory=dict)  # (scan, group, plane) -> inlier count (refs read from headers)
+    problems: list = field(default_factory=list)  # what must hold across faces and does not (Objects.problems)
 
 
 def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
@@ -60,17 +62,24 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
         "registration/photogrammetry.json"
 
 
-def _register_groups(root: Path):
-    from cloudet.project.group_files import scan_group_files
+def _groups(root: Path, phase: str, scan: str | None = None):
+    """(scan, GroupFiles) of the enabled scans' groups of ``phase``, read as they are (no recovery of a save that
+    stopped half way: this view writes nothing)."""
+    from cloudet.project.group_files import scan_groups_folder
     from cloudet.registration.faces import scan_groups_dir
     from cloudet.registration.scans import load_scans
 
     out = []
     scans = load_scans(root)
     for s in scans.enabled() if scans is not None else ():
-        found, _bad = scan_group_files(scan_groups_dir(root, s.id, "register").parent)
-        out += [(s.id, g) for g in found]
+        if scan is None or s.id == scan:
+            found, _bad = scan_groups_folder(scan_groups_dir(root, s.id, phase))
+            out += [(s.id, g) for g in found]
     return out
+
+
+def _register_groups(root: Path):
+    return _groups(root, "register")
 
 
 def mark_faces(root: Path) -> list[MarkFace]:
@@ -139,7 +148,7 @@ def _suggest(root: Path, objs: Objects, photo: dict):
     M, t = sim
     try:
         T = load_pose_covariance(root).transforms
-    except Exception:  # no registration: no geometry
+    except (FileNotFoundError, KeyError):  # no registration: no geometry (anything else is an error, raised)
         return None
     geoms = {}
     for _o, f in objs.faces():
@@ -159,7 +168,7 @@ def _suggest(root: Path, objs: Objects, photo: dict):
                 continue
             key = (m.scan, m.group, m.plane_index)
             if key not in cache:
-                got = face_planes_shown(root, "measure", [key], 2000)
+                got = face_planes_shown(root, "measure", [key], 2000, read_only=True)
                 cache[key] = got[0] if got else None
             if cache[key] is None:
                 continue
@@ -183,13 +192,22 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
     photo, photo_src = _photo(root, photo_csv)
     objs = load_objects(root)
     v = ProjectView(root, photo_src, photo, objs if objs is not None else Objects(), objs is None)
+    fj = root / "measure" / "faces.json"
+    fj_sha = hashlib.sha256(fj.read_bytes()).hexdigest() if fj.is_file() else None
     if objs is None:
         v.objects, v.notes = objects_from_photo(photo)
         gids = {(sid, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))): int(g.doc.get("group_id"))
                 for sid, g in _register_groups(root)}
         faces = load_faces(root)
         if faces.faces:
-            v.migration = migrate_faces(v.objects, faces, group_ids=gids, suggest=_suggest(root, v.objects, photo))
+            v.migration = migrate_faces(v.objects, faces, group_ids=gids, suggest=_suggest(root, v.objects, photo),
+                                        faces_sha256=fj_sha)
+    else:
+        then = (objs.origin.get("faces.json") or {}).get("sha256")
+        if then is not None and then != fj_sha:
+            v.notes.append("measure/faces.json changed since objects.json was made from it (Measure still writes "
+                           "faces.json; the objects do not follow it)")
+    v.problems = v.objects.problems()
     if photo_csv is not None:  # the table given against the project's own
         own, _ = _photo(root, None)
         common = sorted(set(own) & set(photo))
@@ -202,8 +220,8 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
     v.mark_sources = mark_sources(v.objects, v.marks, v.assignment)
     for _o, f in v.objects.faces():
         for s in f.sources:
-            if s.ref is not None:
-                v.pick_counts[(s.scan, s.ref[1], s.ref[2])] = _inlier_count(root, s.scan, s.ref[1], s.ref[2])
+            for _ph, g, k, _fp in s.refs:
+                v.pick_counts[(s.scan, g, k)] = _inlier_count(root, s.scan, g, k)
 
     # reference points
     scans = load_scans(root)
@@ -233,11 +251,7 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
 
 
 def _inlier_count(root: Path, scan: str, group: str, k: int) -> int | None:
-    from cloudet.project.group_files import scan_group_files
-    from cloudet.registration.faces import scan_groups_dir
-
-    found, _bad = scan_group_files(scan_groups_dir(root, scan, "measure").parent)
-    for g in found:
+    for _sid, g in _groups(root, "measure", scan):
         if str(g.doc.get("name", "")) == group:
             f = g.inliers.get(("planes", k))
             return None if f is None else int(np.load(f, mmap_mode="r").shape[0])
@@ -255,8 +269,8 @@ def _estimate(root: Path) -> dict | None:
         return None
     t = datetime.fromisoformat(created).timestamp()
     newer = {}
-    for kind, names in INPUTS.items():
-        f = next((root / n for n in names if (root / n).is_file()), None)
-        if f is not None and f.stat().st_mtime > t:
+    for kind, name in INPUTS.items():
+        f = root / name
+        if f.exists() and f.stat().st_mtime > t:
             newer[kind] = (str(f.relative_to(root)), datetime.fromtimestamp(f.stat().st_mtime).astimezone().isoformat(timespec="seconds"))
     return {"transforms_created": created, "inputs_newer": newer, "versions_now": input_versions(root)}

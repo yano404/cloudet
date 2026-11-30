@@ -52,6 +52,10 @@ class MarkAssignment:
 
 
 def assign_mark_faces(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
+    """Each Mark face to the one face its stickers' photogrammetry names are on. A Register plane is in one face
+    only: one already kept in a face (named in faces.json) is not given again — to that face it is there once,
+    to another one it is not given and said."""
+    named = {s.mark_key: f.id for _o, f in objs.faces() for s in f.sources if s.kind == "mark"}
     out = MarkAssignment()
     for m in marks:
         key = (m.scan, m.group_id, m.plane_index)
@@ -75,6 +79,14 @@ def assign_mark_faces(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
             why = "points to " + " and ".join(f"{fid} ({', '.join(ns)})" for fid, ns in sorted(known.items()))
             out.not_given.append((m, why + ": not used (pick it again in Measure)"))
             out.warnings.append(f"{m.scan} {m.group or m.group_id} p{m.plane_index}: {why}")
+        elif key in named:
+            fid = next(iter(known))
+            if named[key] == fid:
+                out.not_given.append((m, f"kept in {fid} already (named in faces.json); not given twice"))
+            else:
+                why = f"named {named[key]} in faces.json, its stickers point to {fid}"
+                out.not_given.append((m, why + ": not given (a Register plane is in one face)"))
+                out.warnings.append(f"{m.scan} {m.group or m.group_id} p{m.plane_index}: {why}")
         else:
             out.given[key] = next(iter(known))
     return out
@@ -210,25 +222,28 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
 
 def add_pick(objs: Objects, routing: Routing, pick: PickInfo, *, name: str | None = None,
              at: str | None = None) -> tuple[Face | None, int]:
-    """``pick`` added where ``routing`` says (rule 4: a new Unassigned face "face N"). Returns the face and how
-    many points it added (0: the same points again). Refused: (None, 0)."""
+    """``pick`` added where ``routing`` says (rule 4: a new Unassigned face "face N", or ``name``). One pick per face
+    and scan: joined to the one there (its region the union; saved groups it refers to kept with it, read as one
+    union). Returns the face and how many vertex numbers are new to its region (0: the same points again; when
+    it also refers to saved groups, some of them may be among their inliers — still counted once when read).
+    Refused: (None, 0)."""
     if routing.rule == "refused":
         return None, 0
+    region = np.unique(np.asarray(pick.region, dtype=np.int64))
     if routing.face is None:
         k = 1
         names = {f.name for _o, f in objs.faces()}
         while f"face {k}" in names:
             k += 1
-        face = Face(objs.new_face_id(f"u{k}"), name or f"face {k}", None, (), [],
-                    {"by": "pick", "rule": 4, "at": at or now()})
-        objs.unassigned.append(face)
+        face = objs.add_face(Face(f"u{k}", name or f"face {k}", None, (), [],
+                                  {"by": "pick", "rule": 4, "at": at or now()}))
     else:
         face = objs.face(routing.face)
-    region = np.unique(np.asarray(pick.region, dtype=np.int64))
-    old = next((s for s in face.sources if s.kind == "pick" and s.scan == pick.scan and s.region is not None), None)
+    old = next((s for s in face.sources if s.kind == "pick" and s.scan == pick.scan), None)
     if old is None:
         face.sources.append(Source("pick", pick.scan, region=region))
         return face, int(len(region))
-    joined = np.union1d(old.region, region)
-    face.sources[face.sources.index(old)] = Source("pick", pick.scan, region=joined)
-    return face, int(len(joined) - len(old.region))
+    before = np.zeros(0, dtype=np.int64) if old.region is None else old.region
+    joined = np.union1d(before, region)
+    face.sources[face.sources.index(old)] = Source("pick", pick.scan, region=joined, refs=old.refs)
+    return face, int(len(joined) - len(before))

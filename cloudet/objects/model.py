@@ -7,18 +7,27 @@ has the photogrammetry points on it (names) and, per scan, where its LLP points 
   (:func:`cloudet.objects.assign.assign_mark_faces`), never by hand; not written in the file (worked out from
   the groups, the markers and the matches each time they are read: design note §3.2). Only those migrated from
   faces.json (a Register name given by a person) are kept, marked so (report.md, open points).
-- a **pick** (Measure's P) — (scan, region): the source-cloud vertex numbers picked. One per face and scan: a
-  second pick of the same scan is joined to it (union: no point counted twice).
+- a **pick** (Measure's P) — (scan, region): the source-cloud vertex numbers picked, and/or saved Measure groups'
+  planes it is read from (``refs``, as faces.json's members migrate). One per face and scan: a second pick of the
+  same scan is joined to it (union: no point counted twice).
 
 Faces no object holds are **unassigned** (a P that went to no face, a face of faces.json not tied to one).
 Every change made by hand (rename, move, split, a value typed) is kept in ``edits`` with when and the value
-before. The file is written whole (temporary file, flushed, renamed), its picks' regions beside it.
+before. The picks' regions are files named by their content (``picks/<sha256>.npy``): written before the JSON that
+points to them, never overwritten (the same name is the same content), checked against the JSON's count and
+digest when read; files no JSON points to any more are removed only after the JSON is renamed into place. So a
+save stopped half way leaves the old objects.json with the regions it points to. The JSON is written whole
+(temporary file, flushed, synced, renamed). What must hold across faces (ids unique ignoring case, a
+photogrammetry name on one face, one pick per face and scan, a Register plane in one face) is checked by
+:meth:`Objects.problems`; the changes are checked before anything is changed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +36,8 @@ import numpy as np
 
 __all__ = ["OBJECTS_VERSION", "Face", "Obj", "Objects", "Source", "load_objects", "now", "objects_path",
            "save_objects"]
+
+_PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
 
 OBJECTS_VERSION = 1
 
@@ -41,37 +52,45 @@ def objects_path(root: str | Path) -> Path:
 
 @dataclass(frozen=True)
 class Source:
-    """Where one scan's LLP points of a face come from: kind "mark" (scan, group_id, plane_index) or "pick"
-    (scan, region: the source-cloud vertex numbers, or ``ref`` — a saved Measure group's plane they are read
-    from: {"phase", "group", "plane_index"}, as faces.json's members are migrated)."""
+    """Where one scan's LLP points of a face come from: kind "mark" (scan, group_id, plane_index; ``fingerprint``
+    of the plane when it was named, from faces.json) or "pick" (scan; its ``region`` — the source-cloud vertex
+    numbers — and/or ``refs``: saved Measure groups' planes (phase, group, plane_index, fingerprint) whose
+    inliers it is, as faces.json's members migrate; all of them together, as one union)."""
 
     kind: str
     scan: str
     group_id: int | None = None
     plane_index: int = 0
     region: np.ndarray | None = field(default=None, compare=False, repr=False)
-    ref: tuple | None = None  # ("measure", group name, plane_index)
+    refs: tuple = ()  # ((phase, group, plane_index, fingerprint), …)
     group: str | None = None  # a Mark face's group name when it was found (shown; the id is what is kept)
+    fingerprint: str = ""  # a Mark face's plane when it was named (faces.json)
 
     def __post_init__(self):
         if self.kind not in ("mark", "pick"):
             raise ValueError(f"a source is a Mark face or a pick, not {self.kind!r}")
-        if self.kind == "pick" and self.region is None and self.ref is None:
+        if self.kind == "mark" and self.group_id is None:
+            raise ValueError(f"{self.scan}: a Mark face needs its group id")
+        if self.kind == "pick" and self.region is None and not self.refs:
             raise ValueError(f"{self.scan}: a pick needs its region (vertex numbers) or a saved group it refers to")
+        object.__setattr__(self, "refs", tuple((str(a), str(b), int(c), str(d)) for a, b, c, d in self.refs))
         if self.region is not None:
-            object.__setattr__(self, "region", np.unique(np.asarray(self.region, dtype=np.int64)))
+            r = np.asarray(self.region)
+            if r.ndim != 1 or (r.size and (not np.issubdtype(r.dtype, np.integer) or r.min() < 0)):
+                raise ValueError(f"{self.scan}: a pick's region is vertex numbers (non-negative integers)")
+            object.__setattr__(self, "region", np.unique(r.astype(np.int64)))
 
     @property
-    def n_points(self) -> int | None:
-        return None if self.region is None else int(len(self.region))
+    def mark_key(self) -> tuple | None:
+        return (self.scan, self.group_id, self.plane_index) if self.kind == "mark" else None
 
     def label(self) -> str:
         if self.kind == "mark":
             g = self.group or f"group {self.group_id}"
             return f"{self.scan}: Mark {g}" + (f" p{self.plane_index}" if self.plane_index else "")
-        if self.region is not None:
-            return f"{self.scan}: P ({len(self.region):,} points)"
-        return f"{self.scan}: P (measure {self.ref[1]} p{self.ref[2]})"
+        parts = [f"{len(self.region):,} points"] if self.region is not None else []
+        parts += [f"{ph} {g} p{k}" for ph, g, k, _fp in self.refs]
+        return f"{self.scan}: P (" + " + ".join(parts) + ")"
 
 
 @dataclass
@@ -96,12 +115,17 @@ class Obj:
     faces: list = field(default_factory=list)
 
 
+def _key(s: str) -> str:
+    return str(s).casefold()
+
+
 @dataclass
 class Objects:
     objects: list = field(default_factory=list)
     unassigned: list = field(default_factory=list)  # faces no object holds
     proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied (photo.py)
     edits: list = field(default_factory=list)  # every hand-made change: {"at", "op", "target", "before", "after"}
+    origin: dict = field(default_factory=dict)  # what it was made from: {"faces.json": {"sha256", "at"}, …}
 
     # ------------------------------------------------------------------ finding
 
@@ -127,14 +151,53 @@ class Objects:
     def face_of_photo(self, name: str) -> Face | None:
         return next((f for _o, f in self.faces() if name in f.photo), None)
 
-    def new_face_id(self, base: str) -> str:
-        used = {f.id for _o, f in self.faces()}
-        if base not in used:
-            return base
-        k = 2
-        while f"{base}_{k}" in used:
-            k += 1
-        return f"{base}_{k}"
+    def new_face_id(self, base: str, *, also=()) -> str:
+        """``base``, or ``base_2``, ``base_3``… — unique among the faces' ids ignoring case (and ``also``)."""
+        used = {_key(f.id) for _o, f in self.faces()} | {_key(x) for x in also}
+        nid, k = base, 2
+        while _key(nid) in used:
+            nid, k = f"{base}_{k}", k + 1
+        return nid
+
+    def _name_free(self, name: str, *, but=()) -> str:
+        name = str(name).strip()
+        if not name:
+            raise ValueError("a face needs a name")
+        if any(g.name == name and g.id not in but for _o, g in self.faces()):
+            raise ValueError(f"another face is named {name!r}")
+        return name
+
+    def problems(self) -> list[str]:
+        """What must hold across the faces and does not: ids unique ignoring case (objects, faces), face names
+        unique, a photogrammetry name on one face, one pick per face and scan, a Register plane in one face."""
+        out = []
+        for what, ids in (("object", [o.id for o in self.objects]), ("face", [f.id for _o, f in self.faces()])):
+            seen = {}
+            for i in ids:
+                if _key(i) in seen:
+                    out.append(f"two {what}s with one id (ignoring case): {seen[_key(i)]!r}, {i!r}")
+                seen.setdefault(_key(i), i)
+        names, photo, marks = {}, {}, {}
+        for _o, f in self.faces():
+            if f.name in names:
+                out.append(f"two faces named {f.name!r}: {names[f.name]}, {f.id}")
+            names.setdefault(f.name, f.id)
+            for n in f.photo:
+                if n in photo and photo[n] != f.id:
+                    out.append(f"photogrammetry point {n} on two faces: {photo[n]}, {f.id}")
+                photo.setdefault(n, f.id)
+            scans = [s.scan for s in f.picks()]
+            for sid in sorted({x for x in scans if scans.count(x) > 1}):
+                out.append(f"{f.id}: two picks of {sid} (one per face and scan, joined)")
+            for s in f.sources:
+                if s.kind == "mark":
+                    if s.mark_key in marks and marks[s.mark_key] != f.id:
+                        out.append(f"{s.scan} Mark {s.group or s.group_id} p{s.plane_index} in two faces: "
+                                   f"{marks[s.mark_key]}, {f.id}")
+                    elif s.mark_key in marks:
+                        out.append(f"{f.id}: {s.scan} Mark {s.group or s.group_id} p{s.plane_index} twice")
+                    marks.setdefault(s.mark_key, f.id)
+        return out
 
     # ------------------------------------------------------------------ hand-made changes (kept in edits)
 
@@ -151,11 +214,7 @@ class Objects:
 
     def rename_face(self, fid: str, name: str, *, at: str | None = None) -> None:
         f = self.face(fid)
-        name = str(name).strip()
-        if not name:
-            raise ValueError("a face needs a name")
-        if any(g.name == name and g.id != fid for _o, g in self.faces()):
-            raise ValueError(f"another face is named {name!r}")
+        name = self._name_free(name, but=(fid,))
         self._edit("rename face", fid, f.name, name, at)
         f.name = name
 
@@ -170,37 +229,51 @@ class Objects:
         self._edit("move face", fid, None if src is None else src.id, oid, at)
 
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None) -> Obj:
-        oid = oid or name
-        if any(o.id == oid for o in self.objects):
-            raise ValueError(f"an object {oid!r} exists")
+        oid = str(oid or name).strip()
+        if not oid or any(_key(o.id) == _key(oid) for o in self.objects):
+            raise ValueError(f"an object {oid!r} exists (ids are compared ignoring case)")
         o = Obj(oid, str(name))
         self.objects.append(o)
         self._edit("add object", oid, None, name, at)
         return o
 
+    def add_face(self, face: Face, oid: str | None = None) -> Face:
+        """``face`` (its id made unique, its name free) to object ``oid`` (None: unassigned)."""
+        face.name = self._name_free(face.name)
+        face.id = self.new_face_id(face.id)
+        (self.object(oid).faces if oid is not None else self.unassigned).append(face)
+        return face
+
     def split_face(self, fid: str, parts: list, *, names: list | None = None, picks_to: int = 0,
                    at: str | None = None) -> list[Face]:
         """Face ``fid`` as faces of the photogrammetry names ``parts`` (each name in one part, all of them); its
-        picks go to part ``picks_to`` (said in the edit: which part a pick belongs to is not known from here)."""
+        sources go to part ``picks_to`` (said in the edit: which part a pick belongs to is not known from here).
+        Everything is checked first; on any error nothing is changed."""
         f, owner = self.face(fid), self.owner(fid)
+        parts = [list(p) for p in parts]
         flat = [n for p in parts for n in p]
         if sorted(flat) != sorted(f.photo) or len(set(flat)) != len(flat) or len(parts) < 2 or any(not p for p in parts):
             raise ValueError(f"{fid}: the parts must share out its {len(f.photo)} photogrammetry points, each once")
-        names = names or [f"{f.name}_{k + 1}" for k in range(len(parts))]
-        home = owner.faces if owner is not None else self.unassigned
-        i = home.index(f)
-        used = {g.id for _o, g in self.faces()} - {fid}
-        new = []
+        names = [f"{f.name}_{k + 1}" for k in range(len(parts))] if names is None else [str(n).strip() for n in names]
+        if len(names) != len(parts):
+            raise ValueError(f"{fid}: {len(parts)} parts need {len(parts)} names, not {len(names)}")
+        if len(set(names)) != len(names):
+            raise ValueError(f"{fid}: the parts' names must differ")
+        for nm in names:
+            self._name_free(nm, but=(fid,))
+        if not 0 <= int(picks_to) < len(parts):
+            raise ValueError(f"{fid}: picks_to must be a part (0 … {len(parts) - 1})")
+        new, ids = [], []
         for k, (p, nm) in enumerate(zip(parts, names)):
-            base = str(nm).strip().replace(" ", "_") or f"{f.id}_{k + 1}"
-            nid, j = base, 2
-            while nid in used:
-                nid, j = f"{base}_{j}", j + 1
-            used.add(nid)
+            nid = self.new_face_id(nm.replace(" ", "_"), also=ids) if _key(nm.replace(" ", "_")) != _key(fid) \
+                else self.new_face_id(f"{fid}_{k + 1}", also=ids)
+            ids.append(nid)
             new.append(Face(nid, nm, f.direction, tuple(sorted(p, key=lambda s: (len(s), s))),
                             list(f.sources) if k == picks_to else [], {"by": "split", "of": fid}))
-        home[i:i + 1] = new
-        self._edit("split face", fid, {"photo": list(f.photo)},
+        home = owner.faces if owner is not None else self.unassigned
+        i = home.index(f)
+        home[i:i + 1] = new  # all checked: one change
+        self._edit("split face", fid, {"photo": list(f.photo), "name": f.name},
                    {"faces": [g.id for g in new], "parts": [list(g.photo) for g in new], "picks_to": new[picks_to].id},
                    at)
         for pr in self.proposals:
@@ -213,79 +286,105 @@ class Objects:
 # ---------------------------------------------------------------------- the file
 
 
-def _source_json(s: Source, picks_dir: Path, rel: str, face_id: str, write: bool) -> dict:
+def _region_name(region: np.ndarray) -> tuple[str, str]:
+    data = np.ascontiguousarray(region, dtype="<i8").tobytes()
+    h = hashlib.sha256(data).hexdigest()
+    return f"{h}.npy", h
+
+
+def _source_json(s: Source, regions: dict) -> dict:
     d = {"kind": s.kind, "scan": s.scan}
     if s.kind == "mark":
-        d.update(group_id=s.group_id, plane_index=s.plane_index, **({"group": s.group} if s.group else {}))
+        d.update(group_id=s.group_id, plane_index=s.plane_index, **({"group": s.group} if s.group else {}),
+                 **({"fingerprint": s.fingerprint} if s.fingerprint else {}))
         return d
-    if s.ref is not None:
-        d["ref"] = {"phase": s.ref[0], "group": s.ref[1], "plane_index": s.ref[2]}
+    if s.refs:
+        d["refs"] = [{"phase": a, "group": b, "plane_index": c, **({"fingerprint": fp} if fp else {})}
+                     for a, b, c, fp in s.refs]
     if s.region is not None:
-        name = f"{face_id}__{s.scan}.npy"
-        if write:
-            tmp = picks_dir / (name + ".writing")
-            with open(tmp, "wb") as fh:
-                np.save(fh, s.region)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, picks_dir / name)
-        d["region"] = {"file": f"{rel}/{name}", "n": int(len(s.region))}
+        name, h = _region_name(s.region)
+        regions[name] = s.region
+        d["region"] = {"file": f"picks/{name}", "n": int(len(s.region)), "sha256": h}
     return d
 
 
-def _face_json(f: Face, picks_dir: Path, rel: str, write: bool) -> dict:
+def _face_json(f: Face, regions: dict) -> dict:
     d = {"id": f.id, "name": f.name}
     if f.direction:
         d["direction"] = f.direction
     d["photo"] = list(f.photo)
-    d["sources"] = [_source_json(s, picks_dir, rel, f.id, write) for s in f.sources]
+    d["sources"] = [_source_json(s, regions) for s in f.sources]
     if f.made:
         d["made"] = dict(f.made)
     return d
 
 
-def to_json(objs: Objects, root: str | Path | None = None, *, write_regions: bool = False) -> dict:
-    picks_dir = Path(root) / "objects" / "picks" if root is not None else Path(".")
-    if write_regions:
-        picks_dir.mkdir(parents=True, exist_ok=True)
-    rel = "picks"
+def to_json(objs: Objects, regions: dict | None = None) -> dict:
+    regions = {} if regions is None else regions
     return {
         "version": OBJECTS_VERSION, "units": "mm",
+        **({"origin": dict(objs.origin)} if objs.origin else {}),
         "objects": [{"id": o.id, "name": o.name, **({"symbol": o.symbol} if o.symbol else {}),
-                     "faces": [_face_json(f, picks_dir, rel, write_regions) for f in o.faces]} for o in objs.objects],
-        "unassigned": [_face_json(f, picks_dir, rel, write_regions) for f in objs.unassigned],
+                     "faces": [_face_json(f, regions) for f in o.faces]} for o in objs.objects],
+        "unassigned": [_face_json(f, regions) for f in objs.unassigned],
         "proposals": [dict(p) for p in objs.proposals],
         "edits": [dict(e) for e in objs.edits],
     }
 
 
-def save_objects(root: str | Path, objs: Objects) -> Path:
-    """Write ``objects/objects.json`` whole (its picks' regions in ``objects/picks/`` first)."""
-    path = objects_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    doc = to_json(objs, root, write_regions=True)
+def _write_new(path: Path, write) -> None:
     tmp = path.with_name(path.name + ".writing")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(doc, fh, indent=1, ensure_ascii=False)
-        fh.write("\n")
+    with open(tmp, "wb") as fh:
+        write(fh)
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, path)
+
+
+def save_objects(root: str | Path, objs: Objects) -> Path:
+    """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
+    then the JSON (temporary file, synced, renamed), then the regions no longer pointed to are removed. Refused
+    while :meth:`Objects.problems` finds any."""
+    bad = objs.problems()
+    if bad:
+        raise ValueError("objects not saved: " + "; ".join(bad))
+    path = objects_path(root)
+    picks = path.parent / "picks"
+    regions: dict = {}
+    doc = to_json(objs, regions)
+    picks.mkdir(parents=True, exist_ok=True)
+    for name, region in regions.items():
+        if not (picks / name).is_file():
+            _write_new(picks / name, lambda fh, r=region: np.save(fh, np.ascontiguousarray(r, dtype="<i8")))
+    text = (json.dumps(doc, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+    _write_new(path, lambda fh: fh.write(text))
+    from cloudet.project.osfiles import glob_files
+
+    for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
+        if _PICK_FILE.match(f.name) and f.name not in regions:
+            f.unlink()
     return path
 
 
 def _source_from(d: dict, base: Path, where: str) -> Source:
     if d.get("kind") == "mark":
-        return Source("mark", str(d["scan"]), int(d["group_id"]), int(d.get("plane_index", 0)), group=d.get("group"))
-    ref = d.get("ref")
+        return Source("mark", str(d["scan"]), int(d["group_id"]), int(d.get("plane_index", 0)), group=d.get("group"),
+                      fingerprint=str(d.get("fingerprint", "")))
+    if d.get("kind") != "pick":
+        raise ValueError(f"{where}: a source is a Mark face or a pick, not {d.get('kind')!r}")
+    refs = tuple((str(r["phase"]), str(r["group"]), int(r.get("plane_index", 0)), str(r.get("fingerprint", "")))
+                 for r in d.get("refs") or ())
     region = None
     if d.get("region") is not None:
-        f = base / d["region"]["file"]
+        rec = d["region"]
+        f = base / rec["file"]
         if not f.is_file():
-            raise ValueError(f"{where}: the pick's region {d['region']['file']} is missing")
+            raise ValueError(f"{where}: the pick's region {rec['file']} is missing")
         region = np.load(f)
-    return Source("pick", str(d["scan"]), region=region,
-                  ref=None if ref is None else (str(ref["phase"]), str(ref["group"]), int(ref.get("plane_index", 0))))
+        name, h = _region_name(region)
+        if len(region) != int(rec["n"]) or h != rec.get("sha256") or f.name != name:
+            raise ValueError(f"{where}: the pick's region {rec['file']} is not the one objects.json was written with")
+    return Source("pick", str(d["scan"]), region=region, refs=refs)
 
 
 def _face_from(d: dict, base: Path) -> Face:
@@ -294,16 +393,18 @@ def _face_from(d: dict, base: Path) -> Face:
 
 
 def from_json(doc: dict, base: Path) -> Objects:
+    """The objects of ``doc`` (regions read from ``base``); refused when what must hold across faces does not."""
     if int(doc.get("version", 1)) > OBJECTS_VERSION:
         raise ValueError(f"objects.json version {doc.get('version')} is newer than this cloudet reads")
     objs = Objects(
         [Obj(str(o["id"]), str(o["name"]), o.get("symbol"), [_face_from(f, base) for f in o.get("faces") or ()])
          for o in doc.get("objects") or ()],
         [_face_from(f, base) for f in doc.get("unassigned") or ()],
-        [dict(p) for p in doc.get("proposals") or ()], [dict(e) for e in doc.get("edits") or ()])
-    ids = [f.id for _o, f in objs.faces()]
-    if len(ids) != len(set(ids)):
-        raise ValueError("objects.json: two faces have one id")
+        [dict(p) for p in doc.get("proposals") or ()], [dict(e) for e in doc.get("edits") or ()],
+        dict(doc.get("origin") or {}))
+    bad = objs.problems()
+    if bad:
+        raise ValueError("objects.json: " + "; ".join(bad))
     return objs
 
 

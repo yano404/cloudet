@@ -13,10 +13,11 @@ def _src(s, counts) -> str:
     if s.kind == "mark":
         g = s.group or f"group {s.group_id}"
         return f"Mark {g}" + (f" p{s.plane_index}" if s.plane_index else "") + " (given by name in faces.json)"
-    if s.region is not None:
-        return f"P {len(s.region):,} points"
-    n = counts.get((s.scan, s.ref[1], s.ref[2]))
-    return f"P = measure group {s.ref[1]} p{s.ref[2]}" + (f" ({n:,} inliers)" if n is not None else "")
+    parts = [f"{len(s.region):,} points"] if s.region is not None else []
+    for _ph, g, k, _fp in s.refs:
+        n = counts.get((s.scan, g, k))
+        parts.append(f"measure group {g} p{k}" + (f" ({n:,} inliers)" if n is not None else ""))
+    return "P = " + " ∪ ".join(parts)
 
 
 def _face_lines(f, v, ind: str) -> list[str]:
@@ -33,12 +34,10 @@ def _face_lines(f, v, ind: str) -> list[str]:
         out.append(f"{ind}    {sid}: " + "; ".join(by_scan[sid]))
     if not by_scan:
         out.append(f"{ind}    (no LLP source)")
-    st = (f.made.get("settings") or {}) if isinstance(f.made, dict) else {}
-    if st:
-        out.append(f"{ind}    settings from faces.json: " + ", ".join(f"{k}={v}" for k, v in sorted(st.items())))
     for m in f.made.get("faces.json", []) if isinstance(f.made, dict) else []:
-        out.append(f"{ind}    from faces.json {m['name']!r} ({m['how']})"
-                   + (f", settings {m['settings']}" if m.get("settings") else ""))
+        st = {k: (f"{len(x)} names" if k == "stickers" else x) for k, x in (m.get("settings") or {}).items()}
+        out.append(f"{ind}    from faces.json {m['name']!r} ({m['how']}; {len(m.get('members', []))} members)"
+                   + (f", settings {st}" if st else ""))
     return out
 
 
@@ -80,6 +79,11 @@ def format_view(v) -> str:
             w(f"    level at {lv['offset_mm']:+8.2f} mm: {', '.join(lv['photo'])}  (own plane: flat to {fl}, angle {an})")
         w("    each point's distance from the plane of the largest level: "
           + ", ".join(f"{n} {d:+.2f}" for n, d in p["distance_mm"].items()))
+    if v.problems:
+        w("")
+        w("== PROBLEMS (what must hold across faces and does not)")
+        for x in v.problems:
+            w(f"- {x}")
     w("")
     w("== Notices (making the objects)")
     for n in v.notes or ["none"]:
