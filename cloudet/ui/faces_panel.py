@@ -59,6 +59,7 @@ _G_NAME = re.compile(r"^G(\d+)$")
 COLOUR_PLANES = "planes"  # the view: each plane's points in its colour (f1682aa), the clouds grey
 COLOUR_SCANS = "scans"  # the view: each scan in its colour (the Scans tab)
 CLOUD_GREY = "#b8b8b8"
+SHOWN_PLANE_POINTS = 20_000  # each saved plane's points read to be shown (thinned; Fit reads all of them)
 MAX_PLANES_POINTS = 240_000  # every plane's points drawn (colour by plane): thinned to this many in all
 # the planes' colours (f1682aa's group colours, without their grey: the clouds are grey), then a few more
 PLANE_COLOURS = tuple(c for c in GROUP_COLORS if len(set(c)) > 1) + ((0.55, 0.34, 0.29), (0.89, 0.47, 0.76),
@@ -125,6 +126,7 @@ class FacesPanel:
         self.faces = None  # NamedFaces as on disk
         self.planes: dict = {}  # (scan, phase, group, plane_index) -> (FacePlane, quality with points)
         self._signatures: dict = {}
+        self._read_keys: dict = {}  # scan -> the planes read for it (refresh reads again when the names need others)
         self.pending: dict = {}  # name -> {scan: PickMember}: picked, joined or merged, not saved yet
         self.pending_settings: dict = {}  # name -> settings a merge gives it (its stickers), written at Save All
         self.deleted: set = set()  # saved groups deleted, not written until Save All (as Mark's groups; D87)
@@ -142,6 +144,8 @@ class FacesPanel:
         self.selected_plane = 0
         self.cleared = False  # Clear: the saved groups not shown until Load All (nothing written)
         self._layer_key = None
+        self._layer_refs: list = []  # what the layer's key refers to (kept alive with it)
+        self._layer_parts: dict = {}  # (scan, token ids, thinned to, pose id) -> (token, registered points)
         self._filling = False
         self._project = None  # the project the unsaved groups belong to (Add scans keeps them; review 3)
         self._points_cache: dict = {}  # (scan, name, signature) -> (local points, source indices)
@@ -432,7 +436,7 @@ class FacesPanel:
         from cloudet.registration.named_faces import NamedFaces, load_faces
 
         same = self.win.project_root is not None and self._project == Path(self.win.project_root).resolve()
-        self.planes, self._signatures, self._points_cache = {}, {}, {}
+        self.planes, self._signatures, self._points_cache, self._read_keys = {}, {}, {}, {}
         if not same:  # another project (switching asked first): its unsaved groups are not this one's
             self._drop_unsaved()
             self.fits, self.selected_name, self.selected_plane, self.cleared = {}, None, 0, False
@@ -458,17 +462,35 @@ class FacesPanel:
             return
         root = self._root()
         self.faces = load_faces(root)
-        scans = sorted({m.scan for ms in self.faces.faces.values() for m in ms})
-        stale = [s for s in scans if self._signatures.get(s) != _group_signature(root, s)]
+        keys = self._shown_keys()
+        scans = sorted({k[0] for k in keys})
+        stale = [s for s in scans if self._signatures.get(s) != _group_signature(root, s)
+                 or not {k for k in keys if k[0] == s} <= self._read_keys.get(s, set())]
         if stale:
             self.win.status(f"reading the groups' planes in {', '.join(stale)} ...")
-            got = self.win.compute_with_pump(lambda: current_planes(root, scans=set(stale), with_points=True))
+            want = {k for k in keys if k[0] in stale}
+            got = self.win.compute_with_pump(lambda: current_planes(root, scans=set(stale), with_points=True,
+                                                                    keys=want, thin=SHOWN_PLANE_POINTS))
             self.planes = {k: v for k, v in self.planes.items() if k[0] not in stale}
             self.planes.update(got)
             for s in stale:
                 self._signatures[s] = _group_signature(root, s)
+                self._read_keys[s] = {k for k in want if k[0] == s}
         self.fill_tree()
         self.win.view_inputs_changed()
+
+    def _shown_keys(self) -> set:
+        """The planes the names use (faces.json): their members and the planes p1… of their Measure groups —
+        the only planes Measure shows (not every plane of every Mark group; switch_timing.md)."""
+        from cloudet.registration.named_faces import face_planes
+
+        keys = set()
+        for name, ms in self.faces.faces.items():
+            keys |= {m.key for m in ms}
+            for k in face_planes(self.faces, name)[1:]:
+                rec = (self.faces.setting(name, "planes") or {}).get(str(k)) or {}
+                keys |= {(sid, "measure", name, k) for sid in rec.get("scans") or ()}
+        return keys
 
     def _after_names_changed(self, sids, names) -> None:
         for sid in sids:
@@ -1411,35 +1433,55 @@ class FacesPanel:
 
     # ------------------------------------------------------------------ the selected group over the view
 
-    def plane_points(self, name: str, k: int) -> dict:
-        """The points of the group's plane pk per scan (its inliers, scan frame; left-out scans excluded): as
-        picked (not saved), as refitted (a new plane), else as saved."""
+    def _plane_sources(self, name: str, k: int) -> list[tuple]:
+        """The points of the group's plane pk per scan, not read yet: (scan, token, weight, read) — ``token`` says
+        what they are of (same token, same points), ``weight`` how many points the plane has (the thinned saved
+        planes count all their inliers), ``read()`` gives them (scan frame). As picked (not saved), as refitted
+        (a new plane), else as saved (read thinned at refresh)."""
         drop = self.excluded_scans(name)
-        out = {}
+        out = []
         new = self.new_planes.get(name, {}).get(k)
         if k == 0 and name in self.pending:
             for sid, pm in self.pending[name].items():
                 if sid not in drop and pm.points is not None:
-                    out[sid] = pm.points[np.asarray(pm.plane["inlier_local"], dtype=np.int64)]
+                    loc = pm.plane["inlier_local"]
+                    out.append((sid, ("pick", pm), len(loc),
+                                lambda pm=pm: pm.points[np.asarray(pm.plane["inlier_local"], dtype=np.int64)]))
         elif new is not None:
-            pts = self.group_points(name)
             for sid, e in new["members"].items():
-                if sid in pts:
-                    out[sid] = pts[sid][0][np.asarray(e["inlier_local"], dtype=np.int64)]
+                if sid not in drop:
+                    out.append((sid, ("new", e, self._signatures.get(sid)), len(e["inlier_local"]),
+                                lambda sid=sid, e=e: self._new_plane_points(name, sid, e)))
         elif self._saved(name):
             keys = ([m.key for m in self.faces.faces[name]] if k == 0 else
                     [(s, "measure", name, k) for s in self._plane_scans(name, k)])
             for key in keys:
                 hit = self.planes.get(key)
                 if hit is not None and key[0] not in drop and "points" in hit[1]:
-                    out[key[0]] = np.asarray(hit[1]["points"])
+                    P = hit[1]["points"]
+                    out.append((key[0], ("saved", P), int(hit[1].get("n_inliers") or len(P)), lambda P=P: np.asarray(P)))
         return out
+
+    def _new_plane_points(self, name: str, sid: str, e: dict) -> np.ndarray:
+        pts = self.group_points(name)
+        if sid not in pts:
+            return np.zeros((0, 3))
+        return pts[sid][0][np.asarray(e["inlier_local"], dtype=np.int64)]
+
+    def plane_points(self, name: str, k: int) -> dict:
+        """The points of the group's plane pk per scan (its inliers, scan frame; left-out scans excluded): as
+        picked (not saved), as refitted (a new plane), else as saved (thinned: SHOWN_PLANE_POINTS)."""
+        return {sid: read() for sid, _token, _w, read in self._plane_sources(name, k)}
 
     def sync_layer(self) -> None:
         """The groups over the view (registered frame, as Measure's view). Colour by plane (the default): every
         plane of every group (p0, p1…) in its colour (the tree's), the clouds grey (the Review listener); with V
         only the selected group's. Colour by scan: the clouds in their scans' colours and the selected group's
-        points (its planes' inliers, or its picks) in one colour."""
+        points (its planes' inliers, or its picks) in one colour.
+
+        What is drawn is decided from its inputs (which points, their colours, the poses) before any point is
+        moved: nothing changed, nothing is done. Each part is thinned first, then put in the registered frame,
+        and kept for the next time (switch_timing.md)."""
         plotter = self.win.plotter
         if plotter is None:
             return
@@ -1453,44 +1495,47 @@ class FacesPanel:
                      and (not self.solo() or n == self.selected_name)]
         else:
             names = [self.selected_name] if self.selected_name is not None else []
-        parts = []  # (points registered, colour)
+        sources = []  # (scan, token, weight, read, colour)
         for name in names:
-            for k in (self.plane_numbers(name) if by_plane else [None]):
-                if k is None:  # by scan: the selected group's points (each scan's planes' inliers, or its picks)
-                    got = {}
-                    for kk in self.plane_numbers(name):
-                        for sid, P in self.plane_points(name, kk).items():
-                            got.setdefault(sid, []).append(P)
-                    got = {sid: np.vstack(v) for sid, v in got.items()}
-                    colour = QColor(SELECTED_COLOUR)
-                else:
-                    got = self.plane_points(name, k)
-                    colour = self.plane_colours.get((name, k), QColor(SELECTED_COLOUR))
-                for sid, P in got.items():
-                    if sid in T and len(P):
-                        parts.append((P @ T[sid][:3, :3].T + T[sid][:3, 3], colour))
+            for k in self.plane_numbers(name):
+                colour = (self.plane_colours.get((name, k), QColor(SELECTED_COLOUR)) if by_plane
+                          else QColor(SELECTED_COLOUR))
+                for sid, token, w, read in self._plane_sources(name, k):
+                    if sid in T and w:
+                        sources.append((sid, token, w, read, colour))
+        cap = MAX_PLANES_POINTS if by_plane else MAX_LAYER_POINTS
+        total = sum(w for _s, _t, w, _r, _c in sources)
+        plan = [(sid, token, max(1, int(round(w * cap / total))) if total > cap else None, read, c)
+                for sid, token, w, read, c in sources]
+        # the key holds the tokens' objects (arrays, picks), so their ids stay theirs while it is kept
         key = None
-        if parts:
-            key = (by_plane, tuple(names), tuple((len(P), c.name()) for P, c in parts), id(self.faces),
-                   tuple(id(self.pending.get(n)) for n in names), id(T), self.selected_name)
+        if plan:
+            key = (by_plane, tuple(names), id(T),
+                   tuple((sid, tuple(map(id, token)), m, c.name()) for sid, token, m, _r, c in plan))
         if key == self._layer_key:
             return
-        self._layer_key = key
+        self._layer_key, self._layer_refs = key, [T, *(token for _s, token, _m, _r, _c in plan)]
         plotter.remove_actor(LAYER_ACTOR, render=False)
-        if key is None:
+        if key is None:  # the parts stay kept (back in Measure, they are drawn again as they are)
             return
         import pyvista as pv
 
-        cap = MAX_PLANES_POINTS if by_plane else MAX_LAYER_POINTS
-        total = sum(len(P) for P, _c in parts)
-        rng = np.random.default_rng(0)
-        pts, rgb = [], []
-        for P, c in parts:
-            if total > cap:  # each part thinned alike
-                m = max(1, int(round(len(P) * cap / total)))
-                P = P[np.sort(rng.choice(len(P), min(m, len(P)), replace=False))]
-            pts.append(P)
-            rgb.append(np.tile(np.array([c.red(), c.green(), c.blue()], dtype=np.uint8), (len(P), 1)))
+        parts, pts, rgb = {}, [], []
+        for sid, token, m, read, c in plan:
+            pk = (sid, tuple(map(id, token)), m, id(T))
+            P = (self._layer_parts.get(pk) or (None, None))[1]
+            if P is None:
+                P = np.asarray(read())
+                if m is not None and len(P) > m:  # thinned, then moved (each part alike)
+                    P = P[np.sort(np.random.default_rng(0).choice(len(P), m, replace=False))]
+                P = P @ T[sid][:3, :3].T + T[sid][:3, 3]
+            parts[pk] = (token, P)
+            if len(P):
+                pts.append(P)
+                rgb.append(np.tile(np.array([c.red(), c.green(), c.blue()], dtype=np.uint8), (len(P), 1)))
+        self._layer_parts = parts  # the parts drawn now (kept with their tokens)
+        if not pts:
+            return
         cloud = pv.PolyData(np.vstack(pts))
         cloud["rgb"] = np.vstack(rgb)
         v = self.win.settings.view

@@ -194,20 +194,29 @@ def save_faces(root: str | Path, faces: NamedFaces) -> Path:
 # --------------------------------------------------------------------------- planes as they are now
 
 
-def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: bool = False) -> dict:
-    """Every fitted plane of the given phases (``scans``: of these scans only), by (scan, phase, group,
-    plane_index): the plane (scan frame) and its quality: inlier count, inlier fraction of the group,
-    mad (µm), status, fingerprint (and, ``with_points``, its inlier points under "points")."""
+def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: bool = False, keys=None,
+                   thin: int | None = None) -> dict:
+    """Every fitted plane of the given phases (``scans``: of these scans only; ``keys``: only these
+    (scan, phase, group, plane_index)), by (scan, phase, group, plane_index): the plane (scan frame) and its
+    quality: inlier count, inlier fraction of the group, mad (µm), status, fingerprint (and, ``with_points``, its
+    inlier points under "points"). ``thin``: the planes and points to show only (about ``thin`` points each, read
+    without the rest of the group: :func:`~cloudet.registration.faces.face_planes_shown`; its centre and corners of
+    those points; the inlier fraction from the inlier list's length)."""
     from cloudet.project.group_files import scan_group_files
-    from cloudet.registration.faces import face_planes, scan_groups_dir
+    from cloudet.registration.faces import face_planes, face_planes_shown, scan_groups_dir
     from cloudet.registration.scans import load_scans
 
     root = Path(root)
+    want = None if keys is None else {tuple(k) for k in keys}
     out = {}
     for ph in phases:
+        ph_keys = None if want is None else {(s, g, k) for s, p, g, k in want if p == ph and (scans is None or s in scans)}
+        if ph_keys is not None and not ph_keys:
+            continue
+        ph_scans = scans if ph_keys is None else {s for s, _g, _k in ph_keys}
         groups = {}
         for s in load_scans(root).enabled():
-            if scans is not None and s.id not in scans:
+            if ph_scans is not None and s.id not in ph_scans:
                 continue
             found, _bad = scan_group_files(scan_groups_dir(root, s.id, ph).parent)
             for g in found:
@@ -218,18 +227,25 @@ def current_planes(root: str | Path, phases=PHASES, *, scans=None, with_points: 
                     except (OSError, ValueError):
                         n_group = None
                 groups[(s.id, str(g.doc.get("name", f"G{g.doc.get('group_id')}")))] = (g.doc, n_group)
-        for p, pts, known in face_planes(root, ph, scans):
+        if thin is None:
+            got = [(p, pts, known, len(pts)) for p, pts, known in face_planes(root, ph, ph_scans)
+                   if ph_keys is None or (p.scan, p.group, p.plane_index) in ph_keys]
+        else:
+            got = face_planes_shown(root, ph, ph_keys if ph_keys is not None else
+                                    [(s, g, int(x.get("plane_index", i))) for (s, g), (doc, _n) in groups.items()
+                                     for i, x in enumerate((doc.get("fit") or {}).get("planes") or [])], thin)
+        for p, pts, known, n_in in got:
             doc, n_group = groups.get((p.scan, p.group), ({}, None))
             planes = (doc.get("fit") or {}).get("planes") or []
             entry = next((x for x in planes if int(x.get("plane_index", 0)) == p.plane_index), {})
             out[(p.scan, ph, p.group, p.plane_index)] = (p, {
                 "n_points": p.n_points, "inliers_known": bool(known),
-                "inlier_fraction": (len(pts) / n_group) if (known and n_group) else None,
+                "inlier_fraction": (n_in / n_group) if (known and n_group) else None,
                 "mad_um": float(entry.get("mad_sigma_mm") or p.sigma_point_mm) * 1e3,
                 "status": str(entry.get("status", "")),
                 "fingerprint": plane_fingerprint(entry.get("normal", p.normal), float(entry.get("d", -(p.normal @ p.center))),
                                                  int(entry.get("n_points") or p.n_points)),
-                **({"points": pts} if with_points else {}),
+                **({"points": pts, "n_inliers": n_in} if with_points else {}),
             })
     return out
 

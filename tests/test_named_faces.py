@@ -257,3 +257,31 @@ def test_scans_left_out_and_the_planes_p1_of_a_name(tmp_path):
     assert out["faces"]["Old_p3"] == recipe["faces"]["Old_p3"]
     f = f.with_settings("Top", excluded_scans=None, planes=None)
     assert face_planes(f, "Top") == [0] and len(face_spec(f, "Top")["scans"]) == 4
+
+
+def test_the_planes_to_show_are_those_asked_thinned_with_the_same_quality(tmp_path):
+    """current_planes(keys=…, thin=…) (Measure's view, switch_timing.md): only the planes asked, each with at most
+    about ``thin`` of its own inliers (read from the group's files without the rest), and the same quality as the
+    full read; a group whose indices are not in order is read right."""
+    root = _project(tmp_path)
+    rng = np.random.default_rng(5)
+    pts, plane = tf._face(rng, (0.0, 0.0, 0.0), (1.0, 0, 0), (0, 1.0, 0))
+    idx = rng.permutation(len(pts)) * 3 + 7  # source indices not in order
+    keep = np.flatnonzero(rng.random(len(pts)) < 0.6)
+    plane = {**plane, "inlier_local": keep, "n_points": len(keep)}
+    save_group(scan_dir(root, "b"), 9, "Shuffled", points=pts, indices=idx, coarse_plane=None, clicked=None,
+               fit_summary={"planes": [plane]})
+    full = current_planes(root, with_points=True)
+    keys = {("a", "register", "R_a", 0), ("b", "register", "Shuffled", 0), ("b", "measure", "X_b", 0)}
+    shown = current_planes(root, scans={"a", "b"}, with_points=True, keys=keys, thin=300)
+    assert set(shown) == keys
+    for key in keys:
+        q, q0 = shown[key][1], full[key][1]
+        for x in ("n_points", "mad_um", "status", "fingerprint", "inliers_known"):
+            assert q[x] == q0[x], (key, x)
+        assert q["n_inliers"] == len(q0["points"]) and q["inlier_fraction"] == pytest.approx(q0["inlier_fraction"])
+        assert 150 <= len(q["points"]) <= 300
+        rows = {tuple(r) for r in q0["points"]}
+        assert all(tuple(r) in rows for r in q["points"])  # its own inliers only
+        np.testing.assert_array_equal(shown[key][0].normal, full[key][0].normal)
+    assert current_planes(root, keys=set(), thin=300) == {}

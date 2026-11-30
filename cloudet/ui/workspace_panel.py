@@ -331,6 +331,13 @@ class WorkspacePanel:
     def _ws_set(self, workspace: str, *, confirm: bool = True) -> None:
         if workspace not in WORKSPACE_INFO:
             return
+        # The view is synced once, at the end, with the workspace it switched to (not on the way, while the
+        # data phase has changed and the workspace not yet: leaving Measure drew Measure's layer again; and once
+        # per listener call: switch_timing.md).
+        with self.win._view_batch():
+            self._ws_set_now(workspace, confirm=confirm)
+
+    def _ws_set_now(self, workspace: str, *, confirm: bool) -> None:
         if workspace == self.win.workspace and confirm:
             # Still refresh chrome (e.g. after project open).
             self._ws_apply(workspace, restore_layout=False, confirm=False)

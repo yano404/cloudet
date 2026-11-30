@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["read_ply_count", "read_ply_xyz", "read_ply_xyz_in_box", "write_ply_xyz"]
+__all__ = ["read_ply_count", "read_ply_xyz", "read_ply_xyz_in_box", "read_ply_xyz_rows", "write_ply_xyz"]
 
 _PLY_TYPES = {
     "char": "i1", "int8": "i1",
@@ -231,6 +231,29 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
     if not pts:
         return np.zeros((0, 3)), np.zeros(0, dtype=np.int64)
     return np.concatenate(pts), np.concatenate(idx).astype(np.int64)
+
+
+def read_ply_xyz_rows(path: str | Path, rows) -> np.ndarray:
+    """The vertices ``rows`` (increasing vertex numbers) as float64 (len(rows), 3): a binary file is
+    memory-mapped and only those rows are read; an ASCII file is read whole."""
+    path = Path(path)
+    rows = np.asarray(rows, dtype=np.int64)
+    with open(path, "rb") as f:
+        fmt, n_vertex, props, offset = _parse_header(f)
+    if fmt == "ascii":
+        return read_ply_xyz(path)[rows]
+    if len(rows) and (rows.min() < 0 or rows.max() >= n_vertex):
+        raise IndexError(f"{path.name}: vertex rows outside 0..{n_vertex - 1}")
+    dtype = _vertex_dtype(props)
+    _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
+    mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    try:
+        rec = mm[rows]
+        out = np.empty((len(rows), 3), dtype=np.float64)
+        out[:, 0], out[:, 1], out[:, 2] = rec["x"], rec["y"], rec["z"]
+    finally:
+        del mm
+    return out
 
 
 def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):

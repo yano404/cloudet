@@ -17,6 +17,7 @@ registration.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
@@ -516,16 +517,17 @@ class MultiScanPanel:
             return
         cur = self.win.open_scan
         had_cloud = len(self.win.full_points) > 0
-        # Each phase has its own groups for the same scan; the model keeps both.
-        self.win.model.set_phase(phase)
-        if self.ms_register_btn is not None:
-            (self.ms_measure_btn if phase == PHASE_MEASURE else self.ms_register_btn).setChecked(True)
-        self._ms_sync_phase_ui()
-        if cur is not None:
-            self._ms_switch(cur, load_cloud=had_cloud)
-        else:
-            self._ms_fill_scan_list()
-            self._ms_draw_overlays()
+        with self._markers_once():  # the model's notices and the open scan's refresh: one marker table
+            # Each phase has its own groups for the same scan; the model keeps both.
+            self.win.model.set_phase(phase)
+            if self.ms_register_btn is not None:
+                (self.ms_measure_btn if phase == PHASE_MEASURE else self.ms_register_btn).setChecked(True)
+            self._ms_sync_phase_ui()
+            if cur is not None:
+                self._ms_switch(cur, load_cloud=had_cloud)
+            else:
+                self._ms_fill_scan_list()
+                self._ms_draw_overlays()
         if phase == PHASE_MEASURE:
             if not self.ms_transforms and len(self.project_scan_ids()) == 1:
                 self.win.status("Measure — one scan: it is the frame (no registration needed)")
@@ -1427,11 +1429,32 @@ class MultiScanPanel:
             manual=self._mk_manual_pending,
         )
 
+    _markers_held: int = 0
+    _markers_asked: tuple | None = None  # (reload_disk, clouds) asked while held
+
+    @contextmanager
+    def _markers_once(self):
+        """The marker refreshes asked inside are made once, at the end (what any of them asked: re-read,
+        clouds): a phase change notifies the model's phase and open scan and opens the scan again, each of
+        which refreshed the table (switch_timing.md)."""
+        self._markers_held += 1
+        try:
+            yield
+        finally:
+            self._markers_held -= 1
+            if not self._markers_held and self._markers_asked is not None:
+                (reload_disk, clouds), self._markers_asked = self._markers_asked, None
+                self._markers_refresh(reload_disk=reload_disk, clouds=clouds)
+
     def _markers_refresh(self, *, reload_disk: bool = False, clouds: bool = True) -> None:
         """Marker table, scan list and marker overlays (``reload_disk``: re-read markers.json).
 
         ``clouds=False`` keeps the overlay clouds and redraws only the markers.
         """
+        if self._markers_held:
+            r, c = self._markers_asked or (False, False)
+            self._markers_asked = (r or reload_disk, c or clouds)
+            return
         if reload_disk or (self._ms_marker_set is None and self._ms_marker_error is None):
             self._ms_reload_marker_set()
         if self._ms_marker_error is not None:  # nothing to build the table from: say why
