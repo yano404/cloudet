@@ -640,6 +640,10 @@ class ProjectModel:
         d = self.doc(sid)
         return () if d is None else d.groups
 
+    def loaded_groups(self, sid: str) -> tuple[Group, ...]:
+        """Groups of ``sid`` in the current phase, read from the repository first if unread (no edit)."""
+        return self._require(sid).groups
+
     def summaries(self, sid: str, *, phase: str | None = None) -> tuple[GroupSummary, ...]:
         """Preview of ``sid``: its edit state if loaded, else what the repository holds."""
         ph = phase or self._phase

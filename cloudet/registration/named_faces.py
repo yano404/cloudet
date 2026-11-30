@@ -24,7 +24,7 @@ import numpy as np
 
 
 __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
-           "face_spec", "faces_path", "follow_names", "load_faces", "plane_fingerprint", "recipe_from_faces",
+           "face_planes", "face_spec", "faces_path", "follow_names", "load_faces", "plane_fingerprint", "recipe_from_faces",
            "save_faces"]
 
 FACES_VERSION = 2  # 2: "settings" per name (stage 2); version 1 files are read as names without settings
@@ -33,7 +33,12 @@ DEFAULT_FACE_DELTA_MM = 0.085  # a named face's δ unless set (D73)
 DEFAULT_LLP = "position"  # how its LLP planes are used unless set: their position only (D74, report_stage2 §4)
 DEFAULT_THICKNESS_MM = 0.285  # the stickers' thickness (D75)
 DEFAULT_THICKNESS_SIGMA_MM = 0.02
-SETTING_KEYS = ("stickers", "delta_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group")
+SETTING_KEYS = ("stickers", "delta_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group",
+                "excluded_scans", "planes")
+# stage 4 (D91): "excluded_scans" — scans whose pick is left out of the face (their groups kept);
+# "planes" — {"1": {"scans": [...], "stickers": [...]}, …}: the face's planes p1, p2… (plane_index k of each
+# listed scan's Measure group of the name, refitted on a part of the face), with the stickers inside that part.
+# Both optional: a file without them reads as before (p0 only, every scan).
 
 
 def faces_path(root: str | Path) -> Path:
@@ -291,18 +296,38 @@ def compare_members(root: str | Path, faces: NamedFaces, name: str, planes: dict
     return out
 
 
-def face_spec(faces: NamedFaces, name: str) -> dict:
+def face_planes(faces: NamedFaces, name: str) -> list[int]:
+    """The plane numbers of a named face: 0 (its members as named) and those of its "planes" setting."""
+    extra = sorted(int(k) for k in (faces.setting(name, "planes") or {}))
+    return [0, *[k for k in extra if k > 0]]
+
+
+def face_spec(faces: NamedFaces, name: str, plane: int = 0) -> dict:
     """A recipe face (version 3) that is the named face: by its name (``"face"``, followed when the name is
     picked again, :func:`follow_names`) and its members as they are now (``"scans"``, for a reader that does
-    not know names)."""
+    not know names). The scans of its "excluded_scans" setting are left out. ``plane`` k ≥ 1: its plane pk —
+    the plane k of each scan's Measure group of the name listed for it, with the stickers listed for it
+    (recorded as ``"plane": k``; stage 4, D91)."""
     if name not in faces.faces:
         raise KeyError(f"no face named {name!r}")
+    plane = int(plane)
+    out = set(faces.setting(name, "excluded_scans") or ())
+    if plane == 0:
+        members = [(m.scan, m.phase, m.group, m.plane_index) for m in faces.faces[name] if m.scan not in out]
+        stickers = faces.setting(name, "stickers")
+    else:
+        rec = (faces.setting(name, "planes") or {}).get(str(plane))
+        if rec is None:
+            raise KeyError(f"face {name!r} has no plane p{plane}")
+        own = {m.scan: m.group for m in faces.faces[name] if m.phase == "measure" and m.group == name}
+        members = [(s, "measure", own[s], plane) for s in rec.get("scans") or () if s in own and s not in out]
+        stickers = rec.get("stickers")
     spec = {"from": "group", "kind": "plane", "face": str(name),
-            "scans": [{"scan": m.scan, "phase": m.phase, "name": m.group, "plane_index": m.plane_index}
-                      for m in faces.faces[name]],
+            "scans": [{"scan": s, "phase": ph, "name": g, "plane_index": k} for s, ph, g, k in members],
             "delta_mm": float(faces.setting(name, "delta_mm", DEFAULT_FACE_DELTA_MM)),
             "llp": str(faces.setting(name, "llp", DEFAULT_LLP))}
-    stickers = faces.setting(name, "stickers")
+    if plane:
+        spec["plane"] = plane
     if stickers:  # its photogrammetry plane (stage 2)
         spec["photogrammetry"] = {"points": list(stickers),
                                   "thickness_mm": float(faces.setting(name, "thickness_mm", DEFAULT_THICKNESS_MM)),
@@ -323,7 +348,10 @@ def follow_names(root: str | Path, recipe: dict) -> tuple[dict, list[str]]:
     for _alias, spec in (out.get("faces") or {}).items():
         if not isinstance(spec, dict) or not spec.get("face") or spec["face"] not in faces.faces:
             continue
-        fresh = face_spec(faces, spec["face"])
+        try:
+            fresh = face_spec(faces, spec["face"], int(spec.get("plane", 0)))
+        except KeyError:  # that plane of the name is gone: kept as saved in the recipe
+            continue
         keys = ("scans", "photogrammetry", "delta_mm", "llp")
         if any(fresh.get(k) != spec.get(k) for k in keys):
             changed.append(str(spec["face"]))

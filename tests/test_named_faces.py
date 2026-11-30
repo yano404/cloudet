@@ -222,3 +222,38 @@ def test_renaming_or_removing_a_name_keeps_every_settings_and_a_face_of_stickers
     assert set(h.faces) == {"A2", "S"} and h.settings["A2"]["llp"] == "position" and h.settings["S"]["stickers"]
     k = h.without_member("A2", ("a", "measure", "A2", 0))
     assert k.faces["A2"] == () and k.settings["A2"]["stickers"] == ["Z1", "Z2", "Z3"]
+
+
+def test_scans_left_out_and_the_planes_p1_of_a_name(tmp_path):
+    """Stage 4 (D91): a name's "excluded_scans" leave those scans out of its recipe face (their members kept);
+    its "planes" give its planes p1… — plane k of each listed scan's Measure group of the name, with the
+    stickers listed (none: no photogrammetry plane) — recorded as "plane": k and followed by name; a file
+    without these settings reads as before (p0, every scan)."""
+    from cloudet.registration.named_faces import face_planes, face_spec, follow_names
+
+    ms = (FaceMember("a", "measure", "Top", 0), FaceMember("b", "measure", "Top", 0),
+          FaceMember("c", "measure", "Top", 0), FaceMember("a", "register", "G0", 0))
+    f = NamedFaces({"Top": ms}, {"Top": {"stickers": ["Z1", "Z2", "Z3"]}})
+    assert face_planes(f, "Top") == [0] and [o["scan"] for o in face_spec(f, "Top")["scans"]] == ["a", "b", "c", "a"]
+    f = f.with_settings("Top", excluded_scans=["c"], planes={"1": {"scans": ["a", "c"], "stickers": []},
+                                                              "2": {"scans": ["b"], "stickers": ["Z1", "Z2", "Z3"]}})
+    save_faces(tmp_path, f)
+    f = load_faces(tmp_path)
+    assert face_planes(f, "Top") == [0, 1, 2]
+    p0 = face_spec(f, "Top")
+    assert [(o["scan"], o["phase"]) for o in p0["scans"]] == [("a", "measure"), ("b", "measure"), ("a", "register")]
+    assert "plane" not in p0 and p0["photogrammetry"]["points"] == ["Z1", "Z2", "Z3"]
+    p1 = face_spec(f, "Top", 1)
+    assert p1["scans"] == [{"scan": "a", "phase": "measure", "name": "Top", "plane_index": 1}]  # c left out
+    assert p1["plane"] == 1 and "photogrammetry" not in p1
+    p2 = face_spec(f, "Top", 2)
+    assert [o["scan"] for o in p2["scans"]] == ["b"] and p2["photogrammetry"]["points"] == ["Z1", "Z2", "Z3"]
+    with pytest.raises(KeyError):
+        face_spec(f, "Top", 3)
+    # a recipe naming Top/p1 follows the name's p1 as saved now; one naming a plane gone is kept as it was
+    recipe = {"version": 3, "faces": {"Top_p1": {**p1, "scans": []}, "Old_p3": {**p1, "plane": 3}}}
+    out, changed = follow_names(tmp_path, recipe)
+    assert out["faces"]["Top_p1"]["scans"] == p1["scans"] and changed == ["Top"]
+    assert out["faces"]["Old_p3"] == recipe["faces"]["Old_p3"]
+    f = f.with_settings("Top", excluded_scans=None, planes=None)
+    assert face_planes(f, "Top") == [0] and len(face_spec(f, "Top")["scans"]) == 4

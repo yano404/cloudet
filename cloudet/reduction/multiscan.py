@@ -64,13 +64,14 @@ PARTS = ("total", "connection", "fit")
 # --------------------------------------------------------------------------- recipe
 
 
-def named_face_plane(root: str | Path, name: str, *, params=None) -> tuple[Plane, dict]:
+def named_face_plane(root: str | Path, name: str, *, params=None, plane: int = 0) -> tuple[Plane, dict]:
     """The named face (``measure/faces.json``) as one registered-frame plane: its members merged by GLS with
-    the registration's covariance (as a version-3 face with ``scans``), and its record with the 1σ."""
+    the registration's covariance (as a version-3 face with ``scans``), and its record with the 1σ.
+    ``plane`` k ≥ 1: its plane pk (stage 4)."""
     from cloudet.project.schema import MULTISCAN_RECIPE_VERSION, plane_from_json
     from cloudet.registration.named_faces import face_spec, load_faces
 
-    spec = face_spec(load_faces(root), name)
+    spec = face_spec(load_faces(root), name, plane)
     res = run_multiscan_reduction(root, {"version": MULTISCAN_RECIPE_VERSION, "units": "mm", "faces": {name: spec},
                                          "construct": [], "export": [name]}, params=params)
     rec = res.planes[name]
