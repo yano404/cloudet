@@ -91,7 +91,9 @@ class FacesPanel:
         self.deleted: set = set()  # saved faces deleted, not written until Save All (as Mark's groups; D87)
         self.renames: dict = {}  # saved name -> its new name, written at Save All
         self.fits: dict = {}  # name -> the merged plane's record (after Fit)
-        self._undo = None  # (name, its picks before the last P or None, "new" | "join"): what < > undo
+        # (name, its members before the last P — None for a new face —, "new" | "join"): what < > replace; kept
+        # past Save All, as Mark's < > replace the last group made even when it is saved
+        self._undo = None
         self.selected_name = None
         self._layer_key = None
         self._filling = False
@@ -432,7 +434,8 @@ class FacesPanel:
             raise UserError(f"cannot rename {self.shown_name(stored)!r} to {new!r}")
         if stored in self.pending and (self.faces is None or stored not in self.faces.faces):
             self.pending[new] = self.pending.pop(stored)  # a face not saved: its name is just its key
-            self._undo = None
+            if self._undo is not None and self._undo[0] == stored:
+                self._undo = (new, *self._undo[1:])
             self.selected_name = new
         elif new == stored:
             self.renames.pop(stored, None)
@@ -483,7 +486,8 @@ class FacesPanel:
     def face_picked(self, replace: bool) -> None:
         """P made a face on the shown scans: a new face, not saved yet (as Mark's P makes a group); with M
         (Append) on, the pick joins the selected face instead. < > (``replace``) undo the last P's change and
-        make it again with the face now chosen (as Mark's < > replace the last pick)."""
+        make it again with the face now chosen (as Mark's < > replace the last pick, saved or not: a saved face
+        is replaced at the next Save All)."""
         from cloudet.registration.measure_pick import pick_members
 
         rv = self.win.review_panel
@@ -494,20 +498,17 @@ class FacesPanel:
         members = self.win.compute_with_pump(lambda: pick_members(face, T))
         if not members:
             raise UserError("no scan's pick has enough points for a plane")
-        if replace and self._undo is not None:
-            name, prev, mode = self._undo
-            if prev is None:
-                self.pending.pop(name, None)
-            else:
-                self.pending[name] = prev
+        undo = self._undo if replace and self._undo is not None and self._undo[0] in self.names() \
+            and self._undo[0] not in self.deleted else None  # a face gone or deleted: P makes a new one (as Mark)
+        if undo is not None:
+            name, before, mode = undo
         elif self.win.append_cb.isChecked() and self.selected_name is not None:
-            name, mode = self.selected_name, "join"
+            name, before, mode = self.selected_name, self._members(self.selected_name), "join"
         else:
-            name, mode = self._new_name(), "new"
-        prev = self.pending.get(name)
-        self.pending[name] = self._join(name, members) if mode == "join" else members
+            name, before, mode = self._new_name(), None, "new"
+        self.pending[name] = self._join(before, members) if mode == "join" else members
         self.fits.pop(name, None)  # its merge is of the planes before
-        self._undo = (name, prev, mode)
+        self._undo = (name, before, mode)
         self.selected_name = name
         self.fill_tree()
         self.win.view_inputs_changed()
@@ -521,14 +522,19 @@ class FacesPanel:
             k += 1
         return f"F{k}"
 
-    def _join(self, name: str, members: dict) -> dict:
-        """M: the pick's members joined to the face's: per scan the points together and the plane fitted again;
-        the scans only in the face kept (as saved, or as picked before)."""
-        from cloudet.registration.measure_pick import merged_member
-
+    def _members(self, name: str) -> dict:
+        """The face's members now: as picked (not saved), else as saved."""
         base = dict(self.pending.get(name) or {})
         if not base and self.faces is not None and name in self.faces.faces:
             base = self._saved_members(name)
+        return base
+
+    @staticmethod
+    def _join(base: dict, members: dict) -> dict:
+        """M: the pick's members joined to the face's (``base``): per scan the points together and the plane
+        fitted again; the scans only in the face kept."""
+        from cloudet.registration.measure_pick import merged_member
+
         out = dict(base)
         for sid, m in members.items():
             out[sid] = merged_member(base.get(sid), m)
@@ -569,6 +575,8 @@ class FacesPanel:
         for name in sorted(self.deleted):
             self.pending.pop(name, None)
             self.renames.pop(name, None)
+            if self._undo is not None and self._undo[0] == name:
+                self._undo = None
             if self.faces is not None and name in self.faces.faces:
                 self.delete(name)
                 done.append(f"{name} deleted")
@@ -579,6 +587,8 @@ class FacesPanel:
                 self.pending[new] = self.pending.pop(old)
             if self.selected_name == old:
                 self.selected_name = new
+            if self._undo is not None and self._undo[0] == old:
+                self._undo = (new, *self._undo[1:])
             self.renames.pop(old)
             done.append(f"{old} → {new}")
         if self.pending:
@@ -586,8 +596,7 @@ class FacesPanel:
             entries = {name: (members, None, self._other_members(name)) for name, members in self.pending.items()}
             self._save_many(entries)
             done += list(entries)
-        self.pending = {}
-        self._undo = None
+        self.pending = {}  # the last P's record kept: < > replace the face now saved (as Mark's)
         self.fill_tree()
         self.win.status(f"saved: {', '.join(done)}")
 

@@ -2057,10 +2057,11 @@ def layout_rules(tmp: Path) -> None:
     assert QSettings is not None and not win.errors, win.errors
 
 
-def _pair_project(tmp: Path, dz_b: float = 0.4) -> Path:
+def _pair_project(tmp: Path, dz_b: float = 0.4, lower: bool = False) -> Path:
     """A registered project (scans a, b, c) where a and b see one face z = 700 (registered frame): a's
     source cloud holds it with a Mark plane of it (its inliers are source-cloud indices), b's holds it
-    0.4 mm higher."""
+    0.4 mm higher. ``lower``: every scan also sees a smaller face z = 600 under it (a second surface on a
+    view ray from above)."""
     import test_registration_faces as tf
 
     from cloudet.core.plyio import write_ply_xyz
@@ -2075,6 +2076,9 @@ def _pair_project(tmp: Path, dz_b: float = 0.4) -> Path:
     for sid, dz in (("a", 0.0), ("b", dz_b), ("c", 0.0)):
         xy = rng.uniform(-150, 150, (150_000, 2))
         world = np.c_[xy, 700.0 + dz + rng.normal(0, 0.01, len(xy))] + [1000.0, 1000.0, 0.0]
+        if lower:
+            xy2 = rng.uniform(-100, 100, (60_000, 2))
+            world = np.r_[world, np.c_[xy2, 600.0 + rng.normal(0, 0.01, len(xy2))] + [1000.0, 1000.0, 0.0]]
         local = (world - T[sid][:3, 3]) @ T[sid][:3, :3]
         scan = next(x for x in load_scans(root).scans if x.id == sid)
         path = resolve_cloud_path(root, scan)
@@ -2696,6 +2700,79 @@ def measure_holds_until_save(tmp: Path) -> None:
     win.groups_panel._save_all()
     assert load_faces(root).names() == [] and fp.tree.topLevelItemCount() == 0
     assert win.scans_panel.confirm_close()  # nothing unsaved: no question
+    assert not win.errors, win.errors
+
+
+def measure_cycle_after_save(tmp: Path) -> None:
+    """< > after Save All replace the last face made, as Mark's < > replace the last group made even when it
+    is saved: the face is not saved again until the next Save All, no second face is made; a join (M) saved
+    and then replaced is the face before the join with the new pick (not the joined face)."""
+    from cloudet.registration.named_faces import load_faces
+    from cloudet.registration.propagate import load_pose_covariance
+
+    root = _pair_project(tmp, dz_b=0.0, lower=True)
+    T = load_pose_covariance(root).transforms
+    win = _window(root)
+    win.show()
+    gp, rv, fp = win.groups_panel, win.review_panel, win.faces_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+
+    def heights(name):  # each scan's saved group of the face: the median height of its points (registered)
+        out = {}
+        for sid, m in fp._saved_members(name).items():
+            out[sid] = round(float(np.median((m.points @ T[sid][:3, :3].T + T[sid][:3, 3])[:, 2])))
+        return out
+
+    t = rv.scan_list
+
+    def show(scans):
+        for k in range(t.topLevelItemCount()):
+            t.topLevelItem(k).setCheckState(0, Qt.Checked if t.topLevelItem(k).data(0, Qt.UserRole) in scans else Qt.Unchecked)
+        APP.processEvents()
+
+    show("ab")
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # P: the nearest surface, z = 700
+    assert len(rv.candidates) == 2, rv.candidates
+    win.groups_panel._save_all()
+    assert load_faces(root).names() == ["F1"] and heights("F1") == {"a": 700, "b": 700}
+
+    gp._cycle_pick_depth(+1)  # > after the save: F1 replaced by the face under it, not saved yet, no F2
+    assert list(fp.pending) == ["F1"] and fp.unsaved() == ["F1 (picked)"]
+    assert heights("F1") == {"a": 700, "b": 700}  # nothing written until Save All
+    win.groups_panel._save_all()
+    assert load_faces(root).names() == ["F1"] and heights("F1") == {"a": 600, "b": 600}
+    gp._cycle_pick_depth(-1)  # < : back to z = 700, again after a save
+    win.groups_panel._save_all()
+    assert load_faces(root).names() == ["F1"] and heights("F1") == {"a": 700, "b": 700}
+
+    # a join saved, then replaced: the face before the join (a, b at 700) with the new pick (c at 600)
+    show("c")
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
+    APP.processEvents()
+    win.append_cb.setChecked(True)
+    rv._set_face(None, {})
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # M + P: c's pick at 700 joins F1
+    win.groups_panel._save_all()
+    assert heights("F1") == {"a": 700, "b": 700, "c": 700}
+    gp._cycle_pick_depth(+1)
+    win.groups_panel._save_all()
+    win.append_cb.setChecked(False)
+    assert load_faces(root).names() == ["F1"]
+    assert heights("F1") == {"a": 700, "b": 700, "c": 600}  # the join undone, then made again with c at 600
+
+    # a face deleted after the save: < > make a new face (as Mark's, the group gone)
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
+    gp._delete_active()
+    win.groups_panel._save_all()
+    assert load_faces(root).names() == []
+    rv._set_face(None, {})
+    show("ab")
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    gp._cycle_pick_depth(+1)
+    assert list(fp.pending) == ["F1"]
     assert not win.errors, win.errors
 
 
