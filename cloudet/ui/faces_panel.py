@@ -398,6 +398,10 @@ class FacesPanel:
                 or bool(self.new_planes.get(name)) or bool(self.dropped_planes.get(name))
                 or name in self.pending_settings)
 
+    def points_changed(self, name: str) -> bool:
+        """Whether the group's points (its picks, its scans) have changes not saved: its merges and its map wait."""
+        return name in self.pending or name in self.excluded or name in self.deleted
+
     def unsaved(self) -> list[str]:
         """What Save All would write: groups picked, joined or merged, deleted, renamed, scans left out, planes."""
         out = [f"{self.shown_name(n)} (picked)" for n in self.pending]
@@ -1047,8 +1051,7 @@ class FacesPanel:
             if len(stickers) < 3:
                 stickers = []  # fewer than three: no photogrammetry plane for this part
         self.new_planes.setdefault(name, {})[k] = {"members": members, "stickers": stickers}
-        self.selected_plane = k
-        self.fill_tree()
+        self.fill_tree()  # the source plane stays selected: its map stays up for another rectangle
         self.win.status(f"{self.shown_name(name)}/p{k}: " + ", ".join(
             f"{sid} {e['n_points']:,} pts, mad {e['mad_sigma_mm'] * 1e3:.0f} µm" for sid, e in members.items())
             + (f"; stickers {', '.join(stickers)}" if stickers else "")

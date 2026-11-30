@@ -3049,6 +3049,26 @@ def faces_from_stickers(tmp: Path) -> None:
     rec = win.across_scans_panel.result.planes["T_T_p0"]
     assert rec["llp"] == "position" and rec["delta_mm"] == 0.12 and rec["merge"]["mode"] == "position"
     assert rec["merge"]["dof"] == 3 + 3 - 3  # three positions and the photogrammetry plane, three parameters
+    # stage 4 (D91): a rectangle on T_T's Residuals map → its next plane, with the stickers inside it (3 or more;
+    # fewer: no photogrammetry plane for that part)
+    _select(fp, "T_T")
+    fp.fit_selected()
+    _select(fp, "T_T", 0)
+    mr = win.residuals_panel
+    assert mr.data is not None, mr.message
+    lo, hi = mr.data["uv_basis"]["lo"], mr.data["uv_basis"]["hi"]
+    k1 = mr.refit_rect(float(lo[0]) - 1, float(hi[0]) + 1, float(lo[1]) - 1, float(hi[1]) + 1)  # the whole map: 4
+    assert fp.new_planes["T_T"][k1]["stickers"] == [f"ZTT{11 + i}" for i in range(4)]
+    k2 = mr.refit_rect(float(lo[0]), float((lo[0] + hi[0]) / 2), float(lo[1]), float(hi[1]))  # half: 2 → none
+    assert fp.new_planes["T_T"][k2]["stickers"] == []
+    win.groups_panel._save_all()
+    planes = load_faces(root).setting("T_T", "planes")
+    assert planes[str(k1)]["stickers"] == [f"ZTT{11 + i}" for i in range(4)] and planes[str(k2)]["stickers"] == []
+    _select(fp, "T_T")
+    fp.fit_selected()
+    f1, f2 = fp.fits[("T_T", k1)], fp.fits[("T_T", k2)]
+    assert "error" not in f1 and "error" not in f2, (f1.get("error"), f2.get("error"))
+    assert f1["photogrammetry"]["points"] == [f"ZTT{11 + i}" for i in range(4)] and not f2.get("photogrammetry")
     # a Measure group made by hand with a face's name is not overwritten: the save is refused, nothing changes
     from cloudet.registration.measure_pick import PickMember
     from cloudet.ui.errors import UserError
