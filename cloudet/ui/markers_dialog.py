@@ -132,7 +132,7 @@ class ManualMarkersDialog(QDialog):
         row.addWidget(cancel)
         save = QPushButton("OK")
         save.setObjectName("primaryBtn")
-        save.setToolTip("Check the rows and put them in the Markers table; Export markers… writes them.")
+        save.setToolTip("Check the rows and put them in the Markers table; Save (Ctrl+S) or Export markers… writes them.")
         save.clicked.connect(self._action(self.save))
         row.addWidget(save)
         lay.addLayout(row)

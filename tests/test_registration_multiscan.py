@@ -597,6 +597,33 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     assert load_scan_docs(root, "scan_6") == []
 
 
+def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(qapp, tmp_path):
+    """Mark's Save (Ctrl+S) gathers every scan's stickers again and writes markers.json: what Export markers…
+    writes (layout design K6), without asking; a circle not written stays in the table with why."""
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
+    save_markers(root, MarkerSet([Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.1))]))
+    win = _Harness(root)
+    _choose(win, "scan_5")
+    nodot = dict(_feature(1, (300.0, 0.0, 0.0)), dot=_dot((300.0, 0.0, 0.0), None))  # no marker point: not written
+    _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
+                       "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0)), nodot]}}])
+    win.groups_panel._save_all()
+    m = load_markers(root)
+    expected = sticker_table(root, ["scan_5", "scan_6"])[1].markers  # the export's content from the saved groups
+    assert m.observations == expected.observations
+    assert sorted((o.kind, o.scan) for o in m.observations) == [
+        ("cone", "scan_5"), ("cone", "scan_6"), ("sticker", "scan_5"), ("sticker", "scan_6")]
+    assert any("markers.json: 2 sticker(s), 2 hand-entered" in s and "1 circle(s) not written" in s
+               for s in win.status_messages), win.status_messages
+    rows = [win.scans_panel.mk_table.item(r, 0).data(Qt.UserRole) for r in range(win.scans_panel.mk_table.rowCount())]
+    assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["G0/cir1"]
+    # nothing to save: markers.json is not written again
+    before = markers_path(root).stat().st_mtime_ns
+    win.groups_panel._save_all()
+    assert markers_path(root).stat().st_mtime_ns == before
+
+
 def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
     root = tmp_path / "new"
     root.mkdir()

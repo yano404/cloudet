@@ -571,14 +571,39 @@ class MultiScanPanel:
         """Drop the edits of every dirty scan in the phase (the open scan reloads)."""
         self.win.model.discard_all()
 
-    def ms_save_all_scans(self) -> None:
-        """Write every dirty scan in this phase (closed scans read their cloud to save)."""
+    def ms_save_all_scans(self, *, markers: bool = True) -> None:
+        """Write every dirty scan in this phase (closed scans read their cloud to save); in Mark's phase, then
+        the stickers of every scan gathered again into registration/markers.json (what Export markers… writes:
+        layout design K6). ``markers=False``: the scans only (the export itself writes the markers after)."""
         saved = self.win.model.save_all()
         if not saved:
             self.win.status("nothing to save")
             return
         notes = [f"{sid} ({len(self.win.model.groups(sid))})" for sid in saved]
         self.win.status(f"saved scans: {', '.join(notes)}")
+        if markers and self.win.phase == PHASE_REGISTER:
+            try:
+                self.win.status(f"saved scans: {', '.join(notes)}; " + self._markers_write())
+            except (OSError, ValueError) as e:  # the scans are saved; the markers are not
+                raise UserError(f"scans saved ({', '.join(saved)}); registration/markers.json not written: {e}") from e
+
+    def _markers_write(self) -> str:
+        """Gather every scan's saved stickers (with the hand-entered markers, as Export markers… does) and write
+        markers.json without asking; what is not written stays in the Markers table with why. Returns what it
+        says."""
+        self._markers_refresh(reload_disk=True)
+        rows, merged = self._markers_table()
+        path = export_markers(self.win.project_root, merged)
+        manual_written = self._mk_manual_pending is not None
+        self._mk_manual_pending = None  # written
+        self._markers_refresh(reload_disk=True)
+        n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
+        not_written = sum(1 for r in rows if r.selected and not r.used)
+        text = (f"{path.name}: {sum(1 for r in rows if r.used)} sticker(s), {n_manual} hand-entered observation(s)"
+                + (" (the ones entered, not exported before, written too)" if manual_written else ""))
+        if not_written:
+            text += f"; {not_written} circle(s) not written (Markers table, Status)"
+        return text
 
     def _ms_confirm_leave(self, action: str) -> bool:
         """Ask when any scan in the phase is dirty (phase change)."""
@@ -1409,7 +1434,8 @@ class MultiScanPanel:
         self.mk_export_btn.setToolTip(
             "Write the markers to registration/markers.json: the exported circles of all scans as "
             "stickers, and the hand-entered markers (Enter markers…) as they are in the table "
-            "(previous file → .bak)."
+            "(previous file → .bak). Saving the scans (Ctrl+S) writes the same, without asking; this button "
+            "asks first and lists what is not written."
         )
         self.mk_export_btn.clicked.connect(lambda: self.win.guard(self._markers_export))
         btns.addWidget(self.mk_export_btn)
@@ -1621,7 +1647,7 @@ class MultiScanPanel:
             box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
             if box.exec() != QMessageBox.Save:
                 return
-            self.ms_save_all_scans()
+            self.ms_save_all_scans(markers=False)  # the export writes them below, after asking
         self._markers_refresh(reload_disk=True)
         rows, merged = self._markers_table()
         if not self._markers_confirm(rows, merged):
@@ -1724,7 +1750,7 @@ class MultiScanPanel:
         saved = manual_observations(self.win.project_root)
         self._mk_manual_pending = None if list(observations) == saved else list(observations)
         self.win.status(f"{len(observations)} hand-entered marker observation(s) in the table"
-                         + ("; Export markers… writes them" if self._mk_manual_pending is not None else ""))
+                         + ("; Save (Ctrl+S) or Export markers… writes them" if self._mk_manual_pending is not None else ""))
         return True
 
     def _markers_confirm_manual(self, errors: list[str], warnings: list[str]) -> bool:
