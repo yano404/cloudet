@@ -280,6 +280,16 @@ class ReviewPanel:
             self.colours[sid] = default_colour(sid, self.win.scans_panel.project_scan_ids())
         return self.colours[sid]
 
+    def cloud_colour(self, sid: str) -> str:
+        """The colour the scan's cloud is drawn in: its own (the list's), or grey in Measure coloured by plane
+        (the planes' colours stand out; D96)."""
+        from cloudet.ui.faces_panel import CLOUD_GREY, COLOUR_PLANES
+
+        fp = self.win.faces_panel
+        if self.win.workspace == "measure" and fp.colour_mode() == COLOUR_PLANES:
+            return CLOUD_GREY
+        return self.colour(sid)
+
     def _check_project(self) -> None:
         """Another project: nothing of the last one is kept (checks, pick, face, crops)."""
         root = self.win.project_root
@@ -369,10 +379,10 @@ class ReviewPanel:
         """Register shows its scan list instead of Mark's pick and group controls (§4.4)."""
         gp = self.win.groups_panel
         reg = workspace in WS
-        # Register: the scan list only; Measure: Mark's PICK and DEPTH cards (as in Mark) over the Faces/Scans tabs
+        # Register: the scan list only; Measure: its own pick row over the Groups/Scans tabs (Mark's cards hidden)
         for w in (getattr(gp, "pick_card", None), getattr(gp, "depth_card", None)):
-            if w is not None:
-                w.setVisible(workspace != "register")
+            if w is not None:  # Measure: one row in its Browser part instead (FacesPanel.pick_row)
+                w.setVisible(workspace not in ("register", "measure"))
         for w in (getattr(gp, "group_list_box", None), getattr(self.win.workspace_panel, "ws_hint", None)):
             if w is not None:
                 w.setVisible(not reg)
@@ -536,7 +546,8 @@ class ReviewPanel:
         if self.win.faces_panel.solo():  # V in Measure: only the selected face (the faces layer)
             shown = []
         f = self.face if focus is None else None
-        key = (tuple(shown), tuple(self.colours.get(s) for s in shown), id(T), float(self.win.settings.view.base_point_size),
+        cloud_colour = self.cloud_colour
+        key = (tuple(shown), tuple(cloud_colour(s) for s in shown), id(T), float(self.win.settings.view.base_point_size),
                id(f), self.cross_u, self.cross_v, self.message, id(focus))
         if key == self._drawn:
             return
@@ -553,7 +564,7 @@ class ReviewPanel:
             pts = self._display(sid)
             if not len(pts):  # no display points (its cloud is not found): nothing to draw
                 continue
-            plotter.add_points(pts, name=name, color=self.colour(sid),
+            plotter.add_points(pts, name=name, color=cloud_colour(sid),
                                point_size=float(self.win.settings.view.base_point_size),
                                render_points_as_spheres=False, reset_camera=False, pickable=True)
             drawn.add(name)
@@ -851,9 +862,18 @@ class ReviewPanel:
         outer.addWidget(self.body_split, 1)
         dock.setWidget(w)
         self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        dock.dockLocationChanged.connect(self._placed)
         self.win.review_dock = dock
         dock.setVisible(False)
         self._show()
+
+    def _placed(self, area) -> None:
+        """The dock's body laid out for where it is: the zoomed view beside the map under a wide band (Register's
+        bottom area), above it in a tall one (Measure's right docks, stage 5)."""
+        side = area in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea)
+        want = Qt.Vertical if side else Qt.Horizontal
+        if self.body_split is not None and self.body_split.orientation() != want:
+            self.body_split.setOrientation(want)
 
     def _build_pick_row(self) -> QWidget:
         """The pick's row: the P badge, the depth steps, what was picked, stale (low: small text, tight)."""
@@ -1177,6 +1197,7 @@ class ReviewPanel:
             return
         n = len(self.candidates)
         self.depth_label.setText(f"depth {self.cand_i + 1} / {n}" if n else "depth — / —")
+        self.win.faces_panel.sync_depth(n, self.cand_i)
         self.prev_btn.setEnabled(n > 1 and self.cand_i > 0)
         self.next_btn.setEnabled(n > 1 and self.cand_i < n - 1)
         parts = []

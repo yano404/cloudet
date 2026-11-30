@@ -69,13 +69,14 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
         color="#0d7a6f",
         data_phase=PHASE_MEASURE,
         folder_hint="measure/ · reduction/",
-        docks=("measure_uv_dock", "reduction_dock", "measure_dock"),  # Residuals first (f1682aa's right dock)
+        # Residuals first (f1682aa's right dock), Review a tab beside it: the Browser and the right docks run the
+        # window's full height (stage 5)
+        docks=("measure_uv_dock", "review_dock", "reduction_dock", "measure_dock"),
         toolbar=(
             ("rd_offset", "Offset"),
             ("rd_intersect", "Intersect"),
             ("rd_export", "Export geometry"),
         ),
-        bottom_docks=("review_dock",),
     ),
 }
 

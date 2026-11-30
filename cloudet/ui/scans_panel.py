@@ -358,9 +358,9 @@ class MultiScanPanel:
             self._ms_open_first_scan(n)
         elif old_single:
             self.win.status("an older single-scan project: its groups are not read; add its cloud under "
-                            "PROJECT → Add scans (Import copies its groups into a scan)")
+                            "Add scans in Mark (Import copies its groups into a scan)")
         else:
-            self.win.status("new project: add point clouds under PROJECT → Add scans")
+            self.win.status("new project: add point clouds in Mark with Add scans (the top of its Browser)")
         self._markers_refresh(reload_disk=True)
         self.win.registration_panel.reload_registration()
         self.win.signals.notify(self.win.signals.project_changed)
@@ -865,7 +865,7 @@ class MultiScanPanel:
         folder: that would make it a multi-scan project unasked (Add scans asks)."""
         if self.win.old_single_project:
             self.win.status(f"{Path(cloud).name} not added: this folder is an older single-scan project (its groups "
-                            "are not read); open another folder, or add the cloud under PROJECT → Add scans")
+                            "are not read); open another folder, or add the cloud with Add scans in Mark")
             return
         target = Path(cloud).expanduser().resolve()
         sid = next(
@@ -1031,7 +1031,7 @@ class MultiScanPanel:
         sids = self.project_scan_ids()
         left_out = set((self.win.registration_doc or {}).get("excluded_scans") or [])
         if not sids:
-            item = QTreeWidgetItem(["No scans yet: Add scans →", "", ""])
+            item = QTreeWidgetItem(["No scans yet: Add scans (Mark) →", "", ""])
             item.setFlags(Qt.NoItemFlags)
             t.addTopLevelItem(item)
         for sid in sids:

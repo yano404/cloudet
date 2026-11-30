@@ -1,16 +1,18 @@
 """Measure's Browser (stage 4): the groups as the single-scan Browser had them (f1682aa), for groups taken on
 every registered scan at once.
 
-* Tab **Groups** (first): Mark's PICK and DEPTH cards stay above (the window's); the GROUPS tree with the
-  columns name, geometry, points, quality. A row per group G0, G1… (numbered through the project; a group is
+* Above the tabs, Mark's PICK and DEPTH cards as one row (Mode New / Append, Only active, < depth >; stage 5).
+* Tab **Groups** (first): the GROUPS tree with the columns name, geometry, points, quality. A row per group G0, G1… (numbered through the project; a group is
   one face over the scans P picked it on); its children are its planes p0, p1…: p0 the group's scan planes
   (and its photogrammetry plane) merged, p1, p2… made by refitting a part of it (a rectangle on the Residuals
   map). After Fit, a plane's row has its merged plane (n, d in the registered frame) and its 1σ, the χ²
   verdict and the pick warnings (⚠). Changes are kept until Save All (*): picks, merges, deletions, renames
-  (double-click), scans left out, new planes. Under the tree f1682aa's buttons: Fit, Fit All, Merge, Delete,
-  Load All, Clear, then From stickers…, and Save All. Selecting a group shows its detail row: its scans
-  (uncheck one to leave its pick out of this group), δ and the LLP use, the stickers of its photogrammetry
-  plane.
+  (double-click), scans left out, new planes, δ and LLP; Fit uses them before (D95). Under the tree f1682aa's
+  buttons in two rows: Fit, Fit All, Merge, Delete / Load All, Clear, From stickers…, Save All. Then the FIT
+  card: the selected group's scans (uncheck one to leave its pick out of this group), δ and the LLP use, the
+  stickers of its photogrammetry plane (D96).
+* The view coloured by plane (each plane in its colour, the tree's swatches; the clouds grey) or by scan (the
+  Scans tab's colours): the choice in the tabs' corner.
 * Tab **Scans**: the scans overlaid in the registered frame (Register's list).
 
 Register's names (faces.json names whose planes are all Mark's, e.g. floor28) are not shown here; the file
@@ -46,6 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.ui.constants import GROUP_COLORS
 from cloudet.ui.errors import UserError
 
 LAYER_ACTOR = "faces_layer"
@@ -53,6 +56,18 @@ SELECTED_COLOUR = "#e6194b"
 MAX_LAYER_POINTS = 60_000  # the selected group, drawn
 WARN_COLOUR = "#b45309"
 _G_NAME = re.compile(r"^G(\d+)$")
+COLOUR_PLANES = "planes"  # the view: each plane's points in its colour (f1682aa), the clouds grey
+COLOUR_SCANS = "scans"  # the view: each scan in its colour (the Scans tab)
+CLOUD_GREY = "#b8b8b8"
+MAX_PLANES_POINTS = 240_000  # every plane's points drawn (colour by plane): thinned to this many in all
+# the planes' colours (f1682aa's group colours, without their grey: the clouds are grey), then a few more
+PLANE_COLOURS = tuple(c for c in GROUP_COLORS if len(set(c)) > 1) + ((0.55, 0.34, 0.29), (0.89, 0.47, 0.76),
+                                                                      (0.50, 0.70, 0.10))
+
+
+def plane_colour(i: int) -> QColor:
+    c = PLANE_COLOURS[i % len(PLANE_COLOURS)]
+    return QColor.fromRgbF(float(c[0]), float(c[1]), float(c[2]))
 
 
 def _rgb(hex_colour: str) -> np.ndarray:
@@ -85,8 +100,6 @@ class FacesPanel:
     count_label = None
     delta_spin = None
     llp_combo = None
-    apply_btn = None
-    detail_row = None
     scan_checks = None
     stickers_label = None
     stickers_dialog = None
@@ -100,7 +113,12 @@ class FacesPanel:
     clear_btn = None
     stickers_btn = None
     save_all_btn = None
-    buttons = ()  # the buttons under the tree, in their order (f1682aa's, then From stickers…)
+    buttons = ()  # the buttons under the tree, in their order (f1682aa's, then Stickers…, Save All)
+    fit_card = None
+    fit_reason = None
+    colour_combo = None
+    pick_row = None
+    depth_text = None
 
     def __init__(self, win):
         self.win = win
@@ -114,6 +132,7 @@ class FacesPanel:
         self.excluded: dict = {}  # name -> the scans left out of it (as it will be saved), written at Save All
         self.new_planes: dict = {}  # name -> {k: {"members": {scan: plane entry}, "stickers": [...]}} (p1, p2…)
         self.dropped_planes: dict = {}  # name -> saved planes k ≥ 1 deleted, written at Save All
+        self.edits: dict = {}  # name -> its δ / LLP set in the FIT card, written at Save All (Fit uses them; D96)
         self.fits: dict = {}  # (name, k) -> the merged plane's record (after Fit)
         # (name, its members before the last P — None for a new group —, "new" | "join"): what < > replace; kept
         # past Save All, as Mark's < > replace the last group made even when it is saved
@@ -125,18 +144,23 @@ class FacesPanel:
         self._filling = False
         self._project = None  # the project the unsaved groups belong to (Add scans keeps them; review 3)
         self._points_cache: dict = {}  # (scan, name, signature) -> (local points, source indices)
+        self.plane_colours: dict = {}  # (name, k) -> QColor: each plane's colour in the view and the tree
 
     # ------------------------------------------------------------------ the Browser
 
     def build_browser(self, layout) -> None:
-        """Measure's (and Register's) part of the Browser: the Groups and Scans tabs (Register shows Scans only)."""
+        """Measure's (and Register's) part of the Browser: one row for the pick (Mode, Show only active, < depth >),
+        the Groups and Scans tabs (Register shows Scans only), the colouring of the view in the tabs' corner."""
         box = QWidget()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(self._build_pick_row())
         tabs = QTabWidget()
         groups = QWidget()
         fl = QVBoxLayout(groups)
         fl.setContentsMargins(0, 4, 0, 0)
+        fl.setSpacing(4)
         hdr = QHBoxLayout()
         title = QLabel("GROUPS")
         title.setObjectName("sectionTitle")
@@ -152,18 +176,21 @@ class FacesPanel:
         t.setColumnWidth(1, 220)
         t.setAlternatingRowColors(True)
         t.setSelectionMode(QAbstractItemView.ExtendedSelection)  # Merge: Ctrl/Shift+click
-        t.setToolTip("Groups over the scans (* not saved yet); their planes p0 (merged), p1… (refitted parts). "
-                     "Planes: n, d (registered frame) after Fit. Double-click a name to rename")
+        t.setToolTip("Groups over the scans (* not saved yet); their planes p0 (merged), p1… (refitted parts), each "
+                     "in its colour in the view. Planes: n, d (registered frame) after Fit. Double-click a name to "
+                     "rename")
         t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._item_renamed(item, col), busy=False))
         t.currentItemChanged.connect(lambda cur, _prev: self.win.guard(lambda: self._on_select(cur), busy=False))
         fl.addWidget(t, stretch=1)
         self.tree = t
         grid = QGridLayout()
-        grid.setHorizontalSpacing(6)
-        specs = (  # f1682aa's order: Fit, Fit All, Merge, Delete / Load All, Clear; then From stickers…
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(4)
+        specs = (  # f1682aa's order: Fit, Fit All, Merge, Delete / Load All, Clear; then From stickers…, Save All
             ("fit_btn", "Fit", "primaryBtn", self.fit_selected,
-             "The selected group's planes merged over its scans (and its photogrammetry): 1σ and χ² (key F)", True),
-            ("fit_all_btn", "Fit All", "secondaryBtn", self.fit_all, "Every saved group's planes merged", True),
+             "The selected group's planes merged over its scans (and its photogrammetry): 1σ and χ² (key F; "
+             "saved or not)", True),
+            ("fit_all_btn", "Fit All", "secondaryBtn", self.fit_all, "Every group's planes merged", True),
             ("merge_btn", "Merge", "secondaryBtn", self.merge_selected,
              "Two or more selected groups (Ctrl/Shift+click) made one group: one face (written at Save All)", True),
             ("delete_btn", "Delete", "dangerBtn", self.delete_selected,
@@ -174,7 +201,9 @@ class FacesPanel:
             ("clear_btn", "Clear", "dangerBtn", self.clear_all,
              "Empty the tree (nothing is deleted from the project; Load All shows the saved groups again)", True),
             ("stickers_btn", "From stickers…", "secondaryBtn", self.open_stickers,
-             "Groups from the photogrammetry's sticker groups (Extract / Extract all)", False),
+             "From stickers: groups from the photogrammetry's sticker groups (Extract / Extract all)", False),
+            ("save_all_btn", "Save All", "primaryBtn", self.save_pending, "Write the changes not saved yet (Ctrl+S)",
+             True),
         )
         btns = []
         for k, (attr, text, obj, fn, tip, busy) in enumerate(specs):
@@ -186,37 +215,121 @@ class FacesPanel:
             setattr(self, attr, b)
             btns.append(b)
         fl.addLayout(grid)
-        save = QPushButton("Save All")
-        save.setObjectName("primaryBtn")
-        save.setToolTip("Write the changes not saved yet (Ctrl+S)")
-        save.clicked.connect(lambda: self.win.guard(self.save_pending))
-        fl.addWidget(save)
-        self.save_all_btn = save
-        self.buttons = (*btns, save)
-        fl.addWidget(self._build_detail_row())
+        self.buttons = tuple(btns)
+        fl.addWidget(self._build_fit_card())
         tabs.addTab(groups, "Groups")
         scans = QWidget()
         sl = QVBoxLayout(scans)
         sl.setContentsMargins(0, 4, 0, 0)
         tabs.addTab(scans, "Scans")
         self.win.review_panel.build_scan_list(sl)
-        lay.addWidget(tabs)
+        tabs.setCornerWidget(self._build_colour_choice(), Qt.TopRightCorner)
+        lay.addWidget(tabs, 1)
         layout.addWidget(box, 1)
         box.setVisible(False)
         self.box, self.tabs = box, tabs
         self._build_stickers_dialog()
 
-    def _build_detail_row(self) -> QWidget:
-        """The selected group's detail (shown only with a group selected): its scans (checked: in the group),
-        δ and the LLP use, the stickers of its photogrammetry plane."""
+    def _build_pick_row(self) -> QWidget:
+        """Mark's PICK and DEPTH cards in one row (Measure): Mode New / Append (M), Show only active (V), < depth >
+        (the face pick's surfaces on the view ray). The window's controls stay the cards' (Mark's); these follow
+        them."""
+        from PySide6.QtWidgets import QButtonGroup, QCheckBox
+
         row = QWidget()
-        rl = QVBoxLayout(row)
-        rl.setContentsMargins(0, 2, 0, 0)
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(4)
+        badge = QLabel(" P ")
+        badge.setStyleSheet("border: 1px solid palette(mid); border-radius: 4px; font-weight: 600;")
+        badge.setToolTip("Hover the 3D view and press P on a face: a group over the shown scans")
+        rl.addWidget(badge)
+        self.new_cb = QCheckBox("New")
+        self.append_cb = QCheckBox("Append")
+        grp = QButtonGroup(row)
+        grp.setExclusive(True)
+        grp.addButton(self.new_cb)
+        grp.addButton(self.append_cb)
+        self.new_cb.setChecked(not self.win.append_cb.isChecked())
+        self.append_cb.setChecked(self.win.append_cb.isChecked())
+        self.new_cb.setToolTip("P makes a new group (key M toggles)")
+        self.append_cb.setToolTip("P adds the pick to the selected group (key M toggles)")
+        self.append_cb.toggled.connect(lambda on: self.win.append_cb.setChecked(on))
+        self.win.append_cb.toggled.connect(lambda on: (self.append_cb.setChecked(on), self.new_cb.setChecked(not on)))
+        rl.addWidget(self.new_cb)
+        rl.addWidget(self.append_cb)
+        self.solo_cb = QCheckBox("Only active")
+        self.solo_cb.setToolTip("Show only the selected group (key V)")
+        self.solo_cb.setChecked(self.win.solo_cb.isChecked())
+        self.solo_cb.toggled.connect(lambda on: self.win.solo_cb.setChecked(on))
+        self.win.solo_cb.toggled.connect(lambda on: self.solo_cb.setChecked(on))
+        rl.addWidget(self.solo_cb)
+        rl.addStretch(1)
+        self.depth_prev = QPushButton("<")
+        self.depth_next = QPushButton(">")
+        self.depth_text = QLabel("— / —")
+        self.depth_text.setAlignment(Qt.AlignCenter)
+        self.depth_text.setMinimumWidth(40)
+        self.depth_text.setToolTip("The face pick's surface on the view ray (nearer <, farther >)")
+        for b, d, tip in ((self.depth_prev, -1, "Nearer surface on the view ray (key <)"),
+                          (self.depth_next, +1, "Farther surface on the view ray (key >)")):
+            b.setObjectName("depthArrow")
+            b.setFixedWidth(28)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, dd=d: self.win.guard(lambda: self.win.review_panel.cycle(dd), busy=False))
+        rl.addWidget(self.depth_prev)
+        rl.addWidget(self.depth_text)
+        rl.addWidget(self.depth_next)
+        self.pick_row = row
+        self.sync_depth(0, 0)
+        return row
+
+    def sync_depth(self, n: int, i: int) -> None:
+        """The pick row's < depth > as the face pick's candidates are (``n`` surfaces, the ``i``-th taken)."""
+        if self.depth_text is None:
+            return
+        self.depth_text.setText(f"{i + 1} / {n}" if n else "— / —")
+        self.depth_prev.setEnabled(n > 1 and i > 0)
+        self.depth_next.setEnabled(n > 1 and i < n - 1)
+
+    def _build_colour_choice(self) -> QWidget:
+        """The view's colouring: by plane (each group's planes p0, p1… in their colours, as f1682aa's groups;
+        the default) or by scan (the Scans tab's colours)."""
+        combo = QComboBox()
+        combo.addItem("Colour: planes", COLOUR_PLANES)
+        combo.addItem("Colour: scans", COLOUR_SCANS)
+        combo.setToolTip("The 3D view's colours: each plane's points in its colour (the tree's swatches), the "
+                         "clouds grey; or each scan in its colour (the Scans tab)")
+        combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._colour_changed, busy=False))
+        self.colour_combo = combo
+        return combo
+
+    def colour_mode(self) -> str:
+        return COLOUR_PLANES if self.colour_combo is None else str(self.colour_combo.currentData())
+
+    def set_colour_mode(self, mode: str) -> None:
+        self.colour_combo.setCurrentIndex(max(self.colour_combo.findData(mode), 0))
+
+    def _colour_changed(self) -> None:
+        self.fill_tree()
+        self.win.view_inputs_changed()
+
+    def _build_fit_card(self) -> QWidget:
+        """FIT: what Fit uses for the selected group (as f1682aa's PICK card held the fit kind): its scans (checked:
+        in it), δ and the LLP use, its plane's photogrammetry (the stickers). Changes kept until Save All; Fit uses
+        them before (D96). Greyed with the reason when there is nothing to set."""
+        from cloudet.ui.widgets import make_collapsible_card
+
+        card, rl = make_collapsible_card("FIT")
         rl.setSpacing(3)
+        self.fit_reason = QLabel("Select a group to set what its Fit uses.")
+        self.fit_reason.setObjectName("muted")
+        self.fit_reason.setWordWrap(True)
+        rl.addWidget(self.fit_reason)
         lst = QListWidget()
-        lst.setMaximumHeight(92)
-        lst.setToolTip("The group's scans: uncheck one to leave its pick out of this group (written at Save All; "
-                       "the other groups keep theirs)")
+        lst.setMaximumHeight(66)
+        lst.setToolTip("The group's scans: uncheck one to leave its pick out of this group (Fit uses it at once; "
+                       "written at Save All; the other groups keep theirs)")
         lst.itemChanged.connect(lambda item: self.win.guard(lambda: self._scan_checked(item), busy=False))
         rl.addWidget(lst)
         self.scan_checks = lst
@@ -226,30 +339,29 @@ class FacesPanel:
         self.delta_spin.setRange(0.0, 1000.0)
         self.delta_spin.setDecimals(0)
         self.delta_spin.setValue(85.0)
-        self.delta_spin.setToolTip("The selected group's LLP offset error δ (mirror bias)")
+        self.delta_spin.setKeyboardTracking(False)
+        self.delta_spin.setToolTip("The selected group's LLP offset error δ (mirror bias); Fit uses it at once, "
+                                   "Save All writes it")
         self.delta_spin.setMinimumWidth(self.delta_spin.sizeHint().width())
+        self.delta_spin.valueChanged.connect(lambda _v: self.win.guard(self._settings_edited, busy=False))
         sr.addWidget(self.delta_spin)
         sr.addWidget(QLabel("LLP"))
         self.llp_combo = QComboBox()
         self.llp_combo.addItem("position only", "position")
         self.llp_combo.addItem("full", "full")
         self.llp_combo.setToolTip("position only: each LLP plane's position at its centre (the direction from the "
-                                  "photogrammetry plane); full: also its direction")
+                                  "photogrammetry plane); full: also its direction. Fit uses it at once, Save All "
+                                  "writes it")
+        self.llp_combo.currentIndexChanged.connect(lambda _i: self.win.guard(self._settings_edited, busy=False))
         sr.addWidget(self.llp_combo)
-        self.apply_btn = QPushButton("Apply")
-        self.apply_btn.setObjectName("secondaryBtn")
-        self.apply_btn.setToolTip("Set δ and the LLP use of the selected group (a saved group)")
-        self.apply_btn.clicked.connect(lambda: self.win.guard(self._apply_settings))
-        sr.addWidget(self.apply_btn)
         sr.addStretch(1)
         rl.addLayout(sr)
         self.stickers_label = QLabel("")
         self.stickers_label.setObjectName("muted")
         self.stickers_label.setWordWrap(True)
         rl.addWidget(self.stickers_label)
-        row.setVisible(False)
-        self.detail_row = row
-        return row
+        self.fit_card = card
+        return card
 
     def _build_stickers_dialog(self) -> None:
         dlg = QDialog(self.win)
@@ -295,6 +407,8 @@ class FacesPanel:
         if self.box is None:
             return
         self.box.setVisible(workspace in ("register", "measure"))
+        self.pick_row.setVisible(workspace == "measure")
+        self.colour_combo.setVisible(workspace == "measure")
         self.tabs.setTabVisible(0, workspace == "measure")
         self.tabs.setCurrentIndex(0 if workspace == "measure" else 1)
         if workspace == "measure":
@@ -309,7 +423,7 @@ class FacesPanel:
 
     def _drop_unsaved(self) -> None:
         self.pending, self.pending_settings, self.deleted, self.renames = {}, {}, set(), {}
-        self.excluded, self.new_planes, self.dropped_planes = {}, {}, {}
+        self.excluded, self.new_planes, self.dropped_planes, self.edits = {}, {}, {}, {}
         self._undo = None
 
     def sync_project(self) -> None:
@@ -396,11 +510,7 @@ class FacesPanel:
         """Whether ``name`` has changes not saved yet."""
         return (name in self.pending or name in self.deleted or name in self.renames or name in self.excluded
                 or bool(self.new_planes.get(name)) or bool(self.dropped_planes.get(name))
-                or name in self.pending_settings)
-
-    def points_changed(self, name: str) -> bool:
-        """Whether the group's points (its picks, its scans) have changes not saved: its merges and its map wait."""
-        return name in self.pending or name in self.excluded or name in self.deleted
+                or name in self.pending_settings or name in self.edits)
 
     def unsaved(self) -> list[str]:
         """What Save All would write: groups picked, joined or merged, deleted, renamed, scans left out, planes."""
@@ -410,6 +520,7 @@ class FacesPanel:
         out += [f"{self.shown_name(n)} (scans left out)" for n in self.excluded if n not in self.deleted]
         out += [f"{self.shown_name(n)}/p{k} (new plane)" for n, ps in self.new_planes.items() for k in sorted(ps)]
         out += [f"{self.shown_name(n)}/p{k} (deleted)" for n, ks in self.dropped_planes.items() for k in sorted(ks)]
+        out += [f"{self.shown_name(n)} (δ, LLP)" for n in self.edits if n not in self.deleted and n not in self.pending]
         return out
 
     def plane_numbers(self, name: str) -> list[int]:
@@ -469,7 +580,7 @@ class FacesPanel:
     def _quality(self, name: str, k: int = 0) -> str:
         fit = self.fits.get((name, k))
         if not fit:
-            return "not saved" if not self._saved(name) else ("—" if not self.changed(name) else "not saved (Save All)")
+            return "F: fit" + (" · not saved" if self.changed(name) else "")
         if "error" in fit:
             return f"refused: {fit['error']}"[:80]
         sig = (fit.get("sigma") or {}).get("total_mm")
@@ -478,7 +589,8 @@ class FacesPanel:
         if m.get("dof"):
             ok = m.get("one_face", m.get("chi2", 0) <= (m.get("chi2_limit") or float("inf")))
             txt += f" · χ² {m['chi2']:.1f}/{m['dof']} {'PASS' if ok else 'WARN'}"
-        return txt or "ok"
+        txt = txt or "ok"
+        return txt + (" · not saved" if fit.get("unsaved") else "")
 
     def _pick_warnings(self, name: str, k: int = 0) -> dict:
         return {s: pc["why"] for s, pc in ((self.fits.get((name, k)) or {}).get("pick_check") or {}).items()
@@ -496,6 +608,8 @@ class FacesPanel:
         t.blockSignals(True)
         t.clear()
         select = None
+        self.plane_colours = {}
+        by_plane = self.colour_mode() == COLOUR_PLANES
         for name in self.names():
             gone = name in self.deleted
             scans = self.group_scans(name)
@@ -531,14 +645,20 @@ class FacesPanel:
                 pts = sum(self._member_quality(name, s, k).get("n_points", 0) for s in self._plane_scans(name, k))
                 quality = self._quality(name, k)
                 warns = self._pick_warnings(name, k)
-                if k and k in self.new_planes.get(name, {}):
-                    quality = "new (Save All, then Fit)"
+                if k and k in self.new_planes.get(name, {}) and not fit:
+                    quality = "new · F: fit"
                 if k in self.dropped_planes.get(name, ()):
                     quality = "deleted (Save All writes it)"
                 if warns:
                     quality = "⚠ " + quality
                 ch = QTreeWidgetItem([f"p{k}", geom, f"{pts:,}" if pts else "", quality])
                 ch.setData(0, Qt.UserRole, ("plane", name, k))
+                if not gone:  # its colour in the view (f1682aa's coloured name cell)
+                    c = self.plane_colours[(name, k)] = plane_colour(len(self.plane_colours))
+                    if by_plane:
+                        ch.setBackground(0, QBrush(c))
+                        lum = 0.299 * c.redF() + 0.587 * c.greenF() + 0.114 * c.blueF()
+                        ch.setForeground(0, QBrush(QColor(0, 0, 0) if lum > 0.55 else QColor(255, 255, 255)))
                 ch.setFlags(ch.flags() & ~Qt.ItemIsEditable)
                 ch.setToolTip(1, geom)
                 if warns:  # the reason under the pointer (D85)
@@ -559,49 +679,90 @@ class FacesPanel:
         t.blockSignals(False)
         self._filling = False
         self.count_label.setText(str(t.topLevelItemCount()))
-        self._fill_detail()
+        self._fill_fit_card()
         self.win.residuals_panel.show_selected()
 
     # ------------------------------------------------------------------ the detail row
 
-    def _fill_detail(self) -> None:
-        """The selected group's scans (checked: in it), δ, LLP use, stickers."""
+    def face_settings(self, name: str) -> dict:
+        """δ (mm) and the LLP use of ``name`` as Fit uses them: set in the FIT card (not saved yet), else saved, else
+        the defaults."""
         from cloudet.registration.named_faces import DEFAULT_FACE_DELTA_MM, DEFAULT_LLP
 
+        saved = self._saved(name)
+        out = {"delta_mm": float(self.faces.setting(name, "delta_mm", DEFAULT_FACE_DELTA_MM) if saved
+                                 else DEFAULT_FACE_DELTA_MM),
+               "llp": str(self.faces.setting(name, "llp", DEFAULT_LLP) if saved else DEFAULT_LLP)}
+        out.update(self.pending_settings.get(name) or {})
+        out.update(self.edits.get(name) or {})
+        return {k: out[k] for k in ("delta_mm", "llp")}
+
+    def _fill_fit_card(self) -> None:
+        """FIT: the selected group's scans (checked: in it), δ, LLP use, stickers; greyed with the reason when
+        there is nothing to set (no group selected, or a group marked deleted)."""
         name = self.selected_name if self.selected_name in self.names() else None
-        self.detail_row.setVisible(name is not None)
-        if name is None:
-            return
+        why = ("Select a group to set what its Fit uses." if name is None else
+               f"{self.shown_name(name)} is deleted (Save All writes it; Delete again keeps it)." if name in self.deleted
+               else "")
+        self.fit_reason.setText(why)
+        self.fit_reason.setVisible(bool(why))
+        for w in (self.scan_checks, self.delta_spin, self.llp_combo):
+            w.setEnabled(not why)
+        self._filling = True
         lst = self.scan_checks
         lst.blockSignals(True)
         lst.clear()
-        out = self.excluded_scans(name)
-        warns = self._pick_warnings(name)
-        for s in self.group_scans(name):
-            q = self._member_quality(name, s)
-            text = s + (f"  ·  {q['n_points']:,} pts  ·  mad {q['mad_um']:.0f} µm" if q else "")
-            if s in warns:
-                text = "⚠ " + text
-            it = QListWidgetItem(text)
-            it.setData(Qt.UserRole, s)
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Unchecked if s in out else Qt.Checked)
-            if s in warns:
-                it.setToolTip(warns[s])
-                it.setForeground(QBrush(QColor(WARN_COLOUR)))
-            lst.addItem(it)
-        lst.blockSignals(False)
-        saved = self._saved(name)
-        self.delta_spin.setValue(float(self.faces.setting(name, "delta_mm", DEFAULT_FACE_DELTA_MM) if saved
-                                       else DEFAULT_FACE_DELTA_MM) * 1e3)
-        llp = self.faces.setting(name, "llp", DEFAULT_LLP) if saved else DEFAULT_LLP
-        self.llp_combo.setCurrentIndex(max(self.llp_combo.findData(llp), 0))
-        for w in (self.delta_spin, self.llp_combo, self.apply_btn):
-            w.setEnabled(saved)
-        stickers = self._stickers(name, self.selected_plane)
-        self.stickers_label.setText(
-            (f"p{self.selected_plane} photogrammetry: " + ", ".join(stickers)) if stickers
-            else f"p{self.selected_plane}: no photogrammetry plane (no stickers)")
+        try:
+            if name is None:
+                self.stickers_label.setText("")
+                return
+            out = self.excluded_scans(name)
+            warns = self._pick_warnings(name)
+            for s in self.group_scans(name):
+                q = self._member_quality(name, s)
+                text = s + (f"  ·  {q['n_points']:,} pts  ·  mad {q['mad_um']:.0f} µm" if q else "")
+                if s in warns:
+                    text = "⚠ " + text
+                it = QListWidgetItem(text)
+                it.setData(Qt.UserRole, s)
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+                it.setCheckState(Qt.Unchecked if s in out else Qt.Checked)
+                if s in warns:
+                    it.setToolTip(warns[s])
+                    it.setForeground(QBrush(QColor(WARN_COLOUR)))
+                lst.addItem(it)
+            st = self.face_settings(name)
+            self.delta_spin.blockSignals(True)
+            self.llp_combo.blockSignals(True)
+            self.delta_spin.setValue(st["delta_mm"] * 1e3)
+            self.llp_combo.setCurrentIndex(max(self.llp_combo.findData(st["llp"]), 0))
+            self.delta_spin.blockSignals(False)
+            self.llp_combo.blockSignals(False)
+            stickers = self._stickers(name, self.selected_plane)
+            self.stickers_label.setText(
+                (f"p{self.selected_plane} photogrammetry: " + ", ".join(stickers)) if stickers
+                else f"p{self.selected_plane}: no photogrammetry plane (no stickers)")
+        finally:
+            lst.blockSignals(False)
+            self._filling = False
+
+    def _settings_edited(self) -> None:
+        """δ or the LLP use changed in the FIT card: kept until Save All, used by Fit at once; the group's fits
+        are of the old settings (dropped)."""
+        name = self.selected_name
+        if self._filling or name is None or name not in self.names() or name in self.deleted:
+            return
+        st = {"delta_mm": float(self.delta_spin.value()) / 1e3, "llp": str(self.llp_combo.currentData())}
+        if st == self.face_settings(name):
+            return
+        self.edits.pop(name, None)
+        if st != self.face_settings(name):  # (as saved, or as picked)
+            self.edits[name] = st
+        for key in [k for k in self.fits if k[0] == name]:
+            self.fits.pop(key)
+        self.fill_tree()
+        self.win.status(f"{self.shown_name(name)}: δ {st['delta_mm'] * 1e3:.0f} µm, LLP {st['llp']} — Fit (F) uses "
+                        "them, Save All writes them")
 
     def _stickers(self, name: str, k: int = 0) -> list[str]:
         """The stickers of the group's plane pk (as Save All will write them)."""
@@ -656,7 +817,7 @@ class FacesPanel:
             self.fill_tree()
             raise UserError(f"cannot rename {self.shown_name(stored)!r} to {new!r}")
         if stored in self.pending and not self._saved(stored):
-            for d in (self.pending, self.pending_settings, self.excluded, self.new_planes):
+            for d in (self.pending, self.pending_settings, self.excluded, self.new_planes, self.edits):
                 if stored in d:
                     d[new] = d.pop(stored)
             if self._undo is not None and self._undo[0] == stored:
@@ -679,7 +840,7 @@ class FacesPanel:
             self.selected_name, self.selected_plane = data[1], int(data[2])
         else:
             self.selected_name, self.selected_plane = data[1], 0
-        self._fill_detail()
+        self._fill_fit_card()
         name = self.selected_name
         if name is not None and name != prev and self._saved(name) and name not in self.pending:
             self._review_selected()
@@ -821,6 +982,15 @@ class FacesPanel:
             out[m.scan] = hit
         return out
 
+    def member_points(self, name: str) -> dict:
+        """The group's points per scan as they are now (left-out scans excluded): its picks not saved, else its
+        saved groups' (:meth:`group_points`)."""
+        if name in self.pending:
+            drop = self.excluded_scans(name)
+            return {sid: (pm.points, pm.indices) for sid, pm in self.pending[name].items()
+                    if sid not in drop and pm.points is not None}
+        return self.group_points(name)
+
     def _saved_members(self, name: str) -> dict:
         """The saved group's own Measure groups as picks (indices, points, plane fitted again from them)."""
         from cloudet.registration.measure_pick import PickMember, fit_member_plane
@@ -859,7 +1029,7 @@ class FacesPanel:
             if self._saved(o):
                 self.deleted.add(o)
             else:
-                for d in (self.pending, self.pending_settings, self.excluded, self.new_planes):
+                for d in (self.pending, self.pending_settings, self.excluded, self.new_planes, self.edits):
                     d.pop(o, None)
         self._undo = None
         self.selected_name, self.selected_plane = target, 0
@@ -899,7 +1069,7 @@ class FacesPanel:
         done = []
         for name in sorted(self.deleted):
             for d in (self.pending, self.pending_settings, self.renames, self.excluded, self.new_planes,
-                      self.dropped_planes):
+                      self.dropped_planes, self.edits):
                 d.pop(name, None)
             if self._undo is not None and self._undo[0] == name:
                 self._undo = None
@@ -909,7 +1079,8 @@ class FacesPanel:
         self.deleted = set()
         for old, new in list(self.renames.items()):
             self.rename(old, new)
-            for d in (self.pending, self.pending_settings, self.excluded, self.new_planes, self.dropped_planes):
+            for d in (self.pending, self.pending_settings, self.excluded, self.new_planes, self.dropped_planes,
+                      self.edits):
                 if old in d:
                     d[new] = d.pop(old)
             if self.selected_name == old:
@@ -923,7 +1094,7 @@ class FacesPanel:
             # p1… were of the old picks: gone with them
             entries = {}
             for name, members in self.pending.items():
-                st = dict(self.pending_settings.get(name) or {})
+                st = {**(self.pending_settings.get(name) or {}), **self.edits.pop(name, {})}
                 if self._saved(name) and self.faces.setting(name, "planes"):
                     st["planes"] = None
                 entries[name] = (members, st or None, self._other_members(name))
@@ -932,7 +1103,7 @@ class FacesPanel:
         self.pending, self.pending_settings = {}, {}  # the last P's record kept: < > replace it (as Mark's)
         if self.new_planes or self.dropped_planes:
             done += self._save_planes()
-        if self.excluded:
+        if self.excluded or self.edits:
             done += self._save_excluded()
         self.fill_tree()
         self.win.status(f"saved: {', '.join(done)}")
@@ -946,10 +1117,14 @@ class FacesPanel:
             if name in faces.faces:
                 faces = faces.with_settings(name, excluded_scans=sorted(out) or None)
                 done.append(f"{name}: " + (f"{', '.join(sorted(out))} left out" if out else "every scan"))
+        for name, st in self.edits.items():
+            if name in faces.faces:
+                faces = faces.with_settings(name, **st)
+                done.append(f"{name}: δ {st['delta_mm'] * 1e3:.0f} µm, LLP {st['llp']}")
         save_faces(self._root(), faces)
         self.faces = faces
-        names = set(self.excluded)
-        self.excluded = {}
+        names = set(self.excluded) | set(self.edits)
+        self.excluded, self.edits = {}, {}
         self._after_names_changed(set(), names)
         return done
 
@@ -1060,20 +1235,68 @@ class FacesPanel:
 
     def fit_selected(self) -> None:
         """F: the selected group's planes, each merged over its scans (and its photogrammetry plane): their 1σ
-        and χ²."""
+        and χ² — saved or not (changes not saved are used as they are: D95)."""
         name = self.selected()
-        if not self._saved(name) or self.changed(name):
-            raise UserError(f"{self.shown_name(name)} is not saved yet: Save All (Ctrl+S) first")
+        if name in self.deleted:
+            raise UserError(f"{self.shown_name(name)} is deleted (Save All writes it; Delete again keeps it)")
         for k in self.plane_numbers(name):
             self._fit(name, k)
         self.fill_tree()
 
     def fit_all(self) -> None:
         for name in self.names():
-            if self._saved(name) and not self.changed(name):
+            if name not in self.deleted:
                 for k in self.plane_numbers(name):
                     self._fit(name, k)
         self.fill_tree()
+
+    def _unsaved_spec(self, name: str, k: int) -> tuple[dict, dict]:
+        """The recipe face of ``name``'s plane pk as Save All would write it, and the planes not saved yet it uses
+        ((scan, "measure", name, plane) → (FacePlane, inlier points); :func:`run_multiscan_reduction`'s
+        ``unsaved``): its picks, its scans left out, its stickers, δ and LLP, its new planes. Not followed by
+        name (it is not the saved face)."""
+        from cloudet.registration.faces import entry_face_plane
+        from cloudet.registration.measure_pick import faces_with_pick
+        from cloudet.registration.named_faces import NamedFaces, face_spec
+
+        def mask(n: int, local) -> np.ndarray:
+            m = np.zeros(n, dtype=bool)
+            m[np.asarray(local, dtype=np.int64)] = True
+            return m
+
+        faces = self.faces if self.faces is not None else NamedFaces()
+        unsaved = {}
+        settings = {**(self.pending_settings.get(name) or {}), **self.face_settings(name)}
+        if name in self.pending:
+            members = self.pending[name]
+            faces = faces_with_pick(faces, name, members, allow_empty=bool(settings.get("stickers")),
+                                    keep=self._other_members(name))
+            for sid, pm in members.items():
+                if pm.points is None:
+                    raise ValueError(f"{sid}'s pick has no points")
+                face, inl, _known = entry_face_plane(sid, name, pm.plane, pm.points,
+                                                     mask(len(pm.points), pm.plane["inlier_local"]))
+                unsaved[(sid, "measure", name, 0)] = (face, inl)
+        if name in self.excluded:
+            settings["excluded_scans"] = sorted(self.excluded[name]) or None
+        new = self.new_planes.get(name, {})
+        if new or self.dropped_planes.get(name):
+            rec = {kk: v for kk, v in (faces.setting(name, "planes") or {}).items()
+                   if int(kk) not in self.dropped_planes.get(name, ())}
+            rec.update({str(kk): {"scans": sorted(p["members"]), "stickers": list(p.get("stickers") or [])}
+                        for kk, p in new.items()})
+            settings["planes"] = rec or None
+        if k in new:
+            pts = self.group_points(name)
+            for sid, e in new[k]["members"].items():
+                if sid in pts:
+                    local = pts[sid][0]
+                    face, inl, _known = entry_face_plane(sid, name, e, local, mask(len(local), e["inlier_local"]))
+                    unsaved[(sid, "measure", name, k)] = (face, inl)
+        faces = faces.with_settings(name, **settings)
+        spec = face_spec(faces, name, k)
+        spec.pop("face", None)
+        return spec, unsaved
 
     def _fit(self, name: str, k: int = 0) -> None:
         from cloudet.reduction.multiscan import run_multiscan_reduction
@@ -1082,12 +1305,16 @@ class FacesPanel:
         root = self._root()
         models = []
         try:
-            spec = face_spec(self.faces, name, k)
+            if self._saved(name) and not self.changed(name):
+                spec, unsaved = face_spec(self.faces, name, k), None
+            else:  # changes not saved: Fit uses them as they are (D95)
+                spec, unsaved = self._unsaved_spec(name, k)
             recipe = {"version": 3, "units": "mm", "faces": {name: spec}, "construct": [], "export": [name]}
-            res = self.win.compute_with_pump(lambda: run_multiscan_reduction(root, recipe, model_out=models))
+            res = self.win.compute_with_pump(lambda: run_multiscan_reduction(root, recipe, model_out=models,
+                                                                             unsaved=unsaved))
         except (KeyError, ValueError, FileNotFoundError) as e:
             self.fits[(name, k)] = {"error": str(e)}
-            self.win.status(f"{name}/p{k}: {e}")
+            self.win.status(f"{self.shown_name(name)}/p{k}: {e}")
             return
         rec = dict(res.planes[name])
         m = models[0]
@@ -1096,8 +1323,9 @@ class FacesPanel:
             c = ph.points.mean(axis=0)
             L = np.array([1.0, float((c - g["a"]) @ g["eu"]), float((c - g["a"]) @ g["ev"])])
             rec["merge"] = {**(rec.get("merge") or {}), "photo_sigma_um": float(np.sqrt(L @ g["Cy"][-3:, -3:] @ L)) * 1e3}
+        rec["unsaved"] = unsaved is not None
         self.fits[(name, k)] = rec
-        self.win.status(f"{name}/p{k}: {self._quality(name, k)}")
+        self.win.status(f"{self.shown_name(name)}/p{k}: {self._quality(name, k)}")
 
     def delete_selected(self) -> None:
         """Backspace / Delete: the selected plane p1… (new: dropped; saved: deleted at Save All), or the selected
@@ -1122,7 +1350,7 @@ class FacesPanel:
             self.fill_tree()
             return
         if name in self.pending and not self._saved(name):
-            for d in (self.pending, self.pending_settings, self.excluded, self.new_planes):
+            for d in (self.pending, self.pending_settings, self.excluded, self.new_planes, self.edits):
                 d.pop(name, None)
             self._undo = None
             self.selected_name = None
@@ -1137,41 +1365,70 @@ class FacesPanel:
             self.win.status(f"{self.shown_name(name)} deleted: Save All (Ctrl+S) writes it")
         self.fill_tree()
 
-    def _apply_settings(self) -> None:
-        self.set_face_settings(self.selected(), delta_mm=self.delta_spin.value() / 1e3,
-                               llp=str(self.llp_combo.currentData()))
-
     # ------------------------------------------------------------------ the selected group over the view
 
+    def plane_points(self, name: str, k: int) -> dict:
+        """The points of the group's plane pk per scan (its inliers, scan frame; left-out scans excluded): as
+        picked (not saved), as refitted (a new plane), else as saved."""
+        drop = self.excluded_scans(name)
+        out = {}
+        new = self.new_planes.get(name, {}).get(k)
+        if k == 0 and name in self.pending:
+            for sid, pm in self.pending[name].items():
+                if sid not in drop and pm.points is not None:
+                    out[sid] = pm.points[np.asarray(pm.plane["inlier_local"], dtype=np.int64)]
+        elif new is not None:
+            pts = self.group_points(name)
+            for sid, e in new["members"].items():
+                if sid in pts:
+                    out[sid] = pts[sid][0][np.asarray(e["inlier_local"], dtype=np.int64)]
+        elif self._saved(name):
+            keys = ([m.key for m in self.faces.faces[name]] if k == 0 else
+                    [(s, "measure", name, k) for s in self._plane_scans(name, k)])
+            for key in keys:
+                hit = self.planes.get(key)
+                if hit is not None and key[0] not in drop and "points" in hit[1]:
+                    out[key[0]] = np.asarray(hit[1]["points"])
+        return out
+
     def sync_layer(self) -> None:
-        """The selected face (its scans' saved planes' inliers, or its picks) drawn over the view (registered
-        frame, as Measure's view); with V (only the selected), the scans' clouds are left out by the Review
-        listener."""
+        """The groups over the view (registered frame, as Measure's view). Colour by plane (the default): every
+        plane of every group (p0, p1…) in its colour (the tree's), the clouds grey (the Review listener); with V
+        only the selected group's. Colour by scan: the clouds in their scans' colours and the selected group's
+        points (its planes' inliers, or its picks) in one colour."""
         plotter = self.win.plotter
         if plotter is None:
             return
-        name = self.selected_name if self.win.workspace == "measure" else None
+        measure = self.win.workspace == "measure"
         T = self.win.review_panel.registered()
+        by_plane = self.colour_mode() == COLOUR_PLANES
+        if not measure:
+            names = []
+        elif by_plane:
+            names = [n for n in self.names() if n not in self.deleted
+                     and (not self.solo() or n == self.selected_name)]
+        else:
+            names = [self.selected_name] if self.selected_name is not None else []
+        parts = []  # (points registered, colour)
+        for name in names:
+            for k in (self.plane_numbers(name) if by_plane else [None]):
+                if k is None:  # by scan: the selected group's points (each scan's planes' inliers, or its picks)
+                    got = {}
+                    for kk in self.plane_numbers(name):
+                        for sid, P in self.plane_points(name, kk).items():
+                            got.setdefault(sid, []).append(P)
+                    got = {sid: np.vstack(v) for sid, v in got.items()}
+                    colour = QColor(SELECTED_COLOUR)
+                else:
+                    got = self.plane_points(name, k)
+                    colour = self.plane_colours.get((name, k), QColor(SELECTED_COLOUR))
+                for sid, P in got.items():
+                    if sid in T and len(P):
+                        parts.append((P @ T[sid][:3, :3].T + T[sid][:3, 3], colour))
         key = None
-        pts = []
-        if name is not None:
-            drop = self.excluded_scans(name)
-            if name in self.pending:
-                for sid, pm in self.pending[name].items():
-                    if sid in drop:
-                        continue
-                    if pm.points is not None and sid in T:
-                        pts.append(pm.points @ T[sid][:3, :3].T + T[sid][:3, 3])
-            elif self.faces is not None and name in self.faces.faces:
-                for m in self.faces.faces[name]:
-                    if m.scan in drop:
-                        continue
-                    hit = self.planes.get(m.key)
-                    if hit is not None and m.scan in T:
-                        pts.append(np.asarray(hit[1]["points"]) @ T[m.scan][:3, :3].T + T[m.scan][:3, 3])
-            if pts:
-                key = (name, id(self.pending.get(name)), id(self.faces), sum(len(p) for p in pts), id(T),
-                       frozenset(drop))
+        if parts:
+            key = (by_plane, tuple(names), tuple((len(P), c.name()) for P, c in parts), id(self.faces),
+                   tuple(id(self.pending.get(n)) for n in names), id(T), self.selected_name)
         if key == self._layer_key:
             return
         self._layer_key = key
@@ -1180,11 +1437,20 @@ class FacesPanel:
             return
         import pyvista as pv
 
-        P = np.vstack(pts)
-        if len(P) > MAX_LAYER_POINTS:
-            P = P[np.sort(np.random.default_rng(0).choice(len(P), MAX_LAYER_POINTS, replace=False))]
+        cap = MAX_PLANES_POINTS if by_plane else MAX_LAYER_POINTS
+        total = sum(len(P) for P, _c in parts)
+        rng = np.random.default_rng(0)
+        pts, rgb = [], []
+        for P, c in parts:
+            if total > cap:  # each part thinned alike
+                m = max(1, int(round(len(P) * cap / total)))
+                P = P[np.sort(rng.choice(len(P), min(m, len(P)), replace=False))]
+            pts.append(P)
+            rgb.append(np.tile(np.array([c.red(), c.green(), c.blue()], dtype=np.uint8), (len(P), 1)))
+        cloud = pv.PolyData(np.vstack(pts))
+        cloud["rgb"] = np.vstack(rgb)
         v = self.win.settings.view
-        plotter.add_mesh(pv.PolyData(P), color=SELECTED_COLOUR, name=LAYER_ACTOR, point_size=float(v.base_point_size) + 2,
+        plotter.add_mesh(cloud, scalars="rgb", rgb=True, name=LAYER_ACTOR, point_size=float(v.base_point_size) + 2,
                          render_points_as_spheres=False, reset_camera=False, pickable=False, render=False)
 
     def solo(self) -> bool:

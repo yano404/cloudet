@@ -57,6 +57,7 @@ class WorkspacePanel:
 
     _ws_tree_dbl_wired: bool = False
     ws_add_btn = None
+    ws_bar = None
     ws_badge = None
     ws_combo = None
     ws_stale_label = None
@@ -219,6 +220,7 @@ class WorkspacePanel:
 
         # Compact bar: Add scans. The group tree itself lists scans as roots.
         bar = QWidget()
+        self.ws_bar = bar  # Mark's only: Add scans (stage 5)
         bar_lay = QHBoxLayout(bar)
         bar_lay.setContentsMargins(0, 0, 0, 0)
         hint = QLabel("Double-click a scan to open. Groups hang under the open scan.")
@@ -291,8 +293,15 @@ class WorkspacePanel:
 
     def ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
+        mark = self.win.workspace == WS_MARK  # scans are added in Mark (stage 5)
         if self.ws_add_btn is not None:
-            self.ws_add_btn.setVisible(True)
+            self.ws_add_btn.setVisible(mark)
+        if self.ws_bar is not None:
+            self.ws_bar.setVisible(mark)
+        for act in (getattr(self.win.scans_panel, "ms_add_files_act", None),
+                    getattr(self.win.scans_panel, "ms_add_folder_act", None)):
+            if act is not None:
+                act.setVisible(mark)
         if self.win.tree is not None:
             self.win.groups_panel.refresh_tree()
 
@@ -429,6 +438,9 @@ class WorkspacePanel:
                 # (Review: 55 %: its projection, two sections and zoomed view are what Register is read on)
                 share = 0.55 if docks[0] is self.win.review_dock else 0.4
                 self.win.resizeDocks([docks[0]], [max(220, int(self.win.height() * share))], Qt.Vertical)
+            if docks and area == Qt.RightDockWidgetArea and not review and self.win.workspace == WS_MEASURE:
+                # Measure (stage 5): its right docks (Review among them) about 40 % of the width, the view the rest
+                self.win.resizeDocks([docks[0]], [max(480, int(self.win.width() * 0.40))], Qt.Horizontal)
             if docks and area == Qt.RightDockWidgetArea and review:
                 # 40 % of the width, as far as the Review band keeps its own minimum beside it (at 1240 px
                 # the tables' name, judgement and main residual fit; the boundary can be dragged)

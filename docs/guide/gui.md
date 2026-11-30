@@ -68,7 +68,7 @@ Mark and Register both edit `scans/<id>/` (UI split only).
 |-----------|------|------------------------|
 | **Mark** | `scans/<id>/`, export to `registration/markers.json` | Face, Markers |
 | **Register** | `registration/` (edges, adjust) | Registration |
-| **Measure** | `measure/<id>/`, `measure/faces.json` | Residuals, Reduction, Dimensions (bottom: Review) |
+| **Measure** | `measure/<id>/`, `measure/faces.json` | Residuals, Review, Reduction, Dimensions (tabs) |
 | **Reduce** | `reduction/` | Reduction |
 
 The left **Browser** is one tree: **scan → group → plane / circle** (same
@@ -236,8 +236,11 @@ multi-scan project and use **Project → Import single-scan project into a scan�
 ## Measure: groups over the scans
 
 Measure treats the registered scans as one cloud and keeps the single-scan
-Browser (Groups tab, then Scans tab):
+Browser (one pick row, then the Groups tab and the Scans tab). Scans are added in
+Mark (**Add scans** at the top of its Browser).
 
+- The pick row: Mode **New** / **Append** (key M), **Only active** (key V) and
+  `<` depth `>` (the face pick's surfaces on the view ray).
 - **P** picks a face on every shown scan: a group `G0`, `G1`, … (one past the
   highest G number in use). **M** then **P** adds a pick to the selected group;
   `<` / `>` replace the last pick (also after Save All).
@@ -247,15 +250,22 @@ Browser (Groups tab, then Scans tab):
   from a rectangle on the Residuals map. After **Fit** a plane row shows n, d
   (registered frame), its 1σ, the χ² verdict (PASS / WARN) and ⚠ for a
   suspicious pick (pointer for the reason).
-- Buttons: Fit, Fit All, Merge (two or more selected groups made one), Delete,
-  Load All (read the saved groups again), Clear (empty the tree; the project
-  keeps the groups), From stickers…, Save All. Every change — picks, merges,
-  renames (double-click), deletions, scans left out, new planes — waits for
-  **Save All** (`*` marks it).
-- Selecting a group shows its scans with checks (uncheck one to leave its pick
-  out of that group; `excluded_scans` in `measure/faces.json`, its group file
-  kept), δ and the LLP use, and the stickers of the selected plane.
-- **Residuals** (right): the u–v map and histogram of the selected plane over
+- Buttons (two rows): Fit, Fit All, Merge (two or more selected groups made
+  one), Delete / Load All (read the saved groups again), Clear (empty the tree;
+  the project keeps the groups), From stickers…, Save All. Every change —
+  picks, merges, renames (double-click), deletions, scans left out, new planes,
+  δ and LLP — waits for **Save All** (`*` marks it). **Fit** works before Save
+  All: it uses the changes as they are (the quality says "not saved").
+- The **FIT** card (under the buttons) holds what Fit uses for the selected
+  group, saved or not: its scans with checks (uncheck one to leave its pick out
+  of that group; `excluded_scans` in `measure/faces.json`, its group file
+  kept), δ and the LLP use, and the stickers of the selected plane. Greyed,
+  with the reason, when no group is selected or the group is marked deleted.
+- **Colour** (the tabs' corner): *planes* (default) draws every group's planes
+  in their colours (the plane rows' swatches) over grey clouds; *scans* draws
+  each scan in its Scans-tab colour and the selected group in red.
+- **Residuals** (right, first tab; Review is the next tab): the u–v map and
+  histogram of the selected plane, shown as soon as it is fitted (F), over
   the group's points of every scan in it; `Cmd/Ctrl+drag` refits the rectangle
   as the next plane (each scan's plane `k` of the group; listed under `planes`
   in `measure/faces.json`, with the group's stickers inside the rectangle).

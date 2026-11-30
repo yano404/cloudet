@@ -2,7 +2,8 @@
 
 For the plane selected in the Groups tab (p0, p1…, once fitted: its merged plane), the u–v map of the
 signed residuals (µm, the blue–white–red map, a colour bar) and their histogram, over the group's points of
-every scan in it (registered frame; those within the map's height band). Cmd/Ctrl+drag on the map selects a
+every scan in it (registered frame; those within the map's height band) — saved or not: shown as soon as the
+plane is fitted (F), as f1682aa's map was (D95). Cmd/Ctrl+drag on the map selects a
 rectangle: the group's points in it refitted give its next plane p1, p2… (:meth:`FacesPanel.add_plane`, kept
 until Save All), as f1682aa's selection refit did. The map's data are the shared pure functions
 (:func:`cloudet.ui.uv_data.plane_uv_data`); Mark's Face dock (``uv_panel``) is not involved.
@@ -153,9 +154,10 @@ class ResidualsPanel:
             return
         name, k = fp.selected_name, fp.selected_plane
         fit = fp.fits.get((name, k)) if name is not None else None
-        if name is None or not fit or "error" in fit or fit.get("normal") is None or fp.points_changed(name):
-            why = (_NO_PLANE if name is None or not fit else
-                   f"{fp.shown_name(name)} has changes not saved: Save All, then Fit" if fp.points_changed(name) else
+        gone = name is not None and name in fp.deleted
+        if name is None or not fit or "error" in fit or fit.get("normal") is None or gone:
+            why = (f"{fp.shown_name(name)} is deleted (Save All writes it)" if gone else
+                   _NO_PLANE if name is None or not fit else
                    f"{fp.shown_name(name)}/p{k}: {fit.get('error', 'not fitted')}")
             self._clear(why)
             return
@@ -175,7 +177,7 @@ class ResidualsPanel:
         """The map over the group's points of every scan in it (registered), within the height band."""
         fp = self.win.faces_panel
         T = self.win.review_panel.registered()
-        parts = [(sid, local @ T[sid][:3, :3].T + T[sid][:3, 3]) for sid, (local, _idx) in fp.group_points(name).items()
+        parts = [(sid, local @ T[sid][:3, :3].T + T[sid][:3, 3]) for sid, (local, _idx) in fp.member_points(name).items()
                  if sid in T]
         if not parts:
             raise ValueError("no scan's points of the group")

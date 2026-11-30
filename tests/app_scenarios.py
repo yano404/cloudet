@@ -2567,8 +2567,10 @@ def measure_like_mark(tmp: Path) -> None:
     # the Browser as Mark's
     mark_cols = [win.tree.headerItem().text(i) for i in range(win.tree.columnCount())]
     assert [fp.tree.headerItem().text(i) for i in range(fp.tree.columnCount())] == mark_cols
-    assert gp.pick_card.isVisibleTo(win) and gp.depth_card.isVisibleTo(win) and not gp.group_list_box.isVisibleTo(win)
-    assert gp.mode_new_rb.isVisibleTo(win) and win.solo_cb.isVisibleTo(win) and not gp.fit_kind_cb.isVisibleTo(win)
+    # stage 5: Mark's PICK and DEPTH cards as one row (Mode, Show only active, < depth >)
+    assert not gp.pick_card.isVisibleTo(win) and not gp.depth_card.isVisibleTo(win) and not gp.group_list_box.isVisibleTo(win)
+    assert fp.pick_row.isVisibleTo(win) and fp.new_cb.isVisibleTo(win) and fp.solo_cb.isVisibleTo(win)
+    assert fp.depth_prev.isVisibleTo(win) and fp.depth_next.isVisibleTo(win)
     assert fp.tabs.currentIndex() == 0 and fp.tabs.tabText(0) == "Groups" and fp.tabs.tabText(1) == "Scans"
     assert fp.tabs.widget(1).isAncestorOf(rv.scan_list)
     texts = {b.text() for b in fp.box.findChildren(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)}
@@ -2840,11 +2842,11 @@ def measure_groups_browser(tmp: Path) -> None:
     grid = fp.fit_btn.parentWidget().layout().itemAt(2).layout()  # header, tree, the buttons' grid
     pos = {grid.itemAt(i).widget().text(): grid.getItemPosition(i)[:2] for i in range(grid.count())}
     assert pos == {"Fit": (0, 0), "Fit All": (0, 1), "Merge": (0, 2), "Delete": (0, 3), "Load All": (1, 0),
-                   "Clear": (1, 1), "From stickers…": (1, 2)}, pos
+                   "Clear": (1, 1), "From stickers…": (1, 2), "Save All": (1, 3)}, pos  # two rows (stage 5)
     keys = {k.key().toString() for k in win.findChildren(QShortcut)}  # Mark's keys (P: VTK's point picking)
     assert {"M", "F", "V", "Backspace", "Ctrl+S"} <= keys, keys
     assert {"<", ">"} <= set(win.plotter.iren._key_press_event_callbacks)  # < > ride VTK's key path
-    assert gp.pick_card.isVisibleTo(win) and gp.depth_card.isVisibleTo(win) and not gp.fit_kind_cb.isVisibleTo(win)
+    assert fp.pick_row.isVisibleTo(win) and not gp.pick_card.isVisibleTo(win) and not gp.depth_card.isVisibleTo(win)
     assert win.measure_uv_dock.isVisibleTo(win) and win.measure_uv_dock.windowTitle() == "Residuals"
     assert "floor28" not in _group_rows(fp)
 
@@ -2882,7 +2884,7 @@ def measure_groups_browser(tmp: Path) -> None:
     # the detail row: Top's scans, checked; c left out (kept until Save All), recorded, its group kept
     _show_scans(win, "abc")
     _select(fp, "Top")
-    assert fp.detail_row.isVisibleTo(win)
+    assert fp.fit_card.isVisibleTo(win) and fp.scan_checks.isEnabled() and not fp.fit_reason.isVisibleTo(win)
     items = {fp.scan_checks.item(i).data(Qt.UserRole): fp.scan_checks.item(i) for i in range(fp.scan_checks.count())}
     assert set(items) == {"a", "b", "c"} and all(it.checkState() == Qt.Checked for it in items.values())
     items["c"].setCheckState(Qt.Unchecked)
@@ -2986,6 +2988,98 @@ def measure_groups_one_scan(tmp: Path) -> None:
     assert not win.errors, win.errors
 
 
+def measure_layout_and_colours(tmp: Path) -> None:
+    """Stage 5: in Measure, Review is a tab of the right docks (Residuals first; no bottom dock), in Register it
+    stays the bottom band; Add scans is Mark's only. The view coloured by plane (each group's planes in their
+    colours, the tree's swatches; the clouds grey) or by scan (the Scans tab's colours). The FIT card sets what
+    Fit uses on a group not saved yet (greyed, with its reason, when nothing is selected or the group is
+    deleted). P → F: the plane fitted and its Residuals map shown without Save All; the same fit after Save All."""
+    from PySide6.QtWidgets import QDockWidget
+
+    from cloudet.registration.named_faces import load_faces
+    from cloudet.ui.faces_panel import CLOUD_GREY, COLOUR_SCANS, LAYER_ACTOR, SELECTED_COLOUR
+
+    root = _pair_project(tmp, dz_b=0.0)
+    win = _measure_window(root, "ab")
+    gp, rv, fp, mr = win.groups_panel, win.review_panel, win.faces_panel, win.residuals_panel
+    ws = win.workspace_panel
+
+    # the docks: Measure's right tabs, no bottom dock; Register's Review band at the bottom
+    right = [win.measure_uv_dock, win.review_dock, win.reduction_dock, win.measure_dock]
+    assert all(win.dockWidgetArea(d) == Qt.RightDockWidgetArea and d.isVisibleTo(win) for d in right)
+    assert set(win.tabifiedDockWidgets(win.measure_uv_dock)) >= set(right[1:])
+    assert not [d for d in win.findChildren(QDockWidget)
+                if d.isVisibleTo(win) and win.dockWidgetArea(d) == Qt.BottomDockWidgetArea]
+    assert rv.body_split.orientation() == Qt.Vertical  # the zoomed view above the map in a tall dock
+    assert not ws.ws_add_btn.isVisibleTo(win) and not ws.ws_bar.isVisibleTo(win)  # Add scans: Mark's only
+    ws._ws_set("register", confirm=False)
+    APP.processEvents()
+    assert win.dockWidgetArea(win.review_dock) == Qt.BottomDockWidgetArea and win.review_dock.isVisibleTo(win)
+    assert rv.body_split.orientation() == Qt.Horizontal and not ws.ws_add_btn.isVisibleTo(win)
+    ws._ws_set("mark", confirm=False)
+    APP.processEvents()
+    assert ws.ws_add_btn.isVisibleTo(win) and win.scans_panel.ms_add_files_act.isVisible()
+    ws._ws_set("measure", confirm=False)
+    APP.processEvents()
+    assert not win.scans_panel.ms_add_files_act.isVisible()
+    assert win.dockWidgetArea(win.review_dock) == Qt.RightDockWidgetArea
+    _show_scans(win, "ab")
+
+    # the FIT card with nothing selected: greyed, with its reason
+    assert fp.fit_card.isVisibleTo(win) and fp.fit_reason.isVisibleTo(win) and not fp.delta_spin.isEnabled()
+    # P → G0 (not saved); its FIT card set: δ 120 µm; F fits it as it is, the map shown, nothing written
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert _group_rows(fp) == {"G0 *": ["p0"]} and not load_faces(root).names()
+    assert fp.delta_spin.isEnabled() and fp.scan_checks.isEnabled() and not fp.fit_reason.isVisibleTo(win)
+    fp.delta_spin.setValue(120.0)
+    assert fp.edits == {"G0": {"delta_mm": 0.12, "llp": "position"}}
+    fp.fit_selected()
+    unsaved = fp.fits[("G0", 0)]
+    assert unsaved.get("unsaved") and unsaved["delta_mm"] == 0.12 and "error" not in unsaved, unsaved
+    _select(fp, "G0 *", 0)
+    assert mr.data is not None and sorted(mr.data["scans"]) == ["a", "b"], mr.message  # without Save All
+    assert "not saved" in fp.tree.topLevelItem(0).child(0).text(3)
+    assert not load_faces(root).names()
+    # saved, then fitted again: the same plane and 1σ (Fit before Save All is the same computation)
+    win.groups_panel._save_all()
+    assert load_faces(root).setting("G0", "delta_mm") == 0.12
+    _select(fp, "G0")
+    fp.fit_selected()
+    saved = fp.fits[("G0", 0)]
+    assert not saved.get("unsaved")
+    assert np.allclose(saved["normal"], unsaved["normal"], atol=1e-9) and abs(saved["d"] - unsaved["d"]) < 1e-6
+    assert abs(saved["sigma"]["total_mm"] - unsaved["sigma"]["total_mm"]) < 1e-9
+    # deleted: greyed with its reason, its map gone
+    fp.delete_selected()
+    assert fp.fit_reason.isVisibleTo(win) and "deleted" in fp.fit_reason.text() and not fp.delta_spin.isEnabled()
+    fp.delete_selected()  # kept
+    assert not fp.fit_reason.isVisibleTo(win)
+
+    # a second group: colour by plane — two colours over the view (as the tree's swatches), the clouds grey
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert list(_group_rows(fp)) == ["G0", "G1 *"]
+    APP.processEvents()
+    actor = win.plotter.actors[LAYER_ACTOR]
+    rgb = np.asarray(actor.mapper.dataset.point_data["rgb"])  # (the mesh drawn: the mapper's input may be a filter's)
+    swatches = {fp.tree.topLevelItem(i).child(0).background(0).color().name() for i in range(2)}
+    assert {"#%02x%02x%02x" % tuple(c) for c in np.unique(rgb, axis=0)} == swatches and len(swatches) == 2
+    assert {c.name() for c in fp.plane_colours.values()} == swatches
+    scans = [a for n, a in win.plotter.actors.items() if str(n).startswith("rv_scan_")]
+    grey = tuple(int(CLOUD_GREY[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    assert scans and all(np.allclose(a.GetProperty().GetColor(), grey, atol=1e-3) for a in scans)
+    # colour by scan: the clouds in their scans' colours, the selected group in one colour, no swatches
+    fp.set_colour_mode(COLOUR_SCANS)
+    APP.processEvents()
+    for sid in "ab":
+        a = win.plotter.actors[f"rv_scan_{sid}"]
+        c = rv.colour(sid)
+        assert np.allclose(a.GetProperty().GetColor(), tuple(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)), atol=1e-3)
+    rgb = np.asarray(win.plotter.actors[LAYER_ACTOR].mapper.dataset.point_data["rgb"])
+    assert {"#%02x%02x%02x" % tuple(c) for c in np.unique(rgb, axis=0)} == {SELECTED_COLOUR}
+    assert fp.tree.topLevelItem(0).child(0).background(0).style() == Qt.NoBrush
+    assert not win.errors, win.errors
+
+
 def faces_from_stickers(tmp: Path) -> None:
     """Stage 2: stickers ZTT11–14 on the face z = 700 (registered = photogrammetry frame) and a plate ZTX
     100 mm off it: "Extract all" makes face T_T from every scan that sees it (seeds around its stickers) with
@@ -3042,7 +3136,8 @@ def faces_from_stickers(tmp: Path) -> None:
     names[0].setSelected(True)
     fp.delta_spin.setValue(120.0)
     fp.llp_combo.setCurrentIndex(fp.llp_combo.findData("position"))
-    fp._apply_settings()
+    assert fp.unsaved() == ["T_T (δ, LLP)"], fp.unsaved()  # set in the FIT card: written at Save All (D96)
+    fp.save_pending()
     spec = win.reduction.to_recipe()["faces"]["T_T_p0"]
     assert spec["delta_mm"] == 0.12 and spec["llp"] == "position"
     win.across_scans_panel.run_steps()
