@@ -28,6 +28,8 @@ from cloudet.registration import Scan, ScanSet
 from support import load_phase_docs
 from cloudet.registration.scans import save_scans
 
+from PySide6.QtWidgets import QDialog  # noqa: E402
+
 APP = QApplication.instance() or QApplication([])
 
 
@@ -2571,8 +2573,9 @@ def measure_like_mark(tmp: Path) -> None:
     assert not gp.pick_card.isVisibleTo(win) and not gp.depth_card.isVisibleTo(win) and not gp.group_list_box.isVisibleTo(win)
     assert fp.pick_row.isVisibleTo(win) and fp.new_cb.isVisibleTo(win) and fp.solo_cb.isVisibleTo(win)
     assert fp.depth_prev.isVisibleTo(win) and fp.depth_next.isVisibleTo(win)
-    assert fp.tabs.currentIndex() == 0 and fp.tabs.tabText(0) == "Groups" and fp.tabs.tabText(1) == "Scans"
-    assert fp.tabs.widget(1).isAncestorOf(rv.scan_list)
+    shown = [fp.tabs.tabText(i) for i in range(fp.tabs.count()) if fp.tabs.isTabVisible(i)]
+    assert fp.tabs.currentIndex() == 0 and shown == ["Groups", "Scans"]  # Register's Objects, Reference points hidden
+    assert fp.scans_page.isAncestorOf(rv.scan_list)
     texts = {b.text() for b in fp.box.findChildren(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)}
     assert {"Fit", "Fit All", "From stickers…", "Delete", "Save All"} <= texts
 
@@ -2835,7 +2838,8 @@ def measure_groups_browser(tmp: Path) -> None:
     gp, rv, fp, rp = win.groups_panel, win.review_panel, win.faces_panel, win.reduction_panel
 
     # the Browser as f1682aa's
-    assert fp.tabs.tabText(0) == "Groups" and fp.tabs.tabText(1) == "Scans" and fp.tabs.currentIndex() == 0
+    shown = [fp.tabs.tabText(i) for i in range(fp.tabs.count()) if fp.tabs.isTabVisible(i)]
+    assert shown == ["Groups", "Scans"] and fp.tabs.currentIndex() == 0
     assert [fp.tree.headerItem().text(i) for i in range(fp.tree.columnCount())] == ["name", "geometry", "points", "quality"]
     assert [b.text() for b in fp.buttons] == ["Fit", "Fit All", "Merge", "Delete", "Load All", "Clear", "From stickers…",
                                              "Save All"]
@@ -3297,6 +3301,97 @@ def one_scan_measure_reduce(tmp: Path) -> None:
     assert abs(float(ang["value"]) - 90.0) < 0.05, ang
     assert "no registration" in panel.info_label.text(), panel.info_label.text()
     assert panel.stale_label.isHidden(), panel.stale_label.text()
+    assert not win.errors, win.errors
+
+
+def register_reference_points_and_objects(tmp: Path) -> None:
+    """Register's Browser (layout design R1, R1b, R1c/R1d): the Objects and Reference points tabs beside Scans (Scans
+    raised, as before; Measure shows Groups and Scans only). Reference points: the cones of markers.json, each
+    scan's observation under its point; selecting one shows every scan's observation registered (the selected
+    one orange); Import… of a cones_import.csv-like file and the table's Save write markers.json (stickers kept)
+    and references.json, each hand edit kept with the value before. Objects: read off the UI thread."""
+    from cloudet.objects.references import load_references
+    from cloudet.registration import load_markers
+
+    root = _pair_project(tmp)
+    stickers = [o for o in load_markers(root).observations if o.kind == "sticker"]
+    win = _window(root)
+    win.resize(1240, 700)
+    win.show()
+    APP.processEvents()
+    fp, rb, rv = win.faces_panel, win.register_browser_panel, win.review_panel
+    win.workspace_panel._ws_set("register", confirm=False)
+    APP.processEvents()
+    shown = [fp.tabs.tabText(i) for i in range(fp.tabs.count()) if fp.tabs.isTabVisible(i)]
+    assert shown == ["Objects", "Reference points", "Scans"] and fp.tabs.currentWidget() is fp.scans_page, shown
+
+    fp.tabs.setCurrentWidget(rb.refs_page)
+    APP.processEvents()
+    t = rb.ref_tree
+    names = [t.topLevelItem(i).text(0) for i in range(t.topLevelItemCount())]
+    assert names == ["T0", "T1", "T2", "T3"], names
+    t1 = t.topLevelItem(1)
+    assert [t1.child(k).text(0) for k in range(t1.childCount())] == ["a · cone", "b · cone", "c · cone"]
+    s_a = next(o.sigma_mm for o in load_markers(root).observations if (o.scan, o.marker) == ("a", "T1"))
+    assert t1.child(0).text(1) == ("σ not given" if s_a is None else f"σ {s_a:g}")  # not in the file: not "0"
+    t.setCurrentItem(t1.child(1))
+    APP.processEvents()
+    spec = rv._focus
+    assert spec is not None and spec["scans"] == ["a", "b", "c"] and len(spec["points"]) == 3
+    assert [c for _p, c, _l in spec["points"]].count("#ea580c") == 1 and spec["points"][1][2] == "T1 · b"
+    visible = {n for n, act in win.plotter.actors.items() if hasattr(act, "GetVisibility") and act.GetVisibility()}
+    assert {"rv_focus_pt0", "rv_focus_pt1", "rv_focus_pt2"} <= visible, visible
+
+    # Import… (cones_import.csv's columns): a row on an unknown scan is not taken, the rest replace the same scan/ID
+    rb._run = lambda dlg: QDialog.Accepted
+    a_t1 = next(o for o in load_markers(root).observations if o.scan == "a" and o.marker == "T1")
+    text = ("scan,marker,x,y,z,use,class,note\n"
+            f"a,T1,{a_t1.xyz[0]:.4f},{a_t1.xyz[1]:.4f},{a_t1.xyz[2] + 0.05:.4f},true,cone,re-probed\n"
+            "zz,T9,1,2,3,true,cone,unknown scan\n"
+            "b,T9,1,2,3,true,cone,\n")
+    win.guard(lambda: rb.import_text(text, "cones_import.csv"))
+    APP.processEvents()
+    m = load_markers(root)
+    kept = [o for o in m.observations if o.kind == "sticker"]  # the stickers as they were (a normal read back
+    assert [(o.scan, o.marker, o.xyz) for o in kept] == [(o.scan, o.marker, o.xyz) for o in stickers]  # is
+    assert all(np.allclose(a.normal, b.normal, rtol=0, atol=1e-15) for a, b in zip(kept, stickers))  # normalised)
+    new_t1 = next(o for o in m.observations if o.scan == "a" and o.marker == "T1")
+    assert abs(new_t1.xyz[2] - a_t1.xyz[2] - 0.05) < 1e-4 and new_t1.note == "re-probed"  # 4 decimals in the file
+    assert ("b", "T9") in {(o.scan, o.marker) for o in m.observations} and "zz" not in {o.scan for o in m.observations}
+    refs = load_references(root)
+    assert refs.point("T1").observations[0].source == "cones_import.csv:2"
+    assert [e["target"] for e in refs.edits if e["op"] == "set observation"] == ["T1@a", "T9@b"]
+
+    # Edit table…: a value typed; the row's source becomes typed, the value before is kept
+    dlg = rb._dialog()
+    row = next(i for i, r in enumerate(dlg.rows()) if (r["scan"], r["id"]) == ("c", "T2"))
+    dlg.table.item(row, 4).setText("123.5")
+    assert dlg.table.item(row, 9).text() == "typed (edited)", dlg.table.item(row, 9).text()
+    dlg.table.item(row, 2).setText("x")  # not a number: refused, the table stays open
+    assert dlg.save_btn.text() == "Save (1 to fix)" and "not a number" in dlg.table.item(row, 10).text()
+    dlg.table.item(row, 2).setText(next(r["x"] for r in rb._dialog().rows() if (r["scan"], r["id"]) == ("c", "T2")))
+    dlg._run = lambda d: QDialog.Accepted  # the notices (no σ, ties nothing): saved anyway
+    dlg.save()
+    assert dlg.result() == QDialog.Accepted
+    m = load_markers(root)
+    assert next(o for o in m.observations if o.scan == "c" and o.marker == "T2").xyz[2] == 123.5
+    e = [e for e in load_references(root).edits if e["target"] == "T2@c"][-1]
+    assert e["before"]["source"] == "markers.json" and e["after"]["source"] == "typed"
+
+    # Objects (read only, made off the UI thread)
+    fp.tabs.setCurrentWidget(rb.objects_page)
+    for _ in range(400):
+        APP.processEvents()
+        if rb._obj_worker is None and rb._obj_for is not None:
+            break
+        __import__("time").sleep(0.02)
+    assert rb._obj_for == root and rb.obj_summary.text().startswith("Photogrammetry:"), rb.obj_summary.text()
+    assert rv._focus is None  # leaving the Reference points tab gives the view back
+
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    shown = [fp.tabs.tabText(i) for i in range(fp.tabs.count()) if fp.tabs.isTabVisible(i)]
+    assert shown == ["Groups", "Scans"], shown
     assert not win.errors, win.errors
 
 

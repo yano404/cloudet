@@ -228,6 +228,9 @@ class FacesPanel:
         sl.setContentsMargins(0, 4, 0, 0)
         tabs.addTab(scans, "Scans")
         self.win.review_panel.build_scan_list(sl)
+        # Register's Objects and Reference points, before Scans (layout design R1)
+        self.win.register_browser_panel.build_tabs(tabs, tabs.indexOf(scans))
+        self.scans_page = scans
         tabs.setCornerWidget(self._build_colour_choice(), Qt.TopRightCorner)
         lay.addWidget(tabs, 1)
         layout.addWidget(box, 1)
@@ -408,14 +411,19 @@ class FacesPanel:
 
 
     def on_workspace(self, workspace: str) -> None:
-        """Measure: the Groups and Scans tabs (Groups first); Register: the Scans tab only; Mark: none."""
+        """Measure: the Groups and Scans tabs (Groups first); Register: Objects, Reference points and Scans (Scans
+        first, as before); Mark: none."""
         if self.box is None:
             return
         self.box.setVisible(workspace in ("register", "measure"))
         self.pick_row.setVisible(workspace == "measure")
         self.colour_combo.setVisible(workspace == "measure")
         self.tabs.setTabVisible(0, workspace == "measure")
-        self.tabs.setCurrentIndex(0 if workspace == "measure" else 1)
+        rb = self.win.register_browser_panel
+        for page in (rb.objects_page, rb.refs_page):
+            self.tabs.setTabVisible(self.tabs.indexOf(page), workspace == "register")
+        self.tabs.setCurrentIndex(0 if workspace == "measure" else self.tabs.indexOf(self.scans_page))
+        rb.on_workspace(workspace)
         if workspace == "measure":
             try:
                 self.refresh()

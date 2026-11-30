@@ -1,0 +1,331 @@
+"""The project's reference points (cones) as Register's Reference points tab edits them: one set of data whichever
+way it is entered.
+
+The adjustment reads the cones from ``registration/markers.json`` (its observations that are not stickers), and
+Mark's Enter markers… writes them there. So the observations are taken from markers.json, always; what markers.json
+cannot hold is kept in ``objects/references.json`` beside it: each point's world position (used as ``none`` for
+now), an observation's covariance as given, where each row came from, and the hand edits (when, the value before).
+An observation of references.json that no longer matches markers.json's (changed in Mark after) is not used, and
+said.
+
+Saving (:func:`save_reference_points`) writes both: markers.json first (its stickers as they are, the
+hand-entered observations replaced: what Enter markers… writes), then references.json. markers.json holds one σ
+per observation (> 0) or none: a covariance it cannot hold (σ 0, different per axis) is refused, never turned
+into "not given".
+
+The table's rows are checked as a file's are (:func:`cloudet.objects.references.import_table`: an ID twice in a
+scan, an unknown scan, a value that is not a number, no σ), and an ID tied to nothing: an observation whose ID no
+other scan observes (no other probe value, no sticker of that name) and that has no world position links no scans.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.objects.references import (
+    RefObservation,
+    RefPoint,
+    References,
+    RowCheck,
+    import_table,
+    load_references,
+    save_references,
+)
+
+__all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
+           "load_reference_points", "observation_rows", "parse_rows", "save_reference_points", "sigma_text",
+           "world_rows"]
+
+OBS_COLUMNS = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
+WORLD_COLUMNS = ("id", "x", "y", "z", "sx", "sy", "sz", "use")
+_SAME_MM = 1e-9
+STICKER = "sticker"
+
+
+@dataclass
+class ReferenceState:
+    references: References
+    notes: list = field(default_factory=list)  # what did not fit between markers.json and references.json
+    default_sigma_mm: float | None = None  # markers.json's sigma_mm (an observation without its own σ takes it)
+    sticker_names: frozenset = frozenset()  # names of the stickers in markers.json (an ID among them is tied)
+
+
+def _cov_of_sigma(sigma_mm):
+    return None if sigma_mm is None else np.eye(3) * float(sigma_mm) ** 2
+
+
+def load_reference_points(root: str | Path) -> ReferenceState:
+    """The reference points: markers.json's hand-entered observations, with references.json's world positions,
+    covariances, sources and edits where they still match."""
+    from cloudet.registration.markers import load_markers
+
+    ms = load_markers(root)
+    manual = [o for o in ms.observations if o.kind != STICKER] if ms is not None else []
+    saved = load_references(root)
+    extras = {(o.scan, p.name): o for p in (saved.points if saved else ()) for o in p.observations}
+    refs = References(edits=list(saved.edits) if saved else [])
+    notes = []
+    by_name: dict[str, RefPoint] = {}
+
+    def point(name):
+        if name not in by_name:
+            by_name[name] = RefPoint(name)
+            refs.points.append(by_name[name])
+        return by_name[name]
+
+    for o in manual:
+        ex = extras.pop((o.scan, o.marker), None)
+        if ex is not None and np.allclose(ex.xyz, o.xyz, rtol=0, atol=_SAME_MM) and ex.use == o.use \
+                and ex.kind == o.kind and _sigma_of(ex.covariance, strict=False) == o.sigma_mm:
+            obs = replace(ex, note=o.note)
+        else:
+            if ex is not None:
+                notes.append(f"{o.marker} in {o.scan}: changed in markers.json after references.json was saved "
+                             "(Enter markers… in Mark?): taken from markers.json")
+            obs = RefObservation(o.scan, o.xyz, _cov_of_sigma(o.sigma_mm), o.use, o.note, "markers.json", o.kind)
+        point(o.marker).observations.append(obs)
+    for (scan, name) in sorted(extras):
+        notes.append(f"{name} in {scan}: in references.json but not in markers.json (removed in Mark?): left out")
+    for p in saved.points if saved else ():
+        if p.world is not None:
+            point(p.name).world = p.world
+    stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)
+    return ReferenceState(refs, notes, None if ms is None else ms.sigma_mm, stickers)
+
+
+def _sigma_of(cov, *, strict: bool = True) -> float | None:
+    """The one σ markers.json holds for a covariance: None when it is not given; ValueError (``strict``) or nan
+    for one it cannot hold (0, different per axis, correlated)."""
+    if cov is None:
+        return None
+    c = np.asarray(cov, float)
+    s = float(np.sqrt(c[0, 0]))
+    if s > 0 and np.allclose(c, np.eye(3) * c[0, 0], rtol=1e-9, atol=0):
+        return s
+    if strict:
+        raise ValueError("σ 0 or a covariance other than σ²·I cannot be written to markers.json")
+    return float("nan")
+
+
+def sigma_text(cov) -> str:
+    """A covariance as the table shows it: empty when not given (≠ "0")."""
+    if cov is None:
+        return ""
+    d = np.sqrt(np.diag(np.asarray(cov, float)))
+    return f"{d[0]:g}" if np.allclose(d, d[0]) else " / ".join(f"{v:g}" for v in d)
+
+
+def _sigma_exact(cov) -> str:
+    """σ as the row's text: exact (it reads back the same covariance); "" when not given; per axis when they
+    differ (such a row is refused when saved: markers.json holds one σ)."""
+    if cov is None:
+        return ""
+    c = np.diag(np.asarray(cov, float))
+
+    def text(v):  # the shortest σ whose square is the covariance as stored
+        return next((t for k in range(6, 18) if float(t := f"{np.sqrt(v):.{k}g}") ** 2 == v), repr(float(np.sqrt(v))))
+
+    return text(c[0]) if c[0] == c[1] == c[2] else " / ".join(text(v) for v in c)
+
+
+def observation_rows(refs: References) -> list[dict]:
+    """The probe values per scan as the table's text rows (with each row's source and its key in ``refs``)."""
+    out = []
+    for p in refs.points:
+        for o in p.observations:
+            # the values as they are (shortest text that reads back the same float): a row not edited is unchanged
+            out.append({"scan": o.scan, "id": p.name, "x": repr(o.xyz[0]), "y": repr(o.xyz[1]),
+                        "z": repr(o.xyz[2]), "sigma": _sigma_exact(o.covariance), "use": "true" if o.use else "false",
+                        "class": o.kind, "note": o.note, "source": o.source, "key": (o.scan, p.name)})
+    return out
+
+
+def world_rows(refs: References) -> list[dict]:
+    """The world positions as the table's text rows (none for now)."""
+    out = []
+    for p in refs.points:
+        if p.world is None:
+            continue
+        w = p.world
+        s = ["", "", ""] if w.covariance is None else [f"{v:g}" for v in np.sqrt(np.diag(w.covariance))]
+        out.append({"id": p.name, "x": f"{w.xyz[0]:.4f}", "y": f"{w.xyz[1]:.4f}", "z": f"{w.xyz[2]:.4f}",
+                    "sx": s[0], "sy": s[1], "sz": s[2], "use": w.use})
+    return out
+
+
+def parse_rows(text: str, *, source: str = "pasted") -> tuple[list[dict], bool]:
+    """Rows pasted or read from a file (comma or tab separated) as the table's text rows, and whether they are
+    probe values per scan (a scan column; else world positions). With a header its columns are found by name
+    (as :func:`import_table` reads them); without, they are taken in the table's order (scan, id, x, y, z, σ, use,
+    class, note). Nothing is checked here (:func:`check_rows`). ``source``: each row's source (``file`` makes
+    ``file:<line>``)."""
+    from cloudet.objects.references import _HEAD, _norm
+
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return [], True
+    delim = "\t" if "\t" in lines[0] else ","
+    table = list(csv.reader(lines, delimiter=delim))
+    head = [_norm(h) for h in table[0]]
+    col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in _HEAD.items()}
+    has_head = col["x"] is not None and col["y"] is not None
+    if has_head:
+        body, first = table[1:], 2
+        per_scan = col["scan"] is not None
+    else:
+        body, first, per_scan = table, 1, True
+        col = {k: (i if i < 9 else None) for i, k in enumerate(("scan", "name", "x", "y", "z", "sigma", "use",
+                                                                   "class", "note"))}
+    out = []
+    for k, r in enumerate(body):
+        def cell(key):
+            i = col.get(key)
+            return r[i].strip() if i is not None and i < len(r) else ""
+
+        row = {"scan": cell("scan"), "id": cell("name"), "x": cell("x"), "y": cell("y"), "z": cell("z"),
+               "sigma": cell("sigma"), "use": cell("use") or "true", "class": cell("class") or "cone",
+               "note": cell("note"), "source": f"{source}:{first + k}" if source != "pasted" else "pasted"}
+        if not per_scan:
+            row.update(sx=cell("sx") or cell("sigma"), sy=cell("sy") or cell("sigma"), sz=cell("sz") or cell("sigma"))
+        out.append(row)
+    return out, per_scan
+
+
+def edit_note(refs: References, scan: str, name: str) -> str:
+    """The last hand edit of one observation, as the table's source shows it ("typed 12-01 · was …"), or ""."""
+    target = f"{name}@{scan}"
+    e = next((e for e in reversed(refs.edits) if e.get("target") == target and e.get("op") == "set observation"),
+             None)
+    if e is None or e.get("before") is None:
+        return ""
+    xyz = e["before"].get("xyz") or []
+    return f"{(e.get('at') or '')[5:10]} · was " + ", ".join(f"{v:.3f}" for v in xyz)
+
+
+def _csv(rows: list[dict], columns) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["sigma" if c == "sigma" else c for c in columns])
+    for r in rows:
+        w.writerow([str(r.get(c, "")) for c in columns])
+    return buf.getvalue()
+
+
+def check_rows(rows: list[dict], scans, *, world: References | None = None, sticker_names=frozenset(),
+               also: References | None = None) -> tuple[References, list[RowCheck]]:
+    """The probe-value rows as observations, and every row's checks (``RowCheck.row``: the row's index in
+    ``rows``; a row with an error is not taken). ``world``: the points' world positions (a point with one is
+    tied); ``sticker_names``: names a sticker carries (an ID among them is tied); ``also``: observations kept
+    beside the rows (an import's: the project's others), which tie them too."""
+    if not rows:
+        return References(), []
+    refs, checks = import_table(_csv(rows, OBS_COLUMNS), scans=scans, source="table")
+    checks = [RowCheck(c.row - 2, c.level, c.text) for c in checks]
+    bad = {c.row for c in checks if c.level == "error"}
+    for i, r in enumerate(rows):
+        if i in bad:
+            continue
+        if r.get("class", "").strip().lower() == STICKER:
+            checks.append(RowCheck(i, "error", f"{r['id']}: class 'sticker' comes from the fitted circles"))
+            bad.add(i)
+            continue
+        sig = str(r.get("sigma", "")).strip()
+        try:
+            zero = sig != "" and float(sig) == 0.0
+        except ValueError:
+            zero = False
+        if zero:
+            checks.append(RowCheck(i, "error", f"{r['id']}: σ 0 cannot be written to markers.json (the adjustment "
+                                                "needs σ > 0); leave it empty for 'not given'"))
+            bad.add(i)
+    # tied: another scan observes the ID (a probe value or a sticker), or it has a world position
+    taken = [(i, r) for i, r in enumerate(rows) if i not in bad]
+    scans_of: dict[str, set] = {}
+    for p in also.points if also is not None else ():
+        scans_of.setdefault(p.name, set()).update(o.scan for o in p.observations)
+    for _i, r in taken:
+        scans_of.setdefault(r["id"].strip(), set()).add(r["scan"].strip())
+    has_world = {p.name for p in (world.points if world else ()) if p.world is not None}
+    for i, r in taken:
+        name = r["id"].strip()
+        if len(scans_of[name]) < 2 and name not in sticker_names and name not in has_world:
+            checks.append(RowCheck(i, "notice", f"{name}: no other scan observes it and it has no world position "
+                                                "(it ties nothing)"))
+    return refs, sorted(checks, key=lambda c: (c.row, c.level != "error"))
+
+
+def apply_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None) -> References:
+    """``base`` changed to the checked rows ``parsed`` (:func:`check_rows`): every observation added, changed or
+    removed is an edit (when, the value before); the source of a row added or changed is the row's (typed,
+    pasted, a file's row), an unchanged row keeps its own. World positions are kept."""
+    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in base.points], list(base.edits))
+    now = {(o.scan, p.name): o for p in parsed.points for o in p.observations}
+    src = {(r["scan"].strip(), r["id"].strip()): r.get("source") or "typed" for r in rows}
+    old = {(o.scan, p.name): o for p in base.points for o in p.observations}
+    for key in old.keys() - now.keys():
+        out.remove_observation(key[1], key[0], at=at)
+    for key, o in now.items():
+        b = old.get(key)
+        if b is not None and _same(b, o):
+            continue
+        source = src.get(key, "typed")
+        if b is not None and source == b.source:
+            source = "typed"  # a row of its own source edited by hand
+        out.set_observation(key[1], key[0], o.xyz, covariance=o.covariance, use=o.use, note=o.note, kind=o.kind,
+                            source=source, at=at)
+    return out
+
+
+def _same(a: RefObservation, b: RefObservation) -> bool:
+    ca, cb = a.covariance, b.covariance
+    cov = (ca is None and cb is None) or (ca is not None and cb is not None and np.allclose(ca, cb, rtol=1e-9, atol=0))
+    return (np.allclose(a.xyz, b.xyz, rtol=0, atol=_SAME_MM) and cov and a.use == b.use and a.note == b.note
+            and a.kind == b.kind)
+
+
+def import_world(refs: References, parsed: References, *, at: str | None = None) -> References:
+    """``refs`` with the world positions of a table without a scan column (used as ``none``: each point's world
+    position is set, the value before kept)."""
+    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in refs.points], list(refs.edits))
+    for p in parsed.points:
+        if p.world is None:
+            continue
+        try:
+            out.point(p.name)
+        except KeyError:
+            out.points.append(RefPoint(p.name))
+        out.set_world(p.name, p.world.xyz, covariance=p.world.covariance, use=p.world.use, at=at)
+    return out
+
+
+def save_reference_points(root: str | Path, refs: References) -> tuple[Path, Path]:
+    """Write the observations to markers.json (its stickers kept; what Enter markers… writes) and everything to
+    references.json. Refused (ValueError, nothing written) for an observation markers.json cannot hold or one
+    the markers' checks refuse (an unknown scan, a scan observing one marker twice)."""
+    from cloudet.registration.markers import MarkerSet, Observation, load_markers
+    from cloudet.registration.multiscan import check_manual_markers, write_markers
+
+    manual, problems = [], []
+    for p in refs.points:
+        for o in p.observations:
+            try:
+                sigma = _sigma_of(o.covariance)
+            except ValueError as e:
+                problems.append(f"{p.name} in {o.scan}: {e}")
+                continue
+            manual.append(Observation(o.scan, p.name, tuple(o.xyz), use=o.use, sigma_mm=sigma, note=o.note,
+                                      kind=o.kind))
+    errors, _warnings = check_manual_markers(root, manual)
+    problems += errors
+    if problems:
+        raise ValueError("reference points not saved: " + "; ".join(problems))
+    ms = load_markers(root) or MarkerSet()
+    stickers = [o for o in ms.observations if o.kind == STICKER]
+    mpath = write_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))
+    return mpath, save_references(root, refs)
+

@@ -68,7 +68,8 @@ class RefObservation:
     covariance: np.ndarray | None = None  # None: not in the file
     use: bool = True
     note: str = ""
-    source: str = ""  # where it was read from (file:row) or "hand"
+    source: str = ""  # where it was read from (file:row, markers.json) or "typed" / "pasted" (by hand)
+    kind: str = "cone"  # its class in markers.json (cone, …; never sticker)
 
     def __post_init__(self):
         self.xyz = tuple(float(x) for x in self.xyz)
@@ -103,16 +104,34 @@ class References:
         p.world = World(xyz, covariance, use)
         self._edit("set world", name, before, _world_json(p.world), at)
 
-    def set_observation(self, name: str, scan: str, xyz, *, covariance=None, at: str | None = None) -> None:
-        """Type or correct one scan's observation of a point (kept: when, and the value before)."""
-        p = self.point(name)
+    def set_observation(self, name: str, scan: str, xyz, *, covariance=None, use: bool = True, note: str = "",
+                        kind: str = "cone", source: str = "typed", at: str | None = None) -> None:
+        """Type or correct one scan's observation of a point, a new point made when the name is new (kept: when,
+        and the value before)."""
+        try:
+            p = self.point(name)
+        except KeyError:
+            p = RefPoint(name)
+            self.points.append(p)
         old = next((o for o in p.observations if o.scan == scan), None)
-        new = RefObservation(scan, xyz, covariance, True, "", "hand")
+        new = RefObservation(scan, xyz, covariance, use, note, source, kind)
         if old is None:
             p.observations.append(new)
         else:
             p.observations[p.observations.index(old)] = new
         self._edit("set observation", f"{name}@{scan}", None if old is None else _obs_json(old), _obs_json(new), at)
+
+    def remove_observation(self, name: str, scan: str, *, at: str | None = None) -> None:
+        """Remove one scan's observation of a point (kept: when, and the value before); a point left with neither
+        observations nor a world position goes too."""
+        p = self.point(name)
+        old = next((o for o in p.observations if o.scan == scan), None)
+        if old is None:
+            raise KeyError(f"no observation of {name!r} in {scan!r}")
+        p.observations.remove(old)
+        if not p.observations and p.world is None:
+            self.points.remove(p)
+        self._edit("remove observation", f"{name}@{scan}", _obs_json(old), None, at)
 
 
 def _world_json(w: World) -> dict:
@@ -132,6 +151,8 @@ def _obs_json(o: RefObservation) -> dict:
         d["note"] = o.note
     if o.source:
         d["source"] = o.source
+    if o.kind != "cone":
+        d["kind"] = o.kind
     return d
 
 
@@ -151,7 +172,8 @@ def from_json(doc: dict) -> References:
         pts.append(RefPoint(str(d["name"]),
                             None if w is None else World(w["xyz"], w.get("covariance"), w.get("use", "none")),
                             [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), bool(o.get("use", True)),
-                                            str(o.get("note", "")), str(o.get("source", "")))
+                                            str(o.get("note", "")), str(o.get("source", "")),
+                                            str(o.get("kind", "cone")))
                              for o in d.get("observations") or ()]))
     return References(pts, [dict(e) for e in doc.get("edits") or ()])
 
@@ -289,7 +311,8 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") ->
             refs.points.append(p)
         if per_scan:
             use = use_text not in ("false", "0", "no")
-            p.observations.append(RefObservation(scan, xyz, cov, use, cell(r, "note"), f"{source}:{i}"))
+            p.observations.append(RefObservation(scan, xyz, cov, use, cell(r, "note"), f"{source}:{i}",
+                                                 cell(r, "class").lower() or "cone"))
         else:
             p.world = World(xyz, cov, "none")
     return refs, checks

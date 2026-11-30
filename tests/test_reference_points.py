@@ -1,0 +1,199 @@
+"""Register's Reference points (layout design R1, R1b) and Objects tab (R1c, R1d: the read-only tree): the data behind
+them. One set of cone data whichever way it is entered (the tab, or Mark's Enter markers… + Export)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.objects.photo import objects_from_photo
+from cloudet.objects.reference_points import (apply_rows, check_rows, edit_note, import_world, load_reference_points,
+                                              observation_rows, parse_rows, save_reference_points, world_rows)
+from cloudet.objects.references import RefObservation, RefPoint, References, World, import_table, load_references
+from cloudet.objects.tree import objects_tree
+from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
+from cloudet.registration.multiscan import export_markers, sticker_table
+from cloudet.registration.photogrammetry import MatchPair, MatchResult, Similarity
+from cloudet.registration.scans import save_scans
+
+STICKER = Observation("scan_5", "S001", (10.0, 0.0, 0.3), kind="sticker", normal=(0.0, 0.0, 1.0),
+                      face_xyz=(10.0, 0.0, 0.0), offset_mm=0.3)
+
+
+def _project(tmp_path, cones=()):
+    root = tmp_path / "proj"
+    (root / "ply").mkdir(parents=True)
+    scans = []
+    for k, sid in enumerate(("scan_5", "scan_6")):
+        write_ply_xyz(root / "ply" / f"{sid}.ply", np.zeros((5, 3)))
+        scans.append(Scan(sid, f"ply/{sid}.ply", fixed=k == 0))
+    save_scans(root, ScanSet(scans))
+    save_markers(root, MarkerSet(list(cones) + [STICKER], sigma_mm=0.03))
+    return root
+
+
+CONES = (Observation("scan_5", "T1", (1.0, 2.0, 3.0)), Observation("scan_6", "T1", (1.0, 2.0, 3.1), sigma_mm=0.02),
+         Observation("scan_6", "T2", (5.0, 5.0, 5.0), note="probe"))
+
+
+def test_the_cones_are_markers_json_s_and_a_covariance_not_given_is_not_a_zero(tmp_path):
+    root = _project(tmp_path, CONES)
+    st = load_reference_points(root)
+    assert st.default_sigma_mm == 0.03 and st.sticker_names == {"S001"} and not st.notes
+    rows = {(r["scan"], r["id"]): r for r in observation_rows(st.references)}
+    assert sorted(rows) == [("scan_5", "T1"), ("scan_6", "T1"), ("scan_6", "T2")]
+    assert rows[("scan_5", "T1")]["sigma"] == "" and rows[("scan_6", "T1")]["sigma"] == "0.02"
+    assert rows[("scan_6", "T2")]["note"] == "probe" and rows[("scan_6", "T2")]["source"] == "markers.json"
+    t1 = st.references.point("T1")
+    assert t1.observations[0].covariance is None and np.allclose(t1.observations[1].covariance, np.eye(3) * 4e-4)
+    assert t1.world is None and world_rows(st.references) == []
+
+
+def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(tmp_path):
+    root = _project(tmp_path, CONES)
+    st = load_reference_points(root)
+    rows = observation_rows(st.references)
+    rows = [r for r in rows if r["id"] != "T2"]  # deleted
+    next(r for r in rows if r["scan"] == "scan_5")["z"] = "3.25"  # corrected
+    rows.append({"scan": "scan_5", "id": "T3", "x": "7", "y": "8", "z": "9", "sigma": "0", "use": "true",
+                 "class": "cone", "note": "", "source": "typed"})
+    _, checks = check_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
+    assert [(c.row, c.level) for c in checks if c.level == "error"] == [(2, "error")]  # σ 0: markers.json needs > 0
+    rows[2]["sigma"] = "0.05"
+    parsed, checks = check_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
+    assert [c.text for c in checks if "ties nothing" in c.text] == [
+        "T3: no other scan observes it and it has no world position (it ties nothing)"]
+    new = apply_rows(st.references, rows, parsed, at="2026-12-01T10:00:00+00:00")
+    save_reference_points(root, new)
+    m = load_markers(root)
+    assert [(o.kind, o.scan, o.marker) for o in m.observations] == [
+        ("cone", "scan_5", "T1"), ("cone", "scan_6", "T1"), ("cone", "scan_5", "T3"), ("sticker", "scan_5", "S001")]
+    assert m.observations[0].xyz == (1.0, 2.0, 3.25) and m.observations[2].sigma_mm == pytest.approx(0.05)
+    assert m.observations[3] == STICKER and m.sigma_mm == 0.03  # the stickers and the file's σ as they were
+    again = load_reference_points(root)
+    assert not again.notes
+    e = {(x["op"], x["target"]): x for x in again.references.edits}
+    assert e[("remove observation", "T2@scan_6")]["before"]["note"] == "probe"
+    assert e[("set observation", "T1@scan_5")]["before"]["xyz"] == [1.0, 2.0, 3.0]
+    assert e[("set observation", "T3@scan_5")]["before"] is None
+    assert edit_note(again.references, "scan_5", "T1") == "12-01 · was 1.000, 2.000, 3.000"
+    src = {(r["scan"], r["id"]): r["source"] for r in observation_rows(again.references)}
+    assert src == {("scan_5", "T1"): "typed", ("scan_6", "T1"): "markers.json", ("scan_5", "T3"): "typed"}
+
+
+def test_the_tab_and_enter_markers_give_the_same_markers_json(tmp_path):
+    a = _project(tmp_path / "a")
+    b = _project(tmp_path / "b")
+    st = load_reference_points(a)
+    rows = [{"scan": o.scan, "id": o.marker, "x": str(o.xyz[0]), "y": str(o.xyz[1]), "z": str(o.xyz[2]),
+             "sigma": "" if o.sigma_mm is None else str(o.sigma_mm), "use": "true", "class": "cone", "note": o.note,
+             "source": "typed"} for o in CONES]
+    parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
+    save_reference_points(a, apply_rows(st.references, rows, parsed))
+    export_markers(b, sticker_table(b, [], manual=list(CONES))[1])  # Mark: Enter markers… then Export
+    assert load_markers(a).observations == load_markers(b).observations
+    # and Enter markers… after the tab: the tab reads markers.json's values, says the references.json's no longer fit
+    moved = [Observation("scan_5", "T1", (1.0, 2.0, 3.5))] + list(CONES[1:])
+    export_markers(a, sticker_table(a, [], manual=moved)[1])
+    st = load_reference_points(a)
+    assert st.references.point("T1").observations[0].xyz == (1.0, 2.0, 3.5)
+    assert st.references.point("T1").observations[0].source == "markers.json"
+    assert st.notes == ["T1 in scan_5: changed in markers.json after references.json was saved (Enter markers… in "
+                        "Mark?): taken from markers.json"]
+
+
+def test_every_row_is_checked_before_saving(tmp_path):
+    text = ("scan,marker,x,y,z,use,class,note\n"
+            "scan_5,T1,1,2,3,true,cone,a\n"
+            "scan_5,T1,1,2,3,true,cone,twice\n"
+            "scan_9,T2,1,2,3,true,cone,unknown scan\n"
+            "scan_6,T3,1,x,3,true,cone,not a number\n"
+            "scan_6,T1,1,2,3.1,true,cone,\n")
+    rows, per_scan = parse_rows(text, source="file")
+    assert per_scan and [r["source"] for r in rows] == ["file:2", "file:3", "file:4", "file:5", "file:6"]
+    _, checks = check_rows(rows, ["scan_5", "scan_6"])
+    errors = {c.row: c.text for c in checks if c.level == "error"}
+    assert sorted(errors) == [1, 2, 3]
+    assert "twice" in errors[1] and "unknown scan" in errors[2] and "not a number" in errors[3]
+    assert {c.row for c in checks if "no σ" in c.text} == {0, 4}
+    # pasted from a spreadsheet: tabs, no header (the table's column order)
+    pasted, _ = parse_rows("scan_5\tT9\t1\t2\t3\t0.02\n")
+    assert pasted[0]["id"] == "T9" and pasted[0]["sigma"] == "0.02" and pasted[0]["source"] == "pasted"
+    _, checks = check_rows(pasted + [dict(pasted[0], scan="scan_6", sigma="", **{"class": "sticker"})], ["scan_5", "scan_6"])
+    assert any(c.level == "error" and "class 'sticker'" in c.text for c in checks)
+    # an ID one scan observes ties nothing, unless another scan's observation kept beside the rows (an import's
+    # other rows), a sticker of that name or a world position ties it
+    _, alone = check_rows(pasted, ["scan_5", "scan_6"])
+    assert [c.text for c in alone if "ties nothing" in c.text] == [
+        "T9: no other scan observes it and it has no world position (it ties nothing)"]
+    other = References([RefPoint("T9", None, [RefObservation("scan_6", (1, 2, 3))])])
+    for kw in ({"also": other}, {"sticker_names": {"T9"}},
+               {"world": References([RefPoint("T9", World((0, 0, 0)))])}):
+        assert not [c for c in check_rows(pasted, ["scan_5", "scan_6"], **kw)[1] if "ties nothing" in c.text], kw
+
+
+def test_cones_import_csv_reads_as_it_is(tmp_path):
+    csv_text = ("scan,marker,x,y,z,use,class,note\n"
+                "scan_5,T1,-827.6270,133.5620,409.7990,true,cone,scan_1 (PolyWorks 位置 1) → scan_1a\n"
+                "scan_6,T1,-827.6000,133.5000,409.8000,true,cone,\n")
+    rows, per_scan = parse_rows(csv_text, source="file")
+    parsed, checks = check_rows(rows, ["scan_5", "scan_6"])
+    assert per_scan and not [c for c in checks if c.level == "error"]
+    assert [o.xyz for o in parsed.point("T1").observations] == [(-827.627, 133.562, 409.799), (-827.6, 133.5, 409.8)]
+    assert parsed.point("T1").observations[0].note.startswith("scan_1 (PolyWorks")
+
+
+def test_world_positions_are_imported_as_none_and_a_bad_covariance_is_refused(tmp_path):
+    root = _project(tmp_path, CONES)
+    st = load_reference_points(root)
+    w, checks = import_table("ID,X,Y,Z,sigma\nT1,10,20,30,0.2\nZBL1D11,1,2,3,\n")
+    new = import_world(st.references, w, at="2026-12-01T10:00:00+00:00")
+    rows = world_rows(new)
+    assert [(r["id"], r["use"], r["sx"]) for r in rows] == [("T1", "none", "0.2"), ("ZBL1D11", "none", "")]
+    save_reference_points(root, new)
+    again = load_reference_points(root)
+    assert again.references.point("T1").world.use == "none"
+    assert again.references.point("ZBL1D11").world.covariance is None  # not given (≠ 0)
+    assert [e["op"] for e in again.references.edits] == ["set world", "set world"]
+    # a covariance markers.json cannot hold (different per axis) is refused, nothing written
+    before = (root / "registration" / "markers.json").read_bytes()
+    bad = again.references
+    bad.point("T2").observations[0] = RefObservation("scan_6", (5.0, 5.0, 5.0), np.diag([0.01, 0.02, 0.03]))
+    with pytest.raises(ValueError, match="cannot be written to markers.json"):
+        save_reference_points(root, bad)
+    assert (root / "registration" / "markers.json").read_bytes() == before
+    assert load_references(root).point("T2").observations[0].covariance is None
+
+
+# ---------------------------------------------------------------------- the Objects tab
+
+
+def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_and_proposals():
+    pts = {"ZBOXL11": (0, -100, 400), "ZBOXL12": (0, 100, 400), "ZBOXL13": (0, 100, 600), "ZBOXL14": (0, -100, 600),
+           "ZBL1D11": (200, -50, 1000), "ZBL1D12": (400, -50, 1000), "ZBL1D13": (400, 50, 1000),
+           "ZBL1D14": (200, 50, 1000), "ZBL1D21": (260, 0, 1024), "ZBL1D22": (340, 0, 1024)}
+    pts = {k: np.asarray(v, float) for k, v in pts.items()}
+    objs, notes = objects_from_photo(pts)
+    view = SimpleNamespace(objects=objs, photo=pts, notes=notes, mark_sources={})
+    I = Similarity(np.eye(3), np.zeros(3))
+    pairs = [MatchPair("ZBOXL11", "S1", tuple(pts["ZBOXL11"]), 0.3), MatchPair("ZBOXL12", "S2", tuple(pts["ZBOXL12"]), 1.6),
+             MatchPair("ZBL1D11", "S3", tuple(pts["ZBL1D11"]), 0.5, excluded=True)]
+    matches = MatchResult(I, pairs, 2.0, unmatched_photo=["ZBOXL13", "ZBOXL14"])
+    obs = [Observation(sid, m, tuple(pts[p] + 0.1), kind="sticker", normal=(1.0, 0.0, 0.0), face_xyz=tuple(pts[p]),
+                       offset_mm=0.1)
+           for sid, m, p in (("scan_5", "S1", "ZBOXL11"), ("scan_6", "S1", "ZBOXL11"), ("scan_5", "S2", "ZBOXL12"))]
+    top, s = objects_tree(view, matches=matches, markers=MarkerSet(obs), transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
+    assert [n.label for n in top] == ["Block One", "BOX"]
+    box = top[1].children[0]
+    labels = {c.label: c for c in box.children}
+    assert labels["ZBOXL11 ↔ S1"].info == "scan_5, scan_6" and [c.label for c in labels["ZBOXL11 ↔ S1"].children] == [
+        "scan_5", "scan_6"]
+    assert labels["ZBOXL12 ↔ S2"].flag == "near limit" and labels["ZBOXL12 ↔ S2"].info.startswith("⚠ 1.60 mm")
+    assert labels["ZBOXL13 — no marked sticker"].info == "nearest 200 mm (S2)"  # the registration's sticker S2
+    b1d = top[0].children[0]
+    assert b1d.flag == "proposed" and b1d.info.startswith("2 levels proposed (24.0 mm)")
+    assert "ZBL1D11 — excluded" in [c.label for c in b1d.children]
+    assert (s.points, s.matched, s.unmatched, s.near_limit, s.excluded, s.proposed) == (10, 2, 7, 1, 1, 1)

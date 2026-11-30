@@ -57,6 +57,7 @@ from cloudet.ui.measure_residuals import ResidualsPanel
 from cloudet.ui.reduction_panel import ReductionPanel
 from cloudet.ui.settings_panel import SettingsPanel
 from cloudet.ui.registration_panel import RegistrationPanel
+from cloudet.ui.register_browser import RegisterBrowserPanel
 from cloudet.ui.render_panel import RenderPanel
 from cloudet.ui.scans_panel import MultiScanPanel
 from cloudet.ui.uv_panel import UvPanel
@@ -88,6 +89,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.scans_panel = MultiScanPanel(self)
         self.registration_panel = RegistrationPanel(self)
         self.review_panel = ReviewPanel(self)
+        self.register_browser_panel = RegisterBrowserPanel(self)  # before the Browser is built (it adds its tabs)
         self.faces_panel = FacesPanel(self)
         self.residuals_panel = ResidualsPanel(self)
         self.workspace_panel = WorkspacePanel(self)

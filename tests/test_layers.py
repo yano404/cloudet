@@ -69,7 +69,6 @@ UNUSED_PUBLIC = {
     ("objects/assign.py", "add_pick"),
     ("objects/assign.py", "route_pick"),
     ("objects/model.py", "save_objects"),
-    ("objects/references.py", "save_references"),
     ("objects/runs.py", "record_run"),
     ("objects/runs.py", "save_run"),
 }
