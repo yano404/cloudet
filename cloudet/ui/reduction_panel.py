@@ -551,8 +551,9 @@ class ReductionPanel:
         combo.blockSignals(True)
         reset_combo(combo)
         combo.addItem("(choose a fitted Groups entity)", None)
-        for name, n in self._named_faces():  # Measure: the faces picked on every scan, by name (D64)
-            combo.addItem(f"{name}  (face of {n} scan{'s' if n != 1 else ''})", f"face:{name}")
+        for name, n, ks in self._named_faces():  # Measure: the groups over the scans, by name (D64); their
+            for k in ks:  # planes p0, p1… as group_plane (f1682aa's G6_p1; D94)
+                combo.addItem(f"{name}/p{k}  (over {n} scan{'s' if n != 1 else ''})", f"face:{name}:{k}")
         for g in self.win.groups:
             fit = g.get("fit") or {}
             for p in fit.get("planes") or []:
@@ -1005,7 +1006,8 @@ class ReductionPanel:
         if not key:
             raise UserError("choose a Groups fit entity")
         if key.startswith("face:"):
-            self._bind_named(key[len("face:"):], self.rd_id_edit.text().strip())
+            name, _, k = key[len("face:"):].rpartition(":")
+            self._bind_named(name, self.rd_id_edit.text().strip() or f"{name}_p{int(k)}", plane=int(k))
             return
         if self._holds_registered() and not self._scan_is_frame():
             raise UserError("the steps are in the registered frame (named faces): the open scan's own fits are "
@@ -1050,8 +1052,9 @@ class ReductionPanel:
 
     # ------------------------------------------------------------------ named faces (Measure, every scan)
 
-    def _named_faces(self) -> list[tuple[str, int]]:
-        """(name, number of scans) of measure/faces.json, in Measure; [] elsewhere or when unreadable."""
+    def _named_faces(self) -> list[tuple[str, int, list[int]]]:
+        """(name, number of scans, its planes) of measure/faces.json, in Measure; [] elsewhere or when
+        unreadable."""
         if self.win.workspace != "measure" or self.win.project_root is None:
             return []
         from cloudet.registration.named_faces import load_faces
@@ -1060,7 +1063,9 @@ class ReductionPanel:
             faces = load_faces(self.win.project_root)
         except (OSError, ValueError, KeyError):
             return []
-        return [(n, len({m.scan for m in faces.faces[n]})) for n in faces.names()]
+        from cloudet.registration.named_faces import face_planes
+
+        return [(n, len({m.scan for m in faces.faces[n]}), face_planes(faces, n)) for n in faces.names()]
 
     def _holds_registered(self) -> bool:
         """Whether the session has faces in the registered frame (faces naming scans)."""
@@ -1082,9 +1087,9 @@ class ReductionPanel:
 
         return self.win.project_root is not None and lone_scan(self.win.project_root) == self.win.open_scan
 
-    def _bind_named(self, name: str, alias: str = "", *, quiet: bool = False) -> None:
-        """Bind the named face ``name`` as ``alias`` (default: the name): its scans' planes merged by GLS
-        with the registration's covariance; the recipe keeps it by name (D64)."""
+    def _bind_named(self, name: str, alias: str = "", *, quiet: bool = False, plane: int = 0) -> None:
+        """Bind the named face ``name`` (its plane p``plane``) as ``alias`` (default: the name): its scans'
+        planes merged by GLS with the registration's covariance; the recipe keeps it by name (D64) and plane."""
         from cloudet.reduction.multiscan import named_face_plane
         from cloudet.registration.named_faces import face_spec, load_faces
 
@@ -1096,10 +1101,14 @@ class ReductionPanel:
         if dirty:
             raise UserError(f"save the Measure groups of {', '.join(dirty)} first: the faces are read as saved")
         alias = alias or name
-        spec = face_spec(load_faces(root), name)
-        self.win.status(f"merging {name!r} over its scans ...")
         try:
-            plane, rec = self.win.compute_with_pump(lambda: named_face_plane(root, name))
+            spec = face_spec(load_faces(root), name, plane)
+        except KeyError as e:
+            raise UserError(f"{name}: {e}") from e
+        self.win.status(f"merging {name}/p{plane} over its scans ...")
+        k = plane
+        try:
+            plane, rec = self.win.compute_with_pump(lambda: named_face_plane(root, name, plane=k))
         except (KeyError, ValueError) as e:
             raise UserError(f"{name}: {e}") from e
         sig = rec.get("sigma") or {}
@@ -1147,7 +1156,7 @@ class ReductionPanel:
                 continue
             if name in faces.faces:
                 try:  # each alone: one that cannot be made again does not stop the others (D79)
-                    self._bind_named(name, alias, quiet=True)
+                    self._bind_named(name, alias, quiet=True, plane=int(spec.get("plane", 0)))
                     redone.append(alias)
                 except UserError as e:
                     failed[alias] = str(e)

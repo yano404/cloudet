@@ -68,7 +68,7 @@ Mark and Register both edit `scans/<id>/` (UI split only).
 |-----------|------|------------------------|
 | **Mark** | `scans/<id>/`, export to `registration/markers.json` | Face, Markers |
 | **Register** | `registration/` (edges, adjust) | Registration |
-| **Measure** | `measure/<id>/` | Face, Measure |
+| **Measure** | `measure/<id>/`, `measure/faces.json` | Residuals, Reduction, Dimensions (bottom: Review) |
 | **Reduce** | `reduction/` | Reduction |
 
 The left **Browser** is one tree: **scan → group → plane / circle** (same
@@ -232,6 +232,35 @@ no `scans.json`) is not read: the window says so, and its `groups/` stay where
 they are. **Add scans** there asks first (it makes the folder a multi-scan
 project); `--cloud` does not add a scan to it. To keep its groups, make a
 multi-scan project and use **Project → Import single-scan project into a scan…**.
+
+## Measure: groups over the scans
+
+Measure treats the registered scans as one cloud and keeps the single-scan
+Browser (Groups tab, then Scans tab):
+
+- **P** picks a face on every shown scan: a group `G0`, `G1`, … (one past the
+  highest G number in use). **M** then **P** adds a pick to the selected group;
+  `<` / `>` replace the last pick (also after Save All).
+- The **GROUPS** tree has the columns name, geometry, points, quality. A
+  group's children are its planes: **p0** is its scans' planes (and its
+  photogrammetry plane, when it has stickers) merged by GLS; **p1, p2, …** come
+  from a rectangle on the Residuals map. After **Fit** a plane row shows n, d
+  (registered frame), its 1σ, the χ² verdict (PASS / WARN) and ⚠ for a
+  suspicious pick (pointer for the reason).
+- Buttons: Fit, Fit All, Merge (two or more selected groups made one), Delete,
+  Load All (read the saved groups again), Clear (empty the tree; the project
+  keeps the groups), From stickers…, Save All. Every change — picks, merges,
+  renames (double-click), deletions, scans left out, new planes — waits for
+  **Save All** (`*` marks it).
+- Selecting a group shows its scans with checks (uncheck one to leave its pick
+  out of that group; `excluded_scans` in `measure/faces.json`, its group file
+  kept), δ and the LLP use, and the stickers of the selected plane.
+- **Residuals** (right): the u–v map and histogram of the selected plane over
+  the group's points of every scan in it; `Cmd/Ctrl+drag` refits the rectangle
+  as the next plane (each scan's plane `k` of the group; listed under `planes`
+  in `measure/faces.json`, with the group's stickers inside the rectangle).
+- The steps import a group's planes as `G6_p0`, `BOX_U_p1`, … (group_plane).
+- Names whose planes are all Register's (Mark's) are not shown in Measure.
 
 ## Residual QC
 

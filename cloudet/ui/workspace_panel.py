@@ -48,6 +48,7 @@ _WS_RIGHT_DOCKS = (
     "review_dock",
     "measure_dock",
     "reduction_dock",
+    "measure_uv_dock",
 )
 
 
@@ -93,6 +94,7 @@ class WorkspacePanel:
             "review_dock": "dockReview",
             "measure_dock": "dockMeasure",
             "reduction_dock": "dockReduction",
+            "measure_uv_dock": "dockMeasureResiduals",
         }
         for attr, name in mapping.items():
             dock = getattr(self.win, attr, None)
@@ -537,6 +539,7 @@ class WorkspacePanel:
             ("review_dock", "Review"),
             ("measure_dock", "Dimensions"),
             ("reduction_dock", "Reduction"),
+            ("measure_uv_dock", "Residuals"),
         ):
             dock = getattr(self.win, attr, None)
             if dock is None:

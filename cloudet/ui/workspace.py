@@ -69,7 +69,7 @@ WORKSPACE_INFO: dict[str, WorkspaceInfo] = {
         color="#0d7a6f",
         data_phase=PHASE_MEASURE,
         folder_hint="measure/ · reduction/",
-        docks=("reduction_dock", "measure_dock"),
+        docks=("measure_uv_dock", "reduction_dock", "measure_dock"),  # Residuals first (f1682aa's right dock)
         toolbar=(
             ("rd_offset", "Offset"),
             ("rd_intersect", "Intersect"),

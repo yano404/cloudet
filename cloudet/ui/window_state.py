@@ -349,6 +349,7 @@ class WindowState:
     review_dock = None
     reduction_dock = None
     measure_dock = None
+    measure_uv_dock = None  # Measure's Residuals (stage 4)
     cloud_label = project_card = source_card = source_meta_label = None
     groups_title = group_count_label = settings_dirty_label = settings_help_label = None
     fit_btn = fit_all_btn = merge_btn = delete_btn = save_all_btn = apply_btn = None

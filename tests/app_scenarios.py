@@ -2483,7 +2483,7 @@ def measure_named_face(tmp: Path) -> None:
     assert rv.face is not None and set([rv.face.scan, *rv.face.regions]) == {"a", "b", "c"}
     assert sorted((root / "measure").glob("*/groups/*.json")) == before
 
-    assert list(fp.pending) == ["F1"]  # P made a face, not saved yet (as Mark's P makes a group)
+    assert list(fp.pending) == ["G0"]  # P made a face, not saved yet (as Mark's P makes a group)
     fp.tree.topLevelItem(0).setText(0, "Top")  # renamed in the tree (double-click), as in Mark
     assert list(fp.pending) == ["Top"]
     win.groups_panel._save_all()  # Ctrl+S
@@ -2502,20 +2502,20 @@ def measure_named_face(tmp: Path) -> None:
     assert names == ["Top"], names
 
     # the name is a choice of the steps; bound, it is the GLS merge over a, b and c
-    _choose(rp.rd_bind_combo, "face:Top")
+    _choose(rp.rd_bind_combo, "face:Top:0")
     rp._reduction_bind_active()
-    assert "Top" in win.reduction.ids()
-    spec = win.reduction.to_recipe()["faces"]["Top"]
+    assert "Top_p0" in win.reduction.ids()  # group_plane, as f1682aa (D94)
+    spec = win.reduction.to_recipe()["faces"]["Top_p0"]
     assert spec["face"] == "Top" and sorted(o["scan"] for o in spec["scans"]) == ["a", "b", "c"]
-    plane = win.reduction.plane("Top")
+    plane = win.reduction.plane("Top_p0")
     assert abs(abs(plane.normal[2]) - 1.0) < 1e-3 and abs(abs(plane.d) - 700.0) < 0.05
     win.across_scans_panel.run_steps()
     rows = {win.across_scans_panel.table.item(i, 0).text(): win.across_scans_panel.table.item(i, 2).text()
             for i in range(win.across_scans_panel.table.rowCount())}
-    assert "merged 3" in rows["Top"], rows
+    assert "merged 3" in rows["Top_p0"], rows
     rp.reduction_save_unsaved()
     saved = json.loads((root / "reduction" / "recipe.json").read_text())
-    assert saved["version"] == 3 and saved["faces"]["Top"]["face"] == "Top"
+    assert saved["version"] == 3 and saved["faces"]["Top_p0"]["face"] == "Top"
 
     # picked and saved again (b only now, a and c unchecked): the steps using it are recomputed
     for k in range(t.topLevelItemCount()):
@@ -2528,12 +2528,12 @@ def measure_named_face(tmp: Path) -> None:
     fp.save_pick("Top")
     assert [m.scan for m in load_faces(root).faces["Top"]] == ["b"]
     assert not any(json.loads(f.read_text())["name"] == "Top" for f in (root / "measure" / "a" / "groups").glob("group_*.json"))
-    assert [o["scan"] for o in win.reduction.to_recipe()["faces"]["Top"]["scans"]] == ["b"]
+    assert [o["scan"] for o in win.reduction.to_recipe()["faces"]["Top_p0"]["scans"]] == ["b"]
     assert win.across_scans_panel.result is None  # the 1σ table was of the old face
 
     # renamed: faces.json, the group and the steps follow; deleted: the name and its group go
     fp.rename("Top", "Upper")
-    assert load_faces(root).names() == ["Upper"] and win.reduction.to_recipe()["faces"]["Top"]["face"] == "Upper"
+    assert load_faces(root).names() == ["Upper"] and win.reduction.to_recipe()["faces"]["Top_p0"]["face"] == "Upper"
     assert any(json.loads(f.read_text())["name"] == "Upper" for f in (root / "measure" / "b" / "groups").glob("group_*.json"))
     fp.delete("Upper")
     assert load_faces(root).names() == []
@@ -2569,7 +2569,7 @@ def measure_like_mark(tmp: Path) -> None:
     assert [fp.tree.headerItem().text(i) for i in range(fp.tree.columnCount())] == mark_cols
     assert gp.pick_card.isVisibleTo(win) and gp.depth_card.isVisibleTo(win) and not gp.group_list_box.isVisibleTo(win)
     assert gp.mode_new_rb.isVisibleTo(win) and win.solo_cb.isVisibleTo(win) and not gp.fit_kind_cb.isVisibleTo(win)
-    assert fp.tabs.currentIndex() == 0 and fp.tabs.tabText(0) == "Faces" and fp.tabs.tabText(1) == "Scans"
+    assert fp.tabs.currentIndex() == 0 and fp.tabs.tabText(0) == "Groups" and fp.tabs.tabText(1) == "Scans"
     assert fp.tabs.widget(1).isAncestorOf(rv.scan_list)
     texts = {b.text() for b in fp.box.findChildren(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)}
     assert {"Fit", "Fit All", "From stickers…", "Delete", "Save All"} <= texts
@@ -2581,13 +2581,13 @@ def measure_like_mark(tmp: Path) -> None:
     cam = win.plotter.camera
     cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # P
-    assert list(fp.pending) == ["F1"] and set(fp.pending["F1"]) == {"a", "b"}
-    assert fp.tree.topLevelItem(0).text(0) == "F1 *" and fp.tree.topLevelItem(0).text(3) == "not saved"
+    assert list(fp.pending) == ["G0"] and set(fp.pending["G0"]) == {"a", "b"}
+    assert fp.tree.topLevelItem(0).text(0) == "G0 *" and fp.tree.topLevelItem(0).text(3) == "not saved"
     assert win.plotter.actors.get("faces_layer") is not None  # the face picked, drawn over the view
     key("Ctrl+S")
-    assert load_faces(root).names() == ["F1"] and not fp.pending
+    assert load_faces(root).names() == ["G0"] and not fp.pending
     fp.tree.topLevelItem(0).setText(0, "Top")  # double-click rename: kept until Save All (as Mark's, D87)
-    assert load_faces(root).names() == ["F1"] and fp.tree.topLevelItem(0).text(0) == "Top *"
+    assert load_faces(root).names() == ["G0"] and fp.tree.topLevelItem(0).text(0) == "Top *"
     key("Ctrl+S")
     assert load_faces(root).names() == ["Top"]
 
@@ -2610,7 +2610,9 @@ def measure_like_mark(tmp: Path) -> None:
     fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
     key("F")
     row = fp.tree.topLevelItem(0)
-    assert "1σ" in row.text(3) and "χ²" in row.text(3) and row.childCount() == 3, row.text(3)
+    p0 = row.child(0)  # the group's planes are its children (f1682aa): p0 the merge over a, b, c
+    assert row.childCount() == 1 and p0.text(0) == "p0" and "1σ" in p0.text(3) and "χ²" in p0.text(3), p0.text(3)
+    assert p0.text(1).startswith("n=(") and "d=" in p0.text(1)
     assert rv.face is not None and set(rv.gaps) >= {"a", "b", "c"}  # shown in Review
     key("V")
     assert win.solo_cb.isChecked() and not any(n.startswith("rv_scan_") for n in win.plotter.actors)
@@ -2621,15 +2623,15 @@ def measure_like_mark(tmp: Path) -> None:
     # < >: the last pick replaced (as Mark's)
     rv._set_face(None, {})
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
-    assert "F1" in fp.pending
-    before = fp.pending["F1"]
+    assert "G0" in fp.pending
+    before = fp.pending["G0"]
     if len(rv.candidates) > 1:
         gp._cycle_pick_depth(+1)
-        assert "F1" in fp.pending and fp.pending["F1"] is not before and "F2" not in fp.pending
+        assert "G0" in fp.pending and fp.pending["G0"] is not before and "G1" not in fp.pending
     fp.tree.setCurrentItem(next(fp.tree.topLevelItem(i) for i in range(fp.tree.topLevelItemCount())
-                                if fp.tree.topLevelItem(i).text(0) == "F1 *"))
+                                if fp.tree.topLevelItem(i).text(0) == "G0 *"))
     key("Backspace")  # a face not saved: dropped
-    assert "F1" not in fp.pending
+    assert "G0" not in fp.pending
 
     fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
     key("Backspace")  # the saved face: marked deleted, written at Save All (D87)
@@ -2737,16 +2739,16 @@ def measure_cycle_after_save(tmp: Path) -> None:
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # P: the nearest surface, z = 700
     assert len(rv.candidates) == 2, rv.candidates
     win.groups_panel._save_all()
-    assert load_faces(root).names() == ["F1"] and heights("F1") == {"a": 700, "b": 700}
+    assert load_faces(root).names() == ["G0"] and heights("G0") == {"a": 700, "b": 700}
 
-    gp._cycle_pick_depth(+1)  # > after the save: F1 replaced by the face under it, not saved yet, no F2
-    assert list(fp.pending) == ["F1"] and fp.unsaved() == ["F1 (picked)"]
-    assert heights("F1") == {"a": 700, "b": 700}  # nothing written until Save All
+    gp._cycle_pick_depth(+1)  # > after the save: G0 replaced by the face under it, not saved yet, no G1
+    assert list(fp.pending) == ["G0"] and fp.unsaved() == ["G0 (picked)"]
+    assert heights("G0") == {"a": 700, "b": 700}  # nothing written until Save All
     win.groups_panel._save_all()
-    assert load_faces(root).names() == ["F1"] and heights("F1") == {"a": 600, "b": 600}
+    assert load_faces(root).names() == ["G0"] and heights("G0") == {"a": 600, "b": 600}
     gp._cycle_pick_depth(-1)  # < : back to z = 700, again after a save
     win.groups_panel._save_all()
-    assert load_faces(root).names() == ["F1"] and heights("F1") == {"a": 700, "b": 700}
+    assert load_faces(root).names() == ["G0"] and heights("G0") == {"a": 700, "b": 700}
 
     # a join saved, then replaced: the face before the join (a, b at 700) with the new pick (c at 600)
     show("c")
@@ -2754,14 +2756,14 @@ def measure_cycle_after_save(tmp: Path) -> None:
     APP.processEvents()
     win.append_cb.setChecked(True)
     rv._set_face(None, {})
-    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # M + P: c's pick at 700 joins F1
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # M + P: c's pick at 700 joins G0
     win.groups_panel._save_all()
-    assert heights("F1") == {"a": 700, "b": 700, "c": 700}
+    assert heights("G0") == {"a": 700, "b": 700, "c": 700}
     gp._cycle_pick_depth(+1)
     win.groups_panel._save_all()
     win.append_cb.setChecked(False)
-    assert load_faces(root).names() == ["F1"]
-    assert heights("F1") == {"a": 700, "b": 700, "c": 600}  # the join undone, then made again with c at 600
+    assert load_faces(root).names() == ["G0"]
+    assert heights("G0") == {"a": 700, "b": 700, "c": 600}  # the join undone, then made again with c at 600
 
     # a face deleted after the save: < > make a new face (as Mark's, the group gone)
     fp.tree.setCurrentItem(fp.tree.topLevelItem(0))
@@ -2772,7 +2774,215 @@ def measure_cycle_after_save(tmp: Path) -> None:
     show("ab")
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
     gp._cycle_pick_depth(+1)
-    assert list(fp.pending) == ["F1"]
+    assert list(fp.pending) == ["G0"]
+    assert not win.errors, win.errors
+
+
+def _measure_window(root: Path, scans="ab"):
+    win = _window(root)
+    win.show()
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    _show_scans(win, scans)
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (1000.0, 1000.0, 700.0), (1000.0, 1000.0, 2500.0), (0.0, 1.0, 0.0)
+    return win
+
+
+def _show_scans(win, scans) -> None:
+    t = win.review_panel.scan_list
+    for k in range(t.topLevelItemCount()):
+        t.topLevelItem(k).setCheckState(0, Qt.Checked if t.topLevelItem(k).data(0, Qt.UserRole) in scans else Qt.Unchecked)
+    APP.processEvents()
+
+
+def _group_rows(fp) -> dict:
+    """The Groups tree: shown name → [its plane rows' names]."""
+    t = fp.tree
+    return {t.topLevelItem(i).text(0): [t.topLevelItem(i).child(j).text(0) for j in range(t.topLevelItem(i).childCount())]
+            for i in range(t.topLevelItemCount())}
+
+
+def _select(fp, shown: str, plane: int | None = None):
+    t = fp.tree
+    top = next(t.topLevelItem(i) for i in range(t.topLevelItemCount()) if t.topLevelItem(i).text(0) == shown)
+    item = top if plane is None else next(top.child(j) for j in range(top.childCount()) if top.child(j).text(0) == f"p{plane}")
+    t.setCurrentItem(item)
+    APP.processEvents()
+    return item
+
+
+def measure_groups_browser(tmp: Path) -> None:
+    """Stage 4: Measure's Browser is the single-scan one's (f1682aa): the Groups tab (the GROUPS tree's columns,
+    its buttons in f1682aa's order and From stickers… last, Mark's keys), the Scans tab; Residuals is the first
+    right dock. P → G0 over two scans, renamed, saved, read again in a new window; a second group merged into
+    it; a scan left out in the detail row (kept until Save All, recorded in faces.json, its group kept);
+    Register's names not shown; the Residuals map of p0 after Fit; a rectangle on it gives p1, saved as each
+    scan's plane 1 and imported into the steps as Top_p1; the Review dock shows the scans' differences; the
+    Scans tab shows and hides a scan."""
+    import json
+
+    from PySide6.QtGui import QShortcut
+
+    from cloudet.registration.named_faces import FaceMember, face_spec, load_faces, save_faces
+
+    root = _pair_project(tmp, dz_b=0.0)
+    # a Register name (Mark's plane of a only): Measure's tree does not show it, the file keeps it
+    save_faces(root, load_faces(root).with_member("floor28", FaceMember("a", "register", "G0", 0, "")))
+    win = _measure_window(root, "ab")
+    gp, rv, fp, rp = win.groups_panel, win.review_panel, win.faces_panel, win.reduction_panel
+
+    # the Browser as f1682aa's
+    assert fp.tabs.tabText(0) == "Groups" and fp.tabs.tabText(1) == "Scans" and fp.tabs.currentIndex() == 0
+    assert [fp.tree.headerItem().text(i) for i in range(fp.tree.columnCount())] == ["name", "geometry", "points", "quality"]
+    assert [b.text() for b in fp.buttons] == ["Fit", "Fit All", "Merge", "Delete", "Load All", "Clear", "From stickers…",
+                                             "Save All"]
+    grid = fp.fit_btn.parentWidget().layout().itemAt(2).layout()  # header, tree, the buttons' grid
+    pos = {grid.itemAt(i).widget().text(): grid.getItemPosition(i)[:2] for i in range(grid.count())}
+    assert pos == {"Fit": (0, 0), "Fit All": (0, 1), "Merge": (0, 2), "Delete": (0, 3), "Load All": (1, 0),
+                   "Clear": (1, 1), "From stickers…": (1, 2)}, pos
+    keys = {k.key().toString() for k in win.findChildren(QShortcut)}  # Mark's keys (P: VTK's point picking)
+    assert {"M", "F", "V", "Backspace", "Ctrl+S"} <= keys, keys
+    assert {"<", ">"} <= set(win.plotter.iren._key_press_event_callbacks)  # < > ride VTK's key path
+    assert gp.pick_card.isVisibleTo(win) and gp.depth_card.isVisibleTo(win) and not gp.fit_kind_cb.isVisibleTo(win)
+    assert win.measure_uv_dock.isVisibleTo(win) and win.measure_uv_dock.windowTitle() == "Residuals"
+    assert "floor28" not in _group_rows(fp)
+
+    # P → G0 over a and b; renamed; Save All; read again in a new window
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert _group_rows(fp) == {"G0 *": ["p0"]} and set(fp.pending["G0"]) == {"a", "b"}
+    assert fp.tree.topLevelItem(0).text(1) == "2 scans"
+    fp.tree.topLevelItem(0).setText(0, "Top")
+    win.groups_panel._save_all()
+    assert load_faces(root).names() == ["Top", "floor28"] and _group_rows(fp) == {"Top": ["p0"]}
+    win.close()
+    APP.processEvents()
+    win = _measure_window(root, "c")
+    gp, rv, fp, rp = win.groups_panel, win.review_panel, win.faces_panel, win.reduction_panel
+    assert _group_rows(fp) == {"Top": ["p0"]}
+    # a second group (c only), then Merge: one group over a, b, c (written at Save All)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    assert set(fp.pending["G0"]) == {"c"}  # one past the highest G number in use (Top's G0 was renamed; D90)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))  # another P, not saved: the next number
+    assert list(fp.pending) == ["G0", "G1"]
+    fp.tree.setCurrentItem(fp.tree.topLevelItem(2))
+    fp.delete_selected()  # not saved: dropped
+    assert list(fp.pending) == ["G0"]
+    win.groups_panel._save_all()
+    _select(fp, "Top")  # the current row: its group keeps its name
+    for i in range(fp.tree.topLevelItemCount()):
+        fp.tree.topLevelItem(i).setSelected(True)
+    fp.merge_selected()
+    assert fp.unsaved() == ["Top (picked)", "G0 (deleted)"], fp.unsaved()
+    win.groups_panel._save_all()
+    faces = load_faces(root)
+    assert faces.names() == ["Top", "floor28"] and sorted(m.scan for m in faces.faces["Top"]) == ["a", "b", "c"]
+    assert faces.faces["floor28"][0].phase == "register"  # Register's name kept in the file
+
+    # the detail row: Top's scans, checked; c left out (kept until Save All), recorded, its group kept
+    _show_scans(win, "abc")
+    _select(fp, "Top")
+    assert fp.detail_row.isVisibleTo(win)
+    items = {fp.scan_checks.item(i).data(Qt.UserRole): fp.scan_checks.item(i) for i in range(fp.scan_checks.count())}
+    assert set(items) == {"a", "b", "c"} and all(it.checkState() == Qt.Checked for it in items.values())
+    items["c"].setCheckState(Qt.Unchecked)
+    assert fp.unsaved() == ["Top (scans left out)"] and load_faces(root).setting("Top", "excluded_scans") is None
+    assert fp.tree.topLevelItem(0).text(1) == "2 scans (1 left out)"
+    win.groups_panel._save_all()
+    faces = load_faces(root)
+    assert faces.setting("Top", "excluded_scans") == ["c"] and "c" in {m.scan for m in faces.faces["Top"]}
+    assert [o["scan"] for o in face_spec(faces, "Top")["scans"]] == ["a", "b"]
+    assert any(json.loads(f.read_text())["name"] == "Top" for f in (root / "measure" / "c" / "groups").glob("group_*.json"))
+
+    # Fit: p0 merged over a and b; its Residuals map over their points
+    _select(fp, "Top")
+    fp.fit_selected()
+    _select(fp, "Top", 0)
+    p0 = fp.tree.topLevelItem(0).child(0)
+    assert "1σ" in p0.text(3) and p0.text(1).startswith("n=("), p0.text(3)
+    mr = win.residuals_panel
+    assert mr.data is not None and mr.data["scans"] == ["a", "b"] and mr.data["uv"]["n_used"] > 1000, mr.message
+    assert mr._img.image is not None and "Top/p0" in mr.meta_label.text()
+    # the Review dock: the scans' differences on the selected group
+    assert rv.face is not None and len(rv.gaps) >= 2, (rv.message, list(rv.gaps))
+
+    # a rectangle on the map (u < centre): p1, kept until Save All; saved as each scan's plane 1
+    lo, hi = mr.data["uv_basis"]["lo"], mr.data["uv_basis"]["hi"]
+    k = mr.refit_rect(float(lo[0]), float((lo[0] + hi[0]) / 2), float(lo[1]), float(hi[1]))
+    assert k == 1 and _group_rows(fp) == {"Top *": ["p0", "p1"]} and fp.unsaved() == ["Top/p1 (new plane)"]
+    win.groups_panel._save_all()
+    faces = load_faces(root)
+    assert faces.setting("Top", "planes") == {"1": {"scans": ["a", "b"], "stickers": []}}
+    for sid in "ab":
+        (doc,) = [d for d in (json.loads(f.read_text()) for f in (root / "measure" / sid / "groups").glob("group_*.json"))
+                  if d["name"] == "Top"]
+        assert sorted(p["plane_index"] for p in doc["fit"]["planes"]) == [0, 1], doc["fit"]["planes"]
+        p1 = next(p for p in doc["fit"]["planes"] if p["plane_index"] == 1)
+        assert 0.3 < p1["n_points"] / next(p for p in doc["fit"]["planes"] if p["plane_index"] == 0)["n_points"] < 0.7
+    assert _group_rows(fp) == {"Top": ["p0", "p1"]}
+    _select(fp, "Top")
+    fp.fit_selected()
+    assert "1σ" in fp.tree.topLevelItem(0).child(1).text(3)
+    # the steps: Top's planes as Top_p0, Top_p1 (f1682aa's G6_p1)
+    keys = [rp.rd_bind_combo.itemData(i) for i in range(rp.rd_bind_combo.count())]
+    assert "face:Top:0" in keys and "face:Top:1" in keys, keys
+    _choose(rp.rd_bind_combo, "face:Top:1")
+    rp._reduction_bind_active()
+    assert "Top_p1" in win.reduction.ids()
+    plane = win.reduction.plane("Top_p1")
+    assert abs(abs(plane.normal[2]) - 1.0) < 1e-3 and abs(abs(plane.d) - 700.0) < 0.05
+    assert win.reduction.to_recipe()["faces"]["Top_p1"]["plane"] == 1
+    # deleting p1 (Backspace on its row): written at Save All, the steps keep their face as it was
+    _select(fp, "Top", 1)
+    fp.delete_selected()
+    assert fp.unsaved() == ["Top/p1 (deleted)"]
+    win.groups_panel._save_all()
+    assert load_faces(root).setting("Top", "planes") is None and _group_rows(fp) == {"Top": ["p0"]}
+
+    # the Scans tab: c shown and hidden
+    _show_scans(win, "ab")
+    assert "rv_scan_c" not in win.plotter.actors and "rv_scan_a" in win.plotter.actors
+    _show_scans(win, "abc")
+    assert "rv_scan_c" in win.plotter.actors
+    # Clear empties the tree (nothing deleted), Load All reads it again
+    fp.clear_all()
+    assert _group_rows(fp) == {} and load_faces(root).names() == ["Top", "floor28"]
+    fp.load_all()
+    assert _group_rows(fp) == {"Top": ["p0"]}
+    assert not win.errors, win.errors
+
+
+def measure_groups_one_scan(tmp: Path) -> None:
+    """Stage 4 on a project of one scan, never registered: P → G0, Save All, Fit, its Residuals map, a rectangle
+    → p1, saved, fitted, imported into the steps as G0_p1."""
+    from cloudet.registration.named_faces import load_faces
+
+    proj, ply = _single_project(tmp, _floor_and_wall(np.random.default_rng(5)))
+    win = _window(proj, ply)
+    win.show()
+    gp, rv, fp, rp = win.groups_panel, win.review_panel, win.faces_panel, win.reduction_panel
+    win.workspace_panel._ws_set("measure", confirm=False)
+    APP.processEvents()
+    _show_scans(win, [ONE])
+    cam = win.plotter.camera
+    cam.focal_point, cam.position, cam.up = (100.0, 100.0, 0.0), (100.0, 100.0, 1500.0), (0.0, 1.0, 0.0)
+    gp._on_pick(np.array([100.0, 100.0, 0.0]))
+    assert _group_rows(fp) == {"G0 *": ["p0"]}, _group_rows(fp)
+    win.groups_panel._save_all()
+    _select(fp, "G0")
+    fp.fit_selected()
+    _select(fp, "G0", 0)
+    mr = win.residuals_panel
+    assert mr.data is not None and mr.data["scans"] == [ONE], mr.message
+    lo, hi = mr.data["uv_basis"]["lo"], mr.data["uv_basis"]["hi"]
+    mr.refit_rect(float(lo[0]), float(hi[0]), float(lo[1]), float((lo[1] + hi[1]) / 2))
+    win.groups_panel._save_all()
+    assert load_faces(proj).setting("G0", "planes") == {"1": {"scans": [ONE], "stickers": []}}
+    _select(fp, "G0")
+    fp.fit_selected()
+    _choose(rp.rd_bind_combo, "face:G0:1")
+    rp._reduction_bind_active()
+    assert "G0_p1" in win.reduction.ids() and abs(abs(win.reduction.plane("G0_p1").normal[2]) - 1.0) < 1e-3
     assert not win.errors, win.errors
 
 
@@ -2806,7 +3016,7 @@ def faces_from_stickers(tmp: Path) -> None:
     for k in range(t.topLevelItemCount()):
         t.topLevelItem(k).setCheckState(0, Qt.Checked)
     APP.processEvents()
-    fp.open_stickers()  # From stickers… (under the Faces tree)
+    fp.open_stickers()  # From stickers… (under the Groups tree)
     assert fp.stickers_dialog.isVisible()
     assert fp.sticker_tree.topLevelItemCount() == 1 and fp.sticker_tree.topLevelItem(0).text(1) == "T_T"
     fp.extract_all()
@@ -2816,14 +3026,14 @@ def faces_from_stickers(tmp: Path) -> None:
     assert faces.names() == ["T_T"] and sorted(m.scan for m in faces.faces["T_T"]) == ["a", "b", "c"]
     assert faces.setting("T_T", "stickers") == [f"ZTT{11 + i}" for i in range(4)] and faces.setting("T_T", "group") == "ZTT"
     assert "a" in fp.sticker_tree.topLevelItem(0).text(2)
-    _choose(rp.rd_bind_combo, "face:T_T")
+    _choose(rp.rd_bind_combo, "face:T_T:0")
     rp._reduction_bind_active()
     win.across_scans_panel.run_steps()
     res = win.across_scans_panel.result
-    rec = res.planes["T_T"]
+    rec = res.planes["T_T_p0"]
     assert rec["photogrammetry"]["points"] == [f"ZTT{11 + i}" for i in range(4)] and rec["delta_mm"] == 0.085
     assert set(rec["merge"]["by_kind"]) == {"llp:a", "llp:b", "llp:c", "photogrammetry"} and rec["merge"]["one_face"]
-    plane = win.reduction.plane("T_T")
+    plane = win.reduction.plane("T_T_p0")
     assert abs(abs(plane.d) - 700.0) < 0.05
     assert any("taken as independent" in n for n in res.uncertainty["notes"])  # this covariance.npz has no cross
     # δ and the LLP use per name (§3): set in the dock, the steps' face follows (recomputed), the result says so
@@ -2833,10 +3043,10 @@ def faces_from_stickers(tmp: Path) -> None:
     fp.delta_spin.setValue(120.0)
     fp.llp_combo.setCurrentIndex(fp.llp_combo.findData("position"))
     fp._apply_settings()
-    spec = win.reduction.to_recipe()["faces"]["T_T"]
+    spec = win.reduction.to_recipe()["faces"]["T_T_p0"]
     assert spec["delta_mm"] == 0.12 and spec["llp"] == "position"
     win.across_scans_panel.run_steps()
-    rec = win.across_scans_panel.result.planes["T_T"]
+    rec = win.across_scans_panel.result.planes["T_T_p0"]
     assert rec["llp"] == "position" and rec["delta_mm"] == 0.12 and rec["merge"]["mode"] == "position"
     assert rec["merge"]["dof"] == 3 + 3 - 3  # three positions and the photogrammetry plane, three parameters
     # a Measure group made by hand with a face's name is not overwritten: the save is refused, nothing changes
@@ -2888,9 +3098,9 @@ def one_scan_named_faces(tmp: Path) -> None:
     faces = load_faces(proj)
     assert faces.names() == ["floor", "wall"] and all(m.scan == ONE for n in faces.names() for m in faces.faces[n])
     for name in ("floor", "wall"):
-        _choose(rp.rd_bind_combo, f"face:{name}")
+        _choose(rp.rd_bind_combo, f"face:{name}:0")
         rp._reduction_bind_active()
-    win.reduction.add_measure({"id": "ang", "op": "angle_planes", "plane_a": "floor", "plane_b": "wall"})
+    win.reduction.add_measure({"id": "ang", "op": "angle_planes", "plane_a": "floor_p0", "plane_b": "wall_p0"})
     win.across_scans_panel.run_steps()
     res = win.across_scans_panel.result
     ang = next(m for m in res.measures if m["id"] == "ang")

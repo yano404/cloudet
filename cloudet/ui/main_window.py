@@ -53,6 +53,7 @@ from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.icons import app_icon
 from cloudet.ui.qt_helpers import install_qt_message_filter, make_vtk_view
 from cloudet.ui.measure_panel import MeasurePanel
+from cloudet.ui.measure_residuals import ResidualsPanel
 from cloudet.ui.reduction_panel import ReductionPanel
 from cloudet.ui.settings_panel import SettingsPanel
 from cloudet.ui.registration_panel import RegistrationPanel
@@ -88,6 +89,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.registration_panel = RegistrationPanel(self)
         self.review_panel = ReviewPanel(self)
         self.faces_panel = FacesPanel(self)
+        self.residuals_panel = ResidualsPanel(self)
         self.workspace_panel = WorkspacePanel(self)
         Path(project_dir).mkdir(parents=True, exist_ok=True)
         self._set_work_dir(Path(project_dir))
@@ -141,6 +143,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self.scans_panel._build_markers_dock()
         self.registration_panel._build_registration_dock()
         self.review_panel.build_dock()
+        self.residuals_panel.build_dock()
         self.workspace_panel._build_workspace_chrome()
         self._build_shortcuts()
         self._rebuild_status_default()
