@@ -65,6 +65,13 @@ def test_the_command_line_opens_the_window_only_when_asked():
 UNUSED_PUBLIC = {
     # the hook tests/ui_test_hooks.py uses to fail a test on any exception the window reports
     ("ui/errors.py", "add_listener"),
+    # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
+    ("objects/assign.py", "add_pick"),
+    ("objects/assign.py", "route_pick"),
+    ("objects/model.py", "save_objects"),
+    ("objects/references.py", "save_references"),
+    ("objects/runs.py", "record_run"),
+    ("objects/runs.py", "save_run"),
 }
 
 

@@ -1,0 +1,280 @@
+"""Reference points (cones): each point's observations per scan (in that scan's frame) and its world position
+(optional), in ``objects/references.json``.
+
+A world position is used as one of: ``none`` (estimated: the default, and how every cone is used now), ``fixed``,
+``uncertain`` (with its covariance) or ``initial`` (a starting value only). A covariance (or σ) is either not in
+the file (None) or given — and a given 0 is 0, not "unknown". Values typed or corrected by hand keep when and
+the value before (``edits``).
+
+:func:`import_table` reads a table: with a scan column, observations per scan (``cones_import.csv`` as it is);
+without, world positions (ID, X, Y, Z, σ). Each row is checked before anything is taken: an ID twice, an unknown
+scan, a value that is not a number, no σ, an ID tied to nothing.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import math
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.objects.model import now
+
+__all__ = ["RefObservation", "RefPoint", "References", "RowCheck", "WORLD_USES", "World", "import_table",
+           "load_references", "references_path", "save_references"]
+
+REFERENCES_VERSION = 1
+WORLD_USES = ("none", "fixed", "uncertain", "initial")
+
+
+def references_path(root: str | Path) -> Path:
+    return Path(root) / "objects" / "references.json"
+
+
+def _cov(v) -> np.ndarray | None:
+    if v is None:
+        return None
+    a = np.asarray(v, dtype=np.float64)
+    if a.shape != (3, 3) or not np.all(np.isfinite(a)) or not np.allclose(a, a.T) or \
+            np.linalg.eigvalsh(a).min() < -1e-12 * max(1.0, float(np.abs(a).max())):
+        raise ValueError(f"a covariance is a symmetric 3 × 3 matrix, not negative (got {v!r})")
+    return a
+
+
+@dataclass
+class World:
+    xyz: tuple
+    covariance: np.ndarray | None = None  # None: not in the file (≠ zeros: known exactly)
+    use: str = "none"
+
+    def __post_init__(self):
+        if self.use not in WORLD_USES:
+            raise ValueError(f"a world position is used as one of {WORLD_USES}, not {self.use!r}")
+        self.xyz = tuple(float(x) for x in self.xyz)
+        self.covariance = _cov(self.covariance)
+        if self.use == "uncertain" and self.covariance is None:
+            raise ValueError("a world position used with its uncertainty needs a covariance")
+
+
+@dataclass
+class RefObservation:
+    scan: str
+    xyz: tuple
+    covariance: np.ndarray | None = None  # None: not in the file
+    use: bool = True
+    note: str = ""
+    source: str = ""  # where it was read from (file:row) or "hand"
+
+    def __post_init__(self):
+        self.xyz = tuple(float(x) for x in self.xyz)
+        self.covariance = _cov(self.covariance)
+
+
+@dataclass
+class RefPoint:
+    name: str
+    world: World | None = None
+    observations: list = field(default_factory=list)
+
+
+@dataclass
+class References:
+    points: list = field(default_factory=list)
+    edits: list = field(default_factory=list)
+
+    def point(self, name: str) -> RefPoint:
+        hit = next((p for p in self.points if p.name == name), None)
+        if hit is None:
+            raise KeyError(f"no reference point {name!r}")
+        return hit
+
+    def _edit(self, op, target, before, after, at) -> None:
+        self.edits.append({"at": at or now(), "op": op, "target": target, "before": before, "after": after})
+
+    def set_world(self, name: str, xyz, *, covariance=None, use: str = "none", at: str | None = None) -> None:
+        """Type or correct a point's world position (kept: when, and the value before)."""
+        p = self.point(name)
+        before = None if p.world is None else _world_json(p.world)
+        p.world = World(xyz, covariance, use)
+        self._edit("set world", name, before, _world_json(p.world), at)
+
+    def set_observation(self, name: str, scan: str, xyz, *, covariance=None, at: str | None = None) -> None:
+        """Type or correct one scan's observation of a point (kept: when, and the value before)."""
+        p = self.point(name)
+        old = next((o for o in p.observations if o.scan == scan), None)
+        new = RefObservation(scan, xyz, covariance, True, "", "hand")
+        if old is None:
+            p.observations.append(new)
+        else:
+            p.observations[p.observations.index(old)] = new
+        self._edit("set observation", f"{name}@{scan}", None if old is None else _obs_json(old), _obs_json(new), at)
+
+
+def _world_json(w: World) -> dict:
+    d = {"xyz": list(w.xyz), "use": w.use}
+    if w.covariance is not None:
+        d["covariance"] = w.covariance.tolist()
+    return d
+
+
+def _obs_json(o: RefObservation) -> dict:
+    d = {"scan": o.scan, "xyz": list(o.xyz)}
+    if o.covariance is not None:
+        d["covariance"] = o.covariance.tolist()
+    if not o.use:
+        d["use"] = False
+    if o.note:
+        d["note"] = o.note
+    if o.source:
+        d["source"] = o.source
+    return d
+
+
+def to_json(refs: References) -> dict:
+    return {"version": REFERENCES_VERSION, "units": "mm",
+            "points": [{"name": p.name, **({"world": _world_json(p.world)} if p.world is not None else {}),
+                        "observations": [_obs_json(o) for o in p.observations]} for p in refs.points],
+            "edits": [dict(e) for e in refs.edits]}
+
+
+def from_json(doc: dict) -> References:
+    if int(doc.get("version", 1)) > REFERENCES_VERSION:
+        raise ValueError(f"references.json version {doc.get('version')} is newer than this cloudet reads")
+    pts = []
+    for d in doc.get("points") or ():
+        w = d.get("world")
+        pts.append(RefPoint(str(d["name"]),
+                            None if w is None else World(w["xyz"], w.get("covariance"), w.get("use", "none")),
+                            [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), bool(o.get("use", True)),
+                                            str(o.get("note", "")), str(o.get("source", "")))
+                             for o in d.get("observations") or ()]))
+    return References(pts, [dict(e) for e in doc.get("edits") or ()])
+
+
+def save_references(root: str | Path, refs: References) -> Path:
+    path = references_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".writing")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(to_json(refs), fh, indent=1, ensure_ascii=False)
+        fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+def load_references(root: str | Path) -> References | None:
+    path = references_path(root)
+    if not path.is_file():
+        return None
+    return from_json(json.loads(path.read_text(encoding="utf-8")))
+
+
+# ---------------------------------------------------------------------- tables
+
+
+@dataclass(frozen=True)
+class RowCheck:
+    row: int  # 1-based, the header is row 1
+    level: str  # "error" (the row is not taken) | "notice"
+    text: str
+
+
+_HEAD = {"name": ("id", "name", "marker", "point", "label", "point_label"), "scan": ("scan", "scan_id"),
+         "x": ("x",), "y": ("y",), "z": ("z",), "sigma": ("sigma", "sigma_mm", "s", "σ"),
+         "use": ("use",), "class": ("class", "kind"), "note": ("note", "comment"),
+         "sx": ("sx", "sigma_x"), "sy": ("sy", "sigma_y"), "sz": ("sz", "sigma_z")}
+
+
+def _norm(h: str) -> str:
+    h = h.strip().lower().replace(" ", "_").replace("-", "_")
+    return h.split("[")[0].split("(")[0].strip("_")
+
+
+def _num(s: str) -> float:
+    v = float(s)
+    if not math.isfinite(v):
+        raise ValueError(s)
+    return v
+
+
+def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") -> tuple[References, list[RowCheck]]:
+    """A table as reference points, and the checks of its rows (rows with an error are not taken). With a scan
+    column: observations per scan; without: world positions (used as ``none`` until a person chooses). σ (or
+    sx, sy, sz) gives a diagonal covariance; without it the covariance is not in the file (None).
+    ``scans``: the project's scans (an unknown one is an error); ``known_ids``: names something else carries
+    (markers, Mark's points) — an ID among none of them is said."""
+    if isinstance(text_or_path, Path) or (isinstance(text_or_path, str) and "\n" not in text_or_path
+                                           and Path(text_or_path).is_file()):
+        p = Path(text_or_path)
+        text, source = p.read_text(encoding="utf-8-sig"), source or p.name
+    else:
+        text = str(text_or_path)
+    rows = list(csv.reader(io.StringIO(text)))
+    rows = [r for r in rows if any(c.strip() for c in r)]
+    if not rows:
+        return References(), [RowCheck(1, "error", "the table is empty")]
+    head = [_norm(h) for h in rows[0]]
+    col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in _HEAD.items()}
+    checks = []
+    for need in ("name", "x", "y", "z"):
+        if col[need] is None:
+            return References(), [RowCheck(1, "error", f"no {need} column (header: {', '.join(rows[0])})")]
+    per_scan = col["scan"] is not None
+    scans = set(scans)
+    refs, seen = References(), set()
+
+    def cell(r, k):
+        i = col[k]
+        return r[i].strip() if i is not None and i < len(r) else ""
+
+    for i, r in enumerate(rows[1:], start=2):
+        name = cell(r, "name")
+        if not name:
+            checks.append(RowCheck(i, "error", "no ID"))
+            continue
+        try:
+            xyz = tuple(_num(cell(r, k)) for k in ("x", "y", "z"))
+        except ValueError:
+            checks.append(RowCheck(i, "error", f"{name}: a coordinate is not a number"))
+            continue
+        cov = None
+        try:
+            if cell(r, "sigma"):
+                s = _num(cell(r, "sigma"))
+                cov = np.eye(3) * s * s
+            elif all(cell(r, k) for k in ("sx", "sy", "sz")):
+                cov = np.diag([_num(cell(r, k)) ** 2 for k in ("sx", "sy", "sz")])
+        except ValueError:
+            checks.append(RowCheck(i, "error", f"{name}: σ is not a number"))
+            continue
+        scan = cell(r, "scan") if per_scan else None
+        key = (scan, name)
+        if key in seen:
+            checks.append(RowCheck(i, "error", f"{name}" + (f" in {scan}" if scan else "") + " twice; the first is kept"))
+            continue
+        if per_scan and scans and scan not in scans:
+            checks.append(RowCheck(i, "error", f"{name}: unknown scan {scan!r}"))
+            continue
+        seen.add(key)
+        if cov is None:
+            checks.append(RowCheck(i, "notice", f"{name}: no σ (its covariance is not in the file)"))
+        if known_ids is not None and name not in known_ids:
+            checks.append(RowCheck(i, "notice", f"{name}: tied to no marker or Mark point"))
+        try:
+            p = refs.point(name)
+        except KeyError:
+            p = RefPoint(name)
+            refs.points.append(p)
+        if per_scan:
+            use = cell(r, "use").lower() not in ("false", "0", "no")
+            p.observations.append(RefObservation(scan, xyz, cov, use, cell(r, "note"), f"{source}:{i}"))
+        else:
+            p.world = World(xyz, cov, "none")
+    return refs, checks

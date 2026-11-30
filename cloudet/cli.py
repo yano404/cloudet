@@ -1168,6 +1168,28 @@ def _run_convert(argv: list[str]) -> int:
     return 1 if failed else 0
 
 
+def _run_objects(argv) -> int:
+    """``cloudet objects PROJECT [--photogrammetry CSV]``: the project's objects › faces › sources, the
+    reference points, the Mark faces not given to a face, and whether the runs are stale (read only)."""
+    import argparse
+
+    from cloudet.objects.project import project_view
+    from cloudet.objects.show import format_view
+
+    ap = argparse.ArgumentParser(prog="cloudet objects", description=_run_objects.__doc__)
+    ap.add_argument("project")
+    ap.add_argument("--photogrammetry", metavar="CSV", default=None,
+                    help="make the objects from this table instead of registration/photogrammetry.json")
+    args = ap.parse_args(argv)
+    try:
+        v = project_view(args.project, photo_csv=args.photogrammetry)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    sys.stdout.write(format_view(v))
+    return 0
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
@@ -1199,6 +1221,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "face-gap":
         return _run_face_gap(argv[1:])
+
+    if argv and argv[0] == "objects":
+        return _run_objects(argv[1:])
 
 
     if argv and argv[0] == "migrate":

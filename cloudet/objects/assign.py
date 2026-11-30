@@ -1,0 +1,234 @@
+"""Which face a source belongs to.
+
+- :func:`assign_mark_faces` — each Mark face (a Register group's plane) to the face its stickers' photogrammetry
+  names are on (layout design M3): one face → given; two or more → not given, said; none → not given, with why.
+  Never by hand.
+- :func:`route_pick` — where a Measure P goes (layout design M1): 1 the face selected (Add mode); 2 the one face the
+  stickers inside its range point to; 3 an existing face it overlaps in the registered frame (3 mm, 10°); 4 a new
+  face (Unassigned). When 2–4 disagree with the person's choice they are said, not followed; stickers pointing to
+  two faces: not added, said.
+- :func:`add_pick` — a pick joined to its face: one source per face and scan, the union of the vertex numbers
+  (the same point never counted twice).
+Pure functions over plain inputs (the CLI and the tests make them; the GUI will).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from cloudet.objects.model import Face, Objects, Source, now
+
+__all__ = ["FaceGeom", "MarkFace", "MarkAssignment", "PickInfo", "Routing", "add_pick", "assign_mark_faces",
+           "face_geom", "route_pick", "OVERLAP_MM", "OVERLAP_DEG"]
+
+OVERLAP_MM = 3.0
+OVERLAP_DEG = 10.0
+
+
+# ---------------------------------------------------------------------- Mark faces
+
+
+@dataclass(frozen=True)
+class MarkFace:
+    """A Register group's plane and what is known of its stickers: ``circles`` found on it, ``markers`` the
+    sticker names those circles carry in markers.json, ``photo`` the photogrammetry names matched to them."""
+
+    scan: str
+    group_id: int
+    plane_index: int = 0
+    group: str = ""
+    circles: int = 0
+    markers: tuple = ()
+    photo: tuple = ()
+
+
+@dataclass
+class MarkAssignment:
+    given: dict = field(default_factory=dict)  # (scan, group_id, plane_index) -> face id
+    not_given: list = field(default_factory=list)  # (MarkFace, reason)
+    warnings: list = field(default_factory=list)  # Mark faces pointing to two or more faces
+
+
+def assign_mark_faces(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
+    out = MarkAssignment()
+    for m in marks:
+        key = (m.scan, m.group_id, m.plane_index)
+        if not m.circles:
+            out.not_given.append((m, "no stickers found on it"))
+            continue
+        if not m.markers:
+            out.not_given.append((m, f"{m.circles} circle(s), none exported to markers.json"))
+            continue
+        if not m.photo:
+            out.not_given.append((m, f"stickers {', '.join(m.markers)} matched to no photogrammetry point"))
+            continue
+        faces = {}
+        for n in m.photo:
+            f = objs.face_of_photo(n)
+            faces.setdefault(None if f is None else f.id, []).append(n)
+        known = {fid: ns for fid, ns in faces.items() if fid is not None}
+        if not known:
+            out.not_given.append((m, f"its photogrammetry points {', '.join(m.photo)} are on no face"))
+        elif len(known) > 1:
+            why = "points to " + " and ".join(f"{fid} ({', '.join(ns)})" for fid, ns in sorted(known.items()))
+            out.not_given.append((m, why + ": not used (pick it again in Measure)"))
+            out.warnings.append(f"{m.scan} {m.group or m.group_id} p{m.plane_index}: {why}")
+        else:
+            out.given[key] = next(iter(known))
+    return out
+
+
+def mark_sources(objs: Objects, marks: list[MarkFace], a: MarkAssignment) -> dict:
+    """face id -> its Mark sources (as the face's LLP of each scan)."""
+    by_key = {(m.scan, m.group_id, m.plane_index): m for m in marks}
+    out = {}
+    for key, fid in sorted(a.given.items()):
+        m = by_key[key]
+        out.setdefault(fid, []).append(Source("mark", m.scan, m.group_id, m.plane_index, group=m.group or None))
+    return out
+
+
+# ---------------------------------------------------------------------- Measure's P
+
+
+@dataclass(frozen=True)
+class FaceGeom:
+    """A face in the registered frame: its plane (unit normal, a point) and in-plane extent (u, v min/max along
+    two axes of the plane)."""
+
+    face: str
+    normal: np.ndarray
+    point: np.ndarray
+    axes: np.ndarray  # 2 × 3
+    extent: tuple  # (umin, umax, vmin, vmax)
+
+
+def _axes(n: np.ndarray) -> np.ndarray:
+    u = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    return np.array([u, np.cross(n, u)])
+
+
+def face_geom(face: str, points: np.ndarray, normal: np.ndarray | None = None) -> FaceGeom | None:
+    """A face's geometry from points on it (registered frame): its plane (``normal`` given, or fitted to three or
+    more points) and their extent. None for fewer than three points without a normal."""
+    P = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    if len(P) == 0 or (normal is None and len(P) < 3):
+        return None
+    c = P.mean(axis=0)
+    n = np.asarray(normal, dtype=np.float64) if normal is not None else np.linalg.svd(P - c)[2][2]
+    n = n / np.linalg.norm(n)
+    A = _axes(n)
+    q = (P - c) @ A.T
+    return FaceGeom(face, n, c, A, (float(q[:, 0].min()), float(q[:, 0].max()), float(q[:, 1].min()), float(q[:, 1].max())))
+
+
+@dataclass(frozen=True)
+class PickInfo:
+    """A P: its scan, its range (source-cloud vertex numbers), the photogrammetry names of the stickers inside
+    the range, and its plane and points in the registered frame (for rule 3; None when unregistered)."""
+
+    scan: str
+    region: np.ndarray
+    photo: tuple = ()
+    normal: np.ndarray | None = None
+    points: np.ndarray | None = None  # registered (a sample is enough: the extent and the centre)
+
+
+@dataclass
+class Routing:
+    face: str | None  # the face it goes to; None: a new Unassigned face (rule 4) or refused
+    rule: int | str  # 1, 2, 3, 4, or "refused" (stickers on two faces)
+    why: str
+    notices: list = field(default_factory=list)
+
+
+def overlaps(g: FaceGeom, normal: np.ndarray, P: np.ndarray, *, tol_mm: float = OVERLAP_MM,
+             tol_deg: float = OVERLAP_DEG) -> tuple[bool, float, float]:
+    """Whether a pick (its plane's normal, its registered points) overlaps face ``g``: within ``tol_deg`` of its
+    plane, its centre within ``tol_mm`` of it, and its extent on the plane meeting the face's. Returns (overlaps,
+    distance mm, angle °)."""
+    n = np.asarray(normal, dtype=np.float64)
+    n = n / np.linalg.norm(n)
+    ang = float(np.degrees(np.arccos(min(1.0, abs(float(n @ g.normal))))))
+    c = P.mean(axis=0)
+    dist = float(abs((c - g.point) @ g.normal))
+    q = (P - g.point) @ g.axes.T
+    u0, u1, v0, v1 = g.extent
+    meets = q[:, 0].max() >= u0 - tol_mm and q[:, 0].min() <= u1 + tol_mm and \
+        q[:, 1].max() >= v0 - tol_mm and q[:, 1].min() <= v1 + tol_mm
+    return (ang <= tol_deg and dist <= tol_mm and bool(meets)), dist, ang
+
+
+def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None = None,
+               tol_mm: float = OVERLAP_MM, tol_deg: float = OVERLAP_DEG) -> Routing:
+    """Where ``pick`` goes (rules 1–4, see the module docstring). ``geoms``: face id -> FaceGeom (registered)."""
+    by_face = {}
+    for n in pick.photo:
+        f = objs.face_of_photo(n)
+        if f is not None:
+            by_face.setdefault(f.id, []).append(n)
+    over = []
+    if pick.normal is not None and pick.points is not None and len(pick.points):
+        P = np.asarray(pick.points, dtype=np.float64).reshape(-1, 3)
+        for fid, g in geoms.items():
+            ok, d, a = overlaps(g, pick.normal, P, tol_mm=tol_mm, tol_deg=tol_deg)
+            if ok:
+                over.append((d, a, fid))
+        over.sort()
+    two = len(by_face) > 1
+    stickers = ", ".join(f"{fid} ({', '.join(ns)})" for fid, ns in sorted(by_face.items()))
+
+    if add_to is not None:
+        objs.face(add_to)  # it exists
+        r = Routing(add_to, 1, f"the selected face {add_to}")
+        if two:
+            r.notices.append(f"the stickers in the range point to two faces: {stickers}")
+        elif by_face and next(iter(by_face)) != add_to:
+            r.notices.append(f"the stickers in the range point to {stickers}, not {add_to}")
+        elif not by_face and over and over[0][2] != add_to:
+            r.notices.append(f"it overlaps {over[0][2]} ({over[0][0]:.1f} mm, {over[0][1]:.1f}°), not {add_to}")
+        return r
+    if two:
+        return Routing(None, "refused", f"the stickers in the range point to two faces: {stickers}; not added")
+    if by_face:
+        fid, ns = next(iter(by_face.items()))
+        r = Routing(fid, 2, f"{len(ns)} sticker(s) in the range are on {fid} ({', '.join(ns)})")
+        if over and over[0][2] != fid:
+            r.notices.append(f"it also overlaps {over[0][2]} ({over[0][0]:.1f} mm, {over[0][1]:.1f}°)")
+        return r
+    if over:
+        d, a, fid = over[0]
+        r = Routing(fid, 3, f"it overlaps {fid} in the registered frame ({d:.1f} mm, {a:.1f}°)")
+        if len(over) > 1:
+            r.notices.append("it overlaps " + ", ".join(f"{x[2]} ({x[0]:.1f} mm)" for x in over[1:]) + " too")
+        return r
+    return Routing(None, 4, "no sticker in the range and no face it overlaps: a new face (Unassigned)")
+
+
+def add_pick(objs: Objects, routing: Routing, pick: PickInfo, *, name: str | None = None,
+             at: str | None = None) -> tuple[Face | None, int]:
+    """``pick`` added where ``routing`` says (rule 4: a new Unassigned face "face N"). Returns the face and how
+    many points it added (0: the same points again). Refused: (None, 0)."""
+    if routing.rule == "refused":
+        return None, 0
+    if routing.face is None:
+        k = 1
+        names = {f.name for _o, f in objs.faces()}
+        while f"face {k}" in names:
+            k += 1
+        face = Face(objs.new_face_id(f"u{k}"), name or f"face {k}", None, (), [],
+                    {"by": "pick", "rule": 4, "at": at or now()})
+        objs.unassigned.append(face)
+    else:
+        face = objs.face(routing.face)
+    region = np.unique(np.asarray(pick.region, dtype=np.int64))
+    old = next((s for s in face.sources if s.kind == "pick" and s.scan == pick.scan and s.region is not None), None)
+    if old is None:
+        face.sources.append(Source("pick", pick.scan, region=region))
+        return face, int(len(region))
+    joined = np.union1d(old.region, region)
+    face.sources[face.sources.index(old)] = Source("pick", pick.scan, region=joined)
+    return face, int(len(joined) - len(old.region))

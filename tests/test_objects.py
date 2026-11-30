@@ -1,0 +1,323 @@
+"""The objects layer (layout design 2026-12-01): objects → faces → sources, reference points, runs."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, assign_mark_faces, face_geom, route_pick)
+from cloudet.objects.migrate import migrate_faces
+from cloudet.objects.model import Objects, load_objects, save_objects
+from cloudet.objects.names import parse_photo_name
+from cloudet.objects.photo import objects_from_photo
+from cloudet.objects.references import (References, World, import_table, load_references, save_references)
+from cloudet.objects.runs import check_run, record_run, save_run, load_runs
+from cloudet.registration.named_faces import FaceMember, NamedFaces
+
+
+def _square(name0: str, centre, u, v, n=4, size=200.0):
+    """``n`` photogrammetry points on a square face: name0 + 1…n."""
+    c, u, v = (np.asarray(x, float) for x in (centre, u, v))
+    off = [(-1, -1), (1, -1), (1, 1), (-1, 1), (0, 0.5), (0.5, 0)]
+    return {f"{name0}{k + 1}": c + size / 2 * (a * u + b * v) for k, (a, b) in enumerate(off[:n])}
+
+
+def _points():
+    """BOX left (x = 0) and upstream (z = 0) faces, Block One downstream with two levels 24 mm apart (z = 1000 and
+    1024; face numbers 1 and 2 as written), and the FRAME (written SQ)."""
+    p = {}
+    p.update(_square("ZBOXL1", (0, 0, 500), (0, 1, 0), (0, 0, 1)))
+    p.update(_square("ZBOXU1", (300, 0, 0), (1, 0, 0), (0, 1, 0)))
+    p.update(_square("ZBL1D1", (300, 0, 1000), (1, 0, 0), (0, 1, 0), n=5))
+    p.update(_square("ZBL1D2", (300, 0, 1024), (1, 0, 0), (0, 1, 0), size=80.0))
+    p.update(_square("ZFRD1", (900, 0, 2000), (1, 0, 0), (0, 1, 0)))
+    return p
+
+
+# ---------------------------------------------------------------------- names, objects from names
+
+
+def test_names_follow_the_rule_and_sq_is_the_frame():
+    a = parse_photo_name("ZFRD18")
+    assert (a.symbol, a.written, a.direction, a.detector, a.known) == ("FRAME", "SQ", "D", "FRAME", True)
+    b = parse_photo_name("ZBOXU20")
+    assert (b.symbol, b.direction, b.face_number, b.marker_number) == ("BOX", "U", 2, 0)
+    assert parse_photo_name("ZBL1D11").detector == "Block One"
+    c = parse_photo_name("ZDBD21")  # not in the table: kept as written, said
+    assert (c.symbol, c.known) == ("DB", False)
+    assert parse_photo_name("S012") is None and parse_photo_name("ZBOX") is None
+
+
+def test_objects_are_made_from_the_names_and_a_stepped_face_is_only_proposed():
+    objs, notes = objects_from_photo(_points())
+    assert [o.id for o in objs.objects] == ["B1", "BOX", "FRAME"]
+    assert objs.object("FRAME").name == "FRAME" and [f.id for f in objs.object("FRAME").faces] == ["FRAME_D"]
+    assert objs.face("FRAME_D").photo == ("ZFRD11", "ZFRD12", "ZFRD13", "ZFRD14")
+    b1d = objs.face("B1_D")  # one face until a person splits it
+    assert len(b1d.photo) == 9
+    (pr,) = objs.proposals
+    assert pr["face"] == "B1_D" and pr["status"] == "proposed" and pr["parallel"]
+    assert sorted(map(sorted, pr["parts"])) == [[f"ZBL1D1{k}" for k in range(1, 6)], [f"ZBL1D2{k}" for k in range(1, 5)]]
+    assert abs(abs(pr["distance_mm"]["ZBL1D21"]) - 24.0) < 1e-6 and abs(pr["distance_mm"]["ZBL1D11"]) < 1e-6
+    objs2, notes2 = objects_from_photo({**_points(), **_square("ZDBD1", (0, 900, 0), (1, 0, 0), (0, 0, 1))})
+    assert any("'DB'" in n and "not in the table" in n for n in notes2)
+    # the person applies it: two faces, the edit kept
+    objs.split_face("B1_D", pr["parts"], names=["B1_D_lower", "B1_D_upper"], at="2026-12-01T00:00:00+00:00")
+    assert [f.id for f in objs.object("B1").faces] == ["B1_D_lower", "B1_D_upper"]
+    assert objs.proposals[0]["status"] == "applied"
+    assert objs.edits[-1]["op"] == "split face" and objs.edits[-1]["before"]["photo"] == list(b1d.photo)
+
+
+def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
+    objs, _ = objects_from_photo(_points())
+    objs.rename_object("BOX", "BOX (beam tracker)", at="t1")
+    objs.rename_face("BOX_L", "BOX left", at="t2")
+    other = objs.add_object("chamber", at="t3")
+    objs.move_face("FRAME_D", other.id, at="t4")
+    objs.move_face("BOX_U", None, at="t5")
+    face, added = add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(10)), {}, add_to="BOX_L"),
+                           PickInfo("s1", np.arange(10)))
+    assert added == 10
+    assert [(e["op"], e["before"], e["after"]) for e in objs.edits] == [
+        ("rename object", "BOX", "BOX (beam tracker)"), ("rename face", "BOX_L", "BOX left"),
+        ("add object", None, "chamber"), ("move face", "FRAME", "chamber"), ("move face", "BOX", None)]
+    save_objects(tmp_path, objs)
+    back = load_objects(tmp_path)
+    assert back.edits == objs.edits and back.proposals == objs.proposals
+    assert back.object("chamber").faces[0].id == "FRAME_D" and back.unassigned[0].id == "BOX_U"
+    np.testing.assert_array_equal(back.face("BOX_L").picks("s1")[0].region, np.arange(10))
+    assert json.loads((tmp_path / "objects" / "objects.json").read_text())["version"] == 1
+
+
+# ---------------------------------------------------------------------- Mark faces
+
+
+def test_a_mark_face_is_given_by_its_stickers_and_not_when_they_point_to_two_faces():
+    objs, _ = objects_from_photo(_points())
+    marks = [MarkFace("s1", 0, 0, "G0", 2, ("S1", "S2"), ("ZBOXL11", "ZBOXL12")),
+             MarkFace("s1", 1, 0, "G1", 2, ("S3", "S4"), ("ZBOXL13", "ZBOXU11")),  # an edge: two faces
+             MarkFace("s1", 2, 0, "G2"),  # no stickers
+             MarkFace("s1", 3, 0, "G3", 3),  # circles not exported
+             MarkFace("s1", 4, 0, "G4", 1, ("S9",))]  # a sticker matched to nothing
+    a = assign_mark_faces(objs, marks)
+    assert a.given == {("s1", 0, 0): "BOX_L"}
+    why = {m.group_id: w for m, w in a.not_given}
+    assert "BOX_L" in why[1] and "BOX_U" in why[1] and "not used" in why[1]
+    assert len(a.warnings) == 1 and "G1" in a.warnings[0]
+    assert why[2] == "no stickers found on it" and "markers.json" in why[3] and "S9" in why[4]
+
+
+# ---------------------------------------------------------------------- Measure's P
+
+
+def _geoms(objs, pts):
+    return {f.id: face_geom(f.id, np.array([pts[n] for n in f.photo])) for _o, f in objs.faces() if len(f.photo) >= 3}
+
+
+def _plane_pick(scan, idx, centre, u, v, normal, size=100.0, photo=()):
+    c, u, v = (np.asarray(x, float) for x in (centre, u, v))
+    g = np.linspace(-size / 2, size / 2, 5)
+    P = np.array([c + a * u + b * v for a in g for b in g])
+    return PickInfo(scan, np.asarray(idx), tuple(photo), np.asarray(normal, float), P)
+
+
+def test_where_a_p_goes_rules_1_to_4_and_the_notices():
+    pts = _points()
+    objs, _ = objects_from_photo(pts)
+    geoms = _geoms(objs, pts)
+    on_left = _plane_pick("s6", range(100), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0))
+    # 2: the stickers in the range
+    r = route_pick(objs, _plane_pick("s6", range(5), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0),
+                                     photo=("ZBOXL11", "ZBOXL12")), geoms)
+    assert (r.face, r.rule) == ("BOX_L", 2) and not r.notices
+    # 3: no sticker inside, but it lies on BOX_L (within 3 mm and 10°, its extent meeting the face's)
+    r = route_pick(objs, _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, 0.05)), geoms)
+    assert (r.face, r.rule) == ("BOX_L", 3)
+    # … not 3 when 4 mm off, or 12° off, or beside it on the same plane
+    assert route_pick(objs, _plane_pick("s7", [1], (4.0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0)), geoms).rule == 4
+    tilt = np.array([1.0, 0.0, np.tan(np.radians(12))])
+    assert route_pick(objs, _plane_pick("s7", [1], (0, 0, 500), (0, 1, 0), (0, 0, 1), tilt), geoms).rule == 4
+    assert route_pick(objs, _plane_pick("s7", [1], (0, 0, 1500), (0, 1, 0), (0, 0, 1), (1, 0, 0)), geoms).rule == 4
+    # 4: nothing → a new Unassigned face "face 1"; a second P overlapping it goes there by 3
+    lone = _plane_pick("s7", range(50), (5000, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+    r = route_pick(objs, lone, geoms)
+    assert (r.face, r.rule) == (None, 4)
+    face, n = add_pick(objs, r, lone)
+    assert face.name == "face 1" and objs.owner(face.id) is None and n == 50
+    geoms[face.id] = face_geom(face.id, lone.points)
+    again = _plane_pick("s11", range(1000, 1020), (5010, 5, 1.0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+    assert route_pick(objs, again, geoms).face == face.id
+    # 1: the selected face wins; 2 or 3 disagreeing are said, not followed
+    r = route_pick(objs, _plane_pick("s6", [1], (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0),
+                                     photo=("ZBOXL11",)), geoms, add_to="BOX_U")
+    assert (r.face, r.rule) == ("BOX_U", 1) and "BOX_L" in r.notices[0]
+    r = route_pick(objs, on_left, geoms, add_to="FRAME_D")
+    assert (r.face, r.rule) == ("FRAME_D", 1) and "overlaps BOX_L" in r.notices[0]
+    assert not route_pick(objs, on_left, geoms, add_to="BOX_L").notices
+    # stickers on two faces: not added, said (with a face selected: added there, said)
+    two = _plane_pick("s6", [1], (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0), photo=("ZBOXL11", "ZBOXU11"))
+    r = route_pick(objs, two, geoms)
+    assert r.rule == "refused" and r.face is None and "two faces" in r.why
+    assert add_pick(objs, r, two) == (None, 0)
+    r = route_pick(objs, two, geoms, add_to="BOX_L")
+    assert r.face == "BOX_L" and "two faces" in r.notices[0]
+
+
+def test_the_same_place_picked_again_is_a_union_no_point_counted_twice():
+    objs, _ = objects_from_photo(_points())
+    r = route_pick(objs, PickInfo("s6", np.arange(0, 100)), {}, add_to="BOX_L")
+    f, n1 = add_pick(objs, r, PickInfo("s6", np.arange(0, 100)))
+    _, n2 = add_pick(objs, r, PickInfo("s6", np.arange(50, 150)))  # half again
+    _, n3 = add_pick(objs, r, PickInfo("s6", np.arange(0, 150)))  # all again
+    _, n4 = add_pick(objs, r, PickInfo("s7", np.arange(0, 100)))  # another scan: its own source
+    assert (n1, n2, n3, n4) == (100, 50, 0, 100)
+    (s6,) = f.picks("s6")
+    np.testing.assert_array_equal(s6.region, np.arange(150))
+    assert [s.scan for s in f.sources] == ["s6", "s7"]
+
+
+# ---------------------------------------------------------------------- reference points
+
+
+def test_a_covariance_not_in_the_file_is_not_a_zero_one(tmp_path):
+    table = "scan,marker,x,y,z,use,class,note\ns1,T1,1,2,3,true,cone,\ns2,T1,4,5,6,true,cone,\n"
+    refs, checks = import_table(table, scans=["s1", "s2"])
+    assert all(o.covariance is None for o in refs.point("T1").observations)
+    assert [c.text for c in checks] == ["T1: no σ (its covariance is not in the file)"] * 2
+    refs2, checks2 = import_table("id,x,y,z,sigma\nW1,1,2,3,0\nW2,1,2,3,0.5\n")  # no scan column: world positions
+    w1, w2 = refs2.point("W1").world, refs2.point("W2").world
+    assert w1.use == "none" and np.array_equal(w1.covariance, np.zeros((3, 3))) and not checks2
+    assert np.allclose(w2.covariance, np.eye(3) * 0.25)
+    refs.points.append(refs2.point("W1"))
+    refs.set_world("T1", (7, 8, 9), at="t0")  # typed: covariance not given
+    save_references(tmp_path, refs)
+    back = load_references(tmp_path)
+    assert back.point("T1").world.covariance is None
+    assert np.array_equal(back.point("W1").world.covariance, np.zeros((3, 3)))
+    assert all(o.covariance is None for o in back.point("T1").observations)
+    doc = json.loads((tmp_path / "objects" / "references.json").read_text())
+    assert "covariance" not in doc["points"][0]["world"] and doc["points"][1]["world"]["covariance"] == [[0.0] * 3] * 3
+    assert back.edits == [{"at": "t0", "op": "set world", "target": "T1", "before": None,
+                           "after": {"xyz": [7.0, 8.0, 9.0], "use": "none"}}]
+    with pytest.raises(ValueError):
+        World((0, 0, 0), None, "uncertain")  # used with its uncertainty: needs one
+
+
+def test_cones_import_csv_is_read_as_it_is_and_each_row_checked(tmp_path):
+    text = ("scan,marker,x,y,z,use,class,note\n"
+            "scan_1a,T1,-827.6270,133.5620,409.7990,true,cone,scan_1 → scan_1a\n"
+            "scan_8,T1,1.0,2.0,3.0,true,cone,\n"
+            "scan_8,T1,1.0,2.0,3.0,true,cone,\n"  # twice
+            "scan_99,T2,1,2,3,true,cone,\n"  # unknown scan
+            "scan_8,T3,1,abc,3,true,cone,\n"  # not a number
+            "scan_8,T4,1,2,3,false,cone,\n")  # tied to nothing
+    p = tmp_path / "cones_import.csv"
+    p.write_text(text, encoding="utf-8")
+    refs, checks = import_table(p, scans=["scan_1a", "scan_8"], known_ids={"T1", "T3"})
+    assert [p.name for p in refs.points] == ["T1", "T4"]
+    t1 = refs.point("T1")
+    assert [o.scan for o in t1.observations] == ["scan_1a", "scan_8"] and t1.observations[0].xyz == (-827.627, 133.562, 409.799)
+    assert t1.observations[0].source == "cones_import.csv:2" and t1.world is None
+    assert refs.point("T4").observations[0].use is False
+    errors = {c.row: c.text for c in checks if c.level == "error"}
+    assert "twice" in errors[4] and "unknown scan" in errors[5] and "not a number" in errors[6]
+    assert any(c.row == 7 and "tied to no marker" in c.text for c in checks)
+
+
+# ---------------------------------------------------------------------- runs
+
+
+def test_a_run_knows_when_its_inputs_changed(tmp_path):
+    (tmp_path / "registration").mkdir()
+    (tmp_path / "registration" / "photogrammetry.json").write_text('{"points": []}')
+    (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
+    (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 5}, "view": {"a": 1}}))
+    (tmp_path / "cones_import.csv").write_text("scan,marker,x,y,z\n")
+    run = record_run(tmp_path, "r1", note="first")
+    save_run(tmp_path, run)
+    (back,) = load_runs(tmp_path)
+    assert check_run(tmp_path, back) == (False, check_run(tmp_path, back)[1])
+    with pytest.raises(FileExistsError):
+        save_run(tmp_path, run)
+    # the same content written again, and the view's settings changed: the same inputs
+    (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
+    (tmp_path / "settings.json").write_text(json.dumps({"view": {"a": 2}, "registration": {"voxel_mm": 5}}, indent=2))
+    assert not check_run(tmp_path, back)[0]
+    # markers changed, a registration setting changed: stale, and which
+    (tmp_path / "registration" / "markers.json").write_text('{"observations": [1, 2]}')
+    (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 4}}))
+    stale, checks = check_run(tmp_path, back)
+    assert stale and {c.input: c.status for c in checks} == {"markers": "changed", "photogrammetry": "same",
+                                                              "references": "same", "settings": "changed"}
+    # the reference table now read from objects/references.json; the photogrammetry gone
+    save_references(tmp_path, References())
+    (tmp_path / "registration" / "photogrammetry.json").unlink()
+    st = {c.input: c.status for c in check_run(tmp_path, back)[1]}
+    assert st["references"] == "moved" and st["photogrammetry"] == "gone"
+    child = record_run(tmp_path, "r2", parent="r1")
+    save_run(tmp_path, child)
+    assert [r.parent for r in load_runs(tmp_path)] == [None, "r1"] and not check_run(tmp_path, child)[0]
+
+
+# ---------------------------------------------------------------------- faces.json
+
+
+def test_faces_json_is_migrated_without_losing_anything():
+    pts = _points()
+    objs, _ = objects_from_photo(pts)
+    f = NamedFaces()
+    f = f.with_member("B1_D_1", FaceMember("s2", "measure", "B1_D_1", 0, "x"))
+    f = f.with_member("B1_D_1", FaceMember("s3", "measure", "B1_D_1", 0, "x"))
+    f = f.with_member("B1_D_2", FaceMember("s3", "measure", "B1_D_2", 0, "x"))
+    f = f.with_settings("B1_D_1", stickers=["ZBL1D11", "ZBL1D12", "ZBL1D13"], delta_mm=0.12)
+    f = f.with_settings("B1_D_2", stickers=["ZBL1D21", "ZBL1D22"], excluded_scans=["s9"])
+    f = f.with_member("BOX_L_st", FaceMember("s6", "measure", "BOX_L_st", 0))
+    f = f.with_settings("BOX_L_st", stickers=["ZBOXL11", "ZBOXL12", "ZBOXL13"])
+    f = f.with_member("SQ_D", FaceMember("s4", "measure", "SQ_D", 0))  # no stickers: by its name (SQ is the FRAME)
+    f = f.with_member("U", FaceMember("s6", "measure", "U", 0))  # no stickers, no known name
+    f = f.with_member("floor28", FaceMember("s2", "register", "G0", 0))
+    f = f.with_member("floor28", FaceMember("s8", "register", "G7", 0))
+    notes = migrate_faces(objs, f, group_ids={("s2", "G0"): 0, ("s8", "G7"): 7},
+                          suggest=lambda name: [("BOX_U", 0.2, 0.1)] if name == "U" else [], at="t")
+    # B1_D split as faces.json and the proposal agree; each part keeps its picks and settings
+    assert [g.id for g in objs.object("B1").faces] == ["B1_D_1", "B1_D_2"]
+    d1, d2 = objs.face("B1_D_1"), objs.face("B1_D_2")
+    assert len(d1.photo) == 5 and len(d2.photo) == 4  # all the face's points, as the proposal shares them
+    assert [(s.scan, s.ref) for s in d1.sources] == [("s2", ("measure", "B1_D_1", 0)), ("s3", ("measure", "B1_D_1", 0))]
+    assert d1.made["settings"] == {"delta_mm": 0.12} and d2.made["settings"] == {"excluded_scans": ["s9"]}
+    assert objs.proposals[0]["status"] == "applied" and "faces.json agrees" in objs.edits[0]["op"]
+    assert [s.ref for s in objs.face("BOX_L").sources] == [("measure", "BOX_L_st", 0)]
+    assert [s.scan for s in objs.face("FRAME_D").sources] == ["s4"]
+    u = next(g for g in objs.unassigned if g.name == "U")
+    assert u.sources[0].ref == ("measure", "U", 0) and any("U: unassigned; it overlaps BOX_U" in n for n in notes)
+    fl = next(g for g in objs.unassigned if g.name == "floor28")
+    assert [(s.kind, s.scan, s.group_id, s.group) for s in fl.sources] == [("mark", "s2", 0, "G0"), ("mark", "s8", 7, "G7")]
+    assert any("SQ_D: no stickers; into FRAME_D by its name" == n for n in notes)
+
+
+def test_faces_json_names_not_following_the_levels_are_joined_and_said():
+    objs, _ = objects_from_photo(_points())
+    f = NamedFaces().with_member("B1_D", FaceMember("s2", "measure", "B1_D", 0))
+    f = f.with_settings("B1_D", stickers=["ZBL1D11", "ZBL1D21"])  # both levels in one name
+    notes = migrate_faces(objs, f, at="t")
+    assert objs.proposals[0]["status"] == "proposed" and [g.id for g in objs.object("B1").faces] == ["B1_D"]
+    assert objs.face("B1_D").sources[0].scan == "s2" and not any("joined into it" in n for n in notes)
+
+
+def test_cloudet_objects_shows_a_project(tmp_path, capsys):
+    """The CLI on a test project (no objects.json, no run record): it reads, prints and writes nothing."""
+    import test_named_faces as tnf
+    from cloudet.cli import main
+
+    root = tnf._project(tmp_path)
+    csv = tmp_path / "photo.csv"
+    csv.write_text("name,x,y,z,sx,sy,sz\n" + "".join(f"{n},{x:.3f},{y:.3f},{z:.3f},0.1,0.1,0.1\n"
+                                                    for n, (x, y, z) in _points().items()))
+    before = sorted(p for p in root.rglob("*"))
+    assert main(["objects", str(root), "--photogrammetry", str(csv)]) == 0
+    out = capsys.readouterr().out
+    assert "== Objects › faces › sources" in out and "Block One  [B1]" in out and "B1_D: proposed; parallel planes" in out
+    assert "== Mark faces:" in out and "== Runs" in out and "no run record" in out
+    assert sorted(p for p in root.rglob("*")) == before
