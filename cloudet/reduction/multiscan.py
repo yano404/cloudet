@@ -148,7 +148,8 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
 @dataclass(frozen=True)
 class _Resolved:
     face: FacePlane
-    group_json: Path  # the group's document (its hash goes in the result: a refit makes it stale)
+    group_json: Path | None  # the group's document (its hash goes in the result: a refit makes it stale); None:
+    # a plane not saved yet (Measure's Fit before Save All, D95)
     points: np.ndarray  # the plane's inlier points (scan frame)
     phase: str = "measure"
 
@@ -158,11 +159,13 @@ class _Resolved:
         return self.face.label if self.phase == "measure" else f"{self.phase}:{self.face.label}"
 
 
-def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, list[_Resolved]]:
+def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict | None = None
+             ) -> dict[str, list[_Resolved]]:
     """Each observation's fitted plane, from its phase's groups (``phase``: for observations naming
     none), by the single-scan rules: a group name used twice in a scan is refused, the plane is
     matched by its index; a plane without its inlier indices is refused (its centre, point count and
-    lever arms would be the whole group's)."""
+    lever arms would be the whole group's). ``unsaved``: (scan, phase, name, plane_index) → (FacePlane, inlier
+    points) of planes not saved yet, taken instead of the groups on disk (Measure's Fit before Save All, D95)."""
     from cloudet.project.group_files import scan_group_files
     from cloudet.registration.faces import face_planes, scan_groups_dir
 
@@ -170,7 +173,9 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
         for o in obs:
             if o.get("phase") is None:
                 o["phase"] = phase
-    wanted = {(o["scan"], o["phase"], o["name"]) for obs in specs.values() for o in obs}
+    unsaved = unsaved or {}
+    wanted = {(o["scan"], o["phase"], o["name"]) for obs in specs.values() for o in obs
+              if (o["scan"], o["phase"], o["name"], o["plane_index"]) not in unsaved}
     sources: dict[tuple[str, str, str], list[Path]] = {}
     unreadable: dict[tuple[str, str], list] = {}
     for scan, ph in {(s_, p_) for s_, p_, _n in wanted}:
@@ -189,6 +194,10 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str) -> dict[str, 
     for alias, obs in specs.items():
         got = []
         for o in obs:
+            mine = unsaved.get((o["scan"], o["phase"], o["name"], o["plane_index"]))
+            if mine is not None:
+                got.append(_Resolved(mine[0], None, mine[1], o["phase"]))
+                continue
             hit = planes.get((o["scan"], o["phase"], o["name"], o["plane_index"]))
             if hit is None:
                 bad = unreadable.get((o["scan"], o["phase"]))
@@ -1192,7 +1201,7 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
 
 
 def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions,
-           include_photo_cross: bool = True) -> _Setup:
+           include_photo_cross: bool = True, unsaved: dict | None = None) -> _Setup:
     """What a reduction across scans needs: the faces resolved, the registration checked and loaded,
     the faces' tilt errors, the model, the saved photogrammetry share, the records of what was used."""
     import json
@@ -1206,7 +1215,7 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
         raise ValueError("no face of the recipe names a scan (use run_reduction for a single-scan project)")
     params = params or load_settings(root).registration
     delta = float(params.long_sigma_mm)
-    resolved = _resolve(root, specs, phase)
+    resolved = _resolve(root, specs, phase, unsaved)
     faces = {a: [r.face for r in rs] for a, rs in resolved.items()}
     tpath = root / "registration" / "transforms.json"
     lone = lone_scan(root)
@@ -1262,7 +1271,8 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
             notes.append(f"photogrammetry share not given: {why}")
     used = {"registration": registration_record(root),  # taken with the inputs, not after computing
             **({"lone_scan": lone} if lone is not None else {}),
-            "groups": {r.key: [str(r.group_json.relative_to(root)), _sha256(r.group_json)]
+            "groups": {r.key: ([str(r.group_json.relative_to(root)), _sha256(r.group_json)] if r.group_json is not None
+                             else ["(not saved)", None])
                        for rs in resolved.values() for r in rs}}
     warnings = _icp_overlap_warnings(root, params, resolved, pose)
     return _Setup(params, delta, resolved, faces, pose, model, tilt_info, perfect, notes, used, warnings)
@@ -1270,18 +1280,20 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
 
 def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
                             include_cross: bool = True, model_out: list | None = None,
-                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS, include_photo_cross: bool = True):
+                            max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS, include_photo_cross: bool = True,
+                            unsaved: dict | None = None):
     """Run ``recipe`` (faces naming scans) on the project's ``phase`` faces in the registered frame,
     with a 1σ per result. Returns a :class:`~cloudet.reduction.session.ReductionResult` whose
     records carry ``sigma`` and whose ``uncertainty`` says what was used. Observations may name their
-    phase (``"phase": "register"``: Mark's planes); ``phase`` is for those that do not."""
+    phase (``"phase": "register"``: Mark's planes); ``phase`` is for those that do not. ``unsaved``: planes not
+    saved yet, used instead of their groups on disk (:func:`_resolve`; Measure's Fit before Save All)."""
     from cloudet.reduction.session import export_reduction_result
 
     from cloudet.registration.named_faces import follow_names
 
     root = Path(root)
     recipe, changed = follow_names(root, recipe)  # faces saved by name: their members and settings as named now
-    st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions, include_photo_cross)
+    st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions, include_photo_cross, unsaved)
     if changed:
         st.notes.append("faces taken as named now (members or settings differ from the recipe's): " + ", ".join(changed))
     params, delta, resolved, faces, model = st.params, st.delta, st.resolved, st.faces, st.model
