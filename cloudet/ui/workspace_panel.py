@@ -427,11 +427,11 @@ class WorkspacePanel:
         self.win.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea if review else Qt.BottomDockWidgetArea)
         for area, names in ((Qt.RightDockWidgetArea, info.docks), (Qt.BottomDockWidgetArea, info.bottom_docks)):
             docks = [d for d in (getattr(self.win, a, None) for a in names) if d is not None]
-            for d in docks:
-                d.setFloating(False)
+            for k, d in enumerate(docks):  # each tabbed as it is added: never stacked (their minimum heights
+                d.setFloating(False)  # summed would grow the window; Measure's Review, stage 5)
                 self.win.addDockWidget(area, d)
-            for d in docks[1:]:
-                self.win.tabifyDockWidget(docks[0], d)
+                if k:
+                    self.win.tabifyDockWidget(docks[0], d)
             if docks:
                 docks[0].raise_()
             if docks and area == Qt.BottomDockWidgetArea:  # the bottom band: about 40 % of the window

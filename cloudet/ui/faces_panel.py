@@ -327,7 +327,7 @@ class FacesPanel:
         self.fit_reason.setWordWrap(True)
         rl.addWidget(self.fit_reason)
         lst = QListWidget()
-        lst.setMaximumHeight(66)
+        lst.setMaximumHeight(52)  # three rows; it scrolls (the tree keeps its height at 700 px)
         lst.setToolTip("The group's scans: uncheck one to leave its pick out of this group (Fit uses it at once; "
                        "written at Save All; the other groups keep theirs)")
         lst.itemChanged.connect(lambda item: self.win.guard(lambda: self._scan_checked(item), busy=False))
