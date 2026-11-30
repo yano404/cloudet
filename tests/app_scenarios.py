@@ -3049,6 +3049,36 @@ def measure_layout_and_colours(tmp: Path) -> None:
     assert not saved.get("unsaved")
     assert np.allclose(saved["normal"], unsaved["normal"], atol=1e-9) and abs(saved["d"] - unsaved["d"]) < 1e-6
     assert abs(saved["sigma"]["total_mm"] - unsaved["sigma"]["total_mm"]) < 1e-9
+    # a fit is of the group as it was fitted (review of stage 5): δ set, fitted, then Load All → no fit, no map
+    win.scans_panel.confirm_drop_faces = lambda *_a: True
+    fp.delta_spin.setValue(300.0)
+    assert fp.fit_of("G0") is None  # δ changed: F again
+    fp.fit_selected()
+    assert fp.fit_of("G0")["delta_mm"] == 0.3
+    fp.load_all()
+    _select(fp, "G0", 0)
+    assert fp.fit_of("G0") is None and mr.data is None and fp.delta_spin.value() == 120.0
+    fp.fit_selected()
+    _select(fp, "G0", 0)
+    assert mr.data is not None
+    # a new plane p1 fitted, dropped, made again from another rectangle (the same number): its old fit not shown
+    lo, hi = mr.data["uv_basis"]["lo"], mr.data["uv_basis"]["hi"]
+    k = mr.refit_rect(float(lo[0]), float((lo[0] + hi[0]) / 2), float(lo[1]), float(hi[1]))
+    fp.fit_selected()
+    assert fp.fit_of("G0", k) is not None
+    _select(fp, "G0 *", k)
+    fp.delete_selected()
+    _select(fp, "G0", 0)  # (the new p1 dropped: nothing left to save)
+    assert mr.refit_rect(float((lo[0] + hi[0]) / 2), float(hi[0]), float(lo[1]), float(hi[1])) == k
+    assert fp.fit_of("G0", k) is None and "F: fit" in fp.tree.topLevelItem(0).child(1).text(3)
+    _select(fp, "G0 *", k)
+    fp.delete_selected()
+    # an unsaved group selected, then Clear: nothing stays selected (V would hide every cloud)
+    gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
+    fp.clear_all()
+    assert fp.selected_name is None and not fp.solo()
+    fp.load_all()
+    _select(fp, "G0")
     # deleted: greyed with its reason, its map gone
     fp.delete_selected()
     assert fp.fit_reason.isVisibleTo(win) and "deleted" in fp.fit_reason.text() and not fp.delta_spin.isEnabled()

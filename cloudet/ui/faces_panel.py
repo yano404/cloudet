@@ -133,7 +133,8 @@ class FacesPanel:
         self.new_planes: dict = {}  # name -> {k: {"members": {scan: plane entry}, "stickers": [...]}} (p1, p2…)
         self.dropped_planes: dict = {}  # name -> saved planes k ≥ 1 deleted, written at Save All
         self.edits: dict = {}  # name -> its δ / LLP set in the FIT card, written at Save All (Fit uses them; D96)
-        self.fits: dict = {}  # (name, k) -> the merged plane's record (after Fit)
+        self.fits: dict = {}  # (name, k) -> the merged plane's record (after Fit), with the inputs it was of;
+        # read through fit_of: a fit of other inputs than the group's now is not shown nor used (review of stage 5)
         # (name, its members before the last P — None for a new group —, "new" | "join"): what < > replace; kept
         # past Save All, as Mark's < > replace the last group made even when it is saved
         self._undo = None
@@ -578,7 +579,7 @@ class FacesPanel:
         return [s for s in (rec or {}).get("scans", []) if s not in out]
 
     def _quality(self, name: str, k: int = 0) -> str:
-        fit = self.fits.get((name, k))
+        fit = self.fit_of(name, k)
         if not fit:
             return "F: fit" + (" · not saved" if self.changed(name) else "")
         if "error" in fit:
@@ -592,8 +593,38 @@ class FacesPanel:
         txt = txt or "ok"
         return txt + (" · not saved" if fit.get("unsaved") else "")
 
+    def fit_inputs(self, name: str, k: int = 0) -> tuple:
+        """What a Fit of ``name``'s plane pk is computed from, by content: its picks not saved, its saved members
+        and settings, the files of its scans' groups, its scans left out, δ / LLP set, its stickers, its planes
+        p1… (made or deleted). A fit is shown and used only while these are the same (fit_of)."""
+        def plane(e) -> tuple:
+            return (int(e.get("n_points") or 0), float(e["d"]), tuple(float(x) for x in e["normal"]))
+
+        pend = self.pending.get(name)
+        new = (self.new_planes.get(name) or {}).get(k)
+        saved = self._saved(name)
+        return (
+            None if pend is None else tuple(sorted((sid, len(pm.indices), plane(pm.plane)) for sid, pm in pend.items())),
+            repr(self.faces.faces.get(name)) if saved else None,
+            repr(sorted((self.faces.settings.get(name) or {}).items())) if saved else None,
+            tuple((sid, self._signatures.get(sid)) for sid in self.group_scans(name)),
+            tuple(sorted(self.excluded_scans(name))),
+            repr(sorted(self.face_settings(name).items())),
+            repr(self.pending_settings.get(name)),
+            None if new is None else (tuple(sorted((sid, plane(e)) for sid, e in new["members"].items())),
+                                      tuple(new.get("stickers") or ())),
+            k in self.dropped_planes.get(name, ()),
+        )
+
+    def fit_of(self, name: str, k: int = 0) -> dict | None:
+        """The fit of ``name``'s plane pk if it is of the group as it is now (else None: F again)."""
+        fit = self.fits.get((name, k))
+        if fit is None or name in self.deleted or fit.get("inputs") != self.fit_inputs(name, k):
+            return None
+        return fit
+
     def _pick_warnings(self, name: str, k: int = 0) -> dict:
-        return {s: pc["why"] for s, pc in ((self.fits.get((name, k)) or {}).get("pick_check") or {}).items()
+        return {s: pc["why"] for s, pc in ((self.fit_of(name, k) or {}).get("pick_check") or {}).items()
                 if pc.get("warn")}
 
     def fill_tree(self) -> None:
@@ -610,6 +641,8 @@ class FacesPanel:
         select = None
         self.plane_colours = {}
         by_plane = self.colour_mode() == COLOUR_PLANES
+        if self.selected_name is not None and self.selected_name not in self.names():  # gone (Load All, Clear…)
+            self.selected_name, self.selected_plane = None, 0
         for name in self.names():
             gone = name in self.deleted
             scans = self.group_scans(name)
@@ -635,7 +668,7 @@ class FacesPanel:
                 top.setFont(0, f)
             chosen = top
             for k in self.plane_numbers(name):
-                fit = self.fits.get((name, k)) or {}
+                fit = self.fit_of(name, k) or {}
                 if fit and "error" not in fit and fit.get("normal") is not None:
                     pl = plane_from_json(fit)
                     n, d = pl.normal, float(pl.d)
@@ -745,6 +778,12 @@ class FacesPanel:
         finally:
             lst.blockSignals(False)
             self._filling = False
+
+    def _commit_typing(self) -> None:
+        """A δ typed and not yet confirmed (the field still has the focus: F, Ctrl+S and a click do not take it)
+        taken before Fit or Save All."""
+        if self.delta_spin is not None:
+            self.delta_spin.interpretText()
 
     def _settings_edited(self) -> None:
         """δ or the LLP use changed in the FIT card: kept until Save All, used by Fit at once; the group's fits
@@ -1063,6 +1102,7 @@ class FacesPanel:
     def save_pending(self) -> None:
         """Ctrl+S / Save All: the deletions, the renames, the groups picked, joined or merged (each a group of its
         name per scan and the name in measure/faces.json), the scans left out, the planes p1… new or deleted."""
+        self._commit_typing()
         if not self.unsaved():
             self.win.status("no group to save")
             return
@@ -1187,7 +1227,7 @@ class FacesPanel:
         e_u, e_v = np.asarray(basis["u"], dtype=np.float64), np.asarray(basis["v"], dtype=np.float64)
         c = np.asarray(basis["center"], dtype=np.float64)
         n_src = np.cross(e_u, e_v)
-        fit = self.fits.get((name, source)) or {}
+        fit = self.fit_of(name, source) or {}
         if fit.get("normal") is not None and np.dot(n_src, fit["normal"]) < 0:
             n_src = -n_src
         T = self.win.review_panel.registered()
@@ -1236,6 +1276,7 @@ class FacesPanel:
     def fit_selected(self) -> None:
         """F: the selected group's planes, each merged over its scans (and its photogrammetry plane): their 1σ
         and χ² — saved or not (changes not saved are used as they are: D95)."""
+        self._commit_typing()
         name = self.selected()
         if name in self.deleted:
             raise UserError(f"{self.shown_name(name)} is deleted (Save All writes it; Delete again keeps it)")
@@ -1244,6 +1285,7 @@ class FacesPanel:
         self.fill_tree()
 
     def fit_all(self) -> None:
+        self._commit_typing()
         for name in self.names():
             if name not in self.deleted:
                 for k in self.plane_numbers(name):
@@ -1304,6 +1346,7 @@ class FacesPanel:
 
         root = self._root()
         models = []
+        inputs = self.fit_inputs(name, k)
         try:
             if self._saved(name) and not self.changed(name):
                 spec, unsaved = face_spec(self.faces, name, k), None
@@ -1313,7 +1356,7 @@ class FacesPanel:
             res = self.win.compute_with_pump(lambda: run_multiscan_reduction(root, recipe, model_out=models,
                                                                              unsaved=unsaved))
         except (KeyError, ValueError, FileNotFoundError) as e:
-            self.fits[(name, k)] = {"error": str(e)}
+            self.fits[(name, k)] = {"error": str(e), "inputs": inputs}
             self.win.status(f"{self.shown_name(name)}/p{k}: {e}")
             return
         rec = dict(res.planes[name])
@@ -1324,6 +1367,7 @@ class FacesPanel:
             L = np.array([1.0, float((c - g["a"]) @ g["eu"]), float((c - g["a"]) @ g["ev"])])
             rec["merge"] = {**(rec.get("merge") or {}), "photo_sigma_um": float(np.sqrt(L @ g["Cy"][-3:, -3:] @ L)) * 1e3}
         rec["unsaved"] = unsaved is not None
+        rec["inputs"] = inputs
         self.fits[(name, k)] = rec
         self.win.status(f"{self.shown_name(name)}/p{k}: {self._quality(name, k)}")
 

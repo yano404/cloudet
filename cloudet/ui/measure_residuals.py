@@ -153,7 +153,7 @@ class ResidualsPanel:
         if self.dock is None or fp.tree is None or self.win.workspace != "measure":
             return
         name, k = fp.selected_name, fp.selected_plane
-        fit = fp.fits.get((name, k)) if name is not None else None
+        fit = fp.fit_of(name, k) if name is not None else None  # of the group as it is now
         gone = name is not None and name in fp.deleted
         if name is None or not fit or "error" in fit or fit.get("normal") is None or gone:
             why = (f"{fp.shown_name(name)} is deleted (Save All writes it)" if gone else
