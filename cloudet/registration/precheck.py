@@ -289,7 +289,9 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
                         left_out=sorted(left.get(s, []), key=scan_order), **kw)
 
     try:
-        a = inp.adjust(params)
+        # the prior σ (every weight scale 1, no VCE): the same whatever solution is in use, and leaving an
+        # observation out never makes a 1σ smaller (with VCE the others' weights rise and every 1σ shrank)
+        a = inp.adjust(params, variance_components=False)
     except UndeterminedScans as e:
         rows = [ties(s, "not tied" if s in e.scans else "?") for s in (x.id for x in inp.scans.enabled())]
         return PreCheck(False, str(e), rows, [], tuple(e.scans), ref)

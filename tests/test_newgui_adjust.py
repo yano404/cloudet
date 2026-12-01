@@ -140,7 +140,8 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     t = w.precheck_view.table
     cells = [t.item(i, 0).text() for i in range(t.rowCount())]
     assert set(cells[:3]) == {"a", "b", "c"} and cells[2] == "a" and "overlaps" in cells  # largest 1σ first
-    assert t.horizontalHeaderItem(1).text() == "1σ µm" and t.item(2, 1).text() == ""  # the fixed scan: none
+    assert t.horizontalHeaderItem(1).text() == "1σ µm (prior σ)" and t.item(2, 1).text() == ""  # fixed: none
+    assert "1σ with the prior σ (before VCE)" in w.precheck_view.head.text()
     assert "Adjust can run" in w.precheck_view.head.text()
     i = cells.index("a–b")
     assert t.item(i, 4).text().startswith(("holds: normal of face A", "1 face ("))
@@ -735,3 +736,18 @@ def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(adjusted, 
     _wait(qapp, lambda: not w.jobs)
     assert "Adjust now: not used (setting: ICP overlaps off)" in w.card.text()
     assert "*" not in w.card.text() and "press Adjust" not in w.card.text()
+
+
+
+def test_leaving_an_overlap_out_never_makes_a_precheck_sigma_smaller(project):
+    from cloudet.project.store import load_settings
+    from cloudet.registration.edge_exclusions import add_edge_exclusion
+    from cloudet.registration.precheck import precheck
+
+    params = load_settings(project).registration
+    before = {r.scan: r.t_std_um for r in precheck(project, params, face_cache={}).scans}
+    add_edge_exclusion(project, "a", "c", "", reason_required=False)
+    after = {r.scan: r.t_std_um for r in precheck(project, params, face_cache={}).scans}
+    moved = {s: (before[s], after[s]) for s in before if before[s] is not None}
+    assert all(b2 >= b1 - 1e-9 for b1, b2 in moved.values()), moved  # the prior σ: never smaller
+    assert any(b2 > b1 + 1e-6 for b1, b2 in moved.values())  # and some larger

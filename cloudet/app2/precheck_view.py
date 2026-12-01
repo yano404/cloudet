@@ -20,7 +20,7 @@ class PrecheckView(QWidget):
         self.head = QLabel("<b>Pre-check — before adjusting</b>")
         lay.addWidget(self.head)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["scan", "1σ µm", "change", "to the world", "linked to other scans by"])
+        self.table.setHorizontalHeaderLabels(["scan", "1σ µm (prior σ)", "change", "to the world", "linked to other scans by"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
@@ -57,9 +57,12 @@ class PrecheckView(QWidget):
         used = kinds_text({"used_observations": observation_kinds(params)})
         verdict = (f"✓ all {len(pc.scans)} scans determined · Adjust can run" if pc.ok else
                    f"<span style='color:#b00020'>✗ Adjust stopped: {pc.reason}</span>")
-        self.head.setText(f"<b>Pre-check — before adjusting</b> · {used} · frame: {pc.reference}<br>{verdict}")
+        self.head.setText(f"<b>Pre-check — before adjusting</b> · {used} · frame: {pc.reference} · "
+                          f"<b>1σ with the prior σ (before VCE)</b><br>{verdict}")
         self.foot.setText("1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
-                          "and settings as Adjust would (nothing saved; weights as it would estimate them). Largest "
+                          "and settings with the prior σ (every weight scale 1, before VCE; nothing saved): it does not "
+                          "depend on any solution, and leaving an observation out never makes it smaller. The 1σ after "
+                          "Adjust (weights estimated) is in ② of the summary. Largest "
                           "first; no mark of \"weak\": the goal is judged on the measured quantities in Measure. Change: since the "
                           "Pre-check before (for other settings or inputs; empty: no change). "
                           "Overlaps: their faces as R3 finds them (the ICP's thinned clouds), the 1σ along each face's "
