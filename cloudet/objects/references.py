@@ -207,7 +207,7 @@ def load_references(root: str | Path) -> References | None:
 @dataclass(frozen=True)
 class RowCheck:
     row: int  # 1-based, the header is row 1
-    level: str  # "error" (the row is not taken) | "notice"
+    level: str  # "error" (the row is not taken) | "notice" | "info" (said, not counted as a notice)
     text: str
 
 
@@ -229,12 +229,18 @@ def _num(s: str) -> float:
     return v
 
 
-def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") -> tuple[References, list[RowCheck]]:
+def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "",
+                 default_sigma_mm: float | None = None) -> tuple[References, list[RowCheck]]:
     """A table as reference points, and the checks of its rows (rows with an error are not taken). With a scan
     column: observations per scan; without: world positions (used as ``none`` until a person chooses). σ (or
     sx, sy, sz) gives a diagonal covariance; without it the covariance is not in the file (None).
     ``scans``: the project's scans (an unknown one is an error); ``known_ids``: names something else carries
-    (markers, Mark's points) — an ID among none of them is said."""
+    (markers, Mark's points) — an ID among none of them is said.
+
+    ``default_sigma_mm`` (the σ an observation without its own takes: markers.json's ``sigma_mm``): given, an
+    observation per scan without σ is told as ``info`` ("σ: file default …", not a notice: it is how the file is
+    meant to be read), and one with σ different per axis (sx, sy, sz, or "a / b / c") is an error on that row
+    (markers.json holds one σ per observation). Not given: both as before (a notice "no σ"; per axis kept)."""
     if isinstance(text_or_path, Path) or (isinstance(text_or_path, str) and "\n" not in text_or_path
                                            and Path(text_or_path).is_file()):
         p = Path(text_or_path)
@@ -271,7 +277,12 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") ->
             continue
         cov = None
         try:
-            if cell(r, "sigma"):
+            if default_sigma_mm is not None and "/" in cell(r, "sigma"):  # per axis, as the table writes one ("a / b / c")
+                parts = [t.strip() for t in cell(r, "sigma").split("/")]
+                if len(parts) != 3:
+                    raise ValueError(cell(r, "sigma"))
+                sig = [_num(t) for t in parts]
+            elif cell(r, "sigma"):
                 sig = [_num(cell(r, "sigma"))] * 3
             elif any(cell(r, k) for k in ("sx", "sy", "sz")):
                 if not all(cell(r, k) for k in ("sx", "sy", "sz")):
@@ -288,6 +299,10 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") ->
             checks.append(RowCheck(i, "error", f"{name}: σ is not a number of 0 or more"))
             continue
         scan = cell(r, "scan") if per_scan else None
+        if per_scan and default_sigma_mm is not None and cov is not None and len(set(np.diag(cov))) > 1:
+            checks.append(RowCheck(i, "error", f"{name}: σ differs per axis ({' / '.join(f'{v:g}' for v in np.sqrt(np.diag(cov)))}); "
+                                               "markers.json holds one σ per observation: give one σ"))
+            continue
         if per_scan and not scan:
             checks.append(RowCheck(i, "error", f"{name}: no scan"))
             continue
@@ -303,7 +318,9 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "") ->
             checks.append(RowCheck(i, "error", f"{name}: unknown scan {scan!r}"))
             continue
         seen.add(key)
-        if cov is None:
+        if cov is None and per_scan and default_sigma_mm is not None:
+            checks.append(RowCheck(i, "info", f"{name}: σ: file default {default_sigma_mm:g} mm"))
+        elif cov is None:
             checks.append(RowCheck(i, "notice", f"{name}: no σ (its covariance is not in the file)"))
         if known_ids is not None and name not in known_ids:
             checks.append(RowCheck(i, "notice", f"{name}: tied to no marker or Mark point"))

@@ -174,7 +174,6 @@ def _run_photogrammetry(argv: list[str]) -> int:
     from cloudet.project.store import load_settings
     from cloudet.registration.photogrammetry import (
         PhotoSet,
-        describe_photogrammetry,
         load_photogrammetry,
         match_project,
         photogrammetry_path,
@@ -191,7 +190,9 @@ def _run_photogrammetry(argv: list[str]) -> int:
             points = read_photogrammetry_csv(args.file, units=units)
             old = load_photogrammetry(project)
             path = save_photogrammetry(project, PhotoSet(points))
-            lines = describe_photogrammetry(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
+            from cloudet.objects.photo_table import import_notes
+
+            lines = import_notes(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
             print(f"read {lines[0]} into {path}" + (f" (replaced {len(old.points)})" if old is not None else ""))
             for line in lines[1:]:
                 print(f"  {line}")

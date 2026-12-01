@@ -191,12 +191,15 @@ def _point_from_json(d: dict, index: int, unit: float) -> PhotoPoint:
         raise ValueError(f"points[{index}]: {e}") from e
 
 
-def save_photogrammetry(root: str | Path, points: PhotoSet) -> Path:
-    """Write ``registration/photogrammetry.json`` (mm, atomic); return its path."""
+def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | None = None) -> Path:
+    """Write ``registration/photogrammetry.json`` (mm, atomic); return its path. ``edits``: the hand edits of the
+    points (the table's record: when, the value before; not read by the adjustment), kept in the file."""
     doc: dict = {"version": PHOTOGRAMMETRY_VERSION, "units": "mm"}
     if points.sigma_mm is not None:
         doc["sigma_mm"] = float(points.sigma_mm)
     doc["points"] = [_point_to_json(p) for p in points.points]
+    if edits:
+        doc["edits"] = list(edits)
     return write_json_atomic(photogrammetry_path(root), doc)
 
 

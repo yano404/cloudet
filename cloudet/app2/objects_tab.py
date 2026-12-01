@@ -35,7 +35,7 @@ from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["ChangeMatchDialog", "CreateObjectsDialog", "ObjectsTab"]
 
-ORANGE, GREY, PURPLE = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed")
+ORANGE, GREY, PURPLE, BROWN = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed"), QColor("#92400e")
 
 
 class CreateObjectsDialog(QDialog):
@@ -155,6 +155,7 @@ class ObjectsTab:
         self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
         self.objs = None
+        self.refs = None
         self.worker = None
         self._jobs = OneAtATime(self._start)
         self._serial = 0
@@ -181,6 +182,7 @@ class ObjectsTab:
             self.tree.clear()
             self.items = {}
             self.tree.addTopLevelItem(QTreeWidgetItem(["(no objects yet)", ""]))
+            self.add_references()
             self.summary.setText("")
             self.win.set_card("<b>OBJECTS</b><br>Not typed: an object is the faces that were seen. Chamber, floor and "
                               "rail are objects too (New object…). Create objects from names makes them from the "
@@ -223,7 +225,8 @@ class ObjectsTab:
             item.setData(0, Qt.UserRole, node.data)
             item.setToolTip(0, node.tip or node.label)
             item.setToolTip(1, node.tip or node.info)
-            colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE}.get(node.flag)
+            colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE,
+                      "faces.json": BROWN}.get(node.flag)
             if colour is not None:
                 for c in (0, 1):
                     item.setForeground(c, QBrush(colour))
@@ -237,6 +240,7 @@ class ObjectsTab:
         for n in top:
             add(None, n)
         t.blockSignals(False)
+        self.add_references()
         self.summary.setText(summary.text())
         if cur is not None and tuple(cur) in self.items:
             it = self.items[tuple(cur)]
@@ -244,10 +248,116 @@ class ObjectsTab:
             it.parent() and it.parent().setExpanded(True)
         self.win.status(summary.text())
 
+    # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
+
+    def add_references(self) -> None:
+        """The tree's last section (layout design 12-01 evening): REFERENCE POINTS › Cones › each cone › each scan's
+        observation (that scan's frame). Read each time (cheap; either window may have saved cones)."""
+        from cloudet.objects.reference_points import load_reference_points, sigma_text
+
+        t = self.tree
+        try:
+            self.refs = load_reference_points(self.win.project_root)
+        except (OSError, ValueError) as e:
+            self.refs = None
+            t.addTopLevelItem(QTreeWidgetItem([f"REFERENCE POINTS: cannot be read ({e})", ""]))
+            return
+        t.blockSignals(True)
+        head = QTreeWidgetItem(["REFERENCE POINTS", ""])
+        head.setFlags(Qt.ItemIsEnabled)
+        head.setForeground(0, QBrush(GREY))
+        t.addTopLevelItem(head)
+        pts = self.refs.references.points
+        names = [p.name for p in pts]
+        span = f"{names[0]}…{names[-1]}" if len(names) > 1 else (names[0] if names else "none")
+        worlds = sum(1 for p in pts if p.world is not None)
+        cones = QTreeWidgetItem([f"Cones {span}", f"{len(pts)} · world: {worlds or 'none'}"])
+        cones.setData(0, Qt.UserRole, ("cones",))
+        self.items[("cones",)] = cones
+        for p in pts:
+            scans = " · ".join(o.scan for o in p.observations)
+            it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
+            it.setData(0, Qt.UserRole, ("cone", p.name))
+            self.items[("cone", p.name)] = it
+            for o in p.observations:
+                sig = sigma_text(o.covariance)
+                ch = QTreeWidgetItem([f"{o.scan} · probe", ("" if o.use else "not used · ")
+                                      + (f"σ {sig}" if sig else "σ: file default")])
+                ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
+                if not o.use:
+                    ch.setForeground(0, QBrush(GREY))
+                it.addChild(ch)
+                self.items[("cone_obs", p.name, o.scan)] = ch
+            cones.addChild(it)
+        t.addTopLevelItem(cones)
+        t.blockSignals(False)
+        if self.refs.notes:
+            self.summary.setText((self.summary.text() + "\n" if self.summary.text() else "") + "\n".join(self.refs.notes))
+
+    def _cone_card(self, data) -> None:
+        from cloudet.objects.reference_points import sigma_text
+
+        st = self.refs
+        dflt = st.default_sigma_mm
+        if data[0] == "cones":
+            pts = st.references.points
+            n_obs = sum(len(p.observations) for p in pts)
+            multi = sum(1 for p in pts if len({o.scan for o in p.observations}) >= 2)
+            self.win.set_card(f"<b>CONES</b> · REFERENCE POINTS<br>{len(pts)} cones · {n_obs} probe values per scan · "
+                              f"{multi} in ≥ 2 scans<br>world coordinates: none (estimated from the scans)<br>σ obs: "
+                              f"{'—' if dflt is None else f'{dflt:g} mm'} (file default) unless a row has its own",
+                              [("Edit in table…", lambda: self.win.inputs.edit_table("cones"), "The probe values' table")])
+            self.win.table.select_keys([("cone", o.scan, p.name) for p in pts for o in p.observations])
+            self.win.view3d.show_focus(None)
+            return
+        p = st.references.point(data[1])
+        scan = data[2] if data[0] == "cone_obs" else None
+        w = "none — estimated from the scans" if p.world is None else (
+            f"({p.world.xyz[0]:.3f}, {p.world.xyz[1]:.3f}, {p.world.xyz[2]:.3f}) · used as {p.world.use}")
+        obs = next((o for o in p.observations if o.scan == scan), p.observations[0] if p.observations else None)
+        sig = "" if obs is None else sigma_text(obs.covariance)
+        sig = f"{sig} mm (this row)" if sig else (f"{dflt:g} mm (file default)" if dflt is not None else "not given")
+        src = "" if obs is None else f"<br>source: {obs.source or '—'}" + (f" · {obs.note}" if obs.note else "")
+        xyz = "" if obs is None or scan is None else (f"<br>{scan}: ({obs.xyz[0]:.3f}, {obs.xyz[1]:.3f}, "
+                                                       f"{obs.xyz[2]:.3f}) in its own frame")
+        key = None if obs is None else ("cone", obs.scan, p.name)
+        self.win.set_card(f"<b>{p.name}</b> · REFERENCE POINT<br>World: {w}<br>Use world as: none (fixed / with σ / "
+                          f"start only: not yet)<br>Observations: {', '.join(o.scan for o in p.observations) or '—'} "
+                          f"(arm probe, each scan's frame){xyz}<br>σ obs: {sig}{src}",
+                          [("Edit in table…", lambda: self.win.inputs.edit_table("cones", key),
+                            "The probe values' table, at this row")] if key else [])
+        self.win.table.select_keys([("cone", o.scan, p.name) for o in p.observations])
+        self._focus_cone(p, scan)
+
+    def _focus_cone(self, p, scan) -> None:
+        """Every scan's observation of the cone, registered, in the scan's colour (``scan``'s in orange)."""
+        import numpy as np
+
+        v = self.win.view3d
+        T = v.registered()
+        pts, scans, missing = [], [], []
+        for o in p.observations:
+            M = T.get(o.scan)
+            if M is None:
+                missing.append(o.scan)
+                continue
+            x = M[:3, :3] @ np.asarray(o.xyz, float) + M[:3, 3]
+            pts.append((x, (1.0, 0.55, 0.0) if o.scan == scan else v.colour(o.scan), f"{p.name} · {o.scan}"))
+            scans.append(o.scan)
+        lines = [(pts[0][0], q[0]) for q in pts[1:]] if len(pts) >= 2 else []
+        v.show_focus({"scans": scans, "points": pts, "lines": lines, "fit": "points",
+                      "label": f"reference point {p.name}" + (f" (not registered: {', '.join(missing)})" if missing else "")})
+
     # ---------------------------------------------------------------- the card
 
     def selected(self, item) -> None:
         data = None if item is None else item.data(0, Qt.UserRole)
+        if data and data[0] in ("cones", "cone", "cone_obs"):
+            try:
+                self._cone_card(data)
+            except KeyError:
+                self.win.set_card("the reference points are being read again …")
+            return
         if not data or self.objs is None:
             return
         try:
@@ -291,13 +401,32 @@ class ObjectsTab:
                    f"{pair.state} pair with {pair.marker}" + (f", {pair.distance_mm:.2f} mm" if pair.distance_mm
                                                               is not None else "")
                    + (f"<br>note: {pair.note}" if pair.note else ""))
-            self.win.set_card(f"<b>{name}</b> · PHOTOGRAMMETRY POINT<br>on {f.name if f else '—'}<br>{how}",
-                              [("Move to face…", lambda: self.ask_move_photo(name), "This sticker belongs to another face"),
-                               ("Change…", lambda: self.ask_change(name), "Link to a sticker, exclude, use again, unlink "
-                                                                          "(a reason is required)")])
+            self.win.set_card(f"<b>{name}</b> · PHOTOGRAMMETRY POINT<br>on {f.name if f else '—'}<br>"
+                              f"{self._photo_values(name)}{how}",
+                              [("Edit in table…", lambda: self.win.inputs.edit_table("photogrammetry", ("photo", name)),
+                                "The photogrammetry table, at this row"),
+                               ("Move to face…", lambda: self.ask_move_photo(name), "This sticker belongs to another face"),
+                               ("Change match…", lambda: self.ask_change(name), "Link to a sticker, exclude, use again, "
+                                                                                "unlink (a reason is required)")])
+            self.win.table.select_keys([("photo", name)])
             self._focus_photo(name, pair)
         elif kind == "obs":
             self.win.set_card(f"<b>{data[2]}</b> in {data[1]} (that scan's frame)")
+
+    def _photo_values(self, name: str) -> str:
+        """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""
+        from cloudet.app2.observations import _photo_sigma
+        from cloudet.registration.photogrammetry import load_photogrammetry
+
+        try:
+            pts = load_photogrammetry(self.win.project_root)
+        except (OSError, ValueError):
+            return ""
+        p = None if pts is None else pts.get(name)
+        if p is None:
+            return ""
+        return (f"XYZ {p.xyz[0]:.3f}, {p.xyz[1]:.3f}, {p.xyz[2]:.3f} (photogrammetry frame)<br>σ "
+                f"{_photo_sigma(p, pts.sigma_mm, self.win.settings.registration)}<br>")
 
     def _pair(self, name):
         from cloudet.registration.photogrammetry import load_matches

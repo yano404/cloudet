@@ -218,6 +218,11 @@ def parse_rows(text: str, *, source: str = "pasted") -> tuple[list[dict], bool]:
                "note": cell("note"), "source": f"{source}:{first + k}" if source != "pasted" else "pasted"}
         if not per_scan:
             row.update(sx=cell("sx") or cell("sigma"), sy=cell("sy") or cell("sigma"), sz=cell("sz") or cell("sigma"))
+        elif not row["sigma"] and any(cell(k) for k in ("sx", "sy", "sz")):
+            # σ per axis in a file of probe values: one σ when they agree; else kept as written ("a / b / c"),
+            # which the row's check refuses when read (markers.json holds one σ per observation)
+            axes = [cell(k) for k in ("sx", "sy", "sz")]
+            row["sigma"] = axes[0] if len(set(axes)) == 1 else " / ".join(axes)
         out.append(row)
     return out, per_scan
 
@@ -243,14 +248,17 @@ def _csv(rows: list[dict], columns) -> str:
 
 
 def check_rows(rows: list[dict], scans, *, world: References | None = None, sticker_names=frozenset(),
-               also: References | None = None) -> tuple[References, list[RowCheck]]:
+               also: References | None = None, default_sigma_mm: float | None = None) -> tuple[References, list[RowCheck]]:
     """The probe-value rows as observations, and every row's checks (``RowCheck.row``: the row's index in
     ``rows``; a row with an error is not taken). ``world``: the points' world positions (a point with one is
     tied); ``sticker_names``: names a sticker carries (an ID among them is tied); ``also``: observations kept
-    beside the rows (an import's: the project's others), which tie them too."""
+    beside the rows (an import's: the project's others), which tie them too. ``default_sigma_mm``: markers.json's
+    σ for an observation without one (:func:`import_table`: a row without σ is then told, not a notice; one with σ
+    per axis is an error on that row)."""
     if not rows:
         return References(), []
-    refs, checks = import_table(_csv(rows, OBS_COLUMNS), scans=scans, source="table")
+    refs, checks = import_table(_csv(rows, OBS_COLUMNS), scans=scans, source="table",
+                                default_sigma_mm=default_sigma_mm)
     checks = [RowCheck(c.row - 2, c.level, c.text) for c in checks]
     bad = {c.row for c in checks if c.level == "error"}
     for i, r in enumerate(rows):

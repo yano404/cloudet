@@ -288,24 +288,43 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.frame_label.text()
     assert "converged" in w.summary.solution.text() and "overlaps left out: 0" in w.summary.solution.text()
     assert "cones 1.030" in w.summary.weights.text() and "ICP overlaps 0.890" in w.summary.weights.text()
-    assert w.table.table.rowCount() == 2  # one cone, one overlap
+    kinds = [w.table.table.item(i, 0).text() for i in range(w.table.table.rowCount())]
+    assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
     w.table.set_kind("ICP overlap")
-    assert w.table.table.rowCount() == 1 and w.table.table.item(0, 1).text() == "scan_1 ↔ scan_2"
+    assert w.table.table.rowCount() == 1 and w.table.table.item(0, 1).text() == "1 ↔ 2"  # short, whole
+    assert w.table.table.item(0, 4).text() == "—"  # an overlap has no prior σ of a point
+    assert not w.table.input_buttons["Edit table…"][0].isVisibleTo(w)  # ICP overlaps: no input here
+    w.table.set_kind("cone")
+    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.table.input_buttons.items()}
+    assert vis == {"Edit table…": True, "Import…": True, "Read file…": False}
+    assert w.table.table.item(0, 4).text() == "0.03 (file default)"
+    w.table.set_kind("photogrammetry")
+    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.table.input_buttons.items()}
+    assert vis == {"Edit table…": True, "Import…": False, "Read file…": True}
+    w.table.set_kind("sticker")
+    assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
+    assert "σ obs / √(weight scale)" in w.table.caption.text()
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.other_page and "current window" in w.other_page.text()
     w.set_workspace("register")
-    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Reference points", "Scans", "Runs"]
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Scans", "Runs"]
 
 
-def test_reference_points_are_the_original_tab_in_the_new_window(window):
+def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
     w = window
-    w.tabs.setCurrentWidget(w.refs_tab.page)
-    assert w.refs_tab.ref_tree.topLevelItemCount() == 1
-    assert "1 points · 2 probe values per scan" in w.card.text()
-    item = w.refs_tab.ref_tree.topLevelItem(0).child(0)
-    w.refs_tab.ref_tree.setCurrentItem(item)
+    w.tabs.setCurrentWidget(w.objects_tab.page)
+    tab = w.objects_tab
+    assert ("cones",) in tab.items and ("cone", "T1") in tab.items
+    tab.tree.setCurrentItem(tab.items[("cones",)])
+    assert "1 cones · 2 probe values per scan" in w.card.text()
+    tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
+    assert "REFERENCE POINT" in w.card.text() and "0.03 mm (file default)" in w.card.text()
     assert w.view3d.focus is not None and len(w.view3d.focus["points"]) == 2  # both scans' T1, registered
-    assert "REFERENCE POINT" in w.card.text()
+    assert sorted(w.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
+    opened = []
+    w.run_dialog = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0
+    w.card_button["Edit in table…"].click()
+    assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
 
 
 def _wait(qapp, cond, timeout=30.0):
@@ -407,19 +426,21 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
 
 
 def test_the_window_saves_reference_points_only_over_what_it_read(window):
+    from cloudet.app2.table_dialog import TableDialog
     from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
     from cloudet.ui.errors import UserError
 
     w = window
-    w.tabs.setCurrentWidget(w.refs_tab.page)
-    state = w.refs_tab._state
+    dlg = TableDialog(w, w.inputs, "cones")
+    rows = dlg.cones.rows()
+    rows[0]["x"] = "1.5"
+    dlg.cones.set_rows(rows)
     ms = load_markers(w.project_root)
     save_markers(w.project_root, MarkerSet(ms.observations + [Observation("scan_2", "T2", (5.0, 5.0, 5.0))],
                                            sigma_mm=ms.sigma_mm))
     with pytest.raises(UserError, match="changed since"):
-        w.refs_tab._save(state.references)
-    assert "T2" in {o.marker for o in load_markers(w.project_root).observations}
-    assert any(p.name == "T2" for p in w.refs_tab._state.references.points)  # read again, shown
+        dlg.save()
+    assert "T2" in {o.marker for o in load_markers(w.project_root).observations}  # the other window's cone kept
 
 
 def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(window, qapp, monkeypatch):

@@ -35,15 +35,6 @@ WORKSPACES = ("mark", "register", "measure")
 CARD_STYLE = "QLabel#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; padding: 6px; }"
 
 
-class _NoMarkHere:
-    """What the reused Reference points tab asks of Mark: this window has no Mark yet (nothing pending)."""
-
-    _mk_manual_pending = None
-
-    def _markers_refresh(self, reload_disk: bool = False) -> None:
-        pass
-
-
 class NewWindow(QMainWindow):
     def __init__(self, project_dir: str | Path):
         super().__init__()
@@ -58,7 +49,6 @@ class NewWindow(QMainWindow):
         self.settings = None
         self.transforms: dict = {}
         self.registration_doc: dict | None = None
-        self.scans_panel = _NoMarkHere()
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE)
@@ -72,7 +62,6 @@ class NewWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.view3d = View3D(self)
-        self.review_panel = self.view3d  # the reused tabs reach the 3D view by this name
         self.register_page = self._build_register()
         self.other_page = QLabel("")
         self.other_page.setAlignment(Qt.AlignCenter)
@@ -113,9 +102,9 @@ class NewWindow(QMainWindow):
         return row
 
     def _build_register(self) -> QWidget:
+        from cloudet.app2.inputs import Inputs
         from cloudet.app2.objects_tab import ObjectsTab
         from cloudet.app2.panels import ObservationsTable, SummaryPanel
-        from cloudet.app2.refs_tab import RefsTab
         from cloudet.app2.scans_tab import ScansTab
 
         split = QSplitter(Qt.Horizontal)
@@ -123,14 +112,13 @@ class NewWindow(QMainWindow):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
+        self.inputs = Inputs(self)
         self.objects_tab = ObjectsTab(self)
-        self.refs_tab = RefsTab(self)
         self.scans_tab = ScansTab(self)
         runs = QLabel("Runs: the runs' history (parent and trials, which one Measure uses) comes in a later stage.")
         runs.setWordWrap(True)
         runs.setAlignment(Qt.AlignTop)
         self.tabs.addTab(self.objects_tab.page, "Objects")
-        self.tabs.addTab(self.refs_tab.page, "Reference points")
         self.tabs.addTab(self.scans_tab.page, "Scans")
         self.tabs.addTab(runs, "Runs")
         self.tabs.currentChanged.connect(lambda _i: self.guard(self.on_tab))
@@ -195,7 +183,7 @@ class NewWindow(QMainWindow):
         page = self.tabs.currentWidget()
         self.show_centre(None)
         self.view3d.show_focus(None)
-        for tab in (self.objects_tab, self.refs_tab, self.scans_tab):
+        for tab in (self.objects_tab, self.scans_tab):
             if tab.page is page:
                 tab.shown()
                 return
@@ -285,6 +273,20 @@ class NewWindow(QMainWindow):
             box.setAttribute(Qt.WA_DeleteOnClose)
             box.open()
             return False
+
+    def inputs_changed(self) -> None:
+        """An input saved (the cones, the photogrammetry, the objects, the matches): everything that shows it is
+        read again."""
+        self.refresh_from_disk()
+        if self.tabs.currentWidget() is self.objects_tab.page:
+            self.objects_tab.refresh()
+
+    def ask_open_file(self, title: str, filters: str) -> str:
+        """A file to read ("" when none is chosen); tests answer it."""
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getOpenFileName(self, title, str(self.project_root or ""), filters)
+        return path
 
     def run_dialog(self, dlg) -> int:
         """Every dialog of the new window goes through here (tests answer it)."""

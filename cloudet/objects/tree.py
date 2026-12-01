@@ -134,6 +134,12 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None) -> tuple[
             n.info = (text + (" · " + n.info if n.info else ""))
         elif (f.made or {}).get("by") == "split":
             n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")
+        elif (f.made or {}).get("by") == "faces.json":  # a name of the old faces.json in no face: kept as written
+            n.flag = "faces.json"
+            n.label = f"{f.name}  [faces.json]"
+            n.info = "from faces.json · no stickers, no known name" + (" · " + n.info if n.info else "")
+            n.tip = ("a name of measure/faces.json that went to no face (no stickers, not a known name): kept as it "
+                     "is, not renamed by a guess; move it to an object by hand")
         n.children = [photo_node(nm) for nm in f.photo]
         if not f.photo:
             n.children = [Node("(no photogrammetry)", "", data=("face", f.id))]
