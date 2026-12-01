@@ -242,3 +242,28 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     assert rows and objs is not None
     assert {o.id for o in objs.objects} >= {"B1", "BOX"}  # made from the names just read
     assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}
+
+
+def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_as_before(window):
+    from PySide6.QtCore import Qt
+
+    from cloudet.app2.table_dialog import TableDialog
+    from cloudet.objects.reference_points import parse_rows
+
+    w = window
+    dlg = TableDialog(w, w.inputs, "cones")
+    t = dlg.cones.table
+    assert t.horizontalHeaderItem(0).text() == "use" and dlg.photo.table.horizontalHeaderItem(0).text() == "use"
+    assert dlg.world_table.horizontalHeaderItem(0).text() == "use"
+    text = "scan_1\tT9\t1.5\t2.5\t3.5\t0.04\tfalse\tcone\tby hand\nscan_2\tT9\t1.6\t2.5\t3.5\t\ttrue\tcone\t"
+    before, _ = parse_rows(text, source="pasted")  # the order of rows without a header: unchanged
+    n0 = t.rowCount()
+    dlg.add_text("cones", text, source="pasted")
+    got = dlg.cones.rows()[n0:]
+    keys = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
+    assert [{k: r[k] for k in keys} for r in got] == [{k: r[k] for k in keys} for r in before]
+    assert t.item(n0, 0).checkState() == Qt.Unchecked and t.item(n0 + 1, 0).checkState() == Qt.Checked
+    assert t.item(n0, 1).text() == "scan_1" and t.item(n0, 2).text() == "T9"
+    t.item(n0, 0).setCheckState(Qt.Checked)  # ticked by hand: the row reads use true, marked typed
+    r = dlg.cones.rows()[n0]
+    assert r["use"] == "true" and r["source"].startswith("typed")

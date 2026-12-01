@@ -34,11 +34,13 @@ __all__ = ["KINDS", "TableDialog"]
 
 KINDS = ("photogrammetry", "world", "cones")  # the tabs, in order
 RED, ORANGE, GREY = QColor("#b00020"), QColor("#b45309"), QColor(120, 120, 120)
-PHOTO_HEADERS = ("name", "X", "Y", "Z", "σX", "σY", "σZ", "use", "note", "source", "check")
-PHOTO_KEYS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
-CONE_HEADERS = ("scan", "ID", "x", "y", "z", "σ", "use", "class", "note", "source", "check")
-CONE_KEYS = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
-WORLD_HEADERS = ("ID", "X", "Y", "Z", "σX", "σY", "σZ", "use")
+# use first, a check box (12-02); the order of pasted rows and of files without a header is not this one: it is
+# parse_rows's (scan, ID, x, y, z, σ, use, class, note), unchanged
+PHOTO_HEADERS = ("use", "name", "X", "Y", "Z", "σX", "σY", "σZ", "note", "source", "check")
+PHOTO_KEYS = ("use", "name", "x", "y", "z", "sx", "sy", "sz", "note")
+CONE_HEADERS = ("use", "scan", "ID", "x", "y", "z", "σ", "class", "note", "source", "check")
+CONE_KEYS = ("use", "scan", "id", "x", "y", "z", "sigma", "class", "note")
+WORLD_HEADERS = ("use", "ID", "X", "Y", "Z", "σX", "σY", "σZ")
 
 
 class _Grid:
@@ -55,10 +57,18 @@ class _Grid:
         self._on_change = on_change
         self._extra: list[dict] = []  # per row: what is kept beside the text (the source, the point, …)
 
+    def _cell(self, i: int, j: int, k: str) -> str:
+        it = self.table.item(i, j)
+        if it is None:
+            return ""
+        if k == "use":
+            return "true" if it.checkState() == Qt.Checked else "false"
+        return it.text().strip()
+
     def rows(self) -> list[dict]:
         out = []
         for i in range(self.table.rowCount()):
-            r = {k: (self.table.item(i, j).text().strip() if self.table.item(i, j) else "") for j, k in enumerate(self.keys)}
+            r = {k: self._cell(i, j, k) for j, k in enumerate(self.keys)}
             r.update(self._extra[i])
             out.append(r)
         return out
@@ -73,7 +83,14 @@ class _Grid:
             i = t.rowCount()
             t.insertRow(i)
             for j, k in enumerate(self.keys):
-                t.setItem(i, j, QTableWidgetItem(str(r.get(k, ""))))
+                if k == "use":  # a check box
+                    it = QTableWidgetItem("")
+                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+                    on = str(r.get(k, "true")).strip().lower() not in ("false", "0", "no", "n", "f", "off")
+                    it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+                    t.setItem(i, j, it)
+                else:
+                    t.setItem(i, j, QTableWidgetItem(str(r.get(k, ""))))
             extra = {k: v for k, v in r.items() if k not in self.keys}
             extra.setdefault("source", "typed")
             self._extra.append(extra)
@@ -239,7 +256,12 @@ class TableDialog(QDialog):
         rows = world_rows(self.world)
         self.world_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            for j, k in enumerate(("id", "x", "y", "z", "sx", "sy", "sz", "use")):
+            use = QTableWidgetItem("")  # used (fixed / with σ / start only) or not (none: estimated); shown only
+            use.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            use.setCheckState(Qt.Unchecked if r["use"] == "none" else Qt.Checked)
+            use.setToolTip(f"world position used as {r['use']}")
+            self.world_table.setItem(i, 0, use)
+            for j, k in enumerate(("id", "x", "y", "z", "sx", "sy", "sz"), start=1):
                 self.world_table.setItem(i, j, QTableWidgetItem(str(r[k])))
 
     def grid(self, kind: str) -> _Grid:
