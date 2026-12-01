@@ -75,6 +75,9 @@ from pathlib import Path
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
 __all__ = [
+    "ChangedMeanwhile",
+    "manual_digest",
+    "manual_digest_now",
     "migrate_markers_doc",
     "DEFAULT_CLASS",
     "MARKERS_DIR",
@@ -328,6 +331,27 @@ def markers_doc(markers: MarkerSet) -> dict:
 def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
     """Write ``<project>/registration/markers.json`` (atomic); return its path."""
     return write_json_atomic(markers_path(project_dir), markers_doc(markers))
+
+
+class ChangedMeanwhile(ValueError):
+    """markers.json's hand-entered observations (the cones) are not the ones the state being saved was read from
+    (another window saved meanwhile): nothing is written, so what that writer added is not dropped."""
+
+
+def manual_digest(observations) -> str:
+    """The digest of hand-entered (non-sticker) observations as markers.json holds them (order kept: the file's):
+    the fingerprint a save compares with the file before writing (both windows use it)."""
+    import hashlib
+    import json
+
+    doc = markers_doc(MarkerSet(list(observations)))["observations"]
+    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+
+
+def manual_digest_now(project_dir: str | Path) -> str:
+    """:func:`manual_digest` of the hand-entered observations markers.json holds now."""
+    ms = load_markers(project_dir)
+    return manual_digest([o for o in ms.observations if o.kind != "sticker"] if ms is not None else [])
 
 
 def load_markers(project_dir: str | Path) -> MarkerSet | None:

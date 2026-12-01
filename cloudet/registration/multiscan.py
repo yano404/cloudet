@@ -502,9 +502,18 @@ def write_markers(root: str | Path, markers: MarkerSet) -> Path:
     return save_markers(root, markers)
 
 
-def export_markers(root: str | Path, merged: StickerMerge) -> Path:
+def export_markers(root: str | Path, merged: StickerMerge, *, based_on: str | None = None) -> Path:
     """Save ``merged.markers`` of :func:`sticker_table`: the stickers of the
-    exported scans replaced, with the hand-entered markers it was given."""
+    exported scans replaced, with the hand-entered markers it was given.
+
+    ``based_on``: the fingerprint (:func:`cloudet.registration.markers.manual_digest`) of markers.json's
+    hand-entered observations those markers were made from; when the file holds others now (the reference
+    points saved meanwhile, in another window), :class:`ChangedMeanwhile` and nothing is written."""
+    from cloudet.registration.markers import ChangedMeanwhile, manual_digest_now
+
+    if based_on is not None and manual_digest_now(root) != based_on:
+        raise ChangedMeanwhile("markers.json's cones changed since Mark read them (saved from another window?): "
+                               "markers.json was not written")
     return write_markers(root, merged.markers)
 
 

@@ -597,7 +597,7 @@ class MultiScanPanel:
         says."""
         self._markers_refresh(reload_disk=True)
         rows, merged = self._markers_table()
-        path = export_markers(self.win.project_root, merged)
+        path = self._markers_export_checked(merged)
         manual_written = self._mk_manual_pending is not None
         self._mk_manual_pending = None  # written
         self._markers_refresh(reload_disk=True)
@@ -1657,7 +1657,7 @@ class MultiScanPanel:
         rows, merged = self._markers_table()
         if not self._markers_confirm(rows, merged):
             return
-        path = export_markers(self.win.project_root, merged)
+        path = self._markers_export_checked(merged)
         self._mk_manual_pending = None  # written
         self._markers_refresh(reload_disk=True)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
@@ -1689,9 +1689,36 @@ class MultiScanPanel:
             msg += f"; no marker point for {', '.join(unmeasurable)} (see the Markers table)"
         win.status(msg)
 
+    def _markers_export_checked(self, merged) -> Path:
+        """Write markers.json only over the cones Mark's table was made from (the new window may have saved
+        reference points meanwhile: they are not overwritten). Refused: nothing written, the table read again,
+        the hand-entered markers not written yet dropped and said (enter them again)."""
+        from cloudet.registration.markers import ChangedMeanwhile, manual_digest
+
+        if self._mk_manual_pending is not None:
+            based_on = self._mk_manual_based_on
+        else:  # the cones of the table: markers.json's when the table was made
+            based_on = manual_digest([o for o in merged.markers.observations if o.kind != STICKER_CLASS])
+        try:
+            return export_markers(self.win.project_root, merged, based_on=based_on)
+        except ChangedMeanwhile as e:
+            dropped = self._mk_manual_pending
+            self._mk_manual_pending = self._mk_manual_based_on = None
+            self._markers_refresh(reload_disk=True)
+            lost = (f" The hand-entered markers not written yet ({len(dropped)} rows) were based on the cones "
+                    "before: enter the change again (Enter markers…)." if dropped is not None else "")
+            raise UserError(f"{e}; the table shows markers.json as it is now.{lost}") from e
+
+    # the fingerprint of markers.json's hand-entered observations the rows being entered were read from
+    _mk_manual_based_on: str | None = None
+
     def _markers_edit_manual(self, select: tuple[str, str, str] | None = None) -> None:
         """Open the dialog for hand-entered markers (cones, …) of this project
         (``select``: the (scan, marker, class) row to select)."""
+        from cloudet.registration.markers import manual_digest
+
+        if self._mk_manual_pending is None:  # read from markers.json now: its fingerprint goes with them
+            self._mk_manual_based_on = manual_digest(manual_observations(self.win.project_root))
         all_ids = [s.id for s in self.win.scans.scans] if self.win.scans is not None else []
         dlg = ManualMarkersDialog(self.win, all_ids, self._markers_manual(), self._markers_save_manual)
         if select is not None:

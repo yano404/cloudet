@@ -25,14 +25,13 @@ other scan observes (no other probe value, no sticker of that name) and that has
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.markers import ChangedMeanwhile, manual_digest
 from cloudet.objects.references import (
     RefObservation,
     RefPoint,
@@ -63,12 +62,6 @@ class ReferenceState:
     based_on: str = ""  # manual_digest of markers.json's hand-entered observations when read (save checks it)
 
 
-def manual_digest(observations) -> str:
-    """The digest of hand-entered observations as markers.json holds them (order kept: the file's)."""
-    from cloudet.registration.markers import MarkerSet, markers_doc
-
-    doc = markers_doc(MarkerSet(list(observations)))["observations"]
-    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
 
 
 def _cov_of_sigma(sigma_mm):
@@ -346,10 +339,6 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
             out.points.append(RefPoint(p.name))
         out.set_world(p.name, p.world.xyz, covariance=p.world.covariance, use=p.world.use, at=at)
     return out
-
-
-class ChangedMeanwhile(ValueError):
-    """markers.json's hand-entered observations are not the ones the state being saved was read from."""
 
 
 def save_reference_points(root: str | Path, refs: References, *, based_on: str | None = None) -> tuple[Path, Path]:
