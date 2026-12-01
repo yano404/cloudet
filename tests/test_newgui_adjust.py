@@ -143,7 +143,7 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     assert t.horizontalHeaderItem(1).text() == "1σ µm" and t.item(2, 1).text() == ""  # the fixed scan: none
     assert "Adjust can run" in w.precheck_view.head.text()
     i = cells.index("a–b")
-    assert t.item(i, 3).text().startswith("holds: normal of face A")
+    assert t.item(i, 4).text().startswith(("holds: normal of face A", "1 face ("))
 
 
 def test_closing_during_adjust_waits_for_it(qapp, project):
@@ -443,7 +443,8 @@ def test_an_overlap_is_written_by_the_faces_it_rests_on(project):
     assert len(cache) == 3  # the faces kept for the next run
     for o in pc.overlaps:
         t = o.text()
-        assert o.faces and t.startswith("holds: normal of face A (1σ ") and "weakest: " in t, t
+        assert o.faces and (t.startswith("holds: normal of face A (1σ ") and "weakest: " in t
+                            or t.startswith("1 face (n ≈ ") and "holds its normal (1σ " in t), t
         assert "not held" not in t and "×" not in t
     walls = {o.faces[0][1][:6] for o in pc.overlaps}  # each wall's normal named as an axis of the frame
     assert walls <= {"n ≈ +x", "n ≈ +y", "n ≈ +z", "n ≈ -x", "n ≈ -y", "n ≈ -z"}
@@ -508,3 +509,18 @@ def test_a_broken_cloud_cache_never_stops_the_precheck(project):
         npy.write_bytes(b"")  # a cache cut short
     pc = precheck(project, load_settings(project).registration, face_cache={})
     assert pc.ok and all(o.why_no_faces for o in pc.overlaps)
+
+
+
+def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_given():
+    from cloudet.registration.precheck import OverlapHold, PreCheck, ScanTies, changes
+
+    one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "n ≈ +x", 0.25), ("face B", "n ≈ +x", 0.06)],
+                      [("face A and face B", 74.0)], ("along face A and face B", 222.0))
+    assert one.text() == "1 face (n ≈ +x, 2 parallel planes): holds its normal (1σ 74 µm)"
+    two = OverlapHold("scan_6", "scan_7", (72.0, 118.0, 414.0), [("face A", "n ≈ +z", 0.5), ("face B", "n ≈ +x", 0.1)],
+                      [("face A", 72.0), ("face B", 118.0)], ("along the line where face A meets face B", 414.0))
+    assert two.text().startswith("holds: normal of face A (1σ 72 µm), normal of face B")
+    before = PreCheck(True, "", [ScanTies("scan_11", "", t_std_um=176.0), ScanTies("scan_4", "", t_std_um=214.0)])
+    now = PreCheck(True, "", [ScanTies("scan_11", "", t_std_um=240.2), ScanTies("scan_4", "", t_std_um=214.3)])
+    assert changes(before, now) == {"scan_11": "176 → 240"}  # scan_4 did not move (under 1 µm)

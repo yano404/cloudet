@@ -24,7 +24,7 @@ from cloudet.registration.stickers import STICKER_CLASS
 
 MIN_SHARE_TEXT = "2 %"
 
-__all__ = ["OverlapHold", "PreCheck", "ScanTies", "axis_text", "cone_text", "precheck"]
+__all__ = ["OverlapHold", "PreCheck", "ScanTies", "axis_text", "changes", "cone_text", "precheck"]
 
 def axis_text(v) -> str:
     """A direction as its axis when it is near one (X, -Y, …), else its components."""
@@ -129,6 +129,11 @@ class OverlapHold:
         if not self.faces:
             return (f"no faces found ({self.why_no_faces}) · weakest {self.weakest[0]} (1σ {um(self.weakest[1])}) · "
                     f"1σ along its three directions {' / '.join(um(s) for s in self.sigmas_um)}")
+        if len(self.holds) == 1:  # one face, or parallel faces: it holds that normal only (along it is weak, of course)
+            parallel = len(self.faces)
+            hint = self.faces[0][1]
+            return (f"1 face ({hint}" + (f", {parallel} parallel planes" if parallel > 1 else "")
+                    + f"): holds its normal (1σ {um(self.holds[0][1])})")
         faces = ", ".join(f"{lb} {hint}, {share:.0%} of the overlap" for lb, hint, share in self.faces)
         holds = ", ".join(f"normal of {lb} (1σ {um(sg)})" for lb, sg in self.holds)
         return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {um(self.weakest[1])}) · faces: {faces}"
@@ -316,3 +321,18 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
             why = f"its planar faces hold less than {MIN_SHARE_TEXT} of the overlap's points each"
         holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
     return PreCheck(True, "", rows, holds, (), ref, w)
+
+
+def changes(before: PreCheck | None, now: PreCheck) -> dict:
+    """scan -> "176 → 240" where its 1σ moved since the Pre-check before (by 1 µm or more); a scan new or gone is
+    said so. What switching a use did to which scan, and how much."""
+    if before is None or not before.ok or not now.ok:
+        return {}
+    old = {r.scan: r.t_std_um for r in before.scans}
+    out = {}
+    for r in now.scans:
+        if r.scan not in old:
+            out[r.scan] = "new"
+        elif r.t_std_um is not None and old[r.scan] is not None and abs(r.t_std_um - old[r.scan]) >= 1.0:
+            out[r.scan] = f"{old[r.scan]:.0f} → {r.t_std_um:.0f}"
+    return out

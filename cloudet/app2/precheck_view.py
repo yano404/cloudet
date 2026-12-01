@@ -19,8 +19,8 @@ class PrecheckView(QWidget):
         lay = QVBoxLayout(self)
         self.head = QLabel("<b>Pre-check — before adjusting</b>")
         lay.addWidget(self.head)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["scan", "1σ µm", "to the world", "linked to other scans by"])
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["scan", "1σ µm", "change", "to the world", "linked to other scans by"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
@@ -33,21 +33,24 @@ class PrecheckView(QWidget):
     def show_result(self, pc, params) -> None:
         from cloudet.registration.inputs import kinds_text, observation_kinds
 
+        from cloudet.registration.precheck import changes
+
         t = self.table
-        rows = [(r.scan, "" if r.t_std_um is None else f"{r.t_std_um:.0f}", r.world, r.links_text(), False)
-                for r in pc.scans]
+        moved = changes(self.win.precheck_before, pc)
+        rows = [(r.scan, "" if r.t_std_um is None else f"{r.t_std_um:.0f}", moved.get(r.scan, ""), r.world,
+                 r.links_text(), False) for r in pc.scans]
         if pc.overlaps:
-            rows.append(("overlaps", "which directions they hold (by the faces they share)", "", "", True))
-            rows += [(f"{o.source.replace('scan_', '')}–{o.target.replace('scan_', '')}", "", "", o.text(), False)
+            rows.append(("overlaps", "which directions they hold (by the faces they share)", "", "", "", True))
+            rows += [(f"{o.source.replace('scan_', '')}–{o.target.replace('scan_', '')}", "", "", "", o.text(), False)
                      for o in pc.overlaps]
         t.setRowCount(len(rows))
-        for i, (a, b, c, d, head) in enumerate(rows):
-            for j, v in enumerate((a, b, c, d)):
+        for i, (*cells, head) in enumerate(rows):
+            for j, v in enumerate(cells):
                 it = QTableWidgetItem(v)
                 it.setToolTip(v)
                 if head:
                     it.setForeground(QBrush(QColor(120, 120, 120)))
-                elif c == "not tied":
+                elif cells[3] == "not tied":
                     it.setForeground(QBrush(RED))
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
@@ -57,7 +60,8 @@ class PrecheckView(QWidget):
         self.head.setText(f"<b>Pre-check — before adjusting</b> · {used} · frame: {pc.reference}<br>{verdict}")
         self.foot.setText("1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
                           "and settings as Adjust would (nothing saved; weights as it would estimate them). Largest "
-                          "first; no mark of \"weak\": the goal is judged on the measured quantities in Measure. "
+                          "first; no mark of \"weak\": the goal is judged on the measured quantities in Measure. Change: since the "
+                          "Pre-check before (for other settings or inputs; empty: no change). "
                           "Overlaps: their faces as R3 finds them (the ICP's thinned clouds), the 1σ along each face's "
                           "normal and the weakest direction, as the adjustment weighs the overlap (δ included). Stickers "
                           "shared are not listed. Runs again when a setting or an input changes.")

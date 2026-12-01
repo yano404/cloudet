@@ -64,6 +64,10 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
     assert w.precheck_stale() or "precheck" in w.jobs  # runs again
     _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
     assert all((o.source, o.target) != ("a", "b") for o in w.precheck_result.overlaps)  # left out of the next
+    from cloudet.registration.precheck import changes
+
+    moved = changes(w.precheck_before, w.precheck_result)
+    assert moved and all("→" in v for v in moved.values())  # what unticking did, per scan
     from PySide6.QtCore import Qt
 
     t = w.table.table

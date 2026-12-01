@@ -53,6 +53,7 @@ class NewWindow(QMainWindow):
         self.registration_doc: dict | None = None
         self.precheck_result = None  # the last Pre-check (cloudet.registration.precheck.PreCheck)
         self.precheck_key = None  # what it was computed for (settings and inputs)
+        self.precheck_before = None  # the Pre-check before it (for other settings or inputs)
         self.pending = None  # an adjustment made here, not saved: (RegistrationResult, its doc, input versions)
         self.selected_run: str | None = None  # the run chosen in the Runs tab (shown), None: the solution in use
         self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
@@ -367,6 +368,8 @@ class NewWindow(QMainWindow):
                     lambda r: self._prechecked(r, key))
 
     def _prechecked(self, result, key) -> None:
+        if self.precheck_result is not None and key != self.precheck_key:
+            self.precheck_before = self.precheck_result  # what the change column compares with
         self.precheck_result, self.precheck_key = result, key
         self.status(result.summary())
         if getattr(self, "_precheck_again", False):
