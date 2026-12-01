@@ -1,4 +1,4 @@
-"""``python -m cloudet.app2 <project>``: the new window on a project (the current window: ``cloudet <project>``)."""
+"""``python -m cloudet.app2 <project>``: the new window on a project (the old window: ``cloudet <project>``)."""
 
 from __future__ import annotations
 

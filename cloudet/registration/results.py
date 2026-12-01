@@ -160,7 +160,7 @@ def use_kept(root: str | Path, name: str) -> dict:
 
 def _use_kept(root: str | Path, name: str) -> dict:
     """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
-    :func:`save_registration` with ``name``) the one in use: the files the current window's Measure and every
+    :func:`save_registration` with ``name``) the one in use: the files the old window's Measure and every
     reader of ``transforms.json`` read. The one in use before is kept whole in ``previous/`` (Restore swaps
     back), as Adjust keeps it; the steps and their recovery are Adjust's. Its exact check
     (``leave_one_out_<name>.json``), when there is one, becomes the check in use. Returns the new document."""

@@ -2,7 +2,7 @@
 computation (:func:`cloudet.registration.run.compute_edges`, off the UI thread). Choosing an overlap shows where
 its ICP looks (R3, 12-02): the two scans faint and the ICP's points coloured by their face, in the 3D view; its
 card gives the ICP's numbers, what it holds (the Pre-check's sentence), its test, its use (the same switch as the
-OBSERVATIONS table's) and a Review button per face: the current window's Review of that face below the 3D view,
+OBSERVATIONS table's) and a Review button per face: the old window's Review of that face below the 3D view,
 the two scans placed by the joint solution or by this overlap alone."""
 
 from __future__ import annotations
@@ -94,10 +94,8 @@ class ScansTab:
             for r in mine:
                 ch = QTreeWidgetItem([r.label(), r.flag()])
                 ch.setData(0, Qt.UserRole, ("overlap", r.source, r.target))
-                ch.setToolTip(1, r.why or "")
-                colour = GREY if not r.used_next else (ORANGE if (r.test_p or 1) < 0.01 else None)
-                if r.differs:
-                    colour = RED
+                ch.setToolTip(1, r.adjust_now())
+                colour = GREY if not r.used_next else None
                 if colour is not None:
                     for c in (0, 1):
                         ch.setForeground(c, QBrush(colour))
@@ -110,9 +108,10 @@ class ScansTab:
         n_diff = sum(r.differs for r in self.rows)
         self.summary.setText(
             ("No overlaps yet (Compute overlaps)." if self.edges is None or not self.edges.records else
-             f"ICP overlaps: {len(self.rows)} · {n_used} used by the next Adjust · {n_ex} left out by a decision · "
-             f"{len(self.rows) - n_used - n_ex} left out by the acceptance rule"
-             + (f" · {n_diff} not as the adjustment in use has them (*)" if n_diff else "")) + bad)
+             f"ICP overlaps: {len(self.rows)} · {n_used} used by Adjust now · {n_ex} unticked · "
+             f"{sum(r.by_rule for r in self.rows)} left out by the acceptance rule"
+             + (" · ICP overlaps are off in the settings" if not self.win.settings.registration.use_edges else "")
+             + (f" · {n_diff} treated otherwise by the solution shown" if n_diff else "")) + bad)
         if cur is not None:
             for (sid, pair), it in self.items.items():
                 if pair == cur:
@@ -144,36 +143,30 @@ class ScansTab:
         r = self.row((d[1], d[2]))
         if r is None:
             return
-        parts = [f"<b>OVERLAP {r.label()}</b> ({r.source} → {r.target})",
-                 f"Method: point-to-plane · Tukey 0.2 mm · {self.win.settings.registration.voxel_mm:g} mm voxels",
+        doc, label = self.win.shown_doc()
+        parts = [f"<b>OVERLAP {r.label()}</b> ({r.source} → {r.target}) · ICP point-to-plane, Tukey 0.2 mm, "
+                 f"{self.win.settings.registration.voxel_mm:g} mm voxels",
                  f"Blocks {r.blocks if r.blocks is not None else '—'} · inliers "
                  f"{r.inliers if r.inliers is not None else '—'} · RMS {r.rms_um:.0f} µm" if r.rms_um is not None
                  else f"ICP: {r.status} {r.why}",
-                 f"In the adjustment in use: χ²/dof {r.chi2_dof:.2f}" if r.chi2_dof is not None else
-                 "In the adjustment in use: " + ("not used" + (f" ({r.in_use_reason})" if r.in_use_reason else "")
-                                                 if r.in_use is False else "—"),
-                 (f"Leave-one-out (quick, weights kept): χ² {r.test_chi2:.1f} / {r.test_dof} dof, p {r.test_p:.2g}"
-                  if r.test_p is not None else "Leave-one-out: —"),
-                 "Next Adjust: " + ("uses it" if r.used_next else f"leaves it out — {r.why}")]
-        if r.differs:
-            parts.append("<span style='color:#b00020'>* the adjustment in use "
-                         + ("used it" if r.in_use else f"left it out ({r.in_use_reason})") + ": press Adjust</span>")
-        parts.append("<span style='color:#888'>Faces used (matte / mirror) per pair: a later stage</span>")
-        parts.insert(1, "use: " + ("✗ left out" + (f" — {r.why}" if r.why else "") if r.excluded else
-                                    "✓" if r.used_next else f"— not switchable ({r.why})"))
+                 (f"test ({label}, quick, weights kept): χ² {r.test_chi2:.1f} / {r.test_dof}, p {r.test_p:.2g}"
+                  if r.test_p is not None else f"test ({label}): —")
+                 + (f" · χ²/dof in it {r.chi2_dof:.2f}" if r.chi2_dof is not None else ""),
+                 f"Adjust now: {r.adjust_now()}"]
+        if r.differs:  # the solution shown and Adjust now treat it otherwise: said in words
+            parts.append(f"The {label} " + ("used it" if r.in_use else "left it out"
+                                            + (f" ({r.in_use_reason})" if r.in_use_reason else "")) + ".")
         buttons = []
-        if r.excluded or r.used_next:  # the same switch as the table's use check (the table is the place for it)
-            buttons.append(("Tick use" if r.excluded else "Untick use",
-                            lambda: self.include(r.pair) if r.excluded else self.exclude(r.pair, ""),
-                            "The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the "
-                            "optional reason, is written in the table's note column)"))
         pc = self.win.precheck_result
         hold = next((o for o in (pc.overlaps if pc is not None and pc.ok else [])
                      if {o.source, o.target} == {r.source, r.target}), None)
         if hold is not None:
-            parts.insert(3, f"holds (Pre-check): {hold.text()}")
+            parts.insert(2, f"holds (Pre-check): {hold.text()}")
+        # use: the same check box as the table's (switchable unless the rule or ICP left it out)
+        self.card_check = None if r.by_rule else (not r.excluded, lambda on: self.include(r.pair) if on
+                                                  else self.exclude(r.pair, ""))
         self.card_parts, self.card_buttons = parts, buttons
-        self.win.set_card("<br>".join(parts), buttons)
+        self.win.set_card("<br>".join(parts), buttons, check=self.card_check)
         self.win.view3d.show_focus({"scans": [r.source, r.target], "points": [], "lines": [], "scan_opacity": 0.15,
                                     "label": f"{r.source} + {r.target} · overlap {r.label()}"})
         self.win.table.set_kind("ICP overlap")
@@ -215,7 +208,7 @@ class ScansTab:
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
-        self.win.refresh_from_disk()  # the settings as they are now (the current window may have changed them)
+        self.win.refresh_from_disk()  # the settings as they are now (the old window may have changed them)
         root, params = Path(self.win.project_root), self.win.settings.registration
         self.compute_btn.setEnabled(False)
         self.win.status("computing the overlaps (ICP) …")
@@ -289,11 +282,11 @@ class ScansTab:
         for k, face in enumerate(f.faces[:3]):
             buttons.append((f"Review face {'ABC'[k]}", lambda k=k: self.review_face(k, "joint"),
                             f"face {'ABC'[k]} ({face.n_points:,} of the ICP's points): its Review below the 3D view"))
-        self.win.set_card("<br>".join(parts), buttons)
+        self.win.set_card("<br>".join(parts), buttons, check=getattr(self, "card_check", None))
         self.win.status(f"overlap {lk.source} → {lk.target}: {n:,} ICP points, {len(f.faces)} faces")
 
     def review_face(self, k: int, placement: str, look=None) -> None:
-        """The current window's Review of face ``k`` of the overlap looked at, the scans placed by the joint
+        """The old window's Review of face ``k`` of the overlap looked at, the scans placed by the joint
         solution or by this overlap alone (reads the clouds around the face: off the UI thread)."""
         from cloudet.app2.overlap_review import face_review
 

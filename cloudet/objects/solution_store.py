@@ -3,10 +3,10 @@ they use, none is made from another — and saving one is a step apart from "use
 
 * A solution's adjustment is a kept adjustment: ``registration/transforms_<id>.json`` and its covariance files
   (:func:`cloudet.registration.results.save_registration` with the solution's id as the name: the files the
-  current window keeps an adjustment in). Its record is ``objects/solutions/<id>.json``
+  old window keeps an adjustment in). Its record is ``objects/solutions/<id>.json``
   (:mod:`cloudet.objects.solutions`: the version of every input it read, and here its settings, the overlaps it
   left out and its adjustment's id). The adjustment is written first, the record last: a record means a whole one.
-* ``registration/transforms.json`` stays "the solution Measure uses" (the current window and Measure read it):
+* ``registration/transforms.json`` stays "the solution Measure uses" (the old window and Measure read it):
   :func:`use_in_measure` copies a solution there (:func:`cloudet.registration.results.use_kept`: the one before
   kept in ``previous/``). Which solution Measure uses is the one whose adjustment id transforms.json carries.
 * Names are given when saved and in the Solutions tab (``objects/solutions/names.json``, every rename kept).

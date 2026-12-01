@@ -2,7 +2,7 @@
 frame), on the left the tabs (Objects / Reference points / Scans / Runs) with the selected thing's card below, in
 the middle the 3D view with a table below, on the right the summary, at the bottom the status line.
 
-Stage 1 builds Register (R1–R3); Mark and Measure say to use the current window. Nothing of the current window
+Stage 1 builds Register (R1–R3); Mark and Measure say to use the old window. Nothing of the old window
 is changed: the parts are reused (the 3D view, the reference points' tab and table) and the computations called.
 """
 
@@ -168,14 +168,26 @@ class NewWindow(QMainWindow):
         split.setSizes([320, 620, 280])
         return split
 
-    def set_card(self, text: str, buttons=()) -> None:
-        """The card below the tabs: ``text`` (rich text allowed) and its buttons [(label, fn, tip)]."""
+    def set_card(self, text: str, buttons=(), *, check=None) -> None:
+        """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)] and, for an
+        observation, its use check box ``check`` = (checked, fn(on)) — the same switch as the table's."""
+        from PySide6.QtWidgets import QCheckBox
+
         self.card.setText(text)
         while self.card_buttons.count():
             w = self.card_buttons.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
         self.card_button = {}
+        self.card_check = None
+        if check is not None:
+            cb = QCheckBox("use")
+            cb.setChecked(bool(check[0]))
+            cb.setToolTip("The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the optional "
+                          "reason, is written in the table's note column)")
+            cb.toggled.connect(lambda on, f=check[1]: self.guard(lambda: f(on)))
+            self.card_buttons.addWidget(cb)
+            self.card_check = cb
         for label, fn, tip in buttons:
             b = QPushButton(label)
             b.setToolTip(tip)
@@ -192,7 +204,7 @@ class NewWindow(QMainWindow):
         else:
             self.pages.setCurrentWidget(self.other_page)
             self.where.setText(ws.capitalize())
-            self.other_page.setText(f"{ws.capitalize()} is not in the new window yet.\n\nUse the current window for "
+            self.other_page.setText(f"{ws.capitalize()} is not in the new window yet.\n\nUse the old window for "
                                     f"it:  cloudet {self.project_root}\n\n(both windows open the same project)")
 
     def on_tab(self) -> None:
@@ -232,7 +244,7 @@ class NewWindow(QMainWindow):
             self.status(moved)
 
     def refresh_from_disk(self, *, precheck: bool = True) -> None:
-        """scans.json, the settings and the registration in use read again: the current window may have changed
+        """scans.json, the settings and the registration in use read again: the old window may have changed
         them (both windows open one project). Called when a tab is shown and before each action that uses them;
         nothing of them is kept between actions otherwise."""
         from cloudet.project import load_settings
@@ -323,7 +335,7 @@ class NewWindow(QMainWindow):
 
     def set_registration_settings(self, changes: dict) -> None:
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
-        now (read again just before: the current window may have changed others, which are kept), then the
+        now (read again just before: the old window may have changed others, which are kept), then the
         Pre-check runs again."""
         from dataclasses import replace
 
@@ -601,7 +613,7 @@ class NewWindow(QMainWindow):
         return dlg.exec()
 
     def closeEvent(self, ev):  # noqa: N802 (Qt's name)
-        """As the current window closes: no result is wanted any more, every worker (a child of the window) is
+        """As the old window closes: no result is wanted any more, every worker (a child of the window) is
         asked to stop, then waited for — a QThread destroyed while running aborts the process. Compute overlaps
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.ui.workers import Worker

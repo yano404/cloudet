@@ -1,4 +1,4 @@
-"""The current window's saves of settings.json put on it only what that window changed (newgui_3): the new
+"""The old window's saves of settings.json put on it only what that window changed (newgui_3): the new
 window's Use / Hold / Frame row saved meanwhile is kept."""
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def test_the_settings_form_saves_only_its_sections(tmp_path):
     from cloudet.project.store import CloudetSettings, load_settings, save_settings, save_settings_sections
 
     save_settings(tmp_path, CloudetSettings())
-    mine = load_settings(tmp_path)  # the current window's settings in memory
+    mine = load_settings(tmp_path)  # the old window's settings in memory
     _new_window_saves_its_row(tmp_path)
     mine.detection = replace(mine.detection, local_radius_mm=7.0)
     mine.features = replace(mine.features, height_mm=1.234)  # Feature's height, saved by Save as Default too

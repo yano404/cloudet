@@ -1,4 +1,4 @@
-"""R3's Review of one face, below the 3D view: as the current window's Review shows it — the heights of each scan's
+"""R3's Review of one face, below the 3D view: as the old window's Review shows it — the heights of each scan's
 points from the scans' common plane along a section across the face (u, through the face's middle), each scan's
 moving median, and the legend (each scan's d: its height minus the other's, the median over the bins, with the
 predicted 1σ). The two scans' placement: the joint solution, or this overlap's ICP alone."""
@@ -59,7 +59,7 @@ class FaceReviewView(QWidget):
             b.setChecked(k == placement)
         f = look.found.faces[face_index]
         self.head.setText(f"<b>REVIEW · face {'ABCDEF'[face_index]} of {look.source.replace('scan_', '')} ↔ "
-                          f"{look.target.replace('scan_', '')}</b> (as in the current window) · heights from the common "
+                          f"{look.target.replace('scan_', '')}</b> (as in the old window) · heights from the common "
                           f"plane of the face · placed by: <b>{'joint solution' if placement == 'joint' else 'this overlap alone'}"
                           f"</b> ({label}) · {f.n_points:,} of the ICP's points on it")
         gaps = list(gaps.values()) if isinstance(gaps, dict) else list(gaps)

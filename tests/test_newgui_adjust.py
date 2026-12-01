@@ -254,7 +254,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     w.run_dialog = lambda dlg: QDialogAccepted()
     w.solutions_tab.ask_use(other)
     assert load_registration(w.project_root)["adjustment_id"] == sols[other].extra["adjustment_id"]
-    T = load_transforms(w.project_root)  # what the current window's Measure reads
+    T = load_transforms(w.project_root)  # what the old window's Measure reads
     kept = load_registration(w.project_root, other)["transforms"]
     assert all(np.allclose(T[s], np.asarray(v)) for s, v in kept.items())
     assert measure_solution(w.project_root) == other
@@ -356,7 +356,7 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     from cloudet.project.store import load_settings, save_settings
 
     w = window
-    s = load_settings(w.project_root)  # the current window saves another setting; this window has not read it
+    s = load_settings(w.project_root)  # the old window saves another setting; this window has not read it
     save_settings(w.project_root, dc_replace(s, registration=dc_replace(s.registration, voxel_mm=5.0,
                                                                         use_cones=False)))
     w.summary.boxes["hold_photogrammetry"].setChecked(True)
@@ -412,7 +412,7 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted
     real = results._copy_synced
     seen = []
 
-    def interleaved(src, dst):  # the current window reloads (recover_previous) between two steps of this one
+    def interleaved(src, dst):  # the old window reloads (recover_previous) between two steps of this one
         if dst.parent == transforms_path(w.project_root).parent and dst.name.endswith(".tmp") and not seen:
             seen.append(1)
             code = ("import sys; from cloudet.registration.results import recover_previous; "
@@ -716,3 +716,22 @@ def test_a_second_compare_while_one_runs_is_refused(adjusted, qapp, monkeypatch)
     with pytest.raises(UserError, match="running already"):
         w.compare()
     _wait(qapp, lambda: not w.jobs)
+
+
+
+# ---------------------------------------------------------------------- newgui_5
+
+
+def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(adjusted, qapp):
+    w = adjusted
+    w.summary.boxes["use_edges"].setChecked(False)
+    _wait(qapp, lambda: not w.jobs)
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    flags = [it.text(1) for k, it in st.items.items() if k[1]]
+    assert flags and all(f == "not used (setting)" for f in flags)  # no "*", no "Next Adjust: uses it"
+    assert all(it.foreground(1).color().name() != "#b00020" for k, it in st.items.items() if k[1])  # no red
+    st.tree.setCurrentItem(next(it for k, it in st.items.items() if k[1]))
+    _wait(qapp, lambda: not w.jobs)
+    assert "Adjust now: not used (setting: ICP overlaps off)" in w.card.text()
+    assert "*" not in w.card.text() and "press Adjust" not in w.card.text()

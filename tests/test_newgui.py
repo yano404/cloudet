@@ -162,12 +162,12 @@ def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_
     rows = {r.pair: r for r in overlap_rows(edges, RegistrationParams(), ex, doc)}
     assert ("scan_1", "scan_9") not in rows  # no overlap: not a row
     r = rows[("scan_8", "scan_11")]
-    assert r.used_next and r.flag() == "⚠ p 0.0003" and r.chi2_dof == pytest.approx(23 / 6) and r.blocks == 40
+    assert r.used_next and r.flag() == "✓ · 0.0003" and r.chi2_dof == pytest.approx(23 / 6) and r.blocks == 40
     r = rows[("scan_13", "scan_12")]
-    assert r.excluded and not r.used_next and r.differs and r.flag() == "excluded *"
+    assert r.excluded and not r.used_next and r.differs and r.flag() == "✗ left out"
     assert r.why == "excluded 2026-11-28: target cell"
     r = rows[("scan_5", "scan_13")]
-    assert not r.used_next and not r.excluded and r.flag() == "not used" and "blocks" in r.why
+    assert not r.used_next and not r.excluded and r.flag() == "rule: " + r.why and "blocks" in r.why
 
 
 def _walls(n_side=150, step=2.0):
@@ -269,7 +269,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
     assert "σ obs / √(weight scale)" in w.table.caption.text()
     w.set_workspace("mark")
-    assert w.pages.currentWidget() is w.other_page and "current window" in w.other_page.text()
+    assert w.pages.currentWidget() is w.other_page and "old window" in w.other_page.text()
     w.set_workspace("register")
     assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Scans", "Solutions"]
 
@@ -336,17 +336,19 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
-    assert item.text(1) == "✓"
+    assert item.text(1) == "✓ · 0.3"
     st.tree.setCurrentItem(item)
     assert "OVERLAP 1 ↔ 2" in w.card.text() and "Blocks 20" in w.card.text()
-    assert "Untick use" in w.card_button  # the card's switch is the table's use check
+    assert w.card_check is not None and w.card_check.isChecked()  # the card's use: the table's check box
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces only"]
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
-    assert item.text(1) == "excluded *"  # the adjustment in use still used it
+    assert item.text(1) == "✗ left out"  # the use and the p only: no "*"
+    st.tree.setCurrentItem(item)
+    assert "Adjust now: left out (use unticked" in w.card.text() and "used it." in w.card.text()  # in words
     assert "overlaps left out: 0" in w.summary.solution.text() and "recorded now: 1" in w.summary.solution.text()
     st.include(("scan_1", "scan_2"))
-    assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
+    assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
 
 
 
@@ -356,7 +358,7 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
 
     _photo_project(tmp_path)
     st = load_reference_points(tmp_path)  # this window reads
-    ms = load_markers(tmp_path)  # the current window's Mark saves a cone T2 meanwhile
+    ms = load_markers(tmp_path)  # the old window's Mark saves a cone T2 meanwhile
     save_markers(tmp_path, MarkerSet(ms.observations + [Observation("scan_1", "T2", (5.0, 5.0, 5.0))],
                                      sigma_mm=ms.sigma_mm))
     with pytest.raises(ChangedMeanwhile):
@@ -391,19 +393,20 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
 
     w = window
     w.tabs.setCurrentWidget(w.scans_tab.page)
-    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
+    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
     p = w.project_root / "registration" / "transforms.json"
-    doc = json.loads(p.read_text())  # the current window adjusts without the overlap
+    doc = json.loads(p.read_text())  # the old window adjusts without the overlap
     doc["edges"][0].update(used=False, reason="excluded: by the other window")
     doc["created"] = "2026-12-02T09:00:00+00:00"
     p.write_text(json.dumps(doc))
     w.tabs.setCurrentWidget(w.objects_tab.page)
     w.tabs.setCurrentWidget(w.scans_tab.page)
-    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ *"
+    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"  # use and p only
+    assert "1 treated otherwise by the solution shown" in w.scans_tab.summary.text()  # read again: said in words
     assert "2026-12-02" in w.run_label.text()
     from dataclasses import replace
 
-    s = load_settings(w.project_root)  # changed in the current window
+    s = load_settings(w.project_root)  # changed in the old window
     save_settings(w.project_root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
     seen = []
     monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or

@@ -1,5 +1,5 @@
 """R3 (12-02): may this ICP overlap be used? First, where the ICP looks: its points (found again from its result)
-coloured by the face they lie on, drawn over the two scans; then, for a face chosen, the current window's Review of
+coloured by the face they lie on, drawn over the two scans; then, for a face chosen, the old window's Review of
 that face (:func:`cloudet.registration.face_gap.face_gap_project`: the heights from the scans' common plane, a section
 with each scan's points and moving median, each scan's d and 1σ), the two scans placed by the joint solution or by
 this overlap's ICP alone. No Qt here; nothing written (the clouds read through read-only caches)."""

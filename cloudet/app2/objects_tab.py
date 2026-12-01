@@ -557,5 +557,5 @@ class ObjectsTab:
             change_project_match(self.win.project_root, op, photo, reason=reason, marker=marker)
         except (OSError, ValueError) as e:
             raise UserError(f"{photo}: not changed: {e}") from e
-        self.win.status(f"{photo}: {op}" + (f" {marker}" if marker else "") + " — press Adjust (current window)")
+        self.win.status(f"{photo}: {op}" + (f" {marker}" if marker else "") + " — applies at the next Adjust")
         self.refresh()

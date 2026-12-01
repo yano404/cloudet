@@ -141,7 +141,7 @@ def test_a_probe_value_without_sigma_is_told_not_counted_as_a_notice(tmp_path):
     _, checks = check_rows(rows, ["scan_1", "scan_2"], default_sigma_mm=0.03)
     assert [c.level for c in checks] == ["info", "info"]
     assert checks[0].text == "T1: σ: file default 0.03 mm"
-    _, old = check_rows(rows, ["scan_1", "scan_2"])  # the current window's table: as before
+    _, old = check_rows(rows, ["scan_1", "scan_2"])  # the old window's table: as before
     assert [c.level for c in old] == ["notice", "notice"]
 
 

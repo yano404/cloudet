@@ -1,7 +1,7 @@
-"""The new window's 3D view: the current window's VTK view (:func:`cloudet.ui.qt_helpers.make_vtk_view`) showing
+"""The new window's 3D view: the old window's VTK view (:func:`cloudet.ui.qt_helpers.make_vtk_view`) showing
 scans registered (their display points, read from the display caches off the UI thread) and a focus: points with
 labels and lines (a reference point's observations, an overlap's scans). It answers what the reused Reference
-points tab asks of the current window's Review (``registered``, ``colour``, ``show_focus``)."""
+points tab asks of the old window's Review (``registered``, ``colour``, ``show_focus``)."""
 
 from __future__ import annotations
 

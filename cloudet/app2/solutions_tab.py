@@ -165,7 +165,7 @@ class SolutionsTab:
                     if sol is None or sol.extra.get("inputs_unknown") else "inputs as it read them ✓")))
         buttons = []
         if not used and sid != IN_USE:
-            buttons.append(("Use in Measure…", lambda: self.ask_use(sid), "Measure (and the current window) use it"))
+            buttons.append(("Use in Measure…", lambda: self.ask_use(sid), "Measure (and the old window) use it"))
         if sid != IN_USE:
             buttons.append(("Rename…", lambda: self.ask_rename(sid), "A name for this solution"))
         if win.can_compare() and not win.busy():
@@ -211,7 +211,7 @@ class SolutionsTab:
                    + (f"{now} has no record: it is kept as a solution first (a row of the list), so it can be used "
                       "again." if before == "" else
                       f"{now} stays saved and can be used again (it is also kept as the previous adjustment: Restore "
-                      "in the current window swaps back)."))
+                      "in the old window swaps back)."))
         if self.win.run_dialog(LongMessage(self.win, "Use in Measure", text, details, ok="Use in Measure")) \
                 != QDialog.Accepted:
             return

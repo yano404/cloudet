@@ -76,7 +76,16 @@ PRESSED: list = []
 
 
 def _press_card(qapp, w, reselect):
-    """Every button of the card, each after selecting the row again (a button may change the card)."""
+    """Every button of the card, each after selecting the row again (a button may change the card); its use
+    check box off and on."""
+    reselect()
+    _settle(qapp, w)
+    for _twice in range(2):
+        cb = getattr(w, "card_check", None)
+        if cb is not None and cb.isVisibleTo(w):
+            PRESSED.append("card use")
+            cb.setChecked(not cb.isChecked())
+            _settle(qapp, w)
     labels = list(getattr(w, "card_button", {}))
     for label in labels:
         reselect()
@@ -183,5 +192,5 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             PRESSED.append("placement")
             b.click()
             _settle(qapp, w)
-    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review face A", "use check"):
+    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review face A", "use check", "card use"):
         assert must in PRESSED, must
