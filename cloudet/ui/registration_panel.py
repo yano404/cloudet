@@ -890,8 +890,7 @@ class RegistrationPanel:
                                                   "CSV / TSV (*.csv *.tsv *.txt);;All files (*)")
             if not path:
                 return
-        params = self._rg_params()
-        self._rg_save_params(params)
+        params = self._rg_save_params(self._rg_params())  # what is saved is what is used
         points = read_photogrammetry_csv(path, units=params.photogrammetry_units)
         old = load_photogrammetry(root)
         if old is not None and old.points:
@@ -914,8 +913,7 @@ class RegistrationPanel:
         root = self.win.project_root
         if root is None:
             raise UserError("not a multi-scan project")
-        params = self._rg_params()
-        self._rg_save_params(params)
+        params = self._rg_save_params(self._rg_params())  # what is saved is what is used
         try:
             res = match_project(root, params, pairs=pairs)
         except ValueError as e:
@@ -1035,20 +1033,27 @@ class RegistrationPanel:
     # the registration settings the form was last filled with or saved: what the user changed is measured from it
     _rg_form_base: RegistrationParams | None = None
 
-    def _rg_save_params(self, params: RegistrationParams) -> None:
-        """Save the form's settings: only the fields changed in the form go on settings.json as it is now (the
-        new window may have saved others, e.g. its Use / Hold / Frame row: they are kept)."""
+    def _rg_save_params(self, params: RegistrationParams) -> RegistrationParams:
+        """Save the form's settings and return the settings in force (what the action then uses): settings.json
+        is read again first; only the fields changed in the form go on it (the new window may have saved others,
+        e.g. its Use / Hold / Frame row: they are kept), and the form shows the file's values after. The file,
+        the window's settings and the form say one thing."""
         from dataclasses import replace as dc_replace
 
-        from cloudet.project.store import save_settings_changes
+        from cloudet.project.store import load_settings, save_settings_changes
 
         base = self._rg_form_base or self.win.settings.registration
         if params == base:
-            return
-        merged = save_settings_changes(self.win.project_root, dc_replace(self.win.settings, registration=base),
-                                       dc_replace(self.win.settings, registration=params), warn=self.win.status)
-        self._rg_form_base = params
+            merged = load_settings(self.win.project_root, warn=self.win.status)
+        else:
+            merged = save_settings_changes(self.win.project_root, dc_replace(self.win.settings, registration=base),
+                                           dc_replace(self.win.settings, registration=params), warn=self.win.status)
         self.win.settings.registration = merged.registration
+        if merged.registration != params:
+            self._rg_write_form(merged.registration)  # what the other window saved, shown
+        else:
+            self._rg_form_base = params
+        return merged.registration
 
     def _rg_on_form_changed(self) -> None:
         # The settings live in one place: the form commits them as they change.
@@ -1512,8 +1517,7 @@ class RegistrationPanel:
     def _rg_compute(self, *, force: bool = False, wait: bool = False) -> None:
         if self._rg_worker is not None:
             return
-        params = self._rg_params()
-        self._rg_save_params(params)
+        params = self._rg_save_params(self._rg_params())  # what is saved is what is used
         worker = _EdgeWorker(self.win.project_root, params, force, self.win)
         worker.progress.connect(self._rg_on_progress)
         worker.finished_ok.connect(self._rg_on_edges)
@@ -1620,8 +1624,7 @@ class RegistrationPanel:
                          f"stickers {_suspects(c['stickers'])}, ICP edges {_suspects(c['edges'])}")
 
     def _rg_adjust(self) -> None:
-        params = self._rg_params()
-        self._rg_save_params(params)
+        params = self._rg_save_params(self._rg_params())  # what is saved is what is used
         edges = self._rg_edges if self._rg_edges is not None else EdgeSet()
         try:
             try:

@@ -22,6 +22,8 @@ from cloudet.registration.adjust import UndeterminedScans
 from cloudet.registration.inputs import adjustment_inputs
 from cloudet.registration.stickers import STICKER_CLASS
 
+MIN_SHARE_TEXT = "2 %"
+
 __all__ = ["OverlapHold", "PreCheck", "ScanTies", "axis_text", "cone_text", "precheck"]
 
 def axis_text(v) -> str:
@@ -121,12 +123,15 @@ class OverlapHold:
 
     def text(self) -> str:
         """By the faces it rests on: what it holds, where it is weakest (1σ as weighted; no mark)."""
+        def um(v):
+            return "∞ (not held)" if v == float("inf") else f"{v:.0f} µm"
+
         if not self.faces:
-            return (f"no faces found ({self.why_no_faces}) · weakest {self.weakest[0]} (1σ {self.weakest[1]:.0f} µm) · "
-                    f"1σ along its three directions {' / '.join(f'{s:.0f}' for s in self.sigmas_um)} µm")
-        faces = ", ".join(f"{lb} {hint}, {share:.0%}" for lb, hint, share in self.faces)
-        holds = ", ".join(f"normal of {lb} (1σ {sg:.0f} µm)" for lb, sg in self.holds)
-        return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {self.weakest[1]:.0f} µm) · faces: {faces}"
+            return (f"no faces found ({self.why_no_faces}) · weakest {self.weakest[0]} (1σ {um(self.weakest[1])}) · "
+                    f"1σ along its three directions {' / '.join(um(s) for s in self.sigmas_um)}")
+        faces = ", ".join(f"{lb} {hint}, {share:.0%} of the overlap" for lb, hint, share in self.faces)
+        holds = ", ".join(f"normal of {lb} (1σ {um(sg)})" for lb, sg in self.holds)
+        return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {um(self.weakest[1])}) · faces: {faces}"
 
 
 @dataclass
@@ -208,11 +213,12 @@ def _cones_of(inp) -> dict:
     return out
 
 
-def _faces_for(root, inp, params, face_cache, clouds):
-    """pair -> (faces, why none) for each overlap used: R3's faces of its thinned clouds (cached ones only)."""
+def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
+    """pair -> (FacesFound | None, why none) for each overlap used: its faces from the ICP's thinned clouds
+    (cached ones only). An explanation only: nothing here stops the Pre-check (a failure is said)."""
     import hashlib
 
-    from cloudet.registration.overlap_faces import cached_thinned_cloud, overlap_faces
+    from cloudet.registration.overlap_faces import FacesFound, cached_thinned_cloud, overlap_faces
 
     by_id = {s.id: s for s in inp.scans.scans}
     out = {}
@@ -222,14 +228,24 @@ def _faces_for(root, inp, params, face_cache, clouds):
         if face_cache is not None and key in face_cache:
             out[(e.source, e.target)] = face_cache[key]
             continue
+        if cancelled is not None and cancelled():
+            out[(e.source, e.target)] = (None, "not looked for (closing)")
+            continue
         for s in (e.source, e.target):
             if s not in clouds:
-                clouds[s] = cached_thinned_cloud(root, by_id[s], params.voxel_mm)
-        if clouds[e.source] is None or clouds[e.target] is None:
-            out[(e.source, e.target)] = ([], "the thinned clouds are not cached: Compute overlaps makes them")
+                clouds[s] = cached_thinned_cloud(root, by_id[s], params.voxel_mm, should_stop=cancelled)
+        why = clouds[e.source][1] or clouds[e.target][1]
+        if why:
+            out[(e.source, e.target)] = (None, why)
             continue
-        faces = overlap_faces(clouds[e.source], clouds[e.target], e.transform, overlap_mm=float(params.overlap_mm))
-        res = (faces, "" if faces else "no planar patch in common: the overlap rests on curved or small surfaces")
+        try:
+            found = overlap_faces(clouds[e.source][0], clouds[e.target][0], e.transform,
+                                  overlap_mm=float(params.overlap_mm))
+        except Exception as err:  # noqa: BLE001 - said on the overlap's row, never stops the Pre-check
+            out[(e.source, e.target)] = (None, f"faces could not be found ({type(err).__name__}: {err})")
+            continue
+        res = (found, "" if found.faces else "no planar patch in common: the overlap rests on curved or small "
+                                             "surfaces")
         out[(e.source, e.target)] = res
         if face_cache is not None:
             face_cache[key] = res
@@ -237,7 +253,7 @@ def _faces_for(root, inp, params, face_cache, clouds):
 
 
 def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclude_edges=None,
-             face_cache: dict | None = None) -> PreCheck:
+             face_cache: dict | None = None, cancelled=None) -> PreCheck:
     """The next Adjust's network checked (see the module docstring): nothing is saved. ``face_cache``: the
     overlaps' faces found before (kept by the caller across runs: they depend on the ICP result only)."""
     from cloudet.registration.overlap_faces import directions
@@ -290,10 +306,13 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
                          t_dir=axis_text(d.translation_weak_direction), r_std_urad=d.rotation_std_max_rad * 1e6))
     rows.sort(key=lambda r: (r.t_std_um is None, -(r.t_std_um or 0.0)))  # largest 1σ first, the fixed scan last
     w = {k: c.weight_scale for k, c in a.classes.items()}
-    faces = _faces_for(root, inp, params, face_cache, {})
+    faces = _faces_for(root, inp, params, face_cache, {}, cancelled)
     holds = []
     for e in inp.edges:
-        fs, why = faces[(e.source, e.target)]
-        d = directions(e.information, w.get("edges", 1.0), fs, to_world=a.transforms.get(e.target))
+        found, why = faces[(e.source, e.target)]
+        d = directions(e.information, w.get("edges", 1.0), found if found is not None else [],
+                       to_world=a.transforms.get(e.target))
+        if found is not None and found.faces and not d["faces"]:
+            why = f"its planar faces hold less than {MIN_SHARE_TEXT} of the overlap's points each"
         holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
     return PreCheck(True, "", rows, holds, (), ref, w)

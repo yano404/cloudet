@@ -32,6 +32,20 @@ def test_the_registration_form_keeps_what_the_new_window_saved(qapp, project, tm
     got = load_settings(root).registration
     assert got.voxel_mm == 5.0
     assert got.use_edges is False and got.hold_photogrammetry is True and got.reference == "b"
+    assert panel._rg_params() == got == win.settings.registration  # the file, the window and the form agree
+
+
+def test_an_action_uses_what_the_file_says_after_the_new_window_saved(qapp, project, tmp_path):  # noqa: F811
+    import shutil
+
+    root = tmp_path / "p"
+    shutil.copytree(project[0], root)
+    win = _Harness(root)
+    panel = win.registration_panel
+    panel._rg_write_form(win.settings.registration)
+    _new_window_saves_its_row(root)
+    used = panel._rg_save_params(panel._rg_params())  # what Adjust / Compute / Match call first
+    assert used.use_edges is False and used.reference == "b" and panel._rg_params() == used
 
 
 def test_the_settings_form_saves_only_its_sections(tmp_path):
@@ -41,6 +55,10 @@ def test_the_settings_form_saves_only_its_sections(tmp_path):
     mine = load_settings(tmp_path)  # the current window's settings in memory
     _new_window_saves_its_row(tmp_path)
     mine.detection = replace(mine.detection, local_radius_mm=7.0)
-    save_settings_sections(tmp_path, mine, ("detection", "view"))
+    mine.features = replace(mine.features, height_mm=1.234)  # Feature's height, saved by Save as Default too
+    from cloudet.project.store import SETTINGS_SECTIONS
+
+    save_settings_sections(tmp_path, mine, [s for s in SETTINGS_SECTIONS if s != "registration"])
     got = load_settings(tmp_path)
-    assert got.detection.local_radius_mm == 7.0 and got.registration.use_edges is False
+    assert got.detection.local_radius_mm == 7.0 and got.features.height_mm == 1.234
+    assert got.registration.use_edges is False

@@ -746,12 +746,12 @@ class SettingsPanel:
 
     def save_as_default(self):
         summary = self.apply()
-        # the sections this form edits (detection, view); the others as settings.json has them now (the new
-        # window may have saved the registration's)
-        from cloudet.project.store import save_settings_sections
+        # every section but the registration's (the Registration form saves that one, field by field): the new
+        # window saves only the registration's, which stays as settings.json has it now
+        from cloudet.project.store import SETTINGS_SECTIONS, save_settings_sections
 
         path = save_settings_sections(self.win.project_root or self.win.project_dir, self.win.settings,
-                                      ("detection", "view"), warn=self.win.status)
+                                      [s for s in SETTINGS_SECTIONS if s != "registration"], warn=self.win.status)
         self.win.status(f"saved settings to {path}  [{summary}]")
         self.win.set_settings_dirty(False)
 

@@ -363,7 +363,8 @@ class NewWindow(QMainWindow):
         root, params, key = self.project_root, self.settings.registration, self._precheck_key()
         self.summary.precheck_line.setText("Pre-check: running …")
         cache = self.face_cache
-        self._start("precheck", lambda _c: precheck(root, params, face_cache=cache), lambda r: self._prechecked(r, key))
+        self._start("precheck", lambda c: precheck(root, params, face_cache=cache, cancelled=c),
+                    lambda r: self._prechecked(r, key))
 
     def _prechecked(self, result, key) -> None:
         self.precheck_result, self.precheck_key = result, key

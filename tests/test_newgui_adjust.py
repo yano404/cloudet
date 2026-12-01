@@ -472,3 +472,39 @@ def test_the_weakest_direction_is_named_by_the_faces():
     assert one["weakest"][0] == "along face A"
     none = directions(H, 1.0, [])
     assert none["faces"] == [] and "registered frame" in none["weakest"][0]
+
+
+def test_a_direction_no_face_holds_is_the_weakest_and_not_held():
+    from cloudet.registration.adjust import point_to_plane_information
+    from cloudet.registration.overlap_faces import OverlapFace, directions
+
+    rng = np.random.default_rng(0)
+    p = np.c_[rng.uniform(0, 500, 400), rng.uniform(0, 500, 400), np.zeros(400)]  # one plane z = 0
+    H = point_to_plane_information(p, np.tile([0.0, 0.0, 1.0], (400, 1)), 0.02)
+    d = directions(H, 1.0, [OverlapFace((0.0, 0.0, 1.0), 400, (250, 250, 0))])
+    assert d["weakest"] == ("along face A", float("inf"))
+    assert d["holds"][0][1] < 10.0  # the normal is held
+
+
+def test_parallel_faces_hold_one_direction_and_shares_are_of_the_whole_overlap():
+    from cloudet.registration.overlap_faces import FacesFound, OverlapFace, directions
+
+    H = np.zeros((6, 6))
+    H[:3, :3] = np.eye(3) * 1e6
+    H[3:, 3:] = np.diag([1e4, 1e2, 1e3])
+    a = OverlapFace((1.0, 0.0, 0.0), 300, (0, 0, 0))
+    b = OverlapFace((-1.0, 0.0, 0.0), 100, (50, 0, 0))  # parallel, 50 mm away
+    tiny = OverlapFace((0.0, 0.0, 1.0), 10, (0, 0, 0))  # 1 % of the overlap: not named
+    d = directions(H, 1.0, FacesFound([a, b, tiny], 1000))
+    assert [round(f[2], 2) for f in d["faces"]] == [0.3, 0.1]
+    assert [h[0] for h in d["holds"]] == ["face A and face B"]
+
+
+def test_a_broken_cloud_cache_never_stops_the_precheck(project):
+    from cloudet.project.store import load_settings
+    from cloudet.registration.precheck import precheck
+
+    for npy in (project / "scans").glob("*/cache/register_v*.npy"):
+        npy.write_bytes(b"")  # a cache cut short
+    pc = precheck(project, load_settings(project).registration, face_cache={})
+    assert pc.ok and all(o.why_no_faces for o in pc.overlaps)
