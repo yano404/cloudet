@@ -183,10 +183,12 @@ def test_findings_list_the_single_tests_by_p():
 def adjusted(qapp, project):
     """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
     from cloudet.app2.window import NewWindow
-    from cloudet.project.store import load_settings
+    from cloudet.project.store import load_settings, save_settings
     from cloudet.registration.results import adjust_project
 
     adjust_project(project, load_settings(project).registration)
+    s = load_settings(project)  # the walls are sparse (0.24 points/mm²): R3's pick of a face takes a wider round
+    save_settings(project, replace(s, detection=replace(s.detection, local_radius_mm=30.0)))
     w = NewWindow(project)
     w.raise_errors = True
     _wait(qapp, lambda: not w.jobs and w.precheck_result is not None)
@@ -553,3 +555,26 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
         found = overlap_faces(B, A, rec.result.transform, overlap_mm=params.overlap_mm)
         assert len(found.labels) == len(found.points) == found.n_overlap and found.faces
         assert (found.labels >= 0).sum() == sum(f.n_points for f in found.faces)
+
+
+def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp):
+    w = adjusted
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
+    st.tree.setCurrentItem(st.items[key])
+    _wait(qapp, lambda: not w.jobs)
+    lk = st.look_result
+    assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
+    spec = w.view3d.focus
+    assert spec["clouds"] and spec["scan_opacity"] < 0.5  # the ICP's points over the faint scans
+    assert sum(len(c[0]) for c in spec["clouds"]) == lk.found.n_overlap  # every ICP point drawn, by its face
+    assert "ICP's points:" in w.card.text() and "Review face A" in w.card_button
+    w.card_button["Review face A"].click()
+    _wait(qapp, lambda: not w.jobs)
+    fr = w.face_review
+    assert fr.isVisibleTo(w) and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
+    assert "joint solution" in fr.head.text()
+    fr.place["alone"].click()
+    _wait(qapp, lambda: not w.jobs)
+    assert fr.placement == "alone" and "this overlap alone" in fr.head.text() and fr.rows

@@ -178,42 +178,6 @@ def _walls(n_side=150, step=2.0):
     return np.vstack([np.c_[z, u, v], np.c_[u, z, v], np.c_[u, v, z]]) + np.array([1000.0, 0.0, 0.0])
 
 
-def test_the_review_tells_an_overlap_pulled_apart_by_the_others_from_one_that_does_not_match():
-    from cloudet.app2.overlaps import review_overlap_points
-    from cloudet.registration.propagate import PoseCovariance
-
-    W = _walls()
-    rng = np.random.default_rng(0)
-    src = W + rng.normal(scale=0.005, size=W.shape)
-    pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {})
-    I = np.eye(4)
-    pulled = I.copy()
-    pulled[0, 3] = 0.3  # the joint solution places the source 0.3 mm off along x
-    rv = review_overlap_points("s", "t", src, W, pulled, I, I, pose)
-    assert rv.hint_level == "pulled", rv.hint
-    meds = sorted(abs(f.median("joint")) for f in rv.faces)
-    assert meds[-1] == pytest.approx(300, abs=20) and meds[0] < 20  # the x face shows it, the others not
-    assert all(abs(f.median("alone")) < 20 for f in rv.faces if f.alone)
-    bad_icp = pulled.copy()  # the ICP itself off as much: both maps large
-    rv2 = review_overlap_points("s", "t", src, W, pulled, I, bad_icp, pose)
-    assert rv2.hint_level == "overlap", rv2.hint
-
-
-def test_stripes_along_the_passes_alone_are_not_read_as_a_large_difference():
-    """Cubes ±150 µm (the LLP passes' stripes) on a face whose median is small: judged by the faces' medians."""
-    from cloudet.app2.overlaps import ReviewFace, judge
-
-    stripes = [((0, 0, 0), +150.0, 100), ((0, 100, 0), -150.0, 100), ((0, 200, 0), +10.0, 1)]
-    f = ReviewFace((1.0, 0.0, 0.0), joint=list(stripes), alone=list(stripes))
-    assert f.median("joint") == 10.0
-    level, hint = judge([f])
-    assert level == "ok", hint
-    f2 = ReviewFace((1.0, 0.0, 0.0), joint=[((0, y, 0), 300.0, 100) for y in (0, 100, 200)], alone=list(stripes))
-    assert judge([f2])[0] == "pulled"
-    f3 = ReviewFace((1.0, 0.0, 0.0), joint=[((0, 0, 0), 300.0, 100)], alone=[((0, 0, 0), 0.0, 100)])
-    assert judge([f, f3])[0] == "ok"  # one cube alone is shown, not judged
-
-
 # ---------------------------------------------------------------------- the window
 
 pytest.importorskip("PySide6")
@@ -365,8 +329,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     assert load_objects(w.project_root).object("BOX").name == "BOX"
 
 
-def test_overlaps_are_left_out_with_a_reason_and_reviewed(window, qapp, monkeypatch):
-    from cloudet.app2 import overlaps as ov
+def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     from cloudet.registration.edge_exclusions import load_edge_exclusions
 
     w = window
@@ -385,23 +348,6 @@ def test_overlaps_are_left_out_with_a_reason_and_reviewed(window, qapp, monkeypa
     st.include(("scan_1", "scan_2"))
     assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
 
-    W = _walls(100, 3.0)
-    pulled = np.eye(4)
-    pulled[0, 3] = 0.3
-    from cloudet.registration.propagate import PoseCovariance
-
-    rv = ov.review_overlap_points("scan_1", "scan_2", W, W, pulled, np.eye(4), np.eye(4),
-                                  PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {}))
-    monkeypatch.setattr(ov, "review_overlap", lambda root, a, b: rv)
-    st.review(("scan_1", "scan_2"))
-    _wait(qapp, lambda: st.review_worker is None)
-    assert w.centre.currentWidget() is st.review_widget and len(st.review_widget.plots) == 2 * len(rv.faces)
-    assert "other observations pull" in w.card.text()
-    w.card_button["Back to 3D"].click()
-    assert w.centre.currentWidget() is w.view3d
-
-
-# ---------------------------------------------------------------------- the review's findings
 
 
 def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_meanwhile(tmp_path):
@@ -502,33 +448,6 @@ def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
     assert again.edits == back.edits  # matching again (pairs given by hand) keeps the history
     p3 = next(p for p in again.pairs if p.photo == "P3")
     assert p3.note.endswith("include: checked again")  # and the note of the same pair
-
-
-def test_the_review_places_the_source_by_the_target_and_the_icp_transform():
-    from cloudet.app2.overlaps import review_overlap_points
-    from cloudet.registration.propagate import PoseCovariance
-    from cloudet.registration.se3 import make_transform, so3_exp
-
-    W = _walls()
-    T_t = make_transform(so3_exp(np.array([0.1, -0.2, 0.3])), np.array([50.0, -20.0, 10.0]))
-    T_s = make_transform(so3_exp(np.array([-0.3, 0.1, 0.2])), np.array([-40.0, 30.0, 5.0]))
-    tgt = W @ np.linalg.inv(T_t)[:3, :3].T + np.linalg.inv(T_t)[:3, 3]  # each scan in its own exported frame
-    src = W @ np.linalg.inv(T_s)[:3, :3].T + np.linalg.inv(T_s)[:3, 3]
-    icp = np.linalg.inv(T_t) @ T_s  # source → target's frame
-    pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {})
-    rv = review_overlap_points("s", "t", src, tgt, T_s, T_t, icp, pose)
-    assert rv.alone_summary["n_cells"] > 0 and abs(rv.alone_summary["median_um"]) < 5
-    assert rv.hint_level == "ok", rv.hint
-
-
-def test_parallel_walls_apart_are_two_faces():
-    from cloudet.app2.overlaps import group_faces
-
-    def cell(x, med):
-        return SimpleNamespace(normal=(1.0, 0.0, 0.0), center=(x, 0.0, 0.0), median_um=med, n_b=100)
-
-    faces = group_faces([cell(0.0, +200.0), cell(5.0, +200.0), cell(500.0, -200.0)], [])
-    assert sorted(len(f.joint) for f in faces) == [1, 2]
 
 
 def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_as_they_were(tmp_path):

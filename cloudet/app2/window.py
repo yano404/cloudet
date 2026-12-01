@@ -58,6 +58,7 @@ class NewWindow(QMainWindow):
         self.selected_solution: str | None = None  # the solution chosen in the Solutions tab (shown); None: the one in use
         self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
         self.face_cache: dict = {}  # the overlaps' faces found by Pre-check (they depend on the ICP result only)
+        self._queued: dict = {}  # a job asked again while it ran: (fn, done) run after it
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE)
@@ -150,9 +151,14 @@ class NewWindow(QMainWindow):
         self.centre = QStackedWidget()  # the 3D view, or a review's maps (R3)
         self.centre.addWidget(self.view3d)
         middle.addWidget(self.centre)
+        from cloudet.app2.face_review_view import FaceReviewView
+
+        self.face_review = FaceReviewView(self)  # R3: a face's Review below the 3D view (shown when there is one)
+        self.face_review.setVisible(False)
+        middle.addWidget(self.face_review)
         self.table = ObservationsTable(self)
         middle.addWidget(self.table.widget)
-        middle.setSizes([430, 220])
+        middle.setSizes([330, 200, 200])
         split.addWidget(middle)
         self.summary = SummaryPanel(self)
         for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
@@ -195,6 +201,7 @@ class NewWindow(QMainWindow):
         self.refresh_from_disk()
         page = self.tabs.currentWidget()
         self.show_centre(None)
+        self.face_review.setVisible(False)
         self.view3d.show_focus(None)
         for tab in (self.objects_tab, self.scans_tab, self.solutions_tab):
             if tab.page is page:
@@ -491,6 +498,19 @@ class NewWindow(QMainWindow):
         self._start("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
                                                                    cancelled=cancelled), done)
 
+    def start_job(self, name: str, fn, done) -> None:
+        """A job that may be asked again while it runs (a row chosen after another): the last one asked runs
+        after it; the result of one no longer wanted is still given to ``done`` (which checks it is wanted)."""
+        if name in self.jobs and self.jobs[name].isRunning():
+            self._queued[name] = (fn, done)
+            return
+        self._queued.pop(name, None)
+
+        def finished(res):
+            done(res)
+
+        self._start(name, fn, finished)
+
     def _start(self, name: str, fn, done) -> None:
         """``fn(cancelled)`` off the UI thread; ``done(result)`` on it (an error is said). Closing the window asks
         it to stop and waits (closeEvent)."""
@@ -505,6 +525,9 @@ class NewWindow(QMainWindow):
         def finished():
             if self.jobs.get(name) is job:
                 del self.jobs[name]
+            queued = self._queued.pop(name, None)
+            if queued is not None and not self.closed:
+                self.start_job(name, *queued)
             if self.closed:
                 return
             if job.error is not None:

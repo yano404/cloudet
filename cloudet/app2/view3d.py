@@ -130,7 +130,10 @@ class View3D(QWidget):
                 continue
             M = T[sid]
             p.add_points(P @ M[:3, :3].T + M[:3, 3], name=f"{PREFIX}scan_{sid}", color=self.colour(sid), point_size=2,
-                         opacity=0.5, reset_camera=False, pickable=False)
+                         opacity=float((spec or {}).get("scan_opacity", 0.5)), reset_camera=False, pickable=False)
+        for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):  # e.g. an ICP's points, per face
+            p.add_points(np.asarray(xyz, float), name=f"{PREFIX}cloud{k}", color=colour, point_size=size,
+                         reset_camera=False, pickable=False)
         if spec:
             pts = spec.get("points", [])
             for k, (x, colour, _label) in enumerate(pts):

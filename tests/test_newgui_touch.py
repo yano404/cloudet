@@ -27,7 +27,8 @@ def walls_with_inputs(tmp_path_factory):
 
     root = _project(tmp_path_factory.mktemp("touch"))
     params = replace(PARAMS, use_photogrammetry=False)
-    save_settings(root, CloudetSettings(registration=params))
+    s0 = CloudetSettings()  # the walls are sparse (0.24 points/mm²): R3's pick of a face takes a wider round
+    save_settings(root, CloudetSettings(registration=params, detection=replace(s0.detection, local_radius_mm=30.0)))
     compute_edges(root, params)
     save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0)),
                                   Observation("b", "T1", (2100.0, -400.0, 1100.0))], sigma_mm=0.03))
@@ -176,5 +177,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     press_summary(skip=("Adjust",))
     w.close()
     assert w.errors == [], w.errors
-    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review overlap", "use check"):
+    # the face Review's placement switch too
+    if w.face_review.isVisibleTo(w):
+        for b in w.face_review.place.values():
+            PRESSED.append("placement")
+            b.click()
+            _settle(qapp, w)
+    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review face A", "use check"):
         assert must in PRESSED, must
