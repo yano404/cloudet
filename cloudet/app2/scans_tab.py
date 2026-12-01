@@ -136,7 +136,7 @@ class ScansTab:
         self.win.show_centre(None)
         if d[0] == "scan":
             s = self.win.scans.get(d[1])
-            self.win.set_card(f"<b>{d[1]}</b> · SCAN<br>{s.path if s else ''}<br>"
+            self.win.set_card(f"<b>{d[1]}</b> · SCAN<br>{s.cloud if s else ''}<br>"
                               f"{'registered' if d[1] in self.win.transforms else 'not registered'}")
             self.win.view3d.show_focus({"scans": [d[1]], "points": [], "lines": [], "label": d[1]})
             return

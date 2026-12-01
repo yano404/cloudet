@@ -1,0 +1,168 @@
+"""Touch everything in the new window (newgui_4): on a small project whose overlaps and adjustment really run, every
+row of every tab is selected, every button of every card and of the right-hand column pressed, every dialog opened
+and answered (closed), every kind of the observations' table shown and its rows selected. Only that no error box
+comes up is checked — not how anything looks. Widen it whenever a screen changes."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from dataclasses import replace
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from test_registration_run import PARAMS, _project  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def walls_with_inputs(tmp_path_factory):
+    from cloudet.project.store import CloudetSettings, save_settings
+    from cloudet.registration.edges import compute_edges
+    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+    from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+    from cloudet.registration.results import adjust_project
+
+    root = _project(tmp_path_factory.mktemp("touch"))
+    params = replace(PARAMS, use_photogrammetry=False)
+    save_settings(root, CloudetSettings(registration=params))
+    compute_edges(root, params)
+    save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0)),
+                                  Observation("b", "T1", (2100.0, -400.0, 1100.0))], sigma_mm=0.03))
+    save_photogrammetry(root, PhotoSet([PhotoPoint("ZBOXL11", (1.0, 2.0, 3.0)),
+                                        PhotoPoint("ZBOXL12", (5.0, 2.0, 3.0)),
+                                        PhotoPoint("ZBL1D11", (9.0, 2.0, 3.0))]))
+    adjust_project(root, params)
+    return root
+
+
+@pytest.fixture
+def qapp():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def _settle(qapp, w, timeout=120.0):
+    t0 = time.time()
+    from cloudet.ui.workers import Worker
+
+    while w.jobs or any(x.isRunning() for x in w.findChildren(Worker)) or \
+            any(getattr(o, a, None) is not None for o in (w.objects_tab, w.scans_tab, w.view3d)
+                for a in ("worker", "review_worker")):
+        qapp.processEvents()
+        assert time.time() - t0 < timeout, "timed out"
+        time.sleep(0.01)
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def _items(tree):
+    out = []
+
+    def walk(it):
+        out.append(it)
+        for k in range(it.childCount()):
+            walk(it.child(k))
+    for i in range(tree.topLevelItemCount()):
+        walk(tree.topLevelItem(i))
+    return out
+
+
+PRESSED: list = []
+
+
+def _press_card(qapp, w, reselect):
+    """Every button of the card, each after selecting the row again (a button may change the card)."""
+    labels = list(getattr(w, "card_button", {}))
+    for label in labels:
+        reselect()
+        _settle(qapp, w)
+        b = w.card_button.get(label)
+        if b is not None and b.isEnabled() and b.isVisibleTo(w):
+            PRESSED.append(label)
+            b.click()
+            _settle(qapp, w)
+
+
+def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
+                                                                     monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog
+
+    from cloudet.app2.window import NewWindow
+
+    root = tmp_path / "p"
+    shutil.copytree(walls_with_inputs, root)
+    w = NewWindow(root)
+    w.raise_errors = False  # errors are collected (the box the user would see), not raised
+    opened = []
+
+    def answer(dlg):
+        """Every dialog opened; the ones that make something to touch next accepted, the others closed."""
+        opened.append(type(dlg).__name__)
+        title = dlg.windowTitle()
+        if type(dlg).__name__ == "CreateObjectsDialog" or title.startswith("Save"):
+            if hasattr(dlg, "setTextValue"):
+                dlg.setTextValue(f"s{len(opened)}")
+            return QDialog.Accepted
+        return QDialog.Rejected
+
+    w.run_dialog = answer
+    w.ask_open_file = lambda *a: ""
+    _settle(qapp, w)
+
+    def press_summary(skip=()):
+        for label, b in list(w.summary.buttons.items()):
+            if label not in skip and b.isEnabled() and b.isVisibleTo(w):
+                PRESSED.append(label)
+                b.click()
+                _settle(qapp, w)
+
+    # make the things to touch: the objects, an adjustment saved
+    w.tabs.setCurrentWidget(w.objects_tab.page)
+    _settle(qapp, w)
+    if w.objects_tab.create_btn.isVisibleTo(w):
+        w.objects_tab.create_btn.click()
+        _settle(qapp, w)
+    press_summary()  # Adjust, then Save … (accepted): a saved solution shown
+    press_summary(skip=("Adjust",))  # Check, Compare on it
+
+    for tab in (w.objects_tab, w.scans_tab, getattr(w, "solutions_tab", None) or w.runs_tab):
+        w.tabs.setCurrentWidget(tab.page)
+        _settle(qapp, w)
+        tree = tab.tree
+        keys = []
+        for it in _items(tree):
+            d = it.data(0, Qt.UserRole)
+            keys.append(tuple(d) if isinstance(d, (list, tuple)) else d)
+        for key in keys:
+            def reselect(key=key, tree=tree):
+                hit = next((it for it in _items(tree) if (tuple(it.data(0, Qt.UserRole))
+                            if isinstance(it.data(0, Qt.UserRole), (list, tuple)) else it.data(0, Qt.UserRole)) == key),
+                           None)
+                tree.setCurrentItem(None)
+                if hit is not None:
+                    tree.setCurrentItem(hit)
+            reselect()
+            _settle(qapp, w)
+            _press_card(qapp, w, reselect)
+
+    t = w.table
+    for kind in [k for _label, k in t.FILTERS]:
+        t.set_kind(kind)
+        for b, _kinds in t.input_buttons.values():
+            if b.isVisibleTo(w):
+                b.click()
+                _settle(qapp, w)
+        for i in range(t.table.rowCount()):
+            t.table.selectRow(i)
+        _settle(qapp, w)
+
+    press_summary(skip=("Adjust",))
+    w.close()
+    assert w.errors == [], w.errors
+    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review overlap"):
+        assert must in PRESSED, must
