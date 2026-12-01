@@ -43,8 +43,10 @@ LEAVE_ONE_OUT_FILE = "leave_one_out.json"
 LEAVE_ONE_OUT_VERSION = 1
 
 
-def leave_one_out_path(root: str | Path) -> Path:
-    return registration_dir(root) / LEAVE_ONE_OUT_FILE
+def leave_one_out_path(root: str | Path, name: str = "") -> Path:
+    """``leave_one_out.json`` (the check of the adjustment in use), or ``leave_one_out_<name>.json`` of a kept
+    adjustment (a run's)."""
+    return registration_dir(root) / (f"leave_one_out_{name}.json" if name else LEAVE_ONE_OUT_FILE)
 
 
 def _same_as_saved(a: Adjustment, doc: dict, tol_mm: float = 1e-5) -> None:
@@ -77,19 +79,20 @@ def _block_diagonal(C: np.ndarray) -> bool:
 def leave_one_out(root: str | Path, params: RegistrationParams, *,
                   kinds=("photogrammetry", "cones", "stickers", "edges"),
                   progress: Callable[[str, float], None] | None = None,
-                  cancelled: Callable[[], bool] | None = None, save: bool = True) -> dict | None:
+                  cancelled: Callable[[], bool] | None = None, save: bool = True, name: str = "") -> dict | None:
     """The exact leave-one-out test of every observation of the adjustment in use (its settings and
     scans left out, :func:`in_use`): adjusted again without it, variance components estimated again.
     Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test},
     "edges": {"source/target": test}} (tests as saved: chi2, dof, p, level, "exact": true) and saves it;
-    None when cancelled."""
+    None when cancelled. ``name``: a kept adjustment's (a run's ``transforms_<name>.json``) instead, its result
+    saved in ``leave_one_out_<name>.json``."""
     from dataclasses import replace as dc_replace
 
     root = Path(root)
-    doc = load_registration(root)
+    doc = load_registration(root, name)
     if doc is None:
         raise ValueError("no registration to check (Adjust first)")
-    used, inp = inputs_in_use(root, params)
+    used, inp = inputs_in_use(root, params, name)
     full = inp.adjust(used)
     _same_as_saved(full, doc)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
@@ -165,9 +168,9 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if progress is not None:
         progress("done", 1.0)
     if save:
-        if (load_registration(root) or {}).get("adjustment_id") != out["adjustment_id"]:
+        if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
             raise ValueError("the registration changed during the check: its result is not saved")
-        write_json_atomic(leave_one_out_path(root), out)
+        write_json_atomic(leave_one_out_path(root, name), out)
     return out
 
 

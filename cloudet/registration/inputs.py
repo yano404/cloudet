@@ -251,11 +251,11 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
                             edges.centers or None, photo, status, excluded, datum, exclusions)
 
 
-def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationParams, tuple[str, ...]]:
-    """The settings and the scans left out of the adjustment in use (``transforms.json``), for the
-    computations that adjust it again; ``params`` where it records none."""
+def in_use(root: str | Path, params: RegistrationParams, name: str = "") -> tuple[RegistrationParams, tuple[str, ...]]:
+    """The settings and the scans left out of the adjustment in use (``transforms.json``; ``name``: a kept one's,
+    ``transforms_<name>.json``), for the computations that adjust it again; ``params`` where it records none."""
     try:
-        doc = load_registration(root)
+        doc = load_registration(root, name)
     except (OSError, ValueError):
         doc = None
     if not doc:
@@ -269,28 +269,31 @@ def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationPa
     return replace(params, **saved), tuple(doc.get("excluded_scans") or ())
 
 
-def edge_exclusions_in_use(root: str | Path):
+def edge_exclusions_in_use(root: str | Path, name: str = ""):
     """The overlaps the adjustment in use left out (its ``transforms.json`` "excluded_edges": [] for one made
-    before they were kept), for the computations that adjust it again; None without an adjustment (they then
-    take the project's record). A transforms.json that cannot be read raises (not taken as none)."""
-    doc = load_registration(root)
+    before they were kept; ``name``: a kept one's), for the computations that adjust it again; None without an
+    adjustment (they then take the project's record). A transforms.json that cannot be read raises (not taken
+    as none)."""
+    doc = load_registration(root, name)
     if not doc:
         return None
     return exclusions_from_doc(doc.get("excluded_edges") or [])
 
 
-def exclusions_for(root: str | Path) -> list:
-    """The overlaps a re-adjustment of the project leaves out: the adjustment in use's, else (none yet) the
-    project's record. The one choice for every computation that adjusts the project again."""
-    used = edge_exclusions_in_use(root)
+def exclusions_for(root: str | Path, name: str = "") -> list:
+    """The overlaps a re-adjustment of the project leaves out: the adjustment in use's (``name``: a kept
+    one's), else (none yet) the project's record. The one choice for every computation that adjusts the
+    project again."""
+    used = edge_exclusions_in_use(root, name)
     return load_edge_exclusions(root) if used is None else used
 
 
-def inputs_in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationParams, AdjustmentInputs]:
-    """The settings and the inputs of the adjustment in use (its settings, scans and overlaps left out), for the
-    computations that adjust it again (Check, the faces' re-adjustments)."""
-    used, excluded = in_use(root, params)
-    return used, adjustment_inputs(root, used, exclude=excluded, exclude_edges=exclusions_for(root))
+def inputs_in_use(root: str | Path, params: RegistrationParams,
+                  name: str = "") -> tuple[RegistrationParams, AdjustmentInputs]:
+    """The settings and the inputs of the adjustment in use (its settings, scans and overlaps left out; ``name``:
+    a kept one's), for the computations that adjust it again (Check, the faces' re-adjustments, Compare)."""
+    used, excluded = in_use(root, params, name)
+    return used, adjustment_inputs(root, used, exclude=excluded, exclude_edges=exclusions_for(root, name))
 
 
 def edge_pairs_in_use(root: str | Path, params: RegistrationParams) -> set[frozenset]:

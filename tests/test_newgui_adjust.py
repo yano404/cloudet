@@ -3,6 +3,7 @@ project whose ICP overlaps and adjustment really run (three walls, three scans; 
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -169,3 +170,128 @@ def test_findings_list_the_single_tests_by_p():
     assert "p &lt; 0.01: 2 (p &lt; 0.05: 3) of 4 tested" in f[0]
     n = network_lines(doc)
     assert n[0].startswith("Global test: χ² / dof 1.111") and "4: 214 µm" in n[1]
+
+
+# ---------------------------------------------------------------------- runs (R8, R9)
+
+
+@pytest.fixture
+def adjusted(qapp, project):
+    """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
+    from cloudet.app2.window import NewWindow
+    from cloudet.project.store import load_settings
+    from cloudet.registration.results import adjust_project
+
+    adjust_project(project, load_settings(project).registration)
+    w = NewWindow(project)
+    w.raise_errors = True
+    _wait(qapp, lambda: not w.jobs and w.precheck_result is not None)
+    yield w
+    w.close()
+
+
+def _adjust_and_save(w, qapp, name):
+    from PySide6.QtWidgets import QDialog, QInputDialog
+
+    w.summary.buttons["Adjust"].click()
+    _wait(qapp, lambda: not w.jobs)
+    assert w.summary.buttons["Save as trial…"].isVisibleTo(w)
+
+    def answer(dlg):
+        if isinstance(dlg, QInputDialog):
+            dlg.setTextValue(name)
+        return QDialog.Accepted
+    w.run_dialog = answer
+    w.summary.buttons["Save as trial…"].click()
+    return w.selected_run
+
+
+def test_trials_are_saved_with_their_parent_and_measure_is_unchanged_until_used(adjusted, qapp):
+    from cloudet.objects.run_store import measure_run, run_names
+    from cloudet.objects.runs import load_runs
+    from cloudet.registration.files import load_registration, load_transforms, transforms_path
+
+    w = adjusted
+    before = transforms_path(w.project_root).read_bytes()
+    base = _adjust_and_save(w, qapp, "base")
+    assert transforms_path(w.project_root).read_bytes() == before  # a trial saved: Measure's file unchanged
+    w.tabs.setCurrentWidget(w.runs_tab.page)
+    assert "in use" in w.runs_tab.items and base in w.runs_tab.items
+    # the second trial: one overlap left out, its parent the run shown
+    w.scans_tab.exclude(("a", "c"), "a trial without it")
+    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
+    trial = _adjust_and_save(w, qapp, "no a–c")
+    assert transforms_path(w.project_root).read_bytes() == before
+    runs = {r.id: r for r in load_runs(w.project_root)}
+    assert runs[trial].parent == base and runs[base].parent is None
+    assert run_names(w.project_root) == {base: "base", trial: "no a–c"}
+    assert runs[trial].extra["excluded_edges"][0]["scans"] == ["a", "c"]
+    w.runs_tab.refresh()
+    assert w.runs_tab.items[trial].parent() is w.runs_tab.items[base]  # parent ▸ trial
+    # Compare: what changed, the poses, and the overlap left out against the trial's prediction
+    w.runs_tab.tree.setCurrentItem(w.runs_tab.items[trial])
+    assert w.can_compare()
+    w.compare()
+    _wait(qapp, lambda: not w.jobs)
+    cells = [w.compare_view.table.item(i, 2).text() for i in range(w.compare_view.table.rowCount())]
+    firsts = [w.compare_view.table.item(i, 0).text() for i in range(w.compare_view.table.rowCount())]
+    assert "overlap a–c left out" in cells[0]
+    i = firsts.index("ICP overlap a–c")
+    assert cells[i].startswith("χ² ") and "p " in cells[i]
+    assert any(f in ("b", "c") for f in firsts)  # each scan's pose change
+    # Use in Measure: transforms.json becomes the trial's; the one before kept as previous
+    w.runs_tab.tree.setCurrentItem(w.runs_tab.items[trial])
+    w.run_dialog = lambda dlg: QDialogAccepted()
+    w.runs_tab.ask_use(trial)
+    assert load_registration(w.project_root)["adjustment_id"] == runs[trial].extra["adjustment_id"]
+    T = load_transforms(w.project_root)  # what the current window's Measure reads
+    kept = load_registration(w.project_root, trial)["transforms"]
+    assert all(np.allclose(T[s], np.asarray(v)) for s, v in kept.items())
+    assert measure_run(w.project_root) == trial
+    assert (w.project_root / "registration" / "previous" / "transforms.json").read_bytes() == before
+    assert "no a–c" in w.run_label.text()
+
+
+def QDialogAccepted():
+    from PySide6.QtWidgets import QDialog
+
+    return QDialog.Accepted
+
+
+def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp):
+    from cloudet.registration.files import transforms_path
+    from cloudet.registration.loo import leave_one_out_path
+
+    w = adjusted
+    before = transforms_path(w.project_root).read_bytes()
+    rid = _adjust_and_save(w, qapp, "base")
+    kept = transforms_path(w.project_root, rid).read_bytes()
+    assert w.check_target() == rid and w.summary.buttons["Check"].isEnabled()
+    w.check()
+    _wait(qapp, lambda: not w.jobs, timeout=120)
+    doc = json.loads(leave_one_out_path(w.project_root, rid).read_text())
+    assert doc["adjustment_id"] == json.loads(kept)["adjustment_id"] and doc["edges"]
+    assert transforms_path(w.project_root).read_bytes() == before
+    assert transforms_path(w.project_root, rid).read_bytes() == kept
+    assert not leave_one_out_path(w.project_root).exists()  # the solution in use has no check of its own
+
+
+def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
+    w = adjusted
+    rid = _adjust_and_save(w, qapp, "base")
+    w.scans_tab.exclude(("b", "c"), "changed after the run")
+    w.tabs.setCurrentWidget(w.runs_tab.page)
+    assert "inputs changed" in w.runs_tab.items[rid].text(1)
+
+
+def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
+    from cloudet.objects.run_store import use_in_measure
+    from cloudet.registration.files import covariance_path, transforms_path
+
+    w = adjusted
+    before = transforms_path(w.project_root).read_bytes()
+    rid = _adjust_and_save(w, qapp, "base")
+    covariance_path(w.project_root, rid).unlink()
+    with pytest.raises((OSError, ValueError)):
+        use_in_measure(w.project_root, rid)
+    assert transforms_path(w.project_root).read_bytes() == before

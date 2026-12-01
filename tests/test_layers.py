@@ -68,8 +68,6 @@ UNUSED_PUBLIC = {
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
     ("objects/assign.py", "add_pick"),
     ("objects/assign.py", "route_pick"),
-    ("objects/runs.py", "record_run"),
-    ("objects/runs.py", "save_run"),
 }
 
 

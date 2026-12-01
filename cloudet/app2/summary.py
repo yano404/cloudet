@@ -131,6 +131,10 @@ class SummaryPanel:
             row.addWidget(b)
             self.buttons[text] = b
         lay.addLayout(row)
+        self.buttons["Save as trial…"] = QPushButton("Save as trial…")
+        self.buttons["Save as trial…"].setToolTip("Keep this adjustment as a run (a trial with its parent); Measure "
+                                                  "is unchanged (Use in Measure… in the Runs tab)")
+        lay.addWidget(self.buttons["Save as trial…"])
         lay.addWidget(self._build_settings())
         self.precheck_line = QLabel("")
         self.precheck_line.setWordWrap(True)
@@ -252,3 +256,5 @@ class SummaryPanel:
                                                           f"stopped by the Pre-check: {pc.reason}"))
         self.buttons["Check"].setEnabled(not busy and win.check_target() is not None)
         self.buttons["Compare…"].setEnabled(not busy and win.can_compare())
+        self.buttons["Save as trial…"].setVisible(win.pending is not None)
+        self.buttons["Save as trial…"].setEnabled(not busy)

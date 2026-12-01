@@ -32,6 +32,7 @@ __all__ = [
     "restore_previous",
     "registration_doc",
     "save_registration",
+    "use_kept",
 ]
 
 
@@ -84,6 +85,48 @@ def adjust_project(
             _undo(root)
             raise
     return out
+
+
+def use_kept(root: str | Path, name: str) -> dict:
+    """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
+    :func:`save_registration` with ``name``) the one in use: the files the current window's Measure and every
+    reader of ``transforms.json`` read. The one in use before is kept whole in ``previous/`` (Restore swaps
+    back), as Adjust keeps it; the steps and their recovery are Adjust's. Its exact check
+    (``leave_one_out_<name>.json``), when there is one, becomes the check in use. Returns the new document."""
+    from cloudet.registration.loo import leave_one_out_path
+
+    root = Path(root)
+    reg = registration_dir(root)
+    src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
+           "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
+    if not name or not src["transforms.json"].is_file():
+        raise ValueError(f"no kept adjustment {name!r}")
+    doc = read_json(src["transforms.json"])
+    with np.load(src["covariance.npz"]) as z:
+        if str(z["adjustment_id"]) != doc.get("adjustment_id"):
+            raise ValueError(f"the kept adjustment {name!r}: its covariance is another adjustment's; nothing changed")
+    recover_previous(root)
+    try:
+        staged = _stage_current(root)
+        for f in _SET[1:] + _SET[:1]:  # covariance files first, transforms.json last (it commits them)
+            target = reg / f
+            if src[f].is_file():
+                tmp = target.with_name(target.name + ".tmp")
+                _copy_synced(src[f], tmp)
+                os.replace(tmp, target)
+            else:
+                target.unlink(missing_ok=True)  # it would belong to the adjustment replaced
+        if staged:
+            _commit_previous(root)
+    except BaseException:
+        _undo(root)
+        raise
+    loo = leave_one_out_path(root, name)
+    if loo.is_file():
+        tmp = leave_one_out_path(root).with_name("leave_one_out.json.tmp")
+        _copy_synced(loo, tmp)
+        os.replace(tmp, leave_one_out_path(root))
+    return load_registration(root)
 
 
 # ---------------------------------------------------------------- the previous adjustment
