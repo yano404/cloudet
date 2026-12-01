@@ -55,21 +55,22 @@ class EdgeExclusion:
         """The note an edge left out by it carries."""
         if self.temporary:
             return f"excluded: {self.reason}"
-        return f"excluded{' ' + self.date if self.date else ''}: {self.reason}"
+        return f"excluded{' ' + self.date if self.date else ''}" + (f": {self.reason}" if self.reason else "")
 
     def to_json(self) -> dict:
         return {**self.extra, "scans": list(self.scans), "reason": self.reason, "date": self.date,
                 **({"temporary": True} if self.temporary else {})}
 
 
-def _make(a: str, b: str, reason: str, date: str = "", temporary: bool = False, extra=None) -> EdgeExclusion:
+def _make(a: str, b: str, reason: str, date: str = "", temporary: bool = False, extra=None, *,
+          reason_required: bool = True) -> EdgeExclusion:
     a, b = str(a).strip(), str(b).strip()
     if not a or not b:
         raise ValueError("an excluded overlap needs two scans")
     if a == b:
         raise ValueError(f"an overlap is between two scans, not {a} with itself")
     reason = str(reason or "").strip()
-    if not reason:
+    if not reason and reason_required:
         raise ValueError(f"say why the overlap {a}–{b} is left out (a reason is required)")
     date = str(date or "")
     if date:
@@ -97,8 +98,10 @@ def exclusions_from_doc(items) -> list[EdgeExclusion]:
     for d in items:
         if not isinstance(d, dict) or not isinstance(d.get("scans"), (list, tuple)) or len(d["scans"]) != 2:
             raise ValueError(f"excluded edges: an entry needs its two scans: {d!r}")
+        if "reason" not in d:  # written empty when none was given (the new window's use check): never missing
+            raise ValueError(f"excluded edges: an entry needs its reason (may be empty): {d!r}")
         e = _make(*d["scans"], d.get("reason", ""), d.get("date", ""), d.get("temporary", False),
-                  {k: v for k, v in d.items() if k not in _KEYS})
+                  {k: v for k, v in d.items() if k not in _KEYS}, reason_required=False)
         if e.pair in seen:
             raise ValueError(f"excluded edges: {pair_text(e.pair)} is there twice")
         seen.add(e.pair)
@@ -148,10 +151,13 @@ def save_edge_exclusions(root: str | Path, exclusions, *, removed=()) -> Path:
     return write_json_atomic(exclusions_path(root), doc)
 
 
-def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: str | None = None) -> EdgeExclusion:
+def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: str | None = None,
+                       reason_required: bool = True) -> EdgeExclusion:
     """Record the overlap a–b as left out, with why (today's date unless ``date``). A pair already recorded is
-    refused (remove it first to change its reason)."""
-    e = _make(a, b, reason, date if date is not None else _date.today().isoformat())
+    refused (remove it first to change its reason). ``reason_required=False``: the new window's use check,
+    where the reason is optional (the date is kept all the same)."""
+    e = _make(a, b, reason, date if date is not None else _date.today().isoformat(),
+              reason_required=reason_required)
     cur = load_edge_exclusions(root)
     if any(x.pair == e.pair for x in cur):
         raise ValueError(f"the overlap {pair_text(e.pair)} is already recorded as left out")

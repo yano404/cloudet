@@ -569,6 +569,8 @@ class NewWindow(QMainWindow):
         self.refresh_from_disk()
         if self.tabs.currentWidget() is self.objects_tab.page:
             self.objects_tab.refresh()
+        elif self.tabs.currentWidget() is self.scans_tab.page:
+            self.scans_tab.refresh()
 
     def ask_open_file(self, title: str, filters: str) -> str:
         """A file to read ("" when none is chosen); tests answer it."""

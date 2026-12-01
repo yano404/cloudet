@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
+from cloudet.ui.errors import UserError
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -52,7 +53,8 @@ class ObservationsTable:
     (the residual and test columns empty then); choosing a kind shows that kind's input buttons above the table
     (Cones: Edit table… · Import…; Photogrammetry: Edit table… · Read file…; Stickers: none, Mark makes them)."""
 
-    HEADERS = ("type", "scans", "target · component", "residual", "σ obs", "test", "p", "status")
+    HEADERS = ("use", "type", "scans", "target · component", "residual", "σ obs", "test", "p", "status", "note")
+    USE, NOTE = 0, 9
     FILTERS = (("All", None), ("Cones", "cone"), ("Stickers", "sticker"), ("ICP overlaps", "ICP overlap"),
                ("Photogrammetry", "photogrammetry"))
 
@@ -99,13 +101,15 @@ class ObservationsTable:
         t = QTableWidget(0, len(self.HEADERS))
         t.setHorizontalHeaderLabels(self.HEADERS)
         t.verticalHeader().setVisible(False)
-        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
         t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         t.horizontalHeader().setStretchLastSection(True)
         t.setSortingEnabled(True)
         lay.addWidget(t, 1)
         self.table = t
+        self.notes: dict = {}  # a note typed for a row whose note is saved with its use change (kept till then)
+        t.itemChanged.connect(lambda it: self.win.guard(lambda: self._changed(it)))
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
@@ -139,16 +143,33 @@ class ObservationsTable:
         n_use = sum(1 for r in self.rows if r.status == "use")
         self.caption.setText(f"{what} · {len(self.rows)} rows, {n_use} used · {TEST_NOTE}")
         t = self.table
+        t.blockSignals(True)
         t.setSortingEnabled(False)
         t.setRowCount(len(self.rows))
         for i, r in enumerate(self.rows):
+            use = QTableWidgetItem("")
+            use.setData(Qt.UserRole + 1, r.key)
+            use.setData(Qt.UserRole, 1 if r.use else 0)  # sorts by the check
+            flags = Qt.ItemIsSelectable | (Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if r.switchable else Qt.NoItemFlags)
+            use.setFlags(flags)
+            use.setCheckState(Qt.Checked if r.use else Qt.Unchecked)
+            use.setToolTip("used by the next Adjust" if r.use else "left out of the next Adjust" if r.switchable
+                           else f"not switched here: {r.status}")
+            t.setItem(i, self.USE, use)
+            status = ("* " if r.differs else "") + r.status
             vals = (r.kind, r.scans, r.target, r.residual, r.sigma, r.test,
-                    "" if r.p is None else f"{r.p:.2g}", r.status)
-            for c, v in enumerate(vals):
+                    "" if r.p is None else f"{r.p:.2g}", status, self.notes.get(r.key, r.note))
+            for c, v in enumerate(vals, start=1):
                 it = QTableWidgetItem(v)
                 it.setData(Qt.UserRole + 1, r.key)
-                it.setToolTip(v)
-                if c == 6 and r.p is not None:
+                it.setToolTip(v if c != 8 or not r.differs else
+                              f"{v} — * the solution shown and the next Adjust treat it differently")
+                if c == self.NOTE and r.switchable:
+                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
+                    it.setToolTip("note (optional): why it is left out")
+                else:
+                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                if c == 7 and r.p is not None:
                     it.setData(Qt.UserRole, r.p)
                     if r.p < 0.01:
                         it.setForeground(QBrush(RED))
@@ -156,7 +177,45 @@ class ObservationsTable:
                     it.setForeground(QBrush(GREY))
                 t.setItem(i, c, it)
         t.setSortingEnabled(True)
+        t.blockSignals(False)
         t.resizeColumnsToContents()
+
+    def row_of(self, key):
+        return next((r for r in self.rows if r.key == key), None)
+
+    def _changed(self, item) -> None:
+        """The use check or the note of a row changed by hand: saved where its kind keeps it (next Adjust)."""
+        from cloudet.objects.use_switch import set_note, set_use
+
+        key = item.data(Qt.UserRole + 1)
+        r = self.row_of(key)
+        if r is None:
+            return
+        win = self.win
+        if item.column() == self.USE:
+            use = item.checkState() == Qt.Checked
+            if use == r.use:
+                return
+            note = self.notes.pop(key, "" if use else r.note)
+            try:
+                said = set_use(win.project_root, key, use, note)
+            except (OSError, ValueError) as e:
+                win.inputs_changed()  # the table as the files say
+                raise UserError(f"not changed: {e}") from e
+            win.status(said + " — applies at the next Adjust; Pre-check runs again")
+            win.inputs_changed()
+        elif item.column() == self.NOTE:
+            text = item.text().strip()
+            if r.note_editable:
+                try:
+                    win.status(set_note(win.project_root, key, text))
+                except (OSError, ValueError) as e:
+                    win.inputs_changed()
+                    raise UserError(f"note not saved: {e}") from e
+                win.inputs_changed()
+            else:  # saved with the use change (an overlap or a pair left out takes it as its reason)
+                self.notes[key] = text
+                win.status("note kept: it is saved as the reason when the use is unticked")
 
     def select_keys(self, keys) -> int:
         """The rows of ``keys`` selected (the tree's choice shown in the table); returns how many."""

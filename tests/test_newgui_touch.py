@@ -160,9 +160,21 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         for i in range(t.table.rowCount()):
             t.table.selectRow(i)
         _settle(qapp, w)
+        # the use check of every row that can be switched: off and on again (the table is filled again after each)
+        keys = [r.key for r in t.rows if r.switchable]
+        for key in keys:
+            for _twice in range(2):
+                row = next((i for i in range(t.table.rowCount())
+                            if t.table.item(i, 0).data(Qt.UserRole + 1) == key), None)
+                if row is None:
+                    break
+                it = t.table.item(row, 0)
+                it.setCheckState(Qt.Unchecked if it.checkState() == Qt.Checked else Qt.Checked)
+                PRESSED.append("use check")
+                _settle(qapp, w)
 
     press_summary(skip=("Adjust",))
     w.close()
     assert w.errors == [], w.errors
-    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review overlap"):
+    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review overlap", "use check"):
         assert must in PRESSED, must

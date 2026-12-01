@@ -73,10 +73,10 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     assert doc["points"][0]["covariance"][0][0] == pytest.approx(0.222 ** 2)  # σ per axis kept
     # the table shows one row a point, those tied to no sticker too
     w.table.set_kind("photogrammetry")
-    status = {w.table.table.item(i, 2).text().split(" ")[0]: w.table.table.item(i, 7).text()
+    status = {w.table.table.item(i, 3).text().split(" ")[0]: w.table.table.item(i, 8).text()
               for i in range(w.table.table.rowCount())}
     assert set(status) == {"ZBL1D11", "ZBL1D12", "ZBL1D13", "ZBOXL11", "XYZ9"} and status["XYZ9"] == "no sticker"
-    sig = {w.table.table.item(i, 2).text().split(" ")[0]: w.table.table.item(i, 4).text()
+    sig = {w.table.table.item(i, 3).text().split(" ")[0]: w.table.table.item(i, 5).text()
            for i in range(w.table.table.rowCount())}
     assert sig["ZBL1D11"] == "0.22/0.10/0.16 (file)" and sig["XYZ9"] == "0.2 (setting)"
 

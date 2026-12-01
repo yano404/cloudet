@@ -288,16 +288,16 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.frame_label.text()
     assert "converged" in w.summary.solution.text() and "overlaps left out: 0" in w.summary.solution.text()
     assert "cones 1.030" in w.summary.weights.text() and "ICP overlaps 0.890" in w.summary.weights.text()
-    kinds = [w.table.table.item(i, 0).text() for i in range(w.table.table.rowCount())]
+    kinds = [w.table.table.item(i, 1).text() for i in range(w.table.table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
     w.table.set_kind("ICP overlap")
-    assert w.table.table.rowCount() == 1 and w.table.table.item(0, 1).text() == "1 ↔ 2"  # short, whole
-    assert w.table.table.item(0, 4).text() == "—"  # an overlap has no prior σ of a point
+    assert w.table.table.rowCount() == 1 and w.table.table.item(0, 2).text() == "1 ↔ 2"  # short, whole
+    assert w.table.table.item(0, 5).text() == "—"  # an overlap has no prior σ of a point
     assert not w.table.input_buttons["Edit table…"][0].isVisibleTo(w)  # ICP overlaps: no input here
     w.table.set_kind("cone")
     vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.table.input_buttons.items()}
     assert vis == {"Edit table…": True, "Import…": True, "Read file…": False}
-    assert w.table.table.item(0, 4).text() == "0.03 (file default)"
+    assert w.table.table.item(0, 5).text() == "0.03 (file default)"
     w.table.set_kind("photogrammetry")
     vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.table.input_buttons.items()}
     assert vis == {"Edit table…": True, "Import…": False, "Read file…": True}
@@ -376,12 +376,8 @@ def test_overlaps_are_left_out_with_a_reason_and_reviewed(window, qapp, monkeypa
     assert item.text(1) == "✓"
     st.tree.setCurrentItem(item)
     assert "OVERLAP 1 ↔ 2" in w.card.text() and "Blocks 20" in w.card.text()
-    w.run_dialog = _answer(text="  ")
-    with pytest.raises(Exception, match="say why"):
-        st.ask_exclude(("scan_1", "scan_2"))
-    assert load_edge_exclusions(w.project_root) == []
-    w.run_dialog = _answer(text="mirror faces only")
-    st.ask_exclude(("scan_1", "scan_2"))
+    assert "Untick use" in w.card_button  # the card's switch is the table's use check
+    st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces only"]
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.text(1) == "excluded *"  # the adjustment in use still used it

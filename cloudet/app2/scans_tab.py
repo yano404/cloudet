@@ -1,6 +1,6 @@
 """R2 / R3: the Scans tab — scan › its overlaps (:mod:`cloudet.app2.overlaps`). Compute overlaps runs the current
-computation (:func:`cloudet.registration.run.compute_edges`, off the UI thread); an overlap's card has Leave out… (a
-reason is required; registration/excluded_edges.json), Use again, and Review overlap (R3: the two maps per common
+computation (:func:`cloudet.registration.run.compute_edges`, off the UI thread); an overlap's card shows its use
+(switched in the OBSERVATIONS table; the card's Tick / Untick use is the same switch), and Review overlap (R3: the two maps per common
 face, at the joint solution and with this overlap alone, in the middle of the window)."""
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QPushButton,
     QTreeWidget,
@@ -158,10 +157,14 @@ class ScansTab:
             parts.append("<span style='color:#b00020'>* the adjustment in use "
                          + ("used it" if r.in_use else f"left it out ({r.in_use_reason})") + ": press Adjust</span>")
         parts.append("<span style='color:#888'>Faces used (matte / mirror) per pair: a later stage</span>")
-        buttons = [("Use again", lambda: self.include(r.pair), "Take it out of the record: Adjust uses it again")
-                   if r.excluded else
-                   ("Leave out…", lambda: self.ask_exclude(r.pair), "Leave this overlap out of Adjust and Check, with "
-                                                                    "why (registration/excluded_edges.json)")]
+        parts.insert(1, "use: " + ("✗ left out" + (f" — {r.why}" if r.why else "") if r.excluded else
+                                    "✓" if r.used_next else f"— not switchable ({r.why})"))
+        buttons = []
+        if r.excluded or r.used_next:  # the same switch as the table's use check (the table is the place for it)
+            buttons.append(("Tick use" if r.excluded else "Untick use",
+                            lambda: self.include(r.pair) if r.excluded else self.exclude(r.pair, ""),
+                            "The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the "
+                            "optional reason, is written in the table's note column)"))
         if r.status == "ok":
             buttons.append(("Review overlap", lambda: self.review(r.pair),
                             "The two scans' differences per common face: at the joint solution and with this overlap "
@@ -171,41 +174,30 @@ class ScansTab:
                                     "label": f"{r.source} + {r.target} · overlap {r.label()}"})
         self.win.table.set_kind("ICP overlap")
 
-    # ---------------------------------------------------------------- leave out / use again
+    # ---------------------------------------------------------------- use (the table's switch)
 
-    def ask_exclude(self, pair) -> None:
-        from cloudet.registration.edge_exclusions import pair_text
+    def exclude(self, pair, reason: str = "") -> None:
+        """Untick an overlap's use (registration/excluded_edges.json; the reason optional)."""
+        from cloudet.objects.use_switch import set_use
 
-        dlg = QInputDialog(self.win)
-        dlg.setWindowTitle("Leave out an overlap")
-        dlg.setLabelText(f"Why is the overlap {pair_text(pair)} left out of the adjustment?\n(recorded with today's "
-                         "date; it applies at the next Adjust)")
-        if self.win.run_dialog(dlg) != QDialog.Accepted:
-            return
-        self.exclude(pair, dlg.textValue())
-
-    def exclude(self, pair, reason: str) -> None:
-        from cloudet.registration.edge_exclusions import add_edge_exclusion
-
-        if not str(reason or "").strip():
-            raise UserError("say why the overlap is left out: nothing was recorded")
         try:
-            e = add_edge_exclusion(self.win.project_root, *pair, reason)
+            said = set_use(self.win.project_root, ("overlap", *pair), False, reason)
         except (OSError, ValueError) as err:
-            raise UserError(f"not left out: {err}") from err
-        self._changed(f"overlap {'–'.join(e.scans)} left out ({e.reason}) — Pre-check runs again")
+            raise UserError(f"not changed: {err}") from err
+        self._changed(said + " — Pre-check runs again")
 
     def include(self, pair) -> None:
-        from cloudet.registration.edge_exclusions import remove_edge_exclusion
+        from cloudet.objects.use_switch import set_use
 
         try:
-            e = remove_edge_exclusion(self.win.project_root, *pair)
+            said = set_use(self.win.project_root, ("overlap", *pair), True)
         except (OSError, ValueError) as err:
-            raise UserError(f"not used again: {err}") from err
-        self._changed(f"overlap {'–'.join(e.scans)} used again — Pre-check runs again")
+            raise UserError(f"not changed: {err}") from err
+        self._changed(said + " — Pre-check runs again")
 
     def _changed(self, msg: str) -> None:
         self.win.refresh_from_disk()
+        self.win.table.fill()
         self.refresh()
         self.selected(self.tree.currentItem())
         self.win.status(msg)

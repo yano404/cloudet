@@ -37,6 +37,11 @@ class ObsRow:
     residual: str = ""
     test: str = ""
     p: float | None = None
+    use: bool = True  # the use check: what the next Adjust does with it (as far as the row decides)
+    switchable: bool = True  # the check can be changed here; else why not is in ``status``
+    note: str = ""  # the optional reason (an overlap's recorded reason, a cone's / sticker's note, the pair's)
+    note_editable: bool = False
+    differs: bool = False  # "*": the solution shown and the next Adjust treat it differently
 
 
 def _um(v) -> str:
@@ -86,9 +91,11 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
             kind, used = "cone", params.use_cones
             sigma = (f"{o.sigma_mm:g} (file)" if o.sigma_mm is not None else
                      f"{ms.sigma_mm:g} (file default)" if ms.sigma_mm is not None else "— (none)")
-        status = "use" if o.use and used else "not used (setting)" if o.use else "not used (use: false)"
+        status = "use" if o.use and used else "not used (setting)" if o.use else "left out"
+        in_doc = (o.scan, o.marker) in fitted
         rows.append(ObsRow(kind, short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
-                           _um(f.get("residual_mm")), test, p))
+                           _um(f.get("residual_mm")), test, p, use=bool(o.use), switchable=True, note=o.note,
+                           note_editable=True, differs=bool(doc) and in_doc != bool(o.use and used)))
 
     try:
         points = load_photogrammetry(root)
@@ -120,16 +127,28 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
             status = "use"
         f = fitted_photo.get(pt.name, {})
         test, p = _test(f.get("test"))
-        target = f"{pt.name} · xyz" + (f" ↔ {marker}" if marker else "")
+        excl = excl_pairs.get(pt.name)
+        target = f"{pt.name} · xyz" + (f" ↔ {marker or (excl.marker if excl else '')}" if (marker or excl) else "")
+        # switched here: its pair with a sticker (used / excluded); a point without a pair, set use: false in the
+        # file or of a detector left out in the settings cannot be (status says why)
+        switchable = pt.use and (pair is not None or excl is not None) and photo_group(pt.name) not in left_groups
+        use_now = status == "use" or (status == "not used (setting)")
+        note = (excl.note if excl is not None else pair.note if pair is not None else "") or ""
         rows.append(ObsRow("photogrammetry", ", ".join(short_scan(s) for s in scans_of) or "—", target,
                            _photo_sigma(pt, points.sigma_mm, params), status, ("photo", pt.name),
-                           _um(f.get("residual_mm")), test, p))
+                           _um(f.get("residual_mm")), test, p, use=bool(use_now and pt.use and excl is None
+                                                                       and pair is not None),
+                           switchable=bool(switchable), note=note,
+                           differs=bool(doc) and (pt.name in fitted_photo) != (status == "use")))
+
+    from cloudet.registration.inputs import edge_acceptance
 
     in_doc = {(e["source"], e["target"]): e for e in doc.get("edges", [])}
     try:
-        left = {e.pair: e for e in load_edge_exclusions(root)}
+        exclusions = load_edge_exclusions(root)
     except (OSError, ValueError):
-        left = {}
+        exclusions = []
+    left = {e.pair: e for e in exclusions}
     edges = edges_mod.load_edges(root, scans)
     for (a, b), rec in (edges.records.items() if edges is not None else ()):
         if rec.status == "no_overlap":
@@ -137,15 +156,19 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         d = in_doc.get((a, b), {})
         test, p = _test(d.get("test") if d.get("used") else None)
         x = left.get(frozenset((a, b)))
+        by_rule = False
         if x is not None:
-            status = f"left out: {x.reason}"
-        elif d:
-            status = "use" if d.get("used") else str(d.get("reason", "not used"))
-        elif rec.status != "ok":
-            status = str(rec.status)
+            status = "left out" + (f" {x.date}" if x.date else "")
         else:
-            status = "use" if params.use_edges else "not used (setting)"
+            ok, why = edge_acceptance(rec, params, ())
+            if not ok:  # the acceptance rule (blocks, inliers) or ICP's result: not a decision to switch
+                status, by_rule = (why or str(rec.status)), True
+            else:
+                status = "use" if params.use_edges else "not used (setting)"
+        next_use = x is None and not by_rule and params.use_edges
         chi = f"χ²/dof {d['chi2'] / d['dof']:.2f}" if d.get("dof") else ""
         rows.append(ObsRow("ICP overlap", pair_text(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
-                           chi, test, p))
+                           chi, test, p, use=x is None and not by_rule, switchable=not by_rule,
+                           note=x.reason if x is not None else "", note_editable=x is not None,
+                           differs=bool(doc) and bool(d.get("used")) != next_use))
     return rows

@@ -21,20 +21,20 @@ __all__ = ["OPS", "candidates", "change_match", "change_project_match"]
 OPS = ("link", "exclude", "include", "unlink")
 
 
-def _note(op: str, reason: str) -> str:
+def _note(op: str, reason: str, required: bool = True) -> str:
     reason = str(reason or "").strip()
-    if not reason:
+    if not reason and required:
         raise ValueError("say why (a reason is required for a change made by hand)")
-    return f"{date.today().isoformat()} {op}: {reason}"
+    return f"{date.today().isoformat()} {op}" + (f": {reason}" if reason else "")
 
 
 def change_match(res: MatchResult, op: str, photo: str, *, reason: str, marker: str | None = None,
-                 photo_xyz=None, distance_mm: float | None = None) -> MatchResult:
+                 photo_xyz=None, distance_mm: float | None = None, reason_required: bool = True) -> MatchResult:
     """``res`` with one hand change (nothing else changed); refused (ValueError) when it would break one point —
     one sticker or has nothing to act on."""
     if op not in OPS:
         raise ValueError(f"unknown change {op!r}")
-    note = _note(op, reason)
+    note = _note(op, reason, reason_required)
     pairs = list(res.pairs)
     mine = [p for p in pairs if p.photo == photo]
     res = _recorded(res, op, photo, marker, mine, reason)
@@ -94,7 +94,8 @@ def _recorded(res: MatchResult, op: str, photo: str, marker, mine, reason: str) 
     return replace(res, edits=[*res.edits, entry])
 
 
-def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None):
+def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None,
+                         reason_required: bool = True):
     """:func:`change_match` on the project's matches, saved. A link is measured: the point where it is and its
     distance to the sticker (registered, the matching's similarity)."""
     from cloudet.registration.markers import load_markers
@@ -120,7 +121,8 @@ def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, 
         if marker not in llp:
             raise ValueError(f"{marker} is not a registered sticker")
         dist = float(np.linalg.norm(res.similarity.apply(xyz[None])[0] - np.asarray(llp[marker])))
-    new = change_match(res, op, photo, reason=reason, marker=marker, photo_xyz=xyz, distance_mm=dist)
+    new = change_match(res, op, photo, reason=reason, marker=marker, photo_xyz=xyz, distance_mm=dist,
+                       reason_required=reason_required)
     save_matches(root, new)
     return new
 
