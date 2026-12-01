@@ -509,7 +509,7 @@ def test_parallel_faces_hold_one_direction_and_shares_are_of_the_whole_overlap()
     tiny = OverlapFace((0.0, 0.0, 1.0), 10, (0, 0, 0))  # 1 % of the overlap: not named
     d = directions(H, 1.0, FacesFound([a, b, tiny], 1000))
     assert [round(f[2], 2) for f in d["faces"]] == [0.3, 0.1]
-    assert [h[0] for h in d["holds"]] == ["face A and face B"]
+    assert [h[0] for h in d["holds"]] == ["faces A·B"]
 
 
 def test_a_broken_cloud_cache_never_stops_the_precheck(project):
@@ -527,7 +527,7 @@ def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_giv
     from cloudet.registration.precheck import OverlapHold, PreCheck, ScanTies, changes
 
     one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "n ≈ +x", 0.25), ("face B", "n ≈ +x", 0.06)],
-                      [("face A and face B", 74.0)], ("along face A and face B", 222.0))
+                      [("faces A·B", 74.0)], ("along faces A·B", 222.0))
     assert one.text() == "1 face (n ≈ +x, 2 parallel planes, 31% of the ICP's points): holds its normal (1σ 74 µm)"
     two = OverlapHold("scan_6", "scan_7", (72.0, 118.0, 414.0), [("face A", "n ≈ +z", 0.5), ("face B", "n ≈ +x", 0.1)],
                       [("face A", 72.0), ("face B", 118.0)], ("along the line where face A meets face B", 414.0))

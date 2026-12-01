@@ -200,6 +200,11 @@ def _sigma_along(u, lam, vec) -> float:
     return float(np.sqrt(np.sum(comp[held] ** 2 / lam[held]))) * 1e3
 
 
+def _set_name(st, labels) -> str:
+    """A set of parallel faces: "face A", or "faces A·C" (one direction held by both)."""
+    return f"face {labels[st[0]]}" if len(st) == 1 else "faces " + "·".join(labels[k] for k in st)
+
+
 def _axis_hint(n) -> str:
     n = np.asarray(n, float)
     i = int(np.argmax(np.abs(n)))
@@ -239,13 +244,13 @@ def directions(information, weight_scale: float, found, *, to_world=None) -> dic
                 break
         else:
             sets.append([k])
-    holds = [(" and ".join(f"face {labels[k]}" for k in st), _sigma_along(named[st[0]].normal, lam, vec))
+    holds = [(_set_name(st, labels), _sigma_along(named[st[0]].normal, lam, vec))
              for st in sets]
     if not named:
         text = f"along ≈ {_axis_hint(R @ weak).replace('n ≈ ', '')} of the registered frame"
     else:
         ns = [np.asarray(named[st[0]].normal) for st in sets]
-        names = [" and ".join(f"face {labels[k]}" for k in st) for st in sets]
+        names = [_set_name(st, labels) for st in sets]
         dots = [abs(float(weak @ n)) for n in ns]
         k = int(np.argmax(dots))
         if dots[k] > 0.9:
