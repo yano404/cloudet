@@ -758,7 +758,9 @@ def test_leaving_an_overlap_out_never_makes_a_precheck_sigma_smaller(project):
     from cloudet.registration.precheck import precheck
 
     params = load_settings(project).registration
-    before = {r.scan: r.t_std_um for r in precheck(project, params, face_cache={}).scans}
+    pc = precheck(project, params, face_cache={})
+    assert pc.weights and all(v == 1.0 for v in pc.weights.values()), pc.weights  # the prior σ: no VCE
+    before = {r.scan: r.t_std_um for r in pc.scans}
     add_edge_exclusion(project, "a", "c", "", reason_required=False)
     after = {r.scan: r.t_std_um for r in precheck(project, params, face_cache={}).scans}
     moved = {s: (before[s], after[s]) for s in before if before[s] is not None}
@@ -826,3 +828,132 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     w.face_review.review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)},
                               to_world=to_world, title="cylinder")
     assert w.face_review.review.current_section("u") is not None and len(w.face_review.review.section_lines()) == 2
+
+
+
+def _noisy(A, seed=1):
+    return A + np.random.default_rng(seed).normal(scale=0.01, size=A.shape)
+
+
+@pytest.mark.parametrize("shape", ["fillet", "tangent", "crease"])
+def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shape):
+    """One face, one shape: a part grown over smooth turns is split into its planes (and cylinder)."""
+    from cloudet.registration.overlap_faces import overlap_faces
+
+    rng = np.random.default_rng(1)
+    N = 60000
+    if shape == "fillet":  # two perpendicular walls joined by an r 80 mm fillet
+        t = rng.uniform(0, np.pi / 2, N // 2)
+        y = rng.uniform(0, 300, N // 2)
+        A = np.vstack([np.c_[80 * np.cos(t), y, 80 * np.sin(t)],
+                       np.c_[np.full(N, 80.0), rng.uniform(0, 300, N), -rng.uniform(0, 300, N)],
+                       np.c_[-rng.uniform(0, 300, N), rng.uniform(0, 300, N), np.full(N, 80.0)]])
+        want = {"plane": 2, "cylinder": 1}
+    elif shape == "tangent":  # a plane tangent to a half cylinder (r 150 mm)
+        t = rng.uniform(-np.pi / 2, np.pi / 2, N)
+        g = rng.uniform(0, 300, (N, 2))
+        A = np.vstack([np.c_[150 * np.cos(t), rng.uniform(0, 300, N), 150 * np.sin(t)],
+                       np.c_[-g[:, 0], g[:, 1], np.full(N, 150.0)]])
+        want = {"plane": 1, "cylinder": 1}
+    else:  # two planes 7° apart meeting at a crease
+        a = np.radians(7)
+        g = rng.uniform(0, 300, (N, 2))
+        A = np.vstack([np.c_[g[:, 0], g[:, 1], np.zeros(N)],
+                       np.c_[-g[:, 0] * np.cos(a), g[:, 1], g[:, 0] * np.sin(a)]])
+        want = {"plane": 2}
+    found = overlap_faces(_noisy(A), A, np.eye(4), overlap_mm=3.0)
+    big = [f for f in found.faces if f.n_points >= 0.1 * found.n_overlap]
+    got = {k: sum(f.kind == k for f in big) for k in ("plane", "cylinder", "curved")}
+    assert all(got[k] == v for k, v in want.items()) and got["curved"] == 0, got
+
+
+def test_each_icp_point_s_label_is_its_own_face():
+    """The labels and the faces agree: a cylinder's label is on the cylinder's points, a plane's on the plane's."""
+    from cloudet.registration.overlap_faces import overlap_faces
+
+    rng = np.random.default_rng(3)
+    t = rng.uniform(0, np.pi, 40000)
+    cyl = np.c_[1000 + 150 * np.cos(t), rng.uniform(0, 400, 40000), 150 * np.sin(t)]
+    g = rng.uniform(0, 400, (30000, 2))
+    wall = np.c_[np.full(30000, 1300.0), g[:, 0], g[:, 1] - 200]
+    A = np.vstack([cyl, wall])
+    found = overlap_faces(_noisy(A, 3), A, np.eye(4), overlap_mm=3.0)
+    for k, f in enumerate(found.faces[:2]):
+        P = found.points[found.labels == k]
+        if f.kind == "cylinder":
+            q = P - np.asarray(f.axis_point)
+            q -= np.outer(q @ f.axis, f.axis)
+            assert np.abs(np.linalg.norm(q, axis=1) - f.radius_mm).max() < 3.0
+        else:
+            assert np.abs((P - np.asarray(f.centroid)) @ np.asarray(f.normal)).max() < 3.0
+
+
+def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
+    """The cylinder's Review in the registered frame: the same d and (u, v) → points moved with the scans."""
+    from scipy.spatial.transform import Rotation
+
+    from cloudet.app2.overlap_review import OverlapLook, cylinder_review
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.registration import Scan, ScanSet, save_scans
+    from cloudet.registration.overlap_faces import overlap_faces
+
+    rng = np.random.default_rng(5)
+    t = rng.uniform(0, np.pi, 60000)
+    y = rng.uniform(0, 300, 60000)
+
+    def cyl(r):
+        return np.c_[1000.0 + r * np.cos(t), y, r * np.sin(t)]
+
+    root = tmp_path / "cyl"
+    (root / "ply").mkdir(parents=True)
+    write_ply_xyz(root / "ply" / "t.ply", cyl(120.0))
+    write_ply_xyz(root / "ply" / "s.ply", cyl(120.2))
+    save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
+    found = overlap_faces(cyl(120.2), cyl(120.0), np.eye(4), overlap_mm=3.0)
+    f = found.faces[0]
+    look = OverlapLook("s", "t", np.eye(4), found)
+    M = np.eye(4)
+    M[:3, :3] = Rotation.from_euler("xyz", [20, -35, 50], degrees=True).as_matrix()
+    M[:3, 3] = [300.0, -120.0, 75.0]
+    face0, g0, w0 = cylinder_review(root, look, f, {"s": np.eye(4), "t": np.eye(4)})
+    face1, g1, w1 = cylinder_review(root, look, f, {"s": M, "t": M})
+    assert g1["s"].summary["median_um"] == pytest.approx(g0["s"].summary["median_um"], abs=5)
+    assert g1["s"].summary["median_um"] == pytest.approx(200, abs=20)
+    for u, v in ((0.0, 0.0), (50.0, 30.0), (-80.0, 120.0)):
+        assert np.allclose(w1(u, v), M[:3, :3] @ w0(u, v) + M[:3, 3], atol=1e-6)
+
+
+def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(adjusted, qapp):
+    w = adjusted
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    from PySide6.QtCore import Qt
+
+    keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
+    st.tree.setCurrentItem(st.items[keys[0]])
+    _wait(qapp, lambda: not w.jobs)
+    w.card_table.selectRow(0)
+    _wait(qapp, lambda: not w.jobs)
+    fr = w.face_review
+    assert fr.isVisibleTo(w) and len(w.view3d.overlay_lines) == 2
+    w.view3d.redraw()  # a redraw keeps the lines drawn
+    if w.view3d.plotter is not None:
+        assert any(str(n).startswith("n2_ovl") for n in w.view3d.plotter.actors)
+    st.tree.setCurrentItem(st.items[keys[1]])
+    _wait(qapp, lambda: not w.jobs)
+    assert not fr.isVisibleTo(w) and w.view3d.overlay_lines == []
+    fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
+    assert w.view3d.overlay_lines == []
+
+
+def test_a_review_asked_for_just_before_a_use_switch_still_comes(adjusted, qapp):
+    w = adjusted
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
+    st.tree.setCurrentItem(st.items[key])
+    _wait(qapp, lambda: not w.jobs)
+    w.card_table.selectRow(0)  # the Review asked for …
+    w.card_check.setChecked(not w.card_check.isChecked())  # … and the use switched before it comes
+    _wait(qapp, lambda: not w.jobs)
+    assert w.face_review.isVisibleTo(w) and w.face_review.rows

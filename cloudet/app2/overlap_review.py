@@ -104,6 +104,23 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     return face, gaps, lambda u, v: face.to_world(u, v)
 
 
+def _radial_surface(X, p, a, *, cell_mm: float = 10.0, max_deg: float = 10.0, max_rms_mm: float = 0.3):
+    """Whether each point's 10 mm cell is planar and faces out from the axis (p, a) within ``max_deg``: the
+    cylinder's own points, not a wall or flange it meets (a plane's band keeps its points the same way)."""
+    from cloudet.registration.overlap import voxel_key
+    from cloudet.registration.overlap_faces import cell_planes
+
+    if not len(X):
+        return np.zeros(0, bool)
+    keys, c, n, rms, cnt = cell_planes(X, cell_mm)
+    d = c - p
+    radial = d - np.outer(d @ a, a)
+    radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-12)
+    ok = (rms <= max_rms_mm) & (cnt >= 5) & (np.abs(np.einsum("ij,ij->i", n, radial)) >= np.cos(np.radians(max_deg)))
+    pos = np.searchsorted(keys, voxel_key(np.floor(X / cell_mm).astype(np.int64)))
+    return ok[pos]
+
+
 def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: float = 5.0, progress=None):
     """A cylinder face's Review: each scan's source points near the cylinder (within ``band_mm`` of it, over the
     face's arc and length) as u = the length along its circumference, v = the position along its axis, h = the
@@ -144,8 +161,10 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: 
         if progress is not None:
             progress(f"reading {s} around the cylinder ...")
         crop = read_crop(scan_cloud_path(root, s), s, transforms[s], centre, cube)
-        Q = uvh(crop.registered(transforms[s]))
+        X = crop.registered(transforms[s])
+        Q = uvh(X)
         keep = (np.abs(Q[:, 2]) <= band_mm) & np.all(Q[:, :2] >= lo, axis=1) & np.all(Q[:, :2] <= hi, axis=1)
+        keep[keep] = _radial_surface(X[keep], p, a)  # its local surface faces out from the axis (not a flange)
         seen[s] = (Q[keep], np.flatnonzero(keep), "band", None)
     allq = np.vstack([seen[s][0] for s in seen])
     ij = np.floor(allq[:, :2] / bin_mm).astype(np.int64)

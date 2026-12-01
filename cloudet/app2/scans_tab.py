@@ -129,10 +129,25 @@ class ScansTab:
 
     # ---------------------------------------------------------------- the card
 
+    def same_look(self, lk) -> bool:
+        """Whether ``lk`` is the overlap looked at now: the same pair and ICP result (a look made again for the
+        same overlap — after a use switched — is the same one)."""
+        import numpy as np
+
+        cur = getattr(self, "look_result", None)
+        return (cur is not None and lk is not None and (cur.source, cur.target) == (lk.source, lk.target)
+                and np.array_equal(cur.icp, lk.icp))
+
     def selected(self, item) -> None:
         d = None if item is None else item.data(0, Qt.UserRole)
         if not d:
             return
+        pair = (d[1], d[2]) if d[0] == "overlap" else None
+        fr = self.win.face_review
+        if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
+            fr.setVisible(False)  # a Review belongs to its overlap: another row chosen, it goes
+            fr.look = None
+            self.win.view3d.set_overlay_lines([])
         self.win.show_centre(None)
         if d[0] == "scan":
             s = self.win.scans.get(d[1])
@@ -243,6 +258,12 @@ class ScansTab:
         def done(lk):
             if self.current_pair() != tuple(pair):
                 return  # another row chosen meanwhile
+            if self.same_look(lk):  # the same overlap looked at again (a use switched): its d and Review kept
+                d_seen = self.d_seen
+                self.show_look(lk)
+                self.d_seen = d_seen
+                self._fill_card()
+                return
             self.show_look(lk)
 
         self.win.status(f"finding the points the ICP of {pair[0]} → {pair[1]} used …")
@@ -342,7 +363,7 @@ class ScansTab:
         if named_faces(lk.found)[k].kind == "curved":
             self.win.status(f"face {LABELS[k]}: not for this surface (its shape is not told: a plane or a cylinder is "
                             "reviewed)")
-            if lk is self.look_result:
+            if self.same_look(lk):
                 self.d_seen[(k, "joint")] = self.d_seen[(k, "alone")] = "not for this surface"
                 self._fill_card()
             return
@@ -353,10 +374,11 @@ class ScansTab:
         label = self.win.run_name()
 
         def done(res):
-            if self.look_result is not lk or self.win.tabs.currentWidget() is not self.page:
+            if not self.same_look(lk) or self.win.tabs.currentWidget() is not self.page:
                 return  # another overlap or tab chosen meanwhile: not shown under it
+            lk_now = self.look_result
             face, gaps, to_world = res
-            self.win.face_review.show_review(lk, k, placement, face, gaps, label, to_world)
+            self.win.face_review.show_review(lk_now, k, placement, face, gaps, label, to_world)
             self.win.face_review.setVisible(True)
             g = gaps.get(lk.source) if isinstance(gaps, dict) else None
             if g is not None and "median_um" in g.summary:

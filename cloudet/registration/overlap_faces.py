@@ -34,6 +34,7 @@ CELL_MM = 10.0
 GROW_DEG = 10.0  # neighbouring cells join when their normals differ by no more: a cylinder of r ≥ ~80 mm grows whole (newgui_5)
 PLANE_DEG = 3.0  # a face whose cells' normals spread by no more about their mean is a plane
 CYLINDER_DEG = 3.0  # one whose normals leave a plane by no more (they all ⟂ one axis) is a cylinder
+SPLIT_SPAN_MM = 30.0  # a plane part taken out of a curved one is at least this wide both ways (not a strip)
 PLANAR_RMS_MM = 0.3
 MIN_CELL_POINTS = 10
 TUKEY_MM = 0.2  # pair_icp's robust_k_mm
@@ -176,64 +177,94 @@ def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, c
                   & (fits[0][4][ia] >= MIN_CELL_POINTS) & (fits[1][4][ib] >= MIN_CELL_POINTS)
                   & (np.abs(np.einsum("ij,ij->i", na, nb)) >= cos))
         normals, centres = na, fits[0][1][ia]
-    # grow: union of neighbouring planar cells whose normals are within grow_deg
-    parent = np.arange(n_cells)
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
     ijk = ijk_p[first]
-    cos_g = np.cos(np.radians(grow_deg))
-    idx = np.flatnonzero(planar)
-    for off in [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1) if (dx, dy, dz) > (0, 0, 0)]:
-        k2 = voxel_key(ijk[idx] + np.array(off))
-        pos = np.clip(np.searchsorted(cells, k2), 0, n_cells - 1)
-        ok = (cells[pos] == k2) & planar[pos]
-        for i, j in zip(idx[ok], pos[ok]):
-            if abs(float(normals[i] @ normals[j])) >= cos_g:
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[ri] = rj
-    roots = np.array([find(i) if planar[i] else -1 for i in range(n_cells)])
-    regions = {}
-    for i in idx:
-        regions.setdefault(roots[i], []).append(i)
-    found = []
-    for members in regions.values():
-        m = np.array(members)
+    offs = [np.array(o) for o in ((dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1))
+            if o > (0, 0, 0)]
+
+    def grow(members, angle):
+        """The connected parts of ``members`` (cell indices): neighbours (26) whose normals differ ≤ angle."""
+        members = np.asarray(sorted(members), int)
+        if not len(members):
+            return []
+        mine = np.zeros(n_cells, bool)
+        mine[members] = True
+        parent = {int(i): int(i) for i in members}
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        cos_g = np.cos(np.radians(angle))
+        for off in offs:
+            k2 = voxel_key(ijk[members] + off)
+            pos = np.clip(np.searchsorted(cells, k2), 0, n_cells - 1)
+            ok = (cells[pos] == k2) & mine[pos]
+            for i, j in zip(members[ok], pos[ok]):
+                if abs(float(normals[i] @ normals[j])) >= cos_g:
+                    ri, rj = find(int(i)), find(int(j))
+                    if ri != rj:
+                        parent[ri] = rj
+        parts: dict = {}
+        for i in members:
+            parts.setdefault(find(int(i)), []).append(int(i))
+        return [np.array(v, int) for v in parts.values()]
+
+    def classify(m):
         w = cnt[m].astype(float)
         nn = normals[m] * np.sign(normals[m] @ normals[m[np.argmax(w)]])[:, None]  # one side
         M = (nn * w[:, None]).T @ nn / w.sum()
         lam, vec = np.linalg.eigh(M)  # ascending
-        n_pts = int(w.sum())
-        sel = np.isin(inv, m)
-        own = pts[sel]
+        own = pts[np.isin(inv, m)]
         anchor = tuple(own[np.argmin(np.sum((own - own.mean(axis=0)) ** 2, axis=1))])
+        n_pts = int(w.sum())
         spread_plane = float(np.degrees(np.arcsin(min(1.0, np.sqrt(max(lam[0] + lam[1], 0.0))))))
         spread_axis = float(np.degrees(np.arcsin(min(1.0, np.sqrt(max(lam[0], 0.0))))))
         if spread_plane <= plane_deg or len(m) < 3:
-            mean = vec[:, 2]
-            found.append(OverlapFace(tuple(mean), n_pts, tuple(own.mean(axis=0)), "plane", spread_deg=spread_plane,
-                                     anchor=anchor))
-            continue
+            return OverlapFace(tuple(vec[:, 2]), n_pts, tuple(own.mean(axis=0)), "plane", spread_deg=spread_plane,
+                               anchor=anchor)
         if spread_axis <= cylinder_deg:
             cyl = _fit_cylinder(own, centres[m], nn, vec[:, 0])
             if cyl is not None:
-                found.append(OverlapFace(tuple(cyl.direction), n_pts, tuple(own.mean(axis=0)), "cylinder",
-                                         radius_mm=float(cyl.radius_mm), axis_point=tuple(cyl.point),
-                                         spread_deg=spread_axis, anchor=anchor))
-                continue
-        found.append(OverlapFace(tuple(vec[:, 2]), n_pts, tuple(own.mean(axis=0)), "curved", spread_deg=spread_plane,
-                                 anchor=anchor))
-    order = sorted(range(len(found)), key=lambda k: -found[k].n_points)
-    region_rank = {}
-    for rank, k in enumerate(order):
-        region_rank[list(regions.keys())[k]] = rank
-    cell_face = np.array([region_rank.get(roots[i], -1) if planar[i] else -1 for i in range(n_cells)], int)
-    return FacesFound([found[k] for k in order], len(pts), pts, cell_face[inv], n_corr, rms)
+                return OverlapFace(tuple(cyl.direction), n_pts, tuple(own.mean(axis=0)), "cylinder",
+                                   radius_mm=float(cyl.radius_mm), axis_point=tuple(cyl.point),
+                                   spread_deg=spread_axis, anchor=anchor)
+        return OverlapFace(tuple(vec[:, 2]), n_pts, tuple(own.mean(axis=0)), "curved", spread_deg=spread_plane,
+                           anchor=anchor)
+
+    def wide(m, normal) -> bool:
+        """A plane part wide both ways in its plane (≥ SPLIT_SPAN_MM), not a strip of a curved surface."""
+        nrm = np.asarray(normal, float)
+        u = np.cross(nrm, [1.0, 0.0, 0.0] if abs(nrm[0]) < 0.9 else [0.0, 1.0, 0.0])
+        u /= np.linalg.norm(u)
+        v = np.cross(nrm, u)
+        c = centres[m]
+        return min(float(np.ptp(c @ u)), float(np.ptp(c @ v))) + cell_mm >= SPLIT_SPAN_MM
+
+    # one face, one shape: a part grown over smooth turns that is no plane nor cylinder (walls joined by a
+    # fillet, a plane tangent to a cylinder, planes a few degrees apart) is split again — its plane parts (grown
+    # within plane_deg, wide both ways) taken out, the rest grown again and told on its own
+    final = []
+    for m in grow(np.flatnonzero(planar), grow_deg):
+        f = classify(m)
+        if f.kind != "curved":
+            final.append((m, f))
+            continue
+        taken = []
+        for sub in grow(m, plane_deg):
+            g = classify(sub)
+            if g.kind == "plane" and len(sub) >= 3 and wide(sub, g.normal):
+                final.append((sub, g))
+                taken.extend(sub.tolist())
+        rest = np.setdiff1d(m, np.array(taken, int))
+        for r in grow(rest, grow_deg):
+            final.append((r, classify(r)))
+    final.sort(key=lambda mf: -mf[1].n_points)
+    cell_face = np.full(n_cells, -1, int)
+    for rank, (m, _f) in enumerate(final):
+        cell_face[m] = rank
+    return FacesFound([f for _m, f in final], len(pts), pts, cell_face[inv], n_corr, rms)
 
 
 def _fit_cylinder(points, centres, normals, axis):

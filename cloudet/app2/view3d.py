@@ -70,6 +70,10 @@ class View3D(QWidget):
         p = self.plotter
         if p is None:
             return
+        self._draw_overlay(p)
+        p.render()
+
+    def _draw_overlay(self, p) -> None:
         import pyvista as pv
 
         for name in [n for n in p.actors if str(n).startswith(PREFIX + "ovl")]:
@@ -78,7 +82,6 @@ class View3D(QWidget):
             if len(P) >= 2:
                 p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}ovl{k}", color=("#111111", "#7c3aed")[k % 2],
                            line_width=4, reset_camera=False, pickable=False)
-        p.render()
 
     def picked(self, point) -> None:
         """A point of the 3D view picked (clicked): handed to ``on_pick``."""
@@ -186,4 +189,5 @@ class View3D(QWidget):
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
             elif self.scans_shown:
                 p.reset_camera()
+        self._draw_overlay(p)  # the section lines, kept over every redraw
         p.render()
