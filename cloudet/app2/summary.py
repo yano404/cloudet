@@ -5,8 +5,6 @@ section says which solution (and which diagnostic) it is of. The texts are made 
 
 from __future__ import annotations
 
-from dataclasses import fields, replace
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -207,17 +205,19 @@ class SummaryPanel:
         finally:
             self._filling = False
 
-    def params_of_boxes(self):
-        params = self.win.settings.registration
+    def row_values(self) -> dict:
+        """What the row says now: {field: value} of its boxes and its frame."""
         vals = {name: cb.isChecked() for name, cb in self.boxes.items()}
-        vals["reference"] = self.frame.currentData() if self.frame.currentData() is not None else params.reference
-        names = {f.name for f in fields(params)}
-        return replace(params, **{k: v for k, v in vals.items() if k in names})
+        if self.frame.currentData() is not None:
+            vals["reference"] = self.frame.currentData()
+        return vals
 
     def _changed(self, name: str) -> None:
         if self._filling:
             return
-        self.win.set_registration_settings(self.params_of_boxes())
+        value = self.row_values().get(name)
+        if value is not None:
+            self.win.set_registration_settings({name: value})  # only the field changed
 
     # ------------------------------------------------------------------ the summary
 

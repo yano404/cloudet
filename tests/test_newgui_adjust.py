@@ -117,7 +117,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
     w.summary.buttons["Adjust"].click()
     assert w.busy()  # off the UI thread
     _wait(qapp, lambda: not w.jobs)
-    res, doc, versions = w.pending
+    res, doc, versions, _parent = w.pending
     ref = adjust_project(w.project_root, load_settings(w.project_root).registration, save=False)
     for s, T in ref.adjustment.transforms.items():
         np.testing.assert_array_equal(res.adjustment.transforms[s], T)  # the same computation, the same numbers
@@ -278,10 +278,16 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
 
 def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     w = adjusted
+    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+
     rid = _adjust_and_save(w, qapp, "base")
-    w.scans_tab.exclude(("b", "c"), "changed after the run")
+    w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
+    w.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
     w.tabs.setCurrentWidget(w.runs_tab.page)
-    assert "inputs changed" in w.runs_tab.items[rid].text(1)
+    assert "inputs changed" not in w.runs_tab.items[rid].text(1)
+    save_markers(w.project_root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
+    w.runs_tab.refresh()
+    assert "inputs changed" in w.runs_tab.items[rid].text(1)  # an input it read and does not record
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
@@ -295,3 +301,113 @@ def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qa
     with pytest.raises((OSError, ValueError)):
         use_in_measure(w.project_root, rid)
     assert transforms_path(w.project_root).read_bytes() == before
+
+
+def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(adjusted, qapp, monkeypatch):
+    from cloudet.objects.run_store import use_in_measure
+    from cloudet.registration import results
+    from cloudet.registration.files import covariance_path, load_registration, transforms_path
+
+    w = adjusted
+    before = transforms_path(w.project_root).read_bytes()
+    old_id = load_registration(w.project_root)["adjustment_id"]
+    rid = _adjust_and_save(w, qapp, "base")
+    real = results._copy_synced
+    copies = []
+
+    def failing(src, dst):  # the second file put in use fails (the disk is full, …)
+        if dst.parent == transforms_path(w.project_root).parent and dst.name.endswith(".tmp"):
+            copies.append(dst.name)
+            if len(copies) == 2:
+                raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(results, "_copy_synced", failing)
+    with pytest.raises(OSError):
+        use_in_measure(w.project_root, rid)
+    doc = load_registration(w.project_root)
+    with np.load(covariance_path(w.project_root)) as z:
+        assert str(z["adjustment_id"]) == doc["adjustment_id"] == old_id  # the one before, whole
+    assert transforms_path(w.project_root).read_bytes() == before
+
+
+
+# ---------------------------------------------------------------------- the review's findings (newgui_2)
+
+
+def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
+    from dataclasses import replace as dc_replace
+
+    from cloudet.project.store import load_settings, save_settings
+
+    w = window
+    s = load_settings(w.project_root)  # the current window saves another setting; this window has not read it
+    save_settings(w.project_root, dc_replace(s, registration=dc_replace(s.registration, voxel_mm=5.0,
+                                                                        use_cones=False)))
+    w.summary.boxes["hold_photogrammetry"].setChecked(True)
+    got = load_settings(w.project_root).registration
+    assert got.hold_photogrammetry is True and got.voxel_mm == 5.0 and got.use_cones is False
+
+
+def test_a_name_taken_is_refused_before_the_trial_is_written(adjusted, qapp):
+    from cloudet.objects.runs import load_runs
+    from cloudet.ui.errors import UserError
+
+    w = adjusted
+    _adjust_and_save(w, qapp, "base")
+    w.summary.buttons["Adjust"].click()
+    _wait(qapp, lambda: not w.jobs)
+    from PySide6.QtWidgets import QInputDialog
+
+    def answer(dlg):
+        if isinstance(dlg, QInputDialog):
+            dlg.setTextValue("base")
+        return 1
+    w.run_dialog = answer
+    with pytest.raises(UserError, match="another run is called"):
+        w.save_trial()
+    assert len(load_runs(w.project_root)) == 1 and w.pending is not None  # nothing written: save again
+
+
+def test_compare_still_predicts_after_the_next_adjusts_settings_changed(adjusted, qapp):
+    w = adjusted
+    base = _adjust_and_save(w, qapp, "base")
+    w.scans_tab.exclude(("a", "c"), "trial")
+    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
+    trial = _adjust_and_save(w, qapp, "no a–c")
+    w.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
+    _wait(qapp, lambda: not w.jobs)
+    from cloudet.objects.run_store import compare_runs
+
+    res = compare_runs(w.project_root, w.settings.registration, base, trial)
+    assert res["left_out"] and res["left_out"][0][2] is not None, res["notes"]
+
+
+def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted, qapp, monkeypatch):
+    import subprocess
+    import sys
+
+    from cloudet.objects.run_store import use_in_measure
+    from cloudet.registration import results
+    from cloudet.registration.files import covariance_path, load_registration, transforms_path
+
+    w = adjusted
+    rid = _adjust_and_save(w, qapp, "base")
+    new_id = load_registration(w.project_root, rid)["adjustment_id"]
+    real = results._copy_synced
+    seen = []
+
+    def interleaved(src, dst):  # the current window reloads (recover_previous) between two steps of this one
+        if dst.parent == transforms_path(w.project_root).parent and dst.name.endswith(".tmp") and not seen:
+            seen.append(1)
+            code = ("import sys; from cloudet.registration.results import recover_previous; "
+                    f"recover_previous({str(w.project_root)!r})")
+            subprocess.run([sys.executable, "-c", code], check=True, env={**os.environ})
+        return real(src, dst)
+
+    monkeypatch.setattr(results, "_copy_synced", interleaved)
+    use_in_measure(w.project_root, rid)
+    doc = load_registration(w.project_root)
+    with np.load(covariance_path(w.project_root)) as z:
+        assert str(z["adjustment_id"]) == doc["adjustment_id"] == new_id  # one whole solution: the run's
+    assert (w.project_root / "registration" / "previous" / "transforms.json").is_file()

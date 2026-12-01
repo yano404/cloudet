@@ -207,8 +207,12 @@ class TableDialog(QDialog):
         from cloudet.registration.photogrammetry import load_photogrammetry
 
         root = self.inputs.root
-        self.photo_base = load_photogrammetry(root)
-        self.photo_digest = file_digest(root)
+        while True:  # the points and the fingerprint of one version of the file (another writer between: again)
+            digest = file_digest(root)
+            self.photo_base = load_photogrammetry(root)
+            if file_digest(root) == digest:
+                break
+        self.photo_digest = digest
         self.photo_loaded = point_rows(self.photo_base)
         self.state = load_reference_points(root)
         self.world = self.state.references
@@ -216,6 +220,17 @@ class TableDialog(QDialog):
         self.photo.set_rows(self.photo_loaded)
         self.cones.set_rows(self.cones_loaded)
         self._fill_world()
+        self.recheck()
+
+    def _reload_photo(self) -> None:
+        """The photogrammetry tab from the file as it is now (after its save), the other tabs as they are."""
+        from cloudet.objects.photo_table import file_digest, point_rows
+        from cloudet.registration.photogrammetry import load_photogrammetry
+
+        self.photo_digest = file_digest(self.inputs.root)
+        self.photo_base = load_photogrammetry(self.inputs.root)
+        self.photo_loaded = point_rows(self.photo_base)
+        self.photo.set_rows(self.photo_loaded)
         self.recheck()
 
     def _fill_world(self) -> None:
@@ -366,8 +381,13 @@ class TableDialog(QDialog):
             try:
                 said.append(self.inputs.save_cones(self.state, self.world, self.cones.rows(), self.cones_parsed))
             except UserError as e:
-                if said:  # the photogrammetry is saved: the table shows the files as they are now
-                    self.load()
+                if said:  # the photogrammetry is saved: its tab now shows the file as written
+                    from cloudet.objects.reference_points import ChangedMeanwhile
+
+                    if isinstance(e.__cause__, ChangedMeanwhile):
+                        self.load()  # the cones changed meanwhile: read again (the edit is made again)
+                    else:  # the probe values typed are kept in their tab, to save again
+                        self._reload_photo()
                     raise UserError(f"{said[0]}; probe values not saved: {e}") from e
                 raise
         self.inputs.win.status("; ".join(said))

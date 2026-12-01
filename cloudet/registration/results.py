@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,19 +76,89 @@ def adjust_project(
     inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges)
     out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions)
     if save:
-        recover_previous(root)
-        try:
-            staged = _stage_current(root)
-            save_registration(root, out)
-            if staged:
-                _commit_previous(root)
-        except BaseException:
-            _undo(root)
-            raise
+        with registration_writer(root):
+            recover_previous(root)
+            try:
+                staged = _stage_current(root)
+                save_registration(root, out)
+                if staged:
+                    _commit_previous(root)
+            except BaseException:
+                _undo(root)
+                raise
     return out
 
 
+# ---------------------------------------------------------------- one writer of the set in use at a time
+#
+# Two windows (two processes) may have one project open. The steps that replace the set in use (Adjust's save,
+# Use in Measure, Restore) and the recovery of steps cut short must not interleave: a recovery run by one while
+# the other is between its steps takes the other's half-written state for one cut short and undoes it under
+# its feet. registration/writing.lock (made with O_EXCL, holding the writer's pid) says a writer is at work;
+# recover_previous leaves everything alone while a live other process holds it; a second writer is refused.
+
+_LOCK = "writing.lock"
+
+
+def _lock_pid(root: Path) -> int | None:
+    try:
+        return int((registration_dir(root) / _LOCK).read_text().strip() or 0) or None
+    except (OSError, ValueError):
+        return None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def held_by_another_writer(root: str | Path) -> bool:
+    """Whether a live other process is replacing the registration in use now."""
+    pid = _lock_pid(Path(root))
+    return pid is not None and pid != os.getpid() and _alive(pid)
+
+
+@contextmanager
+def registration_writer(root: str | Path):
+    """Hold registration/writing.lock while the set in use is replaced. Refused (ValueError, nothing done) when a
+    live other process holds it; a lock left by a process that is gone is taken over."""
+    reg = registration_dir(Path(root))
+    reg.mkdir(parents=True, exist_ok=True)
+    lock = reg / _LOCK
+    for _attempt in range(2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            pid = _lock_pid(Path(root))
+            if pid is not None and pid != os.getpid() and _alive(pid):
+                raise ValueError("the other window is changing the registration in use right now: nothing was "
+                                 "changed; try again in a moment") from None
+            lock.unlink(missing_ok=True)  # left by a process that is gone
+    else:
+        raise ValueError("registration/writing.lock cannot be taken")
+    try:
+        os.write(fd, str(os.getpid()).encode())
+    finally:
+        os.close(fd)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def use_kept(root: str | Path, name: str) -> dict:
+    """See :func:`_use_kept`; done holding the registration's writer lock."""
+    with registration_writer(root):
+        return _use_kept(root, name)
+
+
+def _use_kept(root: str | Path, name: str) -> dict:
     """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
     :func:`save_registration` with ``name``) the one in use: the files the current window's Measure and every
     reader of ``transforms.json`` read. The one in use before is kept whole in ``previous/`` (Restore swaps
@@ -233,6 +304,8 @@ def pending_previous(root: str | Path) -> bool:
 def recover_previous(root: str | Path) -> None:
     """Finish or undo a keep / restore cut short (before the next one, after a failure, and when the
     dock opens the project)."""
+    if held_by_another_writer(root):
+        return  # the other window is between its steps: not cut short; it finishes or undoes them itself
     reg = registration_dir(Path(root))
     new, prev, old = reg / "previous.new", reg / "previous", reg / "previous.old"
     if old.exists():
@@ -281,6 +354,12 @@ def load_previous(root: str | Path) -> dict | None:
 
 
 def restore_previous(root: str | Path) -> dict:
+    """See :func:`_restore_previous`; done holding the registration's writer lock."""
+    with registration_writer(root):
+        return _restore_previous(root)
+
+
+def _restore_previous(root: str | Path) -> dict:
     """Swap the adjustment in use and the previous one (the one replaced is kept as previous).
     Returns the restored document. A failure is undone at once."""
     root = Path(root)

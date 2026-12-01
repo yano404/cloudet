@@ -215,8 +215,18 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "registration": asdict(settings.registration),
         "markers": asdict(settings.markers),
     }
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2)
+    # atomic: the other window reads it at any time (a half-written file is never read)
+    import os
+    import uuid
+
+    tmp = path.with_name(f"settings.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -282,8 +292,18 @@ def save_manifest(
         "software": {"cloudet": cloudet.__version__},
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2)
+    # atomic: the other window reads it at any time (a half-written file is never read)
+    import os
+    import uuid
+
+    tmp = path.with_name(f"settings.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 

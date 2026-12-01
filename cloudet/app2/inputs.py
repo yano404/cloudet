@@ -141,7 +141,7 @@ class Inputs:
         """The vendor's CSV read and checked as ``cloudet photogrammetry <project> import`` does (its format and a
         name twice refuse the file; the count, σ, two names for one point and the names not in the rule are said),
         then written as that command writes it: the same registration/photogrammetry.json."""
-        from cloudet.objects.photo_table import import_notes, read_points_text
+        from cloudet.objects.photo_table import file_digest, import_notes, read_points_text
         from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
         from cloudet.ui.long_message import LongMessage
 
@@ -154,16 +154,31 @@ class Inputs:
             raise UserError(f"{path.name} not read: {e}") from e
         lines = import_notes(points, units=params.photogrammetry_units,
                              default_sigma_mm=params.photogrammetry_sigma_mm)
+        based_on = file_digest(self.root)
         try:
             old = load_photogrammetry(self.root)
-        except (OSError, ValueError):
-            old = None
-        head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json"
-                + (f", replacing its {len(old.points)} points" if old is not None else "") + ".")
+            was = f", replacing its {len(old.points)} points" if old is not None else ""
+        except (OSError, ValueError) as e:
+            was = f", replacing a file that cannot be read ({e})"
+        edits = load_point_edits_safe(self.root)
+        head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json{was}"
+                + (f"; its {len(edits)} hand edit(s) recorded go with it" if edits else "") + ".")
         if self.win.run_dialog(LongMessage(self.win, "Read photogrammetry", head, "\n".join(lines[1:]),
                                            ok="Save")) != QDialog.Accepted:
             return
+        if file_digest(self.root) != based_on:  # saved meanwhile (the other window, the CLI): not overwritten
+            raise UserError("registration/photogrammetry.json changed while this was asked: nothing was written; "
+                            "Read file… again")
         out = save_photogrammetry(self.root, PhotoSet(points))
         self.win.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note())
         self.win.inputs_changed()
+
+
+def load_point_edits_safe(root) -> list:
+    from cloudet.objects.photo_table import load_point_edits
+
+    try:
+        return load_point_edits(root)
+    except (OSError, ValueError):
+        return []

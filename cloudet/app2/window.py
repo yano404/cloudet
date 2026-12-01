@@ -262,7 +262,8 @@ class NewWindow(QMainWindow):
             run = self.runs_tab.run(self.selected_run)
             try:
                 return run_doc(self.project_root, run), f"run {run_label(run.id, run_names(self.project_root))}"
-            except (AttributeError, OSError, ValueError):
+            except (AttributeError, OSError, ValueError) as e:
+                self.status(f"run {self.selected_run} cannot be shown ({e}): the solution in use is shown")
                 self.selected_run = None
         return self.registration_doc, f"run {self.run_name()}"
 
@@ -277,26 +278,34 @@ class NewWindow(QMainWindow):
     def save_trial(self) -> None:
         """The adjustment made here saved as a run (a trial): its solution kept apart, its record with its parent
         (the run shown before Adjust, else the one Measure uses) and its inputs' versions. Measure is unchanged."""
-        from cloudet.objects.run_store import measure_run, rename_run, save_trial
+        from cloudet.objects.run_store import check_run_name, rename_run, save_trial
 
         if self.pending is None:
             raise UserError("Adjust first: there is no adjustment to save")
-        res, _doc, versions = self.pending
-        parent = self.pending_parent
+        res, _doc, versions, parent = self.pending
         dlg = QInputDialog(self)
         dlg.setWindowTitle("Save as trial")
-        dlg.setLabelText("Name of the trial (empty: its id); parent: "
-                         + (parent or measure_run(self.project_root) or "none") + ":")
+        dlg.setLabelText("Name of the trial (empty: its id); parent: " + (parent or "none") + ":")
         if self.run_dialog(dlg) != QDialog.Accepted:
             return
+        name = dlg.textValue().strip()
         try:
+            if name:
+                check_run_name(self.project_root, name)  # before anything is written
             run = save_trial(self.project_root, res, versions, parent=parent)
-            if dlg.textValue().strip():
-                rename_run(self.project_root, run.id, dlg.textValue())
         except (OSError, ValueError) as e:
             raise UserError(f"not saved: {e}") from e
-        self.pending = None
+        self.pending = None  # saved: whatever follows, it is not saved again
         self.selected_run = run.id
+        self.runs_tab.refresh()
+        self.summary.fill()
+        self.table.fill()
+        if name:
+            try:
+                rename_run(self.project_root, run.id, name)
+            except (OSError, ValueError) as e:
+                self.runs_tab.refresh()
+                raise UserError(f"saved as trial {run.id}, without a name: {e} (Rename… in the Runs tab)") from e
         self.status(f"saved as trial {run.id} (parent {run.parent or 'none'}); Measure unchanged — Use in Measure… "
                     "in the Runs tab")
         self.runs_tab.refresh()
@@ -308,19 +317,22 @@ class NewWindow(QMainWindow):
 
     # ---------------------------------------------------------------- settings, Pre-check (R4, R5)
 
-    def set_registration_settings(self, params) -> None:
-        """The settings row changed: saved in the project's settings (read again first: the current window may
-        have changed others), then the Pre-check runs again."""
+    def set_registration_settings(self, changes: dict) -> None:
+        """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
+        now (read again just before: the current window may have changed others, which are kept), then the
+        Pre-check runs again."""
         from dataclasses import replace
 
         from cloudet.project.store import load_settings, save_settings
 
         settings = load_settings(self.project_root, warn=self.status)
-        if settings.registration == params:
+        params = replace(settings.registration, **changes)
+        if params == settings.registration:
             return
         save_settings(self.project_root, replace(settings, registration=params))
         self.refresh_from_disk()
-        self.status("settings of the next Adjust saved (settings.json); Pre-check runs again")
+        self.status("settings of the next Adjust saved (settings.json): "
+                    + ", ".join(f"{k} {v}" for k, v in changes.items()) + "; Pre-check runs again")
         self.run_precheck()
 
     def _precheck_key(self):
@@ -387,7 +399,7 @@ class NewWindow(QMainWindow):
 
         root, params = self.project_root, self.settings.registration
         versions = input_versions(root)  # taken when the inputs are read: a change meanwhile is seen later
-        self.pending_parent = self.selected_run or measure_run(root)
+        parent = self.selected_run or measure_run(root)  # kept with this result (another Adjust failing keeps it)
 
         def done(res):
             from datetime import datetime, timezone
@@ -395,7 +407,7 @@ class NewWindow(QMainWindow):
             from cloudet.registration.results import registration_doc
 
             doc = registration_doc(res)
-            self.pending = (res, doc, versions)
+            self.pending = (res, doc, versions, parent)
             self.status(f"adjusted (not saved) · {len(res.adjustment.scans)} scans · "
                         f"{doc['used_observations']}".replace("'", ""))
             self.pending_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -489,8 +501,12 @@ class NewWindow(QMainWindow):
         job = Job(fn, self)
         self.jobs[name] = job
 
+        if name in self.jobs and self.jobs[name].isRunning():
+            raise UserError(f"{name} is running already")
+
         def finished():
-            self.jobs.pop(name, None)
+            if self.jobs.get(name) is job:
+                del self.jobs[name]
             if self.closed:
                 return
             if job.error is not None:

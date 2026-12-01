@@ -27,9 +27,10 @@ import numpy as np
 
 from cloudet.objects.model import now
 from cloudet.objects.runs import Run, check_run, load_runs, record_run, save_run
+from cloudet.project.osfiles import glob_files
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
-__all__ = ["compare_runs", "measure_run", "next_run_id", "rename_run", "run_doc", "run_label", "run_names",
+__all__ = ["check_run_name", "compare_runs", "measure_run", "next_run_id", "rename_run", "run_doc", "run_label", "run_names", "run_stale",
            "save_trial", "use_in_measure"]
 
 _ID = re.compile(r"^r(\d{4,})$")
@@ -46,18 +47,35 @@ def run_names(root: str | Path) -> dict:
     return dict(read_json(p).get("names") or {})
 
 
-def rename_run(root: str | Path, run_id: str, name: str, *, at: str | None = None) -> None:
-    """Give a run a name (the name before kept in the file's edits)."""
+def check_run_name(root: str | Path, name: str, run_id: str | None = None) -> str:
+    """The name, stripped, when a run (``run_id``; None: one about to be saved) may take it (ValueError: why
+    not). Asked before anything is written."""
     name = str(name).strip()
     if not name:
         raise ValueError("a run's name cannot be empty")
+    if name in (v for k, v in run_names(root).items() if k != run_id):
+        raise ValueError(f"another run is called {name!r}")
+    return name
+
+
+def run_stale(root: str | Path, run: Run) -> tuple[bool, list[str]]:
+    """Whether a run's inputs changed since it read them, and which. The inputs the run records itself (its
+    settings, the overlaps it left out: in its solution and its record) do not count — the next Adjust's
+    settings changed in the settings row say nothing about this run; :func:`check_run` for the files."""
+    own = {k for k, key in (("settings", "settings"), ("edge_exclusions", "excluded_edges")) if key in run.extra}
+    _stale, checks = check_run(root, run)
+    changed = [c.input for c in checks if c.status != "same" and c.input not in own]
+    return bool(changed), changed
+
+
+def rename_run(root: str | Path, run_id: str, name: str, *, at: str | None = None) -> None:
+    """Give a run a name (the name before kept in the file's edits)."""
     if run_id not in {r.id for r in load_runs(root)}:
         raise ValueError(f"no run {run_id!r}")
+    name = check_run_name(root, name, run_id)
     p = _names_path(root)
     doc = read_json(p) if p.is_file() else {"version": 1, "names": {}, "edits": []}
     names = doc.setdefault("names", {})
-    if name in (v for k, v in names.items() if k != run_id):
-        raise ValueError(f"another run is called {name!r}")
     doc.setdefault("edits", []).append({"at": at or now(), "op": "rename run", "target": run_id,
                                         "before": names.get(run_id), "after": name})
     names[run_id] = name
@@ -74,7 +92,8 @@ def next_run_id(root: str | Path) -> str:
     from cloudet.registration.files import registration_dir
 
     n = [int(m.group(1)) for r in load_runs(root) if (m := _ID.match(r.id))]
-    n += [int(m.group(1)) for f in registration_dir(root).glob("transforms_r*.json")
+    reg = registration_dir(root)
+    n += [int(m.group(1)) for f in (glob_files(reg, "transforms_r*.json") if reg.is_dir() else [])
           if (m := _ID.match(f.stem[len("transforms_"):]))]
     return f"r{max(n, default=0) + 1:04d}"
 
@@ -218,13 +237,8 @@ def compare_runs(root: str | Path, params, parent: str, trial: str, *, cancelled
     if not left_edges and not left_pts:
         out["notes"].append("no overlap or photogrammetry point of the parent is left out of the trial")
         return out
-    stale_b = rb is not None and check_run(root, rb)[0]
-    if stale_b:
-        out["notes"].append("the trial's inputs changed since it was adjusted: the left-out observations are not "
-                            "predicted (adjust it again)")
-        out["left_out"] = [("ICP overlap", "–".join(p), None, "not predicted") for p in left_edges] + \
-                          [("photogrammetry", n, None, "not predicted") for n in left_pts]
-        return out
+    # whether the trial can still be reproduced is decided by adjusting it again (its own settings and overlaps
+    # left out, from its record): a change of the next Adjust's settings does not stop it
     used_b_params, inp_b = inputs_in_use(root, params, trial)
     wb0 = {k: float(v) for k, v in wb.items()}
     b = inp_b.adjust(used_b_params, initial_weights=wb0)
@@ -232,6 +246,8 @@ def compare_runs(root: str | Path, params, parent: str, trial: str, *, cancelled
         _same_as_saved(b, pb)
     except ValueError as e:
         out["notes"].append(f"the trial adjusted again is not the saved one ({e}): not predicted")
+        out["left_out"] = [("ICP overlap", "–".join(p), None, "not predicted") for p in left_edges] + \
+                          [("photogrammetry", n, None, "not predicted") for n in left_pts]
         return out
     if cancelled is not None and cancelled():
         return out

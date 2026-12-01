@@ -223,3 +223,22 @@ def test_faces_of_the_old_faces_json_are_marked_in_the_tree():
     top, _ = objects_tree(view)
     node = top[-1].children[0]
     assert node.flag == "faces.json" and "[faces.json]" in node.label and node.label.startswith("slope")
+
+
+def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
+    from cloudet.app2.objects_tab import CreateObjectsDialog
+    from cloudet.objects.model import load_objects
+
+    w = window
+    csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
+    csv.write_text(VENDOR, encoding="utf-8")
+    w.run_dialog = _accept()
+    w.inputs.read_photogrammetry_file(csv)
+    w.tabs.setCurrentWidget(w.objects_tab.page)
+    rows = []
+    w.run_dialog = lambda dlg: (rows.append(dlg.table.rowCount()) or 1) if isinstance(dlg, CreateObjectsDialog) else 1
+    w.objects_tab.create()
+    objs = load_objects(w.project_root)
+    assert rows and objs is not None
+    assert {o.id for o in objs.objects} >= {"B1", "BOX"}  # made from the names just read
+    assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}

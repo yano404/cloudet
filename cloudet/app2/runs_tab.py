@@ -54,8 +54,8 @@ class RunsTab:
         self.refresh()
 
     def refresh(self) -> None:
-        from cloudet.objects.run_store import measure_run, run_label, run_names
-        from cloudet.objects.runs import check_run, load_runs
+        from cloudet.objects.run_store import measure_run, run_label, run_names, run_stale
+        from cloudet.objects.runs import load_runs
 
         root = self.win.project_root
         try:
@@ -81,7 +81,7 @@ class RunsTab:
             self.items[IN_USE] = it
         ids = {r.id for r in self.runs}
         for r in self.runs:
-            stale, _checks = check_run(root, r)
+            stale, _changed = run_stale(root, r)
             flag = "used by Measure" if r.id == used else "trial"
             if stale:
                 flag += " · ⚠ inputs changed"
@@ -123,8 +123,7 @@ class RunsTab:
         self.card(rid)
 
     def card(self, rid) -> None:
-        from cloudet.objects.run_store import measure_run, run_label
-        from cloudet.objects.runs import check_run
+        from cloudet.objects.run_store import measure_run, run_label, run_stale
         from cloudet.registration.inputs import kinds_text, reference_text
 
         win = self.win
@@ -135,8 +134,7 @@ class RunsTab:
             return
         r = self.run(rid)
         doc, _label = win.shown_doc()
-        stale, checks = check_run(win.project_root, r)
-        changed = [c.input for c in checks if c.status != "same"]
+        stale, changed = run_stale(win.project_root, r)
         left = r.extra.get("excluded_edges") or []
         w = " · ".join(f"{k.replace('markers:sticker:', 'sticker ').replace('markers', 'cones')} "
                        f"{c['weight_scale']:.3f}" for k, c in ((doc or {}).get("classes") or {}).items())
@@ -157,7 +155,7 @@ class RunsTab:
                    if not used else None,
                    ("Rename…", lambda: self.ask_rename(rid), "A name for this run"),
                    ("Compare with parent", lambda: win.compare(), "What the trial changed, and what it gives")
-                   if win.can_compare() else None]
+                   if win.can_compare() and not win.busy() else None]
         win.set_card(text, [b for b in buttons if b is not None])
 
     # ---------------------------------------------------------------- actions
@@ -188,7 +186,11 @@ class RunsTab:
         root = self.win.project_root
         before = measure_run(root, self.runs)
         now = run_label(before, self.names) if before else "the solution in use (no run record)"
-        text = (f"Use {run_label(rid, self.names)} in Measure? Measure now uses {now}.")
+        from cloudet.objects.run_store import run_stale
+
+        stale, changed = run_stale(root, self.run(rid))
+        text = (f"Use {run_label(rid, self.names)} in Measure? Measure now uses {now}."
+                + (f" Note: its inputs changed since it was adjusted ({', '.join(changed)})." if stale else ""))
         details = ("These will be marked for recomputing: the faces fitted and the centres / widths built with the "
                    "solution before — Measure is not in the new window yet: the list comes with its stage. In the "
                    "current window's Measure, fit them again.\n\n"
