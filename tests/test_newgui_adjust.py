@@ -477,7 +477,7 @@ def test_the_weakest_direction_is_named_by_the_faces():
     floor = OverlapFace((0.0, 0.0, 1.0), 100, (0, 0, 0))
     d = directions(H, 1.0, [wall, floor])
     assert d["holds"][0][0] == "face A" and d["holds"][0][1] == pytest.approx(10.0, rel=1e-6)  # 1/√1e4 mm
-    assert d["weakest"][0] == "along the line where face A meets face B" and d["weakest"][1] == pytest.approx(100.0)
+    assert d["weakest"][0] == "along the line where face A and face B meet" and d["weakest"][1] == pytest.approx(100.0)
     one = directions(H, 1.0, [wall])
     assert one["weakest"][0] == "along face A"
     none = directions(H, 1.0, [])
@@ -526,10 +526,30 @@ def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_giv
 
     one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "n ≈ +x", 0.25), ("face B", "n ≈ +x", 0.06)],
                       [("face A and face B", 74.0)], ("along face A and face B", 222.0))
-    assert one.text() == "1 face (n ≈ +x, 2 parallel planes): holds its normal (1σ 74 µm)"
+    assert one.text() == "1 face (n ≈ +x, 2 parallel planes, 31% of the ICP's points): holds its normal (1σ 74 µm)"
     two = OverlapHold("scan_6", "scan_7", (72.0, 118.0, 414.0), [("face A", "n ≈ +z", 0.5), ("face B", "n ≈ +x", 0.1)],
                       [("face A", 72.0), ("face B", 118.0)], ("along the line where face A meets face B", 414.0))
     assert two.text().startswith("holds: normal of face A (1σ 72 µm), normal of face B")
     before = PreCheck(True, "", [ScanTies("scan_11", "", t_std_um=176.0), ScanTies("scan_4", "", t_std_um=214.0)])
     now = PreCheck(True, "", [ScanTies("scan_11", "", t_std_um=240.2), ScanTies("scan_4", "", t_std_um=214.3)])
     assert changes(before, now) == {"scan_11": "176 → 240"}  # scan_4 did not move (under 1 µm)
+
+
+def test_the_icp_points_found_again_are_the_icp_s_own(project):
+    from cloudet.project.store import load_settings
+    from cloudet.registration.edges import load_edges
+    from cloudet.registration.overlap_faces import cached_thinned_cloud, icp_points, overlap_faces
+    from cloudet.registration.scans import load_scans
+
+    params = load_settings(project).registration
+    scans = load_scans(project)
+    by = {s.id: s for s in scans.scans}
+    for (a, b), rec in load_edges(project, scans).records.items():
+        A, _ = cached_thinned_cloud(project, by[b], params.voxel_mm)
+        B, _ = cached_thinned_cloud(project, by[a], params.voxel_mm)
+        pts, _n, r, n_corr = icp_points(B, A, rec.result.transform, overlap_mm=params.overlap_mm)
+        assert (n_corr, len(pts)) == (rec.result.n_correspondences, rec.result.n_inliers)  # as the ICP counted
+        assert float(np.sqrt(np.mean(r ** 2))) == pytest.approx(rec.result.rmse_mm, rel=1e-6)
+        found = overlap_faces(B, A, rec.result.transform, overlap_mm=params.overlap_mm)
+        assert len(found.labels) == len(found.points) == found.n_overlap and found.faces
+        assert (found.labels >= 0).sum() == sum(f.n_points for f in found.faces)

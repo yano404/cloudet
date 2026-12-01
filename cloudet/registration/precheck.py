@@ -132,9 +132,10 @@ class OverlapHold:
         if len(self.holds) == 1:  # one face, or parallel faces: it holds that normal only (along it is weak, of course)
             parallel = len(self.faces)
             hint = self.faces[0][1]
+            share = sum(f[2] for f in self.faces)
             return (f"1 face ({hint}" + (f", {parallel} parallel planes" if parallel > 1 else "")
-                    + f"): holds its normal (1σ {um(self.holds[0][1])})")
-        faces = ", ".join(f"{lb} {hint}, {share:.0%} of the overlap" for lb, hint, share in self.faces)
+                    + f", {share:.0%} of the ICP's points): holds its normal (1σ {um(self.holds[0][1])})")
+        faces = ", ".join(f"{lb} {hint}, {share:.0%} of the ICP's points" for lb, hint, share in self.faces)
         holds = ", ".join(f"normal of {lb} (1σ {um(sg)})" for lb, sg in self.holds)
         return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {um(self.weakest[1])}) · faces: {faces}"
 
@@ -318,7 +319,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
         d = directions(e.information, w.get("edges", 1.0), found if found is not None else [],
                        to_world=a.transforms.get(e.target))
         if found is not None and found.faces and not d["faces"]:
-            why = f"its planar faces hold less than {MIN_SHARE_TEXT} of the overlap's points each"
+            why = f"its planar faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
         holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
     return PreCheck(True, "", rows, holds, (), ref, w)
 
