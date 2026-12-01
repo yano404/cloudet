@@ -1,0 +1,367 @@
+"""Solutions as the new window keeps them (layout design R8, R9, 12-02): solutions sit side by side — they differ in what
+they use, none is made from another — and saving one is a step apart from "use in Measure".
+
+* A solution's adjustment is a kept adjustment: ``registration/transforms_<id>.json`` and its covariance files
+  (:func:`cloudet.registration.results.save_registration` with the solution's id as the name: the files the
+  current window keeps an adjustment in). Its record is ``objects/solutions/<id>.json``
+  (:mod:`cloudet.objects.solutions`: the version of every input it read, and here its settings, the overlaps it
+  left out and its adjustment's id). The adjustment is written first, the record last: a record means a whole one.
+* ``registration/transforms.json`` stays "the solution Measure uses" (the current window and Measure read it):
+  :func:`use_in_measure` copies a solution there (:func:`cloudet.registration.results.use_kept`: the one before
+  kept in ``previous/``). Which solution Measure uses is the one whose adjustment id transforms.json carries.
+* Names are given when saved and in the Solutions tab (``objects/solutions/names.json``, every rename kept).
+* :func:`compare_solutions`: two solutions — what differs (in the screen's words), how far each scan moved, whether
+  the observations one of them leaves out agree with it, the weights as σ.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.objects.model import now
+from cloudet.objects.solutions import (
+    NAMES_FILE,
+    Solution,
+    check_solution,
+    load_solutions,
+    record_solution,
+    save_solution,
+    solutions_dir,
+)
+from cloudet.project.osfiles import glob_files
+from cloudet.registration._jsonio import read_json, write_json_atomic
+
+__all__ = ["IN_USE", "check_solution_name", "compare_solutions", "frame_text", "keep_solution", "left_out_text",
+           "measure_solution", "next_solution_id", "rename_solution", "solution_doc", "solution_label",
+           "solution_names", "solution_stale", "use_in_measure", "uses_text"]
+
+IN_USE = ""  # the solution in use without a record (transforms.json made before solutions were recorded)
+_ID = re.compile(r"^s(\d{4,})$")
+KIND_WORDS = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "ICP overlaps",
+              "use_photogrammetry": "photogrammetry"}
+HOLD_WORDS = {"hold_sticker_normal": "sticker normal", "hold_sticker_tangent": "sticker in face",
+              "hold_photogrammetry": "photogrammetry"}
+CLASS_SIGMA = {"markers": ("cones", None), "markers:sticker:normal": ("stickers normal", "sticker_sigma_normal_mm"),
+               "markers:sticker:tangent": ("stickers in face", "sticker_sigma_tangent_mm"),
+               "photogrammetry": ("photogrammetry", None), "edges": ("ICP overlaps", None)}
+
+
+def _names_path(root) -> Path:
+    return solutions_dir(root) / NAMES_FILE
+
+
+def solution_names(root: str | Path) -> dict:
+    p = _names_path(root)
+    if not p.is_file():
+        return {}
+    return dict(read_json(p).get("names") or {})
+
+
+def check_solution_name(root: str | Path, name: str, sid: str | None = None) -> str:
+    """The name, stripped, when a solution (``sid``; None: one about to be saved) may take it (ValueError: why
+    not). Asked before anything is written."""
+    name = str(name).strip()
+    if not name:
+        raise ValueError("a solution's name cannot be empty")
+    if name in (v for k, v in solution_names(root).items() if k != sid):
+        raise ValueError(f"another solution is called {name!r}")
+    return name
+
+
+def solution_stale(root: str | Path, sol: Solution) -> tuple[bool, list[str]]:
+    """Whether a solution's inputs changed since it read them, and which. The inputs it records itself (its
+    settings, the overlaps it left out) do not count: the next Adjust's settings say nothing about it."""
+    own = {k for k, key in (("settings", "settings"), ("edge_exclusions", "excluded_edges")) if key in sol.extra}
+    _stale, checks = check_solution(root, sol)
+    changed = [c.input for c in checks if c.status != "same" and c.input not in own]
+    return bool(changed), changed
+
+
+def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = None) -> None:
+    """Give a solution a name (the name before kept in the file's edits)."""
+    if sid not in {r.id for r in load_solutions(root)}:
+        raise ValueError(f"no solution {sid!r}")
+    name = check_solution_name(root, name, sid)
+    p = _names_path(root)
+    doc = read_json(p) if p.is_file() else {"version": 1, "names": {}, "edits": []}
+    names = doc.setdefault("names", {})
+    doc.setdefault("edits", []).append({"at": at or now(), "op": "rename solution", "target": sid,
+                                        "before": names.get(sid), "after": name})
+    names[sid] = name
+    write_json_atomic(p, doc)
+
+
+def solution_label(sid: str | None, names: dict) -> str:
+    if sid is None:
+        return "—"
+    if sid == IN_USE:
+        return "in use (no record)"
+    return names.get(sid, f"#{sid}")
+
+
+def next_solution_id(root: str | Path) -> str:
+    from cloudet.registration.files import registration_dir
+
+    n = [int(m.group(1)) for r in load_solutions(root) if (m := _ID.match(r.id))]
+    reg = registration_dir(root)
+    n += [int(m.group(1)) for f in (glob_files(reg, "transforms_s*.json") if reg.is_dir() else [])
+          if (m := _ID.match(f.stem[len("transforms_"):]))]
+    return f"s{max(n, default=0) + 1:04d}"
+
+
+def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> Solution:
+    """Save an adjustment (:class:`cloudet.registration.results.RegistrationResult`) as a solution: kept
+    (transforms_<id>.json, not the one in use), then its record, then its name. ``versions``: the inputs'
+    versions taken when the adjustment read them. The name is checked before anything is written."""
+    from cloudet.registration.edge_exclusions import exclusions_doc
+    from cloudet.registration.files import load_registration, transforms_path
+    from cloudet.registration.inputs import observation_kinds
+    from cloudet.registration.results import save_registration
+
+    if name:
+        name = check_solution_name(root, name)
+    sid = next_solution_id(root)
+    record_solution(sid, versions)  # its inputs readable, before anything is written
+    save_registration(root, res, name=sid)
+    doc = load_registration(root, sid)
+    sol = record_solution(sid, versions, note=note, adjustment_id=doc["adjustment_id"],
+                          transforms=transforms_path(root, sid).name, settings=asdict(res.params),
+                          kinds=observation_kinds(res.params), excluded_edges=exclusions_doc(res.edge_exclusions),
+                          excluded_scans=list(res.excluded))
+    save_solution(root, sol)
+    if name:
+        rename_solution(root, sid, name)
+    return sol
+
+
+def solution_doc(root: str | Path, sid: str) -> dict:
+    """A solution's adjustment (its kept transforms_<id>.json, checked to be the one its record names; ``IN_USE``:
+    transforms.json)."""
+    from cloudet.registration.files import load_registration
+
+    if sid == IN_USE:
+        doc = load_registration(root)
+        if doc is None:
+            raise ValueError("there is no solution in use")
+        return doc
+    sol = next((r for r in load_solutions(root) if r.id == sid), None)
+    if sol is None:
+        raise ValueError(f"no solution {sid!r}")
+    doc = load_registration(root, sid)
+    if doc is None:
+        raise ValueError(f"solution {sid}: transforms_{sid}.json is not there")
+    if doc.get("adjustment_id") != sol.extra.get("adjustment_id"):
+        raise ValueError(f"solution {sid}: transforms_{sid}.json is another adjustment than its record's")
+    return doc
+
+
+def measure_solution(root: str | Path, sols=None) -> str | None:
+    """The solution Measure uses: the one whose adjustment id transforms.json carries (``IN_USE``: there is one,
+    without a record; None: there is none)."""
+    from cloudet.registration.files import load_registration
+
+    try:
+        doc = load_registration(root)
+    except (OSError, ValueError):
+        return None
+    if not doc:
+        return None
+    sols = load_solutions(root) if sols is None else sols
+    return next((r.id for r in sols if r.extra.get("adjustment_id") == doc.get("adjustment_id")), IN_USE)
+
+
+def use_in_measure(root: str | Path, sid: str) -> dict:
+    """Make a solution the one Measure uses (transforms.json): the one before kept in previous/. Refused when its
+    adjustment is not whole."""
+    from cloudet.registration.results import use_kept
+
+    if sid == IN_USE:
+        raise ValueError("the solution in use is in use already")
+    solution_doc(root, sid)
+    return use_kept(root, sid)
+
+
+# ---------------------------------------------------------------------- what a solution uses, in words
+
+
+def uses_text(doc: dict) -> str:
+    """"cones · stickers · ICP · photo" of a solution's settings."""
+    p = doc.get("params") or {}
+    short = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "ICP", "use_photogrammetry": "photo"}
+    return " · ".join(w for k, w in short.items() if p.get(k, True)) or "nothing"
+
+
+def left_out_text(doc: dict) -> str:
+    """What a solution leaves out, short: overlaps left out by a decision, photogrammetry detectors, scans."""
+    p = doc.get("params") or {}
+    parts = [f"overlap {'–'.join(s.replace('scan_', '') for s in e['scans'])}" for e in doc.get("excluded_edges") or []]
+    if p.get("photogrammetry_exclude"):
+        parts.append(f"photo {p['photogrammetry_exclude']}")
+    parts += [f"scan {s}" for s in doc.get("excluded_scans") or []]
+    return " · ".join(parts) or "—"
+
+
+def frame_text(doc: dict) -> str:
+    from cloudet.registration.inputs import reference_text
+
+    return reference_text(doc) if doc else "—"
+
+
+# ---------------------------------------------------------------------- Compare solutions (R8)
+
+
+def _differs(da: dict, db: dict) -> list[tuple[str, str, str]]:
+    """(what, in a, in b) in the screen's words: the observations used, the overlaps and scans left out, the frame,
+    the σ held."""
+    pa, pb = da.get("params") or {}, db.get("params") or {}
+    out = []
+    n_edges = {k: sum(1 for e in d.get("edges", []) if e.get("used")) for k, d in (("a", da), ("b", db))}
+    for key, word in KIND_WORDS.items():
+        a, b = pa.get(key, True), pb.get(key, True)
+        if a != b:
+            if key == "use_edges":
+                out.append((word, f"{n_edges['a']} used" if a else "none", f"{n_edges['b']} used" if b else "none"))
+            else:
+                out.append((word, "used" if a else "none", "used" if b else "none"))
+    la, lb = left_out_text(da), left_out_text(db)
+    if la != lb:
+        out.append(("left out", la, lb))
+    if frame_text(da) != frame_text(db):
+        out.append(("frame", frame_text(da), frame_text(db)))
+    ha = ", ".join(w for k, w in HOLD_WORDS.items() if pa.get(k)) or "none"
+    hb = ", ".join(w for k, w in HOLD_WORDS.items() if pb.get(k)) or "none"
+    if ha != hb:
+        out.append(("σ held", ha, hb))
+    if bool(pa.get("variance_components")) != bool(pb.get("variance_components")):
+        out.append(("weights", "estimated (VCE)" if pa.get("variance_components") else "as given",
+                    "estimated (VCE)" if pb.get("variance_components") else "as given"))
+    return out
+
+
+def _moves(da: dict, db: dict) -> list[tuple[str, float | None, float | None]]:
+    """(scan, µm at its centre, µrad) from a's pose to b's, largest first; None for a scan only one of them has."""
+    from cloudet.registration.se3 import so3_log
+
+    out = []
+    for s, Ta in (da.get("transforms") or {}).items():
+        Tb = (db.get("transforms") or {}).get(s)
+        if Tb is None:
+            out.append((s, None, None))
+            continue
+        Ta, Tb = np.asarray(Ta, float), np.asarray(Tb, float)
+        c = np.asarray((da.get("scans") or {}).get(s, {}).get("center") or [0.0, 0.0, 0.0], float)
+        d = (Tb - Ta)[:3, :3] @ c + (Tb - Ta)[:3, 3]
+        r = float(np.linalg.norm(so3_log(Tb[:3, :3] @ Ta[:3, :3].T)))
+        out.append((s, float(np.linalg.norm(d)) * 1e3, r * 1e6))
+    return sorted(out, key=lambda x: -(x[1] if x[1] is not None else -1.0))
+
+
+def _sigmas(doc: dict) -> dict:
+    """class word -> its σ as weighted (the prior σ / √weight scale), or a text for those without one σ."""
+    p = doc.get("params") or {}
+    out = {}
+    for k, c in (doc.get("classes") or {}).items():
+        word, key = CLASS_SIGMA.get(k, (k, None))
+        w = float(c.get("weight_scale", 1.0))
+        if key is not None:
+            out[word] = f"{float(p.get(key, 0.0)) * 1e3 / np.sqrt(w):.0f} µm"
+        elif k == "markers":
+            sig = [o.get("sigma_mm") for o in doc.get("observations", []) if o.get("kind") != "sticker"]
+            s0 = float(np.median(sig)) if sig else None
+            out[word] = f"{s0 * 1e3 / np.sqrt(w):.0f} µm" if s0 else f"weight scale {w:.3f}"
+        elif k == "photogrammetry" and (p.get("hold_photogrammetry") or abs(w - 1.0) < 1e-9):
+            out[word] = "held as given"
+        else:
+            out[word] = f"as given × {1 / np.sqrt(w):.2f}"
+    return out
+
+
+def _what(pair) -> str:
+    a, b = (s.replace("scan_", "") for s in pair)
+    return f"overlap {a} ↔ {b}"
+
+
+def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict, cancelled=None):
+    """The overlaps and photogrammetry points ``keeper`` uses and ``leaver`` leaves out, each against ``leaver``'s
+    prediction (``leaver`` adjusted again from its inputs and settings, as Check does). Returns (rows, note):
+    rows (what, test | None, why)."""
+    from cloudet.registration.inputs import inputs_in_use
+    from cloudet.registration.loo import _same_as_saved
+    from cloudet.registration.observations import EdgeObservation, PhotogrammetryObservations
+
+    used_k = {(e["source"], e["target"]) for e in dk.get("edges", []) if e.get("used")}
+    used_l = {(e["source"], e["target"]) for e in dl.get("edges", []) if e.get("used")}
+    pts_k = {p["name"] for p in (dk.get("photogrammetry") or {}).get("points", [])}
+    pts_l = {p["name"] for p in (dl.get("photogrammetry") or {}).get("points", [])}
+    edges, points = sorted(used_k - used_l), sorted(pts_k - pts_l)
+    if not edges and not points:
+        return [], ""
+    not_predicted = ([(_what(p), None, "not predicted") for p in edges]
+                     + [(f"photogrammetry {n}", None, "not predicted") for n in points])
+    lp, inp_l = inputs_in_use(root, params, leaver)
+    wl = {k: float(c["weight_scale"]) for k, c in (dl.get("classes") or {}).items()}
+    b = inp_l.adjust(lp, initial_weights=wl)
+    try:
+        _same_as_saved(b, dl)
+    except ValueError as e:
+        return not_predicted, f"it adjusted again is not the saved one ({e}): not predicted"
+    if cancelled is not None and cancelled():
+        return [], ""
+    _kp, inp_k = inputs_in_use(root, params, keeper)
+    scales = {k: c.weight_scale for k, c in b.classes.items()}
+    wk = {k: float(c["weight_scale"]) for k, c in (dk.get("classes") or {}).items()}
+    rows = []
+    by_pair = {(e.source, e.target): e for e in inp_k.edges}
+    for pair in edges:
+        e = by_pair.get(pair)
+        t = EdgeObservation(e).prediction_test(b.solution, scales.get("edges", wk.get("edges", 1.0))) if e else None
+        rows.append((_what(pair), t, "" if t is not None else "not predicted"))
+    b_photo = next((k for k in b.kinds if isinstance(k, PhotogrammetryObservations) and k.k), None)
+    photo = inp_k.photogrammetry
+    for name in points:
+        t, why = None, "not predicted: no photogrammetry in it"
+        if b_photo is not None and photo is not None and name in photo.names:
+            j = photo.names.index(name)
+            t = b_photo.point_prediction_test(b.solution, photo.markers[j], photo.xyz[j],
+                                              photo.covariance[3 * j: 3 * j + 3, 3 * j: 3 * j + 3],
+                                              scales.get("photogrammetry", wk.get("photogrammetry", 1.0)))
+            why = "" if t is not None else "not predicted: its sticker is not in it"
+        rows.append((f"photogrammetry {name}", t, why))
+    return rows, ""
+
+
+def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=None) -> dict:
+    """Two solutions (ids; ``IN_USE`` for the one in use without a record). Returns, in the order shown:
+    {"differs": [(what, in a, in b)], "moves": [(scan, µm, µrad)], "left_out": [{"leaver", "keeper", "rows":
+    [(what, test, why)], "total": (chi2, dof, p) | None, "note"}], "sigmas": {word: (a, b)}, "inputs": [...]}.
+    The observations one uses and the other leaves out are tested against the one that leaves them out (its
+    prediction, Baarda), that solution adjusted again from its inputs and settings as Check does. The weights
+    used for an overlap's prediction when the solution leaving them out uses none are the other's."""
+    from scipy.stats import chi2 as chi2_dist
+
+    sols = {r.id: r for r in load_solutions(root)}
+    da, db = solution_doc(root, a), solution_doc(root, b)
+    out: dict = {"a": a, "b": b, "differs": _differs(da, db), "moves": _moves(da, db), "left_out": []}
+    ra, rb = sols.get(a), sols.get(b)
+    out["inputs"] = ([k for k in sorted(set(ra.inputs) | set(rb.inputs))
+                      if k not in ("settings", "edge_exclusions")
+                      and ra.inputs.get(k, {}).get("sha256") != rb.inputs.get(k, {}).get("sha256")]
+                     if ra is not None and rb is not None else [])
+    for keeper, leaver, dk, dl in ((a, b, da, db), (b, a, db, da)):
+        rows, note = _predict_left_out(root, params, keeper, leaver, dk, dl, cancelled)
+        if not rows and not note:
+            continue
+        tests = [t for _w, t, _y in rows if t is not None]
+        total = None
+        if tests:
+            c2, dof = sum(t.chi2 for t in tests), sum(t.dof for t in tests)
+            total = (c2, dof, float(chi2_dist.sf(c2, dof)))
+        rows.sort(key=lambda r: (r[1] is None, r[1].p if r[1] is not None else 1.0))
+        out["left_out"].append({"leaver": leaver, "keeper": keeper, "rows": rows, "total": total, "note": note})
+    sa, sb = _sigmas(da), _sigmas(db)
+    out["sigmas"] = {k: (sa.get(k, "not used"), sb.get(k, "not used")) for k in dict.fromkeys(list(sa) + list(sb))}
+    return out

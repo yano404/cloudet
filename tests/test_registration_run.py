@@ -933,7 +933,7 @@ def test_cli_records_lists_and_removes_overlaps_left_out_and_leaves_one_out_for_
 
 
 def test_a_run_record_sees_the_overlaps_left_out_as_an_input(project, tmp_path):
-    from cloudet.objects.runs import check_run, input_versions, record_run
+    from cloudet.objects.solutions import check_solution as check_run, input_versions, record_solution as record_run
     from cloudet.registration.edge_exclusions import add_edge_exclusion, remove_edge_exclusion
 
     root = _with_stickers(project, tmp_path)

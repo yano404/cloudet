@@ -14,7 +14,7 @@ from cloudet.objects.names import parse_photo_name
 from cloudet.objects.photo import objects_from_photo
 from cloudet.objects.references import (References, World, import_table, load_references, save_references)
 from cloudet.objects.model import to_json
-from cloudet.objects.runs import check_run, input_versions, record_run, save_run, load_runs
+from cloudet.objects.solutions import check_solution, input_versions, load_solutions, migrate_runs, record_solution, save_solution
 from cloudet.registration.named_faces import FaceMember, NamedFaces
 
 
@@ -243,18 +243,18 @@ def _run_project(tmp_path):
     (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 5}, "view": {"a": 1}}))
 
 
-def test_a_run_knows_when_its_inputs_changed(tmp_path):
+def test_a_solution_knows_when_its_inputs_changed(tmp_path):
     _run_project(tmp_path)
-    run = record_run("r1", input_versions(tmp_path), note="first")
-    save_run(tmp_path, run)
-    (back,) = load_runs(tmp_path)
-    assert check_run(tmp_path, back)[0] is False
+    run = record_solution("r1", input_versions(tmp_path), note="first")
+    save_solution(tmp_path, run)
+    (back,) = load_solutions(tmp_path)
+    assert check_solution(tmp_path, back)[0] is False
     with pytest.raises(FileExistsError):
-        save_run(tmp_path, run)
+        save_solution(tmp_path, run)
     # the same content written again, and the view's settings changed: the same inputs
     (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
     (tmp_path / "settings.json").write_text(json.dumps({"view": {"a": 2}, "registration": {"voxel_mm": 5}}, indent=2))
-    assert not check_run(tmp_path, back)[0]
+    assert not check_solution(tmp_path, back)[0]
     # each of the adjustment's inputs changed is seen
     for path, text in (("registration/markers.json", '{"observations": [1, 2]}'),
                        ("registration/photogrammetry_matches.json", '{"pairs": [1]}'),
@@ -263,25 +263,36 @@ def test_a_run_knows_when_its_inputs_changed(tmp_path):
                        ("settings.json", json.dumps({"registration": {"voxel_mm": 4}}))):
         old = (tmp_path / path).read_bytes()
         (tmp_path / path).write_text(text)
-        stale, checks = check_run(tmp_path, back)
+        stale, checks = check_solution(tmp_path, back)
         assert stale and [c.input for c in checks if c.status != "same"] == \
-            [next(k for k, v in __import__("cloudet.objects.runs", fromlist=["INPUTS"]).INPUTS.items()
+            [next(k for k, v in __import__("cloudet.objects.solutions", fromlist=["INPUTS"]).INPUTS.items()
                   if path.startswith(v))], path
         (tmp_path / path).write_bytes(old)
-    assert not check_run(tmp_path, back)[0]
+    assert not check_solution(tmp_path, back)[0]
     # a reference table appears, the photogrammetry goes, the settings cannot be read
     save_references(tmp_path, References())
     (tmp_path / "registration" / "photogrammetry.json").unlink()
     (tmp_path / "settings.json").write_text("{broken")
-    st = {c.input: c.status for c in check_run(tmp_path, back)[1]}
+    st = {c.input: c.status for c in check_solution(tmp_path, back)[1]}
     assert (st["references"], st["photogrammetry"], st["settings"]) == ("new", "gone", "unreadable")
     with pytest.raises(ValueError):
-        record_run("r2", input_versions(tmp_path))  # an input not readable: no record
+        record_solution("r2", input_versions(tmp_path))  # an input not readable: no record
     (tmp_path / "settings.json").write_text("{}")
-    child = record_run("r2", input_versions(tmp_path), parent="r1", id="not this", version=99, created="nor this")
-    save_run(tmp_path, child)
-    assert [(r.id, r.parent) for r in load_runs(tmp_path)] == [("r1", None), ("r2", "r1")]
-    assert not check_run(tmp_path, load_runs(tmp_path)[1])[0]
+    other = record_solution("r2", input_versions(tmp_path), id="not this", version=99, created="nor this")
+    save_solution(tmp_path, other)
+    assert [r.id for r in load_solutions(tmp_path)] == ["r1", "r2"]  # side by side: no parent
+    assert not check_solution(tmp_path, load_solutions(tmp_path)[1])[0]
+
+
+def test_a_project_opened_before_solutions_were_named_so_is_moved_once(tmp_path):
+    (tmp_path / "objects" / "runs").mkdir(parents=True)
+    (tmp_path / "objects" / "runs" / "r0001.json").write_text(json.dumps(
+        {"version": 1, "id": "r0001", "parent": None, "created": "2026-12-01T00:00:00+00:00", "inputs": {}}))
+    (tmp_path / "objects" / "run_names.json").write_text(json.dumps({"names": {"r0001": "base"}}))
+    said = migrate_runs(tmp_path)
+    assert "objects/runs/ → objects/solutions/" in said and "names.json" in said
+    assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]  # names.json is not a record
+    assert not (tmp_path / "objects" / "runs").exists() and migrate_runs(tmp_path) == ""  # once
 
 
 def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):
@@ -289,8 +300,8 @@ def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):
     _run_project(tmp_path)
     read = input_versions(tmp_path)  # the run reads its inputs …
     (tmp_path / "registration" / "markers.json").write_text('{"observations": [9]}')  # … Mark saves meanwhile
-    run = record_run("r1", read)  # … the run ends
-    stale, checks = check_run(tmp_path, run)
+    run = record_solution("r1", read)  # … the run ends
+    stale, checks = check_solution(tmp_path, run)
     assert stale and {c.input for c in checks if c.status == "changed"} == {"markers"}
 
 
@@ -359,7 +370,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     assert main(["objects", str(root), "--photogrammetry", str(csv)]) == 0
     out = capsys.readouterr().out
     assert "== Objects › faces › sources" in out and "Block One  [B1]" in out and "B1_D: proposed; parallel planes" in out
-    assert "== Mark faces:" in out and "== Runs" in out and "no run record" in out
+    assert "== Mark faces:" in out and "== Solutions" in out and "no solution record" in out
     assert state() == before  # no file written, changed or touched
 
 

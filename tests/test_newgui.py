@@ -307,7 +307,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.other_page and "current window" in w.other_page.text()
     w.set_workspace("register")
-    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Scans", "Runs"]
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Scans", "Solutions"]
 
 
 def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):

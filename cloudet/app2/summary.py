@@ -1,4 +1,4 @@
-"""The right-hand column (layout design R4, R5): Pre-check · Adjust · Check · Compare…, the settings of the next Adjust
+"""The right-hand column (layout design R4, R5): Pre-check · Adjust · Check · Compare solutions…, the settings of the next Adjust
 right below them, then the summary from the top: ① the solution, ② the network, ③ FINDINGS, ④ the weights. Each
 section says which solution (and which diagnostic) it is of. The texts are made by functions without Qt
 (:func:`network_lines`, :func:`findings_lines`), the panel only shows them."""
@@ -106,16 +106,17 @@ class SummaryPanel:
                           ("Adjust", "The joint adjustment with the settings below (the current computation)"),
                           ("Check", "Each observation left out, adjusted again (VCE again): the exact test; the "
                                     "solution unchanged, saved with its id"),
-                          ("Compare…", "A trial against its parent")):
+                          ("Compare solutions…", "Two solutions chosen in the Solutions tab (one: against the one "
+                                                 "Measure uses)")):
             b = QPushButton(text)
             b.setToolTip(tip)
             row.addWidget(b)
             self.buttons[text] = b
         lay.addLayout(row)
-        self.buttons["Save as trial…"] = QPushButton("Save as trial…")
-        self.buttons["Save as trial…"].setToolTip("Keep this adjustment as a run (a trial with its parent); Measure "
+        self.buttons["Save solution…"] = QPushButton("Save solution…")
+        self.buttons["Save solution…"].setToolTip("Keep this adjustment as a solution (only its name is asked); Measure "
                                                   "is unchanged (Use in Measure… in the Runs tab)")
-        lay.addWidget(self.buttons["Save as trial…"])
+        lay.addWidget(self.buttons["Save solution…"])
         lay.addWidget(self._build_settings())
         self.precheck_line = QLabel("")
         self.precheck_line.setWordWrap(True)
@@ -238,6 +239,6 @@ class SummaryPanel:
         self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or win.precheck_stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
         self.buttons["Check"].setEnabled(not busy and win.check_target() is not None)
-        self.buttons["Compare…"].setEnabled(not busy and win.can_compare())
-        self.buttons["Save as trial…"].setVisible(win.pending is not None)
-        self.buttons["Save as trial…"].setEnabled(not busy)
+        self.buttons["Compare solutions…"].setEnabled(not busy and win.can_compare())
+        self.buttons["Save solution…"].setVisible(win.pending is not None)
+        self.buttons["Save solution…"].setEnabled(not busy)

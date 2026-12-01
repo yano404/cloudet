@@ -117,7 +117,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
     w.summary.buttons["Adjust"].click()
     assert w.busy()  # off the UI thread
     _wait(qapp, lambda: not w.jobs)
-    res, doc, versions, _parent = w.pending
+    res, doc, versions = w.pending
     ref = adjust_project(w.project_root, load_settings(w.project_root).registration, save=False)
     for s, T in ref.adjustment.transforms.items():
         np.testing.assert_array_equal(res.adjustment.transforms[s], T)  # the same computation, the same numbers
@@ -199,61 +199,70 @@ def _adjust_and_save(w, qapp, name):
 
     w.summary.buttons["Adjust"].click()
     _wait(qapp, lambda: not w.jobs)
-    assert w.summary.buttons["Save as trial…"].isVisibleTo(w)
+    assert w.summary.buttons["Save solution…"].isVisibleTo(w)
 
     def answer(dlg):
         if isinstance(dlg, QInputDialog):
             dlg.setTextValue(name)
         return QDialog.Accepted
     w.run_dialog = answer
-    w.summary.buttons["Save as trial…"].click()
-    return w.selected_run
+    w.summary.buttons["Save solution…"].click()
+    return w.selected_solution
 
 
-def test_trials_are_saved_with_their_parent_and_measure_is_unchanged_until_used(adjusted, qapp):
-    from cloudet.objects.run_store import measure_run, run_names
-    from cloudet.objects.runs import load_runs
+def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted, qapp):
+    from cloudet.objects.solution_store import measure_solution, solution_names
+    from cloudet.objects.solutions import load_solutions
     from cloudet.registration.files import load_registration, load_transforms, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
     base = _adjust_and_save(w, qapp, "base")
-    assert transforms_path(w.project_root).read_bytes() == before  # a trial saved: Measure's file unchanged
-    w.tabs.setCurrentWidget(w.runs_tab.page)
-    assert "in use" in w.runs_tab.items and base in w.runs_tab.items
-    # the second trial: one overlap left out, its parent the run shown
-    w.scans_tab.exclude(("a", "c"), "a trial without it")
+    assert transforms_path(w.project_root).read_bytes() == before  # a solution saved: Measure's file unchanged
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    assert "" in w.solutions_tab.items and base in w.solutions_tab.items  # the one in use without a record: a row
+    w.scans_tab.exclude(("a", "c"), "a solution without it")
     _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    trial = _adjust_and_save(w, qapp, "no a–c")
+    other = _adjust_and_save(w, qapp, "no a–c")
     assert transforms_path(w.project_root).read_bytes() == before
-    runs = {r.id: r for r in load_runs(w.project_root)}
-    assert runs[trial].parent == base and runs[base].parent is None
-    assert run_names(w.project_root) == {base: "base", trial: "no a–c"}
-    assert runs[trial].extra["excluded_edges"][0]["scans"] == ["a", "c"]
-    w.runs_tab.refresh()
-    assert w.runs_tab.items[trial].parent() is w.runs_tab.items[base]  # parent ▸ trial
-    # Compare: what changed, the poses, and the overlap left out against the trial's prediction
-    w.runs_tab.tree.setCurrentItem(w.runs_tab.items[trial])
-    assert w.can_compare()
+    sols = {r.id: r for r in load_solutions(w.project_root)}
+    assert not hasattr(sols[other], "parent") and "parent" not in sols[other].to_json()  # side by side
+    assert solution_names(w.project_root) == {base: "base", other: "no a–c"}
+    assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
+    w.solutions_tab.refresh()
+    it = w.solutions_tab.items[other]
+    assert it.parent() is None and it.text(2) == "overlap a–c" and it.text(5) == "✓"  # the columns
+    # two chosen: compared
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    w.solutions_tab.tree.clearSelection()
+    w.solutions_tab.items[base].setSelected(True)
+    w.solutions_tab.items[other].setSelected(True)
+    assert w.compare_pair() == (base, other)
     w.compare()
     _wait(qapp, lambda: not w.jobs)
-    cells = [w.compare_view.table.item(i, 2).text() for i in range(w.compare_view.table.rowCount())]
-    firsts = [w.compare_view.table.item(i, 0).text() for i in range(w.compare_view.table.rowCount())]
-    assert "overlap a–c left out" in cells[0]
-    i = firsts.index("ICP overlap a–c")
-    assert cells[i].startswith("χ² ") and "p " in cells[i]
-    assert any(f in ("b", "c") for f in firsts)  # each scan's pose change
-    # Use in Measure: transforms.json becomes the trial's; the one before kept as previous
-    w.runs_tab.tree.setCurrentItem(w.runs_tab.items[trial])
+    t = w.compare_view.table
+    col = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
+    heads = [c[0] for c in col if c[0].startswith(("1 ·", "2 ·", "3 ·", "4 ·"))]
+    assert [h[:3] for h in heads] == ["1 ·", "2 ·", "3 ·", "4 ·"]  # the order of the table
+    assert ["left out", "—", "overlap a–c"] in col
+    i = next(k for k, c in enumerate(col) if c[0] == "overlap a ↔ c")
+    assert col[i][1].startswith("χ² ") and col[i][2].startswith("p ")  # observation · χ²/dof · p only
+    assert not any("used" == c[1] or "weight scale of" in c[2] for c in col)
+    # Use in Measure: transforms.json becomes the solution's; the one before kept as previous
     w.run_dialog = lambda dlg: QDialogAccepted()
-    w.runs_tab.ask_use(trial)
-    assert load_registration(w.project_root)["adjustment_id"] == runs[trial].extra["adjustment_id"]
+    w.solutions_tab.ask_use(other)
+    assert load_registration(w.project_root)["adjustment_id"] == sols[other].extra["adjustment_id"]
     T = load_transforms(w.project_root)  # what the current window's Measure reads
-    kept = load_registration(w.project_root, trial)["transforms"]
+    kept = load_registration(w.project_root, other)["transforms"]
     assert all(np.allclose(T[s], np.asarray(v)) for s, v in kept.items())
-    assert measure_run(w.project_root) == trial
+    assert measure_solution(w.project_root) == other
     assert (w.project_root / "registration" / "previous" / "transforms.json").read_bytes() == before
-    assert "no a–c" in w.run_label.text()
+    assert "Solution: <b>no a–c" in w.run_label.text()
+    # one chosen: compared with the one Measure uses
+    w.solutions_tab.tree.clearSelection()
+    w.solutions_tab.items[base].setSelected(True)
+    w.solutions_tab.tree.setCurrentItem(w.solutions_tab.items[base])
+    assert w.compare_pair() == (other, base)
 
 
 def QDialogAccepted():
@@ -287,15 +296,15 @@ def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     rid = _adjust_and_save(w, qapp, "base")
     w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
-    w.tabs.setCurrentWidget(w.runs_tab.page)
-    assert "inputs changed" not in w.runs_tab.items[rid].text(1)
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    assert "⚠" not in w.solutions_tab.items[rid].text(5)
     save_markers(w.project_root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
-    w.runs_tab.refresh()
-    assert "inputs changed" in w.runs_tab.items[rid].text(1)  # an input it read and does not record
+    w.solutions_tab.refresh()
+    assert w.solutions_tab.items[rid].text(5) == "⚠ markers"  # an input it read and does not record
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
-    from cloudet.objects.run_store import use_in_measure
+    from cloudet.objects.solution_store import use_in_measure
     from cloudet.registration.files import covariance_path, transforms_path
 
     w = adjusted
@@ -308,7 +317,7 @@ def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qa
 
 
 def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(adjusted, qapp, monkeypatch):
-    from cloudet.objects.run_store import use_in_measure
+    from cloudet.objects.solution_store import use_in_measure
     from cloudet.registration import results
     from cloudet.registration.files import covariance_path, load_registration, transforms_path
 
@@ -353,8 +362,8 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     assert got.hold_photogrammetry is True and got.voxel_mm == 5.0 and got.use_cones is False
 
 
-def test_a_name_taken_is_refused_before_the_trial_is_written(adjusted, qapp):
-    from cloudet.objects.runs import load_runs
+def test_a_name_taken_is_refused_before_the_solution_is_written(adjusted, qapp):
+    from cloudet.objects.solutions import load_solutions
     from cloudet.ui.errors import UserError
 
     w = adjusted
@@ -368,9 +377,9 @@ def test_a_name_taken_is_refused_before_the_trial_is_written(adjusted, qapp):
             dlg.setTextValue("base")
         return 1
     w.run_dialog = answer
-    with pytest.raises(UserError, match="another run is called"):
-        w.save_trial()
-    assert len(load_runs(w.project_root)) == 1 and w.pending is not None  # nothing written: save again
+    with pytest.raises(UserError, match="another solution is called"):
+        w.save_solution()
+    assert len(load_solutions(w.project_root)) == 1 and w.pending is not None  # nothing written: save again
 
 
 def test_compare_still_predicts_after_the_next_adjusts_settings_changed(adjusted, qapp):
@@ -381,17 +390,17 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(adjusted
     trial = _adjust_and_save(w, qapp, "no a–c")
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
     _wait(qapp, lambda: not w.jobs)
-    from cloudet.objects.run_store import compare_runs
+    from cloudet.objects.solution_store import compare_solutions
 
-    res = compare_runs(w.project_root, w.settings.registration, base, trial)
-    assert res["left_out"] and res["left_out"][0][2] is not None, res["notes"]
+    res = compare_solutions(w.project_root, w.settings.registration, base, trial)
+    assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
 
 
 def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted, qapp, monkeypatch):
     import subprocess
     import sys
 
-    from cloudet.objects.run_store import use_in_measure
+    from cloudet.objects.solution_store import use_in_measure
     from cloudet.registration import results
     from cloudet.registration.files import covariance_path, load_registration, transforms_path
 

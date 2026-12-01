@@ -127,14 +127,14 @@ def format_view(v) -> str:
     for x in a.warnings:
         w(f"  WARNING {x}")
     w("")
-    w("== Runs")
-    if v.runs:
-        for r, stale, checks in v.runs:
-            w(f"{r.id} (parent {r.parent}, {r.created}): {'STALE' if stale else 'up to date'}")
+    w("== Solutions")
+    if v.solutions:
+        for r, stale, checks in v.solutions:
+            w(f"{r.id} ({r.created}): {'STALE' if stale else 'up to date'}")
             for c in checks:
                 w(f"    {c.input}: {c.status} ({c.then.get('path')} → {c.now.get('path')})")
     else:
-        w("no run record (objects/runs/ is not there): whether the current solution is stale cannot be told from "
+        w("no solution record (objects/solutions/ is not there): whether the current solution is stale cannot be told from "
           "input versions.")
         e = v.run_estimate
         if e:

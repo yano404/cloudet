@@ -130,7 +130,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     press_summary()  # Adjust, then Save … (accepted): a saved solution shown
     press_summary(skip=("Adjust",))  # Check, Compare on it
 
-    for tab in (w.objects_tab, w.scans_tab, getattr(w, "solutions_tab", None) or w.runs_tab):
+    for tab in (w.objects_tab, w.scans_tab, w.solutions_tab):
         w.tabs.setCurrentWidget(tab.page)
         _settle(qapp, w)
         tree = tab.tree

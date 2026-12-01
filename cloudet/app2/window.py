@@ -55,7 +55,7 @@ class NewWindow(QMainWindow):
         self.precheck_key = None  # what it was computed for (settings and inputs)
         self.precheck_before = None  # the Pre-check before it (for other settings or inputs)
         self.pending = None  # an adjustment made here, not saved: (RegistrationResult, its doc, input versions)
-        self.selected_run: str | None = None  # the run chosen in the Runs tab (shown), None: the solution in use
+        self.selected_solution: str | None = None  # the solution chosen in the Solutions tab (shown); None: the one in use
         self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
         self.face_cache: dict = {}  # the overlaps' faces found by Pre-check (they depend on the ICP result only)
         self.setWindowTitle("cloudet (new window)")
@@ -102,7 +102,7 @@ class NewWindow(QMainWindow):
         row.addWidget(self.where)
         row.addStretch()
         self.run_label = QLabel("")
-        self.run_label.setToolTip("The registration in use (registration/transforms.json); the runs' history: "
+        self.run_label.setToolTip("The solution Measure uses (registration/transforms.json); the solutions: "
                                   "Runs tab (a later stage)")
         row.addWidget(self.run_label)
         self.frame_label = QLabel("")
@@ -125,12 +125,12 @@ class NewWindow(QMainWindow):
         self.inputs = Inputs(self)
         self.objects_tab = ObjectsTab(self)
         self.scans_tab = ScansTab(self)
-        from cloudet.app2.runs_tab import RunsTab
+        from cloudet.app2.solutions_tab import SolutionsTab
 
-        self.runs_tab = RunsTab(self)
+        self.solutions_tab = SolutionsTab(self)
         self.tabs.addTab(self.objects_tab.page, "Objects")
         self.tabs.addTab(self.scans_tab.page, "Scans")
-        self.tabs.addTab(self.runs_tab.page, "Runs")
+        self.tabs.addTab(self.solutions_tab.page, "Solutions")
         self.tabs.currentChanged.connect(lambda _i: self.guard(self.on_tab))
         ll.addWidget(self.tabs, 1)
         self.card = QLabel("")
@@ -156,7 +156,7 @@ class NewWindow(QMainWindow):
         split.addWidget(middle)
         self.summary = SummaryPanel(self)
         for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
-                         ("Compare…", self.compare), ("Save as trial…", self.save_trial)):
+                         ("Compare solutions…", self.compare), ("Save solution…", self.save_solution)):
             self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.guard(f))
         split.addWidget(self.summary.widget)
         split.setSizes([320, 620, 280])
@@ -196,7 +196,7 @@ class NewWindow(QMainWindow):
         page = self.tabs.currentWidget()
         self.show_centre(None)
         self.view3d.show_focus(None)
-        for tab in (self.objects_tab, self.scans_tab, self.runs_tab):
+        for tab in (self.objects_tab, self.scans_tab, self.solutions_tab):
             if tab.page is page:
                 tab.shown()
                 return
@@ -213,11 +213,16 @@ class NewWindow(QMainWindow):
     # ---------------------------------------------------------------- project
 
     def open_project(self, project_dir) -> None:
+        from cloudet.objects.solutions import migrate_runs
+
         self.project_root = Path(project_dir)
+        moved = migrate_runs(self.project_root)  # once: objects/runs/ of a project opened before
         self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
         self.view3d.clear_project()
         self.set_workspace(self.workspace)
         self.on_tab()
+        if moved:
+            self.status(moved)
 
     def refresh_from_disk(self, *, precheck: bool = True) -> None:
         """scans.json, the settings and the registration in use read again: the current window may have changed
@@ -246,7 +251,7 @@ class NewWindow(QMainWindow):
         import numpy as np
 
         self.transforms = {s: np.asarray(T, float) for s, T in (doc.get("transforms") or {}).items()}
-        self.run_label.setText(f"Run: <b>{self.run_name()}</b>")
+        self.run_label.setText(f"Solution: <b>{self.run_name()}</b>")
         self.frame_label.setText(f"  frame: {reference_text(doc) if doc else '—'}")
         self.summary.fill()
         self.table.fill()
@@ -255,62 +260,50 @@ class NewWindow(QMainWindow):
 
     def shown_doc(self) -> tuple[dict | None, str]:
         """The solution the summary and the table show, and what to call it: an adjustment made here and not
-        saved, else the run chosen in the Runs tab, else the registration in use."""
-        from cloudet.objects.run_store import run_doc, run_label, run_names
+        saved, else the solution chosen in the Solutions tab, else the one in use."""
+        from cloudet.objects.solution_store import solution_doc, solution_label, solution_names
 
         if self.pending is not None:
             return self.pending[1], "adjusted, not saved"
-        if self.selected_run is not None:
-            run = self.runs_tab.run(self.selected_run)
+        if self.selected_solution:
             try:
-                return run_doc(self.project_root, run), f"run {run_label(run.id, run_names(self.project_root))}"
-            except (AttributeError, OSError, ValueError) as e:
-                self.status(f"run {self.selected_run} cannot be shown ({e}): the solution in use is shown")
-                self.selected_run = None
-        return self.registration_doc, f"run {self.run_name()}"
+                return (solution_doc(self.project_root, self.selected_solution),
+                        f"solution {solution_label(self.selected_solution, solution_names(self.project_root))}")
+            except (OSError, ValueError) as e:
+                self.status(f"solution {self.selected_solution} cannot be shown ({e}): the one in use is shown")
+                self.selected_solution = None
+        return self.registration_doc, f"solution {self.run_name()}"
 
-    def select_run(self, rid: str | None) -> None:
-        """A run chosen in the Runs tab: the summary and the table show it."""
-        if self.pending is not None and rid is not None:
-            self.status("an adjustment not saved is shown: Save as trial… first, or Adjust again")
-        self.selected_run = rid
+    def select_solution(self, sid: str | None) -> None:
+        """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""
+        if self.pending is not None and sid is not None:
+            self.status("an adjustment not saved is shown: Save solution… first, or Adjust again")
+        self.selected_solution = sid or None
         self.summary.fill()
         self.table.fill()
 
-    def save_trial(self) -> None:
-        """The adjustment made here saved as a run (a trial): its solution kept apart, its record with its parent
-        (the run shown before Adjust, else the one Measure uses) and its inputs' versions. Measure is unchanged."""
-        from cloudet.objects.run_store import check_run_name, rename_run, save_trial
+    def save_solution(self) -> None:
+        """The adjustment made here saved as a solution: kept apart (not the one in use), its record with its
+        inputs' versions; only its name is asked. Measure is unchanged."""
+        from cloudet.objects.solution_store import keep_solution, solution_label, solution_names
 
         if self.pending is None:
             raise UserError("Adjust first: there is no adjustment to save")
-        res, _doc, versions, parent = self.pending
+        res, _doc, versions = self.pending
         dlg = QInputDialog(self)
-        dlg.setWindowTitle("Save as trial")
-        dlg.setLabelText("Name of the trial (empty: its id); parent: " + (parent or "none") + ":")
+        dlg.setWindowTitle("Save solution")
+        dlg.setLabelText("Name of the solution (empty: its id):")
         if self.run_dialog(dlg) != QDialog.Accepted:
             return
-        name = dlg.textValue().strip()
         try:
-            if name:
-                check_run_name(self.project_root, name)  # before anything is written
-            run = save_trial(self.project_root, res, versions, parent=parent)
+            sol = keep_solution(self.project_root, res, versions, name=dlg.textValue().strip())
         except (OSError, ValueError) as e:
             raise UserError(f"not saved: {e}") from e
         self.pending = None  # saved: whatever follows, it is not saved again
-        self.selected_run = run.id
-        self.runs_tab.refresh()
-        self.summary.fill()
-        self.table.fill()
-        if name:
-            try:
-                rename_run(self.project_root, run.id, name)
-            except (OSError, ValueError) as e:
-                self.runs_tab.refresh()
-                raise UserError(f"saved as trial {run.id}, without a name: {e} (Rename… in the Runs tab)") from e
-        self.status(f"saved as trial {run.id} (parent {run.parent or 'none'}); Measure unchanged — Use in Measure… "
-                    "in the Runs tab")
-        self.runs_tab.refresh()
+        self.selected_solution = sol.id
+        self.status(f"saved solution {solution_label(sol.id, solution_names(self.project_root))}; Measure unchanged "
+                    "— Use in Measure… in the Solutions tab")
+        self.solutions_tab.refresh()
         self.summary.fill()
         self.table.fill()
 
@@ -340,7 +333,7 @@ class NewWindow(QMainWindow):
     def _precheck_key(self):
         from dataclasses import asdict
 
-        from cloudet.objects.runs import input_versions
+        from cloudet.objects.solutions import input_versions
 
         v = input_versions(self.project_root)
         return (repr(sorted(asdict(self.settings.registration).items())),
@@ -394,18 +387,15 @@ class NewWindow(QMainWindow):
     def adjust(self) -> None:
         """The joint adjustment with the settings row's settings: the current computation as it is
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
-        from cloudet.objects.runs import input_versions
+        from cloudet.objects.solutions import input_versions
         from cloudet.registration.results import adjust_project
 
         self.refresh_from_disk()
         if self.precheck_stale() or not self.precheck_result.ok:
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if self.precheck_stale()
                                                    else self.precheck_result.reason))
-        from cloudet.objects.run_store import measure_run
-
         root, params = self.project_root, self.settings.registration
         versions = input_versions(root)  # taken when the inputs are read: a change meanwhile is seen later
-        parent = self.selected_run or measure_run(root)  # kept with this result (another Adjust failing keeps it)
 
         def done(res):
             from datetime import datetime, timezone
@@ -413,7 +403,7 @@ class NewWindow(QMainWindow):
             from cloudet.registration.results import registration_doc
 
             doc = registration_doc(res)
-            self.pending = (res, doc, versions, parent)
+            self.pending = (res, doc, versions)
             self.status(f"adjusted (not saved) · {len(res.adjustment.scans)} scans · "
                         f"{doc['used_observations']}".replace("'", ""))
             self.pending_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -427,8 +417,8 @@ class NewWindow(QMainWindow):
         saved or none."""
         if self.pending is not None:
             return None
-        if self.selected_run is not None:
-            return self.selected_run
+        if self.selected_solution:
+            return self.selected_solution
         return "" if self.registration_doc is not None else None
 
     def check(self) -> None:
@@ -438,7 +428,7 @@ class NewWindow(QMainWindow):
 
         name = self.check_target()
         if name is None:
-            raise UserError("Check checks a saved solution: save the adjustment first (Save as trial…)")
+            raise UserError("Check checks a saved solution: save the adjustment first (Save solution…)")
         self.refresh_from_disk()
         root, params = self.project_root, self.settings.registration
 
@@ -457,47 +447,49 @@ class NewWindow(QMainWindow):
                                                              progress=lambda m, f: None), done)
 
     def compare_pair(self):
-        """(parent, trial) Compare compares: the run shown and its parent ("" the solution in use without a
-        record, when the run has no parent); None when there is nothing to compare."""
-        from cloudet.objects.run_store import measure_run
+        """The two solutions Compare solutions compares: the two chosen in the Solutions tab, or the one chosen and
+        the one Measure uses; None when there are not two."""
+        from cloudet.objects.solution_store import measure_solution
 
-        if self.pending is not None or self.selected_run is None:
+        if self.pending is not None:
             return None
-        run = self.runs_tab.run(self.selected_run)
-        if run is None:
+        chosen = self.solutions_tab.chosen() if self.tabs.currentWidget() is self.solutions_tab.page else []
+        if len(chosen) >= 2:
+            return chosen[0], chosen[1]
+        one = chosen[0] if chosen else self.selected_solution
+        if one is None:
             return None
-        if run.parent is not None:
-            return run.parent, run.id
-        if self.registration_doc is not None and measure_run(self.project_root, self.runs_tab.runs) is None:
-            return "", run.id
-        return None
+        used = measure_solution(self.project_root, self.solutions_tab.sols or None)
+        if used is None or used == one:
+            return None
+        return used, one
 
     def can_compare(self) -> bool:
         return self.compare_pair() is not None
 
     def compare(self) -> None:
-        """Compare… (R8): the run shown against its parent, in the middle (a re-adjustment of the trial: off the UI
+        """Compare solutions… (R8) in the middle (a re-adjustment of each solution leaving something out: off the UI
         thread)."""
-        from cloudet.app2.runs_tab import CompareView
-        from cloudet.objects.run_store import compare_runs, run_label, run_names
+        from cloudet.app2.solutions_tab import CompareView
+        from cloudet.objects.solution_store import compare_solutions, solution_label, solution_names
 
         pair = self.compare_pair()
         if pair is None:
-            raise UserError("choose a trial with a parent in the Runs tab")
+            raise UserError("choose two solutions in the Solutions tab (one: it is compared with the one in use)")
         self.refresh_from_disk()
         root, params = self.project_root, self.settings.registration
-        names = run_names(root)
-        labels = (run_label(pair[0], names) if pair[0] else "in use", run_label(pair[1], names))
+        names = solution_names(root)
+        labels = tuple(solution_label(x, names) for x in pair)
 
         def done(res):
             if getattr(self, "compare_view", None) is None:
                 self.compare_view = CompareView(self)
             self.compare_view.show_result(res, *labels)
             self.show_centre(self.compare_view)
-            self.status(f"comparing {labels[1]} with its parent {labels[0]}")
+            self.status(f"comparing {labels[0]} and {labels[1]}")
 
-        self._start("compare", lambda cancelled: compare_runs(root, params, pair[0], pair[1], cancelled=cancelled),
-                    done)
+        self._start("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
+                                                                   cancelled=cancelled), done)
 
     def _start(self, name: str, fn, done) -> None:
         """``fn(cancelled)`` off the UI thread; ``done(result)`` on it (an error is said). Closing the window asks
@@ -528,20 +520,18 @@ class NewWindow(QMainWindow):
         self.summary.sync_buttons()
 
     def run_name(self) -> str:
-        from cloudet.objects.runs import load_runs
+        """The name of the solution Measure uses (the top row)."""
+        from cloudet.objects.solution_store import IN_USE, measure_solution, solution_label, solution_names
 
-        try:
-            runs = load_runs(self.project_root)
-        except (OSError, ValueError):
-            runs = []
         doc = self.registration_doc
         if doc is None:
             return "none (not adjusted)"
-        mine = [r for r in runs if r.extra.get("adjustment_id") == doc.get("adjustment_id")]
-        if mine:
-            from cloudet.objects.run_store import run_label, run_names
-
-            return run_label(mine[-1].id, run_names(self.project_root))
+        try:
+            sid = measure_solution(self.project_root)
+            if sid not in (None, IN_USE):
+                return solution_label(sid, solution_names(self.project_root))
+        except (OSError, ValueError, KeyError):
+            pass
         return f"adjustment of {str(doc.get('created', '?'))[:16]}"
 
     # ---------------------------------------------------------------- services the parts use

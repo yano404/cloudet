@@ -1,7 +1,7 @@
 """Everything of :mod:`cloudet.objects` for one project folder, read only (``cloudet objects``): the objects (from
 ``objects/objects.json``, or — none yet — made from the photogrammetry names with faces.json migrated into
 them), the Mark faces given by their stickers and those not given with why, the reference points, and whether
-the runs are stale. Nothing is written.
+the solutions are stale. Nothing is written.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from cloudet.objects.migrate import migrate_faces
 from cloudet.objects.model import Objects, load_objects
 from cloudet.objects.photo import objects_from_photo
 from cloudet.objects.references import import_table, load_references
-from cloudet.objects.runs import INPUTS, check_run, input_versions, load_runs
+from cloudet.objects.solutions import INPUTS, check_solution, input_versions, load_solutions
 
 __all__ = ["ProjectView", "project_view"]
 
@@ -45,7 +45,7 @@ class ProjectView:
     reference_source: str = ""
     reference_checks: list = field(default_factory=list)
     reference_notes: list = field(default_factory=list)
-    runs: list = field(default_factory=list)  # (Run, stale, checks)
+    solutions: list = field(default_factory=list)  # (Solution, stale, checks)
     run_estimate: dict | None = None
     photo_vs_project: dict | None = None
     pick_counts: dict = field(default_factory=dict)  # (scan, group, plane) -> inlier count (refs read from headers)
@@ -241,11 +241,11 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
                    and np.allclose(have[(o.scan, o.marker)], o.xyz, atol=1e-6))
         v.reference_notes.append(f"markers.json has {len(cones)} cone observations; {same} are the same as here "
                                  f"(1 µm), {len(cones) - same} not here or different")
-    # runs
-    for r in load_runs(root):
-        stale, checks = check_run(root, r)
-        v.runs.append((r, stale, checks))
-    if not v.runs:
+    # solutions
+    for r in load_solutions(root):
+        stale, checks = check_solution(root, r)
+        v.solutions.append((r, stale, checks))
+    if not v.solutions:
         v.run_estimate = _estimate(root)
     return v
 

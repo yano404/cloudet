@@ -1,5 +1,5 @@
-"""A run's record (``objects/runs/<id>.json``): its parent run, when it was made, and the version of each input it
-used. The inputs are what the adjustment reads (``registration/inputs.py``, ``adjustment_inputs``): scans.json,
+"""A solution's record (``objects/solutions/<id>.json``): when it was made and the version of each input it used
+(solutions sit side by side: they differ in what they use, none is made from another). The inputs are what the adjustment reads (``registration/inputs.py``, ``adjustment_inputs``): scans.json,
 markers.json, the overlaps (``registration/edges/``) and those left out by a decision
 (``registration/excluded_edges.json``), the photogrammetry table and its matches to the stickers, the settings — and the reference points' table (``objects/references.json``) once there is one. (Today's
 cones_import.csv is not an input: the cones reach the adjustment through markers.json.)
@@ -7,8 +7,8 @@ cones_import.csv is not an input: the cones reach the adjustment through markers
 A version is the SHA-256 of the input's content (of the settings, without the "view" section: how the view
 draws changes no result; of the overlaps, of every file in the folder), so a file written again with the same
 content is the same version and one changed under the same name is not. The versions are taken when the inputs
-are read (:func:`input_versions`, by whoever reads them) and given to :func:`record_run`: a file changed while
-the run computed is then seen as changed. :func:`check_run` says, per input, whether it is the same, changed,
+are read (:func:`input_versions`, by whoever reads them) and given to :func:`record_solution`: a file changed
+while the solution computed is then seen as changed. :func:`check_solution` says, per input, whether it is the same, changed,
 gone or new since.
 """
 
@@ -23,10 +23,11 @@ from pathlib import Path
 from cloudet.objects.model import now
 from cloudet.project.osfiles import glob_files
 
-__all__ = ["INPUTS", "InputCheck", "Run", "check_run", "input_versions", "load_runs", "record_run", "runs_dir",
-           "save_run"]
+__all__ = ["INPUTS", "InputCheck", "NAMES_FILE", "Solution", "check_solution", "input_versions", "load_solutions",
+           "migrate_runs", "record_solution", "save_solution", "solutions_dir"]
 
-RUN_VERSION = 1
+SOLUTION_VERSION = 1
+NAMES_FILE = "names.json"  # the names given to the solutions, in the same folder (not a solution's record)
 # input -> the file (or folder) it is read from
 INPUTS = {
     "scans": "scans.json",
@@ -39,11 +40,27 @@ INPUTS = {
     "edge_exclusions": "registration/excluded_edges.json",
 }
 SETTINGS_LEFT_OUT = ("view",)
-_RECORD_KEYS = ("version", "id", "parent", "created", "inputs", "note")
+_RECORD_KEYS = ("version", "id", "created", "inputs", "note")
 
 
-def runs_dir(root: str | Path) -> Path:
-    return Path(root) / "objects" / "runs"
+def solutions_dir(root: str | Path) -> Path:
+    return Path(root) / "objects" / "solutions"
+
+
+def migrate_runs(root: str | Path) -> str:
+    """objects/runs/ (and objects/run_names.json) of a project opened before solutions were named so, moved once to
+    objects/solutions/ (and its names.json). Returns what it says ("" when there was nothing to move)."""
+    root = Path(root)
+    old, new = root / "objects" / "runs", solutions_dir(root)
+    names_old = root / "objects" / "run_names.json"
+    said = []
+    if old.is_dir() and not new.exists():
+        os.rename(old, new)
+        said.append("objects/runs/ → objects/solutions/")
+    if names_old.is_file() and new.is_dir() and not (new / NAMES_FILE).exists():
+        os.rename(names_old, new / NAMES_FILE)
+        said.append(f"objects/run_names.json → objects/solutions/{NAMES_FILE}")
+    return ("moved once (runs are called solutions now): " + "; ".join(said)) if said else ""
 
 
 def _digest(path: Path, kind: str) -> str:
@@ -79,39 +96,37 @@ def input_versions(root: str | Path) -> dict:
 
 
 @dataclass
-class Run:
+class Solution:
     id: str
-    parent: str | None
     created: str
     inputs: dict
     note: str = ""
-    extra: dict = field(default_factory=dict)  # what the run made (its transforms file, …): not read here
+    extra: dict = field(default_factory=dict)  # what the solution made (its transforms file, …): not read here
 
     def to_json(self) -> dict:
         extra = {k: v for k, v in self.extra.items() if k not in _RECORD_KEYS}
-        return {**extra, "version": RUN_VERSION, "id": self.id, "parent": self.parent, "created": self.created,
+        return {**extra, "version": SOLUTION_VERSION, "id": self.id, "created": self.created,
                 "inputs": self.inputs, **({"note": self.note} if self.note else {})}
 
 
-def record_run(run_id: str, inputs: dict, *, parent: str | None = None, note: str = "", at: str | None = None,
-               **extra) -> Run:
-    """A run's record (not written: :func:`save_run`). ``inputs``: :func:`input_versions` taken when the run read
-    its inputs — not now, so that a file changed while it computed is seen as changed."""
+def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str | None = None, **extra) -> Solution:
+    """A solution's record (not written: :func:`save_solution`). ``inputs``: :func:`input_versions` taken when it
+    read its inputs — not now, so that a file changed while it computed is seen as changed."""
     bad = [k for k, v in inputs.items() if "error" in v]
     if bad:
-        raise ValueError(f"run {run_id}: inputs that could not be read: {', '.join(bad)}")
-    return Run(str(run_id), parent, at or now(), dict(inputs), note, dict(extra))
+        raise ValueError(f"solution {solution_id}: inputs that could not be read: {', '.join(bad)}")
+    return Solution(str(solution_id), at or now(), dict(inputs), note, dict(extra))
 
 
-def save_run(root: str | Path, run: Run) -> Path:
-    d = runs_dir(root)
+def save_solution(root: str | Path, sol: Solution) -> Path:
+    d = solutions_dir(root)
     d.mkdir(parents=True, exist_ok=True)
-    path = d / f"{run.id}.json"
-    if path.exists():
-        raise FileExistsError(f"run {run.id} is recorded already (a run's record is not rewritten)")
+    path = d / f"{sol.id}.json"
+    if path.exists() or sol.id == Path(NAMES_FILE).stem:
+        raise FileExistsError(f"solution {sol.id} is recorded already (a solution's record is not rewritten)")
     tmp = path.with_name(path.name + ".writing")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(run.to_json(), fh, indent=1, ensure_ascii=False)
+        json.dump(sol.to_json(), fh, indent=1, ensure_ascii=False)
         fh.write("\n")
         fh.flush()
         os.fsync(fh.fileno())
@@ -119,16 +134,17 @@ def save_run(root: str | Path, run: Run) -> Path:
     return path
 
 
-def load_runs(root: str | Path) -> list[Run]:
-    d = runs_dir(root)
+def load_solutions(root: str | Path) -> list[Solution]:
+    d = solutions_dir(root)
     out = []
     for f in sorted(glob_files(d, "*.json")) if d.is_dir() else ():
+        if f.name == NAMES_FILE:
+            continue
         doc = json.loads(f.read_text(encoding="utf-8"))
-        if int(doc.get("version", 1)) > RUN_VERSION:
-            raise ValueError(f"{f.name}: run record version {doc.get('version')} is newer than this cloudet reads")
-        extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}
-        out.append(Run(str(doc["id"]), doc.get("parent"), str(doc["created"]), dict(doc["inputs"]),
-                       str(doc.get("note", "")), extra))
+        if int(doc.get("version", 1)) > SOLUTION_VERSION:
+            raise ValueError(f"{f.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
+        extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}  # an old record's "parent" too: not read
+        out.append(Solution(str(doc["id"]), str(doc["created"]), dict(doc["inputs"]), str(doc.get("note", "")), extra))
     return sorted(out, key=lambda r: r.created)
 
 
@@ -140,8 +156,9 @@ class InputCheck:
     now: dict
 
 
-def check_run(root: str | Path, run: Run) -> tuple[bool, list[InputCheck]]:
-    """Whether ``run`` is stale (any input not the same as it used, or not readable now), and each input's check."""
+def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputCheck]]:
+    """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
+    check."""
     cur = input_versions(root)
     out = []
     for kind in sorted(set(cur) | set(run.inputs)):
