@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.long_message import LongMessage
+from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["RegisterBrowserPanel", "ReferenceTableDialog"]
@@ -275,7 +276,11 @@ class ReferenceTableDialog(QDialog):
             from cloudet.objects.references import References
 
             base = References(self._world.points, self._world.edits)
-        if self._on_save(apply_rows(base, rows, parsed)):
+        try:
+            new = apply_rows(base, rows, parsed)
+        except ValueError as e:
+            raise UserError(str(e)) from e
+        if self._on_save(new):
             self.accept()
 
     def _run(self, dlg) -> int:
@@ -290,7 +295,9 @@ class RegisterBrowserPanel:
         self.tabs: QTabWidget | None = None
         self.objects_page = self.refs_page = None
         self.obj_tree = self.ref_tree = None
-        self._obj_worker = None
+        self._obj_worker = None  # the read running (its thread), for the tests to wait on
+        self._obj_jobs = OneAtATime(self._start_objects)  # one read at a time; the last asked runs after
+        self._obj_serial = 0
         self._obj_for = None  # the project root the tree was made for
         self._state = None  # ReferenceState read last
         self._focused = False
@@ -369,6 +376,7 @@ class RegisterBrowserPanel:
     # ------------------------------------------------------------------ project, tabs
 
     def sync_project(self) -> None:
+        self._obj_jobs.cancel()  # a read of the project before is not wanted any more
         self._obj_for, self._state = None, None
         if self.obj_tree is not None:
             self.obj_tree.clear()
@@ -398,26 +406,35 @@ class RegisterBrowserPanel:
     # ------------------------------------------------------------------ Objects
 
     def refresh_objects(self) -> None:
-        if self._obj_worker is not None or self.win.project_root is None:
+        """Read the objects tree again (a thread). Asked while a read runs, it runs after that one; a project
+        switched meanwhile is read then (the earlier read's result is dropped)."""
+        if self.win.project_root is None:
             return
+        self._obj_serial += 1
+        self.obj_summary.setText("reading the objects …")
+        self._obj_jobs.request((Path(self.win.project_root), self._obj_serial))
+
+    def _start_objects(self, job) -> None:
         from cloudet.objects.tree import load_objects_tree
 
-        root = Path(self.win.project_root)
-        self.obj_summary.setText("reading the objects …")
+        root = job[0]
         worker = ComputeWorker(lambda: load_objects_tree(root), self.win)
-        worker.finished.connect(lambda: self.win.guard(lambda: self._objects_done(worker, root), busy=False))
+        worker.finished.connect(lambda: self.win.guard(lambda: self._objects_done(worker, job), busy=False))
+        worker.finished.connect(worker.deleteLater)
         self._obj_worker = worker
         worker.start()
 
-    def _objects_done(self, worker, root) -> None:
+    def _objects_done(self, worker, job) -> None:
         self._obj_worker = None
-        if self.win.closed:
+        wanted = self._obj_jobs.done(job)  # a later request starts here
+        if self.win.closed or not wanted:
             return
+        root = job[0]
+        if self.win.project_root is None or Path(self.win.project_root) != root:
+            return  # another project meanwhile
         if worker.error is not None:
             self.obj_summary.setText(f"the objects cannot be read: {worker.error}")
             return
-        if self.win.project_root is None or Path(self.win.project_root) != root:
-            return  # another project meanwhile
         top, summary = worker.result
         self.fill_objects(top, summary)
         self._obj_for = root
@@ -531,7 +548,9 @@ class RegisterBrowserPanel:
             self.win.review_panel.show_focus(None)
 
     def _scans(self) -> list[str]:
-        return list(self.win.scans_panel.project_scan_ids())
+        from cloudet.registration.multiscan import known_scan_ids
+
+        return known_scan_ids(self.win.scans)
 
     def _save(self, refs) -> bool:
         """Write the reference points (markers.json and references.json); False keeps the table open."""
@@ -543,11 +562,17 @@ class RegisterBrowserPanel:
                             "(one set of cone data)")
         try:
             mpath, rpath = save_reference_points(self.win.project_root, refs)
-        except ValueError as e:
-            raise UserError(str(e)) from e
-        sp._markers_refresh(reload_disk=True)  # Mark's table and the crosses read markers.json again
-        self.reload_references()
+        except (OSError, ValueError) as e:
+            # nothing written, or references.json only (its record says so: the next read shows it, Save again)
+            self.reload_references()
+            raise UserError(f"reference points not saved: {e}") from e
+        # written: the dialog closes whatever the reloads below meet (saving again would repeat the edits)
         self.win.status(f"reference points saved: {mpath.name} (the observations) and {rpath.parent.name}/{rpath.name}")
+        try:
+            sp._markers_refresh(reload_disk=True)  # Mark's table and the crosses read markers.json again
+            self.reload_references()
+        except Exception as e:  # noqa: BLE001 - reported; the save itself is done
+            report_exception(e, "reference points saved; reading them again")
         return True
 
     def _dialog(self) -> ReferenceTableDialog:
@@ -573,8 +598,7 @@ class RegisterBrowserPanel:
     def import_text(self, text: str, name: str) -> None:
         """Import… of a file: what it holds said first; probe values replace those of the same scan and ID (the
         others kept), world positions are set (used as none); rows with an error are not taken."""
-        from cloudet.objects.reference_points import (apply_rows, check_rows, import_world, observation_rows,
-                                                      parse_rows)
+        from cloudet.objects.reference_points import apply_rows, check_rows, import_world, parse_rows
         from cloudet.objects.references import RefPoint, References, import_table
 
         if self._state is None:
@@ -591,12 +615,13 @@ class RegisterBrowserPanel:
                                         also=kept)
             bad = {c.row for c in file_checks if c.level == "error"}
             taken = [r for i, r in enumerate(rows) if i not in bad]
-            keys = {(r["scan"], r["id"]) for r in taken}
-            merged = [r for r in observation_rows(st.references) if (r["scan"], r["id"]) not in keys] + taken
-            parsed, _ = check_rows(merged, self._scans(), world=st.references, sticker_names=st.sticker_names)
-            new = apply_rows(st.references, merged, parsed)
-            points = {r["id"] for r in taken}
-            multi = sum(1 for p in parsed.points if p.name in points and len({o.scan for o in p.observations}) >= 2)
+            # the file's rows added or replacing those of the same scan and ID; every other observation kept as
+            # it is (an import never removes)
+            parsed, _ = check_rows(taken, self._scans(), world=st.references, sticker_names=st.sticker_names,
+                                   also=kept)
+            new = apply_rows(st.references, taken, parsed, remove_missing=False)
+            points = {r["id"].strip() for r in taken}
+            multi = sum(1 for p in new.points if p.name in points and len({o.scan for o in p.observations}) >= 2)
             summary = (f"{name}: probe values per scan (a scan column). {len(taken)} rows taken · {len(points)} "
                        f"points · {multi} in ≥ 2 scans · {len(bad)} rows not taken. Each scan's own frame.")
             details = "\n".join(f"line {c.row + 2}: {c.text}" for c in file_checks)

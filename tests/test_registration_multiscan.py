@@ -624,6 +624,62 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(qapp, tmp_
     assert markers_path(root).stat().st_mtime_ns == before
 
 
+def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_saved(qapp, tmp_path):
+    """Review of K6: Ctrl+S writes without asking, so a scan whose group cannot be read must not lose the stickers
+    an earlier export wrote for it (none of its circles written, its stickers kept, said); and an unchanged
+    markers.json is not written again (its .bak keeps the last real change)."""
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
+    _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
+    export_markers(root, sticker_table(root, ["scan_5", "scan_6"])[1])
+    before = sorted((o.scan, o.marker) for o in load_markers(root).observations)
+    assert before == [("scan_5", "S001"), ("scan_6", "S001")]
+    sorted((scan_dir(root, "scan_6") / "groups").glob("*.json"))[0].write_text("{ not json")
+    rows, merged = sticker_table(root, ["scan_5", "scan_6"])
+    assert any("scan_6: group" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
+    assert sorted((o.scan, o.marker) for o in merged.markers.observations) == before
+    win = _Harness(root)
+    _choose(win, "scan_5")
+    _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
+                       "fit": {"planes": [_plane()], "circles": [_feature(0, (100.2, 0.0, 0.0))]}}])
+    win.groups_panel._save_all()
+    assert sorted((o.scan, o.marker) for o in load_markers(root).observations) == before
+    bak = markers_path(root).with_name("markers.json.bak")
+    kept = bak.read_bytes()
+    win.scans_panel.ms_save_all_scans()  # nothing changed: neither markers.json nor its .bak is written
+    assert bak.read_bytes() == kept
+
+
+def test_writing_the_same_markers_again_leaves_markers_json_and_its_bak_alone(tmp_path):
+    """Mark's every save writes markers.json: an unchanged one is not written, so its .bak keeps the last change."""
+    from cloudet.registration.multiscan import write_markers
+
+    root = _root(tmp_path)
+    old = MarkerSet([Observation("scan_5", "T1", (1, 2, 3))])
+    new = MarkerSet([Observation("scan_5", "T1", (1, 2, 4))])
+    write_markers(root, old)
+    write_markers(root, new)  # a change: the old one goes to .bak
+    bak = markers_path(root).with_name("markers.json.bak")
+    kept, mtime = bak.read_bytes(), markers_path(root).stat().st_mtime_ns
+    write_markers(root, new)  # the same again
+    assert bak.read_bytes() == kept and markers_path(root).stat().st_mtime_ns == mtime
+    assert load_markers(root).observations[0].xyz == (1, 2, 4)
+
+
+def test_saving_writes_the_hand_entered_markers_not_written_yet_even_with_no_scan_to_save(qapp, tmp_path):
+    """Review of K6: Enter markers… rows not written yet are something to save (Mark's notice says Save writes
+    them)."""
+    root = _root(tmp_path)
+    _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
+    win = _Harness(root)
+    _choose(win, "scan_5")
+    win.scans_panel._mk_manual_pending = [Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3))]
+    win.scans_panel.ms_save_all_scans()
+    assert sorted((o.kind, o.scan, o.marker) for o in load_markers(root).observations if o.kind == "cone") == [
+        ("cone", "scan_5", "T1"), ("cone", "scan_6", "T1")]
+    assert win.scans_panel._mk_manual_pending is None
+
+
 def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
     root = tmp_path / "new"
     root.mkdir()

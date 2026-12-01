@@ -909,4 +909,5 @@ def test_marker_table_reports_groups_it_cannot_read(tmp_path):
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_001.json").write_text("[]", encoding="utf-8")
     _rows, merged = sticker_table(tmp_path, ["s1"])
-    assert any("s1: group 1 not used" in w for w in merged.warnings), merged.warnings
+    # said, and the scan's stickers in markers.json kept as they are (a group not read removes nothing)
+    assert any("s1: group 1 cannot be read" in w and "kept as they are" in w for w in merged.warnings), merged.warnings

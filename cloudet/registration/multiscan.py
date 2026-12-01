@@ -27,6 +27,7 @@ clouds).
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -39,7 +40,7 @@ from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
 from cloudet.project.store import load_manifest
 from cloudet.project.group_files import scan_group_docs
-from cloudet.registration.markers import MarkerSet, load_markers, markers_path, save_markers
+from cloudet.registration.markers import MarkerSet, load_markers, markers_doc, markers_path, save_markers
 from cloudet.registration.scans import (
     Scan,
     ScanSet,
@@ -361,30 +362,47 @@ def sticker_table(
     include_warned: bool = False,
     sigma_mm: float = 0.1,
     manual: Sequence | None = None,
+    unreadable: Mapping[str, Mapping] | None = None,
 ) -> tuple[list[StickerRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
     ``docs`` overrides the saved group documents of some scans (the open
     scan's unsaved state). Circles passing :func:`select_features` are
-    exported; the stickers of every scan in ``scan_ids`` are replaced.
+    exported; the stickers of every scan in ``scan_ids`` are replaced, except a scan with a group that cannot be
+    read: none of its circles are written and its stickers in markers.json are kept as they are (a group not read
+    never removes what an earlier export wrote).
     ``manual``: the hand-entered (non-sticker) observations to write with
     them (entered but not exported yet); None: those of markers.json.
+    ``unreadable``: for a scan given in ``docs``, its groups that cannot be read (id -> why: the caller's view
+    of the disk); a scan read here finds its own.
     """
     select = select_features(diameter_mm, include_warned=include_warned)
     docs = dict(docs or {})
     rows: list[StickerRow] = []
     circles = []
     skipped: list[str] = []
+    held: list[str] = []  # scans with a group that cannot be read: their stickers in markers.json kept as they are
     for sid in scan_ids:
         if sid in docs:
-            d = docs[sid]
+            d, bad = docs[sid], dict((unreadable or {}).get(sid) or {})
         else:
             d, bad = scan_group_docs(scan_dir(root, sid))
-            skipped += [f"{sid}: group {gid} not used, it cannot be read ({why})" for gid, why in sorted(bad.items())]
-        rows += _rows_of(sid, d, select)
-        circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))
+        if bad:
+            held.append(sid)
+            skipped += [f"{sid}: group {gid} cannot be read ({why}); none of {sid}'s circles are written and its "
+                        "stickers in markers.json are kept as they are" for gid, why in sorted(bad.items())]
+        scan_rows = _rows_of(sid, d, select)
+        if sid in held:
+            for r in scan_rows:
+                if r.used:
+                    r.used = False
+                    r.warnings.append(f"not exported: a group of {sid} cannot be read (its stickers in markers.json "
+                                      "are kept as they are)")
+        else:
+            circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))
+        rows += scan_rows
     existing = load_markers(root)
-    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=scan_ids)
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=[s for s in scan_ids if s not in held])
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
         merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
@@ -392,7 +410,7 @@ def sticker_table(
     # Every selected circle that is not exported is said before export, with why.
     dropped = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
                + f" ({next((w for w in r.warnings if 'not exported' in w), 'no marker point')})"
-               for r in rows if r.selected and not r.used]
+               for r in rows if r.selected and not r.used and r.scan not in held]
     if dropped:
         merged.warnings.append(
             f"{len(dropped)} selected circle(s) are not exported (an earlier export of them is "
@@ -469,9 +487,17 @@ def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict |
 
 
 def write_markers(root: str | Path, markers: MarkerSet) -> Path:
-    """Save ``registration/markers.json`` (the previous file kept as ``.bak``)."""
+    """Save ``registration/markers.json`` (the previous file kept as ``.bak``). Nothing is written when the file
+    already holds exactly this (Mark's every save writes it: an unchanged save must not overwrite the ``.bak`` of
+    the last real change)."""
     path = markers_path(root)
     if path.is_file():
+        try:
+            same = json.loads(path.read_text(encoding="utf-8")) == markers_doc(markers)
+        except (OSError, ValueError):
+            same = False
+        if same:
+            return path
         shutil.copy2(path, path.with_name(path.name + ".bak"))
     return save_markers(root, markers)
 
@@ -504,6 +530,12 @@ def manual_observations(root: str | Path) -> list:
     return [] if ms is None else [o for o in ms.observations if o.kind != STICKER_CLASS]
 
 
+def known_scan_ids(scans) -> list[str]:
+    """The scans a hand-entered observation may name: every scan of scans.json, enabled or not (a scan left out
+    of registration keeps its observations). The one definition, for markers.json and the reference points."""
+    return [] if scans is None else [s.id for s in scans.scans]
+
+
 def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str], list[str]]:
     """``(errors, warnings)`` for replacing the hand-entered observations by ``manual``.
 
@@ -515,7 +547,7 @@ def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str],
     from cloudet.registration.checks import check_markers
 
     scans = load_scans(root)
-    known = {s.id for s in scans.scans}
+    known = set(known_scan_ids(scans))
     errors, warnings = [], []
     for o in manual:
         if o.kind == STICKER_CLASS:

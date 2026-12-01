@@ -576,16 +576,20 @@ class MultiScanPanel:
         the stickers of every scan gathered again into registration/markers.json (what Export markers… writes:
         layout design K6). ``markers=False``: the scans only (the export itself writes the markers after)."""
         saved = self.win.model.save_all()
-        if not saved:
+        write = markers and self.win.phase == PHASE_REGISTER
+        # something to save: a dirty scan, or (Mark) hand-entered markers entered but not written yet
+        if not saved and not (write and self._mk_manual_pending is not None):
             self.win.status("nothing to save")
             return
         notes = [f"{sid} ({len(self.win.model.groups(sid))})" for sid in saved]
-        self.win.status(f"saved scans: {', '.join(notes)}")
-        if markers and self.win.phase == PHASE_REGISTER:
+        head = f"saved scans: {', '.join(notes)}" if saved else "no scan to save"
+        self.win.status(head)
+        if write:
             try:
-                self.win.status(f"saved scans: {', '.join(notes)}; " + self._markers_write())
+                self.win.status(f"{head}; " + self._markers_write())
             except (OSError, ValueError) as e:  # the scans are saved; the markers are not
-                raise UserError(f"scans saved ({', '.join(saved)}); registration/markers.json not written: {e}") from e
+                raise UserError(f"scans saved ({', '.join(saved) or 'none'}); registration/markers.json not written: "
+                                f"{e}") from e
 
     def _markers_write(self) -> str:
         """Gather every scan's saved stickers (with the hand-entered markers, as Export markers… does) and write
@@ -1453,6 +1457,7 @@ class MultiScanPanel:
             include_warned=self.mk_warned_cb.isChecked(),
             sigma_mm=float(self.mk_sigma_spin.value()),
             manual=self._mk_manual_pending,
+            unreadable={sid: self.win.model.unreadable(sid, phase=PHASE_REGISTER) for sid in sids},
         )
 
     _markers_held: int = 0

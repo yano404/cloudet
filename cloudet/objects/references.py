@@ -87,6 +87,9 @@ class RefPoint:
 class References:
     points: list = field(default_factory=list)
     edits: list = field(default_factory=list)
+    # the save's commit record against markers.json (cloudet.objects.reference_points): the hand-entered
+    # observations' digest markers.json had before the save and the one it is written with; None: not recorded
+    sync: dict | None = None
 
     def point(self, name: str) -> RefPoint:
         hit = next((p for p in self.points if p.name == name), None)
@@ -160,7 +163,7 @@ def to_json(refs: References) -> dict:
     return {"version": REFERENCES_VERSION, "units": "mm",
             "points": [{"name": p.name, **({"world": _world_json(p.world)} if p.world is not None else {}),
                         "observations": [_obs_json(o) for o in p.observations]} for p in refs.points],
-            "edits": [dict(e) for e in refs.edits]}
+            "edits": [dict(e) for e in refs.edits], **({"sync": dict(refs.sync)} if refs.sync else {})}
 
 
 def from_json(doc: dict) -> References:
@@ -175,7 +178,7 @@ def from_json(doc: dict) -> References:
                                             str(o.get("note", "")), str(o.get("source", "")),
                                             str(o.get("kind", "cone")))
                              for o in d.get("observations") or ()]))
-    return References(pts, [dict(e) for e in doc.get("edits") or ()])
+    return References(pts, [dict(e) for e in doc.get("edits") or ()], dict(doc["sync"]) if doc.get("sync") else None)
 
 
 def save_references(root: str | Path, refs: References) -> Path:

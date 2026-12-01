@@ -526,10 +526,15 @@ class DiskGroupRepository:
         hit = self._peek_cache.get(d)
         if hit is not None and hit[0] == sig:
             return list(hit[1])
-        found, _bad = scan_group_files(d, editable=True)
+        found, bad = scan_group_files(d, editable=True)
         out = [GroupSummary.from_doc(g.doc) for g in found]
-        self._peek_cache[d] = (_dir_signature(d / "groups"), tuple(out))
+        self._peek_cache[d] = (_dir_signature(d / "groups"), tuple(out), dict(bad))
         return out
+
+    def peek_unreadable(self, phase: str, sid: str) -> dict[int, str]:
+        """The groups of ``sid`` on disk that cannot be read (id -> why), as :meth:`peek` found them."""
+        self.peek(phase, sid)
+        return dict(self._peek_cache[self.folder(phase, sid)][2])
 
     def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
         d = self.folder(phase, sid)
@@ -634,6 +639,16 @@ class ProjectModel:
         if sid is None:
             return None
         return self._docs.get((phase or self._phase, sid))
+
+    def unreadable(self, sid: str, *, phase: str | None = None) -> dict[int, str]:
+        """The groups of ``sid`` that cannot be read (id -> why): the loaded doc's, else what the repository
+        finds ({} for a repository that cannot say)."""
+        ph = phase or self._phase
+        d = self._docs.get((ph, sid))
+        if d is not None:
+            return dict(d.unreadable)
+        peek = getattr(self._repo, "peek_unreadable", None)
+        return {} if peek is None else peek(ph, sid)
 
     def groups(self, sid: str | None = None) -> tuple[Group, ...]:
         """Groups of a loaded scan (default: the open one); () if unread."""

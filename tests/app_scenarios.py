@@ -3380,6 +3380,12 @@ def register_reference_points_and_objects(tmp: Path) -> None:
 
     # Objects (read only, made off the UI thread)
     fp.tabs.setCurrentWidget(rb.objects_page)
+    first = rb._obj_jobs.running
+    assert first is not None
+    # the project set again while it reads (a project switch): that read's result is dropped, the new read runs
+    # after it (review: the tree was left empty)
+    rb.sync_project()
+    assert rb._obj_jobs.wanted is not None and rb._obj_jobs.wanted != first
     for _ in range(400):
         APP.processEvents()
         if rb._obj_worker is None and rb._obj_for is not None:

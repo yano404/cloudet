@@ -312,8 +312,8 @@ def _obs_from_json(d: dict, index: int) -> Observation:
         raise ValueError(f"observations[{index}]: {e}") from e
 
 
-def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
-    """Write ``<project>/registration/markers.json`` (atomic); return its path."""
+def markers_doc(markers: MarkerSet) -> dict:
+    """The JSON document ``markers.json`` holds for ``markers`` (ValueError for an observation it cannot hold)."""
     for o in markers.observations:
         err = o.dot_point_error()
         if err:
@@ -322,7 +322,12 @@ def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
     if markers.sigma_mm is not None:
         doc["sigma_mm"] = float(markers.sigma_mm)
     doc["observations"] = [_obs_to_json(o) for o in markers.observations]
-    return write_json_atomic(markers_path(project_dir), doc)
+    return doc
+
+
+def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
+    """Write ``<project>/registration/markers.json`` (atomic); return its path."""
+    return write_json_atomic(markers_path(project_dir), markers_doc(markers))
 
 
 def load_markers(project_dir: str | Path) -> MarkerSet | None:

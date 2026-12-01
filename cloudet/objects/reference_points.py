@@ -8,10 +8,14 @@ now), an observation's covariance as given, where each row came from, and the ha
 An observation of references.json that no longer matches markers.json's (changed in Mark after) is not used, and
 said.
 
-Saving (:func:`save_reference_points`) writes both: markers.json first (its stickers as they are, the
-hand-entered observations replaced: what Enter markers… writes), then references.json. markers.json holds one σ
-per observation (> 0) or none: a covariance it cannot hold (σ 0, different per axis) is refused, never turned
-into "not given".
+Saving (:func:`save_reference_points`) writes both with one commit point: references.json first, recording the
+digest of the hand-entered observations markers.json has before and the one it is about to be written with, then
+markers.json (its stickers as they are, the hand-entered observations replaced: what Enter markers… writes).
+Reading compares markers.json's digest with that record: the new one, the save is complete; the old one, the
+save stopped between the two files (the values being saved are shown, said, and Save writes them again);
+neither, markers.json was changed after (in Mark): each observation is matched by value. So a save that fails
+half way never loses the hand edits nor passes them off as Mark's. markers.json holds one σ per observation (> 0)
+or none: a covariance it cannot hold (σ 0, different per axis) is refused, never turned into "not given".
 
 The table's rows are checked as a file's are (:func:`cloudet.objects.references.import_table`: an ID twice in a
 scan, an unknown scan, a value that is not a number, no σ), and an ID tied to nothing: an observation whose ID no
@@ -21,7 +25,9 @@ other scan observes (no other probe value, no sticker of that name) and that has
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -38,7 +44,7 @@ from cloudet.objects.references import (
 )
 
 __all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
-           "load_reference_points", "observation_rows", "parse_rows", "save_reference_points", "sigma_text",
+           "load_reference_points", "manual_digest", "observation_rows", "parse_rows", "save_reference_points", "sigma_text",
            "world_rows"]
 
 OBS_COLUMNS = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
@@ -53,6 +59,15 @@ class ReferenceState:
     notes: list = field(default_factory=list)  # what did not fit between markers.json and references.json
     default_sigma_mm: float | None = None  # markers.json's sigma_mm (an observation without its own σ takes it)
     sticker_names: frozenset = frozenset()  # names of the stickers in markers.json (an ID among them is tied)
+    unfinished: bool = False  # the last save stopped before markers.json was written: Save writes it again
+
+
+def manual_digest(observations) -> str:
+    """The digest of hand-entered observations as markers.json holds them (order kept: the file's)."""
+    from cloudet.registration.markers import MarkerSet, markers_doc
+
+    doc = markers_doc(MarkerSet(list(observations)))["observations"]
+    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
 
 
 def _cov_of_sigma(sigma_mm):
@@ -67,6 +82,17 @@ def load_reference_points(root: str | Path) -> ReferenceState:
     ms = load_markers(root)
     manual = [o for o in ms.observations if o.kind != STICKER] if ms is not None else []
     saved = load_references(root)
+    stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)
+    sync = (saved.sync or {}) if saved else {}
+    now = manual_digest(manual)
+    if sync and now != sync.get("after") and now == sync.get("before"):
+        # the last save wrote references.json and stopped before markers.json: its values, said, saved again
+        refs = References([RefPoint(p.name, p.world, list(p.observations)) for p in saved.points],
+                          list(saved.edits))
+        return ReferenceState(refs, ["the last save of the reference points stopped before markers.json was "
+                                     "written: shown are the values being saved (markers.json, which the "
+                                     "adjustment reads, still has the earlier ones). Save again to finish."],
+                              None if ms is None else ms.sigma_mm, stickers, unfinished=True)
     extras = {(o.scan, p.name): o for p in (saved.points if saved else ()) for o in p.observations}
     refs = References(edits=list(saved.edits) if saved else [])
     notes = []
@@ -94,7 +120,6 @@ def load_reference_points(root: str | Path) -> ReferenceState:
     for p in saved.points if saved else ():
         if p.world is not None:
             point(p.name).world = p.world
-    stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)
     return ReferenceState(refs, notes, None if ms is None else ms.sigma_mm, stickers)
 
 
@@ -259,25 +284,36 @@ def check_rows(rows: list[dict], scans, *, world: References | None = None, stic
     return refs, sorted(checks, key=lambda c: (c.row, c.level != "error"))
 
 
-def apply_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None) -> References:
+def apply_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None,
+               remove_missing: bool = True) -> References:
     """``base`` changed to the checked rows ``parsed`` (:func:`check_rows`): every observation added, changed or
-    removed is an edit (when, the value before); the source of a row added or changed is the row's (typed,
-    pasted, a file's row), an unchanged row keeps its own. World positions are kept."""
-    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in base.points], list(base.edits))
+    removed is an edit (when, the value before); the source of a row added or changed is the row's own (the
+    table marks a row edited by hand "typed"; a file's row keeps its file and line), an unchanged row keeps its
+    own. World positions are kept.
+
+    An observation is removed only when no row names it (the person deleted the row), and only with
+    ``remove_missing`` (an import adds and replaces, never removes). A row that did not pass the checks (not in
+    ``parsed``) is never read as removed: ValueError, nothing changed."""
+    def key(r):
+        return (str(r.get("scan", "")).strip(), str(r.get("id", "")).strip())
+
     now = {(o.scan, p.name): o for p in parsed.points for o in p.observations}
-    src = {(r["scan"].strip(), r["id"].strip()): r.get("source") or "typed" for r in rows}
+    named = {key(r) for r in rows}
+    failed = sorted(named - now.keys())
+    if failed:
+        raise ValueError("rows that did not pass the checks cannot be saved: "
+                         + ", ".join(f"{n} in {s or '?'}" for s, n in failed))
+    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in base.points], list(base.edits))
+    src = {key(r): r.get("source") or "typed" for r in rows}
     old = {(o.scan, p.name): o for p in base.points for o in p.observations}
-    for key in old.keys() - now.keys():
-        out.remove_observation(key[1], key[0], at=at)
-    for key, o in now.items():
-        b = old.get(key)
+    for k in (old.keys() - named) if remove_missing else ():
+        out.remove_observation(k[1], k[0], at=at)
+    for k, o in now.items():
+        b = old.get(k)
         if b is not None and _same(b, o):
             continue
-        source = src.get(key, "typed")
-        if b is not None and source == b.source:
-            source = "typed"  # a row of its own source edited by hand
-        out.set_observation(key[1], key[0], o.xyz, covariance=o.covariance, use=o.use, note=o.note, kind=o.kind,
-                            source=source, at=at)
+        out.set_observation(k[1], k[0], o.xyz, covariance=o.covariance, use=o.use, note=o.note, kind=o.kind,
+                            source=src.get(k, "typed"), at=at)
     return out
 
 
@@ -326,6 +362,9 @@ def save_reference_points(root: str | Path, refs: References) -> tuple[Path, Pat
         raise ValueError("reference points not saved: " + "; ".join(problems))
     ms = load_markers(root) or MarkerSet()
     stickers = [o for o in ms.observations if o.kind == STICKER]
+    before = manual_digest([o for o in ms.observations if o.kind != STICKER])
+    # the commit record first (references.json), then markers.json: see the module's docstring
+    rpath = save_references(root, replace(refs, sync={"before": before, "after": manual_digest(manual)}))
     mpath = write_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))
-    return mpath, save_references(root, refs)
+    return mpath, rpath
 

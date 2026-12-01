@@ -57,7 +57,8 @@ def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(
     st = load_reference_points(root)
     rows = observation_rows(st.references)
     rows = [r for r in rows if r["id"] != "T2"]  # deleted
-    next(r for r in rows if r["scan"] == "scan_5")["z"] = "3.25"  # corrected
+    corrected = next(r for r in rows if r["scan"] == "scan_5")
+    corrected.update(z="3.25", source="typed")  # corrected (the table marks a row edited by hand "typed")
     rows.append({"scan": "scan_5", "id": "T3", "x": "7", "y": "8", "z": "9", "sigma": "0", "use": "true",
                  "class": "cone", "note": "", "source": "typed"})
     _, checks = check_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
@@ -197,3 +198,84 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
     assert b1d.flag == "proposed" and b1d.info.startswith("2 levels proposed (24.0 mm)")
     assert "ZBL1D11 — excluded" in [c.label for c in b1d.children]
     assert (s.points, s.matched, s.unmatched, s.near_limit, s.excluded, s.proposed) == (10, 2, 7, 1, 1, 1)
+
+
+def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registration(tmp_path):
+    """Review: the observations of a disabled scan are known (scans.json), kept by an import, and an import adds
+    or replaces, never removes; a row that did not pass the checks is refused, never read as deleted."""
+    from cloudet.registration.multiscan import known_scan_ids
+    from cloudet.registration.scans import load_scans
+
+    root = _project(tmp_path, CONES)
+    scans = load_scans(root)
+    save_scans(root, ScanSet([s if s.id != "scan_6" else Scan(s.id, s.cloud, enabled=False) for s in scans.scans]))
+    known = known_scan_ids(load_scans(root))
+    assert known == ["scan_5", "scan_6"]
+    st = load_reference_points(root)
+    rows, _ = parse_rows("scan,id,x,y,z\nscan_5,T1,1,2,3.5\n", source="c.csv")
+    parsed, checks = check_rows(rows, known, world=st.references, sticker_names=st.sticker_names)
+    assert not [c for c in checks if c.level == "error"]
+    new = apply_rows(st.references, rows, parsed, remove_missing=False)
+    save_reference_points(root, new)
+    assert sorted((o.scan, o.marker) for o in load_markers(root).observations if o.kind != "sticker") == [
+        ("scan_5", "T1"), ("scan_6", "T1"), ("scan_6", "T2")]
+    # every row of the table checked against the known scans: the disabled scan's rows pass
+    all_rows = observation_rows(load_reference_points(root).references)
+    _, checks = check_rows(all_rows, known)
+    assert not [c for c in checks if c.level == "error"]
+    # a row with an error (here an unknown scan) is refused, not taken as the old row deleted
+    bad = [dict(r, scan="scan_9") if r["id"] == "T2" else r for r in all_rows]
+    parsed, _ = check_rows(bad, known)
+    with pytest.raises(ValueError, match="did not pass"):
+        apply_rows(load_reference_points(root).references, bad, parsed)
+
+
+def test_reimporting_a_file_keeps_its_rows_source_and_a_sigma_changed_in_mark_is_taken(tmp_path):
+    """Review: a row is "typed" only when the table marks it so (not when a file of the same name is read
+    again); a σ changed in markers.json after (Mark) wins over references.json's older covariance."""
+    root = _project(tmp_path, CONES)
+    for z in ("3.5", "3.6"):
+        st = load_reference_points(root)
+        rows, _ = parse_rows(f"scan,id,x,y,z,sigma\nscan_5,T1,1,2,{z},0.04\n", source="c.csv")
+        parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
+        save_reference_points(root, apply_rows(st.references, rows, parsed, remove_missing=False))
+    src = {(r["scan"], r["id"]): r["source"] for r in observation_rows(load_reference_points(root).references)}
+    assert src[("scan_5", "T1")] == "c.csv:2"
+    m = load_markers(root)  # Mark changes T1's σ only
+    save_markers(root, MarkerSet([o if (o.scan, o.marker) != ("scan_5", "T1") else Observation(
+        o.scan, o.marker, o.xyz, sigma_mm=0.07) for o in m.observations], sigma_mm=m.sigma_mm))
+    st = load_reference_points(root)
+    o = next(o for o in st.references.point("T1").observations if o.scan == "scan_5")
+    assert np.allclose(o.covariance, np.eye(3) * 0.07 ** 2) and o.source == "markers.json" and st.notes
+
+
+def test_a_save_stopped_between_the_two_files_keeps_the_hand_edits_and_says_so(tmp_path, monkeypatch):
+    """Review: references.json is written first with its commit record; a save that stops before markers.json
+    shows the values being saved (edits kept, not passed off as Mark's), and saving again finishes it."""
+    import cloudet.registration.multiscan as ms
+
+    root = _project(tmp_path, CONES)
+    st = load_reference_points(root)
+    rows = observation_rows(st.references)
+    next(r for r in rows if r["scan"] == "scan_5").update(z="3.25", source="typed")
+    parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
+    new = apply_rows(st.references, rows, parsed, at="2026-12-01T10:00:00+00:00")
+
+    def fail(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ms, "write_markers", fail)
+    with pytest.raises(OSError):
+        save_reference_points(root, new)
+    monkeypatch.undo()
+    assert load_markers(root).observations[0].xyz == (1.0, 2.0, 3.0)  # markers.json as it was
+    half = load_reference_points(root)
+    assert half.unfinished and "Save again" in half.notes[0]
+    t1 = next(o for o in half.references.point("T1").observations if o.scan == "scan_5")
+    assert t1.xyz == (1.0, 2.0, 3.25) and t1.source == "typed"
+    assert any(e["target"] == "T1@scan_5" for e in half.references.edits)
+    save_reference_points(root, half.references)  # saved again: finished
+    done = load_reference_points(root)
+    assert not done.unfinished and not done.notes
+    assert load_markers(root).observations[0].xyz == (1.0, 2.0, 3.25)
+    assert edit_note(done.references, "scan_5", "T1") == "12-01 · was 1.000, 2.000, 3.000"
