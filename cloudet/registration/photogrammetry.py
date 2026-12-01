@@ -439,7 +439,8 @@ class MatchPair:
     is for that point, not for whatever later carries its name) is LLP
     sticker ``marker``. ``fixed``: given by hand, kept by every matching;
     ``excluded``: not used (its point and sticker stay unmatched); both
-    independent, so a fixed pair excluded and used again is still fixed."""
+    independent, so a fixed pair excluded and used again is still fixed.
+    ``note``: why it was fixed or excluded by hand; kept by every matching."""
 
     photo: str
     marker: str
@@ -447,6 +448,7 @@ class MatchPair:
     distance_mm: float | None = None
     fixed: bool = False
     excluded: bool = False
+    note: str = ""
 
     @property
     def state(self) -> str:
@@ -610,15 +612,19 @@ def _xyz(v) -> tuple[float, float, float]:
     return tuple(float(x) for x in v)
 
 
-def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scale, best, second) -> MatchResult:
+def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scale, best, second,
+            notes=None) -> MatchResult:
     """The result of a matching, with its warnings. ``kept``: pairs of the
     previous matches carried over as they are (excluded ones, and fixed
-    ones that no longer resolve)."""
+    ones that no longer resolve). ``notes``: (point, sticker) -> the note
+    the previous matches gave that pair (kept on the same pair)."""
     from scipy.spatial import cKDTree
 
+    notes = notes or {}
     out_pairs = [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6),
-                           fixed=True) for a, b in fixed_pairs]
-    out_pairs += [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(d, 6))
+                           fixed=True, note=notes.get((names_b[b], names_a[a]), "")) for a, b in fixed_pairs]
+    out_pairs += [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(d, 6),
+                            note=notes.get((names_b[b], names_a[a]), ""))
                   for a, b, d in sorted(pairs, key=lambda t: names_b[t[1]])]
     out_pairs += list(kept)
     matched_a = {a for a, _, _ in pairs} | {a for a, _ in fixed_pairs}
@@ -740,7 +746,7 @@ def match_auto(
         raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
     S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
     return _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, kept, fixed_scale,
-                   len(pairs) + len(fixed_idx), second)
+                   len(pairs) + len(fixed_idx), second, _notes(previous))
 
 
 def match_from_pairs(
@@ -782,7 +788,11 @@ def match_from_pairs(
     free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
     S, found = _refine(A, B, S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
     return _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, kept, fixed_scale,
-                   len(found) + len(fixed_idx), 0)
+                   len(found) + len(fixed_idx), 0, _notes(previous))
+
+
+def _notes(previous: MatchResult | None) -> dict:
+    return {(p.photo, p.marker): p.note for p in (previous.pairs if previous else []) if p.note}
 
 
 def matches_path(root: str | Path) -> Path:
@@ -807,7 +817,8 @@ def save_matches(root: str | Path, res: MatchResult) -> Path:
         "pairs": [{"photo": p.photo, "marker": p.marker,
                    **({"photo_xyz": list(p.photo_xyz)} if p.photo_xyz is not None else {}),
                    **({"distance_mm": p.distance_mm} if p.distance_mm is not None else {}),
-                   **({"fixed": True} if p.fixed else {}), **({"excluded": True} if p.excluded else {})}
+                   **({"fixed": True} if p.fixed else {}), **({"excluded": True} if p.excluded else {}),
+                   **({"note": p.note} if p.note else {})}
                   for p in res.pairs],
         "unmatched_photo": list(res.unmatched_photo),
         "unmatched_markers": list(res.unmatched_markers),
@@ -830,7 +841,8 @@ def load_matches(root: str | Path) -> MatchResult | None:
                        float(sim.get("scale", 1.0)))
         pairs = [MatchPair(str(d["photo"]), str(d["marker"]),
                            None if d.get("photo_xyz") is None else _xyz(d["photo_xyz"]), d.get("distance_mm"),
-                           fixed=bool(d.get("fixed", False)), excluded=bool(d.get("excluded", False)))
+                           fixed=bool(d.get("fixed", False)), excluded=bool(d.get("excluded", False)),
+                           note=str(d.get("note", "")))
                  for d in doc.get("pairs", [])]
         m = doc.get("matches", {})
         return MatchResult(

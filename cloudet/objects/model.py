@@ -282,6 +282,69 @@ class Objects:
                 pr["status"] = "applied" if same else "replaced by hand"
         return new
 
+    def move_photo(self, name: str, fid: str, *, at: str | None = None) -> None:
+        """Photogrammetry point ``name`` (a sticker's) from its face to face ``fid``."""
+        src, dst = self.face_of_photo(name), self.face(fid)
+        if src is None:
+            raise KeyError(f"no face has the photogrammetry point {name!r}")
+        if src is dst:
+            return
+        src.photo = tuple(n for n in src.photo if n != name)
+        dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
+        self._edit("move photogrammetry point", name, src.id, dst.id, at)
+
+    def proposal(self, fid: str) -> dict | None:
+        """The split proposed for face ``fid`` and not decided (None: none)."""
+        return next((p for p in self.proposals if p.get("face") == fid and p.get("status") == "proposed"), None)
+
+    def apply_proposal(self, fid: str, *, names: list | None = None, at: str | None = None) -> list[Face]:
+        """The person confirms the split proposed for face ``fid`` (its parts as they were proposed)."""
+        pr = self.proposal(fid)
+        if pr is None:
+            raise ValueError(f"{fid}: no split is proposed")
+        return self.split_face(fid, pr["parts"], names=names, at=at)
+
+    def reject_proposal(self, fid: str, *, at: str | None = None) -> None:
+        """The person turns down the split proposed for face ``fid`` (it stays one face; the proposal is kept,
+        marked rejected)."""
+        pr = self.proposal(fid)
+        if pr is None:
+            raise ValueError(f"{fid}: no split is proposed")
+        pr["status"] = "rejected"
+        self._edit("reject split", fid, "proposed", "rejected", at)
+
+    def undo_split(self, fid: str, *, at: str | None = None) -> Face:
+        """The split of face ``fid`` taken back: its parts (still holding exactly the split's points, in one object)
+        are one face again with the id and name it had; a proposal it applied is proposed again."""
+        last = next((e for e in reversed(self.edits) if e.get("op") == "split face" and e.get("target") == fid), None)
+        if last is None:
+            raise ValueError(f"{fid} was not split")
+        parts = [self.face(x) for x in last["after"]["faces"]]
+        owners = {id(self.owner(f.id)) for f in parts}
+        if len(owners) != 1:
+            raise ValueError(f"{fid}: its parts are in different objects now; move them back first")
+        if sorted(n for f in parts for n in f.photo) != sorted(last["before"]["photo"]):
+            raise ValueError(f"{fid}: its parts' photogrammetry points changed since the split; move them back first")
+        owner = self.owner(parts[0].id)
+        home = owner.faces if owner is not None else self.unassigned
+        sources = [x for f in parts for x in f.sources]
+        whole = Face(fid, last["before"]["name"], parts[0].direction, tuple(last["before"]["photo"]), sources,
+                     {"by": "undo split", "of": [f.id for f in parts]})
+        i = min(home.index(f) for f in parts)
+        for f in parts:
+            home.remove(f)
+        home.insert(i, whole)
+        bad = self.problems()
+        if bad:  # cannot happen for parts as split; put them back rather than leave a broken set
+            home.remove(whole)
+            home[i:i] = parts
+            raise ValueError(f"{fid}: not one face again: " + "; ".join(bad))
+        for pr in self.proposals:
+            if pr.get("face") == fid and pr.get("status") == "applied":
+                pr["status"] = "proposed"
+        self._edit("undo split", fid, {"faces": [f.id for f in parts]}, {"face": fid, "name": whole.name}, at)
+        return whole
+
 
 # ---------------------------------------------------------------------- the file
 

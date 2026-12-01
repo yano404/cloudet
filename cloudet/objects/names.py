@@ -34,9 +34,10 @@ SYMBOLS = {
     "NBL": "Inner Frame",
 }
 # symbols used in the names but not in the table, read as an object of their own name (the PDF's misprint; the
-# user's decision 2026-12-01: SQ is the FRAME, whose page names its markers ZFRD…). Whether the table's COVER row is
-# the FRAME too is not decided. Other symbols not in the table are kept as written and said (report.md, open points).
-SYMBOL_ALIASES = {"SQ": "FRAME"}
+# user's decision 2026-12-01: SQ is the FRAME, whose page names its markers ZFRD…; DB is the table's BD, the beam
+# duct between Block One and Block Two). Whether the table's COVER row is the FRAME too is not decided. Other symbols not in the
+# table are kept as written and said (report.md, open points).
+SYMBOL_ALIASES = {"SQ": "FRAME", "DB": "BD"}
 ALIAS_DETECTORS = {"FRAME": "FRAME"}
 DIRECTIONS = {"L": "left", "R": "right", "T": "top", "U": "upstream", "D": "downstream", "B": "bottom"}
 

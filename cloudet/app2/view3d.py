@@ -1,0 +1,154 @@
+"""The new window's 3D view: the current window's VTK view (:func:`cloudet.ui.qt_helpers.make_vtk_view`) showing
+scans registered (their display points, read from the display caches off the UI thread) and a focus: points with
+labels and lines (a reference point's observations, an overlap's scans). It answers what the reused Reference
+points tab asks of the current window's Review (``registered``, ``colour``, ``show_focus``)."""
+
+from __future__ import annotations
+
+import numpy as np
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from cloudet.ui.one_at_a_time import OneAtATime
+from cloudet.ui.workers import ComputeWorker
+
+__all__ = ["View3D"]
+
+PREFIX = "n2_"
+FOCUS_HALF_MM = 80.0
+
+
+class View3D(QWidget):
+    def __init__(self, win, parent=None):
+        super().__init__(parent)
+        self.win = win
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.caption = QLabel("")
+        self.caption.setObjectName("muted")
+        lay.addWidget(self.caption)
+        self.plotter = None
+        try:
+            from cloudet.ui.qt_helpers import make_vtk_view
+
+            self.plotter = make_vtk_view(self)
+            lay.addWidget(self.plotter, 1)
+            self.plotter.set_background("white")
+        except Exception as e:  # noqa: BLE001 - a window without 3D still works (said)
+            lay.addWidget(QLabel(f"3D view not available: {e}"), 1)
+        self.colours: dict = {}
+        self.points: dict = {}  # scan -> display points (exported frame)
+        self.focus: dict | None = None
+        self.scans_shown: list = []
+        self._jobs = OneAtATime(self._start_read)
+        self.worker = None
+
+    # ---------------------------------------------------------------- what the reused tabs ask
+
+    def registered(self) -> dict:
+        return dict(self.win.transforms or {})
+
+    def colour(self, sid: str) -> str:
+        from cloudet.registration.face_gap import default_colour
+
+        if sid not in self.colours:
+            self.colours[sid] = default_colour(sid, [s.id for s in self.win.scans.scans])
+        return self.colours[sid]
+
+    def show_focus(self, spec: dict | None) -> None:
+        """A focus (the current Review's spec: ``scans``, ``points`` [(xyz, colour, label)], ``lines``, ``label``),
+        or None: nothing but the caption."""
+        self.focus = spec
+        self.show_scans([] if spec is None else list(spec.get("scans", [])))
+
+    # ---------------------------------------------------------------- drawing
+
+    def show_scans(self, ids: list) -> None:
+        self.scans_shown = [s for s in ids if s in self.registered()]
+        missing = [s for s in self.scans_shown if s not in self.points]
+        if missing:
+            self._jobs.request((str(self.win.project_root), tuple(missing)))
+        self.redraw()
+
+    def _start_read(self, job) -> None:
+        from pathlib import Path
+
+        from cloudet.registration.multiscan import scan_display_xyz
+
+        root, ids = Path(job[0]), job[1]
+        v = self.win.settings.view
+        by_id = {s.id: s for s in self.win.scans.scans}
+
+        def read():
+            out = {}
+            for sid in ids:
+                xyz = scan_display_xyz(root, by_id[sid], voxel_size=v.display_voxel_size_mm,
+                                       max_points=v.display_max_points, backend=v.display_downsample_backend)
+                cap = int(v.overlay_max_points)
+                if len(xyz) > cap:
+                    xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=cap, replace=False))]
+                out[sid] = xyz
+            return out
+
+        self.win.status(f"reading the display points of {', '.join(ids)} …")
+        w = ComputeWorker(read, self)
+        w.finished.connect(lambda: self._read_done(w, job))
+        w.finished.connect(w.deleteLater)
+        self.worker = w
+        w.start()
+
+    def _read_done(self, w, job) -> None:
+        self.worker = None
+        wanted = self._jobs.done(job)
+        if self.win.closed or str(self.win.project_root) != job[0]:
+            return
+        if w.error is not None:
+            self.win.status(f"display points not read: {w.error}")
+            return
+        self.points.update(w.result)
+        if wanted:
+            self.win.status("")
+        self.redraw()
+
+    def clear_project(self) -> None:
+        self._jobs.cancel()
+        self.points, self.colours, self.focus, self.scans_shown = {}, {}, None, []
+        self.redraw()
+
+    def redraw(self) -> None:
+        spec = self.focus
+        self.caption.setText("registered · " + (spec.get("label", "") if spec else
+                                                ", ".join(self.scans_shown) or "select a row to see it here"))
+        p = self.plotter
+        if p is None:
+            return
+        for name in [n for n in p.actors if str(n).startswith(PREFIX)]:
+            p.remove_actor(name, render=False)
+        T = self.registered()
+        for sid in self.scans_shown:
+            P = self.points.get(sid)
+            if P is None or not len(P):
+                continue
+            M = T[sid]
+            p.add_points(P @ M[:3, :3].T + M[:3, 3], name=f"{PREFIX}scan_{sid}", color=self.colour(sid), point_size=2,
+                         opacity=0.5, reset_camera=False, pickable=False)
+        if spec:
+            pts = spec.get("points", [])
+            for k, (x, colour, _label) in enumerate(pts):
+                p.add_points(np.asarray(x, float)[None], name=f"{PREFIX}pt{k}", color=colour, point_size=22,
+                             render_points_as_spheres=True, reset_camera=False, pickable=False)
+            if pts:
+                p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
+                                   name=f"{PREFIX}labels", font_size=11, point_size=1, shape_opacity=0.6,
+                                   always_visible=True, reset_camera=False)
+            import pyvista as pv
+
+            for k, (a, b) in enumerate(spec.get("lines", [])):
+                p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
+                           line_width=3, reset_camera=False, pickable=False)
+            if pts and spec.get("fit") == "points":
+                c = np.mean([np.asarray(x, float) for x, _c, _l in pts], axis=0)
+                lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
+                p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+            elif self.scans_shown:
+                p.reset_camera()
+        p.render()

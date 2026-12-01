@@ -46,8 +46,10 @@ def test_names_follow_the_rule_and_sq_is_the_frame():
     b = parse_photo_name("ZBOXU20")
     assert (b.symbol, b.direction, b.face_number, b.marker_number) == ("BOX", "U", 2, 0)
     assert parse_photo_name("ZBL1D11").detector == "Block One"
-    c = parse_photo_name("ZDBD21")  # not in the table: kept as written, said
-    assert (c.symbol, c.known) == ("DB", False)
+    c = parse_photo_name("ZDBD21")  # DB: the table's BD, misprinted (decision 2026-12-01)
+    assert (c.symbol, c.written, c.detector, c.known) == ("BD", "DB", "Duct between blocks", True)
+    d = parse_photo_name("ZQQD21")  # not in the table: kept as written, said
+    assert (d.symbol, d.known) == ("QQ", False)
     assert parse_photo_name("S012") is None and parse_photo_name("ZBOX") is None
 
 
@@ -62,8 +64,8 @@ def test_objects_are_made_from_the_names_and_a_stepped_face_is_only_proposed():
     assert pr["face"] == "B1_D" and pr["status"] == "proposed" and pr["parallel"]
     assert sorted(map(sorted, pr["parts"])) == [[f"ZBL1D1{k}" for k in range(1, 6)], [f"ZBL1D2{k}" for k in range(1, 5)]]
     assert abs(abs(pr["distance_mm"]["ZBL1D21"]) - 24.0) < 1e-6 and abs(pr["distance_mm"]["ZBL1D11"]) < 1e-6
-    objs2, notes2 = objects_from_photo({**_points(), **_square("ZDBD1", (0, 900, 0), (1, 0, 0), (0, 0, 1))})
-    assert any("'DB'" in n and "not in the table" in n for n in notes2)
+    objs2, notes2 = objects_from_photo({**_points(), **_square("ZQQD1", (0, 900, 0), (1, 0, 0), (0, 0, 1))})
+    assert any("'QQ'" in n and "not in the table" in n for n in notes2)
     # the person applies it: two faces, the edit kept
     objs.split_face("B1_D", pr["parts"], names=["B1_D_lower", "B1_D_upper"], at="2026-12-01T00:00:00+00:00")
     assert [f.id for f in objs.object("B1").faces] == ["B1_D_lower", "B1_D_upper"]

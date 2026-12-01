@@ -17,6 +17,7 @@ __all__ = ["objects_from_photo", "step_proposal", "ONE_PLANE_MM", "PARALLEL_DEG"
 
 PARALLEL_DEG = 1.0  # a proposal's levels are a step (parallel planes) when their planes are within this
 ONE_PLANE_MM = 1.0  # a face's points farther than this from their plane are said (not one flat face)
+LINE_MM = 2.0  # a level whose points lie within this (rms) of one straight line has no plane: no angle given
 
 
 def _plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -24,6 +25,12 @@ def _plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     n = np.linalg.svd(P - c, full_matrices=False)[2][2]
     k = int(np.argmax(np.abs(n)))
     return (n if n[k] > 0 else -n), c
+
+
+def _on_a_line(Q: np.ndarray) -> bool:
+    """The points lie along one straight line (their spread across it within LINE_MM rms)."""
+    s = np.linalg.svd(Q - Q.mean(axis=0), compute_uv=False)
+    return float(s[1]) / np.sqrt(len(Q)) <= LINE_MM
 
 
 def step_proposal(face_id: str, names: list[str], P: np.ndarray) -> dict | None:
@@ -45,12 +52,15 @@ def step_proposal(face_id: str, names: list[str], P: np.ndarray) -> dict | None:
         Q = P[lv]
         rec = {"photo": [names[i] for i in lv], "n": int(len(lv)),
                "offset_mm": round(float(np.mean((Q - c0) @ n0)), 3)}
-        if len(lv) >= 3:
+        rec["line"] = bool(len(lv) >= 3 and _on_a_line(Q))
+        if len(lv) >= 3 and not rec["line"]:
             n, c = _plane(Q)
             rec["flatness_mm"] = round(float(np.abs((Q - c) @ n).max()), 3)
             rec["angle_deg"] = round(float(np.degrees(np.arccos(min(1.0, abs(float(n @ n0)))))), 2)
         else:
-            rec["flatness_mm"] = None  # one or two points: no plane of their own
+            # one or two points, or points along one line (Rail's ZTXL21…25): no plane of their own, so no
+            # angle (a plane through a line takes any tilt about it: an angle shown would be an artefact)
+            rec["flatness_mm"] = None
             rec["angle_deg"] = None
         out.append(rec)
     digits = {}
@@ -63,7 +73,7 @@ def step_proposal(face_id: str, names: list[str], P: np.ndarray) -> dict | None:
         "face": face_id, "status": "proposed", "rule": "split_by_height (levels 3 mm apart, each within 1 mm)",
         # parallel planes (a step): every level of three or more points within PARALLEL_DEG of the largest
         "parallel": all(a <= PARALLEL_DEG for a in angles),
-        "levels_without_plane": [r["photo"] for r in out if r["n"] < 3],
+        "levels_without_plane": [r["photo"] for r in out if r["n"] < 3 or r["line"]],
         "parts": [r["photo"] for r in out], "levels": out,
         "distance_mm": {names[i]: round(float((P[i] - c0) @ n0), 3) for i in range(len(names))},
         "follows_face_numbers": sorted(sorted(r["photo"]) for r in out) == by_digit,
