@@ -86,6 +86,14 @@ def _press_card(qapp, w, reselect):
             PRESSED.append("card use")
             cb.setChecked(not cb.isChecked())
             _settle(qapp, w)
+    t = w.card_table  # a table on the card (an overlap's faces): every row chosen
+    for i in range(t.rowCount() if t.isVisibleTo(w) else 0):
+        reselect()
+        _settle(qapp, w)
+        if i < w.card_table.rowCount():
+            PRESSED.append("face row")
+            w.card_table.selectRow(i)
+            _settle(qapp, w)
     labels = list(getattr(w, "card_button", {}))
     for label in labels:
         reselect()
@@ -192,5 +200,5 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             PRESSED.append("placement")
             b.click()
             _settle(qapp, w)
-    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "Review face A", "use check", "card use"):
+    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "face row", "use check", "card use"):
         assert must in PRESSED, must

@@ -458,8 +458,8 @@ def test_an_overlap_is_written_by_the_faces_it_rests_on(project):
         assert o.faces and (t.startswith("holds: normal of face A (1σ ") and "weakest: " in t
                             or t.startswith("1 face (n ≈ ") and "holds its normal (1σ " in t), t
         assert "not held" not in t and "×" not in t
-    walls = {o.faces[0][1][:6] for o in pc.overlaps}  # each wall's normal named as an axis of the frame
-    assert walls <= {"n ≈ +x", "n ≈ +y", "n ≈ +z", "n ≈ -x", "n ≈ -y", "n ≈ -z"}
+    walls = {o.faces[0][1][:12] for o in pc.overlaps}  # each wall a plane, its normal named as an axis of the frame
+    assert walls <= {f"plane n ≈ {s}{a}" for s in "+-" for a in "xyz"}
 
 
 def test_cones_are_written_as_runs_of_ids_with_the_scans_they_tie():
@@ -527,11 +527,13 @@ def test_a_broken_cloud_cache_never_stops_the_precheck(project):
 def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_given():
     from cloudet.registration.precheck import OverlapHold, PreCheck, ScanTies, changes
 
-    one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "n ≈ +x", 0.25), ("face B", "n ≈ +x", 0.06)],
-                      [("faces A·B", 74.0)], ("along faces A·B", 222.0))
+    one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "plane n ≈ +x", 0.25),
+                                                                  ("face B", "plane n ≈ +x", 0.06)],
+                      [("faces A·B", 74.0, "plane")], ("along faces A·B", 222.0))
     assert one.text() == "1 face (n ≈ +x, 2 parallel planes, 31% of the ICP's points): holds its normal (1σ 74 µm)"
-    two = OverlapHold("scan_6", "scan_7", (72.0, 118.0, 414.0), [("face A", "n ≈ +z", 0.5), ("face B", "n ≈ +x", 0.1)],
-                      [("face A", 72.0), ("face B", 118.0)], ("along the line where face A meets face B", 414.0))
+    two = OverlapHold("scan_6", "scan_7", (72.0, 118.0, 414.0), [("face A", "plane n ≈ +z", 0.5),
+                                                                  ("face B", "plane n ≈ +x", 0.1)],
+                      [("face A", 72.0, "plane"), ("face B", 118.0, "plane")], ("along the line …", 414.0))
     assert two.text().startswith("holds: normal of face A (1σ 72 µm), normal of face B")
     before = PreCheck(True, "", [ScanTies("scan_11", "", t_std_um=176.0), ScanTies("scan_4", "", t_std_um=214.0)])
     now = PreCheck(True, "", [ScanTies("scan_11", "", t_std_um=240.2), ScanTies("scan_4", "", t_std_um=214.3)])
@@ -559,6 +561,8 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
 
 
 def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp):
+    from cloudet.registration.overlap_faces import named_faces
+
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
@@ -569,21 +573,29 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
     spec = w.view3d.focus
     assert spec["clouds"] and spec["scan_opacity"] < 0.5  # the ICP's points over the faint scans
-    assert sum(len(c[0]) for c in spec["clouds"]) == lk.found.n_overlap  # every ICP point drawn, by its face
-    assert "ICP's points:" in w.card.text() and "Review face A" in w.card_button
-    w.card_button["Review face A"].click()
+    assert sum(len(c[0]) for c in spec["clouds"]) == lk.found.n_overlap  # every ICP point drawn
+    shown = named_faces(lk.found)
+    assert len({c[1] for c in spec["clouds"]}) == len(shown) + (1 if (st.look_labels < 0).any() else 0)  # distinct
+    text = w.card.text()
+    assert "ICP used " in text and "correspondences (" in text and "on the faces below" in text
+    t = w.card_table
+    assert t.isVisibleTo(w) and t.rowCount() == len(shown) and t.horizontalHeaderItem(3).text() == "d · Solution"
+    assert not any(k.startswith("Review face") for k in w.card_button)  # a table, not a button per face
+    t.selectRow(0)  # a face chosen: its Review
     _wait(qapp, lambda: not w.jobs)
     fr = w.face_review
     assert fr.isVisibleTo(w) and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
-    assert "joint solution" in fr.head.text()
+    assert "placed by solution" in fr.head.text()
+    assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
+    assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
+    assert w.card_table.item(0, 3).text().endswith("µm")  # its d in the table
     fr.place["alone"].click()
     _wait(qapp, lambda: not w.jobs)
-    assert fr.placement == "alone" and "this overlap alone" in fr.head.text() and fr.rows
-
-
-
-# ---------------------------------------------------------------------- the review of newgui_4
-
+    assert fr.placement == "alone" and "placed by the ICP only" in fr.head.text() and fr.rows
+    assert w.card_table.item(0, 4).text().endswith("µm")
+    st.picked_in_3d(st.look_points[st.look_labels == 0][0])  # a coloured face clicked in 3D: its Review
+    _wait(qapp, lambda: not w.jobs)
+    assert fr.face_index == 0 and fr.placement == "joint"
 
 def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(adjusted, qapp):
     from cloudet.objects.solution_store import measure_solution, solution_doc, use_in_measure
@@ -682,6 +694,7 @@ def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeyp
         with pytest.raises(ValueError):
             overlap_review.face_review(w.project_root, lk, 0, place, T)
         tr = next(iter(seen.values()))
+        assert tr is not None
         want = T[lk.target] @ lk.icp if place == "alone" else T[lk.source]
         np.testing.assert_allclose(tr[lk.source], want)
         np.testing.assert_allclose(tr[lk.target], T[lk.target])
@@ -751,3 +764,65 @@ def test_leaving_an_overlap_out_never_makes_a_precheck_sigma_smaller(project):
     moved = {s: (before[s], after[s]) for s in before if before[s] is not None}
     assert all(b2 >= b1 - 1e-9 for b1, b2 in moved.values()), moved  # the prior σ: never smaller
     assert any(b2 > b1 + 1e-6 for b1, b2 in moved.values())  # and some larger
+
+
+
+def test_a_cylinder_grows_as_one_face_and_is_told_from_a_plane():
+    from cloudet.registration.overlap_faces import directions, overlap_faces
+    from cloudet.registration.precheck import OverlapHold
+
+    rng = np.random.default_rng(3)
+    t = rng.uniform(0, np.pi, 40000)
+    y = rng.uniform(0, 400, 40000)
+    cyl = np.c_[1000 + 150 * np.cos(t), y, 150 * np.sin(t)]  # a half cylinder, axis +y, r 150 mm
+    g = rng.uniform(0, 400, (30000, 2))
+    wall = np.c_[np.full(30000, 1300.0), g[:, 0], g[:, 1] - 200]  # a plane x = 1300
+    A = np.vstack([cyl, wall])
+    B = A + rng.normal(scale=0.01, size=A.shape)
+    found = overlap_faces(B, A, np.eye(4), overlap_mm=3.0)
+    kinds = {f.kind: f for f in found.faces[:2]}
+    assert set(kinds) == {"cylinder", "plane"}
+    c = kinds["cylinder"]
+    assert c.radius_mm == pytest.approx(150, abs=1) and abs(c.normal[1]) > 0.999  # its axis +y, its radius
+    assert c.n_points > 0.9 * sum(f.n_points for f in found.faces if f.kind != "plane")  # one face, not bands
+    H = np.zeros((6, 6))
+    H[:3, :3] = np.eye(3) * 1e6
+    H[3:, 3:] = np.diag([1e4, 1e2, 1e4])  # y (along the axis) weakest
+    d = directions(H, 1.0, [kinds["cylinder"]])
+    assert d["holds"][0][2] == "cylinder" and d["weakest"][0] == "along the axis of face A"
+    h = OverlapHold("a", "b", d["sigmas_um"], d["faces"], d["holds"], d["weakest"])
+    assert h.text().startswith("1 cylinder (axis ≈ +y, r 150 mm, 100% of the ICP's points): holds across it")
+
+
+def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(adjusted, qapp, tmp_path):
+    from cloudet.app2.overlap_review import OverlapLook, cylinder_review
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.registration import Scan, ScanSet, save_scans
+    from cloudet.registration.overlap_faces import overlap_faces
+
+    rng = np.random.default_rng(5)
+    t = rng.uniform(0, np.pi, 60000)
+    y = rng.uniform(0, 300, 60000)
+
+    def cyl(r):
+        return np.c_[150 * 0 + r * np.cos(t), y, r * np.sin(t)] + np.array([1000.0, 0.0, 0.0])
+
+    root = tmp_path / "cyl"
+    (root / "ply").mkdir(parents=True)
+    write_ply_xyz(root / "ply" / "t.ply", cyl(120.0))
+    write_ply_xyz(root / "ply" / "s.ply", cyl(120.2))  # the source's surface 0.2 mm outside
+    save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
+    found = overlap_faces(cyl(120.2), cyl(120.0), np.eye(4), overlap_mm=3.0)
+    f = found.faces[0]
+    assert f.kind == "cylinder" and f.radius_mm == pytest.approx(120.1, abs=0.2)
+    look = OverlapLook("s", "t", np.eye(4), found)
+    face, gaps, to_world = cylinder_review(root, look, f, {"s": np.eye(4), "t": np.eye(4)})
+    assert gaps["s"].summary["median_um"] == pytest.approx(200, abs=20)  # its radial difference
+    assert gaps["t"].summary["median_um"] == pytest.approx(-200, abs=20)
+    assert np.ptp(face.uvh[:, 0]) > 300  # u: along the circumference (unrolled), not a plane's
+    p = to_world(0.0, 0.0)
+    assert abs(np.hypot(p[0] - 1000.0, p[2]) - f.radius_mm) < 0.5  # (u, v) put back on the cylinder
+    w = adjusted
+    w.face_review.review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)},
+                              to_world=to_world, title="cylinder")
+    assert w.face_review.review.current_section("u") is not None and len(w.face_review.review.section_lines()) == 2

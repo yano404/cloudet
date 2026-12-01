@@ -249,50 +249,103 @@ class ScansTab:
         self.win.start_job("look", lambda _c: look_at_overlap(root, params, scans, rec, cache), done)
 
     def show_look(self, lk) -> None:
-        from cloudet.app2.overlap_review import FACE_COLOURS, UNFACED
+        """Where the ICP looks: the faces shown (≥ 2 % of its points) each in its own colour and named, labelled on
+        one of its points; the other points grey. The card: the ICP's numbers, the faces' table (a row chosen, or
+        a coloured face clicked in 3D: its Review)."""
+        from cloudet.app2.overlap_review import UNFACED, face_colour
+        from cloudet.registration.overlap_faces import LABELS, face_hint, named_faces
 
         import numpy as np
 
         self.look_result = lk
+        self.d_seen = {}  # (face index, placement) -> d µm of the source (the Review's), for the table
         T = self.win.transforms
         f = lk.found
+        shown = named_faces(f)
+        index = {f.faces.index(x): k for k, x in enumerate(shown)}  # a face's place among the faces shown
+        lab = np.array([index.get(int(x), -1) for x in f.labels], int) if len(f.labels) else np.zeros(0, int)
+        self.look_labels = lab
         clouds, labels = [], []
-        if lk.target in T and len(f.points):
-            M = T[lk.target]
+        M = T.get(lk.target)
+        if M is not None and len(f.points):
             P = f.points @ M[:3, :3].T + M[:3, 3]
-            for k in range(-1, len(f.faces)):
-                sel = f.labels == k
-                if sel.any():
-                    clouds.append((P[sel], FACE_COLOURS[k % len(FACE_COLOURS)] if k >= 0 else UNFACED,
-                                   4 if k >= 0 else 2))
-            for k, face in enumerate(f.faces[:len(FACE_COLOURS)]):
-                c = M[:3, :3] @ np.asarray(face.centroid) + M[:3, 3]
-                labels.append((c, FACE_COLOURS[k], f"face {'ABCDEF'[k]} · {face.n_points / max(f.n_overlap, 1):.0%}"))
+            self.look_points = P
+            grey = lab < 0
+            if grey.any():
+                clouds.append((P[grey], UNFACED, 2))
+            for k, face in enumerate(shown):
+                clouds.append((P[lab == k], face_colour(k), 4))
+                c = M[:3, :3] @ np.asarray(face.anchor if face.anchor is not None else face.centroid) + M[:3, 3]
+                labels.append((c, face_colour(k), f"face {LABELS[k]} · {face.n_points / max(f.n_overlap, 1):.0%}"))
+        else:
+            self.look_points = None
         r = self.row((lk.source, lk.target))
+        self.win.view3d.on_pick = self.picked_in_3d
         self.win.view3d.show_focus({"scans": [lk.source, lk.target], "points": labels, "lines": [],
                                     "clouds": clouds, "scan_opacity": 0.15, "fit": "points" if labels else None,
                                     "label": f"{lk.source} + {lk.target} (faint) · the points the ICP used, coloured "
-                                             f"by face · overlap {r.label() if r else ''}"})
+                                             f"by face (grey: on no face shown) · overlap {r.label() if r else ''}"})
         parts = list(getattr(self, "card_parts", []))
-        n = f.n_overlap
-        faced = int((f.labels >= 0).sum()) if len(f.labels) else 0
-        parts.insert(2, f"ICP's points: {n:,} (of {f.n_correspondences:,} correspondences) · on faces {faced / max(n, 1):.0%}"
-                     + (f" · {lk.why}" if lk.why else ""))
-        buttons = list(getattr(self, "card_buttons", []))
-        for k, face in enumerate(f.faces[:3]):
-            buttons.append((f"Review face {'ABC'[k]}", lambda k=k: self.review_face(k, "joint"),
-                            f"face {'ABC'[k]} ({face.n_points:,} of the ICP's points): its Review below the 3D view"))
-        self.win.set_card("<br>".join(parts), buttons, check=getattr(self, "card_check", None))
-        self.win.status(f"overlap {lk.source} → {lk.target}: {n:,} ICP points, {len(f.faces)} faces")
+        n, nc = f.n_overlap, f.n_correspondences
+        faced = int((lab >= 0).sum())
+        parts.insert(2, f"ICP used {n:,} of {nc:,} correspondences ({n / max(nc, 1):.0%})"
+                     + (f" · RMS {f.rms_um:.0f} µm" if f.rms_um is not None else ""))
+        parts.insert(3, f"of these, {faced / max(n, 1):.0%} on the faces below (the rest grey: edges, steps, small "
+                        "cells, faces under 2 %)" + (f" · {lk.why}" if lk.why else ""))
+        self.card_text_parts = parts
+        self._fill_card()
+        self.win.status(f"overlap {lk.source} → {lk.target}: {n:,} ICP points, {len(shown)} faces shown")
+
+    def _fill_card(self) -> None:
+        from cloudet.app2.overlap_review import face_colour
+        from cloudet.registration.overlap_faces import LABELS, face_hint, named_faces
+
+        lk = self.look_result
+        f = lk.found
+        shown = named_faces(f)
+        Tt = self.win.transforms.get(lk.target)
+
+        def d(k, place):
+            v = self.d_seen.get((k, place))
+            return "" if v is None else (v if isinstance(v, str) else f"{v:+.0f} µm")
+
+        rows = [(f"face {LABELS[k]}", face_hint(x, Tt), f"{x.n_points / max(f.n_overlap, 1):.0%}", d(k, "joint"),
+                 d(k, "alone")) for k, x in enumerate(shown)]
+        self.win.set_card("<br>".join(self.card_text_parts), list(getattr(self, "card_buttons", [])),
+                          check=getattr(self, "card_check", None),
+                          table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
+                                 rows, lambda i: self.review_face(i, "joint"), [face_colour(k) for k in range(len(rows))]))
+
+    def picked_in_3d(self, point) -> None:
+        """A point clicked in the 3D view: the face shown whose ICP point is nearest (within 10 mm) is reviewed."""
+        import numpy as np
+
+        P = getattr(self, "look_points", None)
+        if P is None or not len(P):
+            return
+        i = int(np.argmin(np.sum((P - point) ** 2, axis=1)))
+        if np.linalg.norm(P[i] - point) > 10.0 or self.look_labels[i] < 0:
+            self.win.status("not on a face shown (grey points: on none)")
+            return
+        self.review_face(int(self.look_labels[i]), "joint")
 
     def review_face(self, k: int, placement: str, look=None) -> None:
-        """The old window's Review of face ``k`` of the overlap looked at, the scans placed by the joint
-        solution or by this overlap alone (reads the clouds around the face: off the UI thread)."""
+        """The old window's Review of face ``k`` (of the faces shown) of the overlap looked at, the scans placed by
+        the joint solution ("joint") or by this overlap alone ("alone"); reads the clouds around the face (off the
+        UI thread). A curved face: not reviewed (said)."""
         from cloudet.app2.overlap_review import face_review
+        from cloudet.registration.overlap_faces import LABELS, named_faces
 
         lk = look if look is not None else getattr(self, "look_result", None)
-        if lk is None or k >= len(lk.found.faces):
+        if lk is None or k >= len(named_faces(lk.found)):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
+        if named_faces(lk.found)[k].kind == "curved":
+            self.win.status(f"face {LABELS[k]}: not for this surface (its shape is not told: a plane or a cylinder is "
+                            "reviewed)")
+            if lk is self.look_result:
+                self.d_seen[(k, "joint")] = self.d_seen[(k, "alone")] = "not for this surface"
+                self._fill_card()
+            return
         root, T = Path(self.win.project_root), dict(self.win.transforms)
         missing = [s for s in (lk.source, lk.target) if s not in T]
         if missing:
@@ -302,10 +355,15 @@ class ScansTab:
         def done(res):
             if self.look_result is not lk or self.win.tabs.currentWidget() is not self.page:
                 return  # another overlap or tab chosen meanwhile: not shown under it
-            face, gaps, _info = res
-            self.win.face_review.show_review(lk, k, placement, face, gaps, f"solution {label}")
+            face, gaps, to_world = res
+            self.win.face_review.show_review(lk, k, placement, face, gaps, label, to_world)
             self.win.face_review.setVisible(True)
-            self.win.status(f"face {'ABC'[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
+            g = gaps.get(lk.source) if isinstance(gaps, dict) else None
+            if g is not None and "median_um" in g.summary:
+                self.d_seen[(k, placement)] = float(g.summary["median_um"])
+                self._fill_card()
+            self.win.face_review.review.draw_in_3d()
+            self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 
-        self.win.status(f"reviewing face {'ABC'[k]} ({placement}): reading the clouds around it …")
+        self.win.status(f"reviewing face {LABELS[k]} ({placement}): reading the clouds around it …")
         self.win.start_job("review", lambda _c: face_review(root, lk, k, placement, T), done)

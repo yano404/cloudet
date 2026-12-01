@@ -25,12 +25,15 @@ import numpy as np
 
 from cloudet.registration.overlap import voxel_key
 
-__all__ = ["FacesFound", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "icp_points",
-           "overlap_faces"]
+__all__ = ["FacesFound", "LABELS", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "face_hint",
+           "icp_points", "named_faces", "overlap_faces"]
 
-FACE_DEG = 10.0
+FACE_DEG = 10.0  # the two scans' planes of one cell face the same way within this
 FACE_MM = 20.0
 CELL_MM = 10.0
+GROW_DEG = 10.0  # neighbouring cells join when their normals differ by no more: a cylinder of r ≥ ~80 mm grows whole (newgui_5)
+PLANE_DEG = 3.0  # a face whose cells' normals spread by no more about their mean is a plane
+CYLINDER_DEG = 3.0  # one whose normals leave a plane by no more (they all ⟂ one axis) is a cylinder
 PLANAR_RMS_MM = 0.3
 MIN_CELL_POINTS = 10
 TUKEY_MM = 0.2  # pair_icp's robust_k_mm
@@ -41,9 +44,18 @@ NULL_REL = 1e-12  # information below this share of the largest: a direction not
 
 @dataclass(frozen=True)
 class OverlapFace:
-    normal: tuple  # unit, the target's exported frame
+    normal: tuple  # unit, the target's exported frame: a plane's normal; a cylinder's axis; a curved one's mean normal
     n_points: int
     centroid: tuple
+    kind: str = "plane"  # plane | cylinder | curved (its shape not told)
+    radius_mm: float | None = None  # a cylinder's
+    axis_point: tuple | None = None  # a point on a cylinder's axis
+    spread_deg: float = 0.0  # how far its cells' normals spread (about the plane's normal / out of the axis' plane)
+    anchor: tuple | None = None  # one of its points (a label put there lies on the face)
+
+    @property
+    def axis(self) -> tuple:
+        return self.normal
 
 
 @dataclass(frozen=True)
@@ -124,8 +136,16 @@ def cell_planes(pts, cell_mm: float = CELL_MM):
 
 
 def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, cell_mm: float = CELL_MM,
-                  max_deg: float = FACE_DEG, max_mm: float = FACE_MM) -> FacesFound:
-    """The ICP's points of the overlap (the target's frame) and their faces, most points first."""
+                  max_deg: float = FACE_DEG, grow_deg: float = GROW_DEG, plane_deg: float = PLANE_DEG,
+                  cylinder_deg: float = CYLINDER_DEG) -> FacesFound:
+    """The ICP's points of the overlap (the target's frame) and their faces, most points first.
+
+    The planar cells (each scan's points of the 10 mm cell alone planar, the two scans' planes within ``max_deg``)
+    are joined to their neighbours (26) whose normals differ by no more than ``grow_deg``: a face grows over a
+    smooth surface, a plane or a cylinder alike. Each face is then told: its cells' normals spread by no more than
+    ``plane_deg`` about their mean → a plane; they all lie within ``cylinder_deg`` of one plane (⟂ one axis) → a
+    cylinder (its axis and radius fitted to its points: :func:`cloudet.core.cylinder.refine_cylinder_geometric`);
+    else a curved surface whose shape is not told."""
     pts, _n, r, n_corr = icp_points(src_xyz, tgt_xyz, icp_transform, overlap_mm=overlap_mm)
     labels = np.full(len(pts), -1, int)
     rms = float(np.sqrt(np.mean(r ** 2))) * 1e3 if len(r) else None
@@ -134,52 +154,116 @@ def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, c
     T = np.asarray(icp_transform, float)
     A = np.asarray(tgt_xyz, float)
     B = np.asarray(src_xyz, float) @ T[:3, :3].T + T[:3, 3]
-    kp = voxel_key(np.floor(pts / cell_mm).astype(np.int64))
-    cells, inv, cnt = np.unique(kp, return_inverse=True, return_counts=True)
-    planar, normals, centres = [], [], []
+    ijk_p = np.floor(pts / cell_mm).astype(np.int64)
+    kp = voxel_key(ijk_p)
+    cells, first, inv, cnt = np.unique(kp, return_index=True, return_inverse=True, return_counts=True)
     cos = np.cos(np.radians(max_deg))
     fits = []
     for P in (A, B):  # each scan's own points of the cells (only those near the ICP's points)
         kk = voxel_key(np.floor(P / cell_mm).astype(np.int64))
         sel = np.isin(kk, cells)
         fits.append(cell_planes(P[sel], cell_mm) if sel.any() else None)
-    for k in cells:
-        ok, nrm, ctr = False, None, None
-        if fits[0] is not None and fits[1] is not None:
-            ia, ib = np.searchsorted(fits[0][0], k), np.searchsorted(fits[1][0], k)
-            if ia < len(fits[0][0]) and fits[0][0][ia] == k and ib < len(fits[1][0]) and fits[1][0][ib] == k:
-                na, nb = fits[0][2][ia], fits[1][2][ib]
-                ok = (fits[0][3][ia] <= PLANAR_RMS_MM and fits[1][3][ib] <= PLANAR_RMS_MM
-                      and fits[0][4][ia] >= MIN_CELL_POINTS and fits[1][4][ib] >= MIN_CELL_POINTS
-                      and abs(float(na @ nb)) >= cos)
-                nrm, ctr = na, fits[0][1][ia]
-        planar.append(ok)
-        normals.append(nrm)
-        centres.append(ctr)
-    groups: list[dict] = []
-    cell_face = np.full(len(cells), -1, int)
-    for i in np.argsort(-cnt):
-        if not planar[i]:
+    n_cells = len(cells)
+    planar = np.zeros(n_cells, bool)
+    normals = np.zeros((n_cells, 3))
+    centres = np.zeros((n_cells, 3))
+    if fits[0] is not None and fits[1] is not None:
+        ia = np.clip(np.searchsorted(fits[0][0], cells), 0, len(fits[0][0]) - 1)
+        ib = np.clip(np.searchsorted(fits[1][0], cells), 0, len(fits[1][0]) - 1)
+        hit = (fits[0][0][ia] == cells) & (fits[1][0][ib] == cells)
+        na, nb = fits[0][2][ia], fits[1][2][ib]
+        planar = (hit & (fits[0][3][ia] <= PLANAR_RMS_MM) & (fits[1][3][ib] <= PLANAR_RMS_MM)
+                  & (fits[0][4][ia] >= MIN_CELL_POINTS) & (fits[1][4][ib] >= MIN_CELL_POINTS)
+                  & (np.abs(np.einsum("ij,ij->i", na, nb)) >= cos))
+        normals, centres = na, fits[0][1][ia]
+    # grow: union of neighbouring planar cells whose normals are within grow_deg
+    parent = np.arange(n_cells)
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    ijk = ijk_p[first]
+    cos_g = np.cos(np.radians(grow_deg))
+    idx = np.flatnonzero(planar)
+    for off in [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1) if (dx, dy, dz) > (0, 0, 0)]:
+        k2 = voxel_key(ijk[idx] + np.array(off))
+        pos = np.clip(np.searchsorted(cells, k2), 0, n_cells - 1)
+        ok = (cells[pos] == k2) & planar[pos]
+        for i, j in zip(idx[ok], pos[ok]):
+            if abs(float(normals[i] @ normals[j])) >= cos_g:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[ri] = rj
+    roots = np.array([find(i) if planar[i] else -1 for i in range(n_cells)])
+    regions = {}
+    for i in idx:
+        regions.setdefault(roots[i], []).append(i)
+    found = []
+    for members in regions.values():
+        m = np.array(members)
+        w = cnt[m].astype(float)
+        nn = normals[m] * np.sign(normals[m] @ normals[m[np.argmax(w)]])[:, None]  # one side
+        M = (nn * w[:, None]).T @ nn / w.sum()
+        lam, vec = np.linalg.eigh(M)  # ascending
+        n_pts = int(w.sum())
+        sel = np.isin(inv, m)
+        own = pts[sel]
+        anchor = tuple(own[np.argmin(np.sum((own - own.mean(axis=0)) ** 2, axis=1))])
+        spread_plane = float(np.degrees(np.arcsin(min(1.0, np.sqrt(max(lam[0] + lam[1], 0.0))))))
+        spread_axis = float(np.degrees(np.arcsin(min(1.0, np.sqrt(max(lam[0], 0.0))))))
+        if spread_plane <= plane_deg or len(m) < 3:
+            mean = vec[:, 2]
+            found.append(OverlapFace(tuple(mean), n_pts, tuple(own.mean(axis=0)), "plane", spread_deg=spread_plane,
+                                     anchor=anchor))
             continue
-        n_v, x = normals[i], centres[i]
-        for gi, g in enumerate(groups):
-            if abs(float(n_v @ g["n0"])) >= cos and abs(float((x - g["x0"]) @ g["n0"])) <= max_mm:
-                s = 1.0 if float(n_v @ g["n0"]) >= 0 else -1.0
-                g["sn"] += s * cnt[i] * n_v
-                g["sx"] += cnt[i] * x
-                g["n"] += int(cnt[i])
-                cell_face[i] = gi
-                break
-        else:
-            cell_face[i] = len(groups)
-            groups.append({"n0": n_v, "x0": x, "sn": cnt[i] * n_v, "sx": cnt[i] * x, "n": int(cnt[i])})
-    order = sorted(range(len(groups)), key=lambda gi: -groups[gi]["n"])
-    rank = {gi: k for k, gi in enumerate(order)}
-    faces = [OverlapFace(tuple(groups[gi]["sn"] / np.linalg.norm(groups[gi]["sn"])), groups[gi]["n"],
-                         tuple(groups[gi]["sx"] / groups[gi]["n"])) for gi in order]
-    cf = np.array([rank.get(f, -1) if f >= 0 else -1 for f in cell_face], int)
-    labels = cf[inv]
-    return FacesFound(faces, len(pts), pts, labels, n_corr, rms)
+        if spread_axis <= cylinder_deg:
+            cyl = _fit_cylinder(own, centres[m], nn, vec[:, 0])
+            if cyl is not None:
+                found.append(OverlapFace(tuple(cyl.direction), n_pts, tuple(own.mean(axis=0)), "cylinder",
+                                         radius_mm=float(cyl.radius_mm), axis_point=tuple(cyl.point),
+                                         spread_deg=spread_axis, anchor=anchor))
+                continue
+        found.append(OverlapFace(tuple(vec[:, 2]), n_pts, tuple(own.mean(axis=0)), "curved", spread_deg=spread_plane,
+                                 anchor=anchor))
+    order = sorted(range(len(found)), key=lambda k: -found[k].n_points)
+    region_rank = {}
+    for rank, k in enumerate(order):
+        region_rank[list(regions.keys())[k]] = rank
+    cell_face = np.array([region_rank.get(roots[i], -1) if planar[i] else -1 for i in range(n_cells)], int)
+    return FacesFound([found[k] for k in order], len(pts), pts, cell_face[inv], n_corr, rms)
+
+
+def _fit_cylinder(points, centres, normals, axis):
+    """A cylinder through a face's points: the axis the cells' normals are ⟂ to, its point and radius from the
+    cells' centres seen along the axis (a circle), refined on the points; None when it does not fit."""
+    from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
+
+    a = np.asarray(axis, float) / np.linalg.norm(axis)
+    u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    v = np.cross(a, u)
+    x, y = centres @ u, centres @ v
+    Am = np.c_[2 * x, 2 * y, np.ones_like(x)]
+    try:
+        (cx, cy, c), *_ = np.linalg.lstsq(Am, x ** 2 + y ** 2, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    r2 = c + cx ** 2 + cy ** 2
+    if not np.isfinite(r2) or r2 <= 0:
+        return None
+    p0 = cx * u + cy * v + (centres.mean(axis=0) @ a) * a
+    try:
+        cyl = refine_cylinder_geometric(points, Cylinder(p0, a, 2 * float(np.sqrt(r2))), max_points=20_000)
+    except (ValueError, np.linalg.LinAlgError):
+        return None
+    if not np.isfinite(cyl.radius_mm) or cyl.radius_mm > 5000:
+        return None
+    if float(np.sqrt(np.mean(cyl.residuals(points) ** 2))) > PLANAR_RMS_MM:  # e.g. two planes a few degrees apart
+        return None
+    return cyl
 
 
 def _t_information(information: np.ndarray, weight_scale: float) -> np.ndarray:
@@ -215,12 +299,42 @@ def _deg(c: float) -> float:
     return float(np.degrees(np.arccos(min(abs(c), 1.0))))
 
 
+LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def face_hint(f: OverlapFace, R=None) -> str:
+    """A face in words: "plane n ≈ +x", "cylinder axis ≈ +y, r 104 mm", "curved"."""
+    R = np.eye(3) if R is None else np.asarray(R, float)[:3, :3]
+    v = R @ np.asarray(f.normal, float)
+    if f.kind == "plane":
+        return f"plane {_axis_hint(v)}"
+    if f.kind == "cylinder":
+        return f"cylinder axis ≈ {_axis_hint(v).replace('n ≈ ', '')}, r {f.radius_mm:.0f} mm"
+    return "curved (shape not told)"
+
+
+def named_faces(found) -> list:
+    """The faces shown (named A, B, …, coloured): those holding at least MIN_SHARE of the ICP's points."""
+    total = max(found.n_overlap, 1)
+    return [f for f in found.faces if f.n_points / total >= MIN_SHARE][:len(LABELS)]
+
+
+def _sigma_across(axis, lam, vec) -> float:
+    """The largest 1σ (µm) across a cylinder: over the directions ⟂ its axis."""
+    a = np.asarray(axis, float) / np.linalg.norm(axis)
+    u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    v = np.cross(a, u)
+    return max(_sigma_along(np.cos(t) * u + np.sin(t) * v, lam, vec) for t in np.linspace(0, np.pi, 36, endpoint=False))
+
+
 def directions(information, weight_scale: float, found, *, to_world=None) -> dict:
     """What an overlap holds and where it is weakest, by its faces. ``found``: :class:`FacesFound` (or a list of
-    faces: their points are then the whole). Returns {"faces": [(label, normal hint, share of the overlap's
-    points)], "holds": [(labels, 1σ µm along their normal)] (parallel faces together: one direction),
+    faces: their points are then the whole). Returns {"faces": [(label, its kind and direction in words, share of
+    the ICP's points)] (the faces shown), "holds": [(name, 1σ µm, kind)] — a set of parallel planes holds its normal,
+    a cylinder (or cylinders with parallel axes) holds across its axis; a curved face holds nothing named —
     "weakest": (text, 1σ µm), "sigmas_um": (3 principal 1σ, smallest first; ∞ for a direction not held)}.
-    ``to_world``: a rotation to write the normals' hint in (the registered frame); the target's frame otherwise."""
+    ``to_world``: a rotation to write the directions' hint in (the registered frame); the target's frame otherwise."""
     if not isinstance(found, FacesFound):
         found = FacesFound(list(found), sum(f.n_points for f in found))
     lam, vec = np.linalg.eigh(_t_information(information, weight_scale))
@@ -229,28 +343,47 @@ def directions(information, weight_scale: float, found, *, to_world=None) -> dic
     weak = vec[:, int(np.argmin(lam))]  # the least information: the weakest (a null direction first)
     weak_sig = sig[-1]
     total = max(found.n_overlap, 1)
-    named = [f for f in found.faces if f.n_points / total >= MIN_SHARE][:3]
+    shown = named_faces(found)
     R = np.eye(3) if to_world is None else np.asarray(to_world, float)[:3, :3]
-    labels = "ABC"
-    face_rows = [(f"face {labels[k]}", _axis_hint(R @ np.asarray(f.normal)), f.n_points / total)
-                 for k, f in enumerate(named)]
-    # the directions held: one per set of parallel faces (two parallel walls hold one direction)
+    face_rows = [(f"face {LABELS[k]}", face_hint(f, R), f.n_points / total) for k, f in enumerate(shown)]
+    # the directions held: one per set of parallel planes, one per set of cylinders with parallel axes
     cos = np.cos(np.radians(FACE_DEG))
     sets: list[list[int]] = []
-    for k, f in enumerate(named):
+    for k, f in enumerate(shown):
+        if f.kind == "curved":
+            continue
         for st in sets:
-            if abs(float(np.asarray(named[st[0]].normal) @ np.asarray(f.normal))) >= cos:
+            g = shown[st[0]]
+            if g.kind == f.kind and abs(float(np.asarray(g.normal) @ np.asarray(f.normal))) >= cos:
                 st.append(k)
                 break
         else:
             sets.append([k])
-    holds = [(_set_name(st, labels), _sigma_along(named[st[0]].normal, lam, vec))
-             for st in sets]
-    if not named:
+    sets = sets[:3]
+    holds = []
+    for st in sets:
+        f = shown[st[0]]
+        if f.kind == "plane":
+            holds.append((_set_name(st, LABELS), _sigma_along(f.normal, lam, vec), "plane"))
+        else:
+            holds.append((_set_name(st, LABELS), _sigma_across(f.normal, lam, vec), "cylinder"))
+    planes = [(np.asarray(shown[st[0]].normal), _set_name(st, LABELS)) for st in sets if shown[st[0]].kind == "plane"]
+    cyls = [(np.asarray(shown[st[0]].normal), _set_name(st, LABELS)) for st in sets if shown[st[0]].kind == "cylinder"]
+    text = ""
+    for a, nm in cyls:  # along a cylinder's axis: nothing on it holds that way
+        if abs(float(weak @ a)) > 0.9:
+            text = f"along the axis of {nm}"
+            break
+    if text:
+        pass
+    elif not planes and not cyls:
         text = f"along ≈ {_axis_hint(R @ weak).replace('n ≈ ', '')} of the registered frame"
+    elif not planes:
+        a, nm = cyls[0]
+        text = f"{_deg(abs(float(weak @ a))):.0f}° from the axis of {nm}"
     else:
-        ns = [np.asarray(named[st[0]].normal) for st in sets]
-        names = [_set_name(st, labels) for st in sets]
+        ns = [n for n, _ in planes]
+        names = [nm for _, nm in planes]
         dots = [abs(float(weak @ n)) for n in ns]
         k = int(np.argmax(dots))
         if dots[k] > 0.9:
@@ -259,11 +392,11 @@ def directions(information, weight_scale: float, found, *, to_world=None) -> dic
                 abs(float(weak @ np.cross(ns[0], ns[1]) / np.linalg.norm(np.cross(ns[0], ns[1])))) > 0.9:
             text = f"along the line where {names[0]} and {names[1]} meet"
         elif all(d < 0.3 for d in dots):
-            text = f"along {names[0]}" if len(ns) == 1 else "along all the faces"
+            text = f"along {names[0]}" if len(ns) == 1 else "along all the planes"
         elif len(ns) == 1:
             text = f"{_deg(dots[0]):.0f}° from the normal of {names[0]}"
         else:
-            text = "across the faces (" + ", ".join(f"{_deg(d):.0f}° from the normal of {nm}"
-                                                    for d, nm in zip(dots, names)) + ")"
+            text = "across the planes (" + ", ".join(f"{_deg(d):.0f}° from the normal of {nm}"
+                                                     for d, nm in zip(dots, names)) + ")"
     return {"faces": face_rows, "holds": holds, "weakest": (text, weak_sig), "sigmas_um": tuple(sig),
             "n_overlap": found.n_overlap}

@@ -36,6 +36,8 @@ class View3D(QWidget):
         except Exception as e:  # noqa: BLE001 - a window without 3D still works (said)
             lay.addWidget(QLabel(f"3D view not available: {e}"), 1)
         self.colours: dict = {}
+        self.overlay_lines: list = []  # polylines over the focus (a face Review's section lines)
+        self.on_pick = None  # fn(point) when a picked point of a cloud is clicked (R3: a face chosen in 3D)
         self.points: dict = {}  # scan -> display points (exported frame)
         self.focus: dict | None = None
         self.scans_shown: list = []
@@ -55,10 +57,33 @@ class View3D(QWidget):
         return self.colours[sid]
 
     def show_focus(self, spec: dict | None) -> None:
-        """A focus (the current Review's spec: ``scans``, ``points`` [(xyz, colour, label)], ``lines``, ``label``),
-        or None: nothing but the caption."""
+        """A focus (the old window's Review's spec: ``scans``, ``points`` [(xyz, colour, label)], ``lines``,
+        ``label``; ``clouds`` [(xyz, colour, size)] drawn over the scans, those flagged pickable clicked through
+        ``on_pick``), or None: nothing but the caption."""
         self.focus = spec
+        self.overlay_lines = []
         self.show_scans([] if spec is None else list(spec.get("scans", [])))
+
+    def set_overlay_lines(self, lines) -> None:
+        """Polylines drawn over the focus (a face Review's two section lines), the camera kept."""
+        self.overlay_lines = [np.asarray(x, float) for x in lines]
+        p = self.plotter
+        if p is None:
+            return
+        import pyvista as pv
+
+        for name in [n for n in p.actors if str(n).startswith(PREFIX + "ovl")]:
+            p.remove_actor(name, render=False)
+        for k, P in enumerate(self.overlay_lines):
+            if len(P) >= 2:
+                p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}ovl{k}", color=("#111111", "#7c3aed")[k % 2],
+                           line_width=4, reset_camera=False, pickable=False)
+        p.render()
+
+    def picked(self, point) -> None:
+        """A point of the 3D view picked (clicked): handed to ``on_pick``."""
+        if self.on_pick is not None and point is not None:
+            self.win.guard(lambda: self.on_pick(np.asarray(point, float)))
 
     # ---------------------------------------------------------------- drawing
 
@@ -133,7 +158,14 @@ class View3D(QWidget):
                          opacity=float((spec or {}).get("scan_opacity", 0.5)), reset_camera=False, pickable=False)
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):  # e.g. an ICP's points, per face
             p.add_points(np.asarray(xyz, float), name=f"{PREFIX}cloud{k}", color=colour, point_size=size,
-                         reset_camera=False, pickable=False)
+                         reset_camera=False, pickable=True)
+        if (spec or {}).get("clouds") and not getattr(self, "_picking", False):
+            try:  # a click on a coloured face: its Review (R3)
+                p.enable_point_picking(callback=self.picked, show_message=False, left_clicking=True,
+                                       show_point=False)
+                self._picking = True
+            except Exception:  # noqa: BLE001 - picking is a convenience: the card's table does the same
+                self._picking = True
         if spec:
             pts = spec.get("points", [])
             for k, (x, colour, _label) in enumerate(pts):

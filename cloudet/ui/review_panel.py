@@ -833,13 +833,24 @@ class ReviewPanel:
     # ================================================================== dock (§4.3)
 
     def build_dock(self) -> None:
-        import pyqtgraph as pg
-
-        pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         dock = QDockWidget("Review", self.win)
         dock.setObjectName("dockReview")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
+        dock.setWidget(self.build_body())
+        self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        dock.dockLocationChanged.connect(self._placed)
+        self.win.review_dock = dock
+        dock.setVisible(False)
+        self._show()
+
+    def build_body(self) -> QWidget:
+        """The Review's display (the pick's row, the zoomed view, the 2D map, its two sections, the legend) as one
+        widget: the old window puts it in its dock (:meth:`build_dock`); the new window under its 3D view
+        (:mod:`cloudet.app2.review_part`)."""
+        import pyqtgraph as pg
+
+        pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         w = QWidget()
         outer = QVBoxLayout(w)
         outer.setContentsMargins(4, 2, 4, 2)
@@ -860,12 +871,7 @@ class ReviewPanel:
         self.body_split.setStretchFactor(0, 2)
         self.body_split.setStretchFactor(1, 3)
         outer.addWidget(self.body_split, 1)
-        dock.setWidget(w)
-        self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
-        dock.dockLocationChanged.connect(self._placed)
-        self.win.review_dock = dock
-        dock.setVisible(False)
-        self._show()
+        return w
 
     def _placed(self, area) -> None:
         """The dock's body laid out for where it is: the zoomed view beside the map under a wide band (Register's

@@ -126,18 +126,24 @@ class OverlapHold:
         def um(v):
             return "∞ (not held)" if v == float("inf") else f"{v:.0f} µm"
 
-        if not self.faces:
-            return (f"no faces found ({self.why_no_faces}) · weakest {self.weakest[0]} (1σ {um(self.weakest[1])}) · "
-                    f"1σ along its three directions {' / '.join(um(s) for s in self.sigmas_um)}")
-        if len(self.holds) == 1:  # one face, or parallel faces: it holds that normal only (along it is weak, of course)
-            parallel = len(self.faces)
-            hint = self.faces[0][1]
-            share = sum(f[2] for f in self.faces)
-            return (f"1 face ({hint}" + (f", {parallel} parallel planes" if parallel > 1 else "")
-                    + f", {share:.0%} of the ICP's points): holds its normal (1σ {um(self.holds[0][1])})")
-        faces = ", ".join(f"{lb} {hint}, {share:.0%} of the ICP's points" for lb, hint, share in self.faces)
-        holds = ", ".join(f"normal of {lb} (1σ {um(sg)})" for lb, sg in self.holds)
-        return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {um(self.weakest[1])}) · faces: {faces}"
+        if not self.holds:
+            curved = f" (faces: {', '.join(f'{lb} {h}, {sh:.0%}' for lb, h, sh in self.faces)})" if self.faces else ""
+            return (f"no plane or cylinder found ({self.why_no_faces or 'its faces are curved'}){curved} · weakest "
+                    f"{self.weakest[0]} (1σ {um(self.weakest[1])}) · 1σ along its three directions "
+                    f"{' / '.join(um(s) for s in self.sigmas_um)}")
+        if len(self.holds) == 1:  # it holds one direction (one plane or parallel planes) or across one cylinder
+            name, sg, kind = self.holds[0]
+            members = [r for r in self.faces if r[0].split()[-1] in name.split()[-1].split("·")]
+            share = sum(r[2] for r in members)
+            hint = members[0][1] if members else ""
+            if kind == "cylinder":
+                return f"1 cylinder ({hint.replace('cylinder ', '')}, {share:.0%} of the ICP's points): holds across it (1σ {um(sg)})"
+            return (f"1 face ({hint.replace('plane ', '')}" + (f", {len(members)} parallel planes" if len(members) > 1 else "")
+                    + f", {share:.0%} of the ICP's points): holds its normal (1σ {um(sg)})")
+        faces = ", ".join(f"{lb} {hint}, {share:.0%}" for lb, hint, share in self.faces)
+        holds = ", ".join((f"normal of {lb}" if kind == "plane" else f"across {lb}") + f" (1σ {um(sg)})"
+                          for lb, sg, kind in self.holds)
+        return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {um(self.weakest[1])}) · faces (of the ICP's points): {faces}"
 
 
 @dataclass
@@ -321,7 +327,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
         d = directions(e.information, w.get("edges", 1.0), found if found is not None else [],
                        to_world=a.transforms.get(e.target))
         if found is not None and found.faces and not d["faces"]:
-            why = f"its planar faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
+            why = f"its faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
         holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
     return PreCheck(True, "", rows, holds, (), ref, w)
 

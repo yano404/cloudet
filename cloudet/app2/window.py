@@ -142,6 +142,19 @@ class NewWindow(QMainWindow):
         cb = QVBoxLayout(self.card_box)
         cb.setContentsMargins(0, 0, 0, 0)
         cb.addWidget(self.card)
+        from PySide6.QtWidgets import QAbstractItemView, QTableWidget
+
+        self.card_table = QTableWidget(0, 0)  # a table on the card (R3: an overlap's faces), shown when given
+        self.card_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.card_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.card_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.card_table.verticalHeader().setVisible(False)
+        self.card_table.horizontalHeader().setStretchLastSection(True)
+        self.card_table.setMaximumHeight(150)
+        self.card_table.setVisible(False)
+        self.card_table.itemSelectionChanged.connect(lambda: self.guard(self._card_row_chosen))
+        self._card_table_fn = None
+        cb.addWidget(self.card_table)
         self.card_buttons = QHBoxLayout()
         cb.addLayout(self.card_buttons)
         ll.addWidget(self.card_box)
@@ -168,12 +181,36 @@ class NewWindow(QMainWindow):
         split.setSizes([320, 620, 280])
         return split
 
-    def set_card(self, text: str, buttons=(), *, check=None) -> None:
-        """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)] and, for an
-        observation, its use check box ``check`` = (checked, fn(on)) — the same switch as the table's."""
-        from PySide6.QtWidgets import QCheckBox
+    def set_card(self, text: str, buttons=(), *, check=None, table=None) -> None:
+        """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
+        observation its use check box ``check`` = (checked, fn(on)) — the same switch as the table's — and a table
+        ``table`` = (headers, rows of texts, fn(row index) when a row is chosen, colours per row or None)."""
+        from PySide6.QtGui import QBrush, QColor
+        from PySide6.QtWidgets import QCheckBox, QTableWidgetItem
 
         self.card.setText(text)
+        t = self.card_table
+        t.blockSignals(True)
+        if table is None:
+            t.setVisible(False)
+            t.setRowCount(0)
+            self._card_table_fn = None
+        else:
+            headers, rows, fn, colours = (list(table) + [None])[:4]
+            t.setColumnCount(len(headers))
+            t.setHorizontalHeaderLabels(list(headers))
+            t.setRowCount(len(rows))
+            for i, row in enumerate(rows):
+                for j, v in enumerate(row):
+                    it = QTableWidgetItem(str(v))
+                    it.setToolTip(str(v))
+                    if j == 0 and colours is not None and colours[i]:
+                        it.setForeground(QBrush(QColor(colours[i])))
+                    t.setItem(i, j, it)
+            t.resizeColumnsToContents()
+            t.setVisible(True)
+            self._card_table_fn = fn
+        t.blockSignals(False)
         while self.card_buttons.count():
             w = self.card_buttons.takeAt(0).widget()
             if w is not None:
@@ -194,6 +231,11 @@ class NewWindow(QMainWindow):
             b.clicked.connect(lambda _=False, f=fn: self.guard(f))
             self.card_buttons.addWidget(b)
             self.card_button[label] = b
+
+    def _card_row_chosen(self) -> None:
+        rows = self.card_table.selectionModel().selectedRows()
+        if rows and self._card_table_fn is not None:
+            self._card_table_fn(rows[0].row())
 
     def set_workspace(self, ws: str) -> None:
         self.workspace = ws
