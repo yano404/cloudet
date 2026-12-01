@@ -273,9 +273,9 @@ def _sigmas(doc: dict) -> dict:
             sig = [o.get("sigma_mm") for o in doc.get("observations", []) if o.get("kind") != "sticker"]
             s0 = float(np.median(sig)) if sig else None
             out[word] = f"{s0 * 1e3 / np.sqrt(w):.0f} µm" if s0 else f"weight scale {w:.3f}"
-        elif k == "photogrammetry" and (p.get("hold_photogrammetry") or abs(w - 1.0) < 1e-9):
+        elif k == "photogrammetry" and p.get("hold_photogrammetry"):
             out[word] = "held as given"
-        else:
+        else:  # σ per point (photogrammetry) or an information (overlaps): the factor on them
             out[word] = f"as given × {1 / np.sqrt(w):.2f}"
     return out
 
