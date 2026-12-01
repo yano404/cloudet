@@ -17,6 +17,7 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 from cloudet.registration.adjust import Adjustment
 
 from cloudet.registration.edges import EdgeSet
+from cloudet.registration.edge_exclusions import exclusions_doc
 from cloudet.registration.files import TRANSFORMS_VERSION, covariance_path, load_registration, perfect_photogrammetry_path, registration_dir, transforms_path
 from cloudet.registration.inputs import PHOTO_REFERENCE, adjustment_inputs, observation_kinds
 
@@ -45,6 +46,7 @@ class RegistrationResult:
     params: RegistrationParams
     edge_status: dict[tuple[str, str], tuple[bool, str]]
     excluded: tuple[str, ...] = ()
+    edge_exclusions: tuple = ()  # the overlaps left out by a decision (edge_exclusions.py)
 
 
 def adjust_project(
@@ -54,20 +56,22 @@ def adjust_project(
     *,
     save: bool = True,
     exclude: tuple[str, ...] | list[str] = (),
+    exclude_edges=None,
 ) -> RegistrationResult:
     """Joint adjustment of the enabled scans from the kinds of observation the settings use
     (cones, stickers, accepted edges, photogrammetry; :func:`adjustment_inputs`).
 
     ``edges`` defaults to the cached ones (none: markers only). ``exclude``: scans left out of
-    this adjustment (they get no transform). Raises :class:`UndeterminedScans` when the
+    this adjustment (they get no transform). ``exclude_edges``: the overlaps left out
+    (:class:`cloudet.registration.edge_exclusions.EdgeExclusion`; None: the project's record). Raises :class:`UndeterminedScans` when the
     observations leave some scans undetermined: the caller may adjust again without them. With
     ``save`` the adjustment in use is kept in ``previous/`` and the new one is written
     (``transforms.json`` and ``covariance.npz``); a save that fails is undone at once.
     """
     root = Path(root)
     params = params or RegistrationParams()
-    inp = adjustment_inputs(root, params, edges, exclude=exclude)
-    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded)
+    inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges)
+    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions)
     if save:
         recover_previous(root)
         try:
@@ -284,6 +288,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         "sigma0_sq": float(a.sigma0_sq),
         "used_observations": observation_kinds(res.params),
         "excluded_scans": list(res.excluded),
+        "excluded_edges": exclusions_doc(res.edge_exclusions),
         "reference": ({"kind": PHOTO_REFERENCE} if res.params.reference == PHOTO_REFERENCE else
                       {"kind": "scan", "scan": next((s for s, d in a.scans.items() if d.fixed), None)}),
         "transforms": {sid: [_vec(row, 9) for row in T] for sid, T in a.transforms.items()},

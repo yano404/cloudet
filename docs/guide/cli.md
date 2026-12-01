@@ -62,9 +62,37 @@ first five change the ICP result; the rest only the adjustment.
 | `--report FILE` | Write a report of the saved registration to `FILE` (text, every list in full) and `FILE` with `.json`: circles not exported (why, how far a rim fit moved, whether fitting by hand fixes it), variance factors and sticker σ, scan pose 1σ, edges' χ²/dof, residuals of stickers seen by 2+ scans, leave one sticker out, sticker-only pair poses against cones + edges. Alone it computes nothing: it says so (and the date of the saved `transforms.json`) and warns when the saved ICP edges no longer match the clouds or the ICP settings, with the command that computes them again; with `--adjust-only` / `--force`, after the run (`--adjust-only` warns about stale edges too) |
 | `--[no-]hold-sticker-normal`, `--[no-]hold-sticker-tangent` | Hold (or estimate) that part of the sticker noise for this run |
 | `--sticker-sigma-normal MM`, `--sticker-sigma-tangent MM` | A-priori sticker noise for this run |
+| `--exclude-edge SCAN-SCAN` | Leave this ICP overlap out of this run only (repeatable; with `--adjust-only` or `--force`). The overlaps recorded as left out are left out anyway |
 
 The sticker options override `settings.json` for one run only; the values used
 are recorded under `params` in `transforms.json`.
+
+### Overlaps left out by a decision
+
+```bash
+cloudet edge-exclusions <project_dir> list
+cloudet edge-exclusions <project_dir> add scan_13-scan_12 --reason "flat targets only: no surface fixes the pose" [--date 2026-11-28]
+cloudet edge-exclusions <project_dir> remove scan_13-scan_12
+```
+
+An overlap ICP computed well can still be one the adjustment should not use.
+The decision is kept in `registration/excluded_edges.json` with its reason
+(required) and date. Adjust, Check and `cloudet register` leave those pairs
+out (the edge's note says `excluded <date>: <reason>`); the ICP cache
+`registration/edges/` is not touched, so computing the ICP again keeps them
+out. Changes apply at the next Adjust. Each adjustment saves the pairs it left
+out (recorded and `--exclude-edge` ones) as `excluded_edges` in
+`transforms.json`, and Check re-adjusts with those. `list` also says when the
+adjustment in use still uses a recorded pair, or left out one not recorded.
+Every re-adjustment of the project (Check, the report's leave-one-out, the
+faces' re-adjustments, `photogrammetry compare-centres`) takes the pairs the
+adjustment in use left out (the record when there is none yet). A pair taken
+back (*Use again*, `remove`) is kept under `removed` with the day; keys added
+by hand to the file are kept. `add` warns when no ICP edge of the pair is
+computed. In the GUI: Registration dock › ICP edges, *Leave out…* (asks why)
+and *Use again*; a pair left out reads `excluded` in Used, with the reason in
+Note; `*` marks a pair the adjustment in use used, or left out, otherwise than
+the next Adjust will (Note says how; press Adjust).
 
 ### Photogrammetry
 

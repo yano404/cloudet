@@ -15,6 +15,7 @@ from cloudet.registration.scans import ScanSet, load_scans
 from cloudet.registration.stickers import STICKER_CLASS
 
 from cloudet.registration.edges import EdgeSet, load_edges
+from cloudet.registration.edge_exclusions import exclusions_from_doc, load_edge_exclusions
 from cloudet.registration.files import load_registration, transforms_path
 
 __all__ = [
@@ -23,6 +24,10 @@ __all__ = [
     "observation_kinds",
     "kinds_text",
     "accepted_edges",
+    "edge_acceptance",
+    "edge_exclusions_in_use",
+    "exclusions_for",
+    "inputs_in_use",
     "PHOTO_REFERENCE",
     "reference_text",
     "photogrammetry_reference_problem",
@@ -73,14 +78,26 @@ def _markers_in_use(markers: MarkerSet | None, params: RegistrationParams) -> Ma
     return replace(markers, observations=keep)
 
 
-def accepted_edges(edges: EdgeSet | None, params: RegistrationParams) -> tuple[list, dict]:
+def edge_acceptance(rec, params: RegistrationParams, exclusions=()) -> tuple[bool, str]:
+    """Whether the pair's edge enters the adjustment, and why not: ICP's result and the settings
+    (:meth:`EdgeRecord.acceptance`), then the overlaps left out by a decision (``exclusions``:
+    :mod:`cloudet.registration.edge_exclusions`)."""
+    pair = frozenset((rec.source, rec.target))
+    for e in exclusions:
+        if e.pair == pair:
+            return False, e.why()
+    return rec.acceptance(params)
+
+
+def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusions) -> tuple[list, dict]:
     """The adjustment's edges from the accepted pairwise results (with the
     surface-correlated ``long_sigma_mm`` in their information), and
-    ``{pair: (accepted, why)}`` for every pair."""
+    ``{pair: (accepted, why)}`` for every pair. The pairs of ``exclusions`` are left out: required, so that no
+    caller picks edges without the overlaps left out by a decision (:func:`exclusions_for`)."""
     status: dict[tuple[str, str], tuple[bool, str]] = {}
     use = []
     for p, rec in (edges.records.items() if edges else ()):
-        ok, why = rec.acceptance(params)
+        ok, why = edge_acceptance(rec, params, exclusions)
         status[p] = (ok, why)
         if ok:
             r = rec.result
@@ -180,6 +197,7 @@ class AdjustmentInputs:
     edge_status: dict
     excluded: tuple[str, ...]
     photogrammetry_datum: bool = False
+    edge_exclusions: tuple = ()  # the overlaps left out by a decision (recorded or for this run)
 
     def adjust(self, params: RegistrationParams, **overrides) -> Adjustment:
         kw = dict(centers=self.centers, variance_components=params.variance_components,
@@ -190,10 +208,13 @@ class AdjustmentInputs:
 
 
 def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeSet | None = None, *,
-                      exclude=()) -> AdjustmentInputs:
+                      exclude=(), exclude_edges=None) -> AdjustmentInputs:
     """The adjustment's inputs from the project: the kinds of observation ``params`` uses, the
-    accepted edges (``edges`` defaults to the cached ones), without the scans in ``exclude``."""
+    accepted edges (``edges`` defaults to the cached ones), without the scans in ``exclude``
+    and without the overlaps of ``exclude_edges`` (:class:`EdgeExclusion`; None: the project's record,
+    ``registration/excluded_edges.json``)."""
     root = Path(root)
+    exclusions = tuple(load_edge_exclusions(root) if exclude_edges is None else exclude_edges)
     scans = load_scans(root)
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
@@ -211,7 +232,7 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
         scans = ScanSet([replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
     markers = load_markers(root)
     edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
-    use, status = accepted_edges(edges, params)
+    use, status = accepted_edges(edges, params, exclusions=exclusions)
     if not params.use_edges:
         use = []
         status = {p: (False, "edges not used") if ok else (ok, why) for p, (ok, why) in status.items()}
@@ -227,7 +248,7 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
         if photo is not None:
             photo = _photo_initial(root, scans, photo, anchor)
     return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), use,
-                            edges.centers or None, photo, status, excluded, datum)
+                            edges.centers or None, photo, status, excluded, datum, exclusions)
 
 
 def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationParams, tuple[str, ...]]:
@@ -246,6 +267,30 @@ def in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationPa
     if "reference" not in saved:  # adjusted before the reference was a choice: the scan it held fixed
         saved["reference"] = next((s for s, d in (doc.get("scans") or {}).items() if d.get("fixed")), "")
     return replace(params, **saved), tuple(doc.get("excluded_scans") or ())
+
+
+def edge_exclusions_in_use(root: str | Path):
+    """The overlaps the adjustment in use left out (its ``transforms.json`` "excluded_edges": [] for one made
+    before they were kept), for the computations that adjust it again; None without an adjustment (they then
+    take the project's record). A transforms.json that cannot be read raises (not taken as none)."""
+    doc = load_registration(root)
+    if not doc:
+        return None
+    return exclusions_from_doc(doc.get("excluded_edges") or [])
+
+
+def exclusions_for(root: str | Path) -> list:
+    """The overlaps a re-adjustment of the project leaves out: the adjustment in use's, else (none yet) the
+    project's record. The one choice for every computation that adjusts the project again."""
+    used = edge_exclusions_in_use(root)
+    return load_edge_exclusions(root) if used is None else used
+
+
+def inputs_in_use(root: str | Path, params: RegistrationParams) -> tuple[RegistrationParams, AdjustmentInputs]:
+    """The settings and the inputs of the adjustment in use (its settings, scans and overlaps left out), for the
+    computations that adjust it again (Check, the faces' re-adjustments)."""
+    used, excluded = in_use(root, params)
+    return used, adjustment_inputs(root, used, exclude=excluded, exclude_edges=exclusions_for(root))
 
 
 def edge_pairs_in_use(root: str | Path, params: RegistrationParams) -> set[frozenset]:

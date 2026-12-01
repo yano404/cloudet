@@ -16,6 +16,7 @@ and for the occasional hand edit.
     transforms_<name>.json    # an adjustment kept for comparison (optional)
     photogrammetry.json       # photogrammetry points of the stickers (optional input)
     photogrammetry_matches.json  # which point is which sticker, the similarity (from Match)
+    excluded_edges.json       # ICP overlaps left out by a decision, why and when (optional input)
 ```
 
 Coordinates are millimetres everywhere. Every scan keeps the coordinates of the

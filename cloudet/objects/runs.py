@@ -1,7 +1,7 @@
 """A run's record (``objects/runs/<id>.json``): its parent run, when it was made, and the version of each input it
 used. The inputs are what the adjustment reads (``registration/inputs.py``, ``adjustment_inputs``): scans.json,
-markers.json, the overlaps (``registration/edges/``), the photogrammetry table and its matches to the stickers,
-the settings — and the reference points' table (``objects/references.json``) once there is one. (Today's
+markers.json, the overlaps (``registration/edges/``) and those left out by a decision
+(``registration/excluded_edges.json``), the photogrammetry table and its matches to the stickers, the settings — and the reference points' table (``objects/references.json``) once there is one. (Today's
 cones_import.csv is not an input: the cones reach the adjustment through markers.json.)
 
 A version is the SHA-256 of the input's content (of the settings, without the "view" section: how the view
@@ -36,6 +36,7 @@ INPUTS = {
     "photogrammetry_matches": "registration/photogrammetry_matches.json",
     "settings": "settings.json",
     "references": "objects/references.json",
+    "edge_exclusions": "registration/excluded_edges.json",
 }
 SETTINGS_LEFT_OUT = ("view",)
 _RECORD_KEYS = ("version", "id", "parent", "created", "inputs", "note")

@@ -96,6 +96,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     from cloudet.registration.markers import MarkerSet, load_markers
     from cloudet.registration.run import (
         accepted_edges,
+        exclusions_for,
         held_classes,
         load_edges,
         load_registration,
@@ -146,7 +147,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     rep["sticker_top_tangent"] = [(o["scan"], o["marker"], o["residual_tangent_mm"] * 1e3)
                                   for o in sorted(st, key=lambda o: -o["residual_tangent_mm"])[:10]]
 
-    use, _status = accepted_edges(edges, params)
+    use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))  # those the saved one left out
     ms = with_sticker_sigmas(markers, params)
     centers = (edges.centers if edges else None) or None
 

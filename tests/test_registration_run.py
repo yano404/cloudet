@@ -818,6 +818,200 @@ def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, 
     assert not np.allclose(pose.covariance, with_edges.covariance)
 
 
+
+# ---------------------------------------------------------------- overlaps left out by a decision
+
+
+def test_the_record_of_overlaps_left_out_is_read_back_and_refuses_what_it_cannot_keep(tmp_path):
+    from cloudet.registration.edge_exclusions import (
+        add_edge_exclusion, exclusions_path, load_edge_exclusions, parse_pair, remove_edge_exclusion,
+        save_edge_exclusions, temporary_exclusions,
+    )
+
+    assert load_edge_exclusions(tmp_path) == []
+    e = add_edge_exclusion(tmp_path, "scan_13", "scan_12", "no surface fixes the pose", date="2026-11-28")
+    assert e.scans == ("scan_12", "scan_13")  # a pair has no direction
+    doc = json.loads(exclusions_path(tmp_path).read_text())
+    assert doc == {"version": 1, "excluded_edges": [
+        {"scans": ["scan_12", "scan_13"], "reason": "no surface fixes the pose", "date": "2026-11-28"}]}
+    assert load_edge_exclusions(tmp_path) == [e]
+    with pytest.raises(ValueError, match="already recorded"):
+        add_edge_exclusion(tmp_path, "scan_12", "scan_13", "again")
+    with pytest.raises(ValueError, match="reason is required"):
+        add_edge_exclusion(tmp_path, "a", "b", "  ")
+    with pytest.raises(ValueError, match="itself"):
+        add_edge_exclusion(tmp_path, "a", "a", "why")
+    with pytest.raises(ValueError, match="temporary"):
+        save_edge_exclusions(tmp_path, temporary_exclusions([("a", "b")]))
+    assert load_edge_exclusions(tmp_path) == [e]  # nothing refused was written
+    assert parse_pair("scan_13-scan_12") == ("scan_13", "scan_12")
+    assert parse_pair("s-1-s-2", known={"s-1", "s-2"}) == ("s-1", "s-2")
+    with pytest.raises(ValueError):
+        parse_pair("s-1-s-2")  # which "-"?
+    with pytest.raises(ValueError):
+        parse_pair("scan_13-scan_99", known={"scan_13", "scan_12"})
+    assert remove_edge_exclusion(tmp_path, "scan_12", "scan_13") == e
+    assert load_edge_exclusions(tmp_path) == []
+    with pytest.raises(ValueError, match="not recorded"):
+        remove_edge_exclusion(tmp_path, "scan_12", "scan_13")
+    exclusions_path(tmp_path).write_text('{"version": 1, "excluded_edges": [{"scans": ["a", "b"]}]}')
+    with pytest.raises(ValueError, match="reason"):  # not taken as none
+        load_edge_exclusions(tmp_path)
+
+
+def test_adjust_and_check_leave_a_recorded_overlap_out_and_computing_the_icp_again_keeps_it_out(project, tmp_path):
+    from cloudet.project.store import CloudetSettings
+    from cloudet.registration.edge_exclusions import add_edge_exclusion, exclusions_path
+    from cloudet.registration.files import edges_dir
+    from cloudet.registration.run import leave_one_out
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    index = (edges_dir(root) / "index.json").read_bytes()
+    add_edge_exclusion(root, "b", "a", "flat targets only", date="2026-11-28")
+    assert (edges_dir(root) / "index.json").read_bytes() == index  # the edges' cache is not touched
+    res = adjust_project(root, PARAMS)
+    assert res.edge_status[("a", "b")] == (False, "excluded 2026-11-28: flat targets only")
+    assert res.edge_status[("a", "c")][0] and res.edge_status[("b", "c")][0]
+    assert {frozenset((e.source, e.target)) for e in res.adjustment.edges} == {frozenset("ac"), frozenset("bc")}
+    doc = load_registration(root)
+    assert doc["excluded_edges"] == [{"scans": ["a", "b"], "reason": "flat targets only", "date": "2026-11-28"}]
+    assert next(e for e in doc["edges"] if (e["source"], e["target"]) == ("a", "b"))["used"] is False
+    # Check adjusts the same again (it refuses an adjustment it does not reproduce) and tests the used edges only
+    loo = leave_one_out(root, PARAMS, kinds=("edges",))
+    assert set(loo["edges"]) <= {"a/c", "b/c"} and "a/b" not in loo["edges"]
+    # the ICP computed again: the pair is back in the cache, still left out
+    edges = compute_edges(root, PARAMS, force=True)
+    assert edges.records[("a", "b")].status == "ok"
+    again = adjust_project(root, PARAMS, edges)
+    assert again.edge_status[("a", "b")][0] is False
+    assert json.loads(exclusions_path(root).read_text())["excluded_edges"][0]["reason"] == "flat targets only"
+
+
+def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_record_of_now(project, tmp_path):
+    from cloudet.registration.edge_exclusions import add_edge_exclusion, temporary_exclusions
+    from cloudet.registration.run import edge_exclusions_in_use, leave_one_out
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    once = adjust_project(root, PARAMS, exclude_edges=temporary_exclusions([("b", "c")]))  # this run only
+    assert once.edge_status[("b", "c")] == (False, "excluded: left out for this run only (--exclude-edge)")
+    assert [e.pair for e in edge_exclusions_in_use(root)] == [frozenset("bc")]
+    add_edge_exclusion(root, "a", "c", "decided after the adjustment")
+    loo = leave_one_out(root, PARAMS, kinds=("edges",))  # raises if it adjusted otherwise than the one in use
+    assert "b/c" not in loo["edges"] and "a/c" in loo["edges"]  # a–c was used by it: tested
+
+
+def test_cli_records_lists_and_removes_overlaps_left_out_and_leaves_one_out_for_a_run(project, tmp_path, capsys):
+    from cloudet.cli import main
+    from cloudet.project.store import CloudetSettings
+    from cloudet.registration.edge_exclusions import load_edge_exclusions
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    with pytest.raises(SystemExit):  # --reason is required
+        main(["edge-exclusions", str(root), "add", "a-b"])
+    capsys.readouterr()
+    assert main(["edge-exclusions", str(root), "add", "a-x", "--reason", "r"]) == 1
+    assert "two known scans" in capsys.readouterr().err
+    assert main(["edge-exclusions", str(root), "add", "b-a", "--reason", "flat", "--date", "2026-11-28"]) == 0
+    assert "recorded a–b as left out" in capsys.readouterr().out
+    assert main(["edge-exclusions", str(root), "list"]) == 0
+    assert "a–b  2026-11-28  flat" in capsys.readouterr().out
+    assert main(["register", str(root), "--adjust-only", "--exclude-edge", "b-c"]) == 0
+    out = capsys.readouterr().out
+    assert "edge a -> b: not used (excluded 2026-11-28: flat)" in out
+    assert "edge b -> c: not used (excluded: left out for this run only (--exclude-edge))" in out
+    assert [e.pair for e in load_edge_exclusions(root)] == [frozenset("ab")]  # the run's own is not recorded
+    assert main(["edge-exclusions", str(root), "list"]) == 0
+    assert "b–c  left out by the adjustment in use" in capsys.readouterr().out
+    assert main(["register", str(root), "--exclude-edge", "b-c"]) == 1  # not without an adjustment
+    assert "--exclude-edge is for an adjustment" in capsys.readouterr().err
+    assert main(["edge-exclusions", str(root), "remove", "a-b"]) == 0
+    assert main(["register", str(root), "--adjust-only"]) == 0
+    assert "edge a -> b: used" in capsys.readouterr().out
+    assert load_registration(root)["excluded_edges"] == []
+
+
+def test_a_run_record_sees_the_overlaps_left_out_as_an_input(project, tmp_path):
+    from cloudet.objects.runs import check_run, input_versions, record_run
+    from cloudet.registration.edge_exclusions import add_edge_exclusion, remove_edge_exclusion
+
+    root = _with_stickers(project, tmp_path)
+    before = input_versions(root)
+    assert before["edge_exclusions"] == {"path": None}
+    run = record_run("r1", before)
+    assert check_run(root, run)[0] is False
+    add_edge_exclusion(root, "a", "b", "flat")
+    stale, checks = check_run(root, run)
+    assert stale and {c.input: c.status for c in checks}["edge_exclusions"] == "new"
+    run2 = record_run("r2", input_versions(root))
+    remove_edge_exclusion(root, "a", "b")
+    add_edge_exclusion(root, "a", "b", "another reason")
+    assert {c.input: c.status for c in check_run(root, run2)[1]}["edge_exclusions"] == "changed"
+
+
+
+def test_the_record_keeps_keys_it_does_not_know_and_the_decisions_taken_back(tmp_path):
+    from cloudet.registration.edge_exclusions import (
+        add_edge_exclusion, exclusions_path, load_edge_exclusions, remove_edge_exclusion,
+    )
+
+    exclusions_path(tmp_path).parent.mkdir(parents=True)
+    exclusions_path(tmp_path).write_text(json.dumps({"version": 1, "owner": "survey team", "excluded_edges": [
+        {"scans": ["a", "b"], "reason": "flat", "date": "2026-11-28", "by": "T.Y."}]}))
+    add_edge_exclusion(tmp_path, "b", "c", "also flat", date="2026-11-29")
+    remove_edge_exclusion(tmp_path, "a", "b")
+    doc = json.loads(exclusions_path(tmp_path).read_text())
+    assert doc["owner"] == "survey team"
+    assert [e.scans for e in load_edge_exclusions(tmp_path)] == [("b", "c")]
+    gone = doc["removed"]
+    assert len(gone) == 1 and gone[0]["by"] == "T.Y." and gone[0]["reason"] == "flat" and gone[0]["removed"]
+    with pytest.raises(ValueError, match="not a date"):
+        add_edge_exclusion(tmp_path, "a", "c", "why", date="28/11/2026")
+
+
+def test_every_re_adjustment_leaves_out_what_the_adjustment_in_use_left_out(project, tmp_path, monkeypatch):
+    """The faces' re-adjustment, the report's leave-one-sticker-out and compare-centres' cones + edges
+    adjustment take the overlaps the adjustment in use left out (here one left out for that run only)."""
+    import importlib
+
+    from cloudet.registration.centres import _cones_edges
+    from cloudet.registration.edge_exclusions import temporary_exclusions
+    from cloudet.registration.faces import _pose_without
+    from cloudet.registration.markers import load_markers
+    from cloudet.registration.report import registration_report
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    adjust_project(root, PARAMS, exclude_edges=temporary_exclusions([("b", "c")]))
+    pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
+    neither = adjust_project(root, PARAMS, save=False, exclude_edges=temporary_exclusions([("b", "c"), ("a", "b")]))
+    np.testing.assert_allclose(pose.covariance, neither.adjustment.covariance, rtol=1e-6, atol=1e-15)
+
+    adjust_mod = importlib.import_module("cloudet.registration.adjust")  # the package re-exports the function
+    seen = []
+    real = adjust_mod.adjust
+
+    def spy(scans, markers, edges, **kw):
+        seen.append({frozenset((e.source, e.target)) for e in edges})
+        return real(scans, markers, edges, **kw)
+
+    monkeypatch.setattr(adjust_mod, "adjust", spy)
+    registration_report(root, PARAMS)
+    _cones_edges(root, PARAMS, load_markers(root))
+    assert seen and all(frozenset("bc") not in s and frozenset("ab") in s for s in seen)
+
+
+def test_a_transforms_json_that_cannot_be_read_is_not_taken_as_no_adjustment(project, tmp_path):
+    from cloudet.registration.run import edge_exclusions_in_use
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    assert edge_exclusions_in_use(root) is None  # no adjustment: the record applies
+    transforms_path(root).parent.mkdir(parents=True, exist_ok=True)
+    transforms_path(root).write_text("{ not json")
+    with pytest.raises(ValueError):
+        edge_exclusions_in_use(root)
+
+
 # ---------------------------------------------------------------- GUI
 
 pytest.importorskip("PySide6")
@@ -900,7 +1094,9 @@ def test_registration_dock_computes_adjusts_and_places_overlays(qapp, project):
     assert {win.registration_panel.rg_edge_table.item(i, EC["Used"]).text() for i in range(3)} == {"yes"}
 
     win.registration_panel.rg_inputs["min_inliers"].setValue(10**8 - 1)
-    assert {win.registration_panel.rg_edge_table.item(i, EC["Used"]).text() for i in range(3)} == {"no"}
+    used = {win.registration_panel.rg_edge_table.item(i, EC["Used"]).text() for i in range(3)}
+    # "*": an adjustment in use (an earlier test's, in the shared project) used them
+    assert used == ({"no *"} if win.registration_doc else {"no"})
     assert "0 used" in win.registration_panel.rg_edge_summary.text()
     asked = []
     win.registration_panel._rg_ask_leave_out = lambda scans, params: asked.append(scans) or False
@@ -1787,3 +1983,77 @@ def test_an_error_in_a_listener_reaches_the_action_that_changed_the_state(qapp, 
     with pytest.raises(OSError, match="volume went away"):
         win.registration_panel._rg_adjust()
     assert ran == ["after"]  # the listeners after it still ran
+
+
+def test_the_dock_marks_an_overlap_left_out_with_its_reason_and_asks_why_before_leaving_one_out(qapp, project, tmp_path):
+    from cloudet.registration.edge_exclusions import load_edge_exclusions
+    from cloudet.ui.errors import UserError
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    win = _Harness(root)
+    panel = win.registration_panel
+    et = panel.rg_edge_table
+
+    def row_of(pair):
+        return next(i for i in range(et.rowCount()) if frozenset(et.item(i, 0).data(Qt.UserRole)) == frozenset(pair))
+
+    with pytest.raises(UserError, match="select an overlap"):
+        panel._rg_edge_exclude_selected()
+    et.selectRow(row_of("ab"))
+    panel._rg_run_dialog = lambda dlg: QDialog.Rejected  # cancelled: nothing recorded
+    panel._rg_edge_exclude_selected()
+    assert load_edge_exclusions(root) == []
+
+    def answer(text):
+        def run(dlg):
+            dlg.setTextValue(text)
+            return QDialog.Accepted
+        return run
+
+    panel._rg_run_dialog = answer("   ")  # no reason: refused
+    with pytest.raises(UserError, match="say why"):
+        panel._rg_edge_exclude_selected()
+    assert load_edge_exclusions(root) == []
+    panel._rg_run_dialog = answer("flat targets only")
+    panel._rg_edge_exclude_selected()
+    assert [(e.scans, e.reason) for e in load_edge_exclusions(root)] == [(("a", "b"), "flat targets only")]
+    i = row_of("ab")
+    assert et.item(i, EC["Used"]).text() == "excluded" and et.item(i, EC["Used"]).font().italic()
+    assert et.item(i, EC["Note"]).text().endswith(": flat targets only")
+    assert "1 left out by a decision" in panel.rg_edge_summary.text() and "2 used" in panel.rg_edge_summary.text()
+    panel._rg_adjust()
+    assert load_registration(root)["excluded_edges"][0]["reason"] == "flat targets only"
+    panel.reload_registration()  # read again from the project: still marked
+    assert et.item(row_of("ab"), EC["Used"]).text() == "excluded"
+    et.selectRow(row_of("ab"))
+    panel._rg_edge_include_selected()
+    # used again by the record; the adjustment in use still left it out: marked until Adjust
+    assert load_edge_exclusions(root) == [] and et.item(row_of("ab"), EC["Used"]).text() == "yes *"
+
+
+
+def test_the_dock_says_where_the_adjustment_in_use_left_an_overlap_out_or_used_one_the_record_leaves_out(
+        qapp, project, tmp_path):
+    from cloudet.registration.edge_exclusions import add_edge_exclusion, temporary_exclusions
+
+    root = _unadjusted(_with_stickers(project, tmp_path))
+    save_settings(root, CloudetSettings(registration=PARAMS))
+    adjust_project(root, PARAMS, exclude_edges=temporary_exclusions([("b", "c")]))  # cloudet register --exclude-edge
+    win = _Harness(root)
+    panel = win.registration_panel
+    et = panel.rg_edge_table
+
+    def row(pair):
+        i = next(i for i in range(et.rowCount()) if frozenset(et.item(i, 0).data(Qt.UserRole)) == frozenset(pair))
+        return et.item(i, EC["Used"]).text(), et.item(i, EC["Note"]).text()
+
+    used, note = row("bc")
+    assert used == "yes *" and "the adjustment in use left it out (excluded: left out for this run only" in note
+    assert row("ab") == ("yes", "")
+    assert "1 not as the adjustment in use has them" in panel.rg_edge_summary.text()
+    panel.rg_edge_exclude(("a", "b"), "flat")  # recorded, not adjusted yet
+    used, note = row("ab")
+    assert used == "excluded *" and "the adjustment in use used it (press Adjust)" in note
+    panel._rg_adjust()
+    assert row("ab")[0] == "excluded" and row("bc") == ("yes", "")

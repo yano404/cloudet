@@ -19,7 +19,7 @@ from cloudet.registration.observations import (
 from cloudet.registration.stickers import STICKER_CLASS
 
 from cloudet.registration.files import load_registration, registration_dir
-from cloudet.registration.inputs import adjustment_inputs, in_use
+from cloudet.registration.inputs import inputs_in_use
 from cloudet.registration.results import saved_test
 
 __all__ = [
@@ -89,8 +89,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     doc = load_registration(root)
     if doc is None:
         raise ValueError("no registration to check (Adjust first)")
-    used, excluded = in_use(root, params)
-    inp = adjustment_inputs(root, used, exclude=excluded)
+    used, inp = inputs_in_use(root, params)
     full = inp.adjust(used)
     _same_as_saved(full, doc)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}

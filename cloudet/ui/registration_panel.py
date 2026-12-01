@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMenu,
     QProgressBar,
@@ -67,6 +68,7 @@ from cloudet.registration.run import (
     UndeterminedScans,
     adjust_project,
     compute_edges,
+    edge_acceptance,
     kinds_text,
     leave_one_out,
     load_edges,
@@ -92,6 +94,9 @@ from cloudet.registration.photogrammetry import (
     save_photogrammetry,
 )
 from cloudet.registration import tables
+from cloudet.registration.edge_exclusions import (
+    add_edge_exclusion, load_edge_exclusions, pair_text, remove_edge_exclusion,
+)
 from cloudet.ui.widgets import UI_STYLE
 
 # (header, what it holds: the header's tooltip)
@@ -147,14 +152,15 @@ EDGE_COLUMNS = (
                   "directions the edge observes. Nothing is excluded by it."),
     ("Test χ²", "The leave-one-out test's χ² (its dof in the tooltip): the gap to the prediction over its "
                 "predicted error."),
-    ("Used", "Whether Adjust uses this edge with the settings above."),
+    ("Used", "Whether Adjust uses this edge with the settings above; \u201cexcluded\u201d: left out by a decision "
+             "(registration/excluded_edges.json; Leave out… / Use again below), kept when the ICP is computed again."),
     ("χ²/dof", "The edge's misfit in the adjustment in use: χ² over its degrees of freedom (≈ 1 when its stated "
                "noise is right)."),
     ("RMS µm", "ICP's point-to-plane RMS of the inliers."),
     ("Inliers", "ICP correspondences within the radius at its end."),
     ("Blocks", "Cubes of Block mm holding inliers (residuals within one are taken as correlated)."),
     ("Overlap points", "Thinned source points within the ICP radius of the target (an estimate)."),
-    ("Note", "Why an edge is not used, or ICP's message."),
+    ("Note", "Why an edge is not used (for an overlap left out by a decision: when, and why), or ICP's message."),
 )
 # the headers as shown: short enough for the dock at 1240 px (the full name heads each header's tooltip)
 SHORT_HEADERS = {
@@ -463,6 +469,8 @@ class RegistrationPanel:
 
     _rg_worker: _EdgeWorker | _CheckWorker | None = None
     _rg_edges: EdgeSet | None = None
+    _rg_exclusions: list = []  # the overlaps left out by a decision (registration/excluded_edges.json)
+    _rg_exclusions_error: str = ""
     _rg_loo: dict | None = None  # the saved exact check (leave_one_out.json); "stale" when another adjustment's
     rg_photo_tree = None
     rg_tabs = None
@@ -796,7 +804,77 @@ class RegistrationPanel:
         lay.addWidget(self.rg_edge_summary)
         self.rg_edge_table = self._rg_table(EDGE_COLUMNS)
         lay.addWidget(self.rg_edge_table, 1)
+        row = QHBoxLayout()
+        self.rg_edge_exclude_btn = QPushButton("Leave out…")
+        self.rg_edge_exclude_btn.setToolTip(
+            "Leave the selected overlap out of Adjust and Check by a decision, with why (asked; recorded with "
+            "today's date in registration/excluded_edges.json). Computing the ICP again keeps it out.")
+        self.rg_edge_exclude_btn.clicked.connect(lambda: self.win.guard(self._rg_edge_exclude_selected))
+        self.rg_edge_include_btn = QPushButton("Use again")
+        self.rg_edge_include_btn.setToolTip("Take the selected overlap out of the record: Adjust uses it again.")
+        self.rg_edge_include_btn.clicked.connect(lambda: self.win.guard(self._rg_edge_include_selected))
+        row.addWidget(self.rg_edge_exclude_btn)
+        row.addWidget(self.rg_edge_include_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
         return page
+
+    def _rg_selected_edge(self) -> tuple[str, str]:
+        t = self.rg_edge_table
+        rows = t.selectionModel().selectedRows() if t.selectionModel() else []
+        if not rows:
+            raise UserError("select an overlap in the table first")
+        return tuple(t.item(rows[0].row(), 0).data(Qt.UserRole))
+
+    def _rg_ask_reason(self, pair) -> str | None:
+        """Why the overlap is left out (None: cancelled)."""
+        dlg = QInputDialog(self.win)
+        dlg.setWindowTitle("Leave out an overlap")
+        dlg.setLabelText(f"Why is the overlap {pair_text(pair)} left out of the adjustment?\n"
+                         "(recorded with today's date; it applies at the next Adjust)")
+        dlg.setTextValue("")
+        if self._rg_run_dialog(dlg) != QDialog.Accepted:
+            return None
+        return dlg.textValue()
+
+    def _rg_edge_exclude_selected(self) -> None:
+        pair = self._rg_selected_edge()
+        reason = self._rg_ask_reason(pair)
+        if reason is None:
+            return
+        self.rg_edge_exclude(pair, reason)
+
+    def _rg_edge_include_selected(self) -> None:
+        self.rg_edge_include(self._rg_selected_edge())
+
+    def rg_edge_exclude(self, pair, reason: str) -> None:
+        """Record the overlap ``pair`` as left out, with ``reason`` (required)."""
+        if not str(reason or "").strip():
+            raise UserError("say why the overlap is left out: nothing was recorded")
+        try:
+            e = add_edge_exclusion(self.win.project_root, *pair, reason)
+        except (OSError, ValueError) as err:
+            raise UserError(f"overlap {pair_text(pair)} not left out: {err}") from err
+        self._rg_reload_exclusions()
+        self._rg_fill_edges()
+        self.win.status(f"overlap {pair_text(e.pair)} left out ({e.reason}) — press Adjust")
+
+    def rg_edge_include(self, pair) -> None:
+        """Use the overlap ``pair`` again (out of the record)."""
+        try:
+            e = remove_edge_exclusion(self.win.project_root, *pair)
+        except (OSError, ValueError) as err:
+            raise UserError(f"overlap {pair_text(pair)} not used again: {err}") from err
+        self._rg_reload_exclusions()
+        self._rg_fill_edges()
+        self.win.status(f"overlap {pair_text(e.pair)} used again — press Adjust")
+
+    def _rg_reload_exclusions(self) -> None:
+        try:
+            self._rg_exclusions, self._rg_exclusions_error = load_edge_exclusions(self.win.project_root), ""
+        except (OSError, ValueError) as e:
+            self._rg_exclusions, self._rg_exclusions_error = [], str(e)
+            self.win.status(f"registration: the overlaps left out cannot be read: {e}")
 
     # ------------------------------------------------------------------ photogrammetry
 
@@ -989,6 +1067,7 @@ class RegistrationPanel:
                 self.win.status(f"registration: could not finish the last Adjust / Restore: {e}")
         self._rg_write_form(self.win.settings.registration)
         self._rg_edges = load_edges(self.win.project_root, self.win.scans)
+        self._rg_reload_exclusions()
         try:
             self.win.registration_doc = load_registration(self.win.project_root)
         except (OSError, ValueError) as e:
@@ -1042,16 +1121,30 @@ class RegistrationPanel:
         t.clearContents()
         t.setRowCount(len(recs))
         n_ok = 0
+        excluded = {e.pair for e in self._rg_exclusions}
+        in_use = {(e["source"], e["target"]): e for e in (self.win.registration_doc or {}).get("edges", [])}
+        n_differ = 0
         for i, rec in enumerate(recs):
-            ok, why = rec.acceptance(params)
+            ok, why = edge_acceptance(rec, params, self._rg_exclusions)
+            left_out = frozenset((rec.source, rec.target)) in excluded
             n_ok += bool(ok)
+            # the adjustment in use decided by itself (its own record of the edge): said where it differs from
+            # what the next Adjust will do, so the table never claims a pair is used, or left out, when it is not
+            then = in_use.get((rec.source, rec.target))
+            differ = then is not None and bool(then.get("used")) != bool(ok)
+            n_differ += differ
+            if differ:
+                why = ((why or rec.message) + "; " if (why or rec.message) else "") + (
+                    "the adjustment in use used it (press Adjust)" if then.get("used") else
+                    f"the adjustment in use left it out ({then.get('reason') or 'not used'}; press Adjust)")
             r = rec.result
             d = used_doc.get((rec.source, rec.target), {})
             chi = d["chi2"] / d["dof"] if d.get("dof") else None
             g = not ok
             cells = {
                 "Source scan": _cell(rec.source, grey=g), "Target scan": _cell(rec.target, grey=g),
-                "Used": _cell("yes" if ok else "no", grey=g),
+                "Used": _cell(("yes" if ok else "excluded" if left_out else "no") + (" *" if differ else ""), grey=g,
+                              tip="* the adjustment in use differs: see Note" if differ else ""),
                 "Overlap points": _cell(f"{rec.overlap_points:,}", rec.overlap_points, grey=g, right=True),
                 "Inliers": _cell(f"{r.n_inliers:,}" if r else "", r.n_inliers if r else None, grey=g, right=True),
                 "Blocks": _cell(str(r.n_blocks) if r else "", r.n_blocks if r else None, grey=g, right=True),
@@ -1072,6 +1165,12 @@ class RegistrationPanel:
             x2 = None if not test else float(test["chi2"])
             cells["Test χ²"] = _cell(_num(x2, "{:.1f}"), x2, grey=g, right=True,
                                      tip="" if not test else f"χ² {x2:.1f} with {test['dof']} dof, p = {test['p']:.2g}")
+            if left_out:  # a decision, not a failure: marked so it is not read as one
+                for name in ("Used", "Note"):
+                    f = cells[name].font()
+                    f.setItalic(True)
+                    cells[name].setFont(f)
+                cells["Used"].setForeground(QBrush(QColor("#b26a00")))
             cells["Source scan"].setData(Qt.UserRole, (rec.source, rec.target))
             for name, it in cells.items():
                 t.setItem(i, EC[name], it)
@@ -1084,8 +1183,15 @@ class RegistrationPanel:
             c = tables.test_counts(self._rg_tested_doc())["edges"]
             judged = (f" Leave-one-out ({self._rg_check_words()}): {_suspects(c)} of {c['tested']} used edges."
                       if c["tested"] else "")
+            n_ex = sum(1 for r in recs if frozenset((r.source, r.target)) in excluded)
+            left = f" {n_ex} left out by a decision (Note says why)." if n_ex else ""
+            if n_differ:
+                left += f" {n_differ} not as the adjustment in use has them (*): press Adjust."
+            bad = (f" The overlaps left out cannot be read ({self._rg_exclusions_error}): Adjust will refuse."
+                   if self._rg_exclusions_error else "")
             self.rg_edge_summary.setText(f"{len(edges.records)} pairs: {n_ov} overlap, {n_ok} used with these "
-                                         f"settings.{judged} Select a row to see the two scans and their overlap.")
+                                         f"settings.{left}{judged}{bad} Select a row to see the two scans and their "
+                                         "overlap.")
         self.rg_tabs.setTabText(3, f"ICP edges ({n_ok} used)" if edges and edges.records else "ICP edges")
 
     def _rg_fill_scans(self) -> None:
@@ -1448,7 +1554,8 @@ class RegistrationPanel:
             return
         self._rg_edges = edges
         self._rg_fill_edges()
-        n_ok = len(edges.accepted(self._rg_params()))
+        params = self._rg_params()
+        n_ok = sum(1 for r in edges.records.values() if edge_acceptance(r, params, self._rg_exclusions)[0])
         self.win.status(
             f"edges {'cancelled; kept' if cancelled else 'done:'} {len(edges.records)} pairs, "
             f"{n_ok} usable — press Adjust"

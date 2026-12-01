@@ -3,7 +3,8 @@
 Primary entry (GUI-first)::
 
     cloudet [project_dir] [--cloud <file>]
-    cloudet register <project> [--force] [--adjust-only] [--no-cones|--no-stickers|--no-edges|--no-photogrammetry] [--leave-out-undetermined] [--reference SCAN|photogrammetry] [--check] [--restore-previous] [--[no-]hold-sticker-normal] …
+    cloudet register <project> [--force] [--adjust-only] [--no-cones|--no-stickers|--no-edges|--no-photogrammetry] [--leave-out-undetermined] [--reference SCAN|photogrammetry] [--exclude-edge SCAN-SCAN …] [--check] [--restore-previous] [--[no-]hold-sticker-normal] …
+    cloudet edge-exclusions <project> list | add SCAN-SCAN --reason TEXT [--date D] | remove SCAN-SCAN
     cloudet photogrammetry <project> import <csv> [--units m] | match [--pair STICKER=POINT …] | compare-centres [--json FILE]
     cloudet evaluate-faces <project> [--phase measure] [--limit-um 100] [--json FILE]
     cloudet reduce <project> --recipe recipe.json [-o geometry.json]
@@ -105,6 +106,10 @@ def build_register_parser() -> argparse.ArgumentParser:
     k.add_argument("--exclude-photogrammetry", metavar="GROUPS", default=None,
                    help="leave these detectors' photogrammetry points out of this run, comma-separated (e.g. ZBOX,ZFR: "
                         "the names' heads less the face letter); '' uses them all. Recorded in transforms.json")
+    k.add_argument("--exclude-edge", metavar="SCAN-SCAN", action="append", default=[],
+                   help="leave this ICP overlap out of this run only (e.g. scan_13-scan_12; repeat for more). The "
+                        "overlaps recorded as left out (cloudet edge-exclusions) are left out anyway. Recorded in "
+                        "transforms.json")
     k.add_argument("--leave-out-undetermined", action="store_true",
                    help="when the kinds used leave some scans undetermined, adjust without them "
                         "(they get no transform); otherwise they are listed and nothing is written")
@@ -831,6 +836,7 @@ def _run_register(argv: list[str]) -> int:
         others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
                                  ("--leave-out-undetermined", args.leave_out_undetermined),
                                  ("--reference", args.reference), ("--check", args.check),
+                                 ("--exclude-edge", args.exclude_edge),
                                  *((f"--no-{k}", getattr(args, f"no_{k}")) for k in ("cones", "stickers", "edges",
                                                                                      "photogrammetry"))) if v]
         if others:
@@ -845,8 +851,17 @@ def _run_register(argv: list[str]) -> int:
         print(f"restored the adjustment of {doc.get('created', '?')} "
               f"({kinds_text(doc)}); the one replaced is kept as previous")
         return 0
+    if args.exclude_edge and not (args.adjust_only or args.force):
+        print("error: --exclude-edge is for an adjustment (with --adjust-only or --force); Check and --report "
+              "follow the adjustment in use", file=sys.stderr)
+        return 1
     if args.check and not (args.adjust_only or args.force):
         return _run_check(project)
+    try:
+        exclude_edges = _edge_exclusions_for_run(project, args.exclude_edge)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     params = load_settings(project).registration
     overrides = {
         key: value
@@ -886,7 +901,7 @@ def _run_register(argv: list[str]) -> int:
                 progress=lambda msg, frac: print(f"[{frac:4.0%}] {msg}", flush=True),
             )
         try:
-            res = adjust_project(project, params, edges)
+            res = adjust_project(project, params, edges, exclude_edges=exclude_edges)
         except UndeterminedScans as e:
             if not args.leave_out_undetermined:
                 print(f"error: with these kinds of observation ({kinds_text({'used_observations': observation_kinds(params)})}) "
@@ -894,7 +909,7 @@ def _run_register(argv: list[str]) -> int:
                       "--leave-out-undetermined adjusts without them.", file=sys.stderr)
                 return 1
             print(f"leaving out {', '.join(e.scans)} (not determined by these kinds of observation)")
-            res = adjust_project(project, params, edges, exclude=e.scans)
+            res = adjust_project(project, params, edges, exclude=e.scans, exclude_edges=exclude_edges)
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -929,6 +944,102 @@ def _run_register(argv: list[str]) -> int:
             return code
     if args.report:
         return _write_register_report(project, params, args.report)
+    return 0
+
+
+def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
+    """The project's recorded overlaps left out, and those of ``--exclude-edge`` for this run (pairs of scans of
+    scans.json; one recorded already is not repeated)."""
+    from cloudet.registration.edge_exclusions import load_edge_exclusions, parse_pair, temporary_exclusions
+    from cloudet.registration.scans import load_scans
+
+    recorded = load_edge_exclusions(project)
+    if not pairs:
+        return recorded
+    scans = load_scans(project)
+    known = {s.id for s in scans.scans} if scans is not None else None
+    have = {e.pair for e in recorded}
+    extra = [e for e in temporary_exclusions(parse_pair(t, known) for t in pairs) if e.pair not in have]
+    _warn_no_edge(project, scans, [e.pair for e in extra])
+    return [*recorded, *extra]
+
+
+def _warn_no_edge(project: Path, scans, pairs) -> None:
+    """Say on stderr when a pair to leave out has no ICP edge in the cache (it then changes nothing)."""
+    from cloudet.registration.edge_exclusions import pair_text
+    from cloudet.registration.edges import load_edges
+
+    edges = load_edges(project, scans)
+    there = {frozenset(p) for p in (edges.records if edges else {})}
+    for p in pairs:
+        if p not in there:
+            print(f"warning: no ICP edge between {pair_text(p)} is computed: leaving it out changes nothing now",
+                  file=sys.stderr)
+
+
+def build_edge_exclusions_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudet edge-exclusions",
+        description="The ICP overlaps left out of the adjustment by a decision, with why and when "
+                    "(registration/excluded_edges.json). Adjust, Check and `cloudet register` leave them out; "
+                    "computing the ICP again does not bring them back. Changes apply at the next Adjust.",
+    )
+    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    sub = p.add_subparsers(dest="action", required=True)
+    sub.add_parser("list", help="the overlaps left out, and whether the adjustment in use left them out")
+    a = sub.add_parser("add", help="record an overlap as left out")
+    a.add_argument("pair", metavar="SCAN-SCAN", help="the two scans, e.g. scan_13-scan_12")
+    a.add_argument("--reason", required=True, help="why it is left out (required)")
+    a.add_argument("--date", default=None, help="the day it was decided (YYYY-MM-DD; default today)")
+    r = sub.add_parser("remove", help="use an overlap again (take it out of the record)")
+    r.add_argument("pair", metavar="SCAN-SCAN", help="the two scans, e.g. scan_13-scan_12")
+    return p
+
+
+def _run_edge_exclusions(argv: list[str]) -> int:
+    from datetime import date as _date
+
+    from cloudet.registration.edge_exclusions import (
+        add_edge_exclusion, exclusions_path, load_edge_exclusions, pair_text, parse_pair, remove_edge_exclusion,
+    )
+    from cloudet.registration.run import edge_exclusions_in_use
+    from cloudet.registration.scans import load_scans
+
+    args = build_edge_exclusions_parser().parse_args(argv)
+    project = Path(args.project_dir)
+    try:
+        scans = load_scans(project)
+        if scans is None:
+            print(f"error: no scans.json in {project}", file=sys.stderr)
+            return 1
+        known = {s.id for s in scans.scans}
+        if args.action == "list":
+            cur = load_edge_exclusions(project)
+            used = edge_exclusions_in_use(project)
+            in_use = {e.pair for e in used} if used is not None else None
+            if not cur:
+                print("no overlap is recorded as left out")
+            for e in cur:
+                mark = "" if in_use is None else ("" if e.pair in in_use else "  (the adjustment in use still uses it)")
+                print(f"{pair_text(e.pair)}  {e.date or '?'}  {e.reason}{mark}")
+            for e in (used or []):
+                if e.pair not in {x.pair for x in cur}:
+                    print(f"{pair_text(e.pair)}  left out by the adjustment in use ({e.reason}), not recorded")
+            return 0
+        a, b = parse_pair(args.pair, known)
+        if args.action == "add":
+            if args.date is not None:
+                _date.fromisoformat(args.date)
+            e = add_edge_exclusion(project, a, b, args.reason, date=args.date)
+            _warn_no_edge(project, scans, [e.pair])
+            print(f"recorded {pair_text(e.pair)} as left out ({e.date}: {e.reason}) in {exclusions_path(project)}; "
+                  "it applies at the next Adjust")
+        else:
+            e = remove_edge_exclusion(project, a, b)
+            print(f"{pair_text(e.pair)} is used again (was: {e.reason}); it applies at the next Adjust")
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1203,6 +1314,9 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "register":
         return _run_register(argv[1:])
+
+    if argv and argv[0] == "edge-exclusions":
+        return _run_edge_exclusions(argv[1:])
 
     if argv and argv[0] == "reduce":
         return _run_reduce(argv[1:])

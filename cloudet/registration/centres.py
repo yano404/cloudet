@@ -68,12 +68,12 @@ def _cones_edges(root: Path, params, markers):
     accepted edges only."""
     from cloudet.registration.adjust import adjust
     from cloudet.registration.markers import MarkerSet
-    from cloudet.registration.run import accepted_edges, held_classes, load_edges
+    from cloudet.registration.run import accepted_edges, exclusions_for, held_classes, load_edges
     from cloudet.registration.scans import load_scans
 
     scans = load_scans(root)
     edges = load_edges(root, scans)
-    use, _status = accepted_edges(edges, params)
+    use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))
     cones = MarkerSet([o for o in markers.observations if o.kind != "sticker"], sigma_mm=markers.sigma_mm)
     a = adjust(scans, cones, use, centers=(edges.centers if edges else None) or None,
                variance_components=params.variance_components, fixed_variance=held_classes(params))

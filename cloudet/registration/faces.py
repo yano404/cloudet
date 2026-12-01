@@ -253,10 +253,9 @@ def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
     (its covariance ×1e-6, held), or None when it uses none, by adjusting again (as the adjustment in
     use). Not used by the reports any more (they read the covariance saved with the adjustment,
     photo_share.py); kept as the independent reference the tests compare that with."""
-    from cloudet.registration.run import adjustment_inputs, held_classes, in_use
+    from cloudet.registration.run import held_classes, inputs_in_use
 
-    used, excluded = in_use(root, params)
-    inp = adjustment_inputs(root, used, exclude=excluded)
+    used, inp = inputs_in_use(root, params)
     if inp.photogrammetry is None:
         return None
     perfect = replace(inp.photogrammetry, covariance=inp.photogrammetry.covariance * 1e-6)
@@ -435,10 +434,9 @@ def _pose_without(root: Path, params, pair: frozenset) -> PoseCovariance:
     """The registration's pose covariance with the accepted edge between the two scans of ``pair``
     left out, everything else as the adjustment in use has it (its kinds of observation, its scans
     left out: :func:`cloudet.registration.run.in_use`)."""
-    from cloudet.registration.run import adjustment_inputs, in_use
+    from cloudet.registration.run import inputs_in_use
 
-    used, excluded = in_use(root, params)
-    inp = adjustment_inputs(root, used, exclude=excluded)
+    used, inp = inputs_in_use(root, params)
     inp.edges = [e for e in inp.edges if frozenset((e.source, e.target)) != pair]
     a = inp.adjust(used)
     return PoseCovariance(a.covariance, a.origin, a.scan_columns, a.transforms)
