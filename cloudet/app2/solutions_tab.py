@@ -95,8 +95,9 @@ class SolutionsTab:
                 continue
             sol = next((r for r in self.sols if r.id == sid), None)
             stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
-            inputs = ("⚠ " + ", ".join(changed)) if stale else ("—" if sol is None else "✓")
-            it = QTreeWidgetItem([solution_label(sid, self.names), uses_text(doc), left_out_text(doc),
+            inputs = ("⚠ " + ", ".join(changed)) if stale else ("—" if sol is None or sol.extra.get("inputs_unknown")
+                                                                 else "✓")
+            it = QTreeWidgetItem([solution_label(sid, self.names), uses_text(doc), left_out_text(doc, sol),
                                   frame_text(doc).replace(" fixed", ""), "in use" if sid == used else "", inputs])
             it.setData(0, Qt.UserRole, sid)
             it.setToolTip(0, f"{sid or 'transforms.json'} · made {str((sol.created if sol else doc.get('created')) or '')[:16]}")
@@ -158,15 +159,16 @@ class SolutionsTab:
         made = str((sol.created if sol else doc.get("created")) or "")[:16].replace("T", " ")
         text = (f"<b>SOLUTION {solution_label(sid, self.names)}</b>" + (" · used by Measure" if used else "")
                 + f"<br>uses {uses_text(doc)} · frame {frame_text(doc)} · σ held: {', '.join(holds) or 'none'}"
-                + f"<br>left out: {left_out_text(doc)}<br>made {made} · "
+                + f"<br>left out: {left_out_text(doc, sol)}<br>made {made} · "
                 + ("<span style='color:#b45309'>⚠ inputs changed since: " + ", ".join(changed) + "</span>" if stale else
-                   ("inputs as it read them ✓" if sol is not None else "made before solutions were recorded")))
+                   ("made before solutions were recorded: its inputs' versions are not known"
+                    if sol is None or sol.extra.get("inputs_unknown") else "inputs as it read them ✓")))
         buttons = []
         if not used and sid != IN_USE:
             buttons.append(("Use in Measure…", lambda: self.ask_use(sid), "Measure (and the current window) use it"))
         if sid != IN_USE:
             buttons.append(("Rename…", lambda: self.ask_rename(sid), "A name for this solution"))
-        if win.can_compare():
+        if win.can_compare() and not win.busy():
             buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
                             lambda: win.compare(), "What differs, how far each scan moved, whether what one leaves "
                                                    "out agrees with it"))
@@ -206,8 +208,10 @@ class SolutionsTab:
         details = ("These will be marked for recomputing: the faces fitted and the quantities built with the solution "
                    "before — Measure is not in the new window yet: the list comes with its stage. In the current "
                    "window's Measure, fit them again.\n\n"
-                   f"{now} stays saved and can be used again (it is also kept as the previous adjustment: Restore in "
-                   "the current window swaps back).")
+                   + (f"{now} has no record: it is kept as a solution first (a row of the list), so it can be used "
+                      "again." if before == "" else
+                      f"{now} stays saved and can be used again (it is also kept as the previous adjustment: Restore "
+                      "in the current window swaps back)."))
         if self.win.run_dialog(LongMessage(self.win, "Use in Measure", text, details, ok="Use in Measure")) \
                 != QDialog.Accepted:
             return
@@ -254,7 +258,7 @@ class CompareView(QWidget):
         for what, a, b in res["differs"] or [("nothing", "", "")]:
             rows.append((what, a, b, ""))
         if res.get("inputs"):
-            rows.append(("inputs read", "", "another version of " + ", ".join(res["inputs"]), ""))
+            rows.append(("inputs read: another version of " + ", ".join(res["inputs"]), "", "", ""))
         head(f"2 · how far each scan moved ({lb} − {la}) · at the scan's centre · largest first")
         for s, um, ur in res["moves"]:
             rows.append((s, "not in it" if um is None else f"{um:.0f} µm · {ur:.0f} µrad", "", ""))

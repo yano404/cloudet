@@ -257,7 +257,7 @@ class TableDialog(QDialog):
         self.world_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             use = QTableWidgetItem("")  # used (fixed / with σ / start only) or not (none: estimated); shown only
-            use.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            use.setFlags(Qt.ItemIsEnabled)  # shown only: not switched here
             use.setCheckState(Qt.Unchecked if r["use"] == "none" else Qt.Checked)
             use.setToolTip(f"world position used as {r['use']}")
             self.world_table.setItem(i, 0, use)

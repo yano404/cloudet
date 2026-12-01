@@ -27,7 +27,7 @@ class FaceReviewView(QWidget):
             b = QPushButton(text)
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=key: self.win.guard(lambda: self.win.scans_tab.review_face(
-                self.face_index, k)))
+                self.face_index, k, self.look)))  # the overlap shown here, not the one chosen since
             row.addWidget(b)
             self.place[key] = b
         row.addStretch()
@@ -49,11 +49,12 @@ class FaceReviewView(QWidget):
         lay.addWidget(self.legend, 2)
         self.face_index = 0
         self.placement = "joint"
+        self.look = None
 
     def show_review(self, look, face_index: int, placement: str, face, gaps, label: str) -> None:
         from cloudet.registration.face_gap import legend_entries, point_section
 
-        self.face_index, self.placement = face_index, placement
+        self.face_index, self.placement, self.look = face_index, placement, look
         for k, b in self.place.items():
             b.setChecked(k == placement)
         f = look.found.faces[face_index]

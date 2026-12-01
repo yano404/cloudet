@@ -46,6 +46,7 @@ class ProjectView:
     reference_checks: list = field(default_factory=list)
     reference_notes: list = field(default_factory=list)
     solutions: list = field(default_factory=list)  # (Solution, stale, checks)
+    solution_notes: list = field(default_factory=list)  # e.g. objects/runs/ left behind
     run_estimate: dict | None = None
     photo_vs_project: dict | None = None
     pick_counts: dict = field(default_factory=dict)  # (scan, group, plane) -> inlier count (refs read from headers)
@@ -242,6 +243,13 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
         v.reference_notes.append(f"markers.json has {len(cones)} cone observations; {same} are the same as here "
                                  f"(1 µm), {len(cones) - same} not here or different")
     # solutions
+    from cloudet.objects.solutions import runs_left_behind
+
+    left = runs_left_behind(root) or (
+        "objects/runs/ is there (made before runs were called solutions): the new window moves it to "
+        "objects/solutions/ when it opens the project" if (Path(root) / "objects" / "runs").is_dir() else "")
+    if left:
+        v.solution_notes.append(left)
     for r in load_solutions(root):
         stale, checks = check_solution(root, r)
         v.solutions.append((r, stale, checks))

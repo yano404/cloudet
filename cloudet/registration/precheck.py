@@ -325,8 +325,8 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
 
 
 def changes(before: PreCheck | None, now: PreCheck) -> dict:
-    """scan -> "176 → 240" where its 1σ moved since the Pre-check before (by 1 µm or more); a scan new or gone is
-    said so. What switching a use did to which scan, and how much."""
+    """scan -> "176 → 240" where its 1σ moved since the Pre-check before (by 1 µm or more), "new" for a scan it did
+    not have (a scan gone is not a row of this one). What switching a use did to which scan, and how much."""
     if before is None or not before.ok or not now.ok:
         return {}
     old = {r.scan: r.t_std_um for r in before.scans}

@@ -24,7 +24,7 @@ from cloudet.objects.model import now
 from cloudet.project.osfiles import glob_files
 
 __all__ = ["INPUTS", "InputCheck", "NAMES_FILE", "Solution", "check_solution", "input_versions", "load_solutions",
-           "migrate_runs", "record_solution", "save_solution", "solutions_dir"]
+           "migrate_runs", "record_solution", "runs_left_behind", "save_solution", "solutions_dir"]
 
 SOLUTION_VERSION = 1
 NAMES_FILE = "names.json"  # the names given to the solutions, in the same folder (not a solution's record)
@@ -60,7 +60,20 @@ def migrate_runs(root: str | Path) -> str:
     if names_old.is_file() and new.is_dir() and not (new / NAMES_FILE).exists():
         os.rename(names_old, new / NAMES_FILE)
         said.append(f"objects/run_names.json → objects/solutions/{NAMES_FILE}")
-    return ("moved once (runs are called solutions now): " + "; ".join(said)) if said else ""
+    if said:
+        return "moved once (runs are called solutions now): " + "; ".join(said)
+    return runs_left_behind(root)
+
+
+def runs_left_behind(root: str | Path) -> str:
+    """What is said when objects/runs/ (or objects/run_names.json) is still there beside objects/solutions/: it is
+    not read (its records were not moved: both folders were there); "" otherwise."""
+    root = Path(root)
+    left = [n for n in ("objects/runs", "objects/run_names.json") if (root / n).exists()]
+    if left and solutions_dir(root).is_dir():
+        return (f"{' and '.join(left)} still there beside objects/solutions/: not read (both were there, nothing "
+                "was moved): move its records into objects/solutions/ by hand")
+    return ""
 
 
 def _digest(path: Path, kind: str) -> str:

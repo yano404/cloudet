@@ -25,7 +25,10 @@ def window(qapp, walls, tmp_path):  # noqa: F811
     shutil.copytree(walls, root)
     save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0)),
                                   Observation("b", "T1", (2100.0, -400.0, 1100.0)),
-                                  Observation("a", "S1", (2101.0, -400.0, 1100.0), kind="sticker")], sigma_mm=0.03))
+                                  Observation("a", "S1", (2101.0, -400.0, 1100.0), kind="sticker"),  # no silver dot
+                                  Observation("a", "S2", (2101.0, -399.0, 1100.3), kind="sticker", normal=(0, 0, 1),
+                                              offset_mm=0.3, face_xyz=(2101.0, -399.0, 1100.0), offset_n=500,
+                                              offset_sigma_mm=0.002)], sigma_mm=0.03))
     save_photogrammetry(root, PhotoSet([PhotoPoint("ZBOXL11", (1.0, 2.0, 3.0)), PhotoPoint("ZBL1D11", (5.0, 2.0, 3.0))]))
     save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("ZBOXL11", "S1", (1.0, 2.0, 3.0), 0.1)],
                                    2.0, unmatched_photo=["ZBL1D11"]))
@@ -101,8 +104,29 @@ def test_a_cone_and_a_sticker_are_switched_in_markers_json(window):
     _tick(w, ("cone", "a", "T1"), True)
     assert {(o.scan, o.marker): o.use for o in load_markers(w.project_root).observations}[("a", "T1")] is True
     w.table.set_kind("sticker")
-    _tick(w, ("sticker", "a", "S1"), False)
-    assert {(o.scan, o.marker): o.use for o in load_markers(w.project_root).observations}[("a", "S1")] is False
+    _tick(w, ("sticker", "a", "S2"), False)  # a sticker with its silver-dot point: switched
+    assert {(o.scan, o.marker): o.use for o in load_markers(w.project_root).observations}[("a", "S2")] is False
+    _tick(w, ("sticker", "a", "S2"), True)
+    assert {(o.scan, o.marker): o.use for o in load_markers(w.project_root).observations}[("a", "S2")] is True
+    from PySide6.QtCore import Qt
+
+    i = _row(w, ("sticker", "a", "S1"))  # without its silver-dot point: read as not used whatever is written
+    assert not (w.table.table.item(i, 0).flags() & Qt.ItemIsUserCheckable)
+    assert "silver-dot" in w.table.table.item(i, 8).text()
+
+
+def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
+    from cloudet.objects.use_switch import set_note, set_use
+    from cloudet.registration.markers import load_markers
+
+    w = window
+    with pytest.raises(ValueError, match="untick it"):
+        set_note(w.project_root, ("sticker", "a", "S2"), "why")
+    set_use(w.project_root, ("sticker", "a", "S2"), False, "glare")  # unticked: its note is kept by Mark's export
+    o = next(o for o in load_markers(w.project_root).observations if o.marker == "S2")
+    assert o.use is False and o.note == "glare"
+    with pytest.raises(ValueError, match="silver-dot"):
+        set_use(w.project_root, ("sticker", "a", "S1"), True)
 
 
 def test_a_photogrammetry_point_is_switched_through_its_pair(window):

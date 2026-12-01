@@ -66,7 +66,7 @@ def set_note(root: str | Path, key: tuple, note: str) -> str:
     if kind == "cone":
         return _set_cone(root, key[1], key[2], use=None, note=str(note))
     if kind == "sticker":
-        return _set_sticker(root, key[1], key[2], use=None, note=str(note))
+        return _set_sticker(root, key[1], key[2], use=None, note=str(note), only_unused=True)
     raise ValueError("this observation's note is set with its use (photogrammetry: the pair's note)")
 
 
@@ -84,7 +84,7 @@ def _set_cone(root, scan: str, name: str, *, use, note) -> str:
     return f"cone {name} in {scan}: " + ("note saved" if use is None else ("used" if use else "left out"))
 
 
-def _set_sticker(root, scan: str, name: str, *, use, note) -> str:
+def _set_sticker(root, scan: str, name: str, *, use, note, only_unused: bool = False) -> str:
     from cloudet.registration.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path
     from cloudet.registration.multiscan import write_markers
 
@@ -96,6 +96,12 @@ def _set_sticker(root, scan: str, name: str, *, use, note) -> str:
     if i is None:
         raise ValueError(f"no sticker {name} in {scan}")
     o = obs[i]
+    if use is True and (not o.has_dot_point() or o.dot_point_error()):
+        raise ValueError(f"sticker {name} in {scan} has no silver-dot point: it is read as not used whatever is "
+                         "written (Mark: Measure marker points)")
+    if only_unused and o.use:
+        raise ValueError(f"sticker {name} in {scan} is used: Mark's next export keeps a note only on a sticker set not "
+                         "used (untick it to give its reason)")
     obs[i] = replace(o, use=o.use if use is None else bool(use), note=o.note if note is None else note)
     if _file_digest(path) != before:
         raise ChangedMeanwhile("markers.json changed while it was read (saved from another window?): nothing written")

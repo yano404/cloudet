@@ -293,6 +293,8 @@ def test_a_project_opened_before_solutions_were_named_so_is_moved_once(tmp_path)
     assert "objects/runs/ → objects/solutions/" in said and "names.json" in said
     assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]  # names.json is not a record
     assert not (tmp_path / "objects" / "runs").exists() and migrate_runs(tmp_path) == ""  # once
+    (tmp_path / "objects" / "runs").mkdir()  # both there: not moved, and said
+    assert "still there beside objects/solutions/" in migrate_runs(tmp_path)
 
 
 def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):

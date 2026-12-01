@@ -303,16 +303,18 @@ class NewWindow(QMainWindow):
         if self.run_dialog(dlg) != QDialog.Accepted:
             return
         try:
-            sol = keep_solution(self.project_root, res, versions, name=dlg.textValue().strip())
+            sol, name_failed = keep_solution(self.project_root, res, versions, name=dlg.textValue().strip())
         except (OSError, ValueError) as e:
             raise UserError(f"not saved: {e}") from e
         self.pending = None  # saved: whatever follows, it is not saved again
         self.selected_solution = sol.id
-        self.status(f"saved solution {solution_label(sol.id, solution_names(self.project_root))}; Measure unchanged "
-                    "— Use in Measure… in the Solutions tab")
         self.solutions_tab.refresh()
         self.summary.fill()
         self.table.fill()
+        if name_failed:
+            raise UserError(f"saved as solution {sol.id}, without a name: {name_failed} (Rename… in the Solutions tab)")
+        self.status(f"saved solution {solution_label(sol.id, solution_names(self.project_root))}; Measure unchanged "
+                    "— Use in Measure… in the Solutions tab")
 
     def busy(self) -> bool:
         return any(k in self.jobs for k in ("adjust", "check", "compare"))
@@ -516,11 +518,10 @@ class NewWindow(QMainWindow):
         it to stop and waits (closeEvent)."""
         from cloudet.app2.jobs import Job
 
-        job = Job(fn, self)
-        self.jobs[name] = job
-
         if name in self.jobs and self.jobs[name].isRunning():
             raise UserError(f"{name} is running already")
+        job = Job(fn, self)
+        self.jobs[name] = job
 
         def finished():
             if self.jobs.get(name) is job:

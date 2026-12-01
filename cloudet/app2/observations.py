@@ -92,10 +92,18 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
             sigma = (f"{o.sigma_mm:g} (file)" if o.sigma_mm is not None else
                      f"{ms.sigma_mm:g} (file default)" if ms.sigma_mm is not None else "— (none)")
         status = "use" if o.use and used else "not used (setting)" if o.use else "left out"
+        switchable, note_editable = True, True
+        if kind == "sticker":
+            # a sticker without its silver-dot point is read as not used whatever the file says: not switched
+            # here (Mark measures it); a used sticker's note is not kept by Mark's next export: written only with
+            # its use unticked (a sticker set not used keeps its note)
+            if not o.has_dot_point() or o.dot_point_error():
+                switchable, status = False, "not used: no silver-dot point (Mark: Measure marker points)"
+            note_editable = not o.use
         in_doc = (o.scan, o.marker) in fitted
         rows.append(ObsRow(kind, short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
-                           _um(f.get("residual_mm")), test, p, use=bool(o.use), switchable=True, note=o.note,
-                           note_editable=True, differs=bool(doc) and in_doc != bool(o.use and used)))
+                           _um(f.get("residual_mm")), test, p, use=bool(o.use), switchable=switchable, note=o.note,
+                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(o.use and used)))
 
     try:
         points = load_photogrammetry(root)

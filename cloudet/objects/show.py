@@ -128,6 +128,8 @@ def format_view(v) -> str:
         w(f"  WARNING {x}")
     w("")
     w("== Solutions")
+    for n in v.solution_notes:
+        w(f"NOTE {n}")
     if v.solutions:
         for r, stale, checks in v.solutions:
             w(f"{r.id} ({r.created}): {'STALE' if stale else 'up to date'}")

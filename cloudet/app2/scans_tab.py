@@ -292,18 +292,23 @@ class ScansTab:
         self.win.set_card("<br>".join(parts), buttons)
         self.win.status(f"overlap {lk.source} → {lk.target}: {n:,} ICP points, {len(f.faces)} faces")
 
-    def review_face(self, k: int, placement: str) -> None:
+    def review_face(self, k: int, placement: str, look=None) -> None:
         """The current window's Review of face ``k`` of the overlap looked at, the scans placed by the joint
         solution or by this overlap alone (reads the clouds around the face: off the UI thread)."""
         from cloudet.app2.overlap_review import face_review
 
-        lk = getattr(self, "look_result", None)
+        lk = look if look is not None else getattr(self, "look_result", None)
         if lk is None or k >= len(lk.found.faces):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
         root, T = Path(self.win.project_root), dict(self.win.transforms)
+        missing = [s for s in (lk.source, lk.target) if s not in T]
+        if missing:
+            raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         label = self.win.run_name()
 
         def done(res):
+            if self.look_result is not lk or self.win.tabs.currentWidget() is not self.page:
+                return  # another overlap or tab chosen meanwhile: not shown under it
             face, gaps, _info = res
             self.win.face_review.show_review(lk, k, placement, face, gaps, f"solution {label}")
             self.win.face_review.setVisible(True)
