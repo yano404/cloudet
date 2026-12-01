@@ -49,6 +49,10 @@ class NewWindow(QMainWindow):
         self.settings = None
         self.transforms: dict = {}
         self.registration_doc: dict | None = None
+        self.precheck_result = None  # the last Pre-check (cloudet.registration.precheck.PreCheck)
+        self.precheck_key = None  # what it was computed for (settings and inputs)
+        self.pending = None  # an adjustment made here, not saved: (RegistrationResult, its doc, input versions)
+        self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE)
@@ -104,7 +108,8 @@ class NewWindow(QMainWindow):
     def _build_register(self) -> QWidget:
         from cloudet.app2.inputs import Inputs
         from cloudet.app2.objects_tab import ObjectsTab
-        from cloudet.app2.panels import ObservationsTable, SummaryPanel
+        from cloudet.app2.panels import ObservationsTable
+        from cloudet.app2.summary import SummaryPanel
         from cloudet.app2.scans_tab import ScansTab
 
         split = QSplitter(Qt.Horizontal)
@@ -145,6 +150,9 @@ class NewWindow(QMainWindow):
         middle.setSizes([430, 220])
         split.addWidget(middle)
         self.summary = SummaryPanel(self)
+        for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
+                         ("Compare…", self.compare)):
+            self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.guard(f))
         split.addWidget(self.summary.widget)
         split.setSizes([320, 620, 280])
         return split
@@ -207,7 +215,7 @@ class NewWindow(QMainWindow):
         self.set_workspace(self.workspace)
         self.on_tab()
 
-    def refresh_from_disk(self) -> None:
+    def refresh_from_disk(self, *, precheck: bool = True) -> None:
         """scans.json, the settings and the registration in use read again: the current window may have changed
         them (both windows open one project). Called when a tab is shown and before each action that uses them;
         nothing of them is kept between actions otherwise."""
@@ -217,6 +225,8 @@ class NewWindow(QMainWindow):
         self.scans = load_scans(self.project_root) or ScanSet()
         self.settings = load_settings(self.project_root, warn=self.status)
         self.reload_registration()
+        if precheck and self.precheck_stale():
+            self.run_precheck()  # a setting or an input changed (in either window): run again (after the running one)
 
     def reload_registration(self) -> None:
         """The registration in use read again (after Adjust in either window, a change of the overlaps)."""
@@ -236,6 +246,169 @@ class NewWindow(QMainWindow):
         self.frame_label.setText(f"  frame: {reference_text(doc) if doc else '—'}")
         self.summary.fill()
         self.table.fill()
+
+    # ---------------------------------------------------------------- the solution shown
+
+    def shown_doc(self) -> tuple[dict | None, str]:
+        """The solution the summary and the table show, and what to call it: an adjustment made here and not
+        saved, else the registration in use."""
+        if self.pending is not None:
+            return self.pending[1], "adjusted, not saved"
+        return self.registration_doc, f"run {self.run_name()}"
+
+    def busy(self) -> bool:
+        return any(k in self.jobs for k in ("adjust", "check"))
+
+    # ---------------------------------------------------------------- settings, Pre-check (R4, R5)
+
+    def set_registration_settings(self, params) -> None:
+        """The settings row changed: saved in the project's settings (read again first: the current window may
+        have changed others), then the Pre-check runs again."""
+        from dataclasses import replace
+
+        from cloudet.project.store import load_settings, save_settings
+
+        settings = load_settings(self.project_root, warn=self.status)
+        if settings.registration == params:
+            return
+        save_settings(self.project_root, replace(settings, registration=params))
+        self.refresh_from_disk()
+        self.status("settings of the next Adjust saved (settings.json); Pre-check runs again")
+        self.run_precheck()
+
+    def _precheck_key(self):
+        from dataclasses import asdict
+
+        from cloudet.objects.runs import input_versions
+
+        v = input_versions(self.project_root)
+        return (repr(sorted(asdict(self.settings.registration).items())),
+                repr(sorted((k, d.get("sha256")) for k, d in v.items() if k != "settings")))
+
+    def precheck_stale(self) -> bool:
+        return self.precheck_result is None or self.precheck_key != self._precheck_key()
+
+    def run_precheck(self) -> None:
+        """Pre-check off the UI thread (about the time of an Adjust): one at a time; asked again while it runs, it
+        runs again after with what is then on the disk."""
+        from cloudet.registration.precheck import precheck
+
+        if self.project_root is None:
+            return
+        if "precheck" in self.jobs:
+            self._precheck_again = True
+            return
+        self._precheck_again = False
+        self.refresh_from_disk(precheck=False)
+        root, params, key = self.project_root, self.settings.registration, self._precheck_key()
+        self.summary.precheck_line.setText("Pre-check: running …")
+        self._start("precheck", lambda _c: precheck(root, params), lambda r: self._prechecked(r, key))
+
+    def _prechecked(self, result, key) -> None:
+        self.precheck_result, self.precheck_key = result, key
+        self.status(result.summary())
+        if getattr(self, "_precheck_again", False):
+            self.run_precheck()
+        if self.centre.currentWidget() is getattr(self, "precheck_view", None):
+            self.precheck_view.show_result(result, self.settings.registration)
+        self.summary.fill()
+
+    def show_precheck(self) -> None:
+        """Pre-check pressed: its table in the middle (R4), computed again."""
+        from cloudet.app2.precheck_view import PrecheckView
+
+        if getattr(self, "precheck_view", None) is None:
+            self.precheck_view = PrecheckView(self)
+        self.show_centre(self.precheck_view)
+        if self.precheck_result is not None:
+            self.precheck_view.show_result(self.precheck_result, self.settings.registration)
+        self.run_precheck()
+
+    # ---------------------------------------------------------------- Adjust, Check
+
+    def adjust(self) -> None:
+        """The joint adjustment with the settings row's settings: the current computation as it is
+        (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
+        from cloudet.objects.runs import input_versions
+        from cloudet.registration.results import adjust_project
+
+        self.refresh_from_disk()
+        if self.precheck_stale() or not self.precheck_result.ok:
+            raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if self.precheck_stale()
+                                                   else self.precheck_result.reason))
+        root, params = self.project_root, self.settings.registration
+        versions = input_versions(root)  # taken when the inputs are read: a change meanwhile is seen later
+
+        def done(res):
+            from datetime import datetime, timezone
+
+            from cloudet.registration.results import registration_doc
+
+            doc = registration_doc(res)
+            self.pending = (res, doc, versions)
+            self.status(f"adjusted (not saved) · {len(res.adjustment.scans)} scans · "
+                        f"{doc['used_observations']}".replace("'", ""))
+            self.pending_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            self.summary.fill()
+            self.table.fill()
+
+        self._start("adjust", lambda _c: adjust_project(root, params, save=False), done)
+
+    def check_target(self):
+        """What Check checks: the registration in use (its transforms.json); None without one."""
+        return "" if self.registration_doc is not None and self.pending is None else None
+
+    def check(self) -> None:
+        """The exact leave-one-out diagnosis (each observation left out, adjusted again, VCE again) of the solution
+        shown; the solution is unchanged; saved with its id (leave_one_out.json). Cancelled by closing."""
+        from cloudet.registration.loo import leave_one_out
+
+        if self.check_target() is None:
+            raise UserError("Check checks a saved solution: save the adjustment first")
+        self.refresh_from_disk()
+        root, params = self.project_root, self.settings.registration
+
+        def done(res):
+            if res is None:
+                self.status("check cancelled: nothing saved")
+                return
+            n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values() if t["p"] < 0.01)
+            self.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < 0.01 · saved "
+                        "in leave_one_out.json with the solution's id")
+            self.reload_registration()
+
+        self._start("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled,
+                                                             progress=lambda m, f: None), done)
+
+    def can_compare(self) -> bool:
+        return False
+
+    def compare(self) -> None:
+        raise UserError("Compare comes with the runs (Runs tab)")
+
+    def _start(self, name: str, fn, done) -> None:
+        """``fn(cancelled)`` off the UI thread; ``done(result)`` on it (an error is said). Closing the window asks
+        it to stop and waits (closeEvent)."""
+        from cloudet.app2.jobs import Job
+
+        job = Job(fn, self)
+        self.jobs[name] = job
+
+        def finished():
+            self.jobs.pop(name, None)
+            if self.closed:
+                return
+            if job.error is not None:
+                self.summary.sync_buttons()
+                if name == "precheck":
+                    self.summary.precheck_line.setText(f"Pre-check failed: {job.error}")
+                raise UserError(f"{name}: {job.error}") from job.error
+            done(job.result)
+
+        job.finished.connect(lambda: self.guard(finished))
+        job.finished.connect(job.deleteLater)
+        job.start()
+        self.summary.sync_buttons()
 
     def run_name(self) -> str:
         from cloudet.objects.runs import load_runs
@@ -299,7 +472,7 @@ class NewWindow(QMainWindow):
         from cloudet.ui.workers import Worker
 
         self.closed = True
-        workers = self.findChildren(Worker)
+        workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:
             w.stop()
         for w in workers:

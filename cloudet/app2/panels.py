@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-__all__ = ["CLASS_WORDS", "ObservationsTable", "SummaryPanel", "summary_lines"]
+__all__ = ["CLASS_WORDS", "ObservationsTable", "summary_lines"]
 
 CLASS_WORDS = {"markers": "cones", "markers:sticker": "stickers", "markers:sticker:normal": "sticker normal",
                "markers:sticker:tangent": "sticker in-plane", "edges": "ICP overlaps",
@@ -45,47 +45,6 @@ def summary_lines(doc: dict | None, n_excluded_recorded: int = 0) -> tuple[list[
     sol.append("weights: variance components estimated" if vce else "weights: as given")
     w = [f"{CLASS_WORDS.get(k, k)} {c['weight_scale']:.3f}" for k, c in (doc.get("classes") or {}).items()]
     return sol, w
-
-
-class SummaryPanel:
-    def __init__(self, win):
-        self.win = win
-        self.widget = QWidget()
-        lay = QVBoxLayout(self.widget)
-        lay.setContentsMargins(4, 0, 0, 0)
-        head = QLabel("<b>REGISTRATION</b>")
-        lay.addWidget(head)
-        row = QHBoxLayout()
-        for text in ("Pre-check", "Adjust", "Check", "Compare…"):
-            b = QPushButton(text)
-            b.setEnabled(False)
-            b.setToolTip("A later stage of the new window (use the current window's Registration dock for now)")
-            row.addWidget(b)
-        lay.addLayout(row)
-        self.solution = QLabel("")
-        self.solution.setObjectName("card")
-        self.solution.setWordWrap(True)
-        lay.addWidget(self.solution)
-        self.weights = QLabel("")
-        self.weights.setObjectName("card")
-        self.weights.setWordWrap(True)
-        lay.addWidget(self.weights)
-        later = QLabel("② network and ③ findings: a later stage")
-        later.setObjectName("muted")
-        lay.addWidget(later)
-        lay.addStretch()
-
-    def fill(self) -> None:
-        from cloudet.registration.edge_exclusions import load_edge_exclusions
-
-        try:
-            n = len(load_edge_exclusions(self.win.project_root))
-        except (OSError, ValueError):
-            n = 0
-        sol, w = summary_lines(self.win.registration_doc, n)
-        self.solution.setText("<b>1 · SOLUTION</b><br>" + "<br>".join(sol))
-        self.weights.setText("<b>4 · WEIGHTS</b> (detail)<br>weight scale per type (= 1 / variance factor)<br>"
-                             + " · ".join(w) if w else "<b>4 · WEIGHTS</b><br>—")
 
 
 class ObservationsTable:
@@ -166,16 +125,16 @@ class ObservationsTable:
         from cloudet.app2.observations import TEST_NOTE, observation_rows
 
         win = self.win
-        doc = win.registration_doc
         if win.project_root is None or win.settings is None:
             return
+        doc, label = win.shown_doc()
         try:
             rows = observation_rows(win.project_root, win.settings.registration, doc, scans=win.scans)
         except (OSError, ValueError) as e:
             rows = []
             win.status(f"the observations cannot be read: {e}")
         self.rows = [r for r in rows if self.kind is None or r.kind == self.kind]
-        what = (f"run {win.run_name()} · residuals of the fit · test: Baarda, weights kept" if doc else
+        what = (f"{label} · residuals of the fit · test: Baarda, weights kept" if doc else
                 "not adjusted: the inputs only (residual and test empty)")
         n_use = sum(1 for r in self.rows if r.status == "use")
         self.caption.setText(f"{what} · {len(self.rows)} rows, {n_use} used · {TEST_NOTE}")

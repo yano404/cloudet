@@ -193,7 +193,7 @@ class ScansTab:
             e = add_edge_exclusion(self.win.project_root, *pair, reason)
         except (OSError, ValueError) as err:
             raise UserError(f"not left out: {err}") from err
-        self._changed(f"overlap {'–'.join(e.scans)} left out ({e.reason}) — press Adjust")
+        self._changed(f"overlap {'–'.join(e.scans)} left out ({e.reason}) — Pre-check runs again")
 
     def include(self, pair) -> None:
         from cloudet.registration.edge_exclusions import remove_edge_exclusion
@@ -202,7 +202,7 @@ class ScansTab:
             e = remove_edge_exclusion(self.win.project_root, *pair)
         except (OSError, ValueError) as err:
             raise UserError(f"not used again: {err}") from err
-        self._changed(f"overlap {'–'.join(e.scans)} used again — press Adjust")
+        self._changed(f"overlap {'–'.join(e.scans)} used again — Pre-check runs again")
 
     def _changed(self, msg: str) -> None:
         self.win.refresh_from_disk()
@@ -235,7 +235,7 @@ class ScansTab:
         if w.error is not None:
             raise UserError(f"overlaps not computed: {w.error}")
         self.refresh()
-        self.win.status(f"overlaps computed: {len(w.result.records)} pairs — press Adjust")
+        self.win.status(f"overlaps computed: {len(w.result.records)} pairs — Pre-check runs again")
 
     # ---------------------------------------------------------------- R3
 

@@ -30,6 +30,7 @@ __all__ = [
     "has_previous",
     "load_previous",
     "restore_previous",
+    "registration_doc",
     "save_registration",
 ]
 
@@ -271,10 +272,9 @@ def saved_test(t) -> dict | None:
     return None if t is None else t.to_doc()
 
 
-def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
-    """Write ``transforms.json`` and ``covariance.npz`` (``name``: the
-    ``_<name>`` pair kept for comparison; the registration in use is unchanged)."""
-    root = Path(root)
+def registration_doc(res: RegistrationResult) -> dict:
+    """The adjustment as ``transforms.json`` holds it (without its ``adjustment_id``, which a save gives): what a
+    window shows of an adjustment not saved, and what :func:`save_registration` writes."""
     a = res.adjustment
     used = {(e.source, e.target): e for e in a.edges}
     doc = {
@@ -324,6 +324,15 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     }
     if a.photogrammetry is not None:
         doc["photogrammetry"] = a.photogrammetry.to_doc()
+    return doc
+
+
+def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
+    """Write ``transforms.json`` and ``covariance.npz`` (``name``: the
+    ``_<name>`` pair kept for comparison; the registration in use is unchanged)."""
+    root = Path(root)
+    a = res.adjustment
+    doc = registration_doc(res)
     # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
     # readers across files refuse a mix left by a save cut short).
     from cloudet.registration.photo_share import perfect_photogrammetry_covariance
