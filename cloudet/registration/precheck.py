@@ -11,6 +11,7 @@ directions its information holds (as weighted in the solution: δ included, the 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,14 +22,7 @@ from cloudet.registration.adjust import UndeterminedScans
 from cloudet.registration.inputs import adjustment_inputs
 from cloudet.registration.stickers import STICKER_CLASS
 
-__all__ = ["WEAK_UM", "HELD_RATIO", "OverlapHold", "PreCheck", "ScanTies", "axis_text", "precheck"]
-
-# A scan whose largest translation 1σ is above WEAK_UM is called weak (the layout design's examples: 126–164 µm).
-# An overlap's translation direction whose 1σ is more than HELD_RATIO times its best direction's is "not held" by
-# it (its information is all relative: δ, the overlap-wide error, bounds every direction). Both are choices.
-WEAK_UM = 100.0
-HELD_RATIO = 3.0
-
+__all__ = ["OverlapHold", "PreCheck", "ScanTies", "axis_text", "cone_text", "precheck"]
 
 def axis_text(v) -> str:
     """A direction as its axis when it is near one (X, -Y, …), else its components."""
@@ -49,22 +43,70 @@ class ScanTies:
     world: str  # "the reference (fixed)" | "directly · photogrammetry (n stickers)" | "via scan_x (k hops)" | "not tied"
     links: dict = field(default_factory=dict)  # kind -> sorted other scans
     hops: int | None = None
-    t_std_um: float | None = None  # largest translation 1σ
+    t_std_um: float | None = None  # largest translation 1σ at the scan's centre (None: the fixed scan)
     t_dir: str = ""
     r_std_urad: float | None = None
-
-    @property
-    def weak(self) -> bool:
-        return self.t_std_um is not None and self.t_std_um > WEAK_UM
+    cones: list = field(default_factory=list)  # (cone, the other scans observing it)
+    overlaps: list = field(default_factory=list)  # the other scan of each overlap used
+    left_out: list = field(default_factory=list)  # the other scan of each overlap left out by a decision
 
     def links_text(self) -> str:
-        parts = []
-        for kind in ("cones", "stickers", "overlaps", "photogrammetry"):
-            others = self.links.get(kind)
-            if others:
-                names = ", ".join(o.replace("scan_", "") for o in others) if len(others) <= 5 else f"{len(others)} scans"
-                parts.append(f"{kind} ({names})")
-        return " · ".join(parts) or "nothing"
+        """What links it to other scans: the cones (IDs and the scans they are shared with), the overlaps (and
+        those left out), the scans the photogrammetry ties it to. Stickers shared are not listed."""
+        parts = [("cones " + cone_text(self.cones)) if self.cones else "no cone"]
+        if self.overlaps:
+            parts.append(("overlap " if len(self.overlaps) == 1 else "overlaps ")
+                         + ", ".join(_pair(self.scan, o) for o in self.overlaps))
+        else:
+            parts.append("no overlap")
+        parts += [f"overlap {_pair(self.scan, o)} left out" for o in self.left_out]
+        ph = self.links.get("photogrammetry")
+        if ph:
+            parts.append("photogrammetry with " + (", ".join(_short(o) for o in ph) if len(ph) <= 4
+                                                  else f"{len(ph)} scans"))
+        return " · ".join(parts)
+
+
+def _short(s: str) -> str:
+    return s.replace("scan_", "")
+
+
+def scan_order(s: str):
+    """By the number, then the letters: scan_1a, scan_1b, scan_2, …, scan_14."""
+    m = re.match(r"^(.*?)(\d+)(\D*)$", s)
+    return (m.group(1), int(m.group(2)), m.group(3)) if m else (s, -1, "")
+
+
+def _pair(a: str, b: str) -> str:
+    a, b = sorted((a, b), key=scan_order)
+    return f"{_short(a)}–{_short(b)}"
+
+
+def cone_text(cones) -> str:
+    """Cones as runs of IDs with the scans they are shared with: "T16–T18 (3), T19 (5, 6)"."""
+    by_partner: dict[tuple, list[str]] = {}
+    for name, partners in cones:
+        by_partner.setdefault(tuple(partners), []).append(name)
+
+    def key(n):
+        m = re.match(r"^(.*?)(\d+)$", n)
+        return (m.group(1), int(m.group(2))) if m else (n, -1)
+
+    out = []
+    for partners, names in sorted(by_partner.items(), key=lambda kv: key(min(kv[1], key=key))):
+        names = sorted(names, key=key)
+        runs, cur = [], [names[0]]
+        for n in names[1:]:
+            (pa, ia), (pb, ib) = key(cur[-1]), key(n)
+            if pa == pb and ia >= 0 and ib == ia + 1:
+                cur.append(n)
+            else:
+                runs.append(cur)
+                cur = [n]
+        runs.append(cur)
+        ids = ", ".join(r[0] if len(r) == 1 else f"{r[0]}–{r[-1]}" for r in runs)
+        out.append(f"{ids} ({', '.join(_short(p) for p in partners)})")
+    return ", ".join(out)
 
 
 @dataclass
@@ -72,51 +114,40 @@ class OverlapHold:
     source: str
     target: str
     sigmas_um: tuple  # translation 1σ along its three principal directions, smallest first
-    directions: tuple  # the directions (unit vectors, the target's exported frame)
-
-    def held(self) -> int:
-        return sum(1 for s in self.sigmas_um if s <= HELD_RATIO * self.sigmas_um[0])
+    faces: list = field(default_factory=list)  # (label, normal hint, share of the overlap's points)
+    holds: list = field(default_factory=list)  # (face label, 1σ along its normal, µm)
+    weakest: tuple = ("", 0.0)  # (where, 1σ µm)
+    why_no_faces: str = ""
 
     def text(self) -> str:
-        sig = " / ".join(f"{s:.0f}" for s in self.sigmas_um)
-        weak = [f"{axis_text(d)}" for s, d in zip(self.sigmas_um, self.directions) if s > HELD_RATIO * self.sigmas_um[0]]
-        if not weak:
-            return f"3 directions (1σ {sig} µm)"
-        return f"{3 - len(weak)} direction(s); not held: {', '.join(weak)} (1σ {sig} µm)"
+        """By the faces it rests on: what it holds, where it is weakest (1σ as weighted; no mark)."""
+        if not self.faces:
+            return (f"no faces found ({self.why_no_faces}) · weakest {self.weakest[0]} (1σ {self.weakest[1]:.0f} µm) · "
+                    f"1σ along its three directions {' / '.join(f'{s:.0f}' for s in self.sigmas_um)} µm")
+        faces = ", ".join(f"{lb} {hint}, {share:.0%}" for lb, hint, share in self.faces)
+        holds = ", ".join(f"normal of {lb} (1σ {sg:.0f} µm)" for lb, sg in self.holds)
+        return f"holds: {holds} · weakest: {self.weakest[0]} (1σ {self.weakest[1]:.0f} µm) · faces: {faces}"
 
 
 @dataclass
 class PreCheck:
     ok: bool
     reason: str  # why Adjust is stopped ("" when ok)
-    scans: list = field(default_factory=list)  # ScanTies
+    scans: list = field(default_factory=list)  # ScanTies, largest 1σ first
     overlaps: list = field(default_factory=list)  # OverlapHold
     undetermined: tuple = ()
     reference: str = ""
     weights: dict = field(default_factory=dict)  # the weight scales the 1σ were computed with
 
-    def weak_scans(self) -> list:
-        return [s for s in self.scans if s.weak]
+    def largest(self, k: int = 3) -> list:
+        return [r for r in self.scans if r.t_std_um is not None][:k]
 
     def summary(self) -> str:
         if not self.ok:
             return f"Pre-check: not determined — {self.reason}"
-        weak_o = [o for o in self.overlaps if o.held() < 3]
-        return (f"Pre-check: all {len(self.scans)} scans determined · {len(self.weak_scans())} weak scan(s) "
-                f"(1σ > {WEAK_UM:.0f} µm) · {len(weak_o)} overlap(s) with a direction not held")
-
-
-def _schur_t(H: np.ndarray) -> np.ndarray:
-    """The translation block of a 6 × 6 information (ω, t) with the rotation marginalised."""
-    Hrr, Hrt, Htt = H[:3, :3], H[:3, 3:], H[3:, 3:]
-    return Htt - Hrt.T @ np.linalg.pinv(Hrr) @ Hrt
-
-
-def _overlap_hold(e, weight_scale: float) -> OverlapHold:
-    w, v = np.linalg.eigh(_schur_t(np.asarray(e.information, float)) * weight_scale)
-    sig = [float(np.sqrt(1.0 / x)) * 1e3 if x > 0 else float("inf") for x in w]
-    order = np.argsort(sig)
-    return OverlapHold(e.source, e.target, tuple(sig[i] for i in order), tuple(v[:, i] for i in order))
+        top = self.largest(1)
+        return (f"Pre-check: all {len(self.scans)} scans determined"
+                + (f" · largest 1σ {top[0].scan} {top[0].t_std_um:.0f} µm" if top else ""))
 
 
 def _links(inp) -> dict:
@@ -162,21 +193,83 @@ def _photo_stickers(inp) -> dict:
     return out
 
 
-def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclude_edges=None) -> PreCheck:
-    """The next Adjust's network checked (see the module docstring): nothing is saved."""
+def _cones_of(inp) -> dict:
+    """scan -> [(cone, the other enabled scans observing it)]."""
+    enabled = {s.id for s in inp.scans.enabled()}
+    seen: dict[str, set] = {}
+    for o in inp.markers.observations if inp.markers is not None else ():
+        if o.use and o.kind != STICKER_CLASS and o.scan in enabled:
+            seen.setdefault(o.marker, set()).add(o.scan)
+    out: dict[str, list] = {}
+    for name, scans in seen.items():
+        for s in scans:
+            if scans - {s}:
+                out.setdefault(s, []).append((name, sorted(scans - {s}, key=scan_order)))
+    return out
+
+
+def _faces_for(root, inp, params, face_cache, clouds):
+    """pair -> (faces, why none) for each overlap used: R3's faces of its thinned clouds (cached ones only)."""
+    import hashlib
+
+    from cloudet.registration.overlap_faces import cached_thinned_cloud, overlap_faces
+
+    by_id = {s.id: s for s in inp.scans.scans}
+    out = {}
+    for e in inp.edges:
+        key = (e.source, e.target, float(params.voxel_mm), float(params.overlap_mm),
+               hashlib.sha256(np.asarray(e.transform, float).tobytes()).hexdigest())
+        if face_cache is not None and key in face_cache:
+            out[(e.source, e.target)] = face_cache[key]
+            continue
+        for s in (e.source, e.target):
+            if s not in clouds:
+                clouds[s] = cached_thinned_cloud(root, by_id[s], params.voxel_mm)
+        if clouds[e.source] is None or clouds[e.target] is None:
+            out[(e.source, e.target)] = ([], "the thinned clouds are not cached: Compute overlaps makes them")
+            continue
+        faces = overlap_faces(clouds[e.source], clouds[e.target], e.transform, overlap_mm=float(params.overlap_mm))
+        res = (faces, "" if faces else "no planar patch in common: the overlap rests on curved or small surfaces")
+        out[(e.source, e.target)] = res
+        if face_cache is not None:
+            face_cache[key] = res
+    return out
+
+
+def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclude_edges=None,
+             face_cache: dict | None = None) -> PreCheck:
+    """The next Adjust's network checked (see the module docstring): nothing is saved. ``face_cache``: the
+    overlaps' faces found before (kept by the caller across runs: they depend on the ICP result only)."""
+    from cloudet.registration.overlap_faces import directions
+
     try:
         inp = adjustment_inputs(root, params, edges, exclude_edges=exclude_edges)
     except (OSError, ValueError) as e:
         return PreCheck(False, str(e))
     links = _links(inp)
     stickers = _photo_stickers(inp)
+    cones = _cones_of(inp)
+    used = {}
+    for e in inp.edges:
+        used.setdefault(e.source, []).append(e.target)
+        used.setdefault(e.target, []).append(e.source)
+    left = {}
+    for x in inp.edge_exclusions:
+        a, b = sorted(x.scans)
+        left.setdefault(a, []).append(b)
+        left.setdefault(b, []).append(a)
     datum = inp.photogrammetry_datum
     ref = "photogrammetry (world)" if datum else next((f"{s.id} fixed" for s in inp.scans.enabled() if s.fixed), "?")
+
+    def ties(s, world, **kw):
+        return ScanTies(s, world, {k: sorted(v) for k, v in links.get(s, {}).items()}, cones=cones.get(s, []),
+                        overlaps=sorted(used.get(s, []), key=scan_order),
+                        left_out=sorted(left.get(s, []), key=scan_order), **kw)
+
     try:
         a = inp.adjust(params)
     except UndeterminedScans as e:
-        rows = [ScanTies(s, "not tied" if s in e.scans else "?", {k: sorted(v) for k, v in links.get(s, {}).items()})
-                for s in (x.id for x in inp.scans.enabled())]
+        rows = [ties(s, "not tied" if s in e.scans else "?") for s in (x.id for x in inp.scans.enabled())]
         return PreCheck(False, str(e), rows, [], tuple(e.scans), ref)
     except ValueError as e:
         return PreCheck(False, str(e), reference=ref)
@@ -193,9 +286,14 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
             near = sorted(o for kind in links.get(s, {}).values() for o in kind if hops.get(o) == hops[s] - 1)
             k = hops[s] - base
             world = (f"via {near[0]}" if near else "via other scans") + (f" ({k} hops)" if k > 1 else "")
-        rows.append(ScanTies(s, world, {k: sorted(v) for k, v in links.get(s, {}).items()}, hops[s],
-                             None if d.fixed and not datum else d.translation_std_max_mm * 1e3,
-                             axis_text(d.translation_weak_direction), d.rotation_std_max_rad * 1e6))
+        rows.append(ties(s, world, hops=hops[s], t_std_um=None if d.fixed and not datum else d.translation_std_max_mm * 1e3,
+                         t_dir=axis_text(d.translation_weak_direction), r_std_urad=d.rotation_std_max_rad * 1e6))
+    rows.sort(key=lambda r: (r.t_std_um is None, -(r.t_std_um or 0.0)))  # largest 1σ first, the fixed scan last
     w = {k: c.weight_scale for k, c in a.classes.items()}
-    holds = [_overlap_hold(e, w.get("edges", 1.0)) for e in inp.edges]
+    faces = _faces_for(root, inp, params, face_cache, {})
+    holds = []
+    for e in inp.edges:
+        fs, why = faces[(e.source, e.target)]
+        d = directions(e.information, w.get("edges", 1.0), fs, to_world=a.transforms.get(e.target))
+        holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
     return PreCheck(True, "", rows, holds, (), ref, w)

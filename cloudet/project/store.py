@@ -230,6 +230,36 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
     return path
 
 
+SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers")
+
+
+def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
+                          warn=print) -> CloudetSettings:
+    """Put on settings.json, as it is now (read just before), only the fields that differ between ``before``
+    and ``after`` (what this writer changed): two windows may have one project open, and what the other saved
+    is kept. Returns what was written."""
+    from dataclasses import fields, replace
+
+    now = load_settings(project_dir, warn=warn)
+    out = {}
+    for sec in SETTINGS_SECTIONS:
+        b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
+        changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
+        out[sec] = replace(n, **changed) if changed else n
+    merged = CloudetSettings(**out)
+    save_settings(project_dir, merged)
+    return merged
+
+
+def save_settings_sections(project_dir: str | Path, settings: CloudetSettings, sections, warn=print) -> Path:
+    """Put the whole of ``sections`` of ``settings`` on settings.json as it is now (read just before); the other
+    sections stay as the file has them (another window may have saved them)."""
+    from dataclasses import replace
+
+    now = load_settings(project_dir, warn=warn)
+    return save_settings(project_dir, replace(now, **{sec: getattr(settings, sec) for sec in sections}))
+
+
 def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
     if not path.exists():

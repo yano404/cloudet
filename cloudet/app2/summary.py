@@ -50,11 +50,9 @@ def single_tests(doc: dict) -> list[tuple[str, str, float]]:
 
 
 def network_lines(doc: dict | None, pc=None) -> list[str]:
-    """② the network: the global test of the solution and its weak scans (1σ), the overlaps' weak directions of
-    the last Pre-check."""
+    """② the network: the global test of the solution and its three largest 1σ (scan centres; no mark of "weak":
+    the goal is judged on the measured quantities in Measure)."""
     from scipy.stats import chi2
-
-    from cloudet.registration.precheck import WEAK_UM
 
     if not doc:
         return ["no solution yet"]
@@ -66,27 +64,16 @@ def network_lines(doc: dict | None, pc=None) -> list[str]:
         vce = (doc.get("params") or {}).get("variance_components")
         lines.append(f"Global test: χ² / dof {total / red:.3f} ({total:.1f} / {red:.1f}), p {chi2.sf(total, red):.2g}"
                      + (" — weights estimated (VCE): ≈ 1 by construction" if vce else ""))
-    weak = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
-                   if d.get("translation_std_max_mm", 0.0) * 1e3 > WEAK_UM), key=lambda x: -x[1])
-    if weak:
-        lines.append(f"Weak scans (1σ > {WEAK_UM:.0f} µm): " + ", ".join(f"{s.replace('scan_', '')}: {v:.0f}"
-                                                                         for s, v in weak) + " µm")
-    else:
-        lines.append(f"Weak: none (every scan's 1σ ≤ {WEAK_UM:.0f} µm)")
-    if pc is not None and pc.ok:
-        held = [o for o in pc.overlaps if o.held() < 3]
-        if held:
-            lines.append("Weak directions (Pre-check): " + "; ".join(
-                f"overlap {o.source.replace('scan_', '')}–{o.target.replace('scan_', '')}" for o in held[:4])
-                + (f" … ({len(held)})" if len(held) > 4 else ""))
+    top = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
+                  if not d.get("fixed")), key=lambda x: -x[1])[:3]
+    if top:
+        lines.append("Largest 1σ: " + " · ".join(f"{s} {v:.0f}" for s, v in top) + " µm")
     return lines
 
 
 def findings_lines(doc: dict | None, pc=None) -> list[str]:
     """③ FINDINGS: single observations (Baarda's test, weights kept), face / object disagreements (no computation
-    in cloudet yet: the next stage), weak geometry."""
-    from cloudet.registration.precheck import WEAK_UM
-
+    in cloudet yet: the next stage). The geometry is in ② and the Pre-check (1σ, largest first), not counted."""
     if not doc:
         return ["no solution yet"]
     tests = single_tests(doc)
@@ -99,10 +86,6 @@ def findings_lines(doc: dict | None, pc=None) -> list[str]:
         lines.append(f"&nbsp;&nbsp;… {len(some) - 8} more (the table, sorted by p)")
     lines.append("<b>Face / object disagreements</b> (LLP vs photogrammetry, leave-out): the next stage — cloudet "
                  "has no such computation yet")
-    n_weak = sum(1 for d in (doc.get("scans") or {}).values() if d.get("translation_std_max_mm", 0.0) * 1e3 > WEAK_UM)
-    n_dir = sum(1 for o in pc.overlaps if o.held() < 3) if pc is not None and pc.ok else None
-    lines.append(f"<b>Weak geometry</b>: {n_weak} scans" + (f", {n_dir} overlaps (Pre-check)" if n_dir is not None
-                                                            else ""))
     return lines
 
 

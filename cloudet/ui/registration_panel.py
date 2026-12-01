@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.project.store import RegistrationParams, save_settings
+from cloudet.project.store import RegistrationParams
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.workers import Worker
 from cloudet.registration.run import (
@@ -956,6 +956,7 @@ class RegistrationPanel:
     # ------------------------------------------------------------------ settings form
 
     def _rg_write_form(self, params: RegistrationParams) -> None:
+        self._rg_form_base = params  # what a save measures the user's changes from
         for name, box in self.rg_inputs.items():
             box.blockSignals(True)
             v = getattr(params, name)
@@ -1031,10 +1032,23 @@ class RegistrationPanel:
         now = asdict(self._rg_params())
         return any(used[k] != now[k] for k in used.keys() & now.keys() if k not in NOT_AT_ADJUST)
 
+    # the registration settings the form was last filled with or saved: what the user changed is measured from it
+    _rg_form_base: RegistrationParams | None = None
+
     def _rg_save_params(self, params: RegistrationParams) -> None:
-        if params != self.win.settings.registration:
-            self.win.settings.registration = params
-            save_settings(self.win.project_root, self.win.settings)
+        """Save the form's settings: only the fields changed in the form go on settings.json as it is now (the
+        new window may have saved others, e.g. its Use / Hold / Frame row: they are kept)."""
+        from dataclasses import replace as dc_replace
+
+        from cloudet.project.store import save_settings_changes
+
+        base = self._rg_form_base or self.win.settings.registration
+        if params == base:
+            return
+        merged = save_settings_changes(self.win.project_root, dc_replace(self.win.settings, registration=base),
+                                       dc_replace(self.win.settings, registration=params), warn=self.win.status)
+        self._rg_form_base = params
+        self.win.settings.registration = merged.registration
 
     def _rg_on_form_changed(self) -> None:
         # The settings live in one place: the form commits them as they change.

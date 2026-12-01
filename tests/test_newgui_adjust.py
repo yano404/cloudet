@@ -139,8 +139,11 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     assert w.centre.currentWidget() is w.precheck_view
     t = w.precheck_view.table
     cells = [t.item(i, 0).text() for i in range(t.rowCount())]
-    assert cells[:3] == ["a", "b", "c"] and "overlaps" in cells
-    assert "Adjust may run" in w.precheck_view.foot.text()
+    assert set(cells[:3]) == {"a", "b", "c"} and cells[2] == "a" and "overlaps" in cells  # largest 1σ first
+    assert t.horizontalHeaderItem(1).text() == "1σ µm" and t.item(2, 1).text() == ""  # the fixed scan: none
+    assert "Adjust can run" in w.precheck_view.head.text()
+    i = cells.index("a–b")
+    assert t.item(i, 3).text().startswith("holds: normal of face A")
 
 
 def test_closing_during_adjust_waits_for_it(qapp, project):
@@ -169,7 +172,8 @@ def test_findings_list_the_single_tests_by_p():
     f = findings_lines(doc)
     assert "p &lt; 0.01: 2 (p &lt; 0.05: 3) of 4 tested" in f[0]
     n = network_lines(doc)
-    assert n[0].startswith("Global test: χ² / dof 1.111") and "4: 214 µm" in n[1]
+    assert n[0].startswith("Global test: χ² / dof 1.111") and n[1] == "Largest 1σ: scan_4 214 · scan_2 40 µm"
+    assert not any("Weak" in line for line in f)  # no count of weak geometry
 
 
 # ---------------------------------------------------------------------- runs (R8, R9)
@@ -411,3 +415,60 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted
     with np.load(covariance_path(w.project_root)) as z:
         assert str(z["adjustment_id"]) == doc["adjustment_id"] == new_id  # one whole solution: the run's
     assert (w.project_root / "registration" / "previous" / "transforms.json").is_file()
+
+
+
+# ---------------------------------------------------------------------- newgui_3: no marks, by the faces
+
+
+def test_precheck_lists_the_scans_largest_first_with_their_ties_and_no_mark(project):
+    from cloudet.project.store import load_settings
+    from cloudet.registration.precheck import precheck
+
+    pc = precheck(project, load_settings(project).registration, face_cache={})
+    free = [r.t_std_um for r in pc.scans if r.t_std_um is not None]
+    assert free == sorted(free, reverse=True) and pc.scans[-1].scan == "a"  # the fixed scan last
+    assert "weak" not in pc.summary() and "largest 1σ" in pc.summary()
+    rows = {r.scan: r for r in pc.scans}
+    assert rows["b"].links_text().startswith("no cone · overlaps a–b, b–c")
+    assert not hasattr(rows["b"], "weak")
+
+
+def test_an_overlap_is_written_by_the_faces_it_rests_on(project):
+    from cloudet.project.store import load_settings
+    from cloudet.registration.precheck import precheck
+
+    cache = {}
+    pc = precheck(project, load_settings(project).registration, face_cache=cache)
+    assert len(cache) == 3  # the faces kept for the next run
+    for o in pc.overlaps:
+        t = o.text()
+        assert o.faces and t.startswith("holds: normal of face A (1σ ") and "weakest: " in t, t
+        assert "not held" not in t and "×" not in t
+    walls = {o.faces[0][1][:6] for o in pc.overlaps}  # each wall's normal named as an axis of the frame
+    assert walls <= {"n ≈ +x", "n ≈ +y", "n ≈ +z", "n ≈ -x", "n ≈ -y", "n ≈ -z"}
+
+
+def test_cones_are_written_as_runs_of_ids_with_the_scans_they_tie():
+    from cloudet.registration.precheck import cone_text
+
+    cones = [("T16", ["scan_3"]), ("T18", ["scan_3"]), ("T17", ["scan_3"]), ("T19", ["scan_5", "scan_6"]),
+             ("T25", ["scan_8"])]
+    assert cone_text(cones) == "T16–T18 (3), T19 (5, 6), T25 (8)"
+
+
+def test_the_weakest_direction_is_named_by_the_faces():
+    from cloudet.registration.overlap_faces import OverlapFace, directions
+
+    H = np.zeros((6, 6))
+    H[:3, :3] = np.eye(3) * 1e6  # rotation well held
+    H[3:, 3:] = np.diag([1e4, 1e2, 1e3])  # translation: x held best, y weakest
+    wall = OverlapFace((1.0, 0.0, 0.0), 900, (0, 0, 0))
+    floor = OverlapFace((0.0, 0.0, 1.0), 100, (0, 0, 0))
+    d = directions(H, 1.0, [wall, floor])
+    assert d["holds"][0][0] == "face A" and d["holds"][0][1] == pytest.approx(10.0, rel=1e-6)  # 1/√1e4 mm
+    assert d["weakest"][0] == "along the line where face A meets face B" and d["weakest"][1] == pytest.approx(100.0)
+    one = directions(H, 1.0, [wall])
+    assert one["weakest"][0] == "along face A"
+    none = directions(H, 1.0, [])
+    assert none["faces"] == [] and "registered frame" in none["weakest"][0]

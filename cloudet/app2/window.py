@@ -56,6 +56,7 @@ class NewWindow(QMainWindow):
         self.pending = None  # an adjustment made here, not saved: (RegistrationResult, its doc, input versions)
         self.selected_run: str | None = None  # the run chosen in the Runs tab (shown), None: the solution in use
         self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
+        self.face_cache: dict = {}  # the overlaps' faces found by Pre-check (they depend on the ICP result only)
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE)
@@ -361,7 +362,8 @@ class NewWindow(QMainWindow):
         self.refresh_from_disk(precheck=False)
         root, params, key = self.project_root, self.settings.registration, self._precheck_key()
         self.summary.precheck_line.setText("Pre-check: running …")
-        self._start("precheck", lambda _c: precheck(root, params), lambda r: self._prechecked(r, key))
+        cache = self.face_cache
+        self._start("precheck", lambda _c: precheck(root, params, face_cache=cache), lambda r: self._prechecked(r, key))
 
     def _prechecked(self, result, key) -> None:
         self.precheck_result, self.precheck_key = result, key

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from cloudet.core.array_backend import set_default_backend
 from cloudet.core.neighbors import resolve_display_backend
 from cloudet.fit.picking import PickParams
-from cloudet.project import ViewSettings, save_settings
+from cloudet.project import ViewSettings
 from cloudet.project.settings_apply import classify_settings_apply
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.widgets import make_collapsible_card
@@ -746,7 +746,12 @@ class SettingsPanel:
 
     def save_as_default(self):
         summary = self.apply()
-        path = save_settings(self.win.project_root or self.win.project_dir, self.win.settings)
+        # the sections this form edits (detection, view); the others as settings.json has them now (the new
+        # window may have saved the registration's)
+        from cloudet.project.store import save_settings_sections
+
+        path = save_settings_sections(self.win.project_root or self.win.project_dir, self.win.settings,
+                                      ("detection", "view"), warn=self.win.status)
         self.win.status(f"saved settings to {path}  [{summary}]")
         self.win.set_settings_dirty(False)
 
