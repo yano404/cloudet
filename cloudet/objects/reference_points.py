@@ -43,7 +43,7 @@ from cloudet.objects.references import (
     save_references,
 )
 
-__all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
+__all__ = ["ChangedMeanwhile", "OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
            "load_reference_points", "manual_digest", "observation_rows", "parse_rows", "save_reference_points", "sigma_text",
            "world_rows"]
 
@@ -60,6 +60,7 @@ class ReferenceState:
     default_sigma_mm: float | None = None  # markers.json's sigma_mm (an observation without its own σ takes it)
     sticker_names: frozenset = frozenset()  # names of the stickers in markers.json (an ID among them is tied)
     unfinished: bool = False  # the last save stopped before markers.json was written: Save writes it again
+    based_on: str = ""  # manual_digest of markers.json's hand-entered observations when read (save checks it)
 
 
 def manual_digest(observations) -> str:
@@ -92,7 +93,7 @@ def load_reference_points(root: str | Path) -> ReferenceState:
         return ReferenceState(refs, ["the last save of the reference points stopped before markers.json was "
                                      "written: shown are the values being saved (markers.json, which the "
                                      "adjustment reads, still has the earlier ones). Save again to finish."],
-                              None if ms is None else ms.sigma_mm, stickers, unfinished=True)
+                              None if ms is None else ms.sigma_mm, stickers, unfinished=True, based_on=now)
     extras = {(o.scan, p.name): o for p in (saved.points if saved else ()) for o in p.observations}
     refs = References(edits=list(saved.edits) if saved else [])
     notes = []
@@ -120,7 +121,7 @@ def load_reference_points(root: str | Path) -> ReferenceState:
     for p in saved.points if saved else ():
         if p.world is not None:
             point(p.name).world = p.world
-    return ReferenceState(refs, notes, None if ms is None else ms.sigma_mm, stickers)
+    return ReferenceState(refs, notes, None if ms is None else ms.sigma_mm, stickers, based_on=now)
 
 
 def _sigma_of(cov, *, strict: bool = True) -> float | None:
@@ -339,10 +340,17 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
     return out
 
 
-def save_reference_points(root: str | Path, refs: References) -> tuple[Path, Path]:
+class ChangedMeanwhile(ValueError):
+    """markers.json's hand-entered observations are not the ones the state being saved was read from."""
+
+
+def save_reference_points(root: str | Path, refs: References, *, based_on: str | None = None) -> tuple[Path, Path]:
     """Write the observations to markers.json (its stickers kept; what Enter markers… writes) and everything to
     references.json. Refused (ValueError, nothing written) for an observation markers.json cannot hold or one
-    the markers' checks refuse (an unknown scan, a scan observing one marker twice)."""
+    the markers' checks refuse (an unknown scan, a scan observing one marker twice). ``based_on``: the digest
+    of markers.json's hand-entered observations the edited state was read from (:attr:`ReferenceState.based_on`);
+    when given and markers.json holds others now (another window saved meanwhile), refused with
+    :class:`ChangedMeanwhile`, nothing written: what that writer added is not dropped."""
     from cloudet.registration.markers import MarkerSet, Observation, load_markers
     from cloudet.registration.multiscan import check_manual_markers, write_markers
 
@@ -363,6 +371,9 @@ def save_reference_points(root: str | Path, refs: References) -> tuple[Path, Pat
     ms = load_markers(root) or MarkerSet()
     stickers = [o for o in ms.observations if o.kind == STICKER]
     before = manual_digest([o for o in ms.observations if o.kind != STICKER])
+    if based_on is not None and before != based_on:
+        raise ChangedMeanwhile("markers.json's cones changed since the reference points were read (saved from "
+                               "another window?): nothing was written; read them again and make the change again")
     # the commit record first (references.json), then markers.json: see the module's docstring
     rpath = save_references(root, replace(refs, sync={"before": before, "after": manual_digest(manual)}))
     mpath = write_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))

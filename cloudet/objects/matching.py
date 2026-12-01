@@ -9,7 +9,7 @@ An automatic pair cannot be unlinked for good (the next matching would find it a
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +37,7 @@ def change_match(res: MatchResult, op: str, photo: str, *, reason: str, marker: 
     note = _note(op, reason)
     pairs = list(res.pairs)
     mine = [p for p in pairs if p.photo == photo]
+    res = _recorded(res, op, photo, marker, mine, reason)
     if op == "link":
         if not marker:
             raise ValueError("link: give the sticker")
@@ -78,6 +79,19 @@ def change_match(res: MatchResult, op: str, photo: str, *, reason: str, marker: 
                        unmatched_markers=sorted({*res.unmatched_markers, p.marker}))
     pairs[pairs.index(p)] = new
     return replace(res, pairs=pairs)
+
+
+def _recorded(res: MatchResult, op: str, photo: str, marker, mine, reason: str) -> MatchResult:
+    """``res`` with the change appended to its history: what the point's pair was before (marker, state, note)."""
+    before = None if not mine else {"marker": mine[0].marker, "state": mine[0].state, "note": mine[0].note}
+    entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": op, "photo": photo,
+             "marker": marker if op == "link" else (mine[0].marker if mine else None), "before": before,
+             "reason": str(reason).strip()}
+    if op == "link":  # a pair of that sticker with another point is dropped too: said
+        others = [p for p in res.pairs if p.marker == marker and p.photo != photo and not p.excluded]
+        if others:
+            entry["dropped"] = [{"photo": p.photo, "marker": p.marker, "state": p.state, "note": p.note} for p in others]
+    return replace(res, edits=[*res.edits, entry])
 
 
 def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None):

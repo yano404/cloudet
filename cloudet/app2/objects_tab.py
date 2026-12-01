@@ -250,6 +250,12 @@ class ObjectsTab:
         data = None if item is None else item.data(0, Qt.UserRole)
         if not data or self.objs is None:
             return
+        try:
+            self._card_of(data)
+        except KeyError:  # a row of the tree before the last change (it is being read again)
+            self.win.set_card("the objects are being read again …")
+
+    def _card_of(self, data) -> None:
         kind = data[0]
         o = self.objs
         if kind == "object" and data[1] is not None:
@@ -397,6 +403,7 @@ class ObjectsTab:
     def match(self) -> None:
         from cloudet.registration.photogrammetry import match_project
 
+        self.win.refresh_from_disk()  # the tolerance as set now
         try:
             res = match_project(self.win.project_root, self.win.settings.registration)
         except (OSError, ValueError) as e:

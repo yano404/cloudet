@@ -208,8 +208,10 @@ def test_stripes_along_the_passes_alone_are_not_read_as_a_large_difference():
     assert f.median("joint") == 10.0
     level, hint = judge([f])
     assert level == "ok", hint
-    f2 = ReviewFace((1.0, 0.0, 0.0), joint=[((0, 0, 0), 300.0, 100)], alone=list(stripes))
+    f2 = ReviewFace((1.0, 0.0, 0.0), joint=[((0, y, 0), 300.0, 100) for y in (0, 100, 200)], alone=list(stripes))
     assert judge([f2])[0] == "pulled"
+    f3 = ReviewFace((1.0, 0.0, 0.0), joint=[((0, 0, 0), 300.0, 100)], alone=[((0, 0, 0), 0.0, 100)])
+    assert judge([f, f3])[0] == "ok"  # one cube alone is shown, not judged
 
 
 # ---------------------------------------------------------------------- the window
@@ -368,7 +370,7 @@ def test_overlaps_are_left_out_with_a_reason_and_reviewed(window, qapp, monkeypa
     st.include(("scan_1", "scan_2"))
     assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
 
-    W = _walls(60, 3.0)
+    W = _walls(100, 3.0)
     pulled = np.eye(4)
     pulled[0, 3] = 0.3
     from cloudet.registration.propagate import PoseCovariance
@@ -382,3 +384,148 @@ def test_overlaps_are_left_out_with_a_reason_and_reviewed(window, qapp, monkeypa
     assert "other observations pull" in w.card.text()
     w.card_button["Back to 3D"].click()
     assert w.centre.currentWidget() is w.view3d
+
+
+# ---------------------------------------------------------------------- the review's findings
+
+
+def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_meanwhile(tmp_path):
+    from cloudet.objects.reference_points import ChangedMeanwhile, load_reference_points, save_reference_points
+    from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+
+    _photo_project(tmp_path)
+    st = load_reference_points(tmp_path)  # this window reads
+    ms = load_markers(tmp_path)  # the current window's Mark saves a cone T2 meanwhile
+    save_markers(tmp_path, MarkerSet(ms.observations + [Observation("scan_1", "T2", (5.0, 5.0, 5.0))],
+                                     sigma_mm=ms.sigma_mm))
+    with pytest.raises(ChangedMeanwhile):
+        save_reference_points(tmp_path, st.references, based_on=st.based_on)
+    assert "T2" in {o.marker for o in load_markers(tmp_path).observations}  # nothing written
+    again = load_reference_points(tmp_path)
+    save_reference_points(tmp_path, again.references, based_on=again.based_on)  # read again: saved
+    assert "T2" in {o.marker for o in load_markers(tmp_path).observations}
+
+
+def test_the_window_saves_reference_points_only_over_what_it_read(window):
+    from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.ui.errors import UserError
+
+    w = window
+    w.tabs.setCurrentWidget(w.refs_tab.page)
+    state = w.refs_tab._state
+    ms = load_markers(w.project_root)
+    save_markers(w.project_root, MarkerSet(ms.observations + [Observation("scan_2", "T2", (5.0, 5.0, 5.0))],
+                                           sigma_mm=ms.sigma_mm))
+    with pytest.raises(UserError, match="changed since"):
+        w.refs_tab._save(state.references)
+    assert "T2" in {o.marker for o in load_markers(w.project_root).observations}
+    assert any(p.name == "T2" for p in w.refs_tab._state.references.points)  # read again, shown
+
+
+def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(window, qapp, monkeypatch):
+    from cloudet.project.store import load_settings, save_settings
+    from cloudet.registration import edges as edges_mod
+
+    w = window
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
+    p = w.project_root / "registration" / "transforms.json"
+    doc = json.loads(p.read_text())  # the current window adjusts without the overlap
+    doc["edges"][0].update(used=False, reason="excluded: by the other window")
+    doc["created"] = "2026-12-02T09:00:00+00:00"
+    p.write_text(json.dumps(doc))
+    w.tabs.setCurrentWidget(w.objects_tab.page)
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ *"
+    assert "2026-12-02" in w.run_label.text()
+    from dataclasses import replace
+
+    s = load_settings(w.project_root)  # changed in the current window
+    save_settings(w.project_root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
+    seen = []
+    monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or
+                        _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
+    w.scans_tab.compute()
+    _wait(qapp, lambda: w.scans_tab.worker is None)
+    assert seen == [4.0]
+
+
+def test_closing_the_window_waits_for_its_workers(qapp, tmp_path):
+    import time
+
+    from cloudet.app2.window import NewWindow
+    from cloudet.ui.workers import ComputeWorker
+
+    _photo_project(tmp_path)
+    w = NewWindow(tmp_path)
+    worker = ComputeWorker(lambda: time.sleep(0.5), w.objects_tab.page)
+    worker.start()
+    w.close()
+    assert worker.isFinished()
+
+
+def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
+    from cloudet.objects.matching import change_match
+    from cloudet.registration.photogrammetry import load_matches, match_from_pairs, save_matches
+
+    res = change_match(_match_result(), "exclude", "P3", reason="mirror face")
+    res = change_match(res, "include", "P3", reason="checked again")
+    res = change_match(res, "link", "P4", marker="S4", reason="seen in the photos")
+    res = change_match(res, "unlink", "P4", reason="wrong sticker")
+    save_matches(tmp_path, res)
+    back = load_matches(tmp_path)
+    assert [(e["op"], e["photo"], e["reason"]) for e in back.edits] == [
+        ("exclude", "P3", "mirror face"), ("include", "P3", "checked again"), ("link", "P4", "seen in the photos"),
+        ("unlink", "P4", "wrong sticker")]
+    assert back.edits[1]["before"]["note"].endswith("exclude: mirror face")
+    rng = np.random.default_rng(1)
+    llp = {f"S{k}": rng.uniform(0, 1000, 3) for k in range(1, 9)}
+    photo = {f"P{k}": llp[f"S{k}"] for k in range(1, 9)}
+    again = match_from_pairs(llp, photo, [("S1", "P1"), ("S2", "P2"), ("S5", "P5")], previous=back)
+    assert again.edits == back.edits  # matching again (pairs given by hand) keeps the history
+    p3 = next(p for p in again.pairs if p.photo == "P3")
+    assert p3.note.endswith("include: checked again")  # and the note of the same pair
+
+
+def test_the_review_places_the_source_by_the_target_and_the_icp_transform():
+    from cloudet.app2.overlaps import review_overlap_points
+    from cloudet.registration.propagate import PoseCovariance
+    from cloudet.registration.se3 import make_transform, so3_exp
+
+    W = _walls()
+    T_t = make_transform(so3_exp(np.array([0.1, -0.2, 0.3])), np.array([50.0, -20.0, 10.0]))
+    T_s = make_transform(so3_exp(np.array([-0.3, 0.1, 0.2])), np.array([-40.0, 30.0, 5.0]))
+    tgt = W @ np.linalg.inv(T_t)[:3, :3].T + np.linalg.inv(T_t)[:3, 3]  # each scan in its own exported frame
+    src = W @ np.linalg.inv(T_s)[:3, :3].T + np.linalg.inv(T_s)[:3, 3]
+    icp = np.linalg.inv(T_t) @ T_s  # source → target's frame
+    pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {})
+    rv = review_overlap_points("s", "t", src, tgt, T_s, T_t, icp, pose)
+    assert rv.alone_summary["n_cells"] > 0 and abs(rv.alone_summary["median_um"]) < 5
+    assert rv.hint_level == "ok", rv.hint
+
+
+def test_parallel_walls_apart_are_two_faces():
+    from cloudet.app2.overlaps import group_faces
+
+    def cell(x, med):
+        return SimpleNamespace(normal=(1.0, 0.0, 0.0), center=(x, 0.0, 0.0), median_um=med, n_b=100)
+
+    faces = group_faces([cell(0.0, +200.0), cell(5.0, +200.0), cell(500.0, -200.0)], [])
+    assert sorted(len(f.joint) for f in faces) == [1, 2]
+
+
+def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_as_they_were(tmp_path):
+    objs, _ = objects_from_photo(_points())
+    objs.move_photo("ZBL1D11", "BOX_U")
+    assert objs.proposals[0]["status"].startswith("stale") and objs.proposal("B1_D") is None
+    objs2, _ = objects_from_photo(_points())
+    new = objs2.apply_proposal("B1_D", names=["lower", "upper"])
+    objs2.add_object("other")
+    objs2.move_face(new[1].id, "other")
+    with pytest.raises(ValueError, match="different objects"):
+        objs2.undo_split("B1_D")
+    objs2.move_face(new[1].id, "B1")
+    objs2.rename_face(new[0].id, "lower plate")
+    objs2.undo_split("B1_D")
+    before = objs2.edits[-1]["before"]["faces"]
+    assert [f["name"] for f in before] == ["lower plate", "upper"] and all(f["photo"] for f in before)

@@ -189,6 +189,9 @@ class NewWindow(QMainWindow):
                                     f"it:  cloudet {self.project_root}\n\n(both windows open the same project)")
 
     def on_tab(self) -> None:
+        if self.project_root is None:  # the tabs being built
+            return
+        self.refresh_from_disk()
         page = self.tabs.currentWidget()
         self.show_centre(None)
         self.view3d.show_focus(None)
@@ -210,17 +213,22 @@ class NewWindow(QMainWindow):
     # ---------------------------------------------------------------- project
 
     def open_project(self, project_dir) -> None:
+        self.project_root = Path(project_dir)
+        self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
+        self.view3d.clear_project()
+        self.set_workspace(self.workspace)
+        self.on_tab()
+
+    def refresh_from_disk(self) -> None:
+        """scans.json, the settings and the registration in use read again: the current window may have changed
+        them (both windows open one project). Called when a tab is shown and before each action that uses them;
+        nothing of them is kept between actions otherwise."""
         from cloudet.project import load_settings
         from cloudet.registration.scans import ScanSet, load_scans
 
-        self.project_root = Path(project_dir)
         self.scans = load_scans(self.project_root) or ScanSet()
         self.settings = load_settings(self.project_root, warn=self.status)
-        self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
-        self.view3d.clear_project()
         self.reload_registration()
-        self.set_workspace(self.workspace)
-        self.on_tab()
 
     def reload_registration(self) -> None:
         """The registration in use read again (after Adjust in either window, a change of the overlaps)."""
@@ -283,7 +291,17 @@ class NewWindow(QMainWindow):
         return dlg.exec()
 
     def closeEvent(self, ev):  # noqa: N802 (Qt's name)
+        """As the current window closes: no result is wanted any more, every worker (a child of the window) is
+        asked to stop, then waited for — a QThread destroyed while running aborts the process. Compute overlaps
+        stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
+        from cloudet.ui.workers import Worker
+
         self.closed = True
+        workers = self.findChildren(Worker)
+        for w in workers:
+            w.stop()
+        for w in workers:
+            w.wait()
         super().closeEvent(ev)
 
 

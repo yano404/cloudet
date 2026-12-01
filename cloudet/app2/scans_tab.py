@@ -205,22 +205,23 @@ class ScansTab:
         self._changed(f"overlap {'–'.join(e.scans)} used again — press Adjust")
 
     def _changed(self, msg: str) -> None:
+        self.win.refresh_from_disk()
         self.refresh()
-        self.win.summary.fill()
         self.selected(self.tree.currentItem())
         self.win.status(msg)
 
     # ---------------------------------------------------------------- compute
 
     def compute(self) -> None:
-        from cloudet.registration.run import compute_edges
+        from cloudet.registration.edges import compute_edges
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
+        self.win.refresh_from_disk()  # the settings as they are now (the current window may have changed them)
         root, params = Path(self.win.project_root), self.win.settings.registration
         self.compute_btn.setEnabled(False)
         self.win.status("computing the overlaps (ICP) …")
-        w = ComputeWorker(lambda: compute_edges(root, params), self.page)
+        w = ComputeWorker(lambda: compute_edges(root, params, cancelled=lambda: self.win.closed), self.page)
         w.finished.connect(lambda: self.win.guard(lambda: self._computed(w, root)))
         w.finished.connect(w.deleteLater)
         self.worker = w
@@ -243,6 +244,7 @@ class ScansTab:
 
         if self.review_worker is not None:
             raise UserError("a review is being computed")
+        self.win.refresh_from_disk()  # the run named on the maps is the one the review reads
         root = Path(self.win.project_root)
         self.win.status(f"reviewing the overlap {pair[0]} → {pair[1]} (both scans' thinned clouds) …")
         w = ComputeWorker(lambda: review_overlap(root, *pair), self.page)

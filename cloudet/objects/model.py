@@ -292,6 +292,9 @@ class Objects:
         src.photo = tuple(n for n in src.photo if n != name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
         self._edit("move photogrammetry point", name, src.id, dst.id, at)
+        for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
+            if pr.get("face") in (src.id, dst.id) and pr.get("status") == "proposed":
+                pr["status"] = "stale (a point moved)"
 
     def proposal(self, fid: str) -> dict | None:
         """The split proposed for face ``fid`` and not decided (None: none)."""
@@ -342,7 +345,9 @@ class Objects:
         for pr in self.proposals:
             if pr.get("face") == fid and pr.get("status") == "applied":
                 pr["status"] = "proposed"
-        self._edit("undo split", fid, {"faces": [f.id for f in parts]}, {"face": fid, "name": whole.name}, at)
+        self._edit("undo split", fid, {"faces": [{"id": f.id, "name": f.name, "photo": list(f.photo),
+                                                   "made": dict(f.made or {})} for f in parts]},
+                   {"face": fid, "name": whole.name}, at)
         return whole
 
 

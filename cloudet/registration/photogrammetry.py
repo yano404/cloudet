@@ -469,6 +469,9 @@ class MatchResult:
     warnings: list[str] = field(default_factory=list)
     best_matches: int = 0
     second_matches: int = 0
+    # every change made by hand, appended, never rewritten ({"at", "op", "photo", "marker", "before", "reason"});
+    # every matching carries it over (a pair's note says only why it is as it is now)
+    edits: list = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """One point, one sticker: a result that breaks it is never made (nor written)."""
@@ -745,8 +748,10 @@ def match_auto(
     if best_n < 3:
         raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
     S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
-    return _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, kept, fixed_scale,
-                   len(pairs) + len(fixed_idx), second, _notes(previous))
+    res = _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, kept, fixed_scale,
+                  len(pairs) + len(fixed_idx), second, _notes(previous))
+    res.edits = list(previous.edits) if previous else []
+    return res
 
 
 def match_from_pairs(
@@ -787,8 +792,10 @@ def match_from_pairs(
     free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
     free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
     S, found = _refine(A, B, S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
-    return _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, kept, fixed_scale,
-                   len(found) + len(fixed_idx), 0, _notes(previous))
+    res = _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, kept, fixed_scale,
+                  len(found) + len(fixed_idx), 0, _notes(previous))
+    res.edits = list(previous.edits) if previous else []
+    return res
 
 
 def _notes(previous: MatchResult | None) -> dict:
@@ -823,6 +830,7 @@ def save_matches(root: str | Path, res: MatchResult) -> Path:
         "unmatched_photo": list(res.unmatched_photo),
         "unmatched_markers": list(res.unmatched_markers),
         "warnings": list(res.warnings),
+        **({"edits": [dict(e) for e in res.edits]} if res.edits else {}),
     }
     return write_json_atomic(matches_path(root), doc)
 
@@ -850,6 +858,7 @@ def load_matches(root: str | Path) -> MatchResult | None:
             fixed_scale=bool(doc.get("fixed_scale", False)),
             unmatched_photo=list(doc.get("unmatched_photo", [])), unmatched_markers=list(doc.get("unmatched_markers", [])),
             warnings=list(doc.get("warnings", [])), best_matches=int(m.get("best", 0)), second_matches=int(m.get("second", 0)),
+            edits=[dict(e) for e in doc.get("edits") or []],
         )
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"{path}: {e}") from None

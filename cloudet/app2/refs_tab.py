@@ -29,6 +29,24 @@ class RefsTab(RegisterBrowserPanel):
     def _run(self, dlg) -> int:
         return self.win.run_dialog(dlg)
 
+    def _save(self, refs) -> bool:
+        """As the reused tab saves, but only over the markers.json the edited state was read from: the current
+        window may have saved cones meanwhile (this window has no Mark to ask, as the reused tab asks its own),
+        and they must not be dropped. Refused: read again, said; the edit is made again."""
+        from cloudet.objects.reference_points import save_reference_points
+        from cloudet.ui.errors import UserError
+
+        based_on = self._state.based_on if self._state is not None else None
+        try:
+            mpath, rpath = save_reference_points(self.win.project_root, refs, based_on=based_on)
+        except (OSError, ValueError) as e:  # ChangedMeanwhile among them: read again, said
+            self.reload_references()
+            raise UserError(f"reference points not saved: {e}") from e
+        self.win.status(f"reference points saved: {mpath.name} (the observations) and "
+                        f"{rpath.parent.name}/{rpath.name}")
+        self.reload_references()
+        return True
+
     # the reused panel's project / tab plumbing belongs to the current window: not used here
     def sync_project(self) -> None:
         self._state = None

@@ -23,7 +23,9 @@ import numpy as np
 __all__ = ["FACE_DEG", "OverlapRow", "ReviewFace", "OverlapReview", "group_faces", "judge", "overlap_rows",
            "review_overlap", "review_overlap_points"]
 
-FACE_DEG = 10.0  # cubes whose normals are within this are one face
+FACE_DEG = 10.0  # cubes whose normals are within this, and ...
+FACE_MM = 20.0  # ... whose centres lie within this of the face's plane, are one face (parallel walls apart are two)
+MIN_CUBES = 3  # a face with fewer cubes is shown, not judged (one cube can be one stripe of the passes)
 LARGE_UM = 100.0  # a face whose median is beyond this is "large" (the LLP passes' ±100–200 µm stripes are the
 # limit that can be told apart, layout design R3: the cubes' spread is not judged)
 
@@ -136,15 +138,18 @@ class OverlapReview:
     hint_level: str  # "ok" | "pulled" | "overlap" | "?"
 
 
-def group_faces(cells_joint, cells_alone, max_deg: float = FACE_DEG) -> list[ReviewFace]:
-    """The cubes of both checks grouped into faces by their normals (the larger faces first)."""
+def group_faces(cells_joint, cells_alone, max_deg: float = FACE_DEG, max_mm: float = FACE_MM) -> list[ReviewFace]:
+    """The cubes of both checks grouped into faces by their normals and their planes (the larger faces first)."""
     faces: list[ReviewFace] = []
     cos = np.cos(np.radians(max_deg))
 
     def add(c, which):
         n = np.asarray(c.normal, float)
+        x = np.asarray(c.center, float)
         for f in faces:
-            if abs(float(np.dot(n, f.normal))) >= cos:
+            fn = np.asarray(f.normal, float)
+            x0 = np.asarray((f.joint or f.alone)[0][0], float)
+            if abs(float(np.dot(n, fn))) >= cos and abs(float(np.dot(x - x0, fn))) <= max_mm:
                 getattr(f, which).append((tuple(c.center), float(c.median_um), int(c.n_b)))
                 return
         f = ReviewFace(tuple(n))
@@ -170,8 +175,9 @@ def judge(faces) -> tuple[str, str]:
     j, a = _all(faces, "joint"), _all(faces, "alone")
     if not j.get("n_cells") or not a.get("n_cells"):
         return "?", "no common faces found (too little overlap in the thinned clouds)"
-    jm = max(abs(f.median("joint")) for f in faces if f.joint)
-    am = max(abs(f.median("alone")) for f in faces if f.alone)
+    judged = [f for f in faces if len(f.joint) >= MIN_CUBES or len(f.alone) >= MIN_CUBES] or faces
+    jm = max((abs(f.median("joint")) for f in judged if len(f.joint) >= MIN_CUBES), default=0.0)
+    am = max((abs(f.median("alone")) for f in judged if len(f.alone) >= MIN_CUBES), default=0.0)
     # the faces' medians only: the cubes' spread is mostly the LLP passes' stripes (±100–200 µm), not a pose
     big_j = jm > LARGE_UM
     big_a = am > LARGE_UM
