@@ -5,7 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox, QTreeWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox, QSplitter, QToolButton,
+    QTreeWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.app2 import docks
@@ -114,6 +115,50 @@ class _MarkScans(MultiScanPanel):
             self.mk_table.setRowHidden(row, not show_all and (item is None or item.text() != sid))
 
 
+class _FacePane(QWidget):
+    """Keep the old Face plot outside the controls' scroll area."""
+
+    def __init__(self, panel, controls):
+        super().__init__()
+        content = controls.widget()
+        body = content.layout()
+        plot, caption = panel._uv_glw, panel.uv_meta_label
+        body.removeWidget(plot)
+        body.removeWidget(caption)
+        content.findChild(QLabel, "sectionTitle").hide()
+        for toggle in content.findChildren(QToolButton, "sectionTitle"):
+            if toggle.text() == "DISPLAY":
+                toggle.setChecked(False)
+            elif toggle.text() == "SELECTION":
+                hint = toggle.parentWidget().findChild(QLabel, "muted")
+                hint.setToolTip(hint.text())
+                hint.setText("Cmd/Ctrl+drag to select on the map.")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.addWidget(caption)
+        self.split = QSplitter(Qt.Vertical)
+        self._sized = False
+        self.split.setChildrenCollapsible(False)
+        self.split.addWidget(plot)
+        self.split.addWidget(controls)
+        self.split.setStretchFactor(0, 2)
+        self.split.setStretchFactor(1, 1)
+        controls.setMinimumHeight(100)
+        layout.addWidget(self.split, 1)
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt)
+        size = event.size()
+        horizontal = size.width() >= max(700, size.height())
+        orientation = Qt.Horizontal if horizontal else Qt.Vertical
+        if not self._sized or orientation != self.split.orientation():
+            self.split.setOrientation(orientation)
+            span = size.width() if horizontal else size.height()
+            self.split.setSizes([round(span * 0.58), round(span * 0.42)])
+            self._sized = True
+        super().resizeEvent(event)
+
+
 class MarkWorkspace(WorkspacePanel):
     @property
     def docks(self):
@@ -127,6 +172,11 @@ class MarkWorkspace(WorkspacePanel):
             # native VTK view is in the centre and stays there when they close.
             dock.setFeatures(dock.features() | QDockWidget.DockWidgetClosable)
         self.make_docks_scrollable()
+        face = self.win.uv_dock
+        if self.win.uv_panel._uv_glw is not None:
+            controls = face.widget()
+            face.setWidget(_FacePane(self.win.uv_panel, controls))
+            controls.show()
         self._ws_arrange()
 
     def _ws_arrange(self) -> None:
@@ -300,6 +350,8 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             self._focus_changed(None, QApplication.focusWidget())
 
     def _focus_changed(self, previous, current) -> None:
+        if self.closed:
+            return
         # Let the scoped Escape in Face cancel Fit marker on the map.
         in_face = current is not None and (current is self.uv_dock or self.uv_dock.isAncestorOf(current))
         self._cylinder_escape.setEnabled(self.outer.workspace == WS_MARK and not in_face)
@@ -336,5 +388,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def finish_background(self) -> None:
         self.closed = True
+        self.activate_shortcuts(False)
         self.groups_panel._finish_background()
         self.render_panel._finish_background()

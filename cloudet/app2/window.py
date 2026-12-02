@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -40,6 +41,16 @@ CARD_STYLE = "QLabel#card { background: #fafafa; border: 1px solid #ddd; border-
 # the docks' borders: wider to grab (7 px), coloured when the cursor is on one
 DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; background: #eceff3; } "
                         "QMainWindow::separator:hover { background: #93c5fd; }")
+
+
+class _WorkspacePages(QStackedWidget):
+    def __init__(self):
+        super().__init__()
+        self.currentChanged.connect(self.updateGeometry)
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt)
+        page = self.currentWidget()
+        return super().minimumSizeHint() if page is None else page.minimumSizeHint().expandedTo(page.minimumSize())
 
 
 class NewWindow(QMainWindow):
@@ -86,13 +97,11 @@ class NewWindow(QMainWindow):
         row_widget.setLayout(self._build_top())
         top.addWidget(row_widget)
         self.addToolBar(Qt.TopToolBarArea, top)
-        from PySide6.QtWidgets import QStackedWidget
-
         self.view3d = View3D(self)  # Register's centre: the 3D view, the docks around it
         self.other_page = QLabel("")  # Measure (Register's docks hidden)
         self.other_page.setAlignment(Qt.AlignCenter)
         self.other_page.setWordWrap(True)
-        self.pages = QStackedWidget()
+        self.pages = _WorkspacePages()
         self.pages.addWidget(self.view3d)
         self.pages.addWidget(self.other_page)
         self.setCentralWidget(self.pages)
