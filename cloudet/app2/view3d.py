@@ -83,6 +83,21 @@ class View3D(QWidget):
                 p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}ovl{k}", color=("#111111", "#7c3aed")[k % 2],
                            line_width=4, reset_camera=False, pickable=False)
 
+    def _set_picking(self, p, mode) -> None:
+        """How a point is picked: "click" (R3: a click on a coloured face) or "key" (Mark: P under the cursor)."""
+        if mode is None or getattr(self, "_picking", None) == mode:
+            return
+        try:
+            p.disable_picking()
+        except Exception:  # noqa: BLE001 - none enabled yet
+            pass
+        try:
+            p.enable_point_picking(callback=self.picked, show_message=False, left_clicking=(mode == "click"),
+                                   show_point=False)
+        except Exception:  # noqa: BLE001 - picking is a convenience (R3's table, Mark's card do the same)
+            pass
+        self._picking = mode
+
     def picked(self, point) -> None:
         """A point of the 3D view picked (clicked): handed to ``on_pick``."""
         if self.on_pick is not None and point is not None:
@@ -91,7 +106,8 @@ class View3D(QWidget):
     # ---------------------------------------------------------------- drawing
 
     def show_scans(self, ids: list) -> None:
-        self.scans_shown = [s for s in ids if s in self.registered()]
+        own = bool((self.focus or {}).get("own"))  # Mark: a scan in its own frame (registered or not)
+        self.scans_shown = [s for s in ids if own or s in self.registered()]
         missing = [s for s in self.scans_shown if s not in self.points]
         if missing:
             self._jobs.request((str(self.win.project_root), tuple(missing)))
@@ -152,23 +168,21 @@ class View3D(QWidget):
         for name in [n for n in p.actors if str(n).startswith(PREFIX)]:
             p.remove_actor(name, render=False)
         T = self.registered()
+        own = bool((spec or {}).get("own"))
         for sid in self.scans_shown:
             P = self.points.get(sid)
             if P is None or not len(P):
                 continue
-            M = T[sid]
+            M = np.eye(4) if own else T[sid]
             p.add_points(P @ M[:3, :3].T + M[:3, 3], name=f"{PREFIX}scan_{sid}", color=self.colour(sid), point_size=2,
-                         opacity=float((spec or {}).get("scan_opacity", 0.5)), reset_camera=False, pickable=False)
+                         opacity=float((spec or {}).get("scan_opacity", 0.5)), reset_camera=False,
+                         pickable=(spec or {}).get("pick") == "key")
+        self._set_picking(p, "key" if (spec or {}).get("pick") == "key" else
+                          ("click" if (spec or {}).get("clouds") else getattr(self, "_picking", None)))
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):  # e.g. an ICP's points, per face
             p.add_points(np.asarray(xyz, float), name=f"{PREFIX}cloud{k}", color=colour, point_size=size,
                          reset_camera=False, pickable=True)
-        if (spec or {}).get("clouds") and not getattr(self, "_picking", False):
-            try:  # a click on a coloured face: its Review (R3)
-                p.enable_point_picking(callback=self.picked, show_message=False, left_clicking=True,
-                                       show_point=False)
-                self._picking = True
-            except Exception:  # noqa: BLE001 - picking is a convenience: the card's table does the same
-                self._picking = True
+
         if spec:
             pts = spec.get("points", [])
             for k, (x, colour, _label) in enumerate(pts):
@@ -189,7 +203,11 @@ class View3D(QWidget):
             for k, (a, b) in enumerate(spec.get("lines", [])):
                 p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
                            line_width=3, reset_camera=False, pickable=False)
-            if pts and spec.get("fit") == "points":
+            if spec.get("focus_point") is not None:  # Mark: a sticker chosen, the camera to it
+                c = np.asarray(spec["focus_point"], float)
+                lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
+                p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+            elif pts and spec.get("fit") == "points":
                 c = np.mean([np.asarray(x, float) for x, _c, _l in pts], axis=0)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))

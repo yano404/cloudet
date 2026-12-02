@@ -38,7 +38,8 @@ class DockSet:
                              (Qt.BottomRightCorner, Qt.RightDockWidgetArea)):
             win.setCorner(corner, area)
 
-    def add(self, name: str, title: str, widget: QWidget, *, scroll: bool = True) -> QDockWidget:
+    def add(self, name: str, title: str, widget: QWidget, *, scroll: bool = True,
+            workspace: str = "register") -> QDockWidget:
         """A dock ``name`` titled ``title`` holding ``widget`` — in a scroll area (``scroll``): a pane never
         widens or heightens the window beyond 1240×700, it scrolls."""
         d = QDockWidget(title, self.win)
@@ -58,6 +59,8 @@ class DockSet:
             d.setWidget(widget)
         self.contents = getattr(self, "contents", {})
         self.contents[name] = widget
+        self.workspace_of = getattr(self, "workspace_of", {})
+        self.workspace_of[name] = workspace  # a workspace's docks are shown in it only
         self.docks[name] = d
         self.titles[name] = title
         self.win.addDockWidget(Qt.BottomDockWidgetArea, d)
@@ -93,6 +96,15 @@ class DockSet:
         for d in self.docks.values():
             d.setVisible(on)
 
+    def names_of(self, workspace: str) -> list[str]:
+        return [n for n in self.docks if self.workspace_of.get(n, "register") == workspace]
+
+    def show_workspace(self, workspace: str | None) -> None:
+        """The docks of ``workspace`` shown (as its layout has them), every other one hidden."""
+        for n, d in self.docks.items():
+            if self.workspace_of.get(n, "register") != workspace:
+                d.setVisible(False)
+
     def save(self, workspace: str) -> None:
         state = self.win.saveState(LAYOUT_VERSION)
         self.layouts[workspace] = state
@@ -126,8 +138,8 @@ class DockSet:
         d.setProperty("stale", not current)
 
     def raise_(self, name: str) -> None:
-        """Dock ``name`` brought forward — in Register only (its docks are Register's)."""
-        if getattr(self.win, "workspace", "register") != "register":
+        """Dock ``name`` brought forward — in its own workspace only."""
+        if getattr(self.win, "workspace", "register") != self.workspace_of.get(name, "register"):
             return
         d = self.docks[name]
         if not d.isVisible():

@@ -89,6 +89,9 @@ class NewWindow(QMainWindow):
         self.setCentralWidget(self.pages)
         self.dockset = DockSet(self)
         self._build_register()
+        from cloudet.app2.mark_workspace import MarkWorkspace
+
+        self.mark = MarkWorkspace(self)  # Mark (K1–K6): its docks, shown in Mark only
         self._build_view_menu()
         self.statusBar().showMessage("Ready")
         self._layout_ready = False
@@ -96,6 +99,7 @@ class NewWindow(QMainWindow):
         self._sizes_pending = not self.dockset.restore("register")
         if self._sizes_pending:
             self.reset_layout()
+        self.dockset.show_workspace(self.workspace)
         self._layout_ready = True
         self.set_workspace(self.workspace)
 
@@ -208,28 +212,40 @@ class NewWindow(QMainWindow):
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
 
+    MENU_TITLES = {"browser": "Objects · Scans · Solutions", "observations": "Observations", "review": "Review",
+                   "precheck": "Pre-check", "compare": "Compare", "registration": "Registration",
+                   "mark_browser": "Scans · Faces", "mark_map": "Face map", "mark_markers": "Markers of this scan"}
+
     def _build_view_menu(self) -> None:
         menu = self.menuBar().addMenu("View")
-        for name, title in (("browser", "Objects · Scans · Solutions"), ("observations", "Observations"), ("review", "Review"), ("precheck", "Pre-check"),
-                            ("compare", "Compare"), ("registration", "Registration")):
+        self.view_menu = menu
+        self.menu_actions: dict = {}
+        for name, title in self.MENU_TITLES.items():
             act = self.dockset.docks[name].toggleViewAction()
             act.setText(title)
             self.dockset.menu_titles[name] = title
             menu.addAction(act)
+            self.menu_actions[name] = act
         menu.addSeparator()
         self.reset_layout_action = menu.addAction("Reset layout")
         self.reset_layout_action.setToolTip("Put the panes back as the layout design has them (this workspace's layout "
                                             "forgotten)")
         self.reset_layout_action.triggered.connect(lambda: self.guard(self.reset_layout))
-        self.view_menu = menu
 
     def reset_layout(self) -> None:
-        """View › Reset layout: Register's docks as the layout design has them, the saved layout forgotten."""
-        self.dockset.forget("register")
+        """View › Reset layout: the workspace's docks as the layout design has them, its saved layout forgotten."""
+        ws = self.workspace if self.workspace in ("register", "mark") and getattr(self, "_layout_ready", False) \
+            else "register"
+        self.dockset.forget(ws)
+        self._arrange(ws)
+        self.dockset.show_workspace(self.workspace if getattr(self, "_layout_ready", False) else ws)
+
+    def _arrange(self, ws: str) -> None:
+        from cloudet.app2.mark_workspace import MARK_LAYOUT
+
         size = self.size()
-        self.dockset.arrange(self.REGISTER_LAYOUT)
-        if self.workspace != "register":
-            self.dockset.show_all(False)
+        self.dockset.arrange(self.REGISTER_LAYOUT if ws == "register" else MARK_LAYOUT)
+        self.dockset.show_workspace(ws)
         self.resize(size)
 
     def showEvent(self, ev):  # noqa: N802 (Qt's name)
@@ -298,23 +314,36 @@ class NewWindow(QMainWindow):
 
     def set_workspace(self, ws: str) -> None:
         """Register: its docks (its layout as it was left); Mark, Measure: not here yet (said), no docks."""
-        if getattr(self, "_layout_ready", False) and self.workspace == "register" and ws != "register":
-            self.dockset.save("register")
+        ready = getattr(self, "_layout_ready", False)
+        if ready and self.workspace in ("register", "mark") and ws != self.workspace:
+            self.dockset.save(self.workspace)  # the layout of the workspace left, kept
+        changed = ws != self.workspace
         self.workspace = ws
         self.ws_buttons[ws].setChecked(True)
-        if ws == "register":
+        for name, act in getattr(self, "menu_actions", {}).items():  # the View menu: this workspace's docks
+            act.setVisible(self.dockset.workspace_of.get(name, "register") == ws)
+        if ws in ("register", "mark"):
             self.pages.setCurrentWidget(self.view3d)
-            self.dockset.show_all(True)
-            if getattr(self, "_layout_ready", False):
-                self.dockset.restore("register")
-            self.where.setText("Register · registration/")
+            if ready and changed and not self.dockset.restore(ws):
+                self._arrange(ws)  # no layout kept for it: the layout design's
+            if ready:
+                self.dockset.show_workspace(ws)
+            if ws == "register":
+                self.where.setText("Register · registration/")
+                if ready and changed:
+                    self.reload_registration()  # the top row's solution and frame
+                    self.on_tab()
+            else:
+                self.where.setText(f"Mark · scans/{(self.mark.session.open_sid if self.mark.session else None) or ''}")
+                if ready:
+                    self.mark.shown()
         else:
             self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
             self.where.setText(ws.capitalize())
             self.other_page.setText(f"{ws.capitalize()} is not in the new window yet.\n\nUse the old window for "
                                     f"it:  cloudet {self.project_root}\n\n(both windows open the same project)")
-        self.view_menu.setEnabled(ws == "register")
+        self.view_menu.setEnabled(ws in ("register", "mark"))
 
     def on_tab(self) -> None:
         if self.project_root is None:  # the tabs being built
@@ -353,6 +382,8 @@ class NewWindow(QMainWindow):
         moved = migrate_runs(self.project_root)  # once: objects/runs/ of a project opened before
         self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
         self.view3d.clear_project()
+        if getattr(self, "mark", None) is not None:
+            self.mark.project_opened()
         self.set_workspace(self.workspace)
         self.on_tab()
         if moved:
@@ -385,8 +416,9 @@ class NewWindow(QMainWindow):
         import numpy as np
 
         self.transforms = {s: np.asarray(T, float) for s, T in (doc.get("transforms") or {}).items()}
-        self.run_label.setText(f"Solution: <b>{self.run_name()}</b>")
-        self.frame_label.setText(f"  frame: {reference_text(doc) if doc else '—'}")
+        if self.workspace != "mark":  # Mark's top row: the scans' state and the scan's own frame
+            self.run_label.setText(f"Solution: <b>{self.run_name()}</b>")
+            self.frame_label.setText(f"  frame: {reference_text(doc) if doc else '—'}")
         self.summary.fill()
         self.table.fill()
 
@@ -733,6 +765,13 @@ class NewWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, title, str(self.project_root or ""), filters)
         return path
 
+    def ask_open_files(self, title: str, filters: str) -> list[str]:
+        """Files to read ([] when none are chosen; Mark's Add scans…); tests answer it."""
+        from PySide6.QtWidgets import QFileDialog
+
+        paths, _ = QFileDialog.getOpenFileNames(self, title, str(self.project_root or ""), filters)
+        return list(paths)
+
     def run_dialog(self, dlg) -> int:
         """Every dialog of the new window goes through here (tests answer it)."""
         return dlg.exec()
@@ -743,8 +782,8 @@ class NewWindow(QMainWindow):
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.ui.workers import Worker
 
-        if self.workspace == "register" and getattr(self, "_layout_ready", False):
-            self.dockset.save("register")  # the next window opens with this layout
+        if self.workspace in ("register", "mark") and getattr(self, "_layout_ready", False):
+            self.dockset.save(self.workspace)  # the next window opens with this layout
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:
