@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -139,10 +138,13 @@ def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
 
 def _fake_edges(pairs):
     from cloudet.registration.edges import EdgeRecord, EdgeSet
+    from cloudet.registration.icp import IcpResult
 
     es = EdgeSet()
     for (a, b), (blocks, inliers) in pairs.items():
-        r = SimpleNamespace(n_blocks=blocks, n_inliers=inliers, rmse_mm=0.02, transform=np.eye(4))
+        r = IcpResult(transform=np.eye(4), information=np.eye(6) * 1e4, information_origin=(0.0, 0.0, 0.0),
+                      n_correspondences=inliers + 500, n_inliers=inliers, n_information=inliers, rmse_mm=0.02,
+                      sigma_mm=0.02, fitness=0.9, n_blocks=blocks, shape_information=np.eye(6))  # a Pre-check reads it
         es.records[(a, b)] = EdgeRecord(a, b, "ok", 5000, "", r)
     es.records[("scan_1", "scan_9")] = EdgeRecord("scan_1", "scan_9", "no_overlap", 3)
     return es
@@ -316,6 +318,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     assert seen and load_objects(w.project_root) is not None
     _wait(qapp, lambda: w.objects_tab.worker is None and w.objects_tab.items)
     item = w.objects_tab.items[("face", "B1_D")]
+    assert item.text(1).startswith("2 levels 24.0 mm apart · split into 2 faces?")  # the new window's words
     w.objects_tab.tree.setCurrentItem(item)
     assert "split into" in w.card.text() and "Split as proposed" in w.card_button
     w.card_button["Split as proposed"].click()
@@ -559,9 +562,19 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     qapp.processEvents()
     w.close()
     assert not d.isVisible()  # floating docks close with the window
-    w2 = NewWindow(w.project_root)
-    w2.show()
-    qapp.processEvents()
+    from cloudet.app2.docks import DockSet
+
+    calls = []
+    real = DockSet.bring_back_lost
+    DockSet.bring_back_lost = lambda self: (calls.append(1), real(self))[1]  # the checks are wired in
+    try:
+        w2 = NewWindow(w.project_root)
+        restored = len(calls)
+        w2.show()
+        qapp.processEvents()
+    finally:
+        DockSet.bring_back_lost = real
+    assert restored >= 1 and len(calls) > restored  # on restoring the layout, and once the window is shown
     d2 = w2.dockset.docks["compare"]
     assert d2.isFloating()
     # its place on no screen now (a display taken away): docked into the window again

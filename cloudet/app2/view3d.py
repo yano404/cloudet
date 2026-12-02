@@ -59,8 +59,10 @@ class View3D(QWidget):
     def show_focus(self, spec: dict | None) -> None:
         """A focus (the old window's Review's spec: ``scans``, ``points`` [(xyz, colour, label)], ``lines``,
         ``label``; ``clouds`` [(xyz, colour, size)] drawn over the scans, those flagged pickable clicked through
-        ``on_pick``), or None: nothing but the caption."""
+        ``on_pick``), or None: nothing but the caption. The spec's ``on_pick`` (or none) takes a click from now:
+        a click never reaches a tab whose display is gone."""
         self.focus = spec
+        self.on_pick = (spec or {}).get("on_pick")
         self.overlay_lines = []
         self.show_scans([] if spec is None else list(spec.get("scans", [])))
 
@@ -84,13 +86,17 @@ class View3D(QWidget):
                            line_width=4, reset_camera=False, pickable=False)
 
     def _set_picking(self, p, mode) -> None:
-        """How a point is picked: "click" (R3: a click on a coloured face) or "key" (Mark: P under the cursor)."""
-        if mode is None or getattr(self, "_picking", None) == mode:
+        """How a point is picked: "click" (R3: a click on a coloured face; Compare: on a scan), "key" (P under the
+        cursor) or None (no picking)."""
+        if getattr(self, "_picking", None) == mode:
             return
         try:
             p.disable_picking()
         except Exception:  # noqa: BLE001 - none enabled yet
             pass
+        self._picking = None
+        if mode is None:
+            return
         try:
             p.enable_point_picking(callback=self.picked, show_message=False, left_clicking=(mode == "click"),
                                    show_point=False)
@@ -199,7 +205,7 @@ class View3D(QWidget):
                          opacity=1.0 if sid == chosen and grey else float((spec or {}).get("scan_opacity", 0.5)),
                          reset_camera=False, pickable=pick in ("key", "click"))
         self._set_picking(p, "key" if pick == "key" else
-                          ("click" if (spec or {}).get("clouds") or pick == "click" else getattr(self, "_picking", None)))
+                          ("click" if (spec or {}).get("clouds") or pick == "click" else None))
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):  # e.g. an ICP's points, per face
             p.add_points(np.asarray(xyz, float), name=f"{PREFIX}cloud{k}", color=colour, point_size=size,
                          reset_camera=False, pickable=True)

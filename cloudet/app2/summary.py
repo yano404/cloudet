@@ -229,9 +229,11 @@ class SummaryPanel:
         self.cards["network"].setText(f"<b>2 · NETWORK</b> · {label}<br>" + "<br>".join(net))
         self.cards["network"].setToolTip(net_tip)
         self.cards["findings"].setText(f"<b>3 · FINDINGS</b> · {label}<br>" + "<br>".join(findings_lines(doc, pc)))
-        self.cards["findings"].setToolTip("Quick test (Baarda), weights kept; each one in the Observations table, "
-                                          "sorted by p. Face / object disagreements (LLP vs photogrammetry): the next "
-                                          "stage — cloudet has no such computation yet")
+        listed = [f"{k} {what} · p {p:.2g}" for k, what, p in (single_tests(doc) if doc else []) if p < 0.05]
+        self.cards["findings"].setToolTip(
+            ("p < 0.05:\n" + "\n".join(listed) + "\n\n" if listed else "")
+            + "Quick test (Baarda), weights kept; each one in the Observations table, sorted by p. Face / object "
+              "disagreements (LLP vs photogrammetry): the next stage — cloudet has no such computation yet")
         self.cards["weights"].setText(f"<b>4 · WEIGHTS</b> · {label}<br>" + (" · ".join(w) if w else "—"))
         self.cards["weights"].setToolTip("The weight scale per type (= 1 / variance factor; the covariance used is "
                                          "the given one ÷ the scale)")

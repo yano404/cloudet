@@ -287,8 +287,13 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     P = w.view3d.points[other_sid][0]
     cv.picked(T[:3, :3] @ P + T[:3, 3])
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
+    # another alignment: the same scan stays chosen (its row moves), the 3D view colours that one; the tab kept
+    cv.tabs.setCurrentIndex(2)
     cv.align.setCurrentText("the fixed scan")
     assert "aligned by the fixed scan" in cv.common.text() and "aligned by the fixed scan" in cv.moved_head.text()
+    assert cv.tabs.currentIndex() == 2
+    assert cv.chosen() == other_sid and w.view3d.focus["highlight"] == other_sid
+    assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
     cv.align.setCurrentText("all scans")
     assert "base and no a–c" in w.compare_dock.windowTitle() and "not the current" not in w.compare_dock.windowTitle()
     w.solutions_tab.tree.clearSelection()
@@ -296,6 +301,14 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert "(not the current selection)" in w.compare_dock.windowTitle() and not w.compare_view.isEnabled()
     w.solutions_tab.items[base].setSelected(True)
     assert "not the current" not in w.compare_dock.windowTitle() and w.compare_view.isEnabled()
+    # the Compare dock is seen from every tab: a row chosen there leaves another tab's 3D view and clicks alone
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    assert w.view3d.on_pick is None and "Compare" not in (w.view3d.focus or {}).get("label", "")
+    t.selectRow(t.rowCount() - 1)
+    assert w.view3d.on_pick is None and "Compare" not in (w.view3d.focus or {}).get("label", "")
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    t.selectRow(0)
+    assert "Compare" in (w.view3d.focus or {}).get("label", "") and w.view3d.on_pick == cv.picked
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
     # no results here: switched without asking
     asked = []
@@ -1244,4 +1257,40 @@ def test_direction_words_follow_the_components():
     assert direction_words([45, 228, -52]) == "+y"  # scan_7's translation (newgui_6)
     assert direction_words([-227, 121, 174]) == "\u2212x (and +z)"  # its rotation
     assert direction_words([200, 10, 190]) == "+x and +z"
+    assert direction_words([10, 4.9, 0]) == "+x" and direction_words([10, 5.1, 0]) == "+x (and +y)"  # 0.5
+    assert direction_words([10, 5.0, 0]) == "+x"  # over half, not half
+    assert direction_words([10, 7.9, 0]) == "+x (and +y)" and direction_words([10, 8.1, 0]) == "+x and +y"  # 0.8
+    assert direction_words([10, 8.0, 0]) == "+x (and +y)"
     assert direction_words([0, 0, 0]) == "—" and direction_words([1e-9, 0, -2e-9]) == "—"  # rounds to 0
+
+
+
+def test_compare_scales_are_1_2_5_times_a_power_of_ten():
+    from cloudet.app2.solutions_tab import CompareView
+
+    for raw in (0.3, 3, 30, 48, 300, 1234):
+        for k in (CompareView._scale(raw), CompareView._scale_up(raw)):
+            m = k / 10 ** np.floor(np.log10(k) + 1e-9)
+            assert round(m, 6) in (1, 2, 5), (raw, k)
+        assert CompareView._scale(raw) <= raw <= CompareView._scale_up(raw) * (1 + 1e-9)
+    assert CompareView._scale_up(48) == 50 and CompareView._scale_up(30) == 50 and CompareView._scale_up(3) == 5
+
+
+def test_the_compare_scan_column_sorts_by_number():
+    from cloudet.app2.solutions_tab import _natural
+
+    assert sorted(["scan_10", "scan_2", "scan_1a", "scan_1"], key=_natural) == ["scan_1", "scan_1a", "scan_2", "scan_10"]
+
+
+def test_an_overlap_card_s_test_line_is_the_test_s_own_chi2(adjusted, qapp):
+    w = adjusted
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    r = next(r for r in st.rows if r.test_p is not None)
+    r.chi2_dof, r.test_chi2, r.test_dof = 0.9, 30.0, 6  # the fit's χ²/dof and the test's differ
+    item = next(it for k, it in st.items.items() if k[1] == r.pair)
+    st.tree.clearSelection()
+    st.tree.setCurrentItem(item)
+    st.selected(item)
+    assert "χ²/dof 5.00, p" in w.card.text() and "0.90" not in w.card.text()
+    assert "residuals in the solution's fit: χ²/dof 0.90" in w.card.toolTip()

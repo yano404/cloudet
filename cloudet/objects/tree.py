@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree"]
+__all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree", "proposal_words"]
 
 NEAR_LIMIT_MM = 1.5
 
@@ -28,6 +28,7 @@ class Node:
     tip: str = ""
     data: tuple | None = None  # ("object", id) | ("face", id) | ("photo", name, marker | None) | ("obs", scan, marker)
     children: list = field(default_factory=list)
+    proposal: dict | None = None  # a split proposed for this face (the new window words it its own way)
 
 
 @dataclass
@@ -69,15 +70,14 @@ def _nearest(view, matches, markers, transforms) -> dict:
     return out
 
 
-def _proposal_flag(pr: dict) -> tuple[str, str]:
+def proposal_words(pr: dict) -> tuple[str, str]:
     offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
     sep = max(offs) - min(offs) if offs else 0.0
-    n = len(offs)
     if pr.get("parallel"):
-        text = f"{n} levels {sep:.1f} mm apart · split into {n} faces?"
+        text = f"2 levels proposed ({sep:.1f} mm)" if len(offs) == 2 else f"{len(offs)} levels proposed ({sep:.1f} mm)"
     else:
         ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
-        text = f"{n} levels, {ang:.1f}° apart · split into {n} faces?"
+        text = f"split proposed: not parallel ({ang:.1f}°)"
     tip = "; ".join(f"level at {lv['offset_mm']:+.1f} mm: {', '.join(lv['photo'])}" for lv in pr.get("levels", []))
     tip += f". Follows the names' face numbers: {'yes' if pr.get('follows_face_numbers') else 'no'}. A person " \
            "applies a split (not here)."
@@ -130,8 +130,8 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None) -> tuple[
         scans = mark_by_face.get(f.id, [])
         n.info = ("Mark: " + ", ".join(scans)) if scans else ""
         if f.id in proposed:
-            n.flag = "proposed"
-            text, n.tip = _proposal_flag(proposed[f.id])
+            n.flag, n.proposal = "proposed", proposed[f.id]
+            text, n.tip = proposal_words(proposed[f.id])
             n.info = (text + (" · " + n.info if n.info else ""))
         elif (f.made or {}).get("by") == "split":
             n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")

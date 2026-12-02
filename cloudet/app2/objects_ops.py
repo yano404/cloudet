@@ -14,10 +14,19 @@ from pathlib import Path
 
 from cloudet.objects.model import Objects, load_objects, now, save_objects
 
-__all__ = ["OPS", "create_objects", "edit_objects", "proposal_rows", "proposal_text"]
+__all__ = ["OPS", "create_objects", "edit_objects", "proposal_flag", "proposal_rows", "proposal_text"]
 
 OPS = ("rename object", "rename face", "move photo", "move face", "apply split", "reject split", "undo split",
        "new object")
+
+
+def proposal_flag(pr: dict) -> str:
+    """The new window's words for a split proposed (the tree's second column; the old window keeps its own)."""
+    offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
+    n = len(offs)
+    if pr.get("parallel"):
+        return f"{n} levels {max(offs) - min(offs) if offs else 0.0:.1f} mm apart · split into {n} faces?"
+    return f"{n} levels, {max((lv['angle_deg'] or 0.0) for lv in pr['levels']):.1f}° apart · split into {n} faces?"
 
 
 def proposal_text(pr: dict) -> str:

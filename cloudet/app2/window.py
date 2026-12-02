@@ -347,7 +347,6 @@ class NewWindow(QMainWindow):
         self.refresh_from_disk()
         page = self.tabs.currentWidget()
         self.review_left_behind()
-        self.view3d.on_pick = None  # a tab's own clicks only (R3's faces, Compare's scans)
         self.view3d.show_focus(None)
         for tab in (self.objects_tab, self.scans_tab, self.solutions_tab):
             if tab.page is page:

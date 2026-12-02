@@ -223,10 +223,17 @@ class ObjectsTab:
         self.items = {}
 
         def add(parent, node):
-            item = QTreeWidgetItem([node.label, node.info])
+            info = node.info
+            if node.proposal is not None:  # the old window's words for a split proposed → the new window's
+                from cloudet.app2.objects_ops import proposal_flag
+                from cloudet.objects.tree import proposal_words
+
+                old = proposal_words(node.proposal)[0]
+                info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
+            item = QTreeWidgetItem([node.label, info])
             item.setData(0, Qt.UserRole, node.data)
             item.setToolTip(0, node.tip or node.label)
-            item.setToolTip(1, node.tip or node.info)
+            item.setToolTip(1, node.tip or info)
             colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE,
                       "faces.json": BROWN}.get(node.flag)
             if colour is not None:

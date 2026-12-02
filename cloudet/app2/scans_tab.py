@@ -167,8 +167,7 @@ class ScansTab:
                  "left out" if r.excluded else "left out by the rule" if r.by_rule else "not used (setting)")
         if r.differs:
             state += " · the solution " + ("used it" if r.in_use else "left it out")
-        chi = r.chi2_dof if r.chi2_dof is not None else (
-            r.test_chi2 / r.test_dof if r.test_p is not None and r.test_dof else None)
+        chi = r.test_chi2 / r.test_dof if r.test_p is not None and r.test_dof else None  # the test's, with its p
         pc = self.win.precheck_result
         hold = next((o for o in (pc.overlaps if pc is not None and pc.ok else [])
                      if {o.source, o.target} == {r.source, r.target}), None)
@@ -185,6 +184,7 @@ class ScansTab:
             f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.settings.registration.voxel_mm:g} mm voxels, "
             f"{r.blocks if r.blocks is not None else '—'} blocks of 100 mm",
             (f"test: χ² {r.test_chi2:.1f} / {r.test_dof}, quick, weights kept" if r.test_p is not None else ""),
+            (f"residuals in the solution's fit: χ²/dof {r.chi2_dof:.2f}" if r.chi2_dof is not None else ""),
             f"Adjust now: {r.adjust_now()}",
             (f"the {label} " + ("used it" if r.in_use else "left it out"
                                 + (f" ({r.in_use_reason})" if r.in_use_reason else "")) if r.differs else ""),
@@ -311,8 +311,7 @@ class ScansTab:
         else:
             self.look_points = None
         r = self.row((lk.source, lk.target))
-        self.win.view3d.on_pick = self.picked_in_3d
-        self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [],
+        self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [], "on_pick": self.picked_in_3d,
                           "clouds": clouds, "scan_opacity": 0.15, "fit": "points" if labels else None,
                           "label": f"overlap {r.label() if r else ''} · the ICP's points by face (grey: no face)"}
         self.win.view3d.show_focus(self.look_spec)

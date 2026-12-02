@@ -349,7 +349,6 @@ class CompareView(QWidget):
         self.foot.setObjectName("muted")
         self.foot.setVisible(False)
         self.res = None
-        self.highlight = None
 
     @staticmethod
     def _table(headers, sortable=False) -> QTableWidget:
@@ -369,32 +368,39 @@ class CompareView(QWidget):
             from cloudet.objects.solution_align import aligned_moves
 
             self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentText()})
-            self.show_result(self.res, *self.labels)
+            self.show_result(self.res, *self.labels, keep_tab=True)
 
     # ---------------------------------------------------------------- the tables
 
-    def show_result(self, res: dict, la: str, lb: str) -> None:
+    def show_result(self, res: dict, la: str, lb: str, keep_tab: bool = False) -> None:
+        """The two solutions' comparison shown; the scan chosen before chosen again by its name (its row moves),
+        none when it is not in the result. A new comparison opens Scans moved; another alignment keeps the tab."""
         from cloudet.objects.solution_align import direction_words
 
+        chosen = self.chosen()
         self.res, self.labels = res, (la, lb)
         what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"
         inputs = (" · inputs read: another version of " + ", ".join(res["inputs"])) if res.get("inputs") else ""
         self.head.setText(f"<b>Compare</b> · {lb}: {what}{inputs}")
-        self.head.setToolTip(f"what differs: {lb} against {la}")
+        self.head.setToolTip(f"what differs: {lb} against {la}\nNot yet: the comparison with one solution's weights "
+                             "held, and the final quantities")
         mv = res["moves"]
         self.common.setText(mv.common_text())
         self.moved_head.setText(f"{lb} − {la} · aligned by {mv.mode} · axes of {la}")
         t = self.moved
+        t.blockSignals(True)
+        t.clearSelection()
         t.setSortingEnabled(False)
         rows = [(s_, d, r) for s_, d, r in mv.moves]
         t.setRowCount(len(rows))
         for i, (sid, d, r) in enumerate(rows):
             if d is None:
-                vals = [(sid, sid), ("not in both", -1.0), ("", ""), ("", -1.0), ("", "")]
+                vals = [(sid.replace("scan_", ""), _natural(sid)), ("not in both", -1.0), ("", ""), ("", -1.0),
+                        ("", "")]
                 tip = "in one solution only"
             else:
                 tn, rn = float(np.linalg.norm(d)), float(np.linalg.norm(r))
-                vals = [(sid.replace("scan_", ""), sid), (f"{tn:.0f}", tn), (direction_words(d), ""),
+                vals = [(sid.replace("scan_", ""), _natural(sid)), (f"{tn:.0f}", tn), (direction_words(d), ""),
                         (f"{rn:.0f}", rn), (direction_words(r), "")]
                 tip = (f"Δx, Δy, Δz: {d[0]:+.0f}, {d[1]:+.0f}, {d[2]:+.0f} µm · rotation about x, y, z: "
                        f"{r[0]:+.0f}, {r[1]:+.0f}, {r[2]:+.0f} µrad (right-handed: turned about the axis shown)")
@@ -407,12 +413,16 @@ class CompareView(QWidget):
         t.sortItems(1, Qt.DescendingOrder)
         t.resizeColumnsToContents()
         t.setColumnWidth(0, max(48, min(t.columnWidth(0), 70)))
+        for i in range(t.rowCount()):
+            if t.item(i, 0).data(Qt.UserRole) == chosen:
+                t.selectRow(i)
+        t.blockSignals(False)
         self._fill(self.left, self._left_rows(res, la, lb))
         self.weights.setHorizontalHeaderLabels(["type", f"σ · {la}", f"σ · {lb}"])
         self._fill(self.weights, [(w, a, b, "") for w, (a, b) in res["sigmas"].items()])
-        self.tabs.setCurrentIndex(0)
-        if self.win.tabs.currentWidget() is self.win.solutions_tab.page:  # the 3D view is the Solutions tab's then
-            self.show_arrows()
+        if not keep_tab:
+            self.tabs.setCurrentIndex(0)
+        self.show_arrows(keep_camera=keep_tab)
 
     @staticmethod
     def _left_rows(res, la, lb) -> list:
@@ -454,14 +464,13 @@ class CompareView(QWidget):
 
     # ---------------------------------------------------------------- table ↔ 3D
 
+    def chosen(self) -> str | None:
+        """The scan of the row chosen in Scans moved (the one the 3D view colours: one place holds it)."""
+        rows = self.moved.selectionModel().selectedRows() if self.moved.selectionModel() else []
+        return self.moved.item(rows[0].row(), 0).data(Qt.UserRole) if rows else None
+
     def _row_chosen(self) -> None:
-        rows = self.moved.selectionModel().selectedRows()
-        if not rows:
-            return
-        sid = self.moved.item(rows[0].row(), 0).data(Qt.UserRole)
-        if sid != self.highlight:
-            self.highlight = sid
-            self.show_arrows(keep_camera=True)
+        self.show_arrows(keep_camera=True)
 
     def picked(self, point) -> None:
         """A click in 3D: the scan whose points (or centre) are nearest chooses its row."""
@@ -481,6 +490,12 @@ class CompareView(QWidget):
         k = 10 ** np.floor(np.log10(raw))
         return float(max(m * k for m in (1, 2, 5) if m * k <= raw))
 
+    @staticmethod
+    def _scale_up(raw: float) -> float:
+        """The smallest of 1, 2, 5 × 10ⁿ not below ``raw``."""
+        k = 10 ** np.floor(np.log10(raw))
+        return float(min(m * k for m in (1, 2, 5, 10) if m * k >= raw * (1 - 1e-12)))
+
     def marks(self):
         """Each scan's marks: [(scan, centre, translation end, axis points, arc points, sizes)], the arrows' scale and
         the arcs' µrad per 90°."""
@@ -498,9 +513,7 @@ class CompareView(QWidget):
         t_big = max(float(np.linalg.norm(d)) * 1e-3 for _s, d, _r in rows) or 1e-6
         k = self._scale(0.15 * extent / t_big)
         r_big = max(float(np.linalg.norm(r)) for _s, _d, r in rows) or 1e-6
-        per90 = self._scale(r_big * 0.3) if r_big * 0.3 >= 1 else 1.0  # µrad drawn as 90° (largest ≤ 300°)
-        while r_big / per90 * 90 > 300:
-            per90 *= 2
+        per90 = self._scale_up(r_big * 0.3)  # µrad drawn as 90°: the largest arc ≤ 300°
         radius = 0.05 * extent
         out = []
         for s_, d, r in rows:
@@ -523,10 +536,14 @@ class CompareView(QWidget):
 
     def show_arrows(self, keep_camera: bool = False) -> None:
         """The 3D view: the scans grey (the first solution's placement), each scan's translation arrow and rotation
-        axis and arc, coloured by size; the chosen scan in its colour, its marks thicker."""
+        axis and arc, coloured by size; the chosen scan in its colour, its marks thicker. Drawn only while the
+        Solutions tab is shown (the 3D view is another tab's otherwise)."""
+        if self.res is None or self.win.tabs.currentWidget() is not self.win.solutions_tab.page:
+            return
         marks, k, per90, radius = self.marks()
         if not marks:
             return
+        chosen = self.chosen()
         t_top = max(m[5] for m in marks) or 1.0
         r_top = max(m[6] for m in marks) or 1.0
 
@@ -535,7 +552,7 @@ class CompareView(QWidget):
 
         arrows, polylines, pts = [], [], []
         for sid, c, end, axis_pts, arc, tn, rn in marks:
-            bold = sid == self.highlight
+            bold = sid == chosen
             ct, cr = colour(tn / t_top), colour(rn / r_top)
             arrows.append((c, end, ct, 2.2 if bold else 1.0))
             for a_, b_ in axis_pts:
@@ -546,9 +563,9 @@ class CompareView(QWidget):
                 arrows.append((arc[-1] - tip_dir * 3, arc[-1] + tip_dir * 3, cr, 2.2 if bold else 1.0))
             pts.append((c, "#111111", sid.replace("scan_", "")))
         al = self.res["align"]
-        self.win.view3d.on_pick = self.picked
         self.win.view3d.show_focus({
-            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": self.highlight,
+            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": chosen,
+            "on_pick": self.picked,
             "scan_opacity": 0.35, "pick": "click", "points": pts, "lines": [], "arrows": arrows,
             "polylines": polylines, "fit": None if keep_camera else "all", "keep_camera": keep_camera,
             "label": f"Compare · {self.labels[1]} − {self.labels[0]} · arrows ×{k:g} · arcs: {per90:g} µrad = 90° · "
@@ -567,4 +584,14 @@ class _SortItem(QTableWidgetItem):
         a, b = self.key, getattr(other, "key", None)
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
             return a < b
+        if isinstance(a, tuple) and isinstance(b, tuple):
+            return a < b
         return str(self.text()) < str(other.text())
+
+
+def _natural(sid: str) -> tuple:
+    """A scan's name sorted by its number: scan_2 before scan_10, scan_1 before scan_1a."""
+    import re
+
+    m = re.match(r"(?:scan_)?(\d+)(.*)", sid)
+    return (int(m.group(1)), m.group(2)) if m else (10 ** 9, sid)
