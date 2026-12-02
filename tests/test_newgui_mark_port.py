@@ -83,10 +83,15 @@ def test_mark_shortcuts_use_the_outer_window_and_face_escape_stays_local(mark_wi
     calls = []
     monkeypatch.setattr(host.groups_panel, "_save_all", lambda: calls.append("save"))
     win.activateWindow()
+    host.plotter.setFocus()
+    qapp.processEvents()
+    assert not host.isWindow() and host.plotter.hasFocus()
+    QTest.keyClick(host.plotter, Qt.Key_S, Qt.ControlModifier)
+    assert calls == ["save"]
     host.tree.setFocus()
     qapp.processEvents()
     QTest.keyClick(host.tree, Qt.Key_S, Qt.ControlModifier)
-    assert calls == ["save"]
+    assert calls == ["save", "save"]
 
     face = host.uv_panel._uv_glw
     face.setFocus()
@@ -98,7 +103,7 @@ def test_mark_shortcuts_use_the_outer_window_and_face_escape_stays_local(mark_wi
 
     win.set_workspace("register")
     QTest.keyClick(win, Qt.Key_S, Qt.ControlModifier)
-    assert calls == ["save"]
+    assert calls == ["save", "save"]
 
 
 def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qapp, monkeypatch):

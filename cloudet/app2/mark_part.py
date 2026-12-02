@@ -230,7 +230,9 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     """Provide the state and widgets the seven Mark panels use."""
 
     def __init__(self, outer):
-        super().__init__(outer.pages, Qt.Widget)
+        super().__init__(outer.pages)
+        # QMainWindow's constructor adds Qt.Window even with a parent.
+        self.setWindowFlags(Qt.Widget)
         self.outer = outer
         self.workspace = WS_MARK
         self._input_gate = _InputGate(outer)
