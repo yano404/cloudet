@@ -68,6 +68,9 @@ UNUSED_PUBLIC = {
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
     ("objects/assign.py", "add_pick"),
     ("objects/assign.py", "route_pick"),
+    # the new window's Mark model (newgui_mark1): kept while Mark is done in the old window (12-03: its screens
+    # removed; the embedding of the old Mark panels may use it); the tests use it
+    ("app2/mark_model.py", "MarkSession"),
 }
 
 

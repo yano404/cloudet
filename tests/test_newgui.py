@@ -268,7 +268,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w.table.set_kind("sticker")
     assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
     assert "σ obs / √(weight scale)" in w.table.caption.text()
-    w.set_workspace("measure")
+    w.set_workspace("mark")
     assert w.pages.currentWidget() is w.other_page and "old window" in w.other_page.text()
     assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
     w.set_workspace("register")
@@ -482,8 +482,8 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
     qapp.processEvents()
     size = (w.width(), w.height())
     ds = w.dockset
-    assert set(ds.names_of("register")) == {"browser", "observations", "review", "precheck", "compare", "registration"}
-    for d in ds.docks.values():  # a title, closable and movable (tabbed), never floating (Mark's too)
+    assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
+    for d in ds.docks.values():  # a title, closable and movable (tabbed), never floating
         assert d.windowTitle() and d.features() & QDockWidget.DockWidgetClosable
         assert not d.features() & QDockWidget.DockWidgetFloatable
     acts = {a.text(): a for a in w.view_menu.actions()}
