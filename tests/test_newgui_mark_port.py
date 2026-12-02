@@ -148,6 +148,8 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qap
 
 
 def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_window, monkeypatch):
+    import json
+
     from PySide6.QtWidgets import QMessageBox
 
     from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
@@ -187,9 +189,14 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
     assert any("SAVED_MARK" in win.table.table.item(row, 3).text() for row in range(win.table.table.rowCount()))
 
     save_markers(win.project_root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
+    transform_file = win.project_root / "registration" / "transforms.json"
+    solution = json.loads(transform_file.read_text())
+    solution["created"] = "2026-12-03T03:00:00+00:00"
+    transform_file.write_text(json.dumps(solution))
     win.set_workspace("mark")
     table = host.scans_panel.mk_table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
+    assert host.registration_doc["created"] == solution["created"]
 
 
 def test_window_close_keeps_the_old_mark_confirmation(mark_window, monkeypatch):
@@ -225,3 +232,83 @@ def test_finished_register_job_is_applied_after_mark_stops_pumping(mark_window, 
         qapp.processEvents()
         sleep(0.01)
     assert calls == ["complete"] and "test" not in win.jobs
+
+
+def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_window):
+    import ast
+    from pathlib import Path
+
+    from cloudet.ui import main_window
+
+    host = mark_window.mark_host
+    stubs = ("reduction_panel", "measure_panel", "review_panel", "faces_panel", "registration_panel",
+             "across_scans_panel", "register_browser_panel", "residuals_panel")
+    panels = ("groups_panel", "settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel",
+              "scans_panel", "workspace_panel", "app_common", "edit_state")
+    ui = Path(main_window.__file__).parent
+    missing = []
+    for module in panels:
+        source = ast.parse((ui / f"{module}.py").read_text(encoding="utf-8"))
+        for node in ast.walk(source):
+            if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Attribute):
+                continue
+            panel = node.value
+            if panel.attr in stubs and not callable(getattr(getattr(host, panel.attr), node.attr, None)):
+                missing.append(f"{module}.py:{node.lineno}: {panel.attr}.{node.attr}")
+    assert not missing, "The old Mark panels call methods missing on the host:\n" + "\n".join(missing)
+
+
+def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_window, qapp, tmp_path):
+    from PySide6.QtGui import QShortcut
+    from PySide6.QtWidgets import QPushButton, QTabWidget
+
+    from cloudet.ui.main_window import CloudetAppWindow
+    from cloudet.ui.scans_panel import MultiScanPanel
+
+    old = CloudetAppWindow(_photo_project(tmp_path / "old"))
+    old.show()
+    qapp.processEvents()
+    win = mark_window
+    new = win.mark_host
+    try:
+        for panel in ("groups_panel", "settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel"):
+            assert type(getattr(new, panel)) is type(getattr(old, panel))
+        assert isinstance(new.scans_panel, MultiScanPanel)
+        assert (new.browser_dock.windowTitle(), new.uv_dock.windowTitle()) == (
+            old.browser_dock.windowTitle(), old.uv_dock.windowTitle(),
+        )
+
+        def buttons(dock, *, visible_only):
+            return sorted(b.text() for b in dock.findChildren(QPushButton)
+                          if b.text() and (not visible_only or b.isVisibleTo(dock)))
+
+        for attr in ("browser_dock", "uv_dock", "markers_dock"):
+            visible_only = attr == "browser_dock"  # the old Browser also contains its other workspaces
+            assert buttons(getattr(new, attr), visible_only=visible_only) == buttons(
+                getattr(old, attr), visible_only=visible_only,
+            )
+        for host in (old, new):
+            tabs = host.browser_dock.findChild(QTabWidget)
+            assert [tabs.tabText(i) for i in range(tabs.count())] == ["Groups", "Settings"]
+            assert host.workspace_panel.ws_add_btn.text() == "Add scans"
+            assert host.plotter.renderer.axes_widget.GetEnabled()
+            assert host.plotter.actors["frame_overlay"].GetInput() == "frame: survey"
+            assert any(actor.GetText(2) == "P : Pick" for actor in host.plotter.actors.values()
+                       if hasattr(actor, "GetText"))
+
+        # Compare Qt keys belonging to Mark. The old window also owns the
+        # hidden Measure shortcut and the Esc shortcut for its reduction tree.
+        def keys(frame, host):
+            parents = (frame, host.uv_dock, host.rd_tree)
+            return sorted((s.key().toString(), s.context().value) for s in frame.findChildren(QShortcut)
+                          if s.parent() in parents and not (s.parent() is host.rd_tree and s.key().toString() == "Esc"))
+
+        assert keys(win, new) == keys(old, old)
+        assert set(new.plotter.iren._key_press_event_callbacks) == set(old.plotter.iren._key_press_event_callbacks)
+        actions = [a.text() for a in new.project_menu.actions() if not a.isSeparator()]
+        assert actions == ["Add scans (PLY files)…", "Add scans (all PLY files in a folder)…",
+                           "Import single-scan project into a scan…"]
+        assert new.scans_panel.ms_add_files_act.isVisible() and new.scans_panel.ms_add_folder_act.isVisible()
+    finally:
+        old.close()
+        qapp.processEvents()
