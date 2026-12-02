@@ -244,28 +244,58 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert w.compare_pair() == (base, other)
     w.compare()
     _wait(qapp, lambda: not w.jobs)
-    t = w.compare_view.table
-    col = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
-    heads = [c[0] for c in col if c[0].startswith(("1 ·", "2 ·", "3 ·", "4 ·"))]
-    assert [h[:3] for h in heads] == ["1 ·", "2 ·", "3 ·", "4 ·"]  # the order of the table
-    assert ["left out", "—", "overlap a–c"] in col
-    assert any(c[0].startswith("common shift (removed):") and "aligned by all scans" in c[0] for c in col)
-    assert w.view3d.focus is not None and w.view3d.focus.get("arrows")  # each scan's difference as an arrow
-    assert "arrows ×" in w.view3d.focus["label"]
-    w.compare_view.align.setCurrentText("the fixed scan")
-    col2 = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
-    assert any("aligned by the fixed scan" in c[0] for c in col2)
-    w.compare_view.align.setCurrentText("all scans")
+    cv = w.compare_view
+    from PySide6.QtCore import Qt
+
+    from cloudet.objects.solution_align import direction_words
+
+    # above the tabs: what differs, align by, the common shift; three tabs, Scans moved first
+    assert "no a–c: " in cv.head.text() and "left out overlap a–c" in cv.head.text()
+    assert cv.common.text().startswith("common shift (removed):") and "aligned by all scans" in cv.common.text()
+    assert [cv.tabs.tabText(i) for i in range(cv.tabs.count())] == ["Scans moved", "Left out", "Weights"]
+    assert cv.tabs.currentIndex() == 0
+    t = cv.moved
+    heads = [t.horizontalHeaderItem(j).text() for j in range(t.columnCount())]
+    assert heads == ["scan", "translation µm", "direction", "rotation µrad", "axis"]
+    assert "no a–c − base · aligned by all scans · axes of base" == cv.moved_head.text()
+    sizes = {t.item(i, 0).data(Qt.UserRole): float(t.item(i, 1).text()) for i in range(t.rowCount())}
+    for sid, d, r in cv.res["moves"].moves:  # the table's numbers and words are the alignment's
+        assert sizes[sid] == pytest.approx(round(float(np.linalg.norm(d))), abs=0.5)
+        row = next(i for i in range(t.rowCount()) if t.item(i, 0).data(Qt.UserRole) == sid)
+        assert t.item(row, 2).text() == direction_words(d) and t.item(row, 4).text() == direction_words(r)
+        assert "Δx, Δy, Δz" in t.item(row, 1).toolTip()
+    vals = [float(t.item(i, 1).text()) for i in range(t.rowCount())]
+    assert vals == sorted(vals, reverse=True)  # largest translation first
+    t.sortItems(3, Qt.DescendingOrder)  # any column sorts
+    rot = [float(t.item(i, 3).text()) for i in range(t.rowCount())]
+    assert rot == sorted(rot, reverse=True)
+    lo = [[cv.left.item(i, j).text() for j in range(3)] for i in range(cv.left.rowCount())]
+    i = next(k for k, c in enumerate(lo) if c[0] == "overlap a ↔ c")
+    assert "/" in lo[i][1] and float(lo[i][2]) >= 0  # observation · χ²/dof · p only
+    assert [cv.weights.horizontalHeaderItem(j).text() for j in range(3)] == ["type", "σ · base", "σ · no a–c"]
+    # the 3D view: grey scans behind, an arrow per scan and its rotation's axis and arc, the scales written
+    f = w.view3d.focus
+    assert f["scan_colour"] and f["transforms"] and f["arrows"] and f["polylines"]
+    assert "arrows ×" in f["label"] and "µrad = 90°" in f["label"]
+    # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
+    t.selectRow(0)
+    sid0 = t.item(0, 0).data(Qt.UserRole)
+    assert w.view3d.focus["highlight"] == sid0 and any(a[3] > 1.5 for a in w.view3d.focus["arrows"])
+    other_sid = t.item(1, 0).data(Qt.UserRole)
+    T = cv.res["align"]["Ta"][other_sid]
+    w.view3d.points.setdefault(other_sid, np.zeros((1, 3)))
+    P = w.view3d.points[other_sid][0]
+    cv.picked(T[:3, :3] @ P + T[:3, 3])
+    assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
+    cv.align.setCurrentText("the fixed scan")
+    assert "aligned by the fixed scan" in cv.common.text() and "aligned by the fixed scan" in cv.moved_head.text()
+    cv.align.setCurrentText("all scans")
     assert "base and no a–c" in w.compare_dock.windowTitle() and "not the current" not in w.compare_dock.windowTitle()
     w.solutions_tab.tree.clearSelection()
     w.solutions_tab.items[other].setSelected(True)  # another pair chosen (other against the one in use)
     assert "(not the current selection)" in w.compare_dock.windowTitle() and not w.compare_view.isEnabled()
     w.solutions_tab.items[base].setSelected(True)
     assert "not the current" not in w.compare_dock.windowTitle() and w.compare_view.isEnabled()
-    col = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
-    i = next(k for k, c in enumerate(col) if c[0] == "overlap a ↔ c")
-    assert col[i][1].startswith("χ² ") and col[i][2].startswith("p ")  # observation · χ²/dof · p only
-    assert not any("used" == c[1] or "weight scale of" in c[2] for c in col)
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
     # no results here: switched without asking
     asked = []
@@ -1205,3 +1235,13 @@ def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
     T = w.transforms
     joint = np.linalg.inv(T[lk.target]) @ T[lk.source]
     assert st.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
+
+
+
+def test_direction_words_follow_the_components():
+    from cloudet.objects.solution_align import direction_words
+
+    assert direction_words([45, 228, -52]) == "+y"  # scan_7's translation (newgui_6)
+    assert direction_words([-227, 121, 174]) == "\u2212x (and +z)"  # its rotation
+    assert direction_words([200, 10, 190]) == "+x and +z"
+    assert direction_words([0, 0, 0]) == "—" and direction_words([1e-9, 0, -2e-9]) == "—"  # rounds to 0

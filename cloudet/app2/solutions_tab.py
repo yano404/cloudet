@@ -7,6 +7,8 @@ when there are some). A name is edited in its cell (double-click); a name alread
 
 from __future__ import annotations
 
+import numpy as np
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
@@ -294,20 +296,26 @@ class SolutionsTab:
 
 
 class CompareView(QWidget):
-    """R8 in the middle: two solutions, from the top: what differs, how far each scan moved, whether the observations
-    one leaves out agree with it, the weights as σ."""
+    """R8 (12-03): two solutions. Above the tabs, always: what differs (one or two lines), how they are put on each
+    other (align by) and the common shift. Three tabs, each a table with its own headings: Scans moved (each
+    scan's translation and rotation, sizes and their directions in words; the components on hovering; sorted by
+    any column), Left out (do the observations one leaves out agree with it), Weights (as σ). The 3D view: the
+    scans grey behind (placed by the first), at each scan's centre an arrow for its translation and its rotation's
+    axis (dashed) with an arc around it, scaled (the scales written); a row chosen colours its scan and thickens its
+    marks, a click on a scan in 3D chooses its row."""
 
     def __init__(self, win):
         super().__init__()
-        self.win = win
-        lay = QVBoxLayout(self)
-        from PySide6.QtWidgets import QComboBox, QHBoxLayout
+        from PySide6.QtWidgets import QComboBox, QHBoxLayout, QTabWidget
 
         from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED
 
-        row = QHBoxLayout()
+        self.win = win
+        lay = QVBoxLayout(self)
         self.head = QLabel("<b>Compare solutions</b>")
-        row.addWidget(self.head, 1)
+        self.head.setWordWrap(True)
+        lay.addWidget(self.head)
+        row = QHBoxLayout()
         row.addWidget(QLabel("align by"))
         self.align = QComboBox()
         self.align.addItems([ALIGN_ALL, ALIGN_FIXED])
@@ -316,18 +324,45 @@ class CompareView(QWidget):
                               "fixed scan's pose")
         self.align.currentTextChanged.connect(lambda _t: self.win.guard(self.realign))
         row.addWidget(self.align)
+        self.common = QLabel("")
+        self.common.setObjectName("muted")
+        row.addWidget(self.common, 1)
         lay.addLayout(row)
-        self.res = None
-        self.table = QTableWidget(0, 3)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        lay.addWidget(self.table, 1)
+        self.tabs = QTabWidget()
+        self.moved = self._table(("scan", "translation µm", "direction", "rotation µrad", "axis"), sortable=True)
+        self.moved.itemSelectionChanged.connect(lambda: self.win.guard(self._row_chosen))
+        self.moved_head = QLabel("")
+        self.moved_head.setObjectName("muted")
+        page = QWidget()
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addWidget(self.moved_head)
+        pl.addWidget(self.moved, 1)
+        self.tabs.addTab(page, "Scans moved")
+        self.left = self._table(("observation", "χ² / dof", "p"))
+        self.tabs.addTab(self.left, "Left out")
+        self.weights = self._table(("type", "σ", "σ"))
+        self.tabs.addTab(self.weights, "Weights")
+        lay.addWidget(self.tabs, 1)
+        self.table = self.moved  # (tests and older callers)
         self.foot = QLabel("")
-        self.foot.setWordWrap(True)
         self.foot.setObjectName("muted")
-        lay.addWidget(self.foot)
+        self.foot.setVisible(False)
+        self.res = None
+        self.highlight = None
+
+    @staticmethod
+    def _table(headers, sortable=False) -> QTableWidget:
+        t = QTableWidget(0, len(headers))
+        t.setHorizontalHeaderLabels(list(headers))
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        t.setSelectionMode(QAbstractItemView.SingleSelection)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        t.horizontalHeader().setStretchLastSection(True)
+        t.setSortingEnabled(sortable)
+        return t
 
     def realign(self) -> None:
         if self.res is not None:
@@ -336,108 +371,200 @@ class CompareView(QWidget):
             self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentText()})
             self.show_result(self.res, *self.labels)
 
-    def arrows(self):
-        """The 3D view's arrows: each scan's centre (first solution's frame) and its difference, scaled; the scale."""
-        import numpy as np
-
-        mv = self.res["moves"]
-        al = self.res["align"]
-        rows = [(s, d) for s, d, _r in mv.moves if d is not None]
-        if not rows:
-            return [], 1.0
-        starts = {}
-        for s, _d in rows:
-            T = al["Ta"][s]
-            c = np.asarray(al["centres"].get(s) if al["centres"].get(s) is not None else np.zeros(3), float)
-            starts[s] = T[:3, :3] @ c + T[:3, 3]
-        P = np.array(list(starts.values()))
-        extent = float(np.max(np.ptp(P, axis=0))) if len(P) > 1 else 1000.0
-        biggest = max(float(np.linalg.norm(d)) * 1e-3 for _s, d in rows) or 1e-6
-        raw = 0.15 * max(extent, 100.0) / biggest
-        k = 10 ** np.floor(np.log10(raw))
-        k = float(max(m * k for m in (1, 2, 5) if m * k <= raw))
-        out = []
-        for s, d in rows:
-            size = float(np.linalg.norm(d))
-            out.append((s, starts[s], starts[s] + k * d * 1e-3, size))
-        return out, k
-
-    def show_arrows(self) -> None:
-        """Each scan's difference as an arrow from its centre in the 3D view (enlarged; colour = size)."""
-        arrows, k = self.arrows()
-        if not arrows:
-            return
-        top = max(a[3] for a in arrows) or 1.0
-
-        def colour(size):
-            f = min(size / top, 1.0)  # blue (small) → orange → red (largest)
-            return "#2563eb" if f < 0.34 else ("#d97706" if f < 0.67 else "#dc2626")
-
-        self.arrow_scale = k
-        self.win.view3d.show_focus({"scans": [], "points": [(a, colour(sz), s.replace("scan_", "")) for s, a, _b, sz in arrows],
-                                    "lines": [], "arrows": [(a, b, colour(sz)) for _s, a, b, sz in arrows],
-                                    "fit": "all", "label": f"Compare · {self.labels[1]} − {self.labels[0]} · arrows "
-                                                           f"×{k:g} · colour = size (blue small, red largest)"})
+    # ---------------------------------------------------------------- the tables
 
     def show_result(self, res: dict, la: str, lb: str) -> None:
+        from cloudet.objects.solution_align import direction_words
+
         self.res, self.labels = res, (la, lb)
-        rows: list[tuple] = []
-
-        def head(text):
-            rows.append((text, "", "", "head"))
-
-        self.head.setText(f"<b>Compare solutions · {la} and {lb}</b>")
-        self.table.setHorizontalHeaderLabels(["", la, lb])
-        head("1 · what differs")
-        for what, a, b in res["differs"] or [("nothing", "", "")]:
-            rows.append((what, a, b, ""))
-        if res.get("inputs"):
-            rows.append(("inputs read: another version of " + ", ".join(res["inputs"]), "", "", ""))
-        import numpy as np
-
+        what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"
+        inputs = (" · inputs read: another version of " + ", ".join(res["inputs"])) if res.get("inputs") else ""
+        self.head.setText(f"<b>Compare</b> · {lb}: {what}{inputs}")
+        self.head.setToolTip(f"what differs: {lb} against {la}")
         mv = res["moves"]
-        head(f"2 · how far each scan moved ({lb} − {la}) · aligned by {mv.mode} · axes of {la}'s frame · largest first")
-        rows.append(("scan", "Δx, Δy, Δz (µm) at its centre · size", "rotation about x, y, z (µrad) · size", "head"))
-        for s, d, r in mv.moves:
+        self.common.setText(mv.common_text())
+        self.moved_head.setText(f"{lb} − {la} · aligned by {mv.mode} · axes of {la}")
+        t = self.moved
+        t.setSortingEnabled(False)
+        rows = [(s_, d, r) for s_, d, r in mv.moves]
+        t.setRowCount(len(rows))
+        for i, (sid, d, r) in enumerate(rows):
             if d is None:
-                rows.append((s, "not in both", "", ""))
-                continue
-            rows.append((s, f"{d[0]:+.0f}, {d[1]:+.0f}, {d[2]:+.0f} · {np.linalg.norm(d):.0f}",
-                         f"{r[0]:+.0f}, {r[1]:+.0f}, {r[2]:+.0f} · {np.linalg.norm(r):.0f}", ""))
-        rows.append((mv.common_text(), "", "", ""))
+                vals = [(sid, sid), ("not in both", -1.0), ("", ""), ("", -1.0), ("", "")]
+                tip = "in one solution only"
+            else:
+                tn, rn = float(np.linalg.norm(d)), float(np.linalg.norm(r))
+                vals = [(sid.replace("scan_", ""), sid), (f"{tn:.0f}", tn), (direction_words(d), ""),
+                        (f"{rn:.0f}", rn), (direction_words(r), "")]
+                tip = (f"Δx, Δy, Δz: {d[0]:+.0f}, {d[1]:+.0f}, {d[2]:+.0f} µm · rotation about x, y, z: "
+                       f"{r[0]:+.0f}, {r[1]:+.0f}, {r[2]:+.0f} µrad (right-handed: turned about the axis shown)")
+            for j, (text, key) in enumerate(vals):
+                it = _SortItem(text, key)
+                it.setToolTip(tip)
+                it.setData(Qt.UserRole, sid)
+                t.setItem(i, j, it)
+        t.setSortingEnabled(True)
+        t.sortItems(1, Qt.DescendingOrder)
+        t.resizeColumnsToContents()
+        t.setColumnWidth(0, max(48, min(t.columnWidth(0), 70)))
+        self._fill(self.left, self._left_rows(res, la, lb))
+        self.weights.setHorizontalHeaderLabels(["type", f"σ · {la}", f"σ · {lb}"])
+        self._fill(self.weights, [(w, a, b, "") for w, (a, b) in res["sigmas"].items()])
+        self.tabs.setCurrentIndex(0)
+        if self.win.tabs.currentWidget() is self.win.solutions_tab.page:  # the 3D view is the Solutions tab's then
+            self.show_arrows()
+
+    @staticmethod
+    def _left_rows(res, la, lb) -> list:
+        rows = []
         for block in res["left_out"]:
             leaver = la if block["leaver"] == res["a"] else lb
-            head(f"3 · do the observations {leaver} leaves out agree with it? (its prediction, Baarda)")
+            rows.append((f"left out by {leaver}", "", "", "head"))
             if block["note"]:
                 rows.append((block["note"], "", "", ""))
             if block["total"] is not None:
                 c2, dof, p = block["total"]
-                n = sum(1 for _w, t, _y in block["rows"] if t is not None)
-                rows.append((f"the {n} together", f"χ² {c2:.1f} / {dof}", f"p {p:.2g}", ""))
-            for what, t, why in block["rows"]:
-                if t is None:
+                n = sum(1 for _w, t_, _y in block["rows"] if t_ is not None)
+                rows.append((f"the {n} together", f"{c2:.1f} / {dof}", f"{p:.2g}", ""))
+            for what, t_, why in block["rows"]:
+                if t_ is None:
                     rows.append((what, "—", why, ""))
                 else:
-                    rows.append((what, f"χ² {t.chi2:.1f} / {t.dof}", f"p {t.p:.2g}", "red" if t.p < 0.01 else
-                                 "orange" if t.p < 0.05 else ""))
-        head("4 · weights as σ (prior σ / √weight scale)")
-        for word, (a, b) in res["sigmas"].items():
-            rows.append((word, a, b, ""))
-        t = self.table
+                    rows.append((what, f"{t_.chi2:.1f} / {t_.dof}", f"{t_.p:.2g}",
+                                 "red" if t_.p < 0.01 else "orange" if t_.p < 0.05 else ""))
+        return rows or [("nothing left out by one and used by the other", "", "", "")]
+
+    @staticmethod
+    def _fill(t, rows) -> None:
         t.setRowCount(len(rows))
         for i, (a, b, c, tag) in enumerate(rows):
             for j, v in enumerate((a, b, c)):
                 it = QTableWidgetItem(v)
                 it.setToolTip(v)
                 if tag == "head":
-                    it.setForeground(QBrush(GREY))
+                    f = QFont()
+                    f.setBold(True)
+                    it.setFont(f)
                 elif tag == "red" and j > 0:
                     it.setForeground(QBrush(RED))
                 elif tag == "orange" and j > 0:
                     it.setForeground(QBrush(ORANGE))
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
-        self.foot.setText(f"{mv.common_text()}. Not yet: the comparison with one solution's weights held, and the "
-                          "final quantities (Measure's stage).")
-        if self.win.tabs.currentWidget() is self.win.solutions_tab.page:  # the 3D view is the Solutions tab's then
-            self.show_arrows()
+
+    # ---------------------------------------------------------------- table ↔ 3D
+
+    def _row_chosen(self) -> None:
+        rows = self.moved.selectionModel().selectedRows()
+        if not rows:
+            return
+        sid = self.moved.item(rows[0].row(), 0).data(Qt.UserRole)
+        if sid != self.highlight:
+            self.highlight = sid
+            self.show_arrows(keep_camera=True)
+
+    def picked(self, point) -> None:
+        """A click in 3D: the scan whose points (or centre) are nearest chooses its row."""
+        sid = self.win.view3d.nearest_scan(np.asarray(point, float))
+        if sid is None:
+            return
+        for i in range(self.moved.rowCount()):
+            if self.moved.item(i, 0).data(Qt.UserRole) == sid:
+                self.moved.selectRow(i)
+                return
+
+    # ---------------------------------------------------------------- the 3D view
+
+    @staticmethod
+    def _scale(raw: float) -> float:
+        """The largest of 1, 2, 5 × 10ⁿ not above ``raw``."""
+        k = 10 ** np.floor(np.log10(raw))
+        return float(max(m * k for m in (1, 2, 5) if m * k <= raw))
+
+    def marks(self):
+        """Each scan's marks: [(scan, centre, translation end, axis points, arc points, sizes)], the arrows' scale and
+        the arcs' µrad per 90°."""
+        mv, al = self.res["moves"], self.res["align"]
+        rows = [(s_, d, r) for s_, d, r in mv.moves if d is not None]
+        if not rows:
+            return [], 1.0, 1.0, 1.0
+        starts = {}
+        for s_, _d, _r in rows:
+            T = al["Ta"][s_]
+            c = np.asarray(al["centres"].get(s_) if al["centres"].get(s_) is not None else np.zeros(3), float)
+            starts[s_] = T[:3, :3] @ c + T[:3, 3]
+        P = np.array(list(starts.values()))
+        extent = max(float(np.max(np.ptp(P, axis=0))) if len(P) > 1 else 1000.0, 100.0)
+        t_big = max(float(np.linalg.norm(d)) * 1e-3 for _s, d, _r in rows) or 1e-6
+        k = self._scale(0.15 * extent / t_big)
+        r_big = max(float(np.linalg.norm(r)) for _s, _d, r in rows) or 1e-6
+        per90 = self._scale(r_big * 0.3) if r_big * 0.3 >= 1 else 1.0  # µrad drawn as 90° (largest ≤ 300°)
+        while r_big / per90 * 90 > 300:
+            per90 *= 2
+        radius = 0.05 * extent
+        out = []
+        for s_, d, r in rows:
+            c = starts[s_]
+            end = c + k * d * 1e-3
+            rn = float(np.linalg.norm(r))
+            axis_pts, arc = [], np.zeros((0, 3))
+            if rn > 0:
+                a = r / rn
+                axis_pts = [(c - (1.6 * radius) * a + (2 * i) * (3.2 * radius / 16) * a,
+                             c - (1.6 * radius) * a + (2 * i + 1) * (3.2 * radius / 16) * a) for i in range(8)]
+                u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
+                u /= np.linalg.norm(u)
+                v = np.cross(a, u)
+                ang = np.radians(min(rn / per90 * 90.0, 359.0))
+                th = np.linspace(0.0, ang, max(8, int(ang / np.radians(5))))
+                arc = c + radius * (np.outer(np.cos(th), u) + np.outer(np.sin(th), v))  # right-handed about a
+            out.append((s_, c, end, axis_pts, arc, float(np.linalg.norm(d)), rn))
+        return out, k, per90, radius
+
+    def show_arrows(self, keep_camera: bool = False) -> None:
+        """The 3D view: the scans grey (the first solution's placement), each scan's translation arrow and rotation
+        axis and arc, coloured by size; the chosen scan in its colour, its marks thicker."""
+        marks, k, per90, radius = self.marks()
+        if not marks:
+            return
+        t_top = max(m[5] for m in marks) or 1.0
+        r_top = max(m[6] for m in marks) or 1.0
+
+        def colour(f):
+            return "#2563eb" if f < 0.34 else ("#d97706" if f < 0.67 else "#dc2626")
+
+        arrows, polylines, pts = [], [], []
+        for sid, c, end, axis_pts, arc, tn, rn in marks:
+            bold = sid == self.highlight
+            ct, cr = colour(tn / t_top), colour(rn / r_top)
+            arrows.append((c, end, ct, 2.2 if bold else 1.0))
+            for a_, b_ in axis_pts:
+                polylines.append((np.array([a_, b_]), cr, 4 if bold else 2))
+            if len(arc) >= 2:
+                polylines.append((arc, cr, 5 if bold else 3))
+                tip_dir = arc[-1] - arc[-2]
+                arrows.append((arc[-1] - tip_dir * 3, arc[-1] + tip_dir * 3, cr, 2.2 if bold else 1.0))
+            pts.append((c, "#111111", sid.replace("scan_", "")))
+        al = self.res["align"]
+        self.win.view3d.on_pick = self.picked
+        self.win.view3d.show_focus({
+            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": self.highlight,
+            "scan_opacity": 0.35, "pick": "click", "points": pts, "lines": [], "arrows": arrows,
+            "polylines": polylines, "fit": None if keep_camera else "all", "keep_camera": keep_camera,
+            "label": f"Compare · {self.labels[1]} − {self.labels[0]} · arrows ×{k:g} · arcs: {per90:g} µrad = 90° · "
+                     "colour = size"})
+        self.arrow_scale = k
+
+
+class _SortItem(QTableWidgetItem):
+    """A cell sorted by its number (or its text), not by its words."""
+
+    def __init__(self, text, key):
+        super().__init__(text)
+        self.key = key
+
+    def __lt__(self, other):
+        a, b = self.key, getattr(other, "key", None)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return a < b
+        return str(self.text()) < str(other.text())

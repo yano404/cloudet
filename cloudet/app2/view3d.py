@@ -98,6 +98,22 @@ class View3D(QWidget):
             pass
         self._picking = mode
 
+    def nearest_scan(self, point) -> str | None:
+        """The scan shown whose points (as placed now) are nearest ``point`` (a click in 3D), within 50 mm."""
+        spec = self.focus or {}
+        T = spec.get("transforms") or self.registered()
+        best = (50.0, None)
+        for sid in self.scans_shown:
+            P = self.points.get(sid)
+            if P is None or not len(P) or sid not in T:
+                continue
+            M = np.asarray(T[sid], float)
+            Q = P[:: max(1, len(P) // 20000)] @ M[:3, :3].T + M[:3, 3]
+            d = float(np.min(np.linalg.norm(Q - point, axis=1)))
+            if d < best[0]:
+                best = (d, sid)
+        return best[1]
+
     def picked(self, point) -> None:
         """A point of the 3D view picked (clicked): handed to ``on_pick``."""
         if self.on_pick is not None and point is not None:
@@ -107,7 +123,8 @@ class View3D(QWidget):
 
     def show_scans(self, ids: list) -> None:
         own = bool((self.focus or {}).get("own"))  # Mark: a scan in its own frame (registered or not)
-        self.scans_shown = [s for s in ids if own or s in self.registered()]
+        placed = (self.focus or {}).get("transforms") or self.registered()  # Compare: the first solution's placement
+        self.scans_shown = [s for s in ids if own or s in placed]
         missing = [s for s in self.scans_shown if s not in self.points]
         if missing:
             self._jobs.request((str(self.win.project_root), tuple(missing)))
@@ -167,18 +184,22 @@ class View3D(QWidget):
             return
         for name in [n for n in p.actors if str(n).startswith(PREFIX)]:
             p.remove_actor(name, render=False)
-        T = self.registered()
+        T = (spec or {}).get("transforms") or self.registered()
         own = bool((spec or {}).get("own"))
+        grey, chosen = (spec or {}).get("scan_colour"), (spec or {}).get("highlight")
+        pick = (spec or {}).get("pick")
         for sid in self.scans_shown:
             P = self.points.get(sid)
-            if P is None or not len(P):
+            if P is None or not len(P) or (not own and sid not in T):
                 continue
-            M = np.eye(4) if own else T[sid]
-            p.add_points(P @ M[:3, :3].T + M[:3, 3], name=f"{PREFIX}scan_{sid}", color=self.colour(sid), point_size=2,
-                         opacity=float((spec or {}).get("scan_opacity", 0.5)), reset_camera=False,
-                         pickable=(spec or {}).get("pick") == "key")
-        self._set_picking(p, "key" if (spec or {}).get("pick") == "key" else
-                          ("click" if (spec or {}).get("clouds") else getattr(self, "_picking", None)))
+            M = np.eye(4) if own else np.asarray(T[sid], float)
+            colour = self.colour(sid) if grey is None or sid == chosen else grey
+            p.add_points(P @ M[:3, :3].T + M[:3, 3], name=f"{PREFIX}scan_{sid}", color=colour,
+                         point_size=3 if sid == chosen else 2,
+                         opacity=1.0 if sid == chosen and grey else float((spec or {}).get("scan_opacity", 0.5)),
+                         reset_camera=False, pickable=pick in ("key", "click"))
+        self._set_picking(p, "key" if pick == "key" else
+                          ("click" if (spec or {}).get("clouds") or pick == "click" else getattr(self, "_picking", None)))
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):  # e.g. an ICP's points, per face
             p.add_points(np.asarray(xyz, float), name=f"{PREFIX}cloud{k}", color=colour, point_size=size,
                          reset_camera=False, pickable=True)
@@ -194,11 +215,18 @@ class View3D(QWidget):
                                    always_visible=True, reset_camera=False)
             import pyvista as pv
 
-            for k, (a, b, colour) in enumerate(spec.get("arrows", [])):  # Compare: each scan's difference, enlarged
+            for k, arrow in enumerate(spec.get("arrows", [])):  # Compare: each scan's difference, enlarged
+                a, b, colour = arrow[:3]
+                width = float(arrow[3]) if len(arrow) > 3 else 1.0  # thicker for the scan chosen
                 v = np.asarray(b, float) - np.asarray(a, float)
                 if np.linalg.norm(v) > 0:
-                    p.add_mesh(pv.Arrow(start=np.asarray(a, float), direction=v, scale=float(np.linalg.norm(v)), tip_length=0.2,
-                                        shaft_radius=0.02, tip_radius=0.06), name=f"{PREFIX}arrow{k}", color=colour,
+                    p.add_mesh(pv.Arrow(start=np.asarray(a, float), direction=v, scale=float(np.linalg.norm(v)),
+                                        tip_length=0.2, shaft_radius=0.02 * width, tip_radius=0.06 * width),
+                               name=f"{PREFIX}arrow{k}", color=colour, reset_camera=False, pickable=False)
+            for k, (P, colour, width) in enumerate(spec.get("polylines", [])):  # Compare: rotation axes and arcs
+                P = np.asarray(P, float)
+                if len(P) >= 2:
+                    p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}poly{k}", color=colour, line_width=width,
                                reset_camera=False, pickable=False)
             for k, (a, b) in enumerate(spec.get("lines", [])):
                 p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
