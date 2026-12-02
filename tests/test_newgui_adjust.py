@@ -249,6 +249,14 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     heads = [c[0] for c in col if c[0].startswith(("1 ·", "2 ·", "3 ·", "4 ·"))]
     assert [h[:3] for h in heads] == ["1 ·", "2 ·", "3 ·", "4 ·"]  # the order of the table
     assert ["left out", "—", "overlap a–c"] in col
+    assert any(c[0].startswith("common shift (removed):") and "aligned by all scans" in c[0] for c in col)
+    assert w.view3d.focus is not None and w.view3d.focus.get("arrows")  # each scan's difference as an arrow
+    assert "arrows ×" in w.view3d.focus["label"]
+    w.compare_view.align.setCurrentText("the fixed scan")
+    col2 = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
+    assert any("aligned by the fixed scan" in c[0] for c in col2)
+    w.compare_view.align.setCurrentText("all scans")
+    col = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
     i = next(k for k, c in enumerate(col) if c[0] == "overlap a ↔ c")
     assert col[i][1].startswith("χ² ") and col[i][2].startswith("p ")  # observation · χ²/dof · p only
     assert not any("used" == c[1] or "weight scale of" in c[2] for c in col)
@@ -1000,3 +1008,39 @@ def test_a_review_asked_for_just_before_a_use_switch_still_comes(adjusted, qapp)
     w.card_check.setChecked(not w.card_check.isChecked())  # … and the use switched before it comes
     _wait(qapp, lambda: not w.jobs)
     assert w.face_review.isVisibleTo(w) and w.face_review.rows
+
+
+def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
+    from scipy.spatial.transform import Rotation
+
+    from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
+
+    rng = np.random.default_rng(2)
+    Ta, pts, centres = {}, {}, {}
+    for i, s in enumerate(["s1", "s2", "s3", "s4"]):
+        T = np.eye(4)
+        T[:3, :3] = Rotation.from_rotvec(rng.normal(scale=0.3, size=3)).as_matrix()
+        T[:3, 3] = rng.normal(scale=2000, size=3)
+        Ta[s] = T
+        lo = rng.normal(scale=500, size=3)
+        hi = lo + rng.uniform(300, 1500, 3)
+        pts[s] = np.vstack([[[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])],
+                            [(lo + hi) / 2]])
+        centres[s] = (lo + hi) / 2
+    M = np.eye(4)  # another frame: 3 m and 68° away
+    M[:3, :3] = Rotation.from_euler("z", 68, degrees=True).as_matrix()
+    M[:3, 3] = [3000.0, -1500.0, 800.0]
+    Tb = {s: M @ T for s, T in Ta.items()}
+    al = aligned_moves(Ta, Tb, pts, centres)
+    assert al.mode == ALIGN_ALL
+    assert all(np.linalg.norm(d) < 1e-6 and np.linalg.norm(r) < 1e-6 for _s, d, r in al.moves)  # no difference
+    assert al.turn_urad == pytest.approx(np.radians(68) * 1e6, rel=1e-6)  # the motion is the common shift
+    assert np.allclose(al.G, np.linalg.inv(M), atol=1e-9)
+    fx = aligned_moves(Ta, Tb, pts, centres, mode=ALIGN_FIXED, fixed="s1")
+    assert all(np.linalg.norm(d) < 1e-6 for _s, d, _r in fx.moves) and fx.mode == ALIGN_FIXED
+    # one scan moved 300 µm along +x of a's frame: it alone differs (by all scans, a little spread over the rest)
+    Tc = dict(Tb)
+    Tc["s3"] = M @ (np.r_[np.c_[np.eye(3), [0.3, 0.0, 0.0]], [[0, 0, 0, 1]]] @ Ta["s3"])
+    one = aligned_moves(Ta, Tc, pts, centres, mode=ALIGN_FIXED, fixed="s1")
+    assert one.moves[0][0] == "s3" and np.allclose(one.moves[0][1], [300.0, 0.0, 0.0], atol=1e-6)
+    assert all(np.linalg.norm(d) < 1e-6 for s, d, _r in one.moves if s != "s3")

@@ -297,8 +297,23 @@ class CompareView(QWidget):
         super().__init__()
         self.win = win
         lay = QVBoxLayout(self)
+        from PySide6.QtWidgets import QComboBox, QHBoxLayout
+
+        from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED
+
+        row = QHBoxLayout()
         self.head = QLabel("<b>Compare solutions</b>")
-        lay.addWidget(self.head)
+        row.addWidget(self.head, 1)
+        row.addWidget(QLabel("align by"))
+        self.align = QComboBox()
+        self.align.addItems([ALIGN_ALL, ALIGN_FIXED])
+        self.align.setToolTip("How the two solutions are put on each other before each scan's difference: all scans "
+                              "as close as possible (least squares over each scan's box corners and centre), or the "
+                              "fixed scan's pose")
+        self.align.currentTextChanged.connect(lambda _t: self.win.guard(self.realign))
+        row.addWidget(self.align)
+        lay.addLayout(row)
+        self.res = None
         self.table = QTableWidget(0, 3)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -310,7 +325,58 @@ class CompareView(QWidget):
         self.foot.setObjectName("muted")
         lay.addWidget(self.foot)
 
+    def realign(self) -> None:
+        if self.res is not None:
+            from cloudet.objects.solution_align import aligned_moves
+
+            self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentText()})
+            self.show_result(self.res, *self.labels)
+
+    def arrows(self):
+        """The 3D view's arrows: each scan's centre (first solution's frame) and its difference, scaled; the scale."""
+        import numpy as np
+
+        mv = self.res["moves"]
+        al = self.res["align"]
+        rows = [(s, d) for s, d, _r in mv.moves if d is not None]
+        if not rows:
+            return [], 1.0
+        starts = {}
+        for s, _d in rows:
+            T = al["Ta"][s]
+            c = np.asarray(al["centres"].get(s) if al["centres"].get(s) is not None else np.zeros(3), float)
+            starts[s] = T[:3, :3] @ c + T[:3, 3]
+        P = np.array(list(starts.values()))
+        extent = float(np.max(np.ptp(P, axis=0))) if len(P) > 1 else 1000.0
+        biggest = max(float(np.linalg.norm(d)) * 1e-3 for _s, d in rows) or 1e-6
+        raw = 0.15 * max(extent, 100.0) / biggest
+        k = 10 ** np.floor(np.log10(raw))
+        k = float(max(m * k for m in (1, 2, 5) if m * k <= raw))
+        out = []
+        for s, d in rows:
+            size = float(np.linalg.norm(d))
+            out.append((s, starts[s], starts[s] + k * d * 1e-3, size))
+        return out, k
+
+    def show_arrows(self) -> None:
+        """Each scan's difference as an arrow from its centre in the 3D view (enlarged; colour = size)."""
+        arrows, k = self.arrows()
+        if not arrows:
+            return
+        top = max(a[3] for a in arrows) or 1.0
+
+        def colour(size):
+            f = min(size / top, 1.0)  # blue (small) → orange → red (largest)
+            return "#2563eb" if f < 0.34 else ("#d97706" if f < 0.67 else "#dc2626")
+
+        self.arrow_scale = k
+        self.win.view3d.show_focus({"scans": [], "points": [(a, colour(sz), s.replace("scan_", "")) for s, a, _b, sz in arrows],
+                                    "lines": [], "arrows": [(a, b, colour(sz)) for _s, a, b, sz in arrows],
+                                    "fit": "all", "label": f"Compare · {self.labels[1]} − {self.labels[0]} · arrows "
+                                                           f"×{k:g} · colour = size (blue small, red largest)"})
+
     def show_result(self, res: dict, la: str, lb: str) -> None:
+        self.res, self.labels = res, (la, lb)
         rows: list[tuple] = []
 
         def head(text):
@@ -323,9 +389,18 @@ class CompareView(QWidget):
             rows.append((what, a, b, ""))
         if res.get("inputs"):
             rows.append(("inputs read: another version of " + ", ".join(res["inputs"]), "", "", ""))
-        head(f"2 · how far each scan moved ({lb} − {la}) · at the scan's centre · largest first")
-        for s, um, ur in res["moves"]:
-            rows.append((s, "not in it" if um is None else f"{um:.0f} µm · {ur:.0f} µrad", "", ""))
+        import numpy as np
+
+        mv = res["moves"]
+        head(f"2 · how far each scan moved ({lb} − {la}) · aligned by {mv.mode} · axes of {la}'s frame · largest first")
+        rows.append(("scan", "Δx, Δy, Δz (µm) at its centre · size", "rotation about x, y, z (µrad) · size", "head"))
+        for s, d, r in mv.moves:
+            if d is None:
+                rows.append((s, "not in both", "", ""))
+                continue
+            rows.append((s, f"{d[0]:+.0f}, {d[1]:+.0f}, {d[2]:+.0f} · {np.linalg.norm(d):.0f}",
+                         f"{r[0]:+.0f}, {r[1]:+.0f}, {r[2]:+.0f} · {np.linalg.norm(r):.0f}", ""))
+        rows.append((mv.common_text(), "", "", ""))
         for block in res["left_out"]:
             leaver = la if block["leaver"] == res["a"] else lb
             head(f"3 · do the observations {leaver} leaves out agree with it? (its prediction, Baarda)")
@@ -358,5 +433,6 @@ class CompareView(QWidget):
                     it.setForeground(QBrush(ORANGE))
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
-        self.foot.setText("Not yet: the comparison with one solution's weights held, and the final quantities "
-                          "(Measure's stage).")
+        self.foot.setText(f"{mv.common_text()}. Not yet: the comparison with one solution's weights held, and the "
+                          "final quantities (Measure's stage).")
+        self.show_arrows()

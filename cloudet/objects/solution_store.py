@@ -309,24 +309,6 @@ def _differs(da: dict, db: dict) -> list[tuple[str, str, str]]:
     return out
 
 
-def _moves(da: dict, db: dict) -> list[tuple[str, float | None, float | None]]:
-    """(scan, µm at its centre, µrad) from a's pose to b's, largest first; None for a scan only one of them has."""
-    from cloudet.registration.se3 import so3_log
-
-    out = []
-    for s, Ta in (da.get("transforms") or {}).items():
-        Tb = (db.get("transforms") or {}).get(s)
-        if Tb is None:
-            out.append((s, None, None))
-            continue
-        Ta, Tb = np.asarray(Ta, float), np.asarray(Tb, float)
-        c = np.asarray((da.get("scans") or {}).get(s, {}).get("center") or [0.0, 0.0, 0.0], float)
-        d = (Tb - Ta)[:3, :3] @ c + (Tb - Ta)[:3, 3]
-        r = float(np.linalg.norm(so3_log(Tb[:3, :3] @ Ta[:3, :3].T)))
-        out.append((s, float(np.linalg.norm(d)) * 1e3, r * 1e6))
-    return sorted(out, key=lambda x: -(x[1] if x[1] is not None else -1.0))
-
-
 def _sigmas(doc: dict) -> dict:
     """class word -> its σ as weighted (the prior σ / √weight scale), or a text for those without one σ."""
     p = doc.get("params") or {}
@@ -426,9 +408,31 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
     return rows, ""
 
 
+def alignment_inputs(root, da: dict, db: dict) -> dict:
+    """What :func:`cloudet.objects.solution_align.aligned_moves` needs of two solutions' documents: their poses, the
+    scans' box points and centres, the scan "the fixed scan" aligns by (a's reference scan, else b's)."""
+    from cloudet.objects.solution_align import scan_box_points
+
+    Ta = {s: np.asarray(T, float) for s, T in (da.get("transforms") or {}).items()}
+    Tb = {s: np.asarray(T, float) for s, T in (db.get("transforms") or {}).items()}
+    centres = {s: (da.get("scans") or {}).get(s, {}).get("center") or (db.get("scans") or {}).get(s, {}).get("center")
+               for s in set(Ta) | set(Tb)}
+    fixed = next((d.get("reference", {}).get("scan") for d in (da, db)
+                  if (d.get("reference") or {}).get("kind") == "scan"), None)
+    return {"Ta": Ta, "Tb": Tb, "points": scan_box_points(root, sorted(set(Ta) | set(Tb)), centres),
+            "centres": centres, "fixed": fixed}
+
+
+def aligned_moves(**kw):
+    from cloudet.objects.solution_align import aligned_moves as _am
+
+    return _am(**kw)
+
+
 def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=None) -> dict:
     """Two solutions (ids; ``IN_USE`` for the one in use without a record). Returns, in the order shown:
-    {"differs": [(what, in a, in b)], "moves": [(scan, µm, µrad)], "left_out": [{"leaver", "keeper", "rows":
+    {"differs": [(what, in a, in b)], "moves": Aligned (each scan's difference after the two are put on each
+    other by all scans; "align": what to align them again another way), "left_out": [{"leaver", "keeper", "rows":
     [(what, test, why)], "total": (chi2, dof, p) | None, "note"}], "sigmas": {word: (a, b)}, "inputs": [...]}.
     The observations one uses and the other leaves out are tested against the one that leaves them out (its
     prediction, Baarda), that solution adjusted again from its inputs and settings as Check does. The weights
@@ -437,7 +441,9 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
 
     sols = {r.id: r for r in load_solutions(root)}
     da, db = solution_doc(root, a), solution_doc(root, b)
-    out: dict = {"a": a, "b": b, "differs": _differs(da, db), "moves": _moves(da, db), "left_out": []}
+    out: dict = {"a": a, "b": b, "differs": _differs(da, db), "left_out": []}
+    out["align"] = alignment_inputs(root, da, db)
+    out["moves"] = aligned_moves(**out["align"])
     ra, rb = sols.get(a), sols.get(b)
     out["inputs"] = ([k for k in sorted(set(ra.inputs) | set(rb.inputs))
                       if k not in ("settings", "edge_exclusions")

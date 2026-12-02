@@ -180,6 +180,12 @@ class View3D(QWidget):
                                    always_visible=True, reset_camera=False)
             import pyvista as pv
 
+            for k, (a, b, colour) in enumerate(spec.get("arrows", [])):  # Compare: each scan's difference, enlarged
+                v = np.asarray(b, float) - np.asarray(a, float)
+                if np.linalg.norm(v) > 0:
+                    p.add_mesh(pv.Arrow(start=np.asarray(a, float), direction=v, scale=float(np.linalg.norm(v)), tip_length=0.2,
+                                        shaft_radius=0.02, tip_radius=0.06), name=f"{PREFIX}arrow{k}", color=colour,
+                               reset_camera=False, pickable=False)
             for k, (a, b) in enumerate(spec.get("lines", [])):
                 p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
                            line_width=3, reset_camera=False, pickable=False)
@@ -187,7 +193,7 @@ class View3D(QWidget):
                 c = np.mean([np.asarray(x, float) for x, _c, _l in pts], axis=0)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
-            elif self.scans_shown:
+            elif self.scans_shown or spec.get("fit") == "all":
                 p.reset_camera()
         self._draw_overlay(p)  # the section lines, kept over every redraw
         p.render()
