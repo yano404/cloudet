@@ -115,7 +115,7 @@ class SummaryPanel:
         lay.addLayout(row)
         self.buttons["Save solution…"] = QPushButton("Save solution…")
         self.buttons["Save solution…"].setToolTip("Keep this adjustment as a solution (only its name is asked); Measure "
-                                                  "is unchanged (Use in Measure… in the Runs tab)")
+                                                  "is unchanged (the Measure column of the Solutions tab switches it)")
         lay.addWidget(self.buttons["Save solution…"])
         lay.addWidget(self._build_settings())
         self.precheck_line = QLabel("")

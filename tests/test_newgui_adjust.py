@@ -234,7 +234,8 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
     w.solutions_tab.refresh()
     it = w.solutions_tab.items[other]
-    assert it.parent() is None and it.text(2) == "overlap a–c" and it.text(5) == "✓"  # the columns
+    assert it.parent() is None and it.text(3) == "overlap a–c" and it.text(5) == "✓"  # the columns
+    assert w.solutions_tab.tree.headerItem().text(0) == "Measure" and w.solutions_tab.radios[""].isChecked()
     # two chosen: compared
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     w.solutions_tab.tree.clearSelection()
@@ -251,9 +252,12 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     i = next(k for k, c in enumerate(col) if c[0] == "overlap a ↔ c")
     assert col[i][1].startswith("χ² ") and col[i][2].startswith("p ")  # observation · χ²/dof · p only
     assert not any("used" == c[1] or "weight scale of" in c[2] for c in col)
-    # Use in Measure: transforms.json becomes the solution's; the one before kept as previous
-    w.run_dialog = lambda dlg: QDialogAccepted()
-    w.solutions_tab.ask_use(other)
+    # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
+    # no results here: switched without asking
+    asked = []
+    w.run_dialog = lambda dlg: asked.append(dlg) or QDialogAccepted()
+    w.solutions_tab.radios[other].click()
+    assert not asked
     assert load_registration(w.project_root)["adjustment_id"] == sols[other].extra["adjustment_id"]
     T = load_transforms(w.project_root)  # what the old window's Measure reads
     kept = load_registration(w.project_root, other)["transforms"]
@@ -261,11 +265,50 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert measure_solution(w.project_root) == other
     assert (w.project_root / "registration" / "previous" / "transforms.json").read_bytes() == before
     assert "Solution: <b>no a–c" in w.run_label.text()
+    st = w.solutions_tab
+    assert st.radios[other].isChecked() and not st.radios[base].isChecked()
+    # with Measure results (the old window's named faces), switching back asks first; cancelled: nothing changes
+    faces = w.project_root / "measure" / "faces.json"
+    faces.parent.mkdir(exist_ok=True)
+    faces.write_text(json.dumps({"version": 1, "faces": {"B": [{"scan": "a", "phase": "measure", "group": "B",
+                                                                    "plane_index": 0, "fingerprint": "x"}]},
+                                 "settings": {}}))
+    w.run_dialog = lambda dlg: asked.append(dlg) or 0
+    st.radios[base].click()
+    assert len(asked) == 1 and st.measure_results() == [
+        "the old window's Measure: 1 named faces (measure/faces.json) — fit them again there"]
+    assert measure_solution(w.project_root) == other and st.radios[other].isChecked()
+    w.run_dialog = lambda dlg: QDialogAccepted()
+    st.radios[base].click()
+    assert measure_solution(w.project_root) == base
     # one chosen: compared with the one Measure uses
     w.solutions_tab.tree.clearSelection()
-    w.solutions_tab.items[base].setSelected(True)
-    w.solutions_tab.tree.setCurrentItem(w.solutions_tab.items[base])
-    assert w.compare_pair() == (other, base)
+    w.solutions_tab.items[other].setSelected(True)
+    w.solutions_tab.tree.setCurrentItem(w.solutions_tab.items[other])
+    assert w.compare_pair() == (base, other)
+
+
+def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(adjusted, qapp):
+    from cloudet.objects.solution_store import IN_USE, measure_solution, solution_names
+
+    w = adjusted
+    base = _adjust_and_save(w, qapp, "base")
+    other = _adjust_and_save(w, qapp, "other")
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    st = w.solutions_tab
+    st.items[other].setText(1, "second")  # as an edit in the cell commits it
+    assert solution_names(w.project_root)[other] == "second"
+    w.raise_errors = False  # the edit's refusal is said (as the window says it), not raised
+    st.items[other].setText(1, "base")  # a name taken: refused, the cell back
+    w.raise_errors = True
+    assert any("another solution is called 'base'" in e for e in w.errors)
+    assert solution_names(w.project_root)[other] == "second" and st.items[other].text(1) == "second"
+    # the one in use without a record, named: kept as a solution with that name; Measure still uses it
+    assert IN_USE in st.items
+    st.items[IN_USE].setText(1, "first")
+    names = solution_names(w.project_root)
+    sid = next(k for k, v in names.items() if v == "first")
+    assert measure_solution(w.project_root) == sid and IN_USE not in st.items and st.radios[sid].isChecked()
 
 
 def QDialogAccepted():

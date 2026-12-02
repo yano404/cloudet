@@ -1,7 +1,9 @@
 """R9 / R8 (12-02): the Solutions tab — the solutions side by side (they differ in what they use; none is made from
 another): name, what it uses, what it leaves out, its frame, whether Measure uses it, its inputs (⚠ when one changed
 after it was made) — and Compare solutions in the middle (two chosen; one: against the one Measure uses). Saving a
-solution (Save solution…, after Adjust) and using it in Measure (Use in Measure…) are two steps."""
+solution (Save solution…, after Adjust) and using it in Measure are two steps: the Measure column's radio buttons
+(12-02 noon) say which one Measure uses — another chosen, it is used (Measure's results recomputed: said first, only
+when there are some). A name is edited in its cell (double-click); a name already taken is refused."""
 
 from __future__ import annotations
 
@@ -9,10 +11,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QDialog,
     QHeaderView,
-    QInputDialog,
     QLabel,
+    QRadioButton,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -26,7 +29,8 @@ from cloudet.ui.errors import UserError
 __all__ = ["CompareView", "SolutionsTab"]
 
 ORANGE, GREY, RED = QColor("#b45309"), QColor(130, 130, 130), QColor("#b00020")
-HEADERS = ("solution", "uses", "left out", "frame", "Measure", "inputs")
+HEADERS = ("Measure", "solution", "uses", "left out", "frame", "inputs")
+NAME = 1  # the name's column
 
 
 class SolutionsTab:
@@ -39,6 +43,12 @@ class SolutionsTab:
         self.tree.setHeaderLabels(list(HEADERS))
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click
+        self.tree.itemDoubleClicked.connect(lambda it, col: self.win.guard(lambda: self._edit(it, col)))
+        self.tree.itemChanged.connect(lambda it, col: self.win.guard(lambda: self._renamed(it, col)))
+        self.measure_group = QButtonGroup(self.tree)
+        self.measure_group.setExclusive(True)
+        self.radios: dict = {}
         self.tree.currentItemChanged.connect(lambda cur, _p: self.win.guard(lambda: self.selected(cur)))
         self.tree.itemSelectionChanged.connect(lambda: self.win.guard(self._sync))
         lay.addWidget(self.tree, 1)
@@ -88,7 +98,7 @@ class SolutionsTab:
             try:
                 doc = solution_doc(root, sid)
             except (OSError, ValueError) as e:
-                it = QTreeWidgetItem([solution_label(sid, self.names), f"cannot be read: {e}", "", "", "", ""])
+                it = QTreeWidgetItem(["", solution_label(sid, self.names), f"cannot be read: {e}", "", "", ""])
                 it.setData(0, Qt.UserRole, sid)
                 t.addTopLevelItem(it)
                 self.items[sid] = it
@@ -97,28 +107,42 @@ class SolutionsTab:
             stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
             inputs = ("⚠ " + ", ".join(changed)) if stale else ("—" if sol is None or sol.extra.get("inputs_unknown")
                                                                  else "✓")
-            it = QTreeWidgetItem([solution_label(sid, self.names), uses_text(doc), left_out_text(doc, sol),
-                                  frame_text(doc).replace(" fixed", ""), "in use" if sid == used else "", inputs])
+            it = QTreeWidgetItem(["", solution_label(sid, self.names), uses_text(doc), left_out_text(doc, sol),
+                                  frame_text(doc).replace(" fixed", ""), inputs])
             it.setData(0, Qt.UserRole, sid)
-            it.setToolTip(0, f"{sid or 'transforms.json'} · made {str((sol.created if sol else doc.get('created')) or '')[:16]}")
+            it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
+            it.setFlags(it.flags() | Qt.ItemIsEditable)
+            it.setToolTip(NAME, f"{sid or 'transforms.json'} · made "
+                                f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it")
             if sid == used:
                 f = QFont()
                 f.setBold(True)
-                for c in (0, 4):
-                    it.setFont(c, f)
+                it.setFont(NAME, f)
             if stale:
                 it.setForeground(5, QBrush(ORANGE))
             t.addTopLevelItem(it)
             self.items[sid] = it
+        for b in self.measure_group.buttons():
+            self.measure_group.removeButton(b)
+        self.radios = {}
+        for sid, it in self.items.items():
+            rb = QRadioButton()
+            rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
+            rb.setChecked(sid == used)
+            rb.toggled.connect(lambda on, x=sid: on and self.win.guard(lambda: self.choose_for_measure(x)))
+            self.measure_group.addButton(rb)
+            t.setItemWidget(it, 0, rb)
+            self.radios[sid] = rb
+        self.used = used
         for c in range(len(HEADERS)):
             t.resizeColumnToContents(c)
         t.blockSignals(False)
         if keep in self.items:
             t.setCurrentItem(self.items[keep])
         self.note.setText(f"{len(self.sols)} solutions, side by side · Measure uses "
-                          f"{solution_label(used, self.names) if used is not None else 'none'} · solutions are saved "
-                          "without changing Measure; Use in Measure is a separate step. Choose two to compare them "
-                          "(one: against the one Measure uses).")
+                          f"{solution_label(used, self.names) if used is not None else 'none'} · Measure: the one Measure "
+                          "uses (choose another to switch) · a name is edited in its cell (double-click) · choose two "
+                          "to compare them (one: against the one Measure uses).")
 
     def chosen(self) -> list:
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
@@ -164,10 +188,6 @@ class SolutionsTab:
                    ("made before solutions were recorded: its inputs' versions are not known"
                     if sol is None or sol.extra.get("inputs_unknown") else "inputs as it read them ✓")))
         buttons = []
-        if not used and sid != IN_USE:
-            buttons.append(("Use in Measure…", lambda: self.ask_use(sid), "Measure (and the old window) use it"))
-        if sid != IN_USE:
-            buttons.append(("Rename…", lambda: self.ask_rename(sid), "A name for this solution"))
         if win.can_compare() and not win.busy():
             buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
                             lambda: win.compare(), "What differs, how far each scan moved, whether what one leaves "
@@ -176,51 +196,95 @@ class SolutionsTab:
 
     # ---------------------------------------------------------------- actions
 
-    def ask_rename(self, sid: str) -> None:
-        from cloudet.objects.solution_store import rename_solution
+    def _edit(self, item, col) -> None:
+        if col == NAME and item is not None:
+            self.tree.editItem(item, NAME)
 
-        dlg = QInputDialog(self.win)
-        dlg.setWindowTitle("Rename the solution")
-        dlg.setLabelText(f"Name of solution {sid}:")
-        dlg.setTextValue(self.names.get(sid, ""))
-        if self.win.run_dialog(dlg) != QDialog.Accepted:
+    def _renamed(self, item, col) -> None:
+        """A name edited in its cell: saved; a name taken (or refused otherwise) is said and the cell goes back. The
+        one in use without a record gets a record first (it becomes a solution, named so)."""
+        from cloudet.objects.solution_store import IN_USE, keep_in_use, rename_solution, solution_label, solution_names
+
+        if col != NAME:
             return
+        sid = item.data(0, Qt.UserRole)
+        new = item.text(NAME).strip()
+        before = item.data(NAME, Qt.UserRole) or ""
+        root = self.win.project_root
+        if new == before or new == solution_label(sid, self.names):
+            return
+
+        def back():
+            self.tree.blockSignals(True)
+            item.setText(NAME, solution_label(sid, self.names))
+            self.tree.blockSignals(False)
+
+        if not new:
+            back()
+            raise UserError("a solution's name cannot be empty (its id is shown when it has none)")
         try:
-            rename_solution(self.win.project_root, sid, dlg.textValue())
+            from cloudet.objects.solution_store import check_solution_name
+
+            check_solution_name(root, new, None if sid == IN_USE else sid)
+            if sid == IN_USE:  # named: kept as a solution now
+                sol = keep_in_use(root)
+                if sol is None:
+                    raise ValueError("the solution in use could not be kept")
+                sid = sol.id
+            rename_solution(root, sid, new)
         except (OSError, ValueError) as e:
+            back()
             raise UserError(f"not renamed: {e}") from e
-        self.win.status(f"solution {sid} is called {dlg.textValue().strip()}")
+        self.win.status(f"solution {sid} is called {new}")
+        self.names = solution_names(root)
         self.refresh()
         self.win.reload_registration()
 
-    def ask_use(self, sid: str) -> None:
-        """Use in Measure…: what changes said first (Measure's recomputations come with the new window's Measure)."""
-        from cloudet.objects.solution_store import measure_solution, solution_label, solution_stale, use_in_measure
-        from cloudet.ui.long_message import LongMessage
+    def measure_results(self) -> list[str]:
+        """What Measure has computed with the solution it uses (to be recomputed when another is used): the old
+        window's named faces (measure/faces.json) — Measure is not in the new window yet."""
+        from cloudet.registration.named_faces import faces_path, load_faces
 
         root = self.win.project_root
-        before = measure_solution(root, self.sols)
-        now = solution_label(before, self.names) if before is not None else "none"
-        sol = next((r for r in self.sols if r.id == sid), None)
-        stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
-        text = (f"Use {solution_label(sid, self.names)} in Measure? Measure now uses {now}."
-                + (f" Note: its inputs changed since it was made ({', '.join(changed)})." if stale else ""))
-        details = ("These will be marked for recomputing: the faces fitted and the quantities built with the solution "
-                   "before — Measure is not in the new window yet: the list comes with its stage. In the current "
-                   "window's Measure, fit them again.\n\n"
-                   + (f"{now} has no record: it is kept as a solution first (a row of the list), so it can be used "
-                      "again." if before == "" else
-                      f"{now} stays saved and can be used again (it is also kept as the previous adjustment: Restore "
-                      "in the old window swaps back)."))
-        if self.win.run_dialog(LongMessage(self.win, "Use in Measure", text, details, ok="Use in Measure")) \
-                != QDialog.Accepted:
+        if not faces_path(root).is_file():
+            return []
+        try:
+            n = len(load_faces(root).faces)
+        except (OSError, ValueError, KeyError):
+            return ["the old window's Measure: measure/faces.json (cannot be read)"]
+        return [f"the old window's Measure: {n} named faces (measure/faces.json) — fit them again there"] if n else []
+
+    def choose_for_measure(self, sid: str) -> None:
+        """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept
+        in previous/ and as a solution). Asked first only when Measure has results that would be recomputed."""
+        from cloudet.objects.solution_store import IN_USE, solution_label, solution_stale, use_in_measure
+        from cloudet.ui.long_message import LongMessage
+
+        if sid == getattr(self, "used", None):
             return
+        root = self.win.project_root
+        if sid == IN_USE:
+            raise UserError("the solution in use is in use already")
+        now = solution_label(self.used, self.names) if self.used is not None else "none"
+        results = self.measure_results()
+        if results:
+            sol = next((r for r in self.sols if r.id == sid), None)
+            stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
+            text = (f"Use {solution_label(sid, self.names)} in Measure? Measure now uses {now}. These will be marked "
+                    "for recomputing:" + (f" (Note: its inputs changed since it was made: {', '.join(changed)}.)"
+                                          if stale else ""))
+            details = "\n".join("· " + r for r in results) + f"\n\n{now} stays saved and can be used again."
+            if self.win.run_dialog(LongMessage(self.win, "Use in Measure", text, details, ok="Use in Measure")) \
+                    != QDialog.Accepted:
+                self.refresh()  # the radio back on the one in use
+                return
         try:
             use_in_measure(root, sid)
         except (OSError, ValueError) as e:
+            self.refresh()
             raise UserError(f"not changed: {e}") from e
-        self.win.status(f"Measure uses {solution_label(sid, self.names)} (registration/transforms.json); the one "
-                        "before is kept as previous")
+        self.win.status(f"Measure uses {solution_label(sid, self.names)} (registration/transforms.json); {now} is kept "
+                        "(registration/previous/ and its row)")
         self.win.reload_registration()
         self.refresh()
 

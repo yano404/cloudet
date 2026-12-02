@@ -366,9 +366,9 @@ class NewWindow(QMainWindow):
         self.summary.fill()
         self.table.fill()
         if name_failed:
-            raise UserError(f"saved as solution {sol.id}, without a name: {name_failed} (Rename… in the Solutions tab)")
+            raise UserError(f"saved as solution {sol.id}, without a name: {name_failed} (double-click its name in the Solutions tab)")
         self.status(f"saved solution {solution_label(sol.id, solution_names(self.project_root))}; Measure unchanged "
-                    "— Use in Measure… in the Solutions tab")
+                    "— the Measure column of the Solutions tab switches it")
 
     def busy(self) -> bool:
         return any(k in self.jobs for k in ("adjust", "check", "compare"))

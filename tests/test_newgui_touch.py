@@ -191,14 +191,30 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
                 PRESSED.append("use check")
                 _settle(qapp, w)
 
-    press_summary(skip=("Adjust",))
-    w.close()
-    assert w.errors == [], w.errors
+    # the Solutions tab's Measure radios (each row in turn, then back) and a name edited in its cell
+    st = w.solutions_tab
+    w.tabs.setCurrentWidget(st.page)
+    _settle(qapp, w)
+    first = next(k for k, rb in st.radios.items() if rb.isChecked())
+    for key in list(st.radios) + [first]:
+        rb = st.radios.get(key)
+        if rb is not None and not rb.isChecked():
+            PRESSED.append("measure radio")
+            rb.click()
+            _settle(qapp, w)
+    key = next(iter(st.items))
+    st.items[key].setText(1, "touched")
+    PRESSED.append("name edit")
+    _settle(qapp, w)
     # the face Review's placement switch too
     if w.face_review.isVisibleTo(w):
         for b in w.face_review.place.values():
             PRESSED.append("placement")
             b.click()
             _settle(qapp, w)
-    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "face row", "use check", "card use"):
+    press_summary(skip=("Adjust",))
+    w.close()
+    assert w.errors == [], w.errors
+    for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "face row", "use check", "card use", "measure radio",
+                 "name edit"):
         assert must in PRESSED, must
