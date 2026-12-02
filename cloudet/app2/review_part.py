@@ -8,7 +8,8 @@ view (where the face is)."""
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QWidget
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from cloudet.ui.review_panel import ReviewPanel
 
@@ -116,9 +117,36 @@ class EmbeddedReview(ReviewPanel):
         self.title = ""
         super().__init__(_Host(newwin, self))
         self.widget = self.build_body()
+        from cloudet.app2.render_visibility import render_while_visible
+
+        render_while_visible(self.zoom)
         self.pick_row.hide()  # the overlap already supplies the face and its scan names
         _ReviewControls(self.zoom_controls, split_at=3)
         _ReviewControls(self.map_controls, split_at=7)
+
+    def _build_zoom_column(self):
+        column = super()._build_zoom_column()
+        if QGuiApplication.platformName() in ("offscreen", "minimal"):
+            # The old factory forces a native Qt widget. It cannot be
+            # reparented reliably by the offscreen plugin when this dock floats.
+            # Keep the controls and replace the view before attaching the column.
+            from cloudet.app2.render_visibility import make_embedded_vtk_view
+
+            old_host = self.zoom_host
+            minimum = self.zoom.minimumSize()
+            self.zoom.close()
+            column.removeWidget(old_host)
+            old_host.deleteLater()
+            self.zoom_host = QWidget()
+            self.zoom_host_lay = QVBoxLayout(self.zoom_host)
+            self.zoom_host_lay.setContentsMargins(0, 0, 0, 0)
+            self.zoom = make_embedded_vtk_view(self.zoom_host)
+            self.zoom.set_background("white")
+            self.zoom.setMinimumSize(minimum)
+            self._zoom_style()
+            self.zoom_host_lay.addWidget(self.zoom)
+            column.addWidget(self.zoom_host, 1)
+        return column
 
     # what differs from the old window: the face is handed over, the scans are the overlap's two
     def colour(self, sid: str) -> str:

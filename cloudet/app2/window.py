@@ -777,13 +777,16 @@ class NewWindow(QMainWindow):
 
         if self.workspace == "register" and getattr(self, "_layout_ready", False):
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
-        self.dockset.close_floating()
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:
             w.stop()
         for w in workers:
             w.wait()
+        self.face_review.review.zoom.close()
+        if self.view3d.plotter is not None:
+            self.view3d.plotter.close()
+        self.dockset.close_floating()
         super().closeEvent(ev)
 
 

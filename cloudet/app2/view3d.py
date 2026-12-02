@@ -28,9 +28,10 @@ class View3D(QWidget):
         lay.addWidget(self.caption)
         self.plotter = None
         try:
-            from cloudet.ui.qt_helpers import make_vtk_view
+            from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 
-            self.plotter = make_vtk_view(self)
+            self.plotter = make_embedded_vtk_view(self)
+            render_while_visible(self.plotter)
             lay.addWidget(self.plotter, 1)
             self.plotter.set_background("white")
         except Exception as e:  # noqa: BLE001 - a window without 3D still works (said)
