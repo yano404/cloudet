@@ -12,8 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["FACE_COLOURS", "OverlapLook", "cylinder_review", "face_colour", "face_key", "face_review",
-           "look_at_overlap"]
+__all__ = ["FACE_COLOURS", "FaceD", "OverlapLook", "cylinder_review", "face_colour", "face_d_key", "face_key",
+           "face_review", "look_at_overlap"]
 
 FACE_COLOURS = ("#e11d48", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d",
                 "#9333ea", "#0d9488", "#ea580c", "#4f46e5")  # face A, B, C, … (the faces shown only)
@@ -174,7 +174,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: 
     mad = float(1.4826 * np.median(np.abs(ut[:, 2] - np.median(ut[:, 2])))) * 1e3 if len(ut) else 0.0
     face = Face(scan=look.target, seed=anchor, origin=anchor, n=e1, u=e2, v=a, bin_mm=bin_mm, n_points=len(ut),
                 mad_um=mad, beyond=False, bins_i=bins[:, 0], bins_j=bins[:, 1], h=np.full(len(bins), np.nan),
-                uvh=ut, index=np.arange(len(ut)))
+                uvh=ut, index=np.arange(len(ut)), surface="cylinder", radius_mm=r)
     face, gaps = compare_scans(face, seen, pose=None)
 
     def to_world(u, v):
@@ -182,3 +182,123 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: 
         return p + (v + v0) * a + r * (np.cos(th) * e1 + np.sin(th) * e2)
 
     return face, gaps, to_world
+
+
+# --------------------------------------------------------------------------- the faces' d from the ICP's 2 mm points
+
+CELL_MM = 10.0
+
+
+def _normal_at(f, x):
+    """A face's normal at x (target frame): a plane's; a cylinder's radial direction there; curved: its mean."""
+    if f.kind == "cylinder":
+        a = np.asarray(f.axis, float)
+        d = np.asarray(x, float) - np.asarray(f.axis_point, float)
+        q = d - (d @ a) * a
+        nq = np.linalg.norm(q)
+        return q / nq if nq > 0 else np.asarray(f.normal, float)
+    return np.asarray(f.normal, float)
+
+
+class FaceD:
+    """A face's d from the ICP's thinned (2 mm) points, for any placement: per 10 mm cell of the face (its ICP
+    points' cells) the target's local plane (its points there, RMS ≤ 0.3 mm); the source's points near those planes
+    (chosen once under the ICP's placement, ±3 mm); per placement M (source → target exported frame): the placed
+    source points' signed distances to their cell's plane, those within ±2 mm, their median (µm). The sign: along
+    the face's normal as found (a cylinder: + outside) — the source's side, as the Review's d of the source."""
+
+    def __init__(self, src, tgt, icp, found, k_all):
+        from cloudet.registration.overlap import voxel_key
+
+        f = found.faces[k_all]
+        on = found.points[found.labels == k_all]
+        cells = np.unique(np.floor(on / CELL_MM).astype(np.int64), axis=0)
+        ckeys = np.sort(voxel_key(cells))
+        lo, hi = cells.min(axis=0) * CELL_MM - 5, (cells.max(axis=0) + 1) * CELL_MM + 5
+        idx = np.flatnonzero(np.all((tgt >= lo) & (tgt <= hi), axis=1))
+        kt = voxel_key(np.floor(tgt[idx] / CELL_MM).astype(np.int64))
+        m_in = np.isin(kt, ckeys)
+        T, kT = tgt[idx[m_in]], kt[m_in]
+        pos = np.searchsorted(ckeys, kT)
+        n = len(ckeys)
+        cent, nrm, ok = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros(n, bool)
+        order = np.argsort(pos, kind="stable")
+        bounds = np.searchsorted(pos[order], np.arange(n + 1))
+        for i in range(n):
+            Q = T[order[bounds[i]:bounds[i + 1]]]
+            if len(Q) < 5:
+                continue
+            m = Q.mean(axis=0)
+            w, V = np.linalg.eigh((Q - m).T @ (Q - m))
+            nn = V[:, 0]
+            if nn @ _normal_at(f, m) < 0:
+                nn = -nn
+            cent[i], nrm[i], ok[i] = m, nn, np.sqrt(max(w[0], 0.0) / len(Q)) <= 0.3
+        M = np.asarray(icp, float)
+        S = src @ M[:3, :3].T + M[:3, 3]
+        sidx = np.flatnonzero(np.all((S >= lo) & (S <= hi), axis=1))
+        ks = voxel_key(np.floor(S[sidx] / CELL_MM).astype(np.int64))
+        ci = np.clip(np.searchsorted(ckeys, ks), 0, max(n - 1, 0))
+        good = (ckeys[ci] == ks) & ok[ci] if n else np.zeros(len(sidx), bool)
+        sidx, ci = sidx[good], ci[good]
+        dist = np.einsum("ij,ij->i", S[sidx] - cent[ci], nrm[ci])
+        near = np.abs(dist) <= 3.0
+        self.src = src[sidx[near]]
+        self.ci = ci[near]
+        self.cent, self.nrm = cent, nrm
+
+    def d_um(self, M) -> float | None:
+        if not len(self.src):
+            return None
+        M = np.asarray(M, float)
+        S = self.src @ M[:3, :3].T + M[:3, 3]
+        dist = np.einsum("ij,ij->i", S - self.cent[self.ci], self.nrm[self.ci])
+        keep = np.abs(dist) <= 2.0
+        return float(np.median(dist[keep]) * 1e3) if keep.sum() >= 20 else None
+
+
+def _digest(M) -> str:
+    return hashlib.sha256(np.round(np.asarray(M, float), 9).tobytes()).hexdigest()[:16]
+
+
+def face_d_key(look, k_all: int, placement_M) -> tuple:
+    """What a face's 2 mm d depends on: the overlap's ICP result (its faces), the face, the placement."""
+    return (look.source, look.target, _digest(look.icp), int(k_all), _digest(placement_M))
+
+
+def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
+    """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
+    thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_d_key`)."""
+    from cloudet.registration.overlap_faces import cached_thinned_cloud, named_faces
+    from cloudet.registration.scans import load_scans
+
+    found = look.found
+    shown = named_faces(found)
+    joint = None
+    if look.source in T_reg and look.target in T_reg:
+        joint = np.linalg.inv(np.asarray(T_reg[look.target], float)) @ np.asarray(T_reg[look.source], float)
+    out = {}
+    for k, f in enumerate(shown):
+        if cancelled is not None and cancelled():
+            break
+        if only is not None and k not in only:
+            continue
+        ka = found.faces.index(f)
+        keys = {"joint": face_d_key(look, ka, joint) if joint is not None else None,
+                "alone": face_d_key(look, ka, look.icp)}
+        if all(kk is None or kk in cache for kk in keys.values()):
+            out[k] = tuple(cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
+            continue
+        for sid in (look.source, look.target):
+            if (sid, voxel_mm) not in clouds:
+                sc = {x.id: x for x in load_scans(root).scans}[sid]
+                xyz, why = cached_thinned_cloud(root, sc, voxel_mm)
+                if xyz is None:
+                    raise ValueError(why)
+                clouds[(sid, voxel_mm)] = xyz
+        fd = FaceD(clouds[(look.source, voxel_mm)], clouds[(look.target, voxel_mm)], look.icp, found, ka)
+        for p, M in (("joint", joint), ("alone", look.icp)):
+            if keys[p] is not None and keys[p] not in cache:
+                cache[keys[p]] = fd.d_um(M)
+        out[k] = tuple(cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
+    return out

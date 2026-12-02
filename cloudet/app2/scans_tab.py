@@ -32,6 +32,7 @@ ORANGE, GREY, RED = QColor("#b45309"), QColor(140, 140, 140), QColor("#b00020")
 
 class ScansTab:
     def __init__(self, win):
+        self._d_clouds: dict = {}  # the ICP's thinned clouds read for the faces' d ((scan, voxel) -> points)
         self.win = win
         self.page = QWidget()
         lay = QVBoxLayout(self.page)
@@ -258,13 +259,7 @@ class ScansTab:
         def done(lk):
             if self.current_pair() != tuple(pair):
                 return  # another row chosen meanwhile
-            if self.same_look(lk):  # the same overlap looked at again (a use switched): its d and Review kept
-                d_seen = self.d_seen
-                self.show_look(lk)
-                self.d_seen = d_seen
-                self._fill_card()
-                return
-            self.show_look(lk)
+            self.show_look(lk)  # the same overlap looked at again (a use switched): its d come from the cache
 
         self.win.status(f"finding the points the ICP of {pair[0]} → {pair[1]} used …")
         self.win.start_job("look", lambda _c: look_at_overlap(root, params, scans, rec, cache), done)
@@ -279,7 +274,8 @@ class ScansTab:
         import numpy as np
 
         self.look_result = lk
-        self.d_seen = {}  # (face index, placement) -> d µm of the source (the Review's), for the table
+        self.d2 = {}  # face index (of the faces shown) -> (d Solution, d ICP only) µm from the ICP's 2 mm points
+        self.highlighted = None
         T = self.win.transforms
         f = lk.found
         shown = named_faces(f)
@@ -302,10 +298,11 @@ class ScansTab:
             self.look_points = None
         r = self.row((lk.source, lk.target))
         self.win.view3d.on_pick = self.picked_in_3d
-        self.win.view3d.show_focus({"scans": [lk.source, lk.target], "points": labels, "lines": [],
-                                    "clouds": clouds, "scan_opacity": 0.15, "fit": "points" if labels else None,
-                                    "label": f"{lk.source} + {lk.target} (faint) · the points the ICP used, coloured "
-                                             f"by face (grey: on no face shown) · overlap {r.label() if r else ''}"})
+        self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [],
+                          "clouds": clouds, "scan_opacity": 0.15, "fit": "points" if labels else None,
+                          "label": f"{lk.source} + {lk.target} (faint) · the points the ICP used, coloured "
+                                   f"by face (grey: on no face shown) · overlap {r.label() if r else ''}"}
+        self.win.view3d.show_focus(self.look_spec)
         parts = list(getattr(self, "card_parts", []))
         n, nc = f.n_overlap, f.n_correspondences
         faced = int((lab >= 0).sum())
@@ -316,6 +313,34 @@ class ScansTab:
         self.card_text_parts = parts
         self._fill_card()
         self.win.status(f"overlap {lk.source} → {lk.target}: {n:,} ICP points, {len(shown)} faces shown")
+        self._d_started = __import__("time").time()
+        self._next_d(lk, 0)
+
+    def _next_d(self, lk, k) -> None:
+        """The faces' d (both placements) from the ICP's 2 mm points, one face after another off the UI thread, the
+        table filled as each comes; kept per ICP result and placement (the same is not computed again)."""
+        import time
+
+        from cloudet.app2.overlap_review import faces_d
+        from cloudet.registration.overlap_faces import named_faces
+
+        if not self.same_look(lk) or k >= len(named_faces(lk.found)):
+            if self.same_look(lk) and k:
+                self.d_seconds = time.time() - self._d_started
+                self.win.status(f"the faces' d from the ICP's 2 mm points: {k} faces in {self.d_seconds:.1f} s")
+            return
+        root, T, voxel = Path(self.win.project_root), dict(self.win.transforms), float(self.win.settings.registration.voxel_mm)
+        cache = self.win.face_d_cache
+        clouds = self._d_clouds
+
+        def done(res):
+            if not self.same_look(lk):
+                return  # another overlap chosen: its own d are being computed
+            self.d2.update(res)
+            self._fill_card()
+            self._next_d(lk, k + 1)
+
+        self.win.start_job("faced", lambda c: faces_d(root, lk, T, voxel, cache, clouds, c, only={k}), done)
 
     def _fill_card(self) -> None:
         from cloudet.app2.overlap_review import face_colour
@@ -326,16 +351,47 @@ class ScansTab:
         shown = named_faces(f)
         Tt = self.win.transforms.get(lk.target)
 
-        def d(k, place):
-            v = self.d_seen.get((k, place))
-            return "" if v is None else (v if isinstance(v, str) else f"{v:+.0f} µm")
+        def d(k, i):
+            if k not in self.d2:
+                return "…"
+            v = self.d2[k][i]
+            return "—" if v is None else f"{v:+.0f} µm"
 
-        rows = [(f"face {LABELS[k]}", face_hint(x, Tt), f"{x.n_points / max(f.n_overlap, 1):.0%}", d(k, "joint"),
-                 d(k, "alone")) for k, x in enumerate(shown)]
-        self.win.set_card("<br>".join(self.card_text_parts), list(getattr(self, "card_buttons", [])),
+        rows = [(f"face {LABELS[k]}", face_hint(x, Tt), f"{x.n_points / max(f.n_overlap, 1):.0%}", d(k, 0),
+                 d(k, 1)) for k, x in enumerate(shown)]
+        text = "<br>".join(self.card_text_parts + ["<span style='color:#666'>faces · d from the ICP's 2 mm points "
+                                                   "(the source's side; the Review computes it again from the clouds)"
+                                                   "</span>"])
+        self.win.set_card(text, list(getattr(self, "card_buttons", [])),
                           check=getattr(self, "card_check", None),
                           table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
                                  rows, lambda i: self.review_face(i, "joint"), [face_colour(k) for k in range(len(rows))]))
+
+    def highlight(self, k) -> None:
+        """Face ``k`` (of the faces shown) drawn strong, the other faces faint (None: all alike); the camera kept."""
+        from PySide6.QtGui import QColor
+
+        spec = getattr(self, "look_spec", None)
+        if spec is None:
+            return
+        self.highlighted = k
+        if k is None:
+            self.win.view3d.show_focus({**spec, "fit": None, "keep_camera": True})
+            return
+        from cloudet.app2.overlap_review import face_colour
+        from cloudet.registration.overlap_faces import LABELS
+
+        chosen = face_colour(k)
+
+        def faint(c):
+            q = QColor(c)
+            return QColor(int(q.red() * 0.25 + 255 * 0.75), int(q.green() * 0.25 + 255 * 0.75),
+                          int(q.blue() * 0.25 + 255 * 0.75)).name()
+
+        clouds = [(xyz, colour, 7) if colour == chosen else (xyz, faint(colour), 2) for xyz, colour, _size in spec["clouds"]]
+        pts = [x for x in spec["points"] if x[1] == chosen]
+        self.win.view3d.show_focus({**spec, "clouds": clouds, "points": pts, "fit": None, "keep_camera": True,
+                                    "label": spec["label"] + f" · face {LABELS[k]} chosen (the others faint)"})
 
     def picked_in_3d(self, point) -> None:
         """A point clicked in the 3D view: the face shown whose ICP point is nearest (within 10 mm) is reviewed."""
@@ -360,12 +416,11 @@ class ScansTab:
         lk = look if look is not None else getattr(self, "look_result", None)
         if lk is None or k >= len(named_faces(lk.found)):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
+        if self.same_look(lk):
+            self.highlight(k)
         if named_faces(lk.found)[k].kind == "curved":
             self.win.status(f"face {LABELS[k]}: not for this surface (its shape is not told: a plane or a cylinder is "
                             "reviewed)")
-            if self.same_look(lk):
-                self.d_seen[(k, "joint")] = self.d_seen[(k, "alone")] = "not for this surface"
-                self._fill_card()
             return
         root, T = Path(self.win.project_root), dict(self.win.transforms)
         missing = [s for s in (lk.source, lk.target) if s not in T]
@@ -380,10 +435,6 @@ class ScansTab:
             face, gaps, to_world = res
             self.win.face_review.show_review(lk_now, k, placement, face, gaps, label, to_world)
             self.win.face_review.setVisible(True)
-            g = gaps.get(lk.source) if isinstance(gaps, dict) else None
-            if g is not None and "median_um" in g.summary:
-                self.d_seen[(k, placement)] = float(g.summary["median_um"])
-                self._fill_card()
             self.win.face_review.review.draw_in_3d()
             self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 

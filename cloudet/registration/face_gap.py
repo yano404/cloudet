@@ -60,11 +60,20 @@ SCREEN_MIN = 20  # a scan with fewer display points on the face is taken not to 
 SCREEN_MARGIN_MM = 10.0  # the range's box is widened by this for that count
 
 
-def words(d_um: float | None) -> str:
-    """A gap's sign in words: behind (farther from you) or in front (nearer)."""
+def words(d_um: float | None, surface: str = "plane") -> str:
+    """A gap's sign in words: behind (farther from you) or in front (nearer); on a cylinder: inside or outside."""
     if d_um is None or not np.isfinite(d_um):
         return ""
+    if surface == "cylinder":
+        return "inside (nearer the axis)" if d_um < 0 else "outside (farther from the axis)"
     return "behind (farther)" if d_um < 0 else "in front (nearer)"
+
+
+def height_words(face) -> str:
+    """What a face's heights are, in words: from its plane, or radial from its cylinder."""
+    if getattr(face, "surface", "plane") == "cylinder":
+        return "their radial differences from the cylinder (+ outside)"
+    return "their heights from the face's plane"
 
 
 # --------------------------------------------------------------------------- reading around a pick
@@ -500,6 +509,10 @@ class Face:
     plane_tilts: dict = field(default_factory=dict)
     base: "Face | None" = None
     cube_mm: float = 1500.0  # the cube the seed scan's pick was read in (a face reused is read in the same; review 5)
+    # what P is (newgui_6): "plane" (every face of the old window) or "cylinder" (a cylinder unrolled: u along its
+    # circumference, v along its axis, h the radial difference, + outside; the new window's R3)
+    surface: str = "plane"
+    radius_mm: float = 0.0
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
@@ -812,8 +825,11 @@ def compare_scans(face: Face, seen: dict, *, pose=None, delta_mm: float = 0.05, 
         uvh, idx, kind, mad = seen[s]
         summ = gap_summary(d, *geo, a=s, b=s, pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh),
                            coeffs=coeffs)
+        if face.surface != "plane":  # a cylinder unrolled: no plane's tilt (its slopes are not a turn of a plane)
+            for k2 in [k2 for k2 in summ if k2.startswith("tilt_")]:
+                del summ[k2]
         if "median_um" in summ:
-            summ["words"] = words(summ["median_um"])
+            summ["words"] = words(summ["median_um"], face.surface)
             if summ.get("sigma_delta_um"):
                 summ["times_sigma"] = abs(summ["median_um"]) / summ["sigma_delta_um"]
         summ["n_points"] = int(len(uvh))
@@ -931,7 +947,12 @@ def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
 
 
 def datum_words(face: Face, short: bool = False) -> str:
-    """Which plane P is, in words (``short``: without the scans and their weights)."""
+    """Which plane P is, in words (``short``: without the scans and their weights); a cylinder's: the cylinder."""
+    if face.surface == "cylinder":
+        if short:
+            return f"P: the cylinder (r {face.radius_mm:.0f} mm)"
+        return (f"P: the cylinder fitted to the ICP's points (r {face.radius_mm:.1f} mm), unrolled: u along its "
+                "circumference, v along its axis; the heights are radial differences (+ outside)")
     if len(face.datum) <= 1:
         who = face.datum[0] if face.datum else face.scan
         return f"P: {who}'s plane (the only scan with a pick)"
@@ -1318,14 +1339,17 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
         if "median_um" not in s:
             unseen.append(g.scan)
             continue
-        side = "behind" if s["median_um"] < 0 else "in front"
+        cyl = face.surface == "cylinder"
+        side = ("inside" if s["median_um"] < 0 else "outside") if cyl else ("behind" if s["median_um"] < 0 else "in front")
         short = f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins"
         if "times_sigma" in s:
             short += f" · 1σ {s['sigma_delta_um']:.0f} µm ({s['times_sigma']:.1f}σ)"
         pts = (f"its own pick of the face ({s['region']['bins']:,} bins, {s['n_points']:,} points, mad "
                f"{s['region']['mad_um']:.0f} µm about its own plane)" if s.get("points") == "pick" else
-               f"its {s['n_points']:,} points within ±3 mm of P passing the local plane test (no pick of its own"
-               + (f": {s['region_note']}" if "region_note" in s else "") + ")")
+               (f"its {s['n_points']:,} points within ±3 mm of the cylinder whose local surface faces out from its axis"
+                if cyl else
+                f"its {s['n_points']:,} points within ±3 mm of P passing the local plane test (no pick of its own"
+                + (f": {s['region_note']}" if "region_note" in s else "") + ")"))
         sig = (f" Predicted 1σ from the poses of {g.scan} and the scans it is compared with: {s['sigma_um']:.0f} µm, "
                f"{s['sigma_delta_um']:.0f} µm with δ; the median is {s['times_sigma']:.1f} times that."
                if "times_sigma" in s else "")
@@ -1340,9 +1364,12 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
         brief = " · ".join(f"vs {t} {q['median_um']:+.0f}" for t, q in s.get("pairs", {}).items())
         rows.append(LegendEntry(
             g.scan, short,
-            f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its height "
-            f"minus the median of the other scans' heights in the same {face.bin_mm:g} mm bin. Its heights: {pts}."
-            f"{sig}{few}\nOne to one (its height minus the other's, the median over their common bins):{pairs}",
+            (f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its radial "
+             f"difference minus the median of the other scans' in the same {face.bin_mm:g} mm bin. Its radial "
+             f"differences: {pts}." if cyl else
+             f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its height "
+             f"minus the median of the other scans' heights in the same {face.bin_mm:g} mm bin. Its heights: {pts}.")
+            + f"{sig}{few}\nOne to one (its height minus the other's, the median over their common bins):{pairs}",
             warn=bool(s["few_bins"]), pairs=brief))
     return rows, unseen
 

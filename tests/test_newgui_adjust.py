@@ -631,6 +631,14 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     assert "ICP used " in text and "correspondences (" in text and "on the faces below" in text
     t = w.card_table
     assert t.isVisibleTo(w) and t.rowCount() == len(shown) and t.horizontalHeaderItem(3).text() == "d · Solution"
+    assert "d from the ICP's 2 mm points" in w.card.text()
+    # every row's d filled before any Review (from the ICP's 2 mm points), both placements
+    assert all(t.item(i, j).text().endswith("µm") or t.item(i, j).text() == "—" for i in range(t.rowCount())
+               for j in (3, 4))
+    n_cached = len(w.face_d_cache)
+    st.show_look(lk)  # the same overlap again: nothing computed again
+    _wait(qapp, lambda: not w.jobs)
+    assert len(w.face_d_cache) == n_cached and t.item(0, 3).text().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.card_button)  # a table, not a button per face
     t.selectRow(0)  # a face chosen: its Review
     _wait(qapp, lambda: not w.jobs)
@@ -639,10 +647,13 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     assert "placed by solution" in fr.head.text()
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
-    assert w.card_table.item(0, 3).text().endswith("µm")  # its d in the table
+    assert w.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
+    assert w.view3d.focus.get("keep_camera") and "face A chosen" in w.view3d.focus["label"]  # the face strong
+    big = [c for c in w.view3d.focus["clouds"] if c[2] == 7]
+    assert len(big) == 1 and len(big[0][0]) == int((st.look_labels == 0).sum())
     fr.place["alone"].click()
     _wait(qapp, lambda: not w.jobs)
-    assert fr.placement == "alone" and "placed by the ICP only" in fr.head.text() and fr.rows
+    assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.text() and fr.rows
     assert w.card_table.item(0, 4).text().endswith("µm")
     st.picked_in_3d(st.look_points[st.look_labels == 0][0])  # a coloured face clicked in 3D: its Review
     _wait(qapp, lambda: not w.jobs)
@@ -875,9 +886,16 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     assert np.ptp(face.uvh[:, 0]) > 300  # u: along the circumference (unrolled), not a plane's
     p = to_world(0.0, 0.0)
     assert abs(np.hypot(p[0] - 1000.0, p[2]) - f.radius_mm) < 0.5  # (u, v) put back on the cylinder
+    from cloudet.registration.face_gap import datum_words, legend_entries
+
+    assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
+    rows, _u = legend_entries(face, list(gaps.values()))
+    assert all("outside" in r.short or "inside" in r.short for r in rows)  # radial words, not "in front"
+    assert not any(k.startswith("tilt_") for g in gaps.values() for k in g.summary)  # no plane's tilt
     w = adjusted
     w.face_review.review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)},
                               to_world=to_world, title="cylinder")
+    assert "cylinder" in w.face_review.review.legend_list.item(0).text()
     assert w.face_review.review.current_section("u") is not None and len(w.face_review.review.section_lines()) == 2
 
 

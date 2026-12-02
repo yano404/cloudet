@@ -24,7 +24,8 @@ class FaceReviewView(QWidget):
         row.addWidget(self.head, 1)
         self.place = {}
         for key, text, tip in (("joint", "Solution", "Both scans placed by the solution (its name in the line)"),
-                               ("alone", "ICP only", "The source placed onto the target by this overlap's ICP alone")):
+                               ("alone", "ICP only", "The source placed onto the target by this overlap's ICP: one transform from all "
+                                            "the points the ICP used (not fitted to this face alone)")):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setToolTip(tip)
@@ -53,7 +54,9 @@ class FaceReviewView(QWidget):
             if f.kind == "cylinder" else "heights from the common plane"
         title = (f"face {LABELS[face_index]} ({face_hint(f, Tt)}) of {look.source.replace('scan_', '')} ↔ "
                  f"{look.target.replace('scan_', '')} · placed by "
-                 + (f"solution {solution}" if placement == "joint" else f"the ICP only (target as solution {solution})")
+                 + (f"solution {solution}" if placement == "joint" else
+                    f"ICP only = this overlap's ICP (all its points; one transform for every face), the target as "
+                    f"solution {solution}")
                  + f" · {what}")
         self.head.setText(f"<b>REVIEW</b> · {title}")
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}

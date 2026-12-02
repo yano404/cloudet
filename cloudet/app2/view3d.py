@@ -193,7 +193,7 @@ class View3D(QWidget):
                 c = np.mean([np.asarray(x, float) for x, _c, _l in pts], axis=0)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
-            elif self.scans_shown or spec.get("fit") == "all":
+            elif (self.scans_shown or spec.get("fit") == "all") and not spec.get("keep_camera"):
                 p.reset_camera()
         self._draw_overlay(p)  # the section lines, kept over every redraw
         p.render()

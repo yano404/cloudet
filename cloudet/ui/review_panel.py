@@ -1372,6 +1372,8 @@ class ReviewPanel:
         from cloudet.registration.face_gap import height_range, thin
 
         plot.clear()
+        from cloudet.registration.face_gap import height_words
+
         sec = self.current_section(along)
         if sec is None:
             plot.setTitle("")
@@ -1393,13 +1395,14 @@ class ReviewPanel:
             plot.setTitle(f"line v = {sec.at_mm:.0f} mm", size="8pt")  # short: a title sets the plot's least width
         else:
             plot.setTitle("")  # its top in line with the projection's
-            plot.getAxis("bottom").setLabel(f"µm → nearer · line u = {sec.at_mm:.0f} mm")
+            plot.getAxis("bottom").setLabel(f"µm → {'outside' if getattr(self.face, 'surface', 'plane') == 'cylinder' else 'nearer'}"
+                                            f" · line u = {sec.at_mm:.0f} mm")
         plot.setToolTip(f"Every scan's points within ±{sec.band_mm:g} mm of the {'horizontal' if row else 'vertical'} "
-                        f"line ({'v' if row else 'u'} = {sec.at_mm:.0f} mm), their heights from the face's plane; "
+                        f"line ({'v' if row else 'u'} = {sec.at_mm:.0f} mm), {height_words(self.face)}; "
                         f"the lines: each scan's moving median over {sec.smooth_mm:g} mm.")
         hr = height_range(sec)  # a few stray points do not squash the rest
         if row:
-            plot.setLabel("left", "µm ↑ nearer")
+            plot.setLabel("left", "µm ↑ outside" if getattr(self.face, "surface", "plane") == "cylinder" else "µm ↑ nearer")
             if hr is not None:
                 plot.setYRange(*hr, padding=0)
         elif hr is not None:
@@ -1426,9 +1429,11 @@ class ReviewPanel:
         head = QListWidgetItem(datum_words(f, short=True))  # short: the weights on hovering (the row never cut)
         head.setFlags(Qt.ItemIsEnabled)
         head.setForeground(QColor("#333333"))
-        head.setToolTip(datum_words(f) + ".\nP is the mean of the scans' own planes, each fitted to its pick and "
-                        "weighted by the range bins it covers. Each scan's number: the median over the bins of its "
-                        "height minus the median of the other scans' heights there.")
+        head.setToolTip(datum_words(f) + (".\nEach scan's number: the median over the bins of its radial difference "
+                                          "minus the median of the other scans' there." if f.surface == "cylinder" else
+                                          ".\nP is the mean of the scans' own planes, each fitted to its pick and "
+                                          "weighted by the range bins it covers. Each scan's number: the median over the "
+                                          "bins of its height minus the median of the other scans' heights there."))
         lst.addItem(head)
         for e in rows:
             text = f"{e.scan}  {e.short}" + (f"\n    {e.pairs} µm" if e.pairs else "")  # one to one: always shown

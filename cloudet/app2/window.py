@@ -58,6 +58,7 @@ class NewWindow(QMainWindow):
         self.selected_solution: str | None = None  # the solution chosen in the Solutions tab (shown); None: the one in use
         self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
         self.face_cache: dict = {}  # the overlaps' faces found by Pre-check (they depend on the ICP result only)
+        self.face_d_cache: dict = {}  # a face's d from the ICP's 2 mm points, per ICP result, face and placement
         self._queued: dict = {}  # a job asked again while it ran: (fn, done) run after it
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
