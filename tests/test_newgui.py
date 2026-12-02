@@ -272,7 +272,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
     assert "σ obs / √(weight scale)" in w.table.caption.toolTip()
     w.set_workspace("mark")
-    assert w.pages.currentWidget() is w.other_page and "old window" in w.other_page.text()
+    assert w.pages.currentWidget() is w.mark_host
     assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
     w.set_workspace("register")
     assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)

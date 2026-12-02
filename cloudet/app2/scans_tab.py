@@ -241,8 +241,7 @@ class ScansTab:
         self.compute_btn.setEnabled(False)
         self.win.status("computing the overlaps (ICP) …")
         w = ComputeWorker(lambda: compute_edges(root, params, cancelled=lambda: self.win.closed), self.page)
-        w.finished.connect(lambda: self.win.guard(lambda: self._computed(w, root)))
-        w.finished.connect(w.deleteLater)
+        w.finished.connect(lambda: self.win.finish_job(w, lambda: self._computed(w, root)))
         self.worker = w
         w.start()
 

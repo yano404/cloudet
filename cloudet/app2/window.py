@@ -4,8 +4,8 @@ tabs (Objects / Scans / Solutions) with the selected thing's card below, the 3D 
 face's Review, the Pre-check's table and Compare (tabbed), on the right REGISTRATION; the status line at the bottom.
 The View menu opens a closed dock again and resets the layout; each workspace keeps its own.
 
-Stage 1 builds Register (R1–R3); Mark and Measure say to use the old window. Nothing of the old window
-is changed: the parts are reused (the 3D view, the reference points' tab and table) and the computations called.
+Register has its own docks and 3D view, and Mark embeds the old editing panels. Measure directs the user to the
+old window.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -129,6 +129,10 @@ class NewWindow(QMainWindow):
             row.addWidget(b)
         self.ws_buttons["register"].setChecked(True)
         row.addStretch()
+        self.mark_path = QLabel("")
+        self.mark_path.setObjectName("muted")
+        self.mark_path.hide()
+        row.addWidget(self.mark_path)
         self.run_label = QLabel("")
         self.run_label.setToolTip("The solution Measure uses (registration/transforms.json); the solutions: "
                                   "Runs tab (a later stage)")
@@ -237,7 +241,8 @@ class NewWindow(QMainWindow):
                 act = menu.addAction(title)
                 act.triggered.connect(lambda _checked=False, n=name: self.dockset.raise_(n))
             self.menu_actions[name] = act
-        menu.addSeparator()
+        self.layout_separator = menu.addSeparator()
+        self.mark_menu_actions = []
         self.reset_layout_action = menu.addAction("Reset layout")
         self.reset_layout_action.setToolTip("Put the panes back as the layout design has them (this workspace's layout "
                                             "forgotten)")
@@ -245,7 +250,10 @@ class NewWindow(QMainWindow):
 
     def reset_layout(self) -> None:
         """View › Reset layout: the workspace's docks as the layout design has them, its saved layout forgotten."""
-        ws = "register"  # the only workspace with docks for now
+        if self.workspace == "mark" and self.mark_host is not None:
+            self.mark_host.workspace_panel.reset_layout()
+            return
+        ws = "register"
         self.dockset.forget(ws)
         self._arrange(ws)
         self.dockset.show_workspace(self.workspace if getattr(self, "_layout_ready", False) else ws)
@@ -258,13 +266,9 @@ class NewWindow(QMainWindow):
 
     def showEvent(self, ev):  # noqa: N802 (Qt's name)
         super().showEvent(ev)
-        from PySide6.QtCore import QTimer
-
         QTimer.singleShot(0, self.dockset.bring_back_lost)  # floating docks placed once shown: on a screen?
         if getattr(self, "_sizes_pending", False):  # the layout design's sizes, now that the window has its own
             self._sizes_pending = False
-            from PySide6.QtCore import QTimer
-
             QTimer.singleShot(0, lambda: self.dockset.apply_sizes(self.REGISTER_LAYOUT))
 
     def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:
@@ -327,9 +331,16 @@ class NewWindow(QMainWindow):
     def set_workspace(self, ws: str) -> None:
         """Switch the stack page and show its workspace's docks."""
         ready = getattr(self, "_layout_ready", False)
-        if ready and self.workspace == "register" and ws != self.workspace:
-            self.dockset.save(self.workspace)  # the layout of the workspace left, kept
         changed = ws != self.workspace
+        self.ws_buttons[self.workspace].setChecked(True)  # a refused switch leaves the former button checked
+        if changed and self.workspace == "mark" and self.mark_host is not None:
+            if not self.mark_host.confirm_workspace_change():
+                return
+            self.mark_host.workspace_panel.save_current_layout()
+            self.mark_host.workspace_panel.hide_floating()
+            self.mark_host.activate_shortcuts(False)
+        if ready and self.workspace == "register" and changed:
+            self.dockset.save(self.workspace)  # the layout of the workspace left, kept
         self.workspace = ws
         if changed:
             self.statusBar().clearMessage()
@@ -343,29 +354,56 @@ class NewWindow(QMainWindow):
             if ready:
                 self.dockset.show_workspace(ws)
             if ready and changed:
-                self.reload_registration()  # the top row's solution and frame
                 self.on_tab()
         elif ws == "mark":
             self.dockset.show_all(False)
-            if self.mark_host is None:
-                from cloudet.app2.mark_part import MarkHost
-
-                self.mark_host = MarkHost(self)
-                self.pages.addWidget(self.mark_host)
-                self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
-                self.pages.setCurrentWidget(self.mark_host)
-                self.mark_host.workspace_panel.apply_sizes()
-                self.mark_host.start_project()
-            else:
-                self.pages.setCurrentWidget(self.mark_host)
+            self._show_mark(changed)
         else:
             self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
             self.other_page.setText(f"{ws.capitalize()}: in the old window for now.\n\ncloudet {self.project_root}\n\n"
                                     "(both windows open the same project)")
-        self.view_menu.setEnabled(ws == "register")
+            if changed:
+                self.reload_registration()
+        self.view_menu.setEnabled(ws in ("mark", "register"))
+        self.mark_path.setVisible(ws == "mark")
+        for action in self.mark_menu_actions:
+            action.setVisible(ws == "mark")
         if self.mark_host is not None:
             self.mark_host.project_menu.menuAction().setVisible(ws == "mark")
+
+    def _show_mark(self, changed: bool) -> None:
+        first = self.mark_host is None
+        if first:
+            from cloudet.app2.mark_part import MarkHost
+
+            self.mark_host = MarkHost(self)
+            self.pages.addWidget(self.mark_host)
+            self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
+            for dock in self.mark_host.workspace_panel.docks:
+                action = dock.toggleViewAction()
+                self.view_menu.insertAction(self.layout_separator, action)
+                self.mark_menu_actions.append(action)
+            self.mark_host.signals.listen(self.mark_host.signals.open_scan_changed, self._show_mark_path)
+        host = self.mark_host
+        self.pages.setCurrentWidget(host)
+        if first or changed:
+            if not host.workspace_panel._ws_restore_layout("mark"):
+                host.workspace_panel._ws_arrange()
+            host.workspace_panel.bring_back_lost()
+            self.reload_registration()
+            if first:
+                host.start_project()
+            else:
+                host.registration_panel.reload_registration()
+                host.scans_panel._markers_refresh(reload_disk=True, clouds=False)
+        host.activate_shortcuts(True)
+        self._show_mark_path()
+        self.frame_label.setText("frame: the scan's own (as exported)")
+
+    def _show_mark_path(self) -> None:
+        sid = self.mark_host.open_scan or "<id>"
+        self.mark_path.setText(f"Mark · scans/{sid}/ · registration/markers.json")
 
     def on_tab(self) -> None:
         if self.project_root is None:  # the tabs being built
@@ -437,7 +475,8 @@ class NewWindow(QMainWindow):
 
         self.transforms = {s: np.asarray(T, float) for s, T in (doc.get("transforms") or {}).items()}
         self.run_label.setText(f"Solution: <b>{self.run_name()}</b>")
-        self.frame_label.setText(f"  frame: {reference_text(doc) if doc else '—'}")
+        self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
+                                 f"  frame: {reference_text(doc) if doc else '—'}")
         self.summary.fill()
         self.table.fill()
 
@@ -726,8 +765,7 @@ class NewWindow(QMainWindow):
                 raise UserError(f"{name}: {job.error}") from job.error
             done(job.result)
 
-        job.finished.connect(lambda: self.guard(finished))
-        job.finished.connect(job.deleteLater)
+        job.finished.connect(lambda: self.finish_job(job, finished))
         job.start()
         self.summary.sync_buttons()
 
@@ -756,6 +794,8 @@ class NewWindow(QMainWindow):
     def guard(self, fn, *, busy: bool = False) -> bool:
         """Run a user action: a UserError is said (a box that does not block, and the status line); anything
         else too, with its type. ``raise_errors`` (tests) raises instead."""
+        if self.mark_host is not None and self.mark_host.pumping:
+            return False
         try:
             fn()
             return True
@@ -769,6 +809,17 @@ class NewWindow(QMainWindow):
             box.setAttribute(Qt.WA_DeleteOnClose)
             box.open()
             return False
+
+    def finish_job(self, worker, done) -> None:
+        """Let Mark's edit complete before applying a queued Register result."""
+        if not self.closed and self.mark_host is not None and self.mark_host.pumping:
+            QTimer.singleShot(25, self, lambda: self.finish_job(worker, done))
+            return
+        try:
+            if not self.closed:
+                self.guard(done)
+        finally:
+            worker.deleteLater()
 
     def inputs_changed(self) -> None:
         """An input saved (the cones, the photogrammetry, the objects, the matches): everything that shows it is
@@ -801,6 +852,8 @@ class NewWindow(QMainWindow):
             return
         if self.workspace == "register" and getattr(self, "_layout_ready", False):
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
+        if self.workspace == "mark" and self.mark_host is not None:
+            self.mark_host.workspace_panel.save_current_layout()
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:
@@ -811,6 +864,7 @@ class NewWindow(QMainWindow):
             w.wait()
         if self.mark_host is not None:
             self.mark_host.plotter.close()
+            self.mark_host.workspace_panel.hide_floating()
         self.face_review.review.zoom.close()
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()

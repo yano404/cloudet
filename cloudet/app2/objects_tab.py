@@ -199,8 +199,7 @@ class ObjectsTab:
 
         root = Path(job[0])
         w = ComputeWorker(lambda: load_objects_tree(root), self.page)
-        w.finished.connect(lambda: self.win.guard(lambda: self._done(w, job)))
-        w.finished.connect(w.deleteLater)
+        w.finished.connect(lambda: self.win.finish_job(w, lambda: self._done(w, job)))
         self.worker = w
         w.start()
 

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QLabel, QMainWindow, QMenuBar, QTreeWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox, QTreeWidget, QVBoxLayout, QWidget,
+)
 
+from cloudet.app2 import docks
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
 from cloudet.project import load_manifest, load_settings
@@ -111,9 +115,17 @@ class _MarkScans(MultiScanPanel):
 
 
 class MarkWorkspace(WorkspacePanel):
+    @property
+    def docks(self):
+        return self.win.browser_dock, self.win.uv_dock, self.win.markers_dock
+
     def _build_workspace_chrome(self) -> None:
         self._name_docks()
         self._build_browser_dock()
+        for dock in self.docks:
+            # The Face and Markers docks contain Qt plots and tables. The
+            # native VTK view is in the centre and stays there when they close.
+            dock.setFeatures(dock.features() | QDockWidget.DockWidgetClosable)
         self.make_docks_scrollable()
         self._ws_arrange()
 
@@ -133,6 +145,32 @@ class MarkWorkspace(WorkspacePanel):
     def apply_sizes(self):
         win = self.win
         win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
+
+    def _ws_save_layout(self, workspace: str) -> None:
+        settings = docks.layout_settings()
+        settings.setValue(docks.KEY.format(workspace=workspace), self.win.saveState(docks.LAYOUT_VERSION))
+        settings.sync()
+
+    def _ws_restore_layout(self, workspace: str) -> bool:
+        state = docks.layout_settings().value(docks.KEY.format(workspace=workspace))
+        return bool(state is not None and self.win.restoreState(state, docks.LAYOUT_VERSION))
+
+    def reset_layout(self) -> None:
+        settings = docks.layout_settings()
+        settings.remove(docks.KEY.format(workspace=WS_MARK))
+        settings.sync()
+        self._ws_arrange()
+
+    def hide_floating(self) -> None:
+        for dock in self.docks:
+            if dock.isFloating():
+                dock.hide()
+
+    def bring_back_lost(self) -> None:
+        screens = [screen.availableGeometry() for screen in QGuiApplication.screens()]
+        for dock in self.docks:
+            if dock.isFloating() and not any(dock.frameGeometry().intersects(area) for area in screens):
+                dock.setFloating(False)
 
     def _ws_set(self, workspace: str) -> None:
         """Workspace buttons and shortcuts belong to the outer window."""
@@ -200,11 +238,21 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
         self.groups_panel._build_dock()
         self.uv_panel._build_uv_dock()
+        uv = self.uv_panel._uv_glw
+        self._face_key_targets = (uv, uv.viewport()) if uv is not None else ()
+        for widget in self._face_key_targets:
+            widget.installEventFilter(self)
         self.scans_panel._build_markers_dock()
         self.workspace_panel._build_workspace_chrome()
         self.rd_tree = QTreeWidget(self)
         self.rd_tree.hide()
         self._build_shortcuts()
+        # Qt resolves WindowShortcut against the outer top-level window.
+        self.shortcuts = self.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly)
+        for shortcut in self.shortcuts:
+            shortcut.setParent(outer)
+        self._cylinder_escape = next(s for s in self.shortcuts if s.key() == QKeySequence(Qt.Key_Escape))
+        QApplication.instance().focusChanged.connect(self._focus_changed)
         self._rebuild_status_default()
         self.frame_panel._refresh_frame_overlay()
         self._view_prepare = self._prepare_view_inputs
@@ -244,6 +292,47 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     def status(self, msg):
         if not self.closed and self.outer.workspace == WS_MARK:
             super().status(msg)
+
+    def activate_shortcuts(self, active: bool) -> None:
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(active)
+        if active:
+            self._focus_changed(None, QApplication.focusWidget())
+
+    def _focus_changed(self, previous, current) -> None:
+        # Let the scoped Escape in Face cancel Fit marker on the map.
+        in_face = current is not None and (current is self.uv_dock or self.uv_dock.isAncestorOf(current))
+        self._cylinder_escape.setEnabled(self.outer.workspace == WS_MARK and not in_face)
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if (watched in getattr(self, "_face_key_targets", ()) and self.outer.workspace == WS_MARK
+                and self.uv_panel.uv_fit_circle_btn.isChecked()
+                and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape):
+            # A graphics view inside a nested dock may accept the shortcut
+            # override before Qt invokes the dock's own shortcut.
+            if event.type() == QEvent.KeyPress:
+                self.uv_panel.uv_fit_circle_btn.setChecked(False)
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+    def confirm_workspace_change(self) -> bool:
+        scans = self.scans_panel
+        if not (scans.ms_dirty() or scans.markers_unexported()):
+            return True
+        box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", "Save Mark changes before leaving?",
+                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self.outer)
+        box.setDefaultButton(QMessageBox.Save)
+        answer = self.outer.run_dialog(box)
+        if answer == QMessageBox.Save:
+            scans.ms_save_all_scans()
+            return True
+        if answer == QMessageBox.Discard:
+            scans._mk_manual_pending = scans._mk_manual_based_on = None
+            scans._ms_discard_dirty()
+            scans._markers_refresh(reload_disk=True, clouds=False)
+            return True
+        return False
 
     def finish_background(self) -> None:
         self.closed = True
