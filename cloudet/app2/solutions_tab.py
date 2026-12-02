@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -66,8 +66,10 @@ class SolutionsTab:
 
     def shown(self) -> None:
         self.refresh()
+        if getattr(self.win.compare_view, "pair", None) is not None and self.win.compare_view.isEnabled():
+            self.win.compare_view.show_arrows()
 
-    def refresh(self) -> None:
+    def refresh(self, *, select: str | None = None) -> None:
         from cloudet.objects.solution_store import (
             IN_USE,
             frame_text,
@@ -90,8 +92,12 @@ class SolutionsTab:
             self.note.setText(f"the solutions cannot be read: {e}")
             return
         used = measure_solution(root, self.sols)
-        keep = self.win.selected_solution
         t = self.tree
+        previous = t.currentItem()
+        current_id = previous.data(0, Qt.UserRole) if previous is not None else None
+        chosen = self.chosen()
+        if select is not None:  # a newly saved solution
+            current_id, chosen = select, [select]
         t.blockSignals(True)
         t.clear()
         self.items = {}
@@ -139,9 +145,19 @@ class SolutionsTab:
         self.used = used
         for c in range(len(HEADERS)):
             t.resizeColumnToContents(c)
+        current = self.items.get(current_id)
+        if current is not None:
+            t.setCurrentItem(current, 0, QItemSelectionModel.NoUpdate)
+        for sid in chosen:
+            if sid in self.items:
+                self.items[sid].setSelected(True)
         t.blockSignals(False)
-        if keep in self.items:
-            t.setCurrentItem(self.items[keep])
+        shown_id = (current_id or None) if current is not None else None
+        if self.win.selected_solution != shown_id:
+            self.win.select_solution(shown_id)
+        if current is not None and self.win.tabs.currentWidget() is self.page:
+            self.card(current_id)
+        self._sync()
         self.note.setText(f"{len(self.sols)} solutions · Measure uses "
                           f"{solution_label(used, self.names) if used is not None else 'none'}")
         self.note.setToolTip("Measure column: the one Measure uses (choose another to switch) · a name is edited in its "

@@ -301,12 +301,16 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert "(not the current selection)" in w.compare_dock.windowTitle() and not w.compare_view.isEnabled()
     w.solutions_tab.items[base].setSelected(True)
     assert "not the current" not in w.compare_dock.windowTitle() and w.compare_view.isEnabled()
+    chosen = w.solutions_tab.chosen()
     # the Compare dock is seen from every tab: a row chosen there leaves another tab's 3D view and clicks alone
     w.tabs.setCurrentWidget(w.scans_tab.page)
     assert w.view3d.on_pick is None and "Compare" not in (w.view3d.focus or {}).get("label", "")
     t.selectRow(t.rowCount() - 1)
     assert w.view3d.on_pick is None and "Compare" not in (w.view3d.focus or {}).get("label", "")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
+    assert w.solutions_tab.chosen() == chosen
+    assert set(w.compare_pair()) == {base, other} and w.compare_view.isEnabled()
+    assert "not the current selection" not in w.compare_dock.windowTitle()
     t.selectRow(0)
     assert "Compare" in (w.view3d.focus or {}).get("label", "") and w.view3d.on_pick == cv.picked
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has

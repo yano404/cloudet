@@ -465,7 +465,7 @@ class NewWindow(QMainWindow):
             raise UserError(f"not saved: {e}") from e
         self.pending = None  # saved: whatever follows, it is not saved again
         self.selected_solution = sol.id
-        self.solutions_tab.refresh()
+        self.solutions_tab.refresh(select=sol.id)
         self.summary.fill()
         self.table.fill()
         if name_failed:
@@ -617,7 +617,7 @@ class NewWindow(QMainWindow):
 
         if self.pending is not None:
             return None
-        chosen = self.solutions_tab.chosen() if self.tabs.currentWidget() is self.solutions_tab.page else []
+        chosen = self.solutions_tab.chosen()
         if len(chosen) >= 2:
             return chosen[0], chosen[1]
         one = chosen[0] if chosen else self.selected_solution
