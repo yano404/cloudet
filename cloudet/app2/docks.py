@@ -23,6 +23,13 @@ def layout_settings() -> QSettings:
     return QSettings(ORG, APP)
 
 
+class _PersistentDock(QDockWidget):
+    """Keep a dock with a native view alive even if its floating window receives Close."""
+
+    def closeEvent(self, event):  # noqa: N802 (Qt)
+        event.ignore()
+
+
 class DockSet:
     """The window's docks: ``add`` each (its name, title, content); ``arrange`` the layout design's layout;
     ``save`` / ``restore`` a workspace's; ``mark`` a dock current or not."""
@@ -40,12 +47,15 @@ class DockSet:
             win.setCorner(corner, area)
 
     def add(self, name: str, title: str, widget: QWidget, *, scroll: bool = True,
-            workspace: str = "register") -> QDockWidget:
+            workspace: str = "register", closable: bool = True) -> QDockWidget:
         """A dock ``name`` titled ``title`` holding ``widget`` — in a scroll area (``scroll``): a pane never
         widens or heightens the window beyond 1240×700, it scrolls."""
-        d = QDockWidget(title, self.win)
+        d = (QDockWidget if closable else _PersistentDock)(title, self.win)
         d.setObjectName(f"n2_dock_{name}")  # saveState / restoreState
-        d.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        features = QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+        if closable:
+            features |= QDockWidget.DockWidgetClosable
+        d.setFeatures(features)
         d.setAllowedAreas(Qt.AllDockWidgetAreas)
         if scroll:
             from PySide6.QtWidgets import QFrame, QScrollArea

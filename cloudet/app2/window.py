@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QDialog,
+    QDockWidget,
     QInputDialog,
     QHBoxLayout,
     QLabel,
@@ -202,7 +203,9 @@ class NewWindow(QMainWindow):
         ds = self.dockset
         ds.add("browser", "OBJECTS · SCANS · SOLUTIONS", left)
         ds.add("observations", "OBSERVATIONS", self.table.widget)
-        ds.add("review", "Review", self.face_review)
+        # The old window keeps this VTK dock open. Closing it in the new window
+        # has crashed on macOS, so keep the same restriction here.
+        ds.add("review", "Review", self.face_review, closable=False)
         ds.add("precheck", "Pre-check", self.precheck_view)
         ds.add("compare", "Compare", self.compare_view)
         ds.add("registration", "REGISTRATION", self.summary.widget, scroll=False)  # it scrolls itself
@@ -220,10 +223,15 @@ class NewWindow(QMainWindow):
         self.view_menu = menu
         self.menu_actions: dict = {}
         for name, title in self.MENU_TITLES.items():
-            act = self.dockset.docks[name].toggleViewAction()
-            act.setText(title)
-            self.dockset.menu_titles[name] = title
-            menu.addAction(act)
+            dock = self.dockset.docks[name]
+            if dock.features() & QDockWidget.DockWidgetClosable:
+                act = dock.toggleViewAction()
+                act.setText(title)
+                self.dockset.menu_titles[name] = title
+                menu.addAction(act)
+            else:
+                act = menu.addAction(title)
+                act.triggered.connect(lambda _checked=False, n=name: self.dockset.raise_(n))
             self.menu_actions[name] = act
         menu.addSeparator()
         self.reset_layout_action = menu.addAction("Reset layout")

@@ -489,18 +489,23 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
     size = (w.width(), w.height())
     ds = w.dockset
     assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
-    for d in ds.docks.values():  # a title, closable, movable (tabbed) and floatable (12-03)
-        assert d.windowTitle() and d.features() & QDockWidget.DockWidgetClosable
+    for name, d in ds.docks.items():
+        assert d.windowTitle()
+        assert bool(d.features() & QDockWidget.DockWidgetClosable) == (name != "review")
         assert d.features() & QDockWidget.DockWidgetFloatable
     assert "QMainWindow::separator { width: 7px" in w.styleSheet() and "separator:hover" in w.styleSheet()
     acts = {a.text(): a for a in w.view_menu.actions()}
     assert {"Review", "Pre-check", "Compare", "Observations", "Registration", "Reset layout"} <= set(acts)
-    ds.docks["review"].close()
+    acts["Review"].trigger()
     qapp.processEvents()
-    assert not ds.docks["review"].isVisibleTo(w)
-    acts["Review"].trigger()  # the View menu opens it again
+    assert not ds.docks["review"].close()
+    acts["Review"].trigger()  # this action always brings Review forward
     qapp.processEvents()
     assert ds.docks["review"].isVisibleTo(w)
+    ds.docks["compare"].close()
+    acts["Compare"].trigger()
+    qapp.processEvents()
+    assert ds.docks["compare"].isVisibleTo(w)
     w.removeDockWidget(ds.docks["registration"])  # moved away, then Reset layout: as the layout design has it
     w.addDockWidget(Qt.LeftDockWidgetArea, ds.docks["registration"])
     ds.docks["registration"].show()
