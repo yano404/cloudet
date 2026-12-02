@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -52,6 +52,7 @@ class NewWindow(QMainWindow):
 
         self.closed = False
         self.workspace = "register"
+        self.mark_host = None
         self.raise_errors = False  # tests: an error raises instead of being shown
         self.errors: list[str] = []
         self.project_root: Path | None = None
@@ -88,7 +89,7 @@ class NewWindow(QMainWindow):
         from PySide6.QtWidgets import QStackedWidget
 
         self.view3d = View3D(self)  # Register's centre: the 3D view, the docks around it
-        self.other_page = QLabel("")  # Mark / Measure: not here yet (Register's docks hidden)
+        self.other_page = QLabel("")  # Measure (Register's docks hidden)
         self.other_page.setAlignment(Qt.AlignCenter)
         self.other_page.setWordWrap(True)
         self.pages = QStackedWidget()
@@ -98,6 +99,8 @@ class NewWindow(QMainWindow):
         self.dockset = DockSet(self)
         self._build_register()
         self._build_view_menu()
+        for i, ws in enumerate(WORKSPACES, 1):
+            QShortcut(QKeySequence(f"Ctrl+{i}"), self, lambda w=ws: self.guard(lambda: self.set_workspace(w)))
         self.statusBar().showMessage("Ready")
         self._layout_ready = False
         self.open_project(project_dir)
@@ -322,8 +325,7 @@ class NewWindow(QMainWindow):
             self._card_table_fn(rows[0].row())
 
     def set_workspace(self, ws: str) -> None:
-        """Register: its docks (its layout as it was left); Mark, Measure: in the old window for now (said), no
-        docks."""
+        """Switch the stack page and show its workspace's docks."""
         ready = getattr(self, "_layout_ready", False)
         if ready and self.workspace == "register" and ws != self.workspace:
             self.dockset.save(self.workspace)  # the layout of the workspace left, kept
@@ -343,12 +345,26 @@ class NewWindow(QMainWindow):
             if ready and changed:
                 self.reload_registration()  # the top row's solution and frame
                 self.on_tab()
+        elif ws == "mark":
+            self.dockset.show_all(False)
+            if self.mark_host is None:
+                from cloudet.app2.mark_part import MarkHost
+
+                self.mark_host = MarkHost(self)
+                self.pages.addWidget(self.mark_host)
+                self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
+                self.pages.setCurrentWidget(self.mark_host)
+                self.mark_host.start_project()
+            else:
+                self.pages.setCurrentWidget(self.mark_host)
         else:
             self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
             self.other_page.setText(f"{ws.capitalize()}: in the old window for now.\n\ncloudet {self.project_root}\n\n"
                                     "(both windows open the same project)")
         self.view_menu.setEnabled(ws == "register")
+        if self.mark_host is not None:
+            self.mark_host.project_menu.menuAction().setVisible(ws == "mark")
 
     def on_tab(self) -> None:
         if self.project_root is None:  # the tabs being built
@@ -779,14 +795,21 @@ class NewWindow(QMainWindow):
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.ui.workers import Worker
 
+        if self.mark_host is not None and not self.closed and not self.mark_host.scans_panel.confirm_close():
+            ev.ignore()
+            return
         if self.workspace == "register" and getattr(self, "_layout_ready", False):
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:
             w.stop()
+        if self.mark_host is not None:
+            self.mark_host.finish_background()
         for w in workers:
             w.wait()
+        if self.mark_host is not None:
+            self.mark_host.plotter.close()
         self.face_review.review.zoom.close()
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()

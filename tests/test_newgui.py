@@ -523,9 +523,10 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
         qapp.processEvents()
         assert (w.width(), w.height()) == size, ws
         if ws != "register":
-            assert w.statusBar().currentMessage() == ""
+            status = w.statusBar().currentMessage()
+            assert "Photogrammetry" not in status
             w.status("Late Register result")
-            assert w.statusBar().currentMessage() == ""
+            assert w.statusBar().currentMessage() == status
 
 
 def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path):
