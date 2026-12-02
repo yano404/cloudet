@@ -205,13 +205,13 @@ class NewWindow(QMainWindow):
         ds.add("observations", "OBSERVATIONS", self.table.widget)
         # The old window keeps this VTK dock open. Closing it in the new window
         # has crashed on macOS, so keep the same restriction here.
-        ds.add("review", "Review", self.face_review, closable=False)
+        self.review_dock = ds.add("review", "Review", self.face_review, scroll=False, closable=False)
+        self.face_review.attach_dock(self.review_dock)
         ds.add("precheck", "Pre-check", self.precheck_view)
         ds.add("compare", "Compare", self.compare_view)
         ds.add("registration", "REGISTRATION", self.summary.widget, scroll=False)  # it scrolls itself
         ds.mark("review", "choose a face of an overlap (Scans tab)")
         ds.mark("compare", "choose two solutions (Solutions tab)")
-        self.review_dock = ds.docks["review"]
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
 

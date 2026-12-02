@@ -8,7 +8,7 @@ view (where the face is)."""
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QWidget
 
 from cloudet.ui.review_panel import ReviewPanel
 
@@ -76,6 +76,34 @@ class _Host:
         self.newwin.status(msg)
 
 
+class _ReviewControls(QWidget):
+    """Keep the original controls, wrapping related controls together in narrow docks."""
+
+    def __init__(self, row, split_at: int):
+        super().__init__(row)
+        strip = row.layout()
+        self.groups = [QHBoxLayout(), QHBoxLayout()]
+        for group in self.groups:
+            group.setSpacing(strip.spacing())
+        for i in range(strip.count()):
+            self.groups[int(i >= split_at)].addItem(strip.takeAt(0))
+        self.flow = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self.flow.setContentsMargins(0, 0, 0, 0)
+        self.flow.setSpacing(strip.spacing())
+        for group in self.groups:
+            self.flow.addLayout(group)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        strip.addWidget(self)
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt)
+        needed = sum(group.minimumSize().width() for group in self.groups) + self.flow.spacing()
+        direction = QBoxLayout.LeftToRight if event.size().width() >= needed else QBoxLayout.TopToBottom
+        if direction != self.flow.direction():
+            self.flow.setDirection(direction)
+            self.updateGeometry()
+        super().resizeEvent(event)
+
+
 class EmbeddedReview(ReviewPanel):
     """The Review of one face of an overlap: :meth:`show` with the face, the two scans' gaps and how to put a
     point (u, v) of the face in the registered frame (a plane's, or a cylinder unrolled)."""
@@ -88,40 +116,9 @@ class EmbeddedReview(ReviewPanel):
         self.title = ""
         super().__init__(_Host(newwin, self))
         self.widget = self.build_body()
-        for w in (self.prev_btn, self.next_btn, self.depth_label):  # no picking here: the face is handed over
-            w.setVisible(False)
-        # in a dock the figures follow the pane's size (smaller least sizes than the old window's dock keeps; it
-        # scrolls only when the pane is very small): the old window's own Review is not changed
-        for w, size in ((self.zoom, (90, 60)), (self.proj_plot, (80, 50)), (self.section_plot, (80, 40)),
-                        (self.vsection_plot, (50, 50)), (self.legend_list, (60, 30))):
-            if w is not None:
-                w.setMinimumSize(*size)
-        for name in ("mapControls", "zoomControls"):  # a row of controls scrolls sideways in a narrow pane
-            self._scroll_sideways(self.widget.findChild(QWidget, name))
-
-    @staticmethod
-    def _scroll_sideways(row) -> None:
-        """``row`` (a row of controls) in a scroll area of its own height that scrolls only sideways, in its place."""
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QFrame, QScrollArea
-
-        if row is None or row.parentWidget() is None or row.parentWidget().layout() is None:
-            return
-        lay = row.parentWidget().layout()
-        index = lay.indexOf(row)
-        if index < 0:
-            return
-        area = QScrollArea()
-        area.setFrameShape(QFrame.NoFrame)
-        area.setWidgetResizable(True)
-        area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        h = row.sizeHint().height()
-        lay.removeWidget(row)
-        area.setWidget(row)
-        area.setMinimumWidth(40)
-        area.setFixedHeight(h + area.horizontalScrollBar().sizeHint().height())
-        lay.insertWidget(index, area)
+        self.pick_row.hide()  # the overlap already supplies the face and its scan names
+        _ReviewControls(self.zoom_controls, split_at=3)
+        _ReviewControls(self.map_controls, split_at=7)
 
     # what differs from the old window: the face is handed over, the scans are the overlap's two
     def colour(self, sid: str) -> str:

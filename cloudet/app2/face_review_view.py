@@ -4,6 +4,7 @@ joint solution) / "ICP only" (the source placed by this overlap's ICP alone)."""
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 __all__ = ["FaceReviewView"]
@@ -41,6 +42,24 @@ class FaceReviewView(QWidget):
         self.look = None
         self.current = False  # what it shows is the current selection (else its dock says so, greyed)
         self.rows = []
+        self._dock = None
+
+    def attach_dock(self, dock) -> None:
+        """Use the old Review's arrangement for each dock position."""
+        self._dock = dock
+        dock.dockLocationChanged.connect(self._place)
+        dock.topLevelChanged.connect(lambda _floating: self._place(self.win.dockWidgetArea(dock)))
+        self._place(self.win.dockWidgetArea(dock))
+
+    def _place(self, area) -> None:
+        if self._dock.isFloating():
+            area = Qt.RightDockWidgetArea if self.height() > self.width() else Qt.BottomDockWidgetArea
+        self.review._placed(area)
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt)
+        super().resizeEvent(event)
+        if self._dock is not None and self._dock.isFloating():
+            self._place(self.win.dockWidgetArea(self._dock))
 
     def what(self) -> str:
         """What the Review shows, for its dock's title: "face A of 8–11"."""

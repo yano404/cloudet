@@ -590,12 +590,27 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
 
 
 def test_the_review_s_figures_fit_the_review_dock_without_scrolling(window, qapp):
+    from PySide6.QtCore import Qt
+
     w = window
     w.show()
     qapp.processEvents()
     w.dockset.raise_("review")
     qapp.processEvents()
-    area = w.review_dock.widget()  # the dock's scroll area
-    hint = w.face_review.minimumSizeHint()
-    view = area.viewport().size()
-    assert hint.width() <= view.width() and hint.height() <= view.height(), (hint, view)
+    dock = w.review_dock
+    assert dock.widget() is w.face_review
+    split = w.face_review.review.body_split
+    assert split.orientation() == Qt.Horizontal
+    w.addDockWidget(Qt.RightDockWidgetArea, dock)
+    qapp.processEvents()
+    assert split.orientation() == Qt.Vertical
+    dock.setFloating(True)
+    dock.resize(850, 450)
+    qapp.processEvents()
+    assert split.orientation() == Qt.Horizontal
+    dock.resize(370, 650)
+    qapp.processEvents()
+    assert split.orientation() == Qt.Vertical
+    w.reset_layout()
+    qapp.processEvents()
+    assert split.orientation() == Qt.Horizontal
