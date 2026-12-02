@@ -138,7 +138,7 @@ class EmbeddedReview(ReviewPanel):
         looked at (a Review left behind draws nothing on another overlap's view)."""
         fr = getattr(self.newwin, "face_review", None)
         st = getattr(self.newwin, "scans_tab", None)
-        if fr is None or st is None or fr.look is None or not st.same_look(fr.look):
+        if fr is None or st is None or fr.look is None or not fr.current or not st.same_look(fr.look):
             return
         lines = self.section_lines()
         self.newwin.view3d.set_overlay_lines(lines)

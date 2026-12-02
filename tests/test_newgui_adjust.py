@@ -136,7 +136,7 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     w = window
     w.summary.buttons["Pre-check"].click()
     _wait(qapp, lambda: not w.jobs)
-    assert w.centre.currentWidget() is w.precheck_view
+    assert w.precheck_dock.isVisibleTo(w) and not w.precheck_dock.property("stale")
     t = w.precheck_view.table
     cells = [t.item(i, 0).text() for i in range(t.rowCount())]
     assert set(cells[:3]) == {"a", "b", "c"} and cells[2] == "a" and "overlaps" in cells  # largest 1σ first
@@ -256,6 +256,12 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     col2 = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
     assert any("aligned by the fixed scan" in c[0] for c in col2)
     w.compare_view.align.setCurrentText("all scans")
+    assert "base and no a–c" in w.compare_dock.windowTitle() and "not the current" not in w.compare_dock.windowTitle()
+    w.solutions_tab.tree.clearSelection()
+    w.solutions_tab.items[other].setSelected(True)  # another pair chosen (other against the one in use)
+    assert "(not the current selection)" in w.compare_dock.windowTitle() and not w.compare_view.isEnabled()
+    w.solutions_tab.items[base].setSelected(True)
+    assert "not the current" not in w.compare_dock.windowTitle() and w.compare_view.isEnabled()
     col = [[t.item(i, j).text() for j in range(3)] for i in range(t.rowCount())]
     i = next(k for k, c in enumerate(col) if c[0] == "overlap a ↔ c")
     assert col[i][1].startswith("χ² ") and col[i][2].startswith("p ")  # observation · χ²/dof · p only
@@ -643,7 +649,8 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     t.selectRow(0)  # a face chosen: its Review
     _wait(qapp, lambda: not w.jobs)
     fr = w.face_review
-    assert fr.isVisibleTo(w) and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
+    assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
+    assert "face A of" in w.review_dock.windowTitle() and "not the current" not in w.review_dock.windowTitle()
     assert "placed by solution" in fr.head.text()
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
@@ -772,7 +779,7 @@ def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(adjuste
     st.review_face(0, "joint")
     st.tree.setCurrentItem(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
     _wait(qapp, lambda: not w.jobs)
-    assert not w.face_review.isVisibleTo(w)
+    assert w.face_review.look is None or not w.face_review.current  # not shown as the current one
 
 
 def test_a_second_compare_while_one_runs_is_refused(adjusted, qapp, monkeypatch):
@@ -1004,13 +1011,14 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(adj
     w.card_table.selectRow(0)
     _wait(qapp, lambda: not w.jobs)
     fr = w.face_review
-    assert fr.isVisibleTo(w) and len(w.view3d.overlay_lines) == 2
+    assert fr.current and len(w.view3d.overlay_lines) == 2
     w.view3d.redraw()  # a redraw keeps the lines drawn
     if w.view3d.plotter is not None:
         assert any(str(n).startswith("n2_ovl") for n in w.view3d.plotter.actors)
     st.tree.setCurrentItem(st.items[keys[1]])
     _wait(qapp, lambda: not w.jobs)
-    assert not fr.isVisibleTo(w) and w.view3d.overlay_lines == []
+    assert w.view3d.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
+    assert "(not the current selection)" in w.review_dock.windowTitle() and "face A of" in w.review_dock.windowTitle()
     fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
     assert w.view3d.overlay_lines == []
 
@@ -1025,7 +1033,7 @@ def test_a_review_asked_for_just_before_a_use_switch_still_comes(adjusted, qapp)
     w.card_table.selectRow(0)  # the Review asked for …
     w.card_check.setChecked(not w.card_check.isChecked())  # … and the use switched before it comes
     _wait(qapp, lambda: not w.jobs)
-    assert w.face_review.isVisibleTo(w) and w.face_review.rows
+    assert w.face_review.current and w.face_review.rows
 
 
 def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():

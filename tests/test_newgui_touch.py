@@ -207,14 +207,23 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     PRESSED.append("name edit")
     _settle(qapp, w)
     # the face Review's placement switch too
-    if w.face_review.isVisibleTo(w):
+    if w.face_review.look is not None:
         for b in w.face_review.place.values():
             PRESSED.append("placement")
             b.click()
             _settle(qapp, w)
+    # every dock closed and opened again from the View menu, then Reset layout
+    for act in [a for a in w.view_menu.actions() if a.isCheckable()]:
+        for _twice in range(2):
+            PRESSED.append("view menu")
+            act.trigger()
+            _settle(qapp, w)
+    PRESSED.append("reset layout")
+    w.reset_layout_action.trigger()
+    _settle(qapp, w)
     press_summary(skip=("Adjust",))
     w.close()
     assert w.errors == [], w.errors
     for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "face row", "use check", "card use", "measure radio",
-                 "name edit"):
+                 "name edit", "view menu", "reset layout"):
         assert must in PRESSED, must

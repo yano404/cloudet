@@ -149,6 +149,7 @@ class SolutionsTab:
 
     def _sync(self) -> None:
         self.win.summary.sync_buttons()
+        self.win.sync_compare()
 
     # ---------------------------------------------------------------- the card
 

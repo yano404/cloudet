@@ -81,6 +81,14 @@ def isolate_user_state(tmp: Path) -> Callable[[], None]:
         real_settings = workspace_panel.QSettings
         workspace_panel.QSettings = lambda *_a: QSettings(str(layout), QSettings.IniFormat)
         undo.append(lambda: setattr(workspace_panel, "QSettings", real_settings))
+        try:  # the new window's docks too
+            import cloudet.app2.docks as new_docks
+
+            real_new = new_docks.layout_settings
+            new_docks.layout_settings = lambda: QSettings(str(Path(tmp) / "new_window_layout.ini"), QSettings.IniFormat)
+            undo.append(lambda: setattr(new_docks, "layout_settings", real_new))
+        except ImportError:
+            pass
         clip = _Clipboard()
         real_clipboard = QApplication.clipboard
         QApplication.clipboard = staticmethod(lambda: clip)

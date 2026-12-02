@@ -146,10 +146,7 @@ class ScansTab:
         pair = (d[1], d[2]) if d[0] == "overlap" else None
         fr = self.win.face_review
         if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
-            fr.setVisible(False)  # a Review belongs to its overlap: another row chosen, it goes
-            fr.look = None
-            self.win.view3d.set_overlay_lines([])
-        self.win.show_centre(None)
+            self.win.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
         if d[0] == "scan":
             s = self.win.scans.get(d[1])
             self.win.set_card(f"<b>{d[1]}</b> · SCAN<br>{s.cloud if s else ''}<br>"
@@ -434,7 +431,6 @@ class ScansTab:
             lk_now = self.look_result
             face, gaps, to_world = res
             self.win.face_review.show_review(lk_now, k, placement, face, gaps, label, to_world)
-            self.win.face_review.setVisible(True)
             self.win.face_review.review.draw_in_3d()
             self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 

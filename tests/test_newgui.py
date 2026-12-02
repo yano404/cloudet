@@ -270,7 +270,9 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert "σ obs / √(weight scale)" in w.table.caption.text()
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.other_page and "old window" in w.other_page.text()
+    assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
     w.set_workspace("register")
+    assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)
     assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Scans", "Solutions"]
 
 
@@ -468,3 +470,61 @@ def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_
     objs2.undo_split("B1_D")
     before = objs2.edits[-1]["before"]["faces"]
     assert [f["name"] for f in before] == ["lower plate", "upper"] and all(f["photo"] for f in before)
+
+
+
+def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDockWidget
+
+    w = window
+    w.show()
+    qapp.processEvents()
+    size = (w.width(), w.height())
+    ds = w.dockset
+    assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
+    for d in ds.docks.values():  # a title, closable and movable (tabbed), never floating
+        assert d.windowTitle() and d.features() & QDockWidget.DockWidgetClosable
+        assert not d.features() & QDockWidget.DockWidgetFloatable
+    acts = {a.text(): a for a in w.view_menu.actions()}
+    assert {"Review", "Pre-check", "Compare", "Observations", "Registration", "Reset layout"} <= set(acts)
+    ds.docks["review"].close()
+    qapp.processEvents()
+    assert not ds.docks["review"].isVisibleTo(w)
+    acts["Review"].trigger()  # the View menu opens it again
+    qapp.processEvents()
+    assert ds.docks["review"].isVisibleTo(w)
+    w.removeDockWidget(ds.docks["registration"])  # moved away, then Reset layout: as the layout design has it
+    w.addDockWidget(Qt.LeftDockWidgetArea, ds.docks["registration"])
+    ds.docks["registration"].show()
+    acts["Reset layout"].trigger()
+    qapp.processEvents()
+    assert w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea
+    assert w.dockWidgetArea(ds.docks["browser"]) == Qt.LeftDockWidgetArea and w.centralWidget() is w.pages
+    assert abs(ds.docks["browser"].width() - 320) <= 20 and abs(ds.docks["registration"].width() - 280) <= 20
+    tabbed = {d.objectName() for d in w.tabifiedDockWidgets(ds.docks["observations"])}
+    assert tabbed == {"n2_dock_review", "n2_dock_precheck", "n2_dock_compare"}  # tabbed, never stacked
+    for ws in ("measure", "register", "mark", "register"):  # 1240×700 kept whatever is shown
+        w.set_workspace(ws)
+        qapp.processEvents()
+        assert (w.width(), w.height()) == size, ws
+
+
+def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path):
+    from cloudet.app2.window import NewWindow
+
+    w = window
+    w.show()
+    qapp.processEvents()
+    w.dockset.docks["compare"].close()  # the user's layout: Compare closed
+    qapp.processEvents()
+    w.set_workspace("mark")  # left: saved
+    w.set_workspace("register")
+    qapp.processEvents()
+    assert not w.dockset.docks["compare"].isVisibleTo(w)
+    w.close()
+    w2 = NewWindow(w.project_root)
+    w2.show()
+    qapp.processEvents()
+    assert not w2.dockset.docks["compare"].isVisibleTo(w2) and w2.dockset.docks["review"].isVisibleTo(w2)
+    w2.close()

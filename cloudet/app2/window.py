@@ -1,6 +1,8 @@
-"""The new window's frame (layout design 2026-12-01): the top row (Mark / Register / Measure, the run in use, the
-frame), on the left the tabs (Objects / Reference points / Scans / Runs) with the selected thing's card below, in
-the middle the 3D view with a table below, on the right the summary, at the bottom the status line.
+"""The new window's frame (layout design 2026-12-01): the top row (Mark / Register / Measure, the solution in use, the
+frame) and, in Register, its panes as docks with a title (12-02 noon, :mod:`cloudet.app2.docks`): on the left the
+tabs (Objects / Scans / Solutions) with the selected thing's card below, the 3D view, below it OBSERVATIONS, a
+face's Review, the Pre-check's table and Compare (tabbed), on the right REGISTRATION; the status line at the bottom.
+The View menu opens a closed dock again and resets the layout; each workspace keeps its own.
 
 Stage 1 builds Register (R1–R3); Mark and Measure say to use the old window. Nothing of the old window
 is changed: the parts are reused (the 3D view, the reference points' tab and table) and the computations called.
@@ -22,8 +24,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QSplitter,
-    QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -64,23 +64,40 @@ class NewWindow(QMainWindow):
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE)
 
-        central = QWidget()
-        outer = QVBoxLayout(central)
-        outer.setContentsMargins(6, 4, 6, 0)
-        outer.addLayout(self._build_top())
-        self.pages = QStackedWidget()
-        outer.addWidget(self.pages, 1)
-        self.setCentralWidget(central)
+        from PySide6.QtWidgets import QToolBar
 
-        self.view3d = View3D(self)
-        self.register_page = self._build_register()
-        self.other_page = QLabel("")
+        from cloudet.app2.docks import DockSet
+
+        top = QToolBar("Workspace")
+        top.setObjectName("n2_top")
+        top.setMovable(False)
+        top.setFloatable(False)
+        top.toggleViewAction().setVisible(False)
+        row_widget = QWidget()
+        row_widget.setLayout(self._build_top())
+        top.addWidget(row_widget)
+        self.addToolBar(Qt.TopToolBarArea, top)
+        from PySide6.QtWidgets import QStackedWidget
+
+        self.view3d = View3D(self)  # Register's centre: the 3D view, the docks around it
+        self.other_page = QLabel("")  # Mark / Measure: not here yet (Register's docks hidden)
         self.other_page.setAlignment(Qt.AlignCenter)
         self.other_page.setWordWrap(True)
-        self.pages.addWidget(self.register_page)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.view3d)
         self.pages.addWidget(self.other_page)
+        self.setCentralWidget(self.pages)
+        self.dockset = DockSet(self)
+        self._build_register()
+        self._build_view_menu()
         self.statusBar().showMessage("Ready")
+        self._layout_ready = False
         self.open_project(project_dir)
+        self._sizes_pending = not self.dockset.restore("register")
+        if self._sizes_pending:
+            self.reset_layout()
+        self._layout_ready = True
+        self.set_workspace(self.workspace)
 
     # ---------------------------------------------------------------- frame
 
@@ -112,14 +129,22 @@ class NewWindow(QMainWindow):
         row.addWidget(self.frame_label)
         return row
 
-    def _build_register(self) -> QWidget:
+    REGISTER_LAYOUT = {
+        "areas": {"left": ["browser"], "right": ["registration"],
+                  "bottom": ["observations", "review", "precheck", "compare"]},
+        "sizes": {"browser": (320, None), "registration": (280, None), "observations": (None, 300)},
+    }
+
+    def _build_register(self) -> None:
+        """Register's panes, each a dock (:mod:`cloudet.app2.docks`)."""
         from cloudet.app2.inputs import Inputs
         from cloudet.app2.objects_tab import ObjectsTab
         from cloudet.app2.panels import ObservationsTable
+        from cloudet.app2.precheck_view import PrecheckView
+        from cloudet.app2.solutions_tab import CompareView
         from cloudet.app2.summary import SummaryPanel
         from cloudet.app2.scans_tab import ScansTab
 
-        split = QSplitter(Qt.Horizontal)
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -159,28 +184,61 @@ class NewWindow(QMainWindow):
         self.card_buttons = QHBoxLayout()
         cb.addLayout(self.card_buttons)
         ll.addWidget(self.card_box)
-        split.addWidget(left)
 
-        middle = QSplitter(Qt.Vertical)
-        self.centre = QStackedWidget()  # the 3D view, or a review's maps (R3)
-        self.centre.addWidget(self.view3d)
-        middle.addWidget(self.centre)
         from cloudet.app2.face_review_view import FaceReviewView
 
-        self.face_review = FaceReviewView(self)  # R3: a face's Review below the 3D view (shown when there is one)
-        self.face_review.setVisible(False)
-        middle.addWidget(self.face_review)
+        self.face_review = FaceReviewView(self)  # R3: a face's Review
         self.table = ObservationsTable(self)
-        middle.addWidget(self.table.widget)
-        middle.setSizes([330, 200, 200])
-        split.addWidget(middle)
         self.summary = SummaryPanel(self)
         for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
                          ("Compare solutions…", self.compare), ("Save solution…", self.save_solution)):
             self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.guard(f))
-        split.addWidget(self.summary.widget)
-        split.setSizes([320, 620, 280])
-        return split
+        self.precheck_view = PrecheckView(self)
+        self.compare_view = CompareView(self)
+        ds = self.dockset
+        ds.add("browser", "OBJECTS · SCANS · SOLUTIONS", left)
+        ds.add("observations", "OBSERVATIONS", self.table.widget)
+        ds.add("review", "Review", self.face_review)
+        ds.add("precheck", "Pre-check", self.precheck_view)
+        ds.add("compare", "Compare", self.compare_view)
+        ds.add("registration", "REGISTRATION", self.summary.widget, scroll=False)  # it scrolls itself
+        ds.mark("review", "choose a face of an overlap (Scans tab)")
+        ds.mark("compare", "choose two solutions (Solutions tab)")
+        self.review_dock = ds.docks["review"]
+        self.precheck_dock = ds.docks["precheck"]
+        self.compare_dock = ds.docks["compare"]
+
+    def _build_view_menu(self) -> None:
+        menu = self.menuBar().addMenu("View")
+        for name, title in (("browser", "Objects · Scans · Solutions"), ("observations", "Observations"), ("review", "Review"), ("precheck", "Pre-check"),
+                            ("compare", "Compare"), ("registration", "Registration")):
+            act = self.dockset.docks[name].toggleViewAction()
+            act.setText(title)
+            self.dockset.menu_titles[name] = title
+            menu.addAction(act)
+        menu.addSeparator()
+        self.reset_layout_action = menu.addAction("Reset layout")
+        self.reset_layout_action.setToolTip("Put the panes back as the layout design has them (this workspace's layout "
+                                            "forgotten)")
+        self.reset_layout_action.triggered.connect(lambda: self.guard(self.reset_layout))
+        self.view_menu = menu
+
+    def reset_layout(self) -> None:
+        """View › Reset layout: Register's docks as the layout design has them, the saved layout forgotten."""
+        self.dockset.forget("register")
+        size = self.size()
+        self.dockset.arrange(self.REGISTER_LAYOUT)
+        if self.workspace != "register":
+            self.dockset.show_all(False)
+        self.resize(size)
+
+    def showEvent(self, ev):  # noqa: N802 (Qt's name)
+        super().showEvent(ev)
+        if getattr(self, "_sizes_pending", False):  # the layout design's sizes, now that the window has its own
+            self._sizes_pending = False
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(0, lambda: self.dockset.apply_sizes(self.REGISTER_LAYOUT))
 
     def set_card(self, text: str, buttons=(), *, check=None, table=None) -> None:
         """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
@@ -239,24 +297,31 @@ class NewWindow(QMainWindow):
             self._card_table_fn(rows[0].row())
 
     def set_workspace(self, ws: str) -> None:
+        """Register: its docks (its layout as it was left); Mark, Measure: not here yet (said), no docks."""
+        if getattr(self, "_layout_ready", False) and self.workspace == "register" and ws != "register":
+            self.dockset.save("register")
         self.workspace = ws
         self.ws_buttons[ws].setChecked(True)
         if ws == "register":
-            self.pages.setCurrentWidget(self.register_page)
+            self.pages.setCurrentWidget(self.view3d)
+            self.dockset.show_all(True)
+            if getattr(self, "_layout_ready", False):
+                self.dockset.restore("register")
             self.where.setText("Register · registration/")
         else:
+            self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
             self.where.setText(ws.capitalize())
             self.other_page.setText(f"{ws.capitalize()} is not in the new window yet.\n\nUse the old window for "
                                     f"it:  cloudet {self.project_root}\n\n(both windows open the same project)")
+        self.view_menu.setEnabled(ws == "register")
 
     def on_tab(self) -> None:
         if self.project_root is None:  # the tabs being built
             return
         self.refresh_from_disk()
         page = self.tabs.currentWidget()
-        self.show_centre(None)
-        self.face_review.setVisible(False)
+        self.review_left_behind()
         self.view3d.show_focus(None)
         for tab in (self.objects_tab, self.scans_tab, self.solutions_tab):
             if tab.page is page:
@@ -264,13 +329,20 @@ class NewWindow(QMainWindow):
                 return
 
     def show_centre(self, widget) -> None:
-        """The middle: a review's maps (``widget``), or the 3D view (None)."""
-        if widget is None:
-            self.centre.setCurrentWidget(self.view3d)
-            return
-        if self.centre.indexOf(widget) < 0:
-            self.centre.addWidget(widget)
-        self.centre.setCurrentWidget(widget)
+        """A pane brought forward: the Pre-check's or Compare's dock (None: nothing to bring)."""
+        if widget is self.precheck_view:
+            self.dockset.raise_("precheck")
+        elif widget is self.compare_view:
+            self.dockset.raise_("compare")
+
+    def review_left_behind(self) -> None:
+        """The face's Review no longer of the current selection (another row or tab chosen): its dock says what it
+        shows is not the current selection, greyed; its section lines leave the 3D view."""
+        fr = self.face_review
+        if fr.look is not None and fr.current:
+            fr.current = False
+            self.dockset.mark("review", fr.what(), current=False)
+            self.view3d.set_overlay_lines([])
 
     # ---------------------------------------------------------------- project
 
@@ -420,6 +492,8 @@ class NewWindow(QMainWindow):
         self.refresh_from_disk(precheck=False)
         root, params, key = self.project_root, self.settings.registration, self._precheck_key()
         self.summary.precheck_line.setText("Pre-check: running …")
+        if self.precheck_result is not None:  # the table shown is of the settings or inputs before
+            self.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.face_cache
         self._start("precheck", lambda c: precheck(root, params, face_cache=cache, cancelled=c),
                     lambda r: self._prechecked(r, key))
@@ -431,16 +505,12 @@ class NewWindow(QMainWindow):
         self.status(result.summary())
         if getattr(self, "_precheck_again", False):
             self.run_precheck()
-        if self.centre.currentWidget() is getattr(self, "precheck_view", None):
-            self.precheck_view.show_result(result, self.settings.registration)
+        self.precheck_view.show_result(result, self.settings.registration)
+        self.dockset.mark("precheck", "before adjusting")
         self.summary.fill()
 
     def show_precheck(self) -> None:
         """Pre-check pressed: its table in the middle (R4), computed again."""
-        from cloudet.app2.precheck_view import PrecheckView
-
-        if getattr(self, "precheck_view", None) is None:
-            self.precheck_view = PrecheckView(self)
         self.show_centre(self.precheck_view)
         if self.precheck_result is not None:
             self.precheck_view.show_result(self.precheck_result, self.settings.registration)
@@ -531,6 +601,15 @@ class NewWindow(QMainWindow):
     def can_compare(self) -> bool:
         return self.compare_pair() is not None
 
+    def sync_compare(self) -> None:
+        """Compare's dock: of the solutions chosen now, or said not to be (greyed)."""
+        shown = getattr(self.compare_view, "pair", None)
+        if shown is None:
+            return
+        labels = getattr(self.compare_view, "labels", ("?", "?"))
+        now = self.compare_pair()
+        self.dockset.mark("compare", f"{labels[0]} and {labels[1]}", current=now is not None and set(now) == set(shown))
+
     def compare(self) -> None:
         """Compare solutions… (R8) in the middle (a re-adjustment of each solution leaving something out: off the UI
         thread)."""
@@ -546,9 +625,9 @@ class NewWindow(QMainWindow):
         labels = tuple(solution_label(x, names) for x in pair)
 
         def done(res):
-            if getattr(self, "compare_view", None) is None:
-                self.compare_view = CompareView(self)
             self.compare_view.show_result(res, *labels)
+            self.compare_view.pair = tuple(pair)
+            self.dockset.mark("compare", f"{labels[0]} and {labels[1]}")
             self.show_centre(self.compare_view)
             self.status(f"comparing {labels[0]} and {labels[1]}")
 
@@ -661,6 +740,8 @@ class NewWindow(QMainWindow):
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.ui.workers import Worker
 
+        if self.workspace == "register" and getattr(self, "_layout_ready", False):
+            self.dockset.save("register")  # the next window opens with this layout
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:

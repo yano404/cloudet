@@ -39,13 +39,24 @@ class FaceReviewView(QWidget):
         self.face_index = 0
         self.placement = "joint"
         self.look = None
+        self.current = False  # what it shows is the current selection (else its dock says so, greyed)
         self.rows = []
+
+    def what(self) -> str:
+        """What the Review shows, for its dock's title: "face A of 8–11"."""
+        from cloudet.registration.overlap_faces import LABELS
+
+        if self.look is None:
+            return ""
+        return (f"face {LABELS[self.face_index]} of {self.look.source.replace('scan_', '')}–"
+                f"{self.look.target.replace('scan_', '')}")
 
     def show_review(self, look, face_index: int, placement: str, face, gaps, solution: str, to_world) -> None:
         from cloudet.registration.face_gap import legend_entries
         from cloudet.registration.overlap_faces import LABELS, face_hint, named_faces
 
         self.face_index, self.placement, self.look = face_index, placement, look
+        self.current = True
         for k, b in self.place.items():
             b.setChecked(k == placement)
         f = named_faces(look.found)[face_index]
@@ -63,3 +74,5 @@ class FaceReviewView(QWidget):
         self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.transforms,
                          to_world=to_world, title=title)
         self.rows, _unseen = legend_entries(face, list(gaps.values()))
+        self.win.dockset.mark("review", self.what() + (" · Solution" if placement == "joint" else " · ICP only"))
+        self.win.dockset.raise_("review")
