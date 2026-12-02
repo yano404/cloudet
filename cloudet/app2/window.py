@@ -354,6 +354,7 @@ class NewWindow(QMainWindow):
                 self.pages.addWidget(self.mark_host)
                 self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
                 self.pages.setCurrentWidget(self.mark_host)
+                self.mark_host.workspace_panel.apply_sizes()
                 self.mark_host.start_project()
             else:
                 self.pages.setCurrentWidget(self.mark_host)

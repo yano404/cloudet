@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMainWindow, QMenuBar, QTreeWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QLabel, QMainWindow, QMenuBar, QTreeWidget, QVBoxLayout, QWidget
 
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
@@ -16,7 +16,7 @@ from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.frame_panel import FramePanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.render_panel import RenderPanel
-from cloudet.ui.scans_panel import MultiScanPanel
+from cloudet.ui.scans_panel import MARKER_COLUMNS, MultiScanPanel
 from cloudet.ui.settings_panel import SettingsPanel
 from cloudet.ui.uv_panel import UvPanel
 from cloudet.ui.workspace import WS_MARK
@@ -80,12 +80,59 @@ class _ProjectListener:
     sync_project = _ignore
 
 
+class _MarkScans(MultiScanPanel):
+    def _markers_build_filter_row(self):
+        row = super()._markers_build_filter_row()
+        self.all_scans = QCheckBox("all scans")
+        self.all_scans.toggled.connect(self._filter_scan_rows)
+        row.addWidget(self.all_scans)
+        return row
+
+    def _build_markers_dock(self):
+        super()._build_markers_dock()
+        dock = self.win.markers_dock
+        dock.setWindowTitle("MARKERS OF THIS SCAN")
+        dock.widget().findChild(QLabel, "sectionTitle").hide()  # the dock title identifies the table
+        self.mk_table.model().layoutChanged.connect(self._filter_scan_rows)
+
+    def _markers_fill(self) -> None:
+        super()._markers_fill()
+        self._filter_scan_rows()
+
+    def _filter_scan_rows(self) -> None:
+        if self.mk_table is None:
+            return
+        sid = self.win.open_scan
+        show_all = self.all_scans.isChecked()
+        column = MARKER_COLUMNS.index("Scan")
+        for row in range(self.mk_table.rowCount()):
+            item = self.mk_table.item(row, column)
+            self.mk_table.setRowHidden(row, not show_all and (item is None or item.text() != sid))
+
+
 class MarkWorkspace(WorkspacePanel):
     def _build_workspace_chrome(self) -> None:
         self._name_docks()
         self._build_browser_dock()
         self.make_docks_scrollable()
         self._ws_arrange()
+
+    def _ws_arrange(self) -> None:
+        win = self.win
+        # Face keeps the full height for the u–v map and histogram. The table
+        # can use the width under the Browser as well as the central view.
+        win.setCorner(Qt.BottomLeftCorner, Qt.BottomDockWidgetArea)
+        win.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
+        for area, dock in ((Qt.LeftDockWidgetArea, win.browser_dock), (Qt.RightDockWidgetArea, win.uv_dock),
+                           (Qt.BottomDockWidgetArea, win.markers_dock)):
+            dock.setFloating(False)
+            win.addDockWidget(area, dock)
+        self.ws_apply_docks()
+        self.apply_sizes()
+
+    def apply_sizes(self):
+        win = self.win
+        win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
 
     def _ws_set(self, workspace: str) -> None:
         """Workspace buttons and shortcuts belong to the outer window."""
@@ -108,7 +155,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.frame_panel = FramePanel(self)
         self.uv_panel = UvPanel(self)
         self.feature_panel = CircularFeaturePanel(self)
-        self.scans_panel = MultiScanPanel(self)
+        self.scans_panel = _MarkScans(self)
         self.reduction_panel = _Reduction()
         self.measure_panel = _Measure()
         self.review_panel = _Review()
