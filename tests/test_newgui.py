@@ -517,9 +517,15 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
     tabbed = {d.objectName() for d in w.tabifiedDockWidgets(ds.docks["observations"])}
     assert tabbed == {"n2_dock_review", "n2_dock_precheck", "n2_dock_compare"}  # tabbed, never stacked
     for ws in ("measure", "register", "mark", "register"):  # 1240×700 kept whatever is shown
+        if ws != "register":
+            w.status("Photogrammetry: Register status")
         w.set_workspace(ws)
         qapp.processEvents()
         assert (w.width(), w.height()) == size, ws
+        if ws != "register":
+            assert w.statusBar().currentMessage() == ""
+            w.status("Late Register result")
+            assert w.statusBar().currentMessage() == ""
 
 
 def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path):

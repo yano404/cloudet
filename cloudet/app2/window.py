@@ -121,9 +121,6 @@ class NewWindow(QMainWindow):
             self.ws_buttons[ws] = b
             row.addWidget(b)
         self.ws_buttons["register"].setChecked(True)
-        self.where = QLabel("")
-        self.where.setStyleSheet("color: #2563eb")
-        row.addWidget(self.where)
         row.addStretch()
         self.run_label = QLabel("")
         self.run_label.setToolTip("The solution Measure uses (registration/transforms.json); the solutions: "
@@ -328,6 +325,8 @@ class NewWindow(QMainWindow):
             self.dockset.save(self.workspace)  # the layout of the workspace left, kept
         changed = ws != self.workspace
         self.workspace = ws
+        if changed:
+            self.statusBar().clearMessage()
         self.ws_buttons[ws].setChecked(True)
         for name, act in getattr(self, "menu_actions", {}).items():  # the View menu: this workspace's docks
             act.setVisible(self.dockset.workspace_of.get(name, "register") == ws)
@@ -337,14 +336,12 @@ class NewWindow(QMainWindow):
                 self._arrange(ws)  # no layout kept for it: the layout design's
             if ready:
                 self.dockset.show_workspace(ws)
-            self.where.setText("Register · registration/")
             if ready and changed:
                 self.reload_registration()  # the top row's solution and frame
                 self.on_tab()
         else:
             self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
-            self.where.setText(ws.capitalize())
             self.other_page.setText(f"{ws.capitalize()}: in the old window for now.\n\ncloudet {self.project_root}\n\n"
                                     "(both windows open the same project)")
         self.view_menu.setEnabled(ws == "register")
@@ -731,7 +728,9 @@ class NewWindow(QMainWindow):
     # ---------------------------------------------------------------- services the parts use
 
     def status(self, msg: str) -> None:
-        self.statusBar().showMessage(msg)
+        # Register jobs can finish after the user has switched to another page.
+        if self.workspace == "register":
+            self.statusBar().showMessage(msg)
 
     def guard(self, fn, *, busy: bool = False) -> bool:
         """Run a user action: a UserError is said (a box that does not block, and the status line); anything
