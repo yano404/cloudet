@@ -55,11 +55,11 @@ class PrecheckView(QWidget):
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
         used = kinds_text({"used_observations": observation_kinds(params)})
-        verdict = (f"✓ all {len(pc.scans)} scans determined · Adjust can run" if pc.ok else
+        verdict = (f"✓ {len(pc.scans)} scans determined, Adjust can run" if pc.ok else
                    f"<span style='color:#b00020'>✗ Adjust stopped: {pc.reason}</span>")
-        self.head.setText(f"<b>Pre-check — before adjusting</b> · {used} · frame: {pc.reference} · "
-                          f"<b>1σ with the prior σ (before VCE)</b><br>{verdict}")
-        self.foot.setText("1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
+        self.head.setText(f"<b>Pre-check</b> · 1σ with the prior σ (before VCE) · {verdict}")
+        self.foot.setText("")
+        self.head.setToolTip(f"uses: {used} · frame: {pc.reference}\n" + "1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
                           "and settings with the prior σ (every weight scale 1, before VCE; nothing saved): it does not "
                           "depend on any solution, and leaving an observation out never makes it smaller. The 1σ after "
                           "Adjust (weights estimated) is in ② of the summary. Largest "
@@ -68,3 +68,4 @@ class PrecheckView(QWidget):
                           "Overlaps: their faces as R3 finds them (the ICP's thinned clouds), the 1σ along each face's "
                           "normal and the weakest direction, as the adjustment weighs the overlap (δ included). Stickers "
                           "shared are not listed. Runs again when a setting or an input changes.")
+        self.foot.setVisible(False)

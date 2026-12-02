@@ -109,9 +109,9 @@ class ScansTab:
         n_diff = sum(r.differs for r in self.rows)
         self.summary.setText(
             ("No overlaps yet (Compute overlaps)." if self.edges is None or not self.edges.records else
-             f"ICP overlaps: {len(self.rows)} · {n_used} used by Adjust now · {n_ex} unticked · "
-             f"{sum(r.by_rule for r in self.rows)} left out by the acceptance rule"
-             + (" · ICP overlaps are off in the settings" if not self.win.settings.registration.use_edges else "")
+             f"overlaps: {len(self.rows)} · used {n_used} · unticked {n_ex} · by the rule "
+             f"{sum(r.by_rule for r in self.rows)}"
+             + (" · off in the settings" if not self.win.settings.registration.use_edges else "")
              + (f" · {n_diff} treated otherwise by the solution shown" if n_diff else "")) + bad)
         if cur is not None:
             for (sid, pair), it in self.items.items():
@@ -155,39 +155,48 @@ class ScansTab:
             self.win.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
         if d[0] == "scan":
             s = self.win.scans.get(d[1])
-            self.win.set_card(f"<b>{d[1]}</b> · SCAN<br>{s.cloud if s else ''}<br>"
-                              f"{'registered' if d[1] in self.win.transforms else 'not registered'}")
+            self.win.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.win.transforms else 'not registered'}",
+                              tip=f"cloud: {s.cloud if s else ''}")
             self.win.view3d.show_focus({"scans": [d[1]], "points": [], "lines": [], "label": d[1]})
             return
         r = self.row((d[1], d[2]))
         if r is None:
             return
         doc, label = self.win.shown_doc()
-        parts = [f"<b>OVERLAP {r.label()}</b> ({r.source} → {r.target}) · ICP point-to-plane, Tukey 0.2 mm, "
-                 f"{self.win.settings.registration.voxel_mm:g} mm voxels",
-                 f"Blocks {r.blocks if r.blocks is not None else '—'} · inliers "
-                 f"{r.inliers if r.inliers is not None else '—'} · RMS {r.rms_um:.0f} µm" if r.rms_um is not None
-                 else f"ICP: {r.status} {r.why}",
-                 (f"test ({label}, quick, weights kept): χ² {r.test_chi2:.1f} / {r.test_dof}, p {r.test_p:.2g}"
-                  if r.test_p is not None else f"test ({label}): —")
-                 + (f" · χ²/dof in it {r.chi2_dof:.2f}" if r.chi2_dof is not None else ""),
-                 f"Adjust now: {r.adjust_now()}"]
-        if r.differs:  # the solution shown and Adjust now treat it otherwise: said in words
-            parts.append(f"The {label} " + ("used it" if r.in_use else "left it out"
-                                            + (f" ({r.in_use_reason})" if r.in_use_reason else "")) + ".")
-        buttons = []
+        state = ("used in Adjust" if not (r.excluded or r.by_rule or r.setting_off) else
+                 "left out" if r.excluded else "left out by the rule" if r.by_rule else "not used (setting)")
+        if r.differs:
+            state += " · the solution " + ("used it" if r.in_use else "left it out")
+        chi = r.chi2_dof if r.chi2_dof is not None else (
+            r.test_chi2 / r.test_dof if r.test_p is not None and r.test_dof else None)
         pc = self.win.precheck_result
         hold = next((o for o in (pc.overlaps if pc is not None and pc.ok else [])
                      if {o.source, o.target} == {r.source, r.target}), None)
-        if hold is not None:
-            parts.insert(2, f"holds (Pre-check): {hold.text()}")
+        parts = [f"<b>OVERLAP {r.label()}</b> · {state}",
+                 (f"ICP: {r.inliers:,} inliers · RMS {r.rms_um:.0f} µm" if r.rms_um is not None and r.inliers is not None
+                  else f"ICP: {r.status} {r.why}"),
+                 (f"test ({label}): χ²/dof {chi:.2f}, p {r.test_p:.2g}" if r.test_p is not None and chi is not None
+                  else f"test ({label}): —"),
+                 (f"weakest direction: 1σ {hold.weakest[1]:.0f} µm (Pre-check)" if hold is not None
+                  and hold.weakest[1] != float("inf") else
+                  "weakest direction: not held (Pre-check)" if hold is not None else "weakest direction: (Pre-check)")]
+        self.card_tip = "\n".join(x for x in (
+            f"{r.source} → {r.target}",
+            f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.settings.registration.voxel_mm:g} mm voxels, "
+            f"{r.blocks if r.blocks is not None else '—'} blocks of 100 mm",
+            (f"test: χ² {r.test_chi2:.1f} / {r.test_dof}, quick, weights kept" if r.test_p is not None else ""),
+            f"Adjust now: {r.adjust_now()}",
+            (f"the {label} " + ("used it" if r.in_use else "left it out"
+                                + (f" ({r.in_use_reason})" if r.in_use_reason else "")) if r.differs else ""),
+            (f"holds (Pre-check): {hold.text()}" if hold is not None else "")) if x)
+        buttons = []
         # use: the same check box as the table's (switchable unless the rule or ICP left it out)
         self.card_check = None if r.by_rule else (not r.excluded, lambda on: self.include(r.pair) if on
                                                   else self.exclude(r.pair, ""))
         self.card_parts, self.card_buttons = parts, buttons
-        self.win.set_card("<br>".join(parts), buttons, check=self.card_check)
+        self.win.set_card("<br>".join(parts), buttons, check=self.card_check, tip=self.card_tip)
         self.win.view3d.show_focus({"scans": [r.source, r.target], "points": [], "lines": [], "scan_opacity": 0.15,
-                                    "label": f"{r.source} + {r.target} · overlap {r.label()}"})
+                                    "label": f"overlap {r.label()}"})
         self.win.table.set_kind("ICP overlap")
         if r.status == "ok":
             self.look(r.pair)
@@ -305,16 +314,16 @@ class ScansTab:
         self.win.view3d.on_pick = self.picked_in_3d
         self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [],
                           "clouds": clouds, "scan_opacity": 0.15, "fit": "points" if labels else None,
-                          "label": f"{lk.source} + {lk.target} (faint) · the points the ICP used, coloured "
-                                   f"by face (grey: on no face shown) · overlap {r.label() if r else ''}"}
+                          "label": f"overlap {r.label() if r else ''} · the ICP's points by face (grey: no face)"}
         self.win.view3d.show_focus(self.look_spec)
         parts = list(getattr(self, "card_parts", []))
         n, nc = f.n_overlap, f.n_correspondences
         faced = int((lab >= 0).sum())
-        parts.insert(2, f"ICP used {n:,} of {nc:,} correspondences ({n / max(nc, 1):.0%})"
-                     + (f" · RMS {f.rms_um:.0f} µm" if f.rms_um is not None else ""))
-        parts.insert(3, f"of these, {faced / max(n, 1):.0%} on the faces below (the rest grey: edges, steps, small "
-                        "cells, faces under 2 %)" + (f" · {lk.why}" if lk.why else ""))
+        if len(parts) > 1:  # the ICP's line, now with the correspondences it used
+            parts[1] = (f"ICP: {n:,} of {nc:,} pairs ({n / max(nc, 1):.0%})"
+                        + (f" · RMS {f.rms_um:.0f} µm" if f.rms_um is not None else ""))
+        self.faces_share = faced / max(n, 1)
+        self.faces_why = lk.why
         self.card_text_parts = parts
         self._fill_card()
         self.win.status(f"overlap {lk.source} → {lk.target}: {n:,} ICP points, {len(shown)} faces shown")
@@ -364,10 +373,13 @@ class ScansTab:
 
         rows = [(f"face {LABELS[k]}", face_hint(x, Tt), f"{x.n_points / max(f.n_overlap, 1):.0%}", d(k, 0),
                  d(k, 1)) for k, x in enumerate(shown)]
-        text = "<br>".join(self.card_text_parts + ["<span style='color:#666'>faces · d from the ICP's 2 mm points "
-                                                   "(the source's side; the Review computes it again from the clouds)"
-                                                   "</span>"])
-        self.win.set_card(text, list(getattr(self, "card_buttons", [])),
+        head = (f"<span style='color:#666'>faces · {getattr(self, 'faces_share', 0):.0%} of the ICP's points · "
+                "d over the ICP's points (2 mm)</span>")
+        text = "<br>".join(self.card_text_parts + [head])
+        tip = (getattr(self, "card_tip", "") + "\nfaces: ≥ 2 % of the ICP's points (the rest grey: edges, steps, small "
+               "cells); d: the source's side, over the cells where the ICP has points (the Review: over the whole face)"
+               + (f"\n{self.faces_why}" if getattr(self, "faces_why", "") else ""))
+        self.win.set_card(text, list(getattr(self, "card_buttons", [])), tip=tip,
                           check=getattr(self, "card_check", None),
                           table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
                                  rows, lambda i: self.review_face(i, "joint"), [face_colour(k) for k in range(len(rows))]))

@@ -125,9 +125,9 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
         {k: c.weight_scale for k, c in ref.adjustment.classes.items()}
     assert not transforms_path(w.project_root).exists()  # nothing saved by Adjust
     assert "adjusted, not saved" in w.summary.cards["solution"].text()
-    assert "Global test" in w.summary.cards["network"].text()
-    assert "Single observations" in w.summary.cards["findings"].text()
-    assert "the next stage" in w.summary.cards["findings"].text()
+    assert "global test: χ²/dof" in w.summary.cards["network"].text()
+    assert "p &lt; 0.01: " in w.summary.cards["findings"].text()
+    assert "the next stage" in w.summary.cards["findings"].toolTip()
     assert "adjusted, not saved · residuals of the fit" in w.table.caption.text()
     assert versions["scans"]["sha256"]  # the inputs' versions taken when it read them
 
@@ -171,9 +171,9 @@ def test_findings_list_the_single_tests_by_p():
            "params": {"variance_components": True}}
     assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "ZPN1L17", "S1 in scan_8"]
     f = findings_lines(doc)
-    assert "p &lt; 0.01: 2 (p &lt; 0.05: 3) of 4 tested" in f[0]
+    assert "p &lt; 0.01: 2 · p &lt; 0.05: 3 of 4 (Observations)" in f[0]
     n = network_lines(doc)
-    assert n[0].startswith("Global test: χ² / dof 1.111") and n[1] == "Largest 1σ: scan_4 214 · scan_2 40 µm"
+    assert n[0].startswith("global test: χ²/dof 1.111") and n[1] == "largest 1σ: 4 214 · 2 40 µm"
     assert not any("Weak" in line for line in f)  # no count of weak geometry
 
 
@@ -634,10 +634,10 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     shown = named_faces(lk.found)
     assert len({c[1] for c in spec["clouds"]}) == len(shown) + (1 if (st.look_labels < 0).any() else 0)  # distinct
     text = w.card.text()
-    assert "ICP used " in text and "correspondences (" in text and "on the faces below" in text
+    assert "ICP: " in text and " pairs (" in text and "d over the ICP's points (2 mm)" in text
     t = w.card_table
     assert t.isVisibleTo(w) and t.rowCount() == len(shown) and t.horizontalHeaderItem(3).text() == "d · Solution"
-    assert "d from the ICP's 2 mm points" in w.card.text()
+    assert "d over the ICP's points (2 mm)" in w.card.text()
     # every row's d filled before any Review (from the ICP's 2 mm points), both placements
     assert all(t.item(i, j).text().endswith("µm") or t.item(i, j).text() == "—" for i in range(t.rowCount())
                for j in (3, 4))
@@ -651,7 +651,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     fr = w.face_review
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.review_dock.windowTitle() and "not the current" not in w.review_dock.windowTitle()
-    assert "placed by solution" in fr.head.text()
+    assert "Solution" in fr.head.text() and "d over the whole face" in fr.head.text()
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
     assert w.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
@@ -816,7 +816,7 @@ def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(adjusted, 
     assert all(it.foreground(1).color().name() != "#b00020" for k, it in st.items.items() if k[1])  # no red
     st.tree.setCurrentItem(next(it for k, it in st.items.items() if k[1]))
     _wait(qapp, lambda: not w.jobs)
-    assert "Adjust now: not used (setting: ICP overlaps off)" in w.card.text()
+    assert "not used (setting)" in w.card.text() and "Adjust now: not used (setting: ICP overlaps off)" in w.card.toolTip()
     assert "*" not in w.card.text() and "press Adjust" not in w.card.text()
 
 
@@ -1129,7 +1129,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     st.tree.setCurrentItem(st.tree.topLevelItem(0))  # a scan row chosen while the faces' d are computed
     assert st.tree.topLevelItem(0).data(0, Qt.UserRole)[0] == "scan"
     _wait(qapp, lambda: not w.jobs)
-    assert "· SCAN" in w.card.text() and not w.card_table.isVisible()
+    assert "SCAN " in w.card.text() and not w.card_table.isVisible()
     # a Review finishing after another overlap is chosen (its look slower than the Review)
     st.tree.setCurrentItem(st.items[keys[0]])
     _wait(qapp, lambda: not w.jobs)

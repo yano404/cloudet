@@ -195,7 +195,7 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
     assert labels["ZBOXL12 ↔ S2"].flag == "near limit" and labels["ZBOXL12 ↔ S2"].info.startswith("⚠ 1.60 mm")
     assert labels["ZBOXL13 — no marked sticker"].info == "nearest 200 mm (S2)"  # the registration's sticker S2
     b1d = top[0].children[0]
-    assert b1d.flag == "proposed" and b1d.info.startswith("2 levels proposed (24.0 mm)")
+    assert b1d.flag == "proposed" and b1d.info.startswith("2 levels 24.0 mm apart · split into 2 faces?")
     assert "ZBL1D11 — excluded" in [c.label for c in b1d.children]
     assert (s.points, s.matched, s.unmatched, s.near_limit, s.excluded, s.proposed) == (10, 2, 7, 1, 1, 1)
 

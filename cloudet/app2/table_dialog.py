@@ -161,8 +161,9 @@ class TableDialog(QDialog):
                                     "registration/photogrammetry.json"), "Photogrammetry")
         world = QWidget()
         wl = QVBoxLayout(world)
-        note = QLabel("Cone world coordinates: when a cone has a world position (none now). Filled by Read file… of "
-                      "a table without a scan column in Probe values per scan; used as none (estimated) for now.")
+        note = QLabel("cone world coordinates: none now")
+        note.setToolTip("When a cone has a world position. Filled by Read file… of a table without a scan column in "
+                        "Probe values per scan; used as none (estimated) for now.")
         note.setWordWrap(True)
         note.setObjectName("muted")
         wl.addWidget(note)

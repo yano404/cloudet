@@ -140,10 +140,10 @@ class SolutionsTab:
         t.blockSignals(False)
         if keep in self.items:
             t.setCurrentItem(self.items[keep])
-        self.note.setText(f"{len(self.sols)} solutions, side by side · Measure uses "
-                          f"{solution_label(used, self.names) if used is not None else 'none'} · Measure: the one Measure "
-                          "uses (choose another to switch) · a name is edited in its cell (double-click) · choose two "
-                          "to compare them (one: against the one Measure uses).")
+        self.note.setText(f"{len(self.sols)} solutions · Measure uses "
+                          f"{solution_label(used, self.names) if used is not None else 'none'}")
+        self.note.setToolTip("Measure column: the one Measure uses (choose another to switch) · a name is edited in its "
+                             "cell (double-click) · choose two to compare them (one: against the one Measure uses)")
 
     def chosen(self) -> list:
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
@@ -184,17 +184,18 @@ class SolutionsTab:
         stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
         made = str((sol.created if sol else doc.get("created")) or "")[:16].replace("T", " ")
         text = (f"<b>SOLUTION {solution_label(sid, self.names)}</b>" + (" · used by Measure" if used else "")
-                + f"<br>uses {uses_text(doc)} · frame {frame_text(doc)} · σ held: {', '.join(holds) or 'none'}"
-                + f"<br>left out: {left_out_text(doc, sol)}<br>made {made} · "
-                + ("<span style='color:#b45309'>⚠ inputs changed since: " + ", ".join(changed) + "</span>" if stale else
-                   ("made before solutions were recorded: its inputs' versions are not known"
-                    if sol is None or sol.extra.get("inputs_unknown") else "inputs as it read them ✓")))
+                + f"<br>uses: {uses_text(doc)} · frame: {frame_text(doc)}"
+                + f"<br>left out: {left_out_text(doc, sol)}<br>inputs: "
+                + ("<span style='color:#b45309'>⚠ changed: " + ", ".join(changed) + "</span>" if stale else
+                   ("not known (made before solutions were recorded)"
+                    if sol is None or sol.extra.get("inputs_unknown") else "as it read them ✓")))
+        tip = f"made {made} · σ held: {', '.join(holds) or 'none'}"
         buttons = []
         if win.can_compare() and not win.busy():
             buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
                             lambda: win.compare(), "What differs, how far each scan moved, whether what one leaves "
                                                    "out agrees with it"))
-        win.set_card(text, buttons)
+        win.set_card(text, buttons, tip=tip)
 
     # ---------------------------------------------------------------- actions
 

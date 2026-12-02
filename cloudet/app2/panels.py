@@ -33,19 +33,20 @@ def summary_lines(doc: dict | None, n_excluded_recorded: int = 0) -> tuple[list[
     from cloudet.registration.inputs import kinds_text, reference_text
 
     if not doc:
-        return ["not adjusted yet"], []
-    sol = [("✓ converged" if doc.get("converged") else "✗ not converged") + f" · {doc.get('iterations', '?')} iterations",
-           f"observations: {kinds_text(doc)}",
-           f"reference: {reference_text(doc)}"]
-    left = doc.get("excluded_edges") or []
-    sol.append(f"overlaps left out: {len(left)}" + (f" ({', '.join('–'.join(e['scans']) for e in left)})" if left else "")
-               + (f"; recorded now: {n_excluded_recorded}" if n_excluded_recorded != len(left) else ""))
-    if doc.get("excluded_scans"):
-        sol.append(f"scans left out: {', '.join(doc['excluded_scans'])}")
+        return (["not adjusted yet"], ""), []
     vce = (doc.get("params") or {}).get("variance_components")
-    sol.append("weights: variance components estimated" if vce else "weights: as given")
+    left = doc.get("excluded_edges") or []
+    out = [f"converged: {'yes' if doc.get('converged') else 'NO'} · weights: {'estimated (VCE)' if vce else 'as given'}",
+           f"uses: {kinds_text(doc)} · frame: {reference_text(doc)}"]
+    gone = [("overlap " + "–".join(s.replace("scan_", "") for s in e["scans"])) for e in left]
+    gone += [f"scan {s}" for s in doc.get("excluded_scans") or []]
+    if gone:
+        out.append("left out: " + ", ".join(gone))
+    tip = (f"{doc.get('iterations', '?')} iterations"
+           + (f"\noverlaps left out recorded now: {n_excluded_recorded} (Adjust again to use them)"
+              if n_excluded_recorded != len(left) else ""))
     w = [f"{CLASS_WORDS.get(k, k)} {c['weight_scale']:.3f}" for k, c in (doc.get("classes") or {}).items()]
-    return sol, w
+    return (out, tip), w
 
 
 class ObservationsTable:
@@ -141,7 +142,8 @@ class ObservationsTable:
         what = (f"{label} · residuals of the fit · test: Baarda, weights kept" if doc else
                 "not adjusted: the inputs only (residual and test empty)")
         n_use = sum(1 for r in self.rows if r.status == "use")
-        self.caption.setText(f"{what} · {len(self.rows)} rows, {n_use} used · {TEST_NOTE}")
+        self.caption.setText(f"{what} · {len(self.rows)} rows · {n_use} used")
+        self.caption.setToolTip(TEST_NOTE)
         t = self.table
         t.blockSignals(True)
         t.setSortingEnabled(False)

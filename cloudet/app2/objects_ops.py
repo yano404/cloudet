@@ -26,10 +26,11 @@ def proposal_text(pr: dict) -> str:
     parts = " · ".join(f"{len(p)} ({', '.join(p[:3])}{'…' if len(p) > 3 else ''})" for p in pr.get("parts", []))
     flat = [lv for lv in pr.get("levels", []) if lv.get("line")]
     line = f"; {len(flat)} level(s) along a line: no plane, no angle" if flat else ""
+    n = len(offs)
     if pr.get("parallel"):
-        return f"{len(offs)} levels {sep:.1f} mm apart → split proposed: {parts}{line}"
+        return f"{n} levels {sep:.1f} mm apart · split into {n} faces? ({parts}){line}"
     ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
-    return f"{len(offs)} levels, not parallel ({ang:.1f}°) → split proposed: {parts}{line}"
+    return f"{n} levels, {ang:.1f}° apart · split into {n} faces? ({parts}){line}"
 
 
 def proposal_rows(view) -> list[tuple[str, str, str]]:

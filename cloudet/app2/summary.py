@@ -61,14 +61,24 @@ def network_lines(doc: dict | None, pc=None) -> list[str]:
     red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
     lines = []
     if red > 0:
-        vce = (doc.get("params") or {}).get("variance_components")
-        lines.append(f"Global test: χ² / dof {total / red:.3f} ({total:.1f} / {red:.1f}), p {chi2.sf(total, red):.2g}"
-                     + (" — weights estimated (VCE): ≈ 1 by construction" if vce else ""))
+        lines.append(f"global test: χ²/dof {total / red:.3f}, p {chi2.sf(total, red):.2g}")
     top = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
                   if not d.get("fixed")), key=lambda x: -x[1])[:3]
     if top:
-        lines.append("Largest 1σ: " + " · ".join(f"{s} {v:.0f}" for s, v in top) + " µm")
+        lines.append("largest 1σ: " + " · ".join(f"{s.replace('scan_', '')} {v:.0f}" for s, v in top) + " µm")
     return lines
+
+
+def network_tip(doc: dict | None) -> str:
+    """② on hovering: the χ² and its dof, whether the weights are estimated."""
+    if not doc:
+        return ""
+    cls = doc.get("classes") or {}
+    total = sum(float(c.get("chi2", 0.0)) for c in cls.values())
+    red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
+    vce = (doc.get("params") or {}).get("variance_components")
+    return (f"χ² {total:.1f} / dof {red:.1f}" + (" · weights estimated (VCE): ≈ 1 by construction" if vce else "")
+            + "\nlargest 1σ: translation at the scan's centre")
 
 
 def findings_lines(doc: dict | None, pc=None) -> list[str]:
@@ -79,13 +89,8 @@ def findings_lines(doc: dict | None, pc=None) -> list[str]:
     tests = single_tests(doc)
     strong = [t for t in tests if t[2] < 0.01]
     some = [t for t in tests if t[2] < 0.05]
-    lines = [f"<b>Single observations</b> · Baarda p &lt; 0.01: {len(strong)} (p &lt; 0.05: {len(some)}) of "
-             f"{len(tests)} tested"]
-    lines += [f"&nbsp;&nbsp;{k} {what} · p {p:.2g}" for k, what, p in some[:8]]
-    if len(some) > 8:
-        lines.append(f"&nbsp;&nbsp;… {len(some) - 8} more (the table, sorted by p)")
-    lines.append("<b>Face / object disagreements</b> (LLP vs photogrammetry, leave-out): the next stage — cloudet "
-                 "has no such computation yet")
+    lines = [f"p &lt; 0.01: {len(strong)} · p &lt; 0.05: {len(some)} of {len(tests)} (Observations)"]
+    lines += [f"&nbsp;&nbsp;{k} {what} · p {p:.2g}" for k, what, p in strong[:2]]
     return lines
 
 
@@ -158,9 +163,7 @@ class SummaryPanel:
         self.frame = QComboBox()
         self.frame.currentIndexChanged.connect(lambda _i: self.win.guard(lambda: self._changed("reference")))
         g.addWidget(self.frame, r, 1)
-        note = QLabel("recorded in the run")
-        note.setObjectName("muted")
-        g.addWidget(note, r, 2)
+        self.frame.setToolTip("The frame of the next Adjust (recorded in the solution)")
         self._filling = False
         return w
 
@@ -218,14 +221,20 @@ class SummaryPanel:
             n = 0
         sol, w = summary_lines(doc, n)
         pc = win.precheck_result
-        self.cards["solution"].setText(f"<b>1 · SOLUTION</b> ({label})<br>" + "<br>".join(sol)
-                                       + "<br><span style='color:#777'>Check = leave-one-out diagnosis (VCE again); "
-                                         "saved with this solution's id, the solution unchanged</span>")
-        self.cards["network"].setText(f"<b>2 · NETWORK</b> ({label})<br>" + "<br>".join(network_lines(doc, pc)))
-        self.cards["findings"].setText(f"<b>3 · FINDINGS</b> ({label} · quick test, weights kept)<br>"
-                                       + "<br>".join(findings_lines(doc, pc)))
-        self.cards["weights"].setText(f"<b>4 · WEIGHTS</b> (detail, {label})<br>weight scale per type (= 1 / variance "
-                                      "factor)<br>" + (" · ".join(w) if w else "—"))
+        sol_lines, sol_tip = sol
+        self.cards["solution"].setText(f"<b>1 · SOLUTION</b> · {label}<br>" + "<br>".join(sol_lines))
+        self.cards["solution"].setToolTip(sol_tip + "\nCheck: each observation left out, adjusted again (VCE again); "
+                                          "saved with this solution's id, the solution unchanged")
+        net, net_tip = network_lines(doc, pc), network_tip(doc)
+        self.cards["network"].setText(f"<b>2 · NETWORK</b> · {label}<br>" + "<br>".join(net))
+        self.cards["network"].setToolTip(net_tip)
+        self.cards["findings"].setText(f"<b>3 · FINDINGS</b> · {label}<br>" + "<br>".join(findings_lines(doc, pc)))
+        self.cards["findings"].setToolTip("Quick test (Baarda), weights kept; each one in the Observations table, "
+                                          "sorted by p. Face / object disagreements (LLP vs photogrammetry): the next "
+                                          "stage — cloudet has no such computation yet")
+        self.cards["weights"].setText(f"<b>4 · WEIGHTS</b> · {label}<br>" + (" · ".join(w) if w else "—"))
+        self.cards["weights"].setToolTip("The weight scale per type (= 1 / variance factor; the covariance used is "
+                                         "the given one ÷ the scale)")
         self.precheck_line.setText("" if pc is None else pc.summary())
         self.sync_buttons()
 

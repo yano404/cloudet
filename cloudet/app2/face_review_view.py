@@ -63,13 +63,15 @@ class FaceReviewView(QWidget):
         Tt = self.win.transforms.get(look.target)
         what = "radial difference from the cylinder (u: along its circumference, v: along its axis)" \
             if f.kind == "cylinder" else "heights from the common plane"
-        title = (f"face {LABELS[face_index]} ({face_hint(f, Tt)}) of {look.source.replace('scan_', '')} ↔ "
-                 f"{look.target.replace('scan_', '')} · placed by "
-                 + (f"solution {solution}" if placement == "joint" else
-                    f"ICP only = this overlap's ICP (all its points; one transform for every face), the target as "
-                    f"solution {solution}")
-                 + f" · {what}")
+        pair = f"{look.source.replace('scan_', '')}–{look.target.replace('scan_', '')}"
+        placed = (f"Solution {solution}" if placement == "joint" else "ICP only = this overlap's ICP (all its points)")
+        title = f"face {LABELS[face_index]} of {pair} · {placed} · d over the whole face"
         self.head.setText(f"<b>REVIEW</b> · {title}")
+        self.head.setToolTip(f"face {LABELS[face_index]}: {face_hint(f, Tt)}\n{what}\n"
+                             + ("both scans placed by the solution" if placement == "joint" else
+                                f"the source placed by this overlap's ICP (one transform from all the points the ICP "
+                                f"used, not fitted to this face), the target as solution {solution}")
+                             + "\nd: over the whole face (the faces' table: over the ICP's points)")
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
         self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.transforms,
                          to_world=to_world, title=title)

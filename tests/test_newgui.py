@@ -73,7 +73,7 @@ def test_creating_the_objects_writes_them_once_with_the_record(tmp_path):
     _photo_project(tmp_path)
     rows = proposal_rows(project_view(tmp_path))
     assert ("Block One › B1_D", "9", rows[[r[0] for r in rows].index("Block One › B1_D")][2]) in rows
-    assert "split proposed" in dict((r[0], r[2]) for r in rows)["Block One › B1_D"]
+    assert "split into" in dict((r[0], r[2]) for r in rows)["Block One › B1_D"]
     objs = create_objects(tmp_path, at="t0")
     assert load_objects(tmp_path) is not None and objs.edits[-1]["op"] == "create from photogrammetry names"
     with pytest.raises(ValueError, match="exists"):
@@ -250,7 +250,8 @@ def _answer(**values):
 def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w = window
     assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.frame_label.text()
-    assert "converged" in w.summary.solution.text() and "overlaps left out: 0" in w.summary.solution.text()
+    assert "converged: yes" in w.summary.solution.text() and "left out" not in w.summary.solution.text()
+    assert len(w.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
     assert "cones 1.030" in w.summary.weights.text() and "ICP overlaps 0.890" in w.summary.weights.text()
     kinds = [w.table.table.item(i, 1).text() for i in range(w.table.table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
@@ -267,7 +268,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert vis == {"Edit table…": True, "Import…": False, "Read file…": True}
     w.table.set_kind("sticker")
     assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
-    assert "σ obs / √(weight scale)" in w.table.caption.text()
+    assert "σ obs / √(weight scale)" in w.table.caption.toolTip()
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.other_page and "old window" in w.other_page.text()
     assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
@@ -282,7 +283,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
     tab = w.objects_tab
     assert ("cones",) in tab.items and ("cone", "T1") in tab.items
     tab.tree.setCurrentItem(tab.items[("cones",)])
-    assert "1 cones · 2 probe values per scan" in w.card.text()
+    assert "1 cones · 2 probe values" in w.card.text()
     tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
     assert "REFERENCE POINT" in w.card.text() and "0.03 mm (file default)" in w.card.text()
     assert w.view3d.focus is not None and len(w.view3d.focus["points"]) == 2  # both scans' T1, registered
@@ -316,7 +317,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     _wait(qapp, lambda: w.objects_tab.worker is None and w.objects_tab.items)
     item = w.objects_tab.items[("face", "B1_D")]
     w.objects_tab.tree.setCurrentItem(item)
-    assert "split proposed" in w.card.text() and "Split as proposed" in w.card_button
+    assert "split into" in w.card.text() and "Split as proposed" in w.card_button
     w.card_button["Split as proposed"].click()
     objs = load_objects(w.project_root)
     assert len([f for f in objs.object("B1").faces if f.id.startswith("B1_D")]) == 2
@@ -340,15 +341,17 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.text(1) == "✓ · 0.3"
     st.tree.setCurrentItem(item)
-    assert "OVERLAP 1 ↔ 2" in w.card.text() and "Blocks 20" in w.card.text()
+    assert "OVERLAP 1 ↔ 2" in w.card.text() and "20 blocks" in w.card.toolTip()  # the ICP's settings: on hovering
+    assert len(w.card.text().split("<br>")) == 4  # OVERLAP · ICP · test · weakest direction
     assert w.card_check is not None and w.card_check.isChecked()  # the card's use: the table's check box
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces only"]
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.text(1) == "✗ left out"  # the use and the p only: no "*"
     st.tree.setCurrentItem(item)
-    assert "Adjust now: left out (use unticked" in w.card.text() and "used it." in w.card.text()  # in words
-    assert "overlaps left out: 0" in w.summary.solution.text() and "recorded now: 1" in w.summary.solution.text()
+    assert "left out · the solution used it" in w.card.text()  # in words
+    assert "Adjust now: left out (use unticked" in w.card.toolTip()
+    assert "left out" not in w.summary.solution.text() and "recorded now: 1" in w.summary.solution.toolTip()
     st.include(("scan_1", "scan_2"))
     assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
 

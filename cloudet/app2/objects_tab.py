@@ -45,9 +45,10 @@ class CreateObjectsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Objects and faces from photogrammetry names")
         lay = QVBoxLayout(self)
-        head = QLabel("Z + symbol + face direction + numbers (SQ → FRAME, DB → BD) · L R T U D B: left, right, top, "
-                      "upstream, downstream, bottom. Stepped faces are split by the points' positions only when you "
-                      "confirm it (the digits are not used).")
+        head = QLabel("names: Z + symbol + face + numbers · faces: L R T U D B")
+        head.setToolTip("Z + symbol + face direction + numbers (SQ → FRAME, DB → BD) · L R T U D B: left, right, top, "
+                        "upstream, downstream, bottom. Stepped faces are split by the points' positions only when you "
+                        "confirm it (the digits are not used).")
         head.setWordWrap(True)
         lay.addWidget(head)
         t = QTableWidget(len(rows), 3)
@@ -62,9 +63,8 @@ class CreateObjectsDialog(QDialog):
         t.resizeColumnsToContents()
         lay.addWidget(t, 1)
         self.table = t
-        foot = QLabel(f"{sum(int(r[1]) for r in rows)} points in all."
-                      + ("\n" + "\n".join(notes) if notes else "")
-                      + "\nNames and splits can be changed later (rename, move a sticker to another face).")
+        foot = QLabel(f"points: {sum(int(r[1]) for r in rows)}" + ("\n" + "\n".join(notes) if notes else ""))
+        foot.setToolTip("Names and splits can be changed later (rename, move a sticker to another face).")
         foot.setWordWrap(True)
         foot.setObjectName("muted")
         lay.addWidget(foot)
@@ -107,7 +107,9 @@ class ChangeMatchDialog(QDialog):
         for m, d in cands:
             self.sticker.addItem(f"{m}  ({d:.1f} mm)", m)
         lay.addWidget(self.sticker)
-        lay.addWidget(QLabel("Why (required; kept with the pair, also when matching again):"))
+        why = QLabel("why (required):")
+        why.setToolTip("kept with the pair, also when matching again")
+        lay.addWidget(why)
         self.reason = QLineEdit()
         lay.addWidget(self.reason)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -184,9 +186,9 @@ class ObjectsTab:
             self.tree.addTopLevelItem(QTreeWidgetItem(["(no objects yet)", ""]))
             self.add_references()
             self.summary.setText("")
-            self.win.set_card("<b>OBJECTS</b><br>Not typed: an object is the faces that were seen. Chamber, floor and "
-                              "rail are objects too (New object…). Create objects from names makes them from the "
-                              "photogrammetry names.")
+            self.win.set_card("<b>OBJECTS</b> · none yet (Create objects from names)",
+                              tip="Not typed: an object is the faces that were seen. Chamber, floor and rail are objects "
+                                  "too (New object…). Create objects from names makes them from the photogrammetry names.")
             return
         self._serial += 1
         self.summary.setText("reading the objects …")
@@ -303,10 +305,11 @@ class ObjectsTab:
             pts = st.references.points
             n_obs = sum(len(p.observations) for p in pts)
             multi = sum(1 for p in pts if len({o.scan for o in p.observations}) >= 2)
-            self.win.set_card(f"<b>CONES</b> · REFERENCE POINTS<br>{len(pts)} cones · {n_obs} probe values per scan · "
-                              f"{multi} in ≥ 2 scans<br>world coordinates: none (estimated from the scans)<br>σ obs: "
-                              f"{'—' if dflt is None else f'{dflt:g} mm'} (file default) unless a row has its own",
-                              [("Edit in table…", lambda: self.win.inputs.edit_table("cones"), "The probe values' table")])
+            self.win.set_card(f"<b>CONES</b> · {len(pts)} cones · {n_obs} probe values · {multi} in ≥ 2 scans<br>"
+                              f"world: none (estimated from the scans)<br>σ obs: "
+                              f"{'—' if dflt is None else f'{dflt:g} mm'} (file default)",
+                              [("Edit in table…", lambda: self.win.inputs.edit_table("cones"), "The probe values' table")],
+                              tip="σ obs: the file default unless a row has its own")
             self.win.table.select_keys([("cone", o.scan, p.name) for p in pts for o in p.observations])
             self.win.view3d.show_focus(None)
             return
@@ -321,11 +324,13 @@ class ObjectsTab:
         xyz = "" if obs is None or scan is None else (f"<br>{scan}: ({obs.xyz[0]:.3f}, {obs.xyz[1]:.3f}, "
                                                        f"{obs.xyz[2]:.3f}) in its own frame")
         key = None if obs is None else ("cone", obs.scan, p.name)
-        self.win.set_card(f"<b>{p.name}</b> · REFERENCE POINT<br>World: {w}<br>Use world as: none (fixed / with σ / "
-                          f"start only: not yet)<br>Observations: {', '.join(o.scan for o in p.observations) or '—'} "
-                          f"(arm probe, each scan's frame){xyz}<br>σ obs: {sig}{src}",
+        self.win.set_card(f"<b>{p.name}</b> · REFERENCE POINT<br>world: {w}<br>"
+                          f"seen in: {', '.join(o.scan.replace('scan_', '') for o in p.observations) or '—'}<br>"
+                          f"σ obs: {sig}",
                           [("Edit in table…", lambda: self.win.inputs.edit_table("cones", key),
-                            "The probe values' table, at this row")] if key else [])
+                            "The probe values' table, at this row")] if key else [],
+                          tip=f"use world as: none (fixed / with σ / start only: not yet)\nobservations: arm probe, each "
+                              f"scan's frame{xyz.replace('<br>', chr(10))}{src.replace('<br>', chr(10))}")
         self.win.table.select_keys([("cone", o.scan, p.name) for o in p.observations])
         self._focus_cone(p, scan)
 
@@ -370,29 +375,31 @@ class ObjectsTab:
         o = self.objs
         if kind == "object" and data[1] is not None:
             obj = o.object(data[1])
-            self.win.set_card(f"<b>{obj.name}</b> · OBJECT<br>id {obj.id} · {len(obj.faces)} faces · "
-                              f"{sum(len(f.photo) for f in obj.faces)} photogrammetry points",
-                              [("Rename…", lambda: self.ask_rename("object", obj.id, obj.name), "A new name")])
+            self.win.set_card(f"<b>OBJECT {obj.name}</b><br>faces: {len(obj.faces)} · photogrammetry points: "
+                              f"{sum(len(f.photo) for f in obj.faces)}",
+                              [("Rename…", lambda: self.ask_rename("object", obj.id, obj.name), "A new name")],
+                              tip=f"id {obj.id}")
         elif kind == "face":
             f = o.face(data[1])
             owner = o.owner(f.id)
             pr = o.proposal(f.id)
-            text = (f"<b>{owner.name if owner else 'Unassigned'} › {f.name}</b> · FACE<br>{len(f.photo)} photogrammetry "
-                    f"points · made by {(f.made or {}).get('by', '?')}")
+            text = f"<b>FACE {owner.name if owner else 'Unassigned'} › {f.name}</b><br>photogrammetry points: {len(f.photo)}"
+            face_tip = f"made by {(f.made or {}).get('by', '?')}"
             buttons = [("Rename…", lambda: self.ask_rename("face", f.id, f.name), "A new name"),
                        ("Move to object…", lambda: self.ask_move_face(f.id), "Another object holds this face")]
             if pr is not None:
                 from cloudet.app2.objects_ops import proposal_text
 
-                text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span><br>distance from the " \
-                        "largest level's plane: " + ", ".join(f"{k} {v:+.1f}" for k, v in pr["distance_mm"].items())
+                text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span>"
+                face_tip += "\ndistance from the largest level's plane: " + ", ".join(
+                    f"{k} {v:+.1f}" for k, v in pr["distance_mm"].items())
                 buttons += [("Split as proposed", lambda: self.edit("apply split", f.id),
                              "Two (or more) faces, as the points' positions propose"),
                             ("Keep one face", lambda: self.edit("reject split", f.id), "Turn the proposal down")]
             if (f.made or {}).get("by") == "split":
                 of = f.made.get("of")
                 buttons.append(("Undo split", lambda: self.edit("undo split", of), f"One face {of} again"))
-            self.win.set_card(text, buttons)
+            self.win.set_card(text, buttons, tip=face_tip)
         elif kind == "photo":
             name = data[1]
             f = o.face_of_photo(name)

@@ -255,7 +255,7 @@ class NewWindow(QMainWindow):
 
             QTimer.singleShot(0, lambda: self.dockset.apply_sizes(self.REGISTER_LAYOUT))
 
-    def set_card(self, text: str, buttons=(), *, check=None, table=None) -> None:
+    def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:
         """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
         observation its use check box ``check`` = (checked, fn(on)) — the same switch as the table's — and a table
         ``table`` = (headers, rows of texts, fn(row index) when a row is chosen, colours per row or None)."""
@@ -263,6 +263,7 @@ class NewWindow(QMainWindow):
         from PySide6.QtWidgets import QCheckBox, QTableWidgetItem
 
         self.card.setText(text)
+        self.card.setToolTip(tip)  # settings and reasons: on hovering (the card says the conclusions)
         t = self.card_table
         t.blockSignals(True)
         if table is None:

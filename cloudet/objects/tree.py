@@ -72,11 +72,12 @@ def _nearest(view, matches, markers, transforms) -> dict:
 def _proposal_flag(pr: dict) -> tuple[str, str]:
     offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
     sep = max(offs) - min(offs) if offs else 0.0
+    n = len(offs)
     if pr.get("parallel"):
-        text = f"2 levels proposed ({sep:.1f} mm)" if len(offs) == 2 else f"{len(offs)} levels proposed ({sep:.1f} mm)"
+        text = f"{n} levels {sep:.1f} mm apart · split into {n} faces?"
     else:
         ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
-        text = f"split proposed: not parallel ({ang:.1f}°)"
+        text = f"{n} levels, {ang:.1f}° apart · split into {n} faces?"
     tip = "; ".join(f"level at {lv['offset_mm']:+.1f} mm: {', '.join(lv['photo'])}" for lv in pr.get("levels", []))
     tip += f". Follows the names' face numbers: {'yes' if pr.get('follows_face_numbers') else 'no'}. A person " \
            "applies a split (not here)."
