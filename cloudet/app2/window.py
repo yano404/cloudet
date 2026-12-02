@@ -13,7 +13,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -43,6 +44,9 @@ DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; backg
 
 class NewWindow(QMainWindow):
     def __init__(self, project_dir: str | Path):
+        if QGuiApplication.platformName() in ("offscreen", "minimal"):
+            # Offscreen Qt cannot reparent native siblings when a dock floats.
+            QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
         super().__init__()
         from cloudet.app2.view3d import View3D
 
