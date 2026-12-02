@@ -35,6 +35,9 @@ __all__ = ["NewWindow", "run"]
 
 WORKSPACES = ("mark", "register", "measure")
 CARD_STYLE = "QLabel#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; padding: 6px; }"
+# the docks' borders: wider to grab (7 px), coloured when the cursor is on one
+DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; background: #eceff3; } "
+                        "QMainWindow::separator:hover { background: #93c5fd; }")
 
 
 class NewWindow(QMainWindow):
@@ -62,7 +65,7 @@ class NewWindow(QMainWindow):
         self._queued: dict = {}  # a job asked again while it ran: (fn, done) run after it
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
-        self.setStyleSheet(CARD_STYLE)
+        self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
 
         from PySide6.QtWidgets import QToolBar
 
@@ -243,6 +246,9 @@ class NewWindow(QMainWindow):
 
     def showEvent(self, ev):  # noqa: N802 (Qt's name)
         super().showEvent(ev)
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(0, self.dockset.bring_back_lost)  # floating docks placed once shown: on a screen?
         if getattr(self, "_sizes_pending", False):  # the layout design's sizes, now that the window has its own
             self._sizes_pending = False
             from PySide6.QtCore import QTimer
@@ -762,7 +768,8 @@ class NewWindow(QMainWindow):
         from cloudet.ui.workers import Worker
 
         if self.workspace == "register" and getattr(self, "_layout_ready", False):
-            self.dockset.save(self.workspace)  # the next window opens with this layout
+            self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
+        self.dockset.close_floating()
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:

@@ -8,6 +8,7 @@ view (where the face is)."""
 from __future__ import annotations
 
 import numpy as np
+from PySide6.QtWidgets import QWidget
 
 from cloudet.ui.review_panel import ReviewPanel
 
@@ -89,6 +90,38 @@ class EmbeddedReview(ReviewPanel):
         self.widget = self.build_body()
         for w in (self.prev_btn, self.next_btn, self.depth_label):  # no picking here: the face is handed over
             w.setVisible(False)
+        # in a dock the figures follow the pane's size (smaller least sizes than the old window's dock keeps; it
+        # scrolls only when the pane is very small): the old window's own Review is not changed
+        for w, size in ((self.zoom, (90, 60)), (self.proj_plot, (80, 50)), (self.section_plot, (80, 40)),
+                        (self.vsection_plot, (50, 50)), (self.legend_list, (60, 30))):
+            if w is not None:
+                w.setMinimumSize(*size)
+        for name in ("mapControls", "zoomControls"):  # a row of controls scrolls sideways in a narrow pane
+            self._scroll_sideways(self.widget.findChild(QWidget, name))
+
+    @staticmethod
+    def _scroll_sideways(row) -> None:
+        """``row`` (a row of controls) in a scroll area of its own height that scrolls only sideways, in its place."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QFrame, QScrollArea
+
+        if row is None or row.parentWidget() is None or row.parentWidget().layout() is None:
+            return
+        lay = row.parentWidget().layout()
+        index = lay.indexOf(row)
+        if index < 0:
+            return
+        area = QScrollArea()
+        area.setFrameShape(QFrame.NoFrame)
+        area.setWidgetResizable(True)
+        area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        h = row.sizeHint().height()
+        lay.removeWidget(row)
+        area.setWidget(row)
+        area.setMinimumWidth(40)
+        area.setFixedHeight(h + area.horizontalScrollBar().sizeHint().height())
+        lay.insertWidget(index, area)
 
     # what differs from the old window: the face is handed over, the scans are the overlap's two
     def colour(self, sid: str) -> str:

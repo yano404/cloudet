@@ -1,6 +1,7 @@
 """The new window's panes as docks with a title (layout design, Register's "overall make-up", 12-02 noon): closed,
-tabbed together, resized; never floating (a pane left outside the window is lost); opened again from the View menu;
-Reset layout puts them back as the layout design has them. Each workspace remembers its layout (Register's docks are
+tabbed together, resized, floated outside the window (12-03: another display too); opened again from the View menu;
+Reset layout puts them back, floating ones included, as the layout design has them. A floating dock saved off every
+screen now (a display taken away) comes back into the window; floating docks close with the window. Each workspace remembers its layout (Register's docks are
 shown in Register only). A dock showing something that is no longer the current selection says so in its title
 and is greyed (an old display never passes for the current one).
 
@@ -44,7 +45,7 @@ class DockSet:
         widens or heightens the window beyond 1240×700, it scrolls."""
         d = QDockWidget(title, self.win)
         d.setObjectName(f"n2_dock_{name}")  # saveState / restoreState
-        d.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable)  # never floating
+        d.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         d.setAllowedAreas(Qt.AllDockWidgetAreas)
         if scroll:
             from PySide6.QtWidgets import QFrame, QScrollArea
@@ -116,7 +117,29 @@ class DockSet:
         state = self.layouts.get(workspace)
         if state is None:
             state = layout_settings().value(KEY.format(workspace=workspace))
-        return bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
+        ok = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
+        if ok:
+            self.bring_back_lost()
+        return ok
+
+    def bring_back_lost(self) -> None:
+        """A floating dock whose place is on no screen now (a display taken away): docked into the window again."""
+        from PySide6.QtGui import QGuiApplication
+
+        screens = [s.availableGeometry() for s in QGuiApplication.screens()]
+        for d in self.docks.values():
+            if not d.isFloating():
+                continue
+            g = d.frameGeometry()
+            seen = any(g.intersected(s).width() >= 40 and g.intersected(s).height() >= 40 for s in screens)
+            if not seen:
+                d.setFloating(False)
+
+    def close_floating(self) -> None:
+        """The floating docks closed with the window (after its layout is saved: their places are kept)."""
+        for d in self.docks.values():
+            if d.isFloating():
+                d.hide()
 
     def forget(self, workspace: str) -> None:
         self.layouts.pop(workspace, None)

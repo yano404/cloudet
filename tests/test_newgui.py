@@ -483,9 +483,10 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
     size = (w.width(), w.height())
     ds = w.dockset
     assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
-    for d in ds.docks.values():  # a title, closable and movable (tabbed), never floating
+    for d in ds.docks.values():  # a title, closable, movable (tabbed) and floatable (12-03)
         assert d.windowTitle() and d.features() & QDockWidget.DockWidgetClosable
-        assert not d.features() & QDockWidget.DockWidgetFloatable
+        assert d.features() & QDockWidget.DockWidgetFloatable
+    assert "QMainWindow::separator { width: 7px" in w.styleSheet() and "separator:hover" in w.styleSheet()
     acts = {a.text(): a for a in w.view_menu.actions()}
     assert {"Review", "Pre-check", "Compare", "Observations", "Registration", "Reset layout"} <= set(acts)
     ds.docks["review"].close()
@@ -528,3 +529,52 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path
     qapp.processEvents()
     assert not w2.dockset.docks["compare"].isVisibleTo(w2) and w2.dockset.docks["review"].isVisibleTo(w2)
     w2.close()
+
+
+
+def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(window, qapp, tmp_path):
+    from PySide6.QtCore import Qt
+
+    from cloudet.app2.window import NewWindow
+
+    w = window
+    w.show()
+    qapp.processEvents()
+    ds = w.dockset
+    d = ds.docks["compare"]
+    d.setFloating(True)
+    d.move(300, 200)
+    qapp.processEvents()
+    ds.mark("compare", "base and other", current=False)  # what it shows follows the selection, floating or not
+    assert "(not the current selection)" in d.windowTitle() and not ds.contents["compare"].isEnabled()
+    w.reset_layout_action.trigger()  # Reset layout: back in the window
+    qapp.processEvents()
+    assert not d.isFloating() and w.dockWidgetArea(d) == Qt.BottomDockWidgetArea
+    # a floating dock's place is kept for the next window
+    d.setFloating(True)
+    d.move(100, 100)
+    qapp.processEvents()
+    w.close()
+    assert not d.isVisible()  # floating docks close with the window
+    w2 = NewWindow(w.project_root)
+    w2.show()
+    qapp.processEvents()
+    d2 = w2.dockset.docks["compare"]
+    assert d2.isFloating()
+    # its place on no screen now (a display taken away): docked into the window again
+    d2.setGeometry(-20000, -20000, 300, 200)
+    w2.dockset.bring_back_lost()
+    assert not d2.isFloating()
+    w2.close()
+
+
+def test_the_review_s_figures_fit_the_review_dock_without_scrolling(window, qapp):
+    w = window
+    w.show()
+    qapp.processEvents()
+    w.dockset.raise_("review")
+    qapp.processEvents()
+    area = w.review_dock.widget()  # the dock's scroll area
+    hint = w.face_review.minimumSizeHint()
+    view = area.viewport().size()
+    assert hint.width() <= view.width() and hint.height() <= view.height(), (hint, view)
