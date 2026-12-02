@@ -129,7 +129,8 @@ class SolutionsTab:
             rb = QRadioButton()
             rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
             rb.setChecked(sid == used)
-            rb.toggled.connect(lambda on, x=sid: on and self.win.guard(lambda: self.choose_for_measure(x)))
+            rb.setFocusPolicy(Qt.NoFocus)  # a key never moves the choice: only a click changes the file
+            rb.clicked.connect(lambda _c=False, x=sid: self.win.guard(lambda: self.choose_for_measure(x)))
             self.measure_group.addButton(rb)
             t.setItemWidget(it, 0, rb)
             self.radios[sid] = rb
@@ -236,10 +237,11 @@ class SolutionsTab:
         except (OSError, ValueError) as e:
             back()
             raise UserError(f"not renamed: {e}") from e
+        finally:  # what is on the disk now, shown (a step that did happen before a failure included)
+            self.names = solution_names(root)
+            self.refresh()
+            self.win.reload_registration()
         self.win.status(f"solution {sid} is called {new}")
-        self.names = solution_names(root)
-        self.refresh()
-        self.win.reload_registration()
 
     def measure_results(self) -> list[str]:
         """What Measure has computed with the solution it uses (to be recomputed when another is used): the old
@@ -436,4 +438,5 @@ class CompareView(QWidget):
         t.resizeColumnsToContents()
         self.foot.setText(f"{mv.common_text()}. Not yet: the comparison with one solution's weights held, and the "
                           "final quantities (Measure's stage).")
-        self.show_arrows()
+        if self.win.tabs.currentWidget() is self.win.solutions_tab.page:  # the 3D view is the Solutions tab's then
+            self.show_arrows()

@@ -34,6 +34,7 @@ def scan_box_points(root: str | Path, scan_ids, centres: dict | None = None) -> 
 
         files = sorted(glob_files(cache, "register_v*.npy")) if cache.is_dir() else []
         files = [f for f in files if not f.name.endswith(".tmp.npy")]
+        files.sort(key=lambda f: f.name != "register_v2.npy")  # the ICP's (2 mm) first; a box only: any will do
         P = None
         for f in files:
             try:
@@ -96,7 +97,8 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
     note = ""
     if mode == ALIGN_FIXED and fixed in common:
         G = np.asarray(Ta[fixed], float) @ np.linalg.inv(np.asarray(Tb[fixed], float))
-        pts = [points[s] for s in common if s in points] or [np.zeros((1, 3))]
+        pts = [points[s] @ np.asarray(Tb[s], float)[:3, :3].T + np.asarray(Tb[s], float)[:3, 3]
+               for s in common if s in points] or [np.zeros((1, 3))]
     else:
         if mode == ALIGN_FIXED:
             note = "no scan fixed in both: by all scans"
@@ -125,6 +127,7 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
         d = (B[:3, :3] @ c + B[:3, 3]) - (A[:3, :3] @ c + A[:3, 3])
         r = _rotvec(B[:3, :3] @ A[:3, :3].T)
         moves.append((s, d * 1e3, r * 1e6))
+    moves += [(s, None, None) for s in Tb if s not in Ta]  # in the second solution only
     moves.sort(key=lambda m: -(float(np.linalg.norm(m[1])) if m[1] is not None else -1.0))
     allp = np.vstack([np.asarray(x, float) for x in pts])
     ctr = allp.mean(axis=0)  # in b's frame (the points as b places them) — G's motion there

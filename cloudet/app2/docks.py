@@ -126,6 +126,9 @@ class DockSet:
         d.setProperty("stale", not current)
 
     def raise_(self, name: str) -> None:
+        """Dock ``name`` brought forward — in Register only (its docks are Register's)."""
+        if getattr(self.win, "workspace", "register") != "register":
+            return
         d = self.docks[name]
         if not d.isVisible():
             d.setVisible(True)

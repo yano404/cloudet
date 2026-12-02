@@ -139,6 +139,12 @@ class ScansTab:
         return (cur is not None and lk is not None and (cur.source, cur.target) == (lk.source, lk.target)
                 and np.array_equal(cur.icp, lk.icp))
 
+    def is_current(self, lk) -> bool:
+        """Whether a result for ``lk`` may be shown: its overlap is the row chosen now and the one looked at (a job
+        finishing after another row was chosen is not shown under it)."""
+        return (lk is not None and self.current_pair() == (lk.source, lk.target) and self.same_look(lk)
+                and self.win.tabs.currentWidget() is self.page)
+
     def selected(self, item) -> None:
         d = None if item is None else item.data(0, Qt.UserRole)
         if not d:
@@ -270,6 +276,8 @@ class ScansTab:
 
         import numpy as np
 
+        if not self.same_look(lk):
+            self._d_clouds = {}  # read again for this overlap (cached_thinned_cloud checks they are the clouds now)
         self.look_result = lk
         self.d2 = {}  # face index (of the faces shown) -> (d Solution, d ICP only) µm from the ICP's 2 mm points
         self.highlighted = None
@@ -321,8 +329,8 @@ class ScansTab:
         from cloudet.app2.overlap_review import faces_d
         from cloudet.registration.overlap_faces import named_faces
 
-        if not self.same_look(lk) or k >= len(named_faces(lk.found)):
-            if self.same_look(lk) and k:
+        if not self.is_current(lk) or k >= len(named_faces(lk.found)):
+            if self.is_current(lk) and k:
                 self.d_seconds = time.time() - self._d_started
                 self.win.status(f"the faces' d from the ICP's 2 mm points: {k} faces in {self.d_seconds:.1f} s")
             return
@@ -331,8 +339,8 @@ class ScansTab:
         clouds = self._d_clouds
 
         def done(res):
-            if not self.same_look(lk):
-                return  # another overlap chosen: its own d are being computed
+            if not self.is_current(lk):
+                return  # another row chosen meanwhile: the card is not this overlap's
             self.d2.update(res)
             self._fill_card()
             self._next_d(lk, k + 1)
@@ -426,8 +434,8 @@ class ScansTab:
         label = self.win.run_name()
 
         def done(res):
-            if not self.same_look(lk) or self.win.tabs.currentWidget() is not self.page:
-                return  # another overlap or tab chosen meanwhile: not shown under it
+            if not self.is_current(lk):
+                return  # another row or tab chosen meanwhile: not shown under it
             lk_now = self.look_result
             face, gaps, to_world = res
             self.win.face_review.show_review(lk_now, k, placement, face, gaps, label, to_world)

@@ -627,7 +627,7 @@ class NewWindow(QMainWindow):
         def done(res):
             self.compare_view.show_result(res, *labels)
             self.compare_view.pair = tuple(pair)
-            self.dockset.mark("compare", f"{labels[0]} and {labels[1]}")
+            self.sync_compare()  # current or not: the one judge
             self.show_centre(self.compare_view)
             self.status(f"comparing {labels[0]} and {labels[1]}")
 
@@ -669,6 +669,9 @@ class NewWindow(QMainWindow):
                 self.summary.sync_buttons()
                 if name == "precheck":
                     self.summary.precheck_line.setText(f"Pre-check failed: {job.error}")
+                    if self.precheck_result is not None:
+                        self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now",
+                                          current=False)
                 raise UserError(f"{name}: {job.error}") from job.error
             done(job.result)
 

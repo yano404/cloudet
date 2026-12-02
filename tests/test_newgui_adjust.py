@@ -1070,3 +1070,138 @@ def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
     one = aligned_moves(Ta, Tc, pts, centres, mode=ALIGN_FIXED, fixed="s1")
     assert one.moves[0][0] == "s3" and np.allclose(one.moves[0][1], [300.0, 0.0, 0.0], atol=1e-6)
     assert all(np.linalg.norm(d) < 1e-6 for s, d, _r in one.moves if s != "s3")
+
+
+def test_a_key_on_the_measure_radios_changes_nothing(adjusted, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from cloudet.objects.solution_store import measure_solution
+
+    w = adjusted
+    _adjust_and_save(w, qapp, "base")
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    st = w.solutions_tab
+    before = measure_solution(w.project_root)
+    rb = st.radios[before]
+    rb.setFocus()
+    QTest.keyClick(rb, Qt.Key_Down)
+    QTest.keyClick(rb, Qt.Key_Up)
+    qapp.processEvents()
+    assert measure_solution(w.project_root) == before and rb.focusPolicy() == Qt.NoFocus
+
+
+def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(adjusted, qapp, monkeypatch):
+    from cloudet.objects import solution_store
+    from cloudet.objects.solution_store import IN_USE, measure_solution
+
+    w = adjusted
+    _adjust_and_save(w, qapp, "base")
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    st = w.solutions_tab
+    assert IN_USE in st.items
+
+    def broken(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(solution_store, "rename_solution", broken)
+    w.raise_errors = False
+    st.items[IN_USE].setText(1, "first")
+    w.raise_errors = True
+    kept = measure_solution(w.project_root)
+    assert kept != IN_USE and IN_USE not in st.items and kept in st.items and st.radios[kept].isChecked()
+
+
+def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_the_review(adjusted, qapp, monkeypatch):
+    import time as _time
+
+    from PySide6.QtCore import Qt
+
+    from cloudet.app2 import overlap_review
+
+    w = adjusted
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    real_d, real_look = overlap_review.faces_d, overlap_review.look_at_overlap
+    monkeypatch.setattr(overlap_review, "faces_d", lambda *a, **k: (_time.sleep(0.4), real_d(*a, **k))[1])
+    keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
+    st.tree.setCurrentItem(st.items[keys[0]])
+    _wait(qapp, lambda: st.look_result is not None and "faced" in w.jobs)
+    st.tree.setCurrentItem(st.tree.topLevelItem(0))  # a scan row chosen while the faces' d are computed
+    assert st.tree.topLevelItem(0).data(0, Qt.UserRole)[0] == "scan"
+    _wait(qapp, lambda: not w.jobs)
+    assert "· SCAN" in w.card.text() and not w.card_table.isVisible()
+    # a Review finishing after another overlap is chosen (its look slower than the Review)
+    st.tree.setCurrentItem(st.items[keys[0]])
+    _wait(qapp, lambda: not w.jobs)
+    monkeypatch.setattr(overlap_review, "look_at_overlap", lambda *a, **k: (_time.sleep(3.0), real_look(*a, **k))[1])
+    w.face_cache.clear()
+    st.review_face(0, "joint")
+    st.tree.setCurrentItem(st.items[keys[1]])
+    _wait(qapp, lambda: not w.jobs, timeout=60)
+    assert not w.face_review.current and "not the current selection" in w.review_dock.windowTitle() \
+        or w.face_review.look is None
+
+
+def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its_pair(adjusted, qapp):
+    w = adjusted
+    base = _adjust_and_save(w, qapp, "base")
+    other = _adjust_and_save(w, qapp, "other")
+    w.tabs.setCurrentWidget(w.solutions_tab.page)
+    st = w.solutions_tab
+    st.tree.clearSelection()
+    st.items[base].setSelected(True)
+    st.items[other].setSelected(True)
+    w.compare()
+    st.tree.clearSelection()
+    st.items[base].setSelected(True)  # another pair (base against the one in use) chosen meanwhile
+    w.set_workspace("mark")
+    _wait(qapp, lambda: not w.jobs)
+    assert not w.compare_dock.isVisibleTo(w)  # Register's dock: not shown in Mark
+    assert "(not the current selection)" in w.compare_dock.windowTitle()
+    w.set_workspace("register")
+
+
+def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and_never_a_mirror():
+    from scipy.spatial.transform import Rotation
+
+    from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves, kabsch
+
+    rng = np.random.default_rng(4)
+    Ta, pts, centres = {}, {}, {}
+    for s in ("s1", "s2", "s3"):
+        T = np.eye(4)
+        T[:3, 3] = rng.normal(scale=1000, size=3)
+        Ta[s] = T
+        pts[s] = rng.normal(scale=300, size=(9, 3))
+        centres[s] = pts[s][-1]
+    M = np.eye(4)
+    M[:3, :3] = Rotation.from_euler("z", 5, degrees=True).as_matrix()
+    M[:3, 3] = [100.0, 0.0, 0.0]
+    Tb = {s: M @ T for s, T in Ta.items()}
+    a = aligned_moves(Ta, Tb, pts, centres, mode=ALIGN_ALL)
+    f = aligned_moves(Ta, Tb, pts, centres, mode=ALIGN_FIXED, fixed="s1")
+    assert np.allclose(a.G, f.G) and a.shift_um == pytest.approx(f.shift_um, rel=1e-9)
+    P = rng.normal(size=(20, 3))
+    G = kabsch(P, P * np.array([1.0, 1.0, -1.0]))  # a mirror image: the best rotation, never a reflection
+    assert np.linalg.det(G[:3, :3]) == pytest.approx(1.0)
+
+
+def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
+    from cloudet.app2.overlap_review import FaceD
+    from cloudet.registration.overlap_faces import cached_thinned_cloud, named_faces
+
+    w = adjusted
+    w.tabs.setCurrentWidget(w.scans_tab.page)
+    st = w.scans_tab
+    key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
+    st.tree.setCurrentItem(st.items[key])
+    _wait(qapp, lambda: not w.jobs)
+    lk = st.look_result
+    by = {s.id: s for s in w.scans.scans}
+    src = cached_thinned_cloud(w.project_root, by[lk.source], w.settings.registration.voxel_mm)[0]
+    tgt = cached_thinned_cloud(w.project_root, by[lk.target], w.settings.registration.voxel_mm)[0]
+    f = named_faces(lk.found)[0]
+    fd = FaceD(src, tgt, lk.icp, lk.found, lk.found.faces.index(f))
+    T = w.transforms
+    joint = np.linalg.inv(T[lk.target]) @ T[lk.source]
+    assert st.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.d2[0][1] == pytest.approx(fd.d_um(lk.icp))

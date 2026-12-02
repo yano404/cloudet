@@ -261,9 +261,13 @@ def _digest(M) -> str:
     return hashlib.sha256(np.round(np.asarray(M, float), 9).tobytes()).hexdigest()[:16]
 
 
-def face_d_key(look, k_all: int, placement_M) -> tuple:
-    """What a face's 2 mm d depends on: the overlap's ICP result (its faces), the face, the placement."""
-    return (look.source, look.target, _digest(look.icp), int(k_all), _digest(placement_M))
+def face_d_key(look, k_all: int, placement_M, voxel_mm: float) -> tuple:
+    """What a face's 2 mm d depends on: the overlap's ICP result, the face itself (its points: how it was found,
+    whatever its number), the clouds' thinning, the placement."""
+    f = look.found.faces[k_all]
+    on = look.found.points[look.found.labels == k_all]
+    face = hashlib.sha256(np.round(on, 4).tobytes() + np.asarray(f.normal, float).tobytes()).hexdigest()[:16]
+    return (look.source, look.target, _digest(look.icp), face, float(voxel_mm), _digest(placement_M))
 
 
 def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
@@ -284,8 +288,8 @@ def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict,
         if only is not None and k not in only:
             continue
         ka = found.faces.index(f)
-        keys = {"joint": face_d_key(look, ka, joint) if joint is not None else None,
-                "alone": face_d_key(look, ka, look.icp)}
+        keys = {"joint": face_d_key(look, ka, joint, voxel_mm) if joint is not None else None,
+                "alone": face_d_key(look, ka, look.icp, voxel_mm)}
         if all(kk is None or kk in cache for kk in keys.values()):
             out[k] = tuple(cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
             continue
@@ -296,7 +300,11 @@ def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict,
                 if xyz is None:
                     raise ValueError(why)
                 clouds[(sid, voxel_mm)] = xyz
-        fd = FaceD(clouds[(look.source, voxel_mm)], clouds[(look.target, voxel_mm)], look.icp, found, ka)
+        try:
+            fd = FaceD(clouds[(look.source, voxel_mm)], clouds[(look.target, voxel_mm)], look.icp, found, ka)
+        except (ValueError, IndexError):  # this face only: said "—", the others go on
+            out[k] = (None, None)
+            continue
         for p, M in (("joint", joint), ("alone", look.icp)):
             if keys[p] is not None and keys[p] not in cache:
                 cache[keys[p]] = fd.d_um(M)
