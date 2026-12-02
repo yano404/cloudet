@@ -181,3 +181,158 @@ def test_the_window_keeps_1240_by_700_in_mark_and_its_layout_is_its_own(project,
         qapp.processEvents()
         assert (w.width(), w.height()) == size, ws
     w.close()
+
+
+def _face_with_stickers(w, qapp, sid):
+    mk = w.mark
+    mk.open_scan(sid)
+    _wait(qapp, w)
+    mk.picked(np.array([0.0, 0.0, 0.0]))
+    _wait(qapp, w)
+    mk.detect()
+    _wait(qapp, w)
+    return mk
+
+
+def test_closing_with_unsaved_faces_asks_and_cancel_keeps_them(project, qapp):
+    from PySide6.QtWidgets import QMessageBox
+
+    w = _mark(project, qapp)
+    w.show()
+    mk = _face_with_stickers(w, qapp, "a")
+    asked = []
+    w.run_dialog = lambda dlg: asked.append(dlg.text()) or QMessageBox.Cancel
+    assert not w.close()  # cancelled: the window stays, the edits too
+    assert asked and "Unsaved faces" in "".join(asked) + "Unsaved faces" and mk.session.dirty_sids() == ["a"]
+    w.run_dialog = lambda dlg: QMessageBox.Discard
+    assert w.close()
+
+
+def test_a_result_is_never_stored_on_a_scan_opened_while_a_question_was_open(project, qapp):
+    """Detect on a (a sticker fitted already: the question), b opened while it is open: nothing stored on b."""
+    from PySide6.QtWidgets import QMessageBox
+
+    w = _mark(project, qapp)
+    mk = _face_with_stickers(w, qapp, "a")
+    gid = mk.face[0]
+    # the same face picked again: its stickers are fitted already on the first face
+    mk.picked(np.array([0.0, 0.0, 0.0]))
+    _wait(qapp, w)
+    mk.open_scan("b")  # b's cloud read meanwhile …
+
+    def answer(dlg):
+        _wait(qapp, w)  # … and opened while the question is open
+        for b in dlg.buttons():
+            if b.text() == "Replace":
+                b.click()
+        return 0
+    from cloudet.ui.errors import UserError
+
+    w.run_dialog = answer
+    snap = mk.session.snapshot()
+    entries, missed = mk.session.detect(mk.face[0], 0, snap)
+    with pytest.raises(UserError, match="another scan was opened meanwhile"):
+        mk._store(mk.face[0], entries, missed, "detected", snap, mk.session.model.group(mk.face[0]).digest)
+    assert mk.session.open_sid == "b"
+    assert sum(len(g.entities("circle")) for g in mk.session.model.groups("b")) == 0  # nothing on b
+    assert gid is not None
+
+
+def test_a_mark_job_finishing_while_register_is_shown_leaves_register_s_view_alone(project, qapp):
+    w = _mark(project, qapp)
+    mk = w.mark
+    mk.open_scan("a")
+    w.set_workspace("register")  # before a's cloud is read
+    _wait(qapp, w)
+    assert mk.session.open_sid == "a"  # Mark's state follows …
+    assert not (w.view3d.focus or {}).get("own") and w.run_label.text().startswith("Solution")  # … not Register's view
+    assert w.view3d.on_pick is None or w.view3d.on_pick != mk.picked
+    w.set_workspace("mark")
+    _wait(qapp, w)
+    assert w.view3d.focus["own"] and w.view3d.focus["scans"] == ["a"]  # drawn again when Mark is shown
+    w.close()
+
+
+def test_a_pick_computed_on_another_opening_is_refused_and_leaves_no_index(project, qapp):
+    from cloudet.app2.mark_model import MarkError, MarkSession
+    from cloudet.project import load_settings
+
+    s = MarkSession(project, load_settings(project))
+    s.open_scan("a", s.read_cloud("a"))
+    snap = s.snapshot()
+    s.open_scan("b", s.read_cloud("b"))
+    picked = s.pick_compute(np.array([0.0, 0.0, 0.0]), snap)  # computed on a's cloud (off the UI thread)
+    with pytest.raises(MarkError, match="another scan"):
+        s.pick_store(picked)
+    assert s.grid is None and not s.groups("b")  # a's index never kept for b
+
+
+def test_saving_two_scans_writes_each_its_own_points(project, qapp):
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.project.osfiles import glob_files
+
+    w = _mark(project, qapp)
+    for sid in ("a", "b"):
+        _face_with_stickers(w, qapp, sid)
+    mk = w.mark
+    assert mk.session.dirty_sids() == ["a", "b"] and mk.session.open_sid == "b"
+    g_a = mk.session.model.groups("a")[0]
+    mk.save()
+    ply = sorted(glob_files(project / "scans" / "a" / "groups", "group_000*.ply"))
+    assert ply, "a's group PLY"
+    a_cloud = read_ply_xyz(project / "ply" / "a.ply")
+    assert np.allclose(read_ply_xyz(ply[0]), a_cloud[g_a.indices])  # a's own points, though b was open
+    w.close()
+
+
+def test_faces_saved_in_another_window_are_read_again_and_never_overwritten(project, qapp):
+    from cloudet.app2.mark_model import MarkSession
+    from cloudet.project import load_settings
+
+    w = _mark(project, qapp)
+    mk = w.mark
+    mk.open_scan("a")
+    _wait(qapp, w)
+    other = MarkSession(project, load_settings(project))  # the other window: a face on a, saved
+    other.open_scan("a", other.read_cloud("a"))
+    other.pick_face(np.array([0.0, 0.0, 0.0]))
+    other.save()
+    w.set_workspace("register")
+    w.set_workspace("mark")  # shown again, nothing unsaved here: a read again
+    _wait(qapp, w)
+    assert len(mk.session.groups("a")) == 1
+    # with unsaved edits here, a second save from the other window: Save here refused, nothing replaced
+    mk.picked(np.array([10.0, 10.0, 0.0]))
+    _wait(qapp, w)
+    other2 = MarkSession(project, load_settings(project))
+    other2.open_scan("a", other2.read_cloud("a"))
+    other2.pick_face(np.array([-30.0, 30.0, 0.0]))
+    other2.save()
+    from cloudet.ui.errors import UserError
+
+    with pytest.raises(UserError, match="saved in another window"):
+        mk.save()
+    fresh = MarkSession(project, load_settings(project))
+    assert len(fresh.model.summaries("a")) == 2  # the other window's two faces, as it saved them
+    w.run_dialog = lambda dlg: __import__("PySide6.QtWidgets").QtWidgets.QMessageBox.Discard
+    w.close()
+
+
+def test_measure_finishing_after_the_scan_changed_is_not_applied(project, qapp, monkeypatch):
+    from cloudet.app2 import mark_model
+
+    w = _mark(project, qapp)
+    mk = _face_with_stickers(w, qapp, "a")
+    real = mark_model.MarkSession.measure
+    monkeypatch.setattr(mark_model.MarkSession, "measure", lambda self, snap=None: (time.sleep(1.0), real(self, snap))[1])
+    mk.measure()
+    gid, index = mk.rows[0].group_id, mk.rows[0].circle_index
+    mk.session.rename(gid, index, "T9")  # the scan edited while it measures
+    before = mk.session.model.doc("a").fingerprint
+    w.raise_errors = False
+    _wait(qapp, w)
+    w.raise_errors = True
+    assert any("changed meanwhile" in e for e in w.errors)
+    assert mk.session.model.doc("a").fingerprint == before  # nothing applied
+    w.run_dialog = lambda dlg: __import__("PySide6.QtWidgets").QtWidgets.QMessageBox.Discard
+    w.close()

@@ -40,6 +40,17 @@ class MarkError(ValueError):
     """A Mark action refused (said to the user)."""
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """What a heavy computation works on, taken when it starts (nothing of the session is read or written off the
+    UI thread): the open scan, which opening of it, its cloud, its spatial index if built."""
+
+    sid: str | None
+    generation: int
+    points: np.ndarray
+    grid: object | None
+
+
 @dataclass
 class FaceMap:
     """A face's u–v map (the old window's plane_uv_data) and what it was made of."""
@@ -65,6 +76,8 @@ class MarkSession:
         self.points = np.zeros((0, 3))  # the open scan's whole cloud (its exported frame)
         self.grid = None
         self.maps: dict = {}  # (gid, plane_index, group digest) -> FaceMap
+        self.generation = 0  # each opening of a scan: a result of another opening is not applied
+        self.disk_sig: dict = {}  # scan -> its groups/ on disk when the model read it (another window's saves seen)
 
     # ---------------------------------------------------------------- scans (K1)
 
@@ -118,10 +131,71 @@ class MarkSession:
 
     def open_scan(self, sid: str, points: np.ndarray) -> None:
         """Open ``sid`` with its cloud (read by :meth:`read_cloud`): its groups as saved, or as edited since."""
+        fresh = not self.model.is_loaded(sid)  # read from the disk now (else its edits kept from before)
         self.model.open_scan(sid)
+        if fresh or sid not in self.disk_sig:
+            self.disk_sig[sid] = self._signature(sid)
         self.points = np.asarray(points, dtype=np.float64)
         self.grid = None
         self.maps = {}
+        self.generation += 1
+
+    # ---------------------------------------------------------------- one rule for results computed meanwhile
+
+    def snapshot(self) -> Snapshot:
+        return Snapshot(self.open_sid, self.generation, self.points, self.grid)
+
+    def check(self, snap: Snapshot, gid: int | None = None, digest: str | None = None) -> None:
+        """A result computed on ``snap`` may be applied only to the same opening of the same scan and, for a face,
+        to the face as it was (``digest``): else MarkError, nothing applied. Every store goes through here, after
+        any question asked meanwhile."""
+        if snap.sid != self.open_sid or snap.generation != self.generation:
+            raise MarkError("another scan was opened meanwhile: nothing stored (do it again)")
+        if gid is not None and (gid not in self.model.doc().ids or self.model.group(gid).digest != digest):
+            raise MarkError("the face changed meanwhile: nothing stored (do it again)")
+
+    # ---------------------------------------------------------------- another window's saves
+
+    def _signature(self, sid: str) -> tuple:
+        from cloudet.project.model import _dir_signature
+
+        return _dir_signature(self.model.repository.folder(self.model.phase, sid) / "groups")
+
+    def stale_scans(self) -> list[str]:
+        """The scans read whose groups/ another window saved since (the old window, Mark there)."""
+        return [sid for sid, sig in self.disk_sig.items() if self._signature(sid) != sig]
+
+    def reload(self) -> None:
+        """Every scan read again from the disk (nothing unsaved here); the open one stays open with its cloud."""
+        from cloudet.project.layout import PHASE_REGISTER
+        from cloudet.project.model import ProjectModel
+
+        if self.model.dirty_sids():
+            raise MarkError("unsaved edits: they would be lost")
+        sid, points = self.open_sid, self.points
+        self.model = ProjectModel(self.model.repository, phase=PHASE_REGISTER)
+        self.disk_sig = {}
+        if sid is not None:
+            self.open_scan(sid, points)
+
+    def _grid_for(self, snap: Snapshot):
+        """The spatial index of the snapshot's cloud (its own, or the old window's cache, else built in memory); the
+        session is not written (the caller keeps it on the UI thread)."""
+        from cloudet.core.neighbors import VoxelHashGrid
+        from cloudet.project.spatial_cache import load_voxel_grid
+        from cloudet.registration.multiscan import scan_dir
+        from cloudet.registration.scans import resolve_cloud_path
+
+        cell = VoxelHashGrid.cell_size_for_radius(float(self.settings.detection.local_radius_mm))
+        if snap.grid is not None and snap.grid.cell_size == cell:
+            return snap.grid
+        grid = None
+        try:
+            grid = load_voxel_grid(scan_dir(self.root, snap.sid), snap.points,
+                                   resolve_cloud_path(self.root, self.scans().get(snap.sid)), cell)
+        except (OSError, ValueError):
+            grid = None
+        return grid if grid is not None else VoxelHashGrid(snap.points, cell)
 
     def ensure_grid(self):
         """The spatial index of the open cloud: the old window's cache when it is there, else built (in memory)."""
@@ -157,34 +231,35 @@ class MarkSession:
     def pick_face(self, world) -> int:
         """P at ``world``: :meth:`pick_compute` then :meth:`pick_store` (tests, scripts; the window runs the first
         off the UI thread)."""
-        return self.pick_store(self.pick_compute(world))
+        return self.pick_store(self.pick_compute(world, self.snapshot()))
 
-    def pick_compute(self, world) -> dict:
-        """P at ``world`` (the open scan's frame), the heavy part (off the UI thread; the model only read): the plane
+    def pick_compute(self, world, snap: Snapshot) -> dict:
+        """P at ``world`` (the open scan's frame), the heavy part (off the UI thread, on ``snap`` only): the plane
         region around it (the old window's pick) and its plane fit (the old window's fit, Auto-fit on)."""
         from cloudet.core.array_backend import resolve_compute_backend
         from cloudet.fit.picking import pick_plane_region
 
-        if not len(self.points):
+        if not len(snap.points):
             raise MarkError("open a scan first")
         world = np.asarray(world, dtype=np.float64)
         det = self.settings.detection
-        grid = self.ensure_grid()
+        grid = self._grid_for(snap)
         nb = grid.radius_indices(world, float(det.local_radius_mm))
         if len(nb) < 3:
             raise MarkError("no surface there (too few points around the cursor)")
-        compute = resolve_compute_backend(det.compute_backend, n_points=len(self.points))
-        indices, plane = pick_plane_region(self.points, world, nb, det, compute_backend=compute)
+        compute = resolve_compute_backend(det.compute_backend, n_points=len(snap.points))
+        indices, plane = pick_plane_region(snap.points, world, nb, det, compute_backend=compute)
         indices = np.asarray(indices, dtype=np.int64)
         if len(indices) < 10:
             raise MarkError("no plane there (too few points on it)")
-        return {"sid": self.open_sid, "indices": indices, "world": world, "coarse": plane.as_array(),
-                "planes": self._plane_fit(indices, world, plane.as_array())}
+        return {"snap": snap, "grid": grid, "indices": indices, "world": world, "coarse": plane.as_array(),
+                "planes": self._plane_fit(snap.points, indices, world, plane.as_array())}
 
     def pick_store(self, picked: dict) -> int:
         """The picked face stored as a new group with its plane (on the UI thread). Returns the group id."""
-        if picked["sid"] != self.open_sid:
-            raise MarkError("another scan was opened meanwhile: pick again")
+        self.check(picked["snap"])
+        if self.grid is None:  # the index built for this opening, kept (on the UI thread)
+            self.grid = picked["grid"]
         with self.model.transaction():
             gid = self.model.add_group(picked["indices"], clicked=picked["world"], coarse_plane=picked["coarse"])
             self.model.update_group(gid, fit={"planes": picked["planes"], "circles": []})
@@ -196,18 +271,18 @@ class MarkSession:
 
         g = self.model.group(gid)
         fit = dict(thaw(g.fit) or {}) if g.fit else {}
-        fit["planes"] = self._plane_fit(g.indices, g.clicked, g.coarse_plane)
+        fit["planes"] = self._plane_fit(self.points, g.indices, g.clicked, g.coarse_plane)
         fit.setdefault("circles", list(fit.get("circles") or []))
         fit.pop("cylinders", None)
         self.model.update_group(gid, fit=fit)
 
-    def _plane_fit(self, indices, clicked, coarse) -> list[dict]:
+    def _plane_fit(self, points, indices, clicked, coarse) -> list[dict]:
         from cloudet.core.array_backend import resolve_compute_backend
         from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
         from cloudet.fit.multiplane import bimodality_flag
         from cloudet.project.schema import plane_to_json
 
-        pts = self.points[indices]
+        pts = points[indices]
         det = self.settings.detection
         compute = resolve_compute_backend(det.compute_backend, n_points=len(pts))
         res = extract_main_plane(pts, MainPlaneParams(ransac_backend=det.ransac_backend,
@@ -241,10 +316,19 @@ class MarkSession:
         key = (gid, plane_index, g.digest)
         if key in self.maps:
             return self.maps[key]
-        p = self.plane_entry(gid, plane_index)
+        fm = self._map(self.points, g, self.plane_entry(gid, plane_index), plane_index)
+        self.maps = {k: v for k, v in self.maps.items() if k[0] != gid}
+        self.maps[key] = fm
+        return fm
+
+    def _map(self, points, g, p, plane_index) -> FaceMap:
+        """A face's map from its points (pure: read only)."""
+        from cloudet.project.schema import plane_from_json
+        from cloudet.ui.uv_data import plane_uv_data
+
         if p is None:
             raise MarkError("the face has no plane: pick it again")
-        pts = self.points[g.indices]
+        pts = points[g.indices]
         vlim = FIT_MAX_THRESHOLD_MM
         h = abs(float(getattr(self.settings.features, "height_mm", 0.15)))
         band = max(vlim, FIT_MAX_THRESHOLD_MM, 2.0 * h + 0.1, float(p.get("threshold_mm") or 0.0))
@@ -253,10 +337,7 @@ class MarkSession:
             raise MarkError("no point within the map's band")
         data = plane_uv_data(pts, p, mask, bin_mm=UV_BIN_MM, vlim_mm=vlim, band_mm=band, basis=None,
                              compute_backend=str(self.settings.detection.compute_backend))
-        fm = FaceMap(gid, plane_index, data["uv"], data["uv_basis"])
-        self.maps = {k: v for k, v in self.maps.items() if k[0] != gid}
-        self.maps[key] = fm
-        return fm
+        return FaceMap(g.id, plane_index, data["uv"], data["uv_basis"])
 
     def uv_to_world(self, fm: FaceMap, u: float, v: float) -> np.ndarray:
         b = fm.basis
@@ -269,7 +350,7 @@ class MarkSession:
 
     # ---------------------------------------------------------------- stickers (K3)
 
-    def _feature_face(self, g, p, fm: FaceMap, side: int):
+    def _feature_face(self, points, g, p, fm: FaceMap, side: int):
         from cloudet.core.circular_feature import FaceCloud, FeatureFrame
         from cloudet.project.schema import plane_from_json
 
@@ -277,25 +358,30 @@ class MarkSession:
         center = np.asarray(fm.basis["center"], dtype=np.float64)
         origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
         frame = FeatureFrame.from_axes(origin, fm.basis["u"], fm.basis["v"], side * plane.normal)
-        return frame, FaceCloud(self.points[g.indices], frame, float(self.settings.features.slab_mm))
+        return frame, FaceCloud(points[g.indices], frame, float(self.settings.features.slab_mm))
 
-    def detect(self, gid: int, plane_index: int = 0) -> tuple[list[dict], list[str]]:
+    def detect(self, gid: int, plane_index: int = 0, snap: Snapshot | None = None) -> tuple[list[dict], list[str]]:
         """Detect on face, then each found circle's rim fit (the old window's Detect and its accept of every
-        candidate). Returns (the circle entries to store, why some were not fitted). Heavy: off the UI thread."""
+        candidate). Returns (the circle entries to store, why some were not fitted). Heavy: off the UI thread, on
+        ``snap`` (the model only read: its values are immutable)."""
         from cloudet.core.circular_feature import detect_circular_features
         from cloudet.project.schema import plane_from_json
         from cloudet.registration.stickers import rim_fit_from_detect
         from cloudet.ui.feature_panel import _result_rank
 
-        g = self.model.group(gid)
-        p = self.plane_entry(gid, plane_index)
+        snap = snap or self.snapshot()
+        g = self.model.doc(snap.sid).group(gid)
+        p = next((dict(x) for x in g.entities("plane") if int(x.get("plane_index", 0)) == plane_index), None)
         if p is None:
             raise MarkError("the face has no plane")
-        fm = self.face_map(gid, plane_index)
+        from cloudet.project.model import thaw
+
+        p = thaw(p)
+        fm = self._map(snap.points, g, p, plane_index)
         params = self.settings.features
         tried = []
         for s in (1, -1):  # both sides; the better result wins (the old window's way)
-            frame, cloud = self._feature_face(g, p, fm, s)
+            frame, cloud = self._feature_face(snap.points, g, p, fm, s)
             existing = []
             for c in g.entities("circle"):
                 if int(c.get("support_plane_index", -1)) == plane_index:
@@ -308,7 +394,7 @@ class MarkSession:
         if not tried:
             return [], []
         _rank, _s, found = min(tried, key=lambda t: t[0])
-        pts = self.points[g.indices]
+        pts = snap.points[g.indices]
         plane = plane_from_json(p)
         entries, missed = [], []
         for k, f in enumerate(found, start=1):
@@ -322,9 +408,10 @@ class MarkSession:
                 entries.append(refit.entry)
         return entries, missed
 
-    def fit_marker(self, gid: int, u: float, v: float, plane_index: int = 0) -> dict:
+    def fit_marker(self, gid: int, u: float, v: float, plane_index: int = 0, *, replacing: int | None = None) -> dict:
         """Fit marker at a point of the map: the rim fit from that seed (the old window's Fit marker by a click).
-        Returns the circle entry to store. Refused near a rim fit already there."""
+        Returns the circle entry to store. Refused near a rim fit already there (but the circle ``replacing``: Fit
+        marker again)."""
         from cloudet.core.circle import rim_fit_from_seed
         from cloudet.project.schema import plane_from_json
         from cloudet.registration.stickers import MATCH_MM, rim_circle_entry
@@ -336,7 +423,7 @@ class MarkSession:
         pts = self.points[g.indices]
         local = np.flatnonzero(np.abs(plane.signed_distances(pts)) <= float(fm.uv["map_band_mm"]))
         click = self.uv_to_world(fm, u, v)
-        near = self._rim_circle_near(g, plane_index, plane, click, 0.75 * DIAMETER_MM)
+        near = self._rim_circle_near(g, plane_index, plane, click, 0.75 * DIAMETER_MM, skip=replacing)
         if near is not None:
             raise MarkError(f"{near} is fitted there already")
         try:
@@ -344,7 +431,7 @@ class MarkSession:
         except ValueError as e:
             raise MarkError(f"no rim of Φ {DIAMETER_MM:.2f} mm near u={u:.1f} v={v:.1f} ({e})") from e
         center = np.asarray(cir_res.circle.center, dtype=np.float64)
-        same = self._rim_circle_near(g, plane_index, plane, center, MATCH_MM)
+        same = self._rim_circle_near(g, plane_index, plane, center, MATCH_MM, skip=replacing)
         if same is not None:
             raise MarkError(f"the fit ended on {same} (fitted already): click nearer the sticker's centre")
         moved = float(np.linalg.norm(np.cross(center - click, plane.normal)))
@@ -353,9 +440,11 @@ class MarkSession:
         return rim_circle_entry(cir_res, pts, local[sel], plane_index=plane_index, how="rim_click",
                                 group_indices=g.indices, features=self.settings.features, warnings=far)
 
-    def _rim_circle_near(self, g, plane_index, plane, xyz, radius):
+    def _rim_circle_near(self, g, plane_index, plane, xyz, radius, skip=None):
         for c in g.entities("circle"):
             if int(c.get("support_plane_index", -1)) != plane_index or "circular_feature" not in (c.get("reasons") or []):
+                continue
+            if skip is not None and int(c.get("circle_index", -1)) == skip:
                 continue
             d = np.asarray(c["center"], dtype=np.float64) - xyz
             if float(np.linalg.norm(np.cross(d, plane.normal))) <= radius:
@@ -386,12 +475,14 @@ class MarkSession:
                     used = max(used, int(m.group(1)))
         return f"S{used + 1:03d}"
 
-    def store(self, gid: int, entries: list[dict], *, replace: bool) -> list[dict]:
+    def store(self, gid: int, entries: list[dict], *, replace: bool, snap: Snapshot | None = None,
+              digest: str | None = None) -> list[dict]:
         """Store circle ``entries`` on group ``gid`` as the old window does (one sticker, one circle): one at the
         place of a circle there already replaces it, keeping its name — only when ``replace`` (asked first by the
-        caller); else nothing is stored (MarkError). Each new one gets the next automatic name."""
-        from cloudet.project.model import thaw
-
+        caller); else nothing is stored (MarkError). Each new one gets the next automatic name. ``snap``,
+        ``digest``: what they were computed on (:meth:`check`, before anything is stored)."""
+        if snap is not None:
+            self.check(snap, gid, digest)
         hits = {i: self.same_circles(e["center"]) for i, e in enumerate(entries)}
         if any(hits.values()) and not replace:
             raise MarkError("the same sticker has a circle already")
@@ -448,16 +539,23 @@ class MarkSession:
 
     # ---------------------------------------------------------------- marker points (K4)
 
-    def measure(self) -> tuple[int, list[str]]:
-        """Measure marker points of the open scan (the old window's, one command). Returns (changed, the circles left
-        without a marker point). Heavy: the computation off the UI thread, the store on it (``apply_measure``)."""
+    def measure(self, snap: Snapshot | None = None) -> tuple[list, list[str]]:
+        """Measure marker points of the open scan (the old window's, one command) on ``snap``. Returns (the edits,
+        the circles left without a marker point). Heavy: the computation off the UI thread, the store on it
+        (``apply_measure``)."""
         from cloudet.registration.stickers import measure_scan_markers
 
-        if not len(self.points):
+        snap = snap or self.snapshot()
+        if not len(snap.points):
             raise MarkError("open a scan first")
-        return measure_scan_markers(self.model.groups(), self.points, self.settings.features)
+        return measure_scan_markers(self.model.doc(snap.sid).groups, snap.points, self.settings.features)
 
-    def apply_measure(self, edits) -> None:
+    def apply_measure(self, edits, snap: Snapshot | None = None, fingerprint: str | None = None) -> None:
+        """The measured edits stored — only on the opening and the scan's state they were computed on."""
+        if snap is not None:
+            self.check(snap)
+            if fingerprint is not None and self.model.doc(snap.sid).fingerprint != fingerprint:
+                raise MarkError("the scan changed meanwhile: Measure marker points again")
         with self.model.transaction():
             for gid, index, changes in edits:
                 self.set_circle(gid, index, **changes)
@@ -494,8 +592,18 @@ class MarkSession:
         from cloudet.registration.multiscan import export_markers
         from cloudet.registration.stickers import STICKER_CLASS
 
+        stale = self.stale_scans()
+        if stale:  # another window saved these scans' faces since they were read here
+            dirty = [s for s in stale if self.model.is_dirty(s)]
+            if dirty:
+                raise MarkError(f"{', '.join(dirty)}: its faces were saved in another window since Mark read them; "
+                                "nothing saved (your edits would replace them) — note them, then discard and redo")
+            self.reload()
         saved = self.model.save_all()
+        for sid in saved:
+            self.disk_sig[sid] = self._signature(sid)
         rows, merged = self.table()
+        # the cones as read for this table: export_markers refuses when markers.json's cones changed since
         based_on = manual_digest([o for o in merged.markers.observations if o.kind != STICKER_CLASS])
         path = export_markers(self.root, merged, based_on=based_on)
         not_written = sum(1 for r in rows if r.selected and not r.used) + sum(1 for r in rows if not r.selected)

@@ -51,6 +51,7 @@ class MarkWorkspace:
         self.merged = None
         self.names_on = False
         self.fit_armed = False
+        self.refit = None  # (gid, circle index) Fit marker again replaces
         self._build()
 
     # ---------------------------------------------------------------- building
@@ -163,6 +164,15 @@ class MarkWorkspace:
         if self.session is None:
             self.project_opened()
         self.session.settings = self.win.settings
+        stale = self.session.stale_scans()
+        if stale:  # another window (the old one, or this one's Register) saved faces since Mark read them
+            if self.session.dirty_sids():
+                self.win.status(f"{', '.join(stale)}: saved in another window since Mark read them; Save here is "
+                                "refused while edits are unsaved (they would replace them)")
+            else:
+                self.session.reload()
+                self.face = self.sticker = None
+                self.win.status(f"{', '.join(stale)}: read again (saved in another window)")
         self.win.run_label.setText(self.state_text())
         self.win.frame_label.setText("  frame: the scan's own (exported)")
         self.fill_scans()
@@ -181,8 +191,14 @@ class MarkWorkspace:
             return f"<span style='color:#b45309'>unsaved ({', '.join(x.replace('scan_', '') for x in dirty)})</span>"
         return "saved"
 
+    def visible(self) -> bool:
+        return self.win.workspace == "mark"
+
     def changed(self) -> None:
-        """After an edit: everything that shows the open scan's state follows."""
+        """After an edit: everything that shows the open scan's state follows — only while Mark is shown (the 3D
+        view and the top row are shared with Register; :meth:`shown` draws them again from the state)."""
+        if not self.visible():
+            return
         self.win.run_label.setText(self.state_text())
         self.fill_scans()
         self.fill_faces()
@@ -260,9 +276,7 @@ class MarkWorkspace:
         self.win.status(f"reading {sid}'s cloud …")
 
         def done(points):
-            if self.win.workspace != "mark":
-                pass
-            s.open_scan(sid, points)
+            s.open_scan(sid, points)  # the scan left keeps its edits in the model (unsaved, listed), as the old window
             self.face = self.sticker = None
             self.fit_armed = False
             self.win.status(f"{sid} opened: {len(points):,} points · P on the 3D view picks a face")
@@ -315,13 +329,14 @@ class MarkWorkspace:
         s = self.session
         if s is None or s.open_sid is None:
             raise UserError("open a scan first (Scans tab)")
-        sid = s.open_sid
+        snap = s.snapshot()
         self.win.status(f"picking a face at {np.round(point, 1)} (local plane, then its fit) …")
 
         def done(picked):
-            if s.open_sid != sid:
-                return  # another scan opened meanwhile
-            gid = s.pick_store(picked)
+            try:
+                gid = s.pick_store(picked)  # refused for another opening (MarkError)
+            except Exception as e:
+                raise UserError(str(e)) from e
             self.face = (gid, 0)
             self.sticker = None
             g = s.model.group(gid)
@@ -331,7 +346,7 @@ class MarkWorkspace:
                             "· Detect on face finds its stickers")
             self.changed()
 
-        self.win.start_job("mark_pick", lambda _c: s.pick_compute(point), done)
+        self.win.start_job("mark_pick", lambda _c: s.pick_compute(point, snap), done)
 
     def face_text(self, gid: int) -> str:
         g = self.session.model.group(gid)
@@ -407,7 +422,11 @@ class MarkWorkspace:
         if self.fit_armed:
             self.win.guard(lambda: self.fit_marker_at(u, v))
             return True
-        fm = s.face_map(gid, pk)
+        try:
+            fm = s.face_map(gid, pk)
+        except Exception as e:  # noqa: BLE001 - said
+            self.win.guard(lambda: (_ for _ in ()).throw(UserError(str(e))))
+            return True
         best = None
         for c in s.model.group(gid).entities("circle"):
             uc, vc = s.world_to_uv(fm, c["center"])
@@ -415,7 +434,7 @@ class MarkWorkspace:
             if d <= 0.5 * float(c.get("diameter_mm") or 20.32) and (best is None or d < best[0]):
                 best = (d, int(c.get("circle_index", 0)))
         if best is not None:
-            self.select_sticker(gid, best[1])
+            self.win.guard(lambda: self.select_sticker(gid, best[1]))
             return True
         return False
 
@@ -426,26 +445,30 @@ class MarkWorkspace:
         if self.face is None:
             raise UserError("choose a face first (Faces tab, or P on the 3D view)")
         gid, pk = self.face
-        sid = s.open_sid
+        snap = s.snapshot()
         digest = s.model.group(gid).digest
         self.win.status(f"detecting stickers on {s.model.group(gid).name} (both sides, then each rim fitted) …")
 
         def done(res):
             entries, missed = res
-            if s.open_sid != sid or s.model.group(gid).digest != digest:
-                raise UserError("the face changed meanwhile: Detect on face again")
-            self._store(gid, entries, missed, "detected")
+            self._store(gid, entries, missed, "detected", snap, digest)
 
-        self.win.start_job("mark_detect", lambda _c: s.detect(gid, pk), done)
+        self.win.start_job("mark_detect", lambda _c: s.detect(gid, pk, snap), done)
 
-    def _store(self, gid, entries, missed, how) -> None:
+    def _store(self, gid, entries, missed, how, snap, digest, *, replace: bool = False) -> None:
+        """Store what was computed on ``snap`` for the face as it was (``digest``): the one way circles are stored.
+        The question (a sticker fitted already) is asked first; the check comes after it, just before the store
+        (the store itself refuses another opening or a changed face)."""
         s = self.session
+        try:
+            s.check(snap, gid, digest)
+        except Exception as e:
+            raise UserError(str(e)) from e
         if not entries:
             self.win.status(f"no sticker {how}" + (f" ({'; '.join(missed)})" if missed else ""))
             return
         dup = s.duplicates(entries)
-        replace = False
-        if dup:
+        if dup and not replace:
             box = QMessageBox(QMessageBox.Question, "Sticker already fitted",
                               "The same sticker already has a circle:\n\n" + "\n".join(dup)
                               + "\n\nReplace it (the new circle keeps its name), or add nothing?",
@@ -456,7 +479,10 @@ class MarkWorkspace:
                 self.win.status("nothing stored: " + "; ".join(dup))
                 return
             replace = True
-        stored = s.store(gid, entries, replace=replace)
+        try:
+            stored = s.store(gid, entries, replace=replace, snap=snap, digest=digest)
+        except Exception as e:
+            raise UserError(str(e)) from e
         self.changed()
         self.win.status(f"{len(stored)} sticker(s) {how}: {', '.join(c['name'] for c in stored)}"
                         + (f"; {len(missed)} not fitted: {'; '.join(missed)} (Fit marker by hand)" if missed else ""))
@@ -465,6 +491,8 @@ class MarkWorkspace:
         if on and self.face is None:
             raise UserError("choose a face first")
         self.fit_armed = bool(on)
+        if not on:
+            self.refit = None
         self.draw_map()
         self.win.status("Fit marker: click a sticker on the map (the button again to stop)" if on else "")
         self.card_for_selection()
@@ -472,9 +500,16 @@ class MarkWorkspace:
     def fit_marker_at(self, u: float, v: float) -> None:
         s = self.session
         gid, pk = self.face
-        entry = s.fit_marker(gid, u, v, pk)
+        snap, digest = s.snapshot(), s.model.group(gid).digest
+        again = self.refit[1] if self.refit is not None and self.refit[0] == gid else None
+        try:
+            entry = s.fit_marker(gid, u, v, pk, replacing=again)
+        except Exception as e:
+            raise UserError(str(e)) from e
         self.fit_armed = False
-        self._store(gid, [entry], [], "fitted by hand")
+        self.refit = None
+        self._store(gid, [entry], [], "fitted again" if again is not None else "fitted by hand", snap, digest,
+                    replace=again is not None)
 
     # ---------------------------------------------------------------- K4: marker points
 
@@ -483,20 +518,22 @@ class MarkWorkspace:
         if s.open_sid is None:
             raise UserError("open a scan first")
         sid = s.open_sid
+        snap = s.snapshot()
         fp = s.model.doc(sid).fingerprint
         self.win.status(f"measuring the marker points of {sid} (the top of each silver dot) …")
 
         def done(res):
             edits, unmeasurable = res
-            if s.open_sid != sid or s.model.doc(sid).fingerprint != fp:
-                raise UserError("the scan changed meanwhile: Measure marker points again")
-            s.apply_measure(edits)
+            try:
+                s.apply_measure(edits, snap, fp)  # refused for another opening or a changed scan
+            except Exception as e:
+                raise UserError(str(e)) from e
             self.changed()
             self.win.status(f"{sid}: {len(edits)} sticker(s) measured again"
                             + (f"; no marker point for {', '.join(unmeasurable)} (reasons in the table)"
                                if unmeasurable else ""))
 
-        self.win.start_job("mark_measure", lambda _c: s.measure(), done)
+        self.win.start_job("mark_measure", lambda _c: s.measure(snap), done)
 
     # ---------------------------------------------------------------- the table (K3–K5)
 
@@ -605,9 +642,14 @@ class MarkWorkspace:
         self.win.status("the circle removed (Save writes markers.json without it)")
 
     def refit_sticker(self) -> None:
-        """Fit marker again: the circle removed, Fit marker waiting for a click on the map."""
-        self.remove_sticker()
-        self.arm_fit(True)
+        """Fit marker again: Fit marker waits for a click on the map; the new circle replaces this one (keeping its
+        name) only when the fit succeeds — the circle stays as it is until then."""
+        if self.sticker is None:
+            return
+        self.refit = self.sticker
+        self.fit_armed = True
+        self.draw_map()
+        self.win.status("Fit marker again: click the sticker on the map (the circle is replaced when the fit succeeds)")
 
     def toggle_names(self, on: bool) -> None:
         self.names_on = bool(on)
@@ -621,10 +663,38 @@ class MarkWorkspace:
         s = self.session
         if s is None:
             return
-        saved, text = s.save()
-        self.changed()
+        try:
+            saved, text = s.save()
+        except Exception as e:
+            raise UserError(f"not saved: {e}") from e
+        finally:
+            self.changed()  # what is saved now, shown (a part done before a failure included)
         self.win.status(f"saved {', '.join(saved) or 'nothing new'} · {text}")
         self.saved_text = text
+
+    def confirm_close(self, action: str = "Close the window") -> bool:
+        """Unsaved Mark edits: asked before they would be lost (Save / Discard / Cancel), as the old window asks.
+        False: keep everything (cancelled, or Save failed)."""
+        s = self.session
+        if s is None or not s.dirty_sids():
+            return True
+        dirty = s.dirty_sids()
+        box = QMessageBox(QMessageBox.Warning, "Unsaved faces",
+                          f"Unsaved faces in {len(dirty)} scan(s): {', '.join(dirty)}\n\n{action}?",
+                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self.win)
+        box.setDefaultButton(QMessageBox.Save)
+        ans = self.win.run_dialog(box)
+        if ans == QMessageBox.Save:
+            try:
+                self.save()
+            except Exception as e:  # noqa: BLE001 - said; the window stays open with the edits
+                self.win.status(f"error: {e}")
+                return False
+            return True
+        if ans == QMessageBox.Discard:
+            s.model.discard_all()
+            return True
+        return False
 
     # ---------------------------------------------------------------- the card, the 3D view
 
@@ -683,6 +753,8 @@ class MarkWorkspace:
             self.scan_chosen(it)
 
     def draw_3d(self, focus=None) -> None:
+        if not self.visible():  # the 3D view is Register's while Register is shown
+            return
         s = self.session
         v = self.win.view3d
         if s is None or s.open_sid is None:

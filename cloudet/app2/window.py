@@ -330,6 +330,7 @@ class NewWindow(QMainWindow):
                 self.dockset.show_workspace(ws)
             if ws == "register":
                 self.where.setText("Register · registration/")
+                self.view3d.on_pick = None  # Mark's P no longer adds faces
                 if ready and changed:
                     self.reload_registration()  # the top row's solution and frame
                     self.on_tab()
@@ -782,6 +783,9 @@ class NewWindow(QMainWindow):
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.ui.workers import Worker
 
+        if getattr(self, "mark", None) is not None and not self.closed and not self.mark.confirm_close():
+            ev.ignore()  # unsaved Mark edits kept (cancelled)
+            return
         if self.workspace in ("register", "mark") and getattr(self, "_layout_ready", False):
             self.dockset.save(self.workspace)  # the next window opens with this layout
         self.closed = True
