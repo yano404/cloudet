@@ -178,10 +178,12 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.signals.notify(self.signals.project_changed)
 
     def _prepare_view_inputs(self) -> None:
-        if len(self.full_points) and self.base_display_xyz is None:
+        if not self.closed and len(self.full_points) and self.base_display_xyz is None:
             self.groups_panel._ensure_base_display_xyz()
 
     def _sync_view_listeners(self) -> None:
+        if self.closed:
+            return  # a queued display result can arrive after the VTK view has closed
         with self._rendering_held():
             self.render_panel.sync_view()
             self.scans_panel.sync_overlays()
@@ -193,7 +195,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         return self.outer.statusBar()
 
     def status(self, msg):
-        if self.outer.workspace == WS_MARK:
+        if not self.closed and self.outer.workspace == WS_MARK:
             super().status(msg)
 
     def finish_background(self) -> None:
