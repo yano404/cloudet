@@ -698,7 +698,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     fr = w.face_review
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.review_dock.windowTitle() and "not the current" not in w.review_dock.windowTitle()
-    assert "Solution" in fr.head.text() and "d over the whole face" in fr.head.text()
+    assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
     assert w.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
@@ -707,7 +707,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     assert len(big) == 1 and len(big[0][0]) == int((st.look_labels == 0).sum())
     fr.place["alone"].click()
     _wait(qapp, lambda: not w.jobs)
-    assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.text() and fr.rows
+    assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
     assert w.card_table.item(0, 4).text().endswith("µm")
     st.picked_in_3d(st.look_points[st.look_labels == 0][0])  # a coloured face clicked in 3D: its Review
     _wait(qapp, lambda: not w.jobs)

@@ -190,3 +190,22 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qap
     review.zoom_settings.click()
     assert not review.zoom_settings.popup.isVisible()
     assert not window.review_dock.close()
+
+
+def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(window, qapp):
+    from PySide6.QtCore import QPoint, QRect, Qt
+    from PySide6.QtTest import QTest
+
+    window.show()
+    window.dockset.raise_("review")
+    dock = window.review_dock
+    view = window.face_review
+    view._heading = "face A of 8–11 · ICP only = this overlap’s ICP (all its points) · d over the whole face"
+    window.addDockWidget(Qt.RightDockWidgetArea, dock)
+    window.resizeDocks([dock], [275], Qt.Horizontal)
+    QTest.qWait(350)
+    qapp.processEvents()
+    view._update_heading()
+    assert view.head.text().startswith("face A") and "…" in view.head.text()
+    for plot in (view.review.zoom, view.review.proj_plot, view.review.section_plot, view.review.vsection_plot):
+        assert dock.rect().contains(QRect(plot.mapTo(dock, QPoint()), plot.size()))

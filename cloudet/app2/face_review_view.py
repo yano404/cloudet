@@ -5,7 +5,7 @@ joint solution) / "ICP only" (the source placed by this overlap's ICP alone)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 __all__ = ["FaceReviewView"]
 
@@ -20,8 +20,10 @@ class FaceReviewView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(1)
         row = QHBoxLayout()
-        self.head = QLabel("<b>REVIEW</b>")
-        self.head.setWordWrap(True)
+        self._heading = "Review"
+        self.head = QLabel(self._heading)
+        self.head.setTextFormat(Qt.PlainText)
+        self.head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.head, 1)
         self.place = {}
         for key, text, tip in (("joint", "Solution", "Both scans placed by the solution (its name in the line)"),
@@ -35,6 +37,7 @@ class FaceReviewView(QWidget):
             row.addWidget(b)
             self.place[key] = b
         lay.addLayout(row)
+        self._heading_row = row
         self.review = EmbeddedReview(win)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
@@ -60,8 +63,14 @@ class FaceReviewView(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802 (Qt)
         super().resizeEvent(event)
+        self._update_heading()
         if self._dock is not None and self._dock.isFloating():
             self._place(self.win.dockWidgetArea(self._dock))
+
+    def _update_heading(self):
+        button_width = sum(button.sizeHint().width() for button in self.place.values())
+        width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
+        self.head.setText(self.head.fontMetrics().elidedText(self._heading, Qt.ElideRight, width))
 
     def what(self) -> str:
         """What the Review shows, for its dock's title: "face A of 8–11"."""
@@ -87,8 +96,9 @@ class FaceReviewView(QWidget):
         pair = f"{look.source.replace('scan_', '')}–{look.target.replace('scan_', '')}"
         placed = (f"Solution {solution}" if placement == "joint" else "ICP only = this overlap's ICP (all its points)")
         title = f"face {LABELS[face_index]} of {pair} · {placed} · d over the whole face"
-        self.head.setText(f"<b>REVIEW</b> · {title}")
-        self.head.setToolTip(f"face {LABELS[face_index]}: {face_hint(f, Tt)}\n{what}\n"
+        self._heading = title
+        self._update_heading()
+        self.head.setToolTip(f"{title}\nface {LABELS[face_index]}: {face_hint(f, Tt)}\n{what}\n"
                              + ("both scans placed by the solution" if placement == "joint" else
                                 f"the source placed by this overlap's ICP (one transform from all the points the ICP "
                                 f"used, not fitted to this face), the target as solution {solution}")
