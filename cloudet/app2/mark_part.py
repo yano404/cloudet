@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2 import docks
-from cloudet.app2.mark_face import MarkFace
+from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
 from cloudet.project import load_manifest, load_settings
@@ -18,7 +18,6 @@ from cloudet.registration.files import load_registration
 from cloudet.registration.scans import ScanSet, load_scans
 from cloudet.ui.app_common import AppCommonMixin, _InputGate
 from cloudet.ui.edit_state import EditStateMixin
-from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.frame_panel import FramePanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.render_panel import RenderPanel
@@ -104,6 +103,10 @@ class _MarkScans(MultiScanPanel):
         super()._markers_fill()
         self._filter_scan_rows()
 
+    def _markers_refresh(self, *, reload_disk=False, clouds=True):
+        super()._markers_refresh(reload_disk=reload_disk, clouds=clouds)
+        self.win.uv_panel.refresh_markers()
+
     def _filter_scan_rows(self) -> None:
         if self.mk_table is None:
             return
@@ -127,6 +130,7 @@ class _FacePane(QWidget):
         body.removeWidget(caption)
         content.findChild(QLabel, "sectionTitle").hide()
         panel.add_display_settings(content)
+        panel.add_marker_controls(content)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 4, 6, 4)
@@ -238,7 +242,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self)
         self.uv_panel = MarkFace(self)
-        self.feature_panel = CircularFeaturePanel(self)
+        self.feature_panel = MarkFeatures(self)
         self.scans_panel = _MarkScans(self)
         self.reduction_panel = _Reduction()
         self.measure_panel = _Measure()

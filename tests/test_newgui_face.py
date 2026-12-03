@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from test_newgui import _photo_project
+from test_newgui import _photo_project, _wait
 from test_newgui_mark_port import mark_window, qapp  # noqa: F401 - fixtures
 
 
@@ -71,3 +71,86 @@ def test_display_gear_commits_bin_once_and_matches_legacy_map(mark_window, qapp,
         old.model.discard_all()
         old.close()
         qapp.processEvents()
+
+
+def map_pos(panel, u, v):
+    from PySide6.QtCore import QPointF
+
+    view = panel.win._uv_plot.getViewBox()
+    return panel._uv_glw.mapFromScene(view.mapViewToScene(QPointF(u, v)))
+
+
+def drag_region(panel, start, end):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    viewport = panel._uv_glw.viewport()
+    a, b = map_pos(panel, *start), map_pos(panel, *end)
+    for kind, point, button, pressed in (
+        (QEvent.MouseButtonPress, a, Qt.LeftButton, Qt.LeftButton),
+        (QEvent.MouseMove, (a + b) / 2, Qt.NoButton, Qt.LeftButton),
+        (QEvent.MouseMove, b, Qt.NoButton, Qt.LeftButton),
+        (QEvent.MouseButtonRelease, b, Qt.LeftButton, Qt.NoButton),
+    ):
+        event = QMouseEvent(kind, QPointF(point), QPointF(viewport.mapToGlobal(point)),
+                            button, pressed, Qt.ControlModifier)
+        QApplication.sendEvent(viewport, event)
+
+
+def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+
+    host = mark_window.mark_host
+    face = host.uv_panel
+
+    def circle(i, name, location, sigma, *, plane=0):
+        return {"circle_index": i, "name": name, "center": [1000, *location], "normal": [1, 0, 0],
+                "diameter_mm": 20.32, "status": "ok", "n_points": 100, "support_plane_index": plane,
+                "reasons": ["circular_feature"], "feature_quality": {"center_sigma_mm": sigma}}
+
+    gid = fitted_face(host, [circle(0, "Low", (40, 45), .004), circle(1, "High", (85, 80), .105),
+                             circle(2, "Missing", (120, 100), None), circle(3, "Other face", (80, 40), .2, plane=1)])
+    qapp.processEvents()
+    table = face.face_markers
+    table.sortItems(2, Qt.DescendingOrder)
+    assert [table.item(i, 2).text() for i in range(table.rowCount())] == ["105", "< 10", "—"]
+    assert table.item(0, 3).text() == "Warning" and table.item(0, 3).toolTip()
+    table.selectRow(0)
+    assert (host._tree_focus, host._active_circle_index) == ("circle", 1)
+    marker = next(m for m in table.markers if m.index == 0)
+    QTest.mouseClick(face._uv_glw.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    assert host._active_circle_index == 0 and table.highlight.isVisible()
+    assert table.item(table.currentRow(), 0).text() == "Low"
+
+    calls = []
+    monkeypatch.setattr(face, "_fit_marker_at_click", lambda u, v: calls.append((u, v)))
+    face.uv_fit_circle_btn.click()
+    QTest.mouseClick(face._uv_glw.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    assert len(calls) == 1 and not face.uv_fit_circle_btn.isChecked()
+
+    scan_rows = host.scans_panel._mk_rows[0]
+    next(r for r in scan_rows if r.group_id == gid and r.circle_index == 0).export_name = "Saved name"
+    face.refresh_markers()
+    assert table.item(table.currentRow(), 0).text() == "Low → Saved name"
+    table.editItem(table.item(table.currentRow(), 0))
+    edit = table.findChild(QLineEdit)
+    assert edit.text() == "Low"
+    edit.setText("Renamed")
+    QTest.keyClick(edit, Qt.Key_Return)
+    _wait(qapp, lambda: table.item(table.currentRow(), 0).text() == "Renamed", timeout=2)
+    host.groups_panel._delete_circles([(gid, 0)])
+    assert {table.item(i, 0).text() for i in range(table.rowCount())} == {"High", "Missing"}
+
+
+def test_region_drag_opens_refit_without_scrolling_the_map(mark_window, qapp):
+    face = mark_window.mark_host.uv_panel
+    fitted_face(mark_window.mark_host)
+    qapp.processEvents()
+    assert not face.refit_card.isChecked()
+    drag_region(face, (-25, -25), (25, 25))
+    assert face.refit_card.isChecked() and face.uv_refit_btn.isEnabled()
+    face.uv_clear_rect_btn.click()
+    assert not face.refit_card.isChecked() and not face.uv_refit_btn.isEnabled()
