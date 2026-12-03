@@ -47,6 +47,8 @@ class FaceReviewView(QWidget):
     def attach_dock(self, dock) -> None:
         """Use the old Review's arrangement for each dock position."""
         self._dock = dock
+        dock.dockLocationChanged.connect(self.review.dismiss_settings)
+        dock.topLevelChanged.connect(self.review.dismiss_settings)
         dock.dockLocationChanged.connect(self._place)
         dock.topLevelChanged.connect(lambda _floating: self._place(self.win.dockWidgetArea(dock)))
         self._place(self.win.dockWidgetArea(dock))

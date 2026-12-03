@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from test_newgui import _photo_project, _wait
+from test_newgui import _photo_project, _wait, window  # noqa: F401 - fixture
 from test_newgui_mark_port import mark_window, qapp  # noqa: F401 - fixtures
 
 
@@ -154,3 +154,39 @@ def test_region_drag_opens_refit_without_scrolling_the_map(mark_window, qapp):
     assert face.refit_card.isChecked() and face.uv_refit_btn.isEnabled()
     face.uv_clear_rect_btn.click()
     assert not face.refit_card.isChecked() and not face.uv_refit_btn.isEnabled()
+
+
+def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qapp):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.show()
+    window.dockset.raise_("review")
+    qapp.processEvents()
+    review = window.face_review.review
+    for gear in (review.map_settings, review.section_settings, review.zoom_settings):
+        gear.click()
+        assert gear.popup.isVisible()
+        QTest.mouseClick(gear.popup, Qt.LeftButton, pos=QPoint(-4, -4))
+        assert not gear.popup.isVisible()
+
+    review.map_settings.click()
+    review.map_combo.setCurrentIndex(review.map_combo.findData("gaps"))
+    assert review.map_mode == "gaps"
+    window.review_dock.setFloating(True)
+    qapp.processEvents()
+    assert not review.map_settings.popup.isVisible()
+    review.section_settings.click()
+    review.band_spin.setValue(2.5)
+    review.smooth_spin.setValue(8.)
+    assert (review.band_mm, review.smooth_mm) == (2.5, 8.)
+    window.review_dock.setFloating(False)
+    window.addDockWidget(Qt.RightDockWidgetArea, window.review_dock)
+    qapp.processEvents()
+    assert not review.section_settings.popup.isVisible()
+    review.zoom_settings.click()
+    review.k_combo.setCurrentIndex(0)
+    assert review.k == review.k_combo.currentData()
+    review.zoom_settings.click()
+    assert not review.zoom_settings.popup.isVisible()
+    assert not window.review_dock.close()

@@ -171,9 +171,12 @@ class MarkWorkspace(WorkspacePanel):
             dock.setFeatures(dock.features() | QDockWidget.DockWidgetClosable)
         self.make_docks_scrollable()
         face = self.win.uv_dock
-        if self.win.uv_panel._uv_glw is not None:
+        panel = self.win.uv_panel
+        if panel._uv_glw is not None:
             controls = face.widget()
-            face.setWidget(_FacePane(self.win.uv_panel, controls))
+            face.setWidget(_FacePane(panel, controls))
+            face.dockLocationChanged.connect(panel.display_settings.popup.hide)
+            face.topLevelChanged.connect(panel.display_settings.popup.hide)
             controls.show()
         self._ws_arrange()
 

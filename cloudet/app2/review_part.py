@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
 
+from cloudet.app2.plot_settings import PlotSettings
 from cloudet.ui.review_panel import ReviewPanel
 
 __all__ = ["EmbeddedReview"]
@@ -77,34 +78,6 @@ class _Host:
         self.newwin.status(msg)
 
 
-class _ReviewControls(QWidget):
-    """Keep the original controls, wrapping related controls together in narrow docks."""
-
-    def __init__(self, row, split_at: int):
-        super().__init__(row)
-        strip = row.layout()
-        self.groups = [QHBoxLayout(), QHBoxLayout()]
-        for group in self.groups:
-            group.setSpacing(strip.spacing())
-        for i in range(strip.count()):
-            self.groups[int(i >= split_at)].addItem(strip.takeAt(0))
-        self.flow = QBoxLayout(QBoxLayout.LeftToRight, self)
-        self.flow.setContentsMargins(0, 0, 0, 0)
-        self.flow.setSpacing(strip.spacing())
-        for group in self.groups:
-            self.flow.addLayout(group)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        strip.addWidget(self)
-
-    def resizeEvent(self, event):  # noqa: N802 (Qt)
-        needed = sum(group.minimumSize().width() for group in self.groups) + self.flow.spacing()
-        direction = QBoxLayout.LeftToRight if event.size().width() >= needed else QBoxLayout.TopToBottom
-        if direction != self.flow.direction():
-            self.flow.setDirection(direction)
-            self.updateGeometry()
-        super().resizeEvent(event)
-
-
 class EmbeddedReview(ReviewPanel):
     """The Review of one face of an overlap: :meth:`show` with the face, the two scans' gaps and how to put a
     point (u, v) of the face in the registered frame (a plane's, or a cylinder unrolled)."""
@@ -121,8 +94,40 @@ class EmbeddedReview(ReviewPanel):
 
         render_while_visible(self.zoom)
         self.pick_row.hide()  # the overlap already supplies the face and its scan names
-        _ReviewControls(self.zoom_controls, split_at=3)
-        _ReviewControls(self.map_controls, split_at=7)
+        self._build_settings_gears()
+
+    def _build_settings_gears(self):
+        zoom = QFormLayout()
+        zoom.addRow("Height scale", self.k_combo)
+        zoom.addRow(self.planes_cb)
+        zoom.addRow("Grid spacing", self.step_combo)
+        self.bins_cb.setText("Bin medians")
+        zoom.addRow(self.bins_cb)
+        # The VTK widget can have a native surface. Keep the gear in its
+        # top-right header so Qt does not have to stack a widget over it.
+        self.zoom_settings = PlotSettings(self.zoom_controls, "Zoom display", zoom, overlay=False)
+        header = self.zoom_controls.layout()
+        self._remove_control_labels(self.zoom_controls)
+        header.addWidget(self.zoom_settings)
+
+        projection = QFormLayout()
+        projection.addRow("Show", self.map_combo)
+        self.map_settings = PlotSettings(self.proj_plot, "Map display", projection)
+        sections = QFormLayout()
+        sections.addRow("Band ±", self.band_spin)
+        sections.addRow("Median length", self.smooth_spin)
+        self.section_settings = PlotSettings(self.section_plot, "Section display (u and v)", sections)
+        self._remove_control_labels(self.map_controls)
+
+    @staticmethod
+    def _remove_control_labels(row):
+        for label in row.findChildren(QLabel):
+            label.hide()
+            label.deleteLater()
+
+    def dismiss_settings(self, *_):
+        for gear in (self.zoom_settings, self.map_settings, self.section_settings):
+            gear.popup.hide()
 
     def _build_zoom_column(self):
         column = super()._build_zoom_column()
