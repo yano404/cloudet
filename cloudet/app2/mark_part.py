@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2 import docks
+from cloudet.app2.mark_display import MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
@@ -22,7 +23,6 @@ from cloudet.ui.frame_panel import FramePanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.render_panel import RenderPanel
 from cloudet.ui.scans_panel import MARKER_COLUMNS, MultiScanPanel
-from cloudet.ui.settings_panel import SettingsPanel
 from cloudet.ui.workspace import WS_MARK
 from cloudet.ui.workspace_panel import WorkspacePanel
 
@@ -241,7 +241,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._project_menubar.setNativeMenuBar(False)
         self._project_menubar.hide()
         self.groups_panel = GroupsPanel(self)
-        self.settings_panel = SettingsPanel(self)
+        self.settings_panel = MarkDisplay(self)
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self)
         self.uv_panel = MarkFace(self)
@@ -276,7 +276,9 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.plotter = make_embedded_vtk_view(central)
         render_while_visible(self.plotter)
         self._install_render_hold()
-        layout.addWidget(self.plotter)
+        plot_header = QWidget()
+        layout.addWidget(plot_header)
+        layout.addWidget(self.plotter, 1)
         self.setCentralWidget(central)
         self.plotter.set_background("white")
         self.frame_panel._axes_widget = self.plotter.add_axes()
@@ -290,6 +292,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         )
 
         self.groups_panel._build_dock()
+        self.settings_panel.move_point_sizes(plot_header)
         self.uv_panel._build_uv_dock()
         uv = self.uv_panel._uv_glw
         self._face_key_targets = (uv, uv.viewport()) if uv is not None else ()

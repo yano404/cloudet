@@ -3,9 +3,36 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from test_newgui import _photo_project, _wait, window  # noqa: F401 - fixture
-from test_newgui_mark_port import mark_window, qapp  # noqa: F401 - fixtures
+from test_newgui import _photo_project, _wait, qapp  # noqa: F401 - fixture
+
+
+def delete_window(window):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(window, QEvent.DeferredDelete)
+
+
+@pytest.fixture
+def window(qapp, tmp_path):
+    from cloudet.app2.window import NewWindow
+
+    win = NewWindow(_photo_project(tmp_path))
+    win.raise_errors = True
+    yield win
+    win.close()
+    delete_window(win)
+
+
+@pytest.fixture
+def mark_window(window, qapp):
+    window.show()
+    window.set_workspace("mark")
+    qapp.processEvents()
+    yield window
+    window.mark_host.model.discard_all()
 
 
 def fitted_face(host, circles=()):
@@ -70,6 +97,7 @@ def test_display_gear_commits_bin_once_and_matches_legacy_map(mark_window, qapp,
     finally:
         old.model.discard_all()
         old.close()
+        delete_window(old)
         qapp.processEvents()
 
 
@@ -209,3 +237,21 @@ def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(window, qapp
     assert view.head.text().startswith("face A") and "…" in view.head.text()
     for plot in (view.review.zoom, view.review.proj_plot, view.review.section_plot, view.review.vsection_plot):
         assert dock.rect().contains(QRect(plot.mapTo(dock, QPoint()), plot.size()))
+
+
+def test_mark_3d_gear_applies_only_point_sizes(mark_window, qapp):
+    host = mark_window.mark_host
+    settings = host.settings_panel
+    old_detection = host.settings.detection
+    old_size = settings.s_ptsize.value()
+    settings.s_radius.setValue(settings.s_radius.value() + 1.)
+    settings.plot_settings.click()
+    assert settings.plot_settings.popup.isVisible()
+    assert settings.plot_settings.popup.isAncestorOf(settings.s_ptsize)
+    assert host.groups_dock.isAncestorOf(settings.s_radius)
+    settings.s_ptsize.setValue(old_size + .5)
+    qapp.processEvents()
+    assert host.settings.detection == old_detection
+    assert host.settings.view.base_point_size == settings._read_form_view().base_point_size == old_size + .5
+    mark_window.set_workspace("register")
+    assert not settings.plot_settings.popup.isVisible()
