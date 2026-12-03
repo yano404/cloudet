@@ -277,7 +277,7 @@ def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_win
     new = win.mark_host
     try:
         for panel in ("groups_panel", "settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel"):
-            assert type(getattr(new, panel)) is type(getattr(old, panel))
+            assert isinstance(getattr(new, panel), type(getattr(old, panel)))
         assert isinstance(new.scans_panel, MultiScanPanel)
         assert (new.browser_dock.windowTitle(), new.uv_dock.windowTitle()) == (
             old.browser_dock.windowTitle(), old.uv_dock.windowTitle(),
@@ -289,9 +289,14 @@ def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_win
 
         for attr in ("browser_dock", "uv_dock", "markers_dock"):
             visible_only = attr == "browser_dock"  # the old Browser also contains its other workspaces
-            assert buttons(getattr(new, attr), visible_only=visible_only) == buttons(
-                getattr(old, attr), visible_only=visible_only,
-            )
+            legacy = buttons(getattr(old, attr), visible_only=visible_only)
+            if attr == "uv_dock":
+                legacy.remove("Apply display")
+            actual = buttons(getattr(new, attr), visible_only=visible_only)
+            if attr == "uv_dock" and "Apply display" in actual:
+                assert new.uv_panel.uv_apply_display_btn.isHidden()  # pending Qt deletion
+                actual.remove("Apply display")
+            assert actual == legacy
         for host in (old, new):
             tabs = host.browser_dock.findChild(QTabWidget)
             assert [tabs.tabText(i) for i in range(tabs.count())] == ["Groups", "Settings"]

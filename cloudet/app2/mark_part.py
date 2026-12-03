@@ -5,11 +5,12 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox, QSplitter, QToolButton,
+    QApplication, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox, QSplitter,
     QTreeWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.app2 import docks
+from cloudet.app2.mark_face import MarkFace
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
 from cloudet.project import load_manifest, load_settings
@@ -23,7 +24,6 @@ from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.render_panel import RenderPanel
 from cloudet.ui.scans_panel import MARKER_COLUMNS, MultiScanPanel
 from cloudet.ui.settings_panel import SettingsPanel
-from cloudet.ui.uv_panel import UvPanel
 from cloudet.ui.workspace import WS_MARK
 from cloudet.ui.workspace_panel import WorkspacePanel
 
@@ -126,13 +126,7 @@ class _FacePane(QWidget):
         body.removeWidget(plot)
         body.removeWidget(caption)
         content.findChild(QLabel, "sectionTitle").hide()
-        for toggle in content.findChildren(QToolButton, "sectionTitle"):
-            if toggle.text() == "DISPLAY":
-                toggle.setChecked(False)
-            elif toggle.text() == "SELECTION":
-                hint = toggle.parentWidget().findChild(QLabel, "muted")
-                hint.setToolTip(hint.text())
-                hint.setText("Cmd/Ctrl+drag to select on the map.")
+        panel.add_display_settings(content)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 4, 6, 4)
@@ -243,7 +237,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.settings_panel = SettingsPanel(self)
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self)
-        self.uv_panel = UvPanel(self)
+        self.uv_panel = MarkFace(self)
         self.feature_panel = CircularFeaturePanel(self)
         self.scans_panel = _MarkScans(self)
         self.reduction_panel = _Reduction()
@@ -359,6 +353,8 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._cylinder_escape.setEnabled(self.outer.workspace == WS_MARK and not in_face)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if self.uv_panel.display_key(watched, event):
+            return True
         if (watched in getattr(self, "_face_key_targets", ()) and self.outer.workspace == WS_MARK
                 and self.uv_panel.uv_fit_circle_btn.isChecked()
                 and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape):
