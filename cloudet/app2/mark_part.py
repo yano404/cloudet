@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox, QSplitter,
+    QApplication, QBoxLayout, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox,
     QTreeWidget, QVBoxLayout, QWidget,
 )
 
@@ -161,41 +161,40 @@ class _MarkScans(MultiScanPanel):
 
 
 class _FacePane(QWidget):
-    """Keep the old Face plot outside the controls' scroll area."""
+    """Give remaining space to the plots after placing the Face controls."""
 
     def __init__(self, panel, controls):
         super().__init__()
-        content = controls.widget()
-        body = content.layout()
+        body = controls.layout()
         plot, caption = panel._uv_glw, panel.uv_meta_label
         body.removeWidget(plot)
         body.removeWidget(caption)
-        content.findChild(QLabel, "sectionTitle").hide()
-        panel.add_display_settings(content)
-        panel.add_marker_controls(content)
+        controls.findChild(QLabel, "sectionTitle").hide()
+        panel.add_display_settings(controls)
+        panel.add_marker_controls(controls)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.addWidget(caption)
-        self.split = QSplitter(Qt.Vertical)
-        self._sized = False
-        self.split.setChildrenCollapsible(False)
-        self.split.addWidget(plot)
-        self.split.addWidget(controls)
-        self.split.setStretchFactor(0, 2)
-        self.split.setStretchFactor(1, 1)
-        controls.setMinimumHeight(100)
-        layout.addWidget(self.split, 1)
+        plots = QWidget(self)
+        plot_layout = QVBoxLayout(plots)
+        plot_layout.setContentsMargins(0, 0, 0, 0)
+        plot_layout.setSpacing(2)
+        plot_layout.addWidget(plot, 1)
+        plot_layout.addWidget(caption)
+        plot.setMinimumHeight(130)
+        plot.setMinimumWidth(230)
+        plot.ci.layout.setRowStretchFactor(0, 5)
+        plot.ci.layout.setRowStretchFactor(1, 2)
+
+        self.body = QBoxLayout(QBoxLayout.TopToBottom, self)
+        self.body.setContentsMargins(6, 4, 6, 4)
+        self.body.setSpacing(4)
+        self.body.addWidget(plots, 1)
+        self.body.addWidget(controls)
 
     def resizeEvent(self, event):  # noqa: N802 (Qt)
         size = event.size()
-        horizontal = size.width() >= max(700, size.height())
-        orientation = Qt.Horizontal if horizontal else Qt.Vertical
-        if not self._sized or orientation != self.split.orientation():
-            self.split.setOrientation(orientation)
-            span = size.width() if horizontal else size.height()
-            self.split.setSizes([round(span * 0.58), round(span * 0.42)])
-            self._sized = True
+        direction = QBoxLayout.LeftToRight if size.width() >= max(700, size.height()) else QBoxLayout.TopToBottom
+        if direction != self.body.direction():
+            self.body.setDirection(direction)
         super().resizeEvent(event)
 
 
@@ -211,7 +210,6 @@ class MarkWorkspace(WorkspacePanel):
             # The Face and Markers docks contain Qt plots and tables. The
             # native VTK view is in the centre and stays there when they close.
             dock.setFeatures(dock.features() | QDockWidget.DockWidgetClosable)
-        self.make_docks_scrollable()
         face = self.win.uv_dock
         panel = self.win.uv_panel
         if panel._uv_glw is not None:
@@ -220,6 +218,15 @@ class MarkWorkspace(WorkspacePanel):
             face.dockLocationChanged.connect(panel.display_settings.popup.hide)
             face.topLevelChanged.connect(panel.display_settings.popup.hide)
             controls.show()
+        # Face has its own sizing rules. Only wrap the Browser in a scroll area.
+        from PySide6.QtWidgets import QFrame, QScrollArea
+
+        browser = self.win.browser_dock
+        scroll = QScrollArea()
+        scroll.setWidget(browser.widget())
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        browser.setWidget(scroll)
 
     def _ws_arrange(self) -> None:
         win = self.win
@@ -316,7 +323,8 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._uv_view = None
         self.closed = False
 
-        central = QWidget()
+        central = QWidget(self)
+        self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         self.plotter = make_embedded_vtk_view(central)
@@ -325,7 +333,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         plot_header = QWidget()
         layout.addWidget(plot_header)
         layout.addWidget(self.plotter, 1)
-        self.setCentralWidget(central)
         self.plotter.set_background("white")
         self.frame_panel._axes_widget = self.plotter.add_axes()
         self.frame_panel._axes_widget.SetViewport(0.0, 0.0, 0.2, 0.2)

@@ -1,7 +1,7 @@
 """Adapters for the reused Face map and marker controls in the Mark workspace."""
 
 from PySide6.QtCore import QEvent, QTimer, Qt
-from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QToolButton
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
 from shiboken6 import isValid
 
 from cloudet.app2.face_markers import FaceMarkers
@@ -21,9 +21,9 @@ class MarkFeatures(CircularFeaturePanel):
 
 
 class MarkFace(UvPanel):
-    refit_card = None
+    region_hint = None
     face_markers = None
-    _region_selected = False
+
     def add_display_settings(self, content):
         display = next(b.parentWidget() for b in content.findChildren(QToolButton, "sectionTitle")
                        if b.text() == "DISPLAY")
@@ -47,24 +47,59 @@ class MarkFace(UvPanel):
         self.uv_range_spin.valueChanged.connect(self._range_changed)
 
     def add_marker_controls(self, content):
-        self.refit_card = next(b for b in content.findChildren(QToolButton, "sectionTitle")
-                               if b.text() == "SELECTION")
-        self.refit_card.setText("REFIT A REGION")
-        self.refit_card.setToolTip("Cmd/Ctrl+drag on the map to select a region.")
-        refit = self.uv_refit_btn.parentWidget().layout()
-        hint = refit.itemAt(0).widget()
+        title = next(b for b in content.findChildren(QToolButton, "sectionTitle") if b.text() == "SELECTION")
+        title.setText("FIT")
+        body = self.uv_refit_btn.parentWidget().layout()
+        hint = body.takeAt(0).widget()
         hint.hide()
-        card, marker_controls = make_collapsible_card("MARKERS ON THIS FACE")
+        hint.deleteLater()
+        old_actions = body.takeAt(0)
         settings = QHBoxLayout()
-        settings.addItem(refit.takeAt(2))  # Φ
-        settings.addItem(refit.takeAt(2))  # step h
-        marker_controls.addLayout(settings)
-        marker_controls.addItem(refit.takeAt(2))  # Fit marker, Detect on face
+        settings.addItem(body.takeAt(0))  # Φ
+        settings.addItem(body.takeAt(0))  # step h
+        marker_actions = body.itemAt(0).layout()
+        detect = self.win.feature_panel.feat_detect_btn
+        marker_actions.removeWidget(detect)
+        marker_actions.insertWidget(0, detect)
+        body.insertLayout(0, settings)
+
+        self.uv_fit_circle_btn.setToolTip("Press, then click near a marker centre on the map. Esc cancels.")
+        self.uv_refit_btn.setText("Fit plane in region")
+        self.uv_refit_btn.setToolTip("Fit a plane to the points in the region. The original plane is kept.")
+        self.uv_clear_rect_btn.setText("Clear region")
+        self.uv_clear_rect_btn.setToolTip("Clear the selected region.")
+        self.uv_clear_refit_btn.setText("Undo plane in region")
+        self.uv_clear_refit_btn.setToolTip("Remove the last plane fitted in a region and return to the previous plane.")
+
+        self.region_hint = QLabel()
+        self.region_hint.setObjectName("muted")
+        body.addWidget(self.region_hint)
+        self.fit_region_btn = QPushButton("Fit marker in region")
+        self.fit_region_btn.setToolTip("Fit the marker rim using only points in the selected region.")
+        self.fit_region_btn.clicked.connect(lambda: self.win.guard(self._fit_circle_uv_selection))
+        self.region_actions = QWidget()
+        self.region_actions.setLayout(old_actions)
+        for button in (self.uv_refit_btn, self.uv_clear_rect_btn, self.uv_clear_refit_btn):
+            old_actions.removeWidget(button)
+        old_actions.setContentsMargins(0, 0, 0, 0)
+        old_actions.addWidget(self.fit_region_btn)
+        old_actions.addWidget(self.uv_refit_btn)
+        body.addWidget(self.region_actions)
+        self.region_clear_actions = QWidget()
+        clear_actions = QHBoxLayout(self.region_clear_actions)
+        clear_actions.setContentsMargins(0, 0, 0, 0)
+        clear_actions.addWidget(self.uv_clear_rect_btn)
+        clear_actions.addWidget(self.uv_clear_refit_btn)
+        clear_actions.addStretch()
+        body.addWidget(self.region_clear_actions)
+
+        card, marker_controls = make_collapsible_card("MARKERS ON THIS FACE")
         self.face_markers = FaceMarkers(self)
-        marker_controls.addWidget(self.face_markers, 1)
-        body = content.layout()
-        body.insertWidget(body.indexOf(self.refit_card.parentWidget()), card, 1)
-        self.refit_card.setChecked(False)
+        marker_controls.addWidget(self.face_markers)
+        content.layout().addWidget(card)
+        content.layout().setContentsMargins(0, 0, 0, 0)
+        content.layout().setSpacing(4)
+        self._sync_fit_controls()
 
     def show_uv_for_selection(self):
         super().show_uv_for_selection()
@@ -81,16 +116,62 @@ class MarkFace(UvPanel):
 
     def _clear_uv_plot(self, *args, **kwargs):
         super()._clear_uv_plot(*args, **kwargs)
-        self._show_region_card(False)
+        self._sync_uv_action_buttons()
 
     def _sync_uv_action_buttons(self):
+        waiting = self.uv_fit_circle_btn.isChecked()
         super()._sync_uv_action_buttons()
-        self._show_region_card(self._uv_current and self._uv_rect is not None)
+        if waiting and self.uv_fit_circle_btn.isEnabled():
+            self.uv_fit_circle_btn.setChecked(True)
+        self._sync_fit_controls()
 
-    def _show_region_card(self, selected):
-        if self.refit_card is not None and selected != self._region_selected:
-            self.refit_card.setChecked(selected)
-        self._region_selected = selected
+    def _sync_fit_controls(self):
+        if self.region_hint is None:
+            return
+        selected = self._uv_current and self._uv_rect is not None
+        undo = self.uv_clear_refit_btn.isEnabled()
+        self.region_actions.setVisible(selected)
+        self.region_clear_actions.setVisible(selected or undo)
+        self.uv_clear_rect_btn.setVisible(selected)
+        self.uv_clear_refit_btn.setVisible(undo)
+        self.fit_region_btn.setEnabled(self.uv_fit_circle_btn.isEnabled())
+        if selected:
+            u0, u1, v0, v1 = self._uv_rect
+            hist = (self.win._uv_view or {}).get("hist")
+            count = int(hist["n_used"]) if hist else 0
+            text = f"{abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {count:,} points"
+        else:
+            text = "Cmd/Ctrl+drag on the map: a region"
+        self.region_hint.setText(text)
+
+    def _refresh_uv_hist_panel(self):
+        super()._refresh_uv_hist_panel()
+        self._sync_fit_controls()
+
+    def _uv_meta_text(self, *, title, uv, mad_um, status, hist, plane_entry=None):
+        return f"{uv['n_used']:,} pts · base MAD {mad_um:.0f} µm · {status}"
+
+    def _on_fit_marker_pressed(self):
+        if self.uv_fit_circle_btn.isChecked():
+            self.win.status("Fit marker: click a sticker on the u–v map (Esc to cancel)")
+        else:
+            self.win.status("Fit marker cancelled")
+
+    def _refit_uv_selection(self):
+        previous = self.active_plane_entry()
+        region = self._uv_rect
+        super()._refit_uv_selection()
+        current = self.active_plane_entry()
+        if current is not None and current is not previous and region is not None:
+            self._apply_uv_rect(*region)
+
+    def _clear_uv_rect(self):
+        plane = self.active_plane_entry()
+        if plane is not None and "selection_refit" in (plane.get("reasons") or ()):
+            source = self.find_plane(self.win.active_group(), plane.get("source_plane_index", 0))
+            if source is not None and self.win.aux_peek(source).get("uv_rect") == self._uv_rect:
+                self.win.aux(source)["uv_rect"] = None
+        super()._clear_uv_rect()
 
     def _uv_bin_mm_value(self):
         if hasattr(self, "_display_bin"):
