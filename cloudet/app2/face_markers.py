@@ -7,7 +7,8 @@ import numpy as np
 from PySide6.QtCore import QRectF, QSignalBlocker, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
+    QTableWidgetItem,
 )
 
 from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
@@ -158,6 +159,7 @@ class FaceMarkers(QTableWidget):
         self.sortByColumn(_NAME_COLUMN, Qt.AscendingOrder)
         self.itemSelectionChanged.connect(self._select_row)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self._resize_to_rows()
 
         import pyqtgraph as pg
@@ -169,12 +171,15 @@ class FaceMarkers(QTableWidget):
         self.host._uv_plot.addItem(self.highlight, ignoreBounds=True)
 
     def sizeHint(self):  # noqa: N802 (Qt)
-        return QSize(320, self.minimumHeight())
+        return QSize(320, self.maximumHeight())
 
     def _resize_to_rows(self):
-        visible = max(3, min(8, self.rowCount()))
-        self.setFixedHeight(self.horizontalHeader().sizeHint().height()
-                            + 2 * self.frameWidth() + visible * self.verticalHeader().defaultSectionSize())
+        header = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth()
+        row_height = self.verticalHeader().defaultSectionSize()
+        preferred_rows = max(3, min(8, self.rowCount()))
+        self.setMinimumHeight(header + 3 * row_height)
+        self.setMaximumHeight(header + preferred_rows * row_height)
+        self.updateGeometry()
 
     def _current_markers(self):
         host = self.host

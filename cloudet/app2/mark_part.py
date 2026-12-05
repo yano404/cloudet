@@ -194,9 +194,13 @@ class _FacePane(QWidget):
         caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         plot_layout.addWidget(caption)
         plots.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        controls.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        plot.setMinimumHeight(120)
+        controls.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        plot.setMinimumHeight(250)
         plot.setMinimumWidth(230)
+        panel.win._uv_plot.getViewBox().setMinimumHeight(55)
+        panel._hist_plot.getViewBox().setMinimumHeight(25)
+        plot.ci.layout.setContentsMargins(4, 4, 4, 4)
+        plot.ci.layout.setSpacing(4)
         plot.ci.layout.setRowStretchFactor(0, 5)
         plot.ci.layout.setRowStretchFactor(1, 2)
 
@@ -358,7 +362,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         layout.addWidget(self.plotter, 1)
         self.plotter.set_background("white")
         self.frame_panel._axes_widget = self.plotter.add_axes()
-        self.frame_panel._axes_widget.SetViewport(0.0, 0.0, 0.2, 0.2)
         self.plotter.enable_point_picking(
             callback=self.groups_panel._on_pick,
             show_message=False,
