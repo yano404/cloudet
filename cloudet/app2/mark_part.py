@@ -84,7 +84,49 @@ class _ProjectListener:
     sync_project = _ignore
 
 
+class _MarkFrame(FramePanel):
+    def _refresh_frame_overlay(self) -> None:
+        """The workspace header names the coordinate frame."""
+
+
 class _MarkScans(MultiScanPanel):
+    def __init__(self, win):
+        super().__init__(win)
+        self._scan_cameras = {}
+
+    def _ms_switch_now(self, sid, *, load_cloud):
+        host = self.win
+        previous = host.open_scan
+        if previous != sid:
+            camera = self._ms_camera()
+            if previous is not None and camera is not None:
+                self._scan_cameras[previous] = camera
+            groups = host.groups_panel
+            groups._pick_layers = []
+            groups._pick_layer_i = 0
+            groups._update_depth_controls()
+            groups._clear_cylinder_seeds(silent=True)
+            host.feature_panel._clear_feature_candidates()
+            host.feature_panel._feat_cloud_cache = None
+            host.uv_panel.uv_fit_circle_btn.setChecked(False)
+            host.render_panel._clear_active_plane_bbox()
+            host.render_panel._box_key = None
+        super()._ms_switch_now(sid, load_cloud=load_cloud)
+
+    def _ms_set_camera(self, _previous_camera):
+        host = self.win
+        if not len(host.full_points):
+            return
+        camera = self._scan_cameras.get(host.open_scan)
+        if camera is not None:
+            super()._ms_set_camera(camera)
+        else:
+            plotter = host.plotter
+            base = plotter.actors.get("base")
+            if base is not None:
+                plotter.camera_position = plotter.get_default_cam_pos()
+                plotter.renderer.reset_camera(bounds=base.GetBounds())
+
     def _markers_build_filter_row(self):
         row = super()._markers_build_filter_row()
         self.all_scans = QCheckBox("all scans")
@@ -178,7 +220,6 @@ class MarkWorkspace(WorkspacePanel):
             face.dockLocationChanged.connect(panel.display_settings.popup.hide)
             face.topLevelChanged.connect(panel.display_settings.popup.hide)
             controls.show()
-        self._ws_arrange()
 
     def _ws_arrange(self) -> None:
         win = self.win
@@ -231,10 +272,15 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     """Provide the state and widgets the seven Mark panels use."""
 
     def __init__(self, outer):
-        super().__init__(outer.pages)
-        # QMainWindow's constructor adds Qt.Window even with a parent.
+        super().__init__(outer.pages, Qt.Widget)
+        # QMainWindow adds Qt.Window even with a parent.
         self.setWindowFlags(Qt.Widget)
         self.outer = outer
+
+    def build(self) -> None:
+        # The stack has already allocated this page's geometry. In particular,
+        # the VTK interactor creates its native surface in its constructor.
+        outer = self.outer
         self.workspace = WS_MARK
         self._input_gate = _InputGate(outer)
         self._project_menubar = QMenuBar(self)
@@ -243,7 +289,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.groups_panel = GroupsPanel(self)
         self.settings_panel = MarkDisplay(self)
         self.render_panel = RenderPanel(self)
-        self.frame_panel = FramePanel(self)
+        self.frame_panel = _MarkFrame(self)
         self.uv_panel = MarkFace(self)
         self.feature_panel = MarkFeatures(self)
         self.scans_panel = _MarkScans(self)
@@ -282,10 +328,10 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.setCentralWidget(central)
         self.plotter.set_background("white")
         self.frame_panel._axes_widget = self.plotter.add_axes()
-        self.frame_panel._place_orientation_axes()
+        self.frame_panel._axes_widget.SetViewport(0.0, 0.0, 0.2, 0.2)
         self.plotter.enable_point_picking(
             callback=self.groups_panel._on_pick,
-            show_message="P : Pick",
+            show_message=False,
             use_picker=True,
             show_point=False,
             tolerance=0.01,
@@ -310,7 +356,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._cylinder_escape = next(s for s in self.shortcuts if s.key() == QKeySequence(Qt.Key_Escape))
         QApplication.instance().focusChanged.connect(self._focus_changed)
         self._rebuild_status_default()
-        self.frame_panel._refresh_frame_overlay()
         self._view_prepare = self._prepare_view_inputs
         self._view_sync = self._sync_view_listeners
 

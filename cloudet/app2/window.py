@@ -388,6 +388,9 @@ class NewWindow(QMainWindow):
 
             self.mark_host = MarkHost(self)
             self.pages.addWidget(self.mark_host)
+            self.pages.setCurrentWidget(self.mark_host)
+            self.pages.layout().activate()
+            self.mark_host.build()
             self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
             for dock in self.mark_host.workspace_panel.docks:
                 action = dock.toggleViewAction()
@@ -397,6 +400,9 @@ class NewWindow(QMainWindow):
         host = self.mark_host
         self.pages.setCurrentWidget(host)
         if first or changed:
+            self.layout().activate()
+            self.pages.layout().activate()
+            host.layout().activate()
             if not host.workspace_panel._ws_restore_layout("mark"):
                 host.workspace_panel._ws_arrange()
             host.workspace_panel.bring_back_lost()

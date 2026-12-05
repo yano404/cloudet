@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from PySide6.QtWidgets import QFormLayout, QHBoxLayout
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel
 
 from cloudet.app2.plot_settings import PlotSettings
 from cloudet.ui.settings_panel import SettingsPanel
@@ -32,6 +32,9 @@ class MarkDisplay(SettingsPanel):
         self.plot_settings = PlotSettings(header, "3D point sizes", form, overlay=False)
         layout = QHBoxLayout(header)
         layout.setContentsMargins(0, 0, 4, 0)
+        hint = QLabel("P : Pick")
+        hint.setContentsMargins(6, 0, 0, 0)
+        layout.addWidget(hint)
         layout.addStretch()
         layout.addWidget(self.plot_settings)
 
