@@ -99,3 +99,60 @@ def isolate_user_state(tmp: Path) -> Callable[[], None]:
             f()
 
     return restore
+
+
+def qt_objects():
+    """Keep references to the valid Qt objects that existed before a test."""
+    from PySide6.QtWidgets import QApplication, QMenu
+    from shiboken6 import isValid
+
+    app = QApplication.instance()
+    pg = sys.modules.get("pyqtgraph")
+    return (
+        set(app.topLevelWidgets()) if app else set(),
+        {widget for widget in app.allWidgets() if isinstance(widget, QMenu)} if app else set(),
+        {view for view in pg.ViewBox.AllViews if isValid(view)} if pg else set(),
+    )
+
+
+def dispose_test_windows(before):
+    """Close and delete this test's windows and their detached Qt objects."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication, QMainWindow
+    from shiboken6 import isValid
+
+    app = QApplication.instance()
+    if app is None:
+        return
+
+    def flush_deletes():
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        app.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    for window in qt_objects()[0] - before[0]:
+        if isinstance(window, QMainWindow) and isValid(window):
+            if not getattr(window, "closed", False):
+                assert window.close(), f"Test window refused to close: {window.windowTitle()}"
+            # The old window waits for workers on close. Its CLI then exits the
+            # process, so tests also need to finish its still-live VTK widget.
+            plotter = getattr(window, "plotter", None)
+            if plotter is not None:
+                plotter.close()
+            window.deleteLater()
+    flush_deletes()
+
+    roots, menus, views = qt_objects()
+    for view in views - before[2]:
+        view.close()
+        view.deleteLater()
+    for widget in (roots - before[0]) | (menus - before[1]):
+        if isValid(widget):
+            widget.deleteLater()
+    flush_deletes()
+
+    counts = tuple(map(len, qt_objects()))
+    expected = tuple(map(len, before))
+    assert counts == expected, (
+        f"Qt objects (top-level, QMenu, ViewBox) after test: {counts}; before test: {expected}"
+    )

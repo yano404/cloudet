@@ -8,13 +8,6 @@ import pytest
 from test_newgui import _photo_project, _wait, qapp  # noqa: F401 - fixture
 
 
-def delete_window(window):
-    from PySide6.QtCore import QCoreApplication, QEvent
-
-    window.deleteLater()
-    QCoreApplication.sendPostedEvents(window, QEvent.DeferredDelete)
-
-
 @pytest.fixture
 def window(qapp, tmp_path):
     from cloudet.app2.window import NewWindow
@@ -23,7 +16,6 @@ def window(qapp, tmp_path):
     win.raise_errors = True
     yield win
     win.close()
-    delete_window(win)
 
 
 @pytest.fixture
@@ -97,7 +89,6 @@ def test_display_gear_commits_bin_once_and_matches_legacy_map(mark_window, qapp,
     finally:
         old.model.discard_all()
         old.close()
-        delete_window(old)
         qapp.processEvents()
 
 
@@ -143,15 +134,19 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
                              circle(2, "Missing", (120, 100), None), circle(3, "Other face", (80, 40), .2, plane=1)])
     qapp.processEvents()
     table = face.face_markers
-    table.sortItems(2, Qt.DescendingOrder)
-    assert [table.item(i, 2).text() for i in range(table.rowCount())] == ["105", "< 10", "—"]
-    assert table.item(0, 3).text() == "Warning" and table.item(0, 3).toolTip()
-    table.selectRow(0)
+    _wait(qapp, lambda: table.item(0, 0).data(Qt.UserRole) is not None, timeout=2)
+    table.sortItems(0, Qt.AscendingOrder)
+    keys = [table.item(i, 0).key for i in range(table.rowCount())]
+    assert keys == sorted(keys)
+    high = next(i for i in range(table.rowCount()) if table.item(i, 1).text() == "High")
+    assert "105 µm" in table.item(high, 0).toolTip()
+    assert table.item(high, 3).text() == "Warning" and table.item(high, 3).toolTip()
+    table.selectRow(high)
     assert (host._tree_focus, host._active_circle_index) == ("circle", 1)
     marker = next(m for m in table.markers if m.index == 0)
     QTest.mouseClick(face._uv_glw.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
     assert host._active_circle_index == 0 and table.highlight.isVisible()
-    assert table.item(table.currentRow(), 0).text() == "Low"
+    assert table.item(table.currentRow(), 1).text() == "Low"
 
     calls = []
     monkeypatch.setattr(face, "_fit_marker_at_click", lambda u, v: calls.append((u, v)))
@@ -162,26 +157,36 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
     scan_rows = host.scans_panel._mk_rows[0]
     next(r for r in scan_rows if r.group_id == gid and r.circle_index == 0).export_name = "Saved name"
     face.refresh_markers()
-    assert table.item(table.currentRow(), 0).text() == "Low → Saved name"
-    table.editItem(table.item(table.currentRow(), 0))
+    assert table.item(table.currentRow(), 1).text() == "Low → Saved name"
+    table.editItem(table.item(table.currentRow(), 1))
     edit = table.findChild(QLineEdit)
     assert edit.text() == "Low"
     edit.setText("Renamed")
     QTest.keyClick(edit, Qt.Key_Return)
-    _wait(qapp, lambda: table.item(table.currentRow(), 0).text() == "Renamed", timeout=2)
+    _wait(qapp, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=2)
     host.groups_panel._delete_circles([(gid, 0)])
-    assert {table.item(i, 0).text() for i in range(table.rowCount())} == {"High", "Missing"}
+    assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 
 def test_region_drag_opens_refit_without_scrolling_the_map(mark_window, qapp):
     face = mark_window.mark_host.uv_panel
     fitted_face(mark_window.mark_host)
     qapp.processEvents()
-    assert not face.refit_card.isChecked()
-    drag_region(face, (-25, -25), (25, 25))
-    assert face.refit_card.isChecked() and face.uv_refit_btn.isEnabled()
+    assert face.region_actions.isHidden()
+    drag_region(face, (-40, -40), (40, 40))
+    assert not face.region_actions.isHidden() and face.uv_refit_btn.isEnabled()
+    face.uv_refit_btn.click()
+    face.run_pending_uv()
+    assert host_plane_indices(face) == [0, 1]
     face.uv_clear_rect_btn.click()
-    assert not face.refit_card.isChecked() and not face.uv_refit_btn.isEnabled()
+    assert face.region_actions.isHidden() and not face.uv_clear_refit_btn.isHidden()
+    face.uv_clear_refit_btn.click()
+    assert host_plane_indices(face) == [0]
+    assert face._uv_rect is None and face.uv_clear_refit_btn.isHidden()
+
+
+def host_plane_indices(face):
+    return [p["plane_index"] for p in face.win.active_group()["fit"]["planes"]]
 
 
 def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qapp):
@@ -255,3 +260,15 @@ def test_mark_3d_gear_applies_only_point_sizes(mark_window, qapp):
     assert host.settings.view.base_point_size == settings._read_form_view().base_point_size == old_size + .5
     mark_window.set_workspace("register")
     assert not settings.plot_settings.popup.isVisible()
+
+
+def test_view_sectors_keep_the_map_directions_and_match_fit_occupancy():
+    from cloudet.app2.face_markers import _direction_counts
+    from cloudet.core.circular_feature import _occupancy
+
+    distance, angle = np.meshgrid([0.65, 0.75, 0.85, 0.95], np.deg2rad(np.arange(-172.5, 180, 15)))
+    # A gap toward negative u is missing on the left of both the map and the drawing.
+    keep = np.cos(angle) > 0
+    counts = _direction_counts(distance[keep], angle[keep], 0.6, 1.0)
+    assert counts == (0,) * 6 + (4,) * 12 + (0,) * 6
+    assert sum(counts) / 96 == _occupancy(distance[keep], angle[keep], 0.6, 1.0)

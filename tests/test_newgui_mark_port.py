@@ -265,7 +265,7 @@ def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_windo
 
 def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_window, qapp, tmp_path):
     from PySide6.QtGui import QShortcut
-    from PySide6.QtWidgets import QPushButton, QTabWidget
+    from PySide6.QtWidgets import QLabel, QPushButton, QTabWidget
 
     from cloudet.ui.main_window import CloudetAppWindow
     from cloudet.ui.scans_panel import MultiScanPanel
@@ -291,7 +291,10 @@ def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_win
             visible_only = attr == "browser_dock"  # the old Browser also contains its other workspaces
             legacy = buttons(getattr(old, attr), visible_only=visible_only)
             if attr == "uv_dock":
-                legacy.remove("Apply display")
+                for label in ("Apply display", "Refit selection", "Clear selection", "Clear refit"):
+                    legacy.remove(label)
+                legacy.extend(("Fit plane in region", "Clear region", "Undo plane in region", "Fit marker in region"))
+                legacy.sort()
             actual = buttons(getattr(new, attr), visible_only=visible_only)
             if attr == "uv_dock" and "Apply display" in actual:
                 assert new.uv_panel.uv_apply_display_btn.isHidden()  # pending Qt deletion
@@ -302,9 +305,11 @@ def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_win
             assert [tabs.tabText(i) for i in range(tabs.count())] == ["Groups", "Settings"]
             assert host.workspace_panel.ws_add_btn.text() == "Add scans"
             assert host.plotter.renderer.axes_widget.GetEnabled()
-            assert host.plotter.actors["frame_overlay"].GetInput() == "frame: survey"
-            assert any(actor.GetText(2) == "P : Pick" for actor in host.plotter.actors.values()
-                       if hasattr(actor, "GetText"))
+        assert old.plotter.actors["frame_overlay"].GetInput() == "frame: survey"
+        assert "frame_overlay" not in new.plotter.actors
+        assert any(actor.GetText(2) == "P : Pick" for actor in old.plotter.actors.values()
+                   if hasattr(actor, "GetText"))
+        assert any(label.text() == "P : Pick" for label in new.centralWidget().findChildren(QLabel))
 
         # Compare Qt keys belonging to Mark. The old window also owns the
         # hidden Measure shortcut and the Esc shortcut for its reduction tree.

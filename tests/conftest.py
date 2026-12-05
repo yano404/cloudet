@@ -59,3 +59,16 @@ def ui_errors(tmp_path):
         uncatch()
     if errors.seen:
         pytest.fail(f"the GUI caught an exception during this test: {errors._text()}", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def newgui_qt_lifetime(request, ui_errors):
+    if not request.node.path.name.startswith("test_newgui"):
+        yield
+        return
+
+    from ui_test_hooks import dispose_test_windows, qt_objects
+
+    before = qt_objects()
+    yield
+    dispose_test_windows(before)
