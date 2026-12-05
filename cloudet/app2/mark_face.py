@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
 from shiboken6 import isValid
 
-from cloudet.app2.face_markers import FaceMarkers
+from cloudet.app2.face_markers import FaceMarkers, FaceViewLegend
 from cloudet.app2.plot_settings import PlotSettings
 from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.uv_panel import UvPanel
@@ -52,7 +52,18 @@ class MarkFace(UvPanel):
 
     def add_marker_controls(self, content):
         title = next(b for b in content.findChildren(QToolButton, "sectionTitle") if b.text() == "SELECTION")
-        self._compact_card(title.parentWidget(), "FIT")
+        fit_card = title.parentWidget()
+        self._compact_card(fit_card, "FIT")
+        fit_card.setStyleSheet("""
+            QPushButton#secondaryBtn:hover:enabled {
+                border-color: palette(dark);
+            }
+            QPushButton#secondaryBtn:checked:enabled {
+                background: palette(highlight);
+                border-color: palette(highlight);
+                color: palette(highlighted-text);
+            }
+        """)
         body = self.uv_refit_btn.parentWidget().layout()
         hint = body.takeAt(0).widget()
         hint.hide()
@@ -98,10 +109,15 @@ class MarkFace(UvPanel):
         clear_actions.addStretch()
         body.addWidget(self.region_clear_actions)
 
+        for button in (detect, self.uv_fit_circle_btn, self.fit_region_btn, self.uv_refit_btn,
+                       self.uv_clear_rect_btn, self.uv_clear_refit_btn):
+            button.setObjectName("secondaryBtn")
+
         card, marker_controls = make_collapsible_card("MARKERS ON THIS FACE")
         self._compact_card(card, "MARKERS ON THIS FACE")
         self.face_markers = FaceMarkers(self)
         marker_controls.addWidget(self.face_markers)
+        marker_controls.addWidget(FaceViewLegend())
         content.layout().addWidget(card)
         content.layout().setContentsMargins(0, 0, 0, 0)
         content.layout().setSpacing(4)

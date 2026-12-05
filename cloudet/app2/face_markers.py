@@ -7,7 +7,7 @@ import numpy as np
 from PySide6.QtCore import QRectF, QSignalBlocker, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QLabel, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
     QTableWidgetItem,
 )
 
@@ -17,7 +17,7 @@ from cloudet.registration.stickers import is_marker_circle
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.plane_labels import circle_label
 
-__all__ = ["FaceMarkers"]
+__all__ = ["FaceMarkers", "FaceViewLegend"]
 
 _SIGMA_NOTE = ("Centre spread from point noise only. Values below 10 µm cannot be resolved. "
                "Excludes bias from uneven rim visibility (about 0.2 mm). An outlier indicator, not a weight.")
@@ -25,6 +25,14 @@ _ANGLES = 24
 _RADII = 4
 _SECTOR_DEGREES = 360 // _ANGLES
 _NAME_COLUMN = 1
+_VIEW_EXPLANATION = (
+    "Inner ring: sticker edge (0.6–1.0 × radius).\n"
+    "Outer ring: surrounding face (1.3–2.1 × radius).\n"
+    "24 directions of 15° each. Up is +v and right is +u, as on the map.\n"
+    "A darker sector has points in more of its four radial cells.\n"
+    "Click to sort by least visible first, by sticker edge then surrounding face."
+)
+_LEGEND_BANDS = ((0,) * 6 + (2,) * 4 + (4,) * 14, (4,) * _ANGLES)
 
 
 def _direction_counts(distance, angle, inner, outer):
@@ -98,27 +106,46 @@ class _ViewDelegate(QStyledItemDelegate):
         bands = index.data(Qt.UserRole)
         if bands is None:
             return
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.translate(option.rect.center())
-        scale = min(option.rect.width(), option.rect.height()) / 4.6
-        painter.scale(scale, scale)
-        for counts, inner, outer, color in zip(bands, (0.6, 1.3), (1.0, 2.1), ("#205f9e", "#4e5660")):
-            inner_box = QRectF(-inner, -inner, 2 * inner, 2 * inner)
-            outer_box = QRectF(-outer, -outer, 2 * outer, 2 * outer)
-            for sector, count in enumerate(counts):
-                # Qt angles run CCW from right, with positive v pointing up as in the map.
-                start = -180 + sector * _SECTOR_DEGREES
-                path = QPainterPath()
-                path.arcMoveTo(outer_box, start)
-                path.arcTo(outer_box, start, _SECTOR_DEGREES)
-                path.arcTo(inner_box, start + _SECTOR_DEGREES, -_SECTOR_DEGREES)
-                path.closeSubpath()
-                fill = QColor(color)
-                fill.setAlpha(25 + 55 * count)
-                painter.fillPath(path, fill)
-        painter.restore()
+        _paint_view(painter, QRectF(option.rect), bands)
+
+
+def _paint_view(painter, rect, bands):
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.translate(rect.center())
+    scale = min(rect.width(), rect.height()) / 4.6
+    painter.scale(scale, scale)
+    for counts, inner, outer, color in zip(bands, (0.6, 1.3), (1.0, 2.1), ("#205f9e", "#4e5660")):
+        inner_box = QRectF(-inner, -inner, 2 * inner, 2 * inner)
+        outer_box = QRectF(-outer, -outer, 2 * outer, 2 * outer)
+        for sector, count in enumerate(counts):
+            # Qt angles run CCW from right, with positive v pointing up as in the map.
+            start = -180 + sector * _SECTOR_DEGREES
+            path = QPainterPath()
+            path.arcMoveTo(outer_box, start)
+            path.arcTo(outer_box, start, _SECTOR_DEGREES)
+            path.arcTo(inner_box, start + _SECTOR_DEGREES, -_SECTOR_DEGREES)
+            path.closeSubpath()
+            fill = QColor(color)
+            fill.setAlpha(25 + 55 * count)
+            painter.fillPath(path, fill)
+    painter.restore()
+
+
+class FaceViewLegend(QLabel):
+    """Show the same rings as the table alongside their labels."""
+
+    def __init__(self):
+        super().__init__("inner: sticker edge · outer: face around · filled: points seen")
+        self.setStyleSheet("font-size: 11px; color: palette(text);")
+        self.setContentsMargins(24, 0, 0, 0)
+        self.setMinimumHeight(20)
+
+    def paintEvent(self, event):  # noqa: N802 (Qt)
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            _paint_view(painter, QRectF(0, (self.height() - 20) / 2, 20, 20), _LEGEND_BANDS)
 
 
 class _NameDelegate(QStyledItemDelegate):
@@ -143,13 +170,13 @@ class FaceMarkers(QTableWidget):
         self.setHorizontalHeaderLabels(("view", "name", "u, v (mm)", "status"))
         view_header = self.horizontalHeaderItem(0)
         view_header.setData(Qt.InitialSortOrderRole, Qt.AscendingOrder)
-        view_header.setToolTip("Inner ring: marker rim. Outer ring: surrounding face. Darker sectors span more radial intervals.")
+        view_header.setToolTip(_VIEW_EXPLANATION)
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(28)
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
         header.setSectionResizeMode(0, QHeaderView.Fixed)
-        header.resizeSection(0, 42)
+        header.resizeSection(0, 50)
         header.setSectionResizeMode(_NAME_COLUMN, QHeaderView.Stretch)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
