@@ -205,6 +205,7 @@ class _FacePane(QWidget):
         plot.ci.layout.setRowStretchFactor(1, 2)
 
         self.controls = controls
+        self.dock = panel.win.uv_dock
         self.wide = False
         self.body = QGridLayout(self)
         self.body.setContentsMargins(6, 4, 6, 4)
@@ -213,16 +214,22 @@ class _FacePane(QWidget):
         self.body.addWidget(controls, 1, 0)
         self.body.setRowStretch(0, 1)
         self.body.setColumnStretch(0, 1)
+        self.dock.topLevelChanged.connect(self._orient_plots)
+        self.dock.dockLocationChanged.connect(self._orient_plots)
 
     def resizeEvent(self, event):  # noqa: N802 (Qt)
-        size = event.size()
-        wide = size.width() >= max(700, size.height())
+        self._orient_plots()
+        super().resizeEvent(event)
+
+    def _orient_plots(self):
+        area = self.dock.parentWidget().dockWidgetArea(self.dock)
+        across = self.dock.isFloating() or area in (Qt.TopDockWidgetArea, Qt.BottomDockWidgetArea)
+        wide = across and self.width() >= max(700, self.height())
         if wide != self.wide:
             self.wide = wide
             self.body.removeWidget(self.controls)
             row, column = (0, 1) if wide else (1, 0)
             self.body.addWidget(self.controls, row, column, Qt.AlignTop if wide else Qt.Alignment())
-        super().resizeEvent(event)
 
 
 class MarkWorkspace(WorkspacePanel):
@@ -270,6 +277,7 @@ class MarkWorkspace(WorkspacePanel):
 
     def apply_sizes(self):
         win = self.win
+        win.resizeDocks([win.browser_dock, win.uv_dock], [380, 390], Qt.Horizontal)
         win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
 
     def _ws_save_layout(self, workspace: str) -> None:

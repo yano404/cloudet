@@ -119,6 +119,8 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qap
     monkeypatch.setattr(workspace_panel, "QSettings", old_settings)
     win = mark_window
     host = win.mark_host
+    assert host.geometry() == win.pages.contentsRect()
+    assert host.plotter.width() >= win.width() / 4
     assert win.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
     assert win.frame_label.text() == "frame: the scan's own (as exported)"
     assert [a.text() for a in win.view_menu.actions() if a.isVisible() and not a.isSeparator()] == [

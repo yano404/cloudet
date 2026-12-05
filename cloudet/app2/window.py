@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -404,13 +404,21 @@ class NewWindow(QMainWindow):
             self.layout().activate()
             self.pages.layout().activate()
             host.layout().activate()
-            if not host.workspace_panel._ws_restore_layout("mark"):
+            default_layout = not host.workspace_panel._ws_restore_layout("mark")
+            if default_layout:
                 host.workspace_panel._ws_arrange()
             host.workspace_panel.bring_back_lost()
+            if first and default_layout:
+                # Showing the newly built docks posts layout requests to both
+                # windows. Finish them before sizing the panes and loading VTK.
+                QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+                host.workspace_panel.apply_sizes()
             host.layout().activate()
             self.reload_registration()
             if first:
                 host.start_project()
+                if default_layout:
+                    host.workspace_panel.apply_sizes()
             else:
                 host.registration_panel.reload_registration()
                 host.scans_panel._markers_refresh(reload_disk=True, clouds=False)
