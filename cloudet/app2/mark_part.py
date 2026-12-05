@@ -108,6 +108,7 @@ class _MarkScans(MultiScanPanel):
     def __init__(self, win):
         super().__init__(win)
         self._scan_cameras = {}
+        self._default_view_angle = None
 
     def _ms_switch_now(self, sid, *, load_cloud):
         host = self.win
@@ -115,22 +116,28 @@ class _MarkScans(MultiScanPanel):
         if previous is not None and previous != sid:
             camera = self._ms_camera()
             if camera is not None:
-                self._scan_cameras[previous] = camera
+                vtk_camera = host.plotter.camera
+                self._scan_cameras[previous] = (camera, vtk_camera.GetViewAngle(), vtk_camera.GetParallelScale())
         super()._ms_switch_now(sid, load_cloud=load_cloud)
 
     def _ms_set_camera(self, _previous_camera):
         host = self.win
         if not len(host.full_points):
             return
-        camera = self._scan_cameras.get(host.open_scan)
-        if camera is not None:
-            super()._ms_set_camera(camera)
-        else:
-            plotter = host.plotter
-            base = plotter.actors.get("base")
-            if base is not None:
-                plotter.camera_position = plotter.get_default_cam_pos()
-                plotter.renderer.reset_camera(bounds=base.GetBounds())
+        plotter = host.plotter
+        vtk_camera = plotter.camera
+        if self._default_view_angle is None:
+            self._default_view_angle = vtk_camera.GetViewAngle()
+        saved = self._scan_cameras.get(host.open_scan)
+        if saved is not None:
+            position, angle, scale = saved
+            vtk_camera.SetViewAngle(angle)
+            vtk_camera.SetParallelScale(scale)
+            super()._ms_set_camera(position)
+        elif (base := plotter.actors.get("base")) is not None:
+            vtk_camera.SetViewAngle(self._default_view_angle)
+            plotter.camera_position = plotter.get_default_cam_pos()
+            plotter.renderer.reset_camera(bounds=base.GetBounds())
 
     def _markers_build_filter_row(self):
         row = super()._markers_build_filter_row()

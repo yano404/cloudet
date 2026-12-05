@@ -181,8 +181,10 @@ class MarkFace(UvPanel):
         region = self._uv_rect
         super()._refit_uv_selection()
         current = self.active_plane_entry()
-        if current is not None and current is not previous and region is not None:
-            self._apply_uv_rect(*region)
+        if current is not None and previous is not None and region is not None:
+            if current["plane_index"] != previous["plane_index"]:
+                self.win.aux(current)["uv_rect"] = region
+                self._apply_uv_rect(*region)
 
     def _clear_uv_rect(self):
         plane = self.active_plane_entry()
