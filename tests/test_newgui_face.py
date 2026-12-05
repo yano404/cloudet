@@ -168,7 +168,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 
-def test_region_drag_opens_refit_without_scrolling_the_map(mark_window, qapp):
+def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp):
     host = mark_window.mark_host
     # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
     points = host.full_points.copy()
@@ -176,19 +176,33 @@ def test_region_drag_opens_refit_without_scrolling_the_map(mark_window, qapp):
     host.groups_panel.cancel_grid_build()
     host._set_cloud(points, path=host.cloud_path)
     face = host.uv_panel
-    fitted_face(host)
+    circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + i * 15, 60],
+                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
+                "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
+    fitted_face(host, circles)
     qapp.processEvents()
-    assert face.region_actions.isHidden()
+    table = face.face_markers
+    assert table.rowCount() == 4
+    table_height = table.maximumHeight()
+    region_buttons = (face.fit_region_btn, face.uv_refit_btn, face.uv_clear_rect_btn)
+    undo = face.uv_clear_refit_btn
+    assert all(button.isVisible() and not button.isEnabled() for button in (*region_buttons, undo))
+    assert face.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
     drag_region(face, (-40, -40), (40, 40))
-    assert not face.region_actions.isHidden() and face.uv_refit_btn.isEnabled()
+    assert all(button.isVisible() and button.isEnabled() for button in region_buttons)
+    assert not undo.isEnabled() and face.region_hint.text().endswith(" points")
     face.uv_refit_btn.click()
     face.run_pending_uv()
     assert host_plane_indices(face) == [0, 1]
+    assert table.rowCount() == 0 and table.maximumHeight() == table_height
     face.uv_clear_rect_btn.click()
-    assert face.region_actions.isHidden() and not face.uv_clear_refit_btn.isHidden()
-    face.uv_clear_refit_btn.click()
+    assert all(button.isVisible() and not button.isEnabled() for button in region_buttons)
+    assert undo.isVisible() and undo.isEnabled()
+    undo.click()
     assert host_plane_indices(face) == [0]
-    assert face._uv_rect is None and face.uv_clear_refit_btn.isHidden()
+    face.run_pending_uv()
+    assert table.maximumHeight() == table_height
+    assert face._uv_rect is None and undo.isVisible() and not undo.isEnabled()
 
 
 def host_plane_indices(face):

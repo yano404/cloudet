@@ -1,5 +1,6 @@
 """The markers of the plane shown on the Mark map."""
 
+from collections import Counter
 from dataclasses import dataclass
 from math import hypot, isfinite
 
@@ -200,13 +201,35 @@ class FaceMarkers(QTableWidget):
     def sizeHint(self):  # noqa: N802 (Qt)
         return QSize(320, self.maximumHeight())
 
-    def _resize_to_rows(self):
+    def _resize_to_rows(self, face_rows=0):
         header = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth()
         row_height = self.verticalHeader().defaultSectionSize()
-        preferred_rows = max(3, min(8, self.rowCount()))
+        preferred_rows = max(3, min(8, max(self.rowCount(), face_rows)))
         self.setMinimumHeight(header + 3 * row_height)
         self.setMaximumHeight(header + preferred_rows * row_height)
         self.updateGeometry()
+
+    def _face_row_capacity(self):
+        # Reserve the source face's table space while a region refit is shown.
+        # The rows shown still belong to the active plane.
+        target = self.panel._uv_target()
+        if isinstance(target, str) or target[2] != "plane":
+            return 0
+        group, plane, _ = target
+        plane_index = int(plane.get("plane_index", 0))
+        planes = {plane_index}
+        while "selection_refit" in (plane.get("reasons") or ()):
+            source_index = int(plane.get("source_plane_index", 0))
+            if source_index in planes:
+                break
+            plane = self.panel.find_plane(group, source_index)
+            if plane is None:
+                break
+            planes.add(source_index)
+
+        counts = Counter(int(circle.get("support_plane_index", -1))
+                         for circle in group["fit"].get("circles") or () if is_marker_circle(circle))
+        return max(counts[index] for index in planes)
 
     def _current_markers(self):
         host = self.host
@@ -298,7 +321,7 @@ class FaceMarkers(QTableWidget):
                 cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
                 self.setItem(row, column, cell)
         self.setSortingEnabled(True)
-        self._resize_to_rows()
+        self._resize_to_rows(self._face_row_capacity())
 
     def _fill_views_when_idle(self):
         if self.host.closed or not self.markers:

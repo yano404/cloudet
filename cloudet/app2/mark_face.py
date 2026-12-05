@@ -1,7 +1,7 @@
 """Adapters for the reused Face map and marker controls in the Mark workspace."""
 
 from PySide6.QtCore import QEvent, QTimer, Qt
-from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton
 from shiboken6 import isValid
 
 from cloudet.app2.face_markers import FaceMarkers, FaceViewLegend
@@ -89,25 +89,23 @@ class MarkFace(UvPanel):
 
         self.region_hint = QLabel()
         self.region_hint.setObjectName("muted")
+        self.region_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         body.addWidget(self.region_hint)
         self.fit_region_btn = QPushButton("Fit marker in region")
         self.fit_region_btn.setToolTip("Fit the marker rim using only points in the selected region.")
         self.fit_region_btn.clicked.connect(lambda: self.win.guard(self._fit_circle_uv_selection))
-        self.region_actions = QWidget()
-        self.region_actions.setLayout(old_actions)
         for button in (self.uv_refit_btn, self.uv_clear_rect_btn, self.uv_clear_refit_btn):
             old_actions.removeWidget(button)
         old_actions.setContentsMargins(0, 0, 0, 0)
         old_actions.addWidget(self.fit_region_btn)
         old_actions.addWidget(self.uv_refit_btn)
-        body.addWidget(self.region_actions)
-        self.region_clear_actions = QWidget()
-        clear_actions = QHBoxLayout(self.region_clear_actions)
+        body.addLayout(old_actions)
+        clear_actions = QHBoxLayout()
         clear_actions.setContentsMargins(0, 0, 0, 0)
         clear_actions.addWidget(self.uv_clear_rect_btn)
         clear_actions.addWidget(self.uv_clear_refit_btn)
         clear_actions.addStretch()
-        body.addWidget(self.region_clear_actions)
+        body.addLayout(clear_actions)
 
         for button in (detect, self.uv_fit_circle_btn, self.fit_region_btn, self.uv_refit_btn,
                        self.uv_clear_rect_btn, self.uv_clear_refit_btn):
@@ -164,19 +162,14 @@ class MarkFace(UvPanel):
         if self.region_hint is None:
             return
         selected = self._uv_current and self._uv_rect is not None
-        undo = self.uv_clear_refit_btn.isEnabled()
-        self.region_actions.setVisible(selected)
-        self.region_clear_actions.setVisible(selected or undo)
-        self.uv_clear_rect_btn.setVisible(selected)
-        self.uv_clear_refit_btn.setVisible(undo)
-        self.fit_region_btn.setEnabled(self.uv_fit_circle_btn.isEnabled())
+        self.fit_region_btn.setEnabled(self.uv_refit_btn.isEnabled())
         if selected:
             u0, u1, v0, v1 = self._uv_rect
             hist = (self.win._uv_view or {}).get("hist")
             count = int(hist["n_used"]) if hist else 0
-            text = f"{abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {count:,} points"
+            text = f"region: {abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {count:,} points"
         else:
-            text = "Cmd/Ctrl+drag on the map: a region"
+            text = "region: none · Cmd/Ctrl+drag on the map"
         self.region_hint.setText(text)
 
     def _refresh_uv_hist_panel(self):
