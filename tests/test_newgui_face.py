@@ -292,3 +292,56 @@ def test_view_sectors_keep_the_map_directions_and_match_fit_occupancy():
     counts = _direction_counts(distance[keep], angle[keep], 0.6, 1.0)
     assert counts == (0,) * 6 + (4,) * 12 + (0,) * 6
     assert sum(counts) / 96 == _occupancy(distance[keep], angle[keep], 0.6, 1.0)
+
+
+def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(mark_window, qapp, monkeypatch):
+    from PySide6.QtCore import QItemSelectionModel, Qt
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox, QMenu
+
+    host = mark_window.mark_host
+    face = host.uv_panel
+    circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + 15 * i, 60],
+                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
+                "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
+    gid = fitted_face(host, circles)
+    host.model.save_all()
+    table = face.face_markers
+    qapp.processEvents()
+
+    prompts = []
+
+    def answer(box):
+        prompts.append(box.text())
+        return QMessageBox.Cancel if len(prompts) == 1 else QMessageBox.Yes
+
+    monkeypatch.setattr(mark_window, "run_dialog", answer)
+    table.setFocus()
+    table.selectRow(0)
+    QTest.keyClick(table, Qt.Key_Backspace)
+    assert prompts == ["Delete S0?"] and table.rowCount() == 4
+    QTest.keyClick(table, Qt.Key_Delete)
+    assert prompts == ["Delete S0?", "Delete S0?"] and table.rowCount() == 3
+
+    table.selectRow(0)
+    table.selectionModel().select(table.model().index(1, 1), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    assert len(table.selectionModel().selectedRows(1)) == 2
+
+    pos = table.visualItemRect(table.item(1, 1)).center()
+    context = QContextMenuEvent(QContextMenuEvent.Mouse, pos, table.viewport().mapToGlobal(pos))
+    qapp.sendEvent(table.viewport(), context)
+    menu = qapp.activePopupWidget()
+    assert isinstance(menu, QMenu)
+    assert [action.text() for action in menu.actions()] == ["Delete marker"]
+    QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(menu.actions()[0]).center())
+    qapp.processEvents()
+    assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
+    assert [c["name"] for c in host.get_group(gid)["fit"]["circles"]] == ["S3"]
+    scan_rows = host.scans_panel._mk_rows[0]
+    assert {row.name for row in scan_rows if row.scan == "scan_1" and row.group_id == gid} == {"S3"}
+    assert host.scans_panel.ms_dirty()
+    host.scans_panel.ms_choose("scan_2")
+    host.scans_panel.ms_choose("scan_1")
+    assert [c["name"] for c in host.get_group(gid)["fit"]["circles"]] == ["S3"]
+    assert host.scans_panel.ms_dirty()

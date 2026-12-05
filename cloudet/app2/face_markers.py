@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from math import hypot, isfinite
 
 import numpy as np
-from PySide6.QtCore import QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSignalBlocker, QSize, QTimer, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QLabel, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
-    QTableWidgetItem,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QLabel, QMenu, QMessageBox, QSizePolicy,
+    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
 
 from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
@@ -26,6 +26,7 @@ _ANGLES = 24
 _RADII = 4
 _SECTOR_DEGREES = 360 // _ANGLES
 _NAME_COLUMN = 1
+_DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
 _VIEW_EXPLANATION = (
     "Inner ring: sticker edge (0.6–1.0 × radius).\n"
     "Outer ring: surrounding face (1.3–2.1 × radius).\n"
@@ -180,7 +181,7 @@ class FaceMarkers(QTableWidget):
         header.resizeSection(0, 50)
         header.setSectionResizeMode(_NAME_COLUMN, QHeaderView.Stretch)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setItemDelegateForColumn(0, _ViewDelegate(self))
         self.setItemDelegateForColumn(_NAME_COLUMN, _NameDelegate(self))
         self.setSortingEnabled(True)
@@ -278,8 +279,17 @@ class FaceMarkers(QTableWidget):
             basis = self.host.aux_peek(plane).get("uv_basis") if plane is not None else None
             inputs = (id(basis), self.host.settings.features) if markers else None
             if (face, markers, inputs) != (self.face, self.markers, self._view_inputs):
+                selected_rows = {i.data(Qt.UserRole) for i in self.selectionModel().selectedRows(_NAME_COLUMN)}
+                if face != self.face:
+                    selected_rows.clear()
                 self.face, self.markers, self._view_inputs = face, markers, inputs
                 self._fill()
+                self.clearSelection()
+                for row in range(self.rowCount()):
+                    item = self.item(row, _NAME_COLUMN)
+                    if item.data(Qt.UserRole) in selected_rows:
+                        self.selectionModel().select(self.indexFromItem(item),
+                                                     QItemSelectionModel.Select | QItemSelectionModel.Rows)
                 if markers:
                     self._view_timer.start(0)
                 else:
@@ -288,6 +298,7 @@ class FaceMarkers(QTableWidget):
                 if self.item(row, _NAME_COLUMN).data(Qt.UserRole) == selected:
                     if not self.selectionModel().isRowSelected(row):
                         self.selectRow(row)
+                    self.setCurrentCell(row, _NAME_COLUMN, QItemSelectionModel.NoUpdate)
                     marker = next(m for m in markers if m.index == selected)
                     self.highlight.setRect(QRectF(marker.u - marker.radius, marker.v - marker.radius,
                                                  2 * marker.radius, 2 * marker.radius))
@@ -369,7 +380,64 @@ class FaceMarkers(QTableWidget):
     def _select_row(self):
         rows = self.selectionModel().selectedRows(_NAME_COLUMN)
         if rows:
-            self._select_circle(rows[0].data(Qt.UserRole))
+            current = next((index for index in rows if index.row() == self.currentRow()), rows[0])
+            self._select_circle(current.data(Qt.UserRole))
+
+    def event(self, event):
+        # Keep the outer window's Browser Backspace shortcut out of the table.
+        if (event.type() == QEvent.ShortcutOverride and event.key() in _DELETE_KEYS
+                and self.state() != QAbstractItemView.EditingState):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):  # noqa: N802 (Qt)
+        if event.key() in _DELETE_KEYS and self.state() != QAbstractItemView.EditingState:
+            event.accept()
+            if not event.isAutoRepeat():
+                self._delete_selected()
+            return
+        super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event):  # noqa: N802 (Qt)
+        if event.reason() == QContextMenuEvent.Keyboard:
+            target = self.currentIndex()
+        else:
+            target = self.indexAt(self.viewport().mapFromGlobal(event.globalPos()))
+        if not target.isValid() or self.state() == QAbstractItemView.EditingState:
+            return super().contextMenuEvent(event)
+        if not self.selectionModel().isRowSelected(target.row()):
+            self.selectRow(target.row())
+        menu = QMenu(self.host.outer)
+        delete = menu.addAction("Delete marker")
+        face = self.face
+        delete.triggered.connect(lambda: QTimer.singleShot(0, self, lambda: self._delete_selected(face)))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(event.globalPos())
+        event.accept()
+
+    def _delete_selected(self, expected_face=None):
+        face = self.face
+        if face is None or self.host.closed or self.host.pumping:
+            return
+        if expected_face is not None and face != expected_face:
+            return
+        indices = {index.data(Qt.UserRole) for index in self.selectionModel().selectedRows(_NAME_COLUMN)}
+        markers = [marker for marker in self.markers if marker.index in indices]
+        if not markers:
+            return
+        prompt = f"Delete {markers[0].name}?" if len(markers) == 1 else (
+            f"Delete {len(markers)} markers?\n" + ", ".join(marker.name for marker in markers)
+        )
+        box = QMessageBox(QMessageBox.Question, "Delete marker", prompt,
+                          QMessageBox.Yes | QMessageBox.Cancel, self)
+        box.button(QMessageBox.Yes).setText("Delete")
+        box.setDefaultButton(QMessageBox.Cancel)
+        reply = self.host.outer.run_dialog(box)
+        box.deleteLater()
+        if reply == QMessageBox.Yes and self.face == face and not self.host.closed:
+            targets = [(face[1], marker.index) for marker in markers]
+            self.host.guard(lambda: self.host.groups_panel._delete_circles(targets), busy=False)
 
     def _select_circle(self, index):
         if self.face is None:
