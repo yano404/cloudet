@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton
 from shiboken6 import isValid
 
+from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.face_markers import FaceMarkers, FaceViewLegend
 from cloudet.app2.plot_settings import PlotSettings
 from cloudet.ui.feature_panel import CircularFeaturePanel
@@ -17,6 +18,11 @@ class MarkFeatures(CircularFeaturePanel):
     def _on_feature_height_changed(self, value):
         super()._on_feature_height_changed(value)
         self.win.uv_panel.refresh_markers()
+
+    def _open_feature_review(self):
+        super()._open_feature_review()
+        if self._feat_review is not None:
+            follow_button_colours(self._feat_review)
 
     def _accept_feature_review(self, dialog, keep):
         # An accepted edit can close and delete the candidate dialog during a pump.
@@ -148,8 +154,25 @@ class MarkFace(UvPanel):
 
     def _clear_uv_plot(self, *args, **kwargs):
         super()._clear_uv_plot(*args, **kwargs)
+        self._compact_plot_title(self.win._uv_plot)
+        self._compact_plot_title(self._hist_plot)
         self._sync_uv_action_buttons()
         self.refresh_markers()
+
+    @staticmethod
+    def _compact_plot_title(plot):
+        if plot is not None:
+            plot.titleLabel.item.document().setDocumentMargin(0)
+            plot.titleLabel.setText(plot.titleLabel.text, size="9pt")
+            plot.layout.setRowFixedHeight(0, 18)
+
+    def _redraw_uv_view(self, **kwargs):
+        super()._redraw_uv_view(**kwargs)
+        self._compact_plot_title(self.win._uv_plot)
+
+    def _draw_hist(self, *args, **kwargs):
+        super()._draw_hist(*args, **kwargs)
+        self._compact_plot_title(self._hist_plot)
 
     def _sync_uv_action_buttons(self):
         waiting = self.uv_fit_circle_btn.isChecked()

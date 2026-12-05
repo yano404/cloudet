@@ -19,7 +19,13 @@ A test that provokes an error on purpose declares it::
 
 from __future__ import annotations
 
-import pytest
+import os
+
+# Choose the platform before collection imports modules that create Qt widgets.
+if os.environ.get("CLOUDET_TEST_SCREEN") != "1":
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import pytest  # noqa: E402
 
 pytest_plugins = ["pytester"]  # tests/test_ui_errors.py runs this file on inner tests
 
@@ -67,8 +73,8 @@ def newgui_qt_lifetime(request, ui_errors):
         yield
         return
 
-    from ui_test_hooks import dispose_test_windows, qt_objects
+    from ui_test_hooks import dispose_test_windows, qt_test_baseline
 
-    before = qt_objects()
+    before = qt_test_baseline()
     yield
     dispose_test_windows(before)

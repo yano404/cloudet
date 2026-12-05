@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
 
+from cloudet.app2.button_colours import follow_button_colours
 from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
 from cloudet.project.schema import plane_from_json
 from cloudet.registration.stickers import is_marker_circle
@@ -166,6 +167,7 @@ class FaceMarkers(QTableWidget):
         self.face = None
         self.markers = ()
         self._view_inputs = None
+        self._height_budget = None
         self._view_timer = QTimer(self)
         self._view_timer.setSingleShot(True)
         self._view_timer.timeout.connect(self._fill_views_when_idle)
@@ -206,8 +208,23 @@ class FaceMarkers(QTableWidget):
         header = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth()
         row_height = self.verticalHeader().defaultSectionSize()
         preferred_rows = max(3, min(8, max(self.rowCount(), face_rows)))
+        self._preferred_height = header + preferred_rows * row_height
         self.setMinimumHeight(header + 3 * row_height)
-        self.setMaximumHeight(header + preferred_rows * row_height)
+        self._apply_height_budget()
+
+    def set_height_budget(self, height):
+        if height != self._height_budget:
+            self._height_budget = height
+            self._apply_height_budget()
+
+    def _apply_height_budget(self):
+        height = self._preferred_height
+        if self._height_budget is not None:
+            minimum = self.minimumHeight()
+            row = self.verticalHeader().defaultSectionSize()
+            extra_rows = max(0, self._height_budget - minimum) // row
+            height = min(height, minimum + extra_rows * row)
+        self.setMaximumHeight(height)
         self.updateGeometry()
 
     def _face_row_capacity(self):
@@ -433,6 +450,7 @@ class FaceMarkers(QTableWidget):
                           QMessageBox.Yes | QMessageBox.Cancel, self)
         box.button(QMessageBox.Yes).setText("Delete")
         box.setDefaultButton(QMessageBox.Cancel)
+        follow_button_colours(box)
         reply = self.host.outer.run_dialog(box)
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.host.closed:

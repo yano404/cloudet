@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
-    QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.app2 import docks
+from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.mark_display import MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
@@ -157,6 +158,13 @@ class _MarkScans(MultiScanPanel):
         super()._markers_fill()
         self._filter_scan_rows()
 
+    def _markers_run_dialog(self, dlg) -> int:
+        writes = ()
+        if dlg.windowTitle() == "Export stickers":
+            writes = tuple(b for b in dlg.findChildren(QPushButton) if b.text() == "Save")
+        follow_button_colours(dlg, writes=writes)
+        return super()._markers_run_dialog(dlg)
+
     def _markers_refresh(self, *, reload_disk=False, clouds=True):
         super()._markers_refresh(reload_disk=reload_disk, clouds=clouds)
         self.win.uv_panel.refresh_markers()
@@ -174,6 +182,12 @@ class _MarkScans(MultiScanPanel):
 
 class _FacePane(QWidget):
     """Give remaining space to the plots after placing the Face controls."""
+
+    _PLOTS_MIN_HEIGHT = 250
+    _MAP_PREFERRED_HEIGHT = 220  # includes the title and x axis
+    _HISTOGRAM_MIN_HEIGHT = 64
+    _HISTOGRAM_PREFERRED_HEIGHT = 155
+    _PLOT_MARGINS = 6
 
     def __init__(self, panel, controls):
         super().__init__()
@@ -195,21 +209,30 @@ class _FacePane(QWidget):
         plot_layout.addWidget(caption)
         plots.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         controls.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        plot.setMinimumHeight(250)
+        plot.setMinimumHeight(self._PLOTS_MIN_HEIGHT)
         plot.setMinimumWidth(230)
-        panel.win._uv_plot.getViewBox().setMinimumHeight(55)
-        panel._hist_plot.getViewBox().setMinimumHeight(25)
-        plot.ci.layout.setContentsMargins(4, 4, 4, 4)
-        plot.ci.layout.setSpacing(4)
-        plot.ci.layout.setRowStretchFactor(0, 5)
-        plot.ci.layout.setRowStretchFactor(1, 2)
+        panel.win._uv_plot.getViewBox().setMinimumHeight(120)
+        panel._hist_plot.getViewBox().setMinimumHeight(15)
+        tick_font = QFont(plot.font())
+        tick_font.setPixelSize(11)
+        for item in (panel.win._uv_plot, panel._hist_plot):
+            axis = item.getAxis("bottom")
+            axis.label.document().setDocumentMargin(0)
+            axis.setStyle(tickFont=tick_font, tickTextHeight=13, autoExpandTextSpace=False,
+                          tickTextOffset=2)
+        plot.ci.layout.setContentsMargins(2, 2, 2, 2)
+        plot.ci.layout.setSpacing(2)
+        self.plot = plot
+        self.plot_caption = caption
+        self.table = panel.face_markers
+        plot.installEventFilter(self)
 
         self.controls = controls
         self.dock = panel.win.uv_dock
         self.wide = False
         self.body = QGridLayout(self)
-        self.body.setContentsMargins(6, 4, 6, 4)
-        self.body.setSpacing(4)
+        self.body.setContentsMargins(6, 2, 6, 2)
+        self.body.setSpacing(2)
         self.body.addWidget(plots, 0, 0)
         self.body.addWidget(controls, 1, 0)
         self.body.setRowStretch(0, 1)
@@ -221,6 +244,27 @@ class _FacePane(QWidget):
         self._orient_plots()
         super().resizeEvent(event)
 
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if watched is self.plot and event.type() == QEvent.Resize:
+            extra = event.size().height() - self._MAP_PREFERRED_HEIGHT - self._PLOT_MARGINS
+            histogram_height = min(max(extra, self._HISTOGRAM_MIN_HEIGHT), self._HISTOGRAM_PREFERRED_HEIGHT)
+            self.plot.ci.layout.setRowFixedHeight(1, histogram_height)
+        return super().eventFilter(watched, event)
+
+    def _size_table(self):
+        if self.wide:
+            self.table.set_height_budget(None)
+            return
+        margins = self.body.contentsMargins()
+        other_controls = self.controls.layout().minimumSize().height() - self.table.minimumHeight()
+        caption_height = self.plot_caption.sizeHint().height() + self.plot_caption.parentWidget().layout().spacing()
+        available = (self.height() - margins.top() - margins.bottom() - self.body.spacing()
+                     - other_controls - caption_height)
+        # Preserve the map's preferred height and the compact histogram while
+        # the table gives up rows. Once it has three rows, the map can shrink.
+        reserved = self._MAP_PREFERRED_HEIGHT + self._HISTOGRAM_MIN_HEIGHT + self._PLOT_MARGINS
+        self.table.set_height_budget(available - reserved)
+
     def _orient_plots(self):
         area = self.dock.parentWidget().dockWidgetArea(self.dock)
         across = self.dock.isFloating() or area in (Qt.TopDockWidgetArea, Qt.BottomDockWidgetArea)
@@ -230,6 +274,12 @@ class _FacePane(QWidget):
             self.body.removeWidget(self.controls)
             row, column = (0, 1) if wide else (1, 0)
             self.body.addWidget(self.controls, row, column, Qt.AlignTop if wide else Qt.Alignment())
+            self.updateGeometry()
+            # Floating QDockWidget's layout can install a minimum size on
+            # the dock itself. Its old width would outlive the wide pane.
+            self.dock.setMinimumSize(0, 0)
+            self.dock.updateGeometry()
+        self._size_table()
 
 
 class MarkWorkspace(WorkspacePanel):
@@ -277,6 +327,11 @@ class MarkWorkspace(WorkspacePanel):
 
     def apply_sizes(self):
         win = self.win
+        # Redocking a wide floating Face can leave the horizontal minimum
+        # width in the main window's layout until Qt processes the change.
+        if isinstance(pane := win.uv_dock.widget(), _FacePane):
+            pane._orient_plots()
+            QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         win.resizeDocks([win.browser_dock, win.uv_dock], [380, 390], Qt.Horizontal)
         win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
 
@@ -403,6 +458,8 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             widget.installEventFilter(self)
         self.scans_panel._build_markers_dock()
         self.workspace_panel._build_workspace_chrome()
+        follow_button_colours(self, writes=(
+            self.save_all_btn, self.scans_panel.mk_export_btn, self.settings_panel.save_settings_btn))
         self.rd_tree = QTreeWidget(self)
         self.rd_tree.hide()
         self._build_shortcuts()
@@ -485,6 +542,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", "Save Mark changes before leaving?",
                           QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self.outer)
         box.setDefaultButton(QMessageBox.Save)
+        follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
         answer = self.outer.run_dialog(box)
         if answer == QMessageBox.Save:
             scans.ms_save_all_scans()

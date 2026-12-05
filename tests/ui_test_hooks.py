@@ -115,20 +115,31 @@ def qt_objects():
     )
 
 
+def _flush_deferred_deletes(app):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def qt_test_baseline():
+    """Capture the live objects after draining deletes queued by earlier tests."""
+    from PySide6.QtWidgets import QApplication
+
+    if (app := QApplication.instance()) is not None:
+        _flush_deferred_deletes(app)
+    return qt_objects()
+
+
 def dispose_test_windows(before):
     """Close and delete this test's windows and their detached Qt objects."""
-    from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication, QMainWindow
     from shiboken6 import isValid
 
     app = QApplication.instance()
     if app is None:
         return
-
-    def flush_deletes():
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-        app.processEvents()
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     for window in qt_objects()[0] - before[0]:
         if isinstance(window, QMainWindow) and isValid(window):
@@ -140,7 +151,7 @@ def dispose_test_windows(before):
             if plotter is not None:
                 plotter.close()
             window.deleteLater()
-    flush_deletes()
+    _flush_deferred_deletes(app)
 
     roots, menus, views = qt_objects()
     for view in views - before[2]:
@@ -149,7 +160,7 @@ def dispose_test_windows(before):
     for widget in (roots - before[0]) | (menus - before[1]):
         if isValid(widget):
             widget.deleteLater()
-    flush_deletes()
+    _flush_deferred_deletes(app)
 
     counts = tuple(map(len, qt_objects()))
     expected = tuple(map(len, before))

@@ -329,3 +329,24 @@ def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_win
     finally:
         old.close()
         qapp.processEvents()
+
+
+def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+
+    from cloudet.ui.markers_dialog import ManualMarkersDialog
+
+    host = mark_window.mark_host
+    blue = sorted(b.text() for b in host.findChildren(QPushButton) if b.objectName() == "primaryBtn")
+    assert blue == sorted(["Save All", "Export markers…", "Save as Default"])
+    assert (host.fit_btn.objectName(), host.apply_btn.objectName()) == ("secondaryBtn", "secondaryBtn")
+    # other roles keep their own look: the red Delete and the depth candidate arrows
+    assert host.delete_btn.objectName() == "dangerBtn"
+    arrows = host.groups_panel.depth_prev_btn, host.groups_panel.depth_next_btn
+    assert [b.objectName() for b in arrows] == ["depthArrow", "depthArrow"]
+    assert host.uv_panel.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept
+
+    dlg = ManualMarkersDialog(host, [], [], lambda observations: True)
+    monkeypatch.setattr(dlg, "exec", lambda: 0)
+    host.scans_panel._markers_run_dialog(dlg)
+    assert not [b.text() for b in dlg.findChildren(QPushButton) if b.objectName() == "primaryBtn"]

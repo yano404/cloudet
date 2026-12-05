@@ -183,7 +183,6 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     qapp.processEvents()
     table = face.face_markers
     assert table.rowCount() == 4
-    table_height = table.maximumHeight()
     region_buttons = (face.fit_region_btn, face.uv_refit_btn, face.uv_clear_rect_btn)
     undo = face.uv_clear_refit_btn
     assert all(button.isVisible() and not button.isEnabled() for button in (*region_buttons, undo))
@@ -194,14 +193,14 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     face.uv_refit_btn.click()
     face.run_pending_uv()
     assert host_plane_indices(face) == [0, 1]
-    assert table.rowCount() == 0 and table.maximumHeight() == table_height
+    assert table.rowCount() == 0
     face.uv_clear_rect_btn.click()
     assert all(button.isVisible() and not button.isEnabled() for button in region_buttons)
     assert undo.isVisible() and undo.isEnabled()
     undo.click()
     assert host_plane_indices(face) == [0]
     face.run_pending_uv()
-    assert table.maximumHeight() == table_height
+    assert table.rowCount() == 4
     assert face._uv_rect is None and undo.isVisible() and not undo.isEnabled()
 
 
