@@ -169,8 +169,14 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
 
 
 def test_region_drag_opens_refit_without_scrolling_the_map(mark_window, qapp):
-    face = mark_window.mark_host.uv_panel
-    fitted_face(mark_window.mark_host)
+    host = mark_window.mark_host
+    # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
+    points = host.full_points.copy()
+    points[:1600, 0] += np.random.default_rng(0).normal(0, 0.02, 1600)
+    host.groups_panel.cancel_grid_build()
+    host._set_cloud(points, path=host.cloud_path)
+    face = host.uv_panel
+    fitted_face(host)
     qapp.processEvents()
     assert face.region_actions.isHidden()
     drag_region(face, (-40, -40), (40, 40))
