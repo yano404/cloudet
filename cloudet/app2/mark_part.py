@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
@@ -280,6 +280,21 @@ class MarkWorkspace(WorkspacePanel):
         win.resizeDocks([win.browser_dock, win.uv_dock], [380, 390], Qt.Horizontal)
         win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
 
+    def settle_layout(self, *, restore: bool) -> None:
+        """Size or restore the docks once Qt has placed the newly shown page."""
+        win = self.win
+        QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+        if restore and self._ws_restore_layout(WS_MARK):
+            self.bring_back_lost()
+            win.layout().activate()
+            # A layout saved on another screen can crowd out the 3D pane.
+            side_docks = (win.browser_dock, win.uv_dock)
+            if win.centralWidget().width() < 300 and all(not dock.isFloating() for dock in side_docks):
+                self.apply_sizes()
+        else:
+            self.apply_sizes()
+        win.layout().activate()
+
     def _ws_save_layout(self, workspace: str) -> None:
         settings = docks.layout_settings()
         settings.setValue(docks.KEY.format(workspace=workspace), self.win.saveState(docks.LAYOUT_VERSION))
@@ -294,6 +309,7 @@ class MarkWorkspace(WorkspacePanel):
         settings.remove(docks.KEY.format(workspace=WS_MARK))
         settings.sync()
         self._ws_arrange()
+        self.settle_layout(restore=False)
 
     def hide_floating(self) -> None:
         for dock in self.docks:
