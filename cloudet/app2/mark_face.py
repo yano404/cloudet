@@ -14,6 +14,10 @@ __all__ = ["MarkFace", "MarkFeatures"]
 
 
 class MarkFeatures(CircularFeaturePanel):
+    def _on_feature_height_changed(self, value):
+        super()._on_feature_height_changed(value)
+        self.win.uv_panel.refresh_markers()
+
     def _accept_feature_review(self, dialog, keep):
         # An accepted edit can close and delete the candidate dialog during a pump.
         if self.win.guard(lambda: self._accept_feature_candidates(keep)) and isValid(dialog):
@@ -117,6 +121,7 @@ class MarkFace(UvPanel):
     def _clear_uv_plot(self, *args, **kwargs):
         super()._clear_uv_plot(*args, **kwargs)
         self._sync_uv_action_buttons()
+        self.refresh_markers()
 
     def _sync_uv_action_buttons(self):
         waiting = self.uv_fit_circle_btn.isChecked()

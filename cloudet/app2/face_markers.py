@@ -5,19 +5,64 @@ from math import hypot, isfinite
 
 import numpy as np
 from PySide6.QtCore import QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
 
+from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
+from cloudet.project.schema import plane_from_json
 from cloudet.registration.stickers import is_marker_circle
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.plane_labels import circle_label
 
 __all__ = ["FaceMarkers"]
 
-_SIGMA_NOTE = ("Largest in-plane scatter of the centre from fits to halves of the rim band. "
-               "An outlier indicator, not a weight.")
+_SIGMA_NOTE = ("Centre spread from point noise only. Values below 10 µm cannot be resolved. "
+               "Excludes bias from uneven rim visibility (about 0.2 mm). An outlier indicator, not a weight.")
+_ANGLES = 24
+_RADII = 4
+_SECTOR_DEGREES = 360 // _ANGLES
+_NAME_COLUMN = 1
+
+
+def _direction_counts(distance, angle, inner, outer):
+    """The fit's occupancy grid, reduced to the occupied radii in each direction."""
+    keep = (distance >= inner) & (distance < outer)
+    sectors = np.floor((angle[keep] + np.pi) / (2 * np.pi / _ANGLES)).astype(np.int64) % _ANGLES
+    radii = np.clip(((distance[keep] - inner) / (outer - inner) * _RADII).astype(np.int64), 0, _RADII - 1)
+    cells = np.bincount(sectors * _RADII + radii, minlength=_ANGLES * _RADII)
+    return tuple(map(int, np.count_nonzero(cells.reshape(_ANGLES, _RADII), axis=1)))
+
+
+def _marker_view(cloud, marker, params):
+    radius = marker.radius
+    center = np.array([marker.u, marker.v])
+    ring_inner = params.ring_inner_ratio * radius
+    ring_outer = params.ring_outer_ratio * radius
+    points = cloud.near(center, ring_outer)
+    u, v = (points[:, :2] - center).T
+    distance = np.hypot(u, v)
+    angle = np.arctan2(v, u)
+    ring = _direction_counts(distance, angle, ring_inner, ring_outer)
+    datum = _ring_plane(points, center, ring_inner, ring_outer)
+    if datum is None:
+        return (0,) * _ANGLES, ring
+
+    a, b, c = datum[0]
+    height = points[:, 2] - (a * points[:, 0] + b * points[:, 1] + c)
+    inner = params.band_inner_ratio * radius
+    threshold = params.height_mm
+    if marker.up is not None:
+        side = 1 if np.dot(marker.up, cloud.frame.normal) >= 0 else -1
+        feature = side * np.sign(threshold if threshold else 1) * height > abs(threshold)
+        return _direction_counts(distance[feature], angle[feature], inner, radius), ring
+
+    # Older rim fits may lack a signed feature normal. Compare both face sides.
+    positive = height > abs(threshold)
+    negative = height < -abs(threshold)
+    counts = [_direction_counts(distance[mask], angle[mask], inner, radius) for mask in (positive, negative)]
+    return max(counts, key=sum), ring
 
 
 @dataclass(frozen=True)
@@ -29,6 +74,9 @@ class _Marker:
     v: float
     radius: float
     sigma: float | None
+    up: tuple | None
+    feature_coverage: float | None
+    ring_coverage: float | None
     warnings: tuple[str, ...]
 
 
@@ -39,6 +87,37 @@ class _SortCell(QTableWidgetItem):
 
     def __lt__(self, other):
         return self.key < other.key if isinstance(other, _SortCell) else super().__lt__(other)
+
+
+class _ViewDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        self.initStyleOption(option, index)
+        style = option.widget.style()
+        style.drawControl(QStyle.CE_ItemViewItem, option, painter, option.widget)
+        bands = index.data(Qt.UserRole)
+        if bands is None:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.translate(option.rect.center())
+        scale = min(option.rect.width(), option.rect.height()) / 4.6
+        painter.scale(scale, scale)
+        for counts, inner, outer, color in zip(bands, (0.6, 1.3), (1.0, 2.1), ("#205f9e", "#4e5660")):
+            inner_box = QRectF(-inner, -inner, 2 * inner, 2 * inner)
+            outer_box = QRectF(-outer, -outer, 2 * outer, 2 * outer)
+            for sector, count in enumerate(counts):
+                # Qt angles run CCW from right, with positive v pointing up as in the map.
+                start = -180 + sector * _SECTOR_DEGREES
+                path = QPainterPath()
+                path.arcMoveTo(outer_box, start)
+                path.arcTo(outer_box, start, _SECTOR_DEGREES)
+                path.arcTo(inner_box, start + _SECTOR_DEGREES, -_SECTOR_DEGREES)
+                path.closeSubpath()
+                fill = QColor(color)
+                fill.setAlpha(25 + 55 * count)
+                painter.fillPath(path, fill)
+        painter.restore()
 
 
 class _NameDelegate(QStyledItemDelegate):
@@ -56,20 +135,30 @@ class FaceMarkers(QTableWidget):
         self.host = panel.win
         self.face = None
         self.markers = ()
-        self.setHorizontalHeaderLabels(("name", "u, v (mm)", "center σ (µm)", "status"))
-        self.horizontalHeaderItem(2).setToolTip(_SIGMA_NOTE)
+        self._view_inputs = None
+        self._view_timer = QTimer(self)
+        self._view_timer.setSingleShot(True)
+        self._view_timer.timeout.connect(self._fill_views_when_idle)
+        self.setHorizontalHeaderLabels(("view", "name", "u, v (mm)", "status"))
+        view_header = self.horizontalHeaderItem(0)
+        view_header.setData(Qt.InitialSortOrderRole, Qt.AscendingOrder)
+        view_header.setToolTip("Inner ring: marker rim. Outer ring: surrounding face. Darker sectors span more radial intervals.")
         self.verticalHeader().hide()
-        self.verticalHeader().setDefaultSectionSize(23)
+        self.verticalHeader().setDefaultSectionSize(28)
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.Fixed)
+        header.resizeSection(0, 42)
+        header.setSectionResizeMode(_NAME_COLUMN, QHeaderView.Stretch)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.setItemDelegateForColumn(0, _NameDelegate(self))
+        self.setItemDelegateForColumn(0, _ViewDelegate(self))
+        self.setItemDelegateForColumn(_NAME_COLUMN, _NameDelegate(self))
         self.setSortingEnabled(True)
-        self.sortByColumn(0, Qt.AscendingOrder)
+        self.sortByColumn(_NAME_COLUMN, Qt.AscendingOrder)
         self.itemSelectionChanged.connect(self._select_row)
-        self.setMinimumHeight(74)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._resize_to_rows()
 
         import pyqtgraph as pg
 
@@ -80,7 +169,12 @@ class FaceMarkers(QTableWidget):
         self.host._uv_plot.addItem(self.highlight, ignoreBounds=True)
 
     def sizeHint(self):  # noqa: N802 (Qt)
-        return QSize(310, 27 + 23 * max(2, min(6, self.rowCount())))
+        return QSize(320, self.minimumHeight())
+
+    def _resize_to_rows(self):
+        visible = max(3, min(8, self.rowCount()))
+        self.setFixedHeight(self.horizontalHeader().sizeHint().height()
+                            + 2 * self.frameWidth() + visible * self.verticalHeader().defaultSectionSize())
 
     def _current_markers(self):
         host = self.host
@@ -112,9 +206,12 @@ class FaceMarkers(QTableWidget):
             if status := circle.get("status"):
                 if status != "ok":
                     warnings.append(f"Fit status: {status}")
+            up = circle.get("feature_normal")
             result.append(_Marker(index, circle_label(circle), row.export_name if row is not None else None,
                                   float(delta @ basis["u"]), float(delta @ basis["v"]),
-                                  float(circle["diameter_mm"]) / 2, sigma, tuple(dict.fromkeys(warnings))))
+                                  float(circle["diameter_mm"]) / 2, sigma, tuple(up) if up is not None else None,
+                                  quality.get("feature_coverage"), quality.get("ring_coverage"),
+                                  tuple(dict.fromkeys(warnings))))
         return face, tuple(result)
 
     def refresh(self):
@@ -122,11 +219,18 @@ class FaceMarkers(QTableWidget):
         selected = self.host._active_circle_index if self.host._tree_focus == "circle" else None
         self.highlight.hide()
         with QSignalBlocker(self):
-            if (face, markers) != (self.face, self.markers):
-                self.face, self.markers = face, markers
+            plane = self.panel.active_plane_entry() if face is not None else None
+            basis = self.host.aux_peek(plane).get("uv_basis") if plane is not None else None
+            inputs = (id(basis), self.host.settings.features) if markers else None
+            if (face, markers, inputs) != (self.face, self.markers, self._view_inputs):
+                self.face, self.markers, self._view_inputs = face, markers, inputs
                 self._fill()
+                if markers:
+                    self._view_timer.start(0)
+                else:
+                    self._view_timer.stop()
             for row in range(self.rowCount()):
-                if self.item(row, 0).data(Qt.UserRole) == selected:
+                if self.item(row, _NAME_COLUMN).data(Qt.UserRole) == selected:
                     if not self.selectionModel().isRowSelected(row):
                         self.selectRow(row)
                     marker = next(m for m in markers if m.index == selected)
@@ -150,22 +254,65 @@ class FaceMarkers(QTableWidget):
             name.setData(Qt.UserRole + 1, marker.name)
             name.setToolTip(f"{marker.name}\nSave as {marker.export}" if marker.export else marker.name)
             pos = _SortCell(f"{marker.u:.1f}, {marker.v:.1f}", (marker.u, marker.v))
-            sigma = _SortCell(sigma_text(marker.sigma).replace("<", "< ") or "—",
-                              marker.sigma if marker.sigma is not None else float("-inf"))
-            sigma.setToolTip(_SIGMA_NOTE)
+            view = _SortCell("", (_ANGLES + 1, _ANGLES + 1))
+            view.setFlags(view.flags() & ~Qt.ItemIsEditable)
+            self.setItem(row, 0, view)
             status = QTableWidgetItem("Warning" if marker.warnings else "OK")
             if marker.warnings:
                 status.setForeground(QColor("#9a5700"))
                 status.setToolTip("\n".join(marker.warnings))
-            self.setItem(row, 0, name)
-            for column, cell in enumerate((pos, sigma, status), 1):
+            self.setItem(row, _NAME_COLUMN, name)
+            for column, cell in enumerate((pos, status), 2):
                 cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
                 self.setItem(row, column, cell)
         self.setSortingEnabled(True)
-        self.updateGeometry()
+        self._resize_to_rows()
+
+    def _fill_views_when_idle(self):
+        if self.host.closed or not self.markers:
+            return
+        if self.host.pumping:
+            self._view_timer.start(30)
+            return
+        self.host.guard(self._fill_views, busy=False)
+
+    def _fill_views(self):
+        group = self.host.active_group()
+        entry = self.panel.active_plane_entry()
+        basis = self.host.aux_peek(entry)["uv_basis"]
+        plane = plane_from_json(entry)
+        center = np.asarray(basis["center"])
+        origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
+        frame = FeatureFrame.from_axes(origin, basis["u"], basis["v"], plane.normal)
+        params = self.host.settings.features
+        cloud = FaceCloud(self.host.full_points[group["indices"]], frame, params.slab_mm)
+        by_index = {marker.index: marker for marker in self.markers}
+        with QSignalBlocker(self):
+            self.setSortingEnabled(False)
+            for row in range(self.rowCount()):
+                marker = by_index[self.item(row, _NAME_COLUMN).data(Qt.UserRole)]
+                bands = _marker_view(cloud, marker, params)
+                rim, ring = (sum(value > 0 for value in band) for band in bands)
+                cell = self.item(row, 0)
+                cell.key = (rim, ring)
+                cell.setData(Qt.UserRole, bands)
+                cell.setToolTip(self._view_tip(marker, rim, ring))
+            self.setSortingEnabled(True)
+
+    @staticmethod
+    def _view_tip(marker, rim, ring):
+        def coverage(value):
+            return "—" if value is None else f"{value:.0%}"
+
+        sigma = sigma_text(marker.sigma)
+        return (f"Visible marker rim · {rim * _SECTOR_DEGREES}°\n"
+                f"Visible surrounding face · {ring * _SECTOR_DEGREES}°\n"
+                f"Fit feature coverage · {coverage(marker.feature_coverage)}\n"
+                f"Fit ring coverage · {coverage(marker.ring_coverage)}\n"
+                f"Center σ · {sigma + ' µm' if sigma else '—'}\n{_SIGMA_NOTE}")
 
     def _select_row(self):
-        rows = self.selectionModel().selectedRows()
+        rows = self.selectionModel().selectedRows(_NAME_COLUMN)
         if rows:
             self._select_circle(rows[0].data(Qt.UserRole))
 
