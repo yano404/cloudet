@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.project.presence import ProjectPresence
 from cloudet.ui.errors import UserError
 
 __all__ = ["NewWindow", "run"]
@@ -67,6 +68,7 @@ class NewWindow(QMainWindow):
         self.raise_errors = False  # tests: an error raises instead of being shown
         self.errors: list[str] = []
         self.project_root: Path | None = None
+        self._project_presence = ProjectPresence()
         self.scans = None
         self.settings = None
         self.transforms: dict = {}
@@ -468,6 +470,12 @@ class NewWindow(QMainWindow):
         self.on_tab()
         if moved:
             self.status(moved)
+        self._project_presence.open(self.project_root, self._warn_project_open)
+
+    def _warn_project_open(self, text):
+        box = QMessageBox(QMessageBox.Warning, "cloudet", text, QMessageBox.Ok, self)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.open()
 
     def refresh_from_disk(self, *, precheck: bool = True) -> None:
         """scans.json, the settings and the registration in use read again: the old window may have changed
@@ -898,6 +906,7 @@ class NewWindow(QMainWindow):
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()
         self.dockset.close_floating()
+        self._project_presence.close()
         super().closeEvent(ev)
 
 
@@ -908,4 +917,7 @@ def run(project_dir: str) -> int:
     install_qt_message_filter()
     w = NewWindow(project_dir)
     w.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        w._project_presence.close()
