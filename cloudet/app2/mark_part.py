@@ -5,8 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QCheckBox, QDockWidget, QLabel, QMainWindow, QMenuBar, QMessageBox,
-    QTreeWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
+    QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.app2 import docks
@@ -89,6 +89,21 @@ class _MarkFrame(FramePanel):
         """The workspace header names the coordinate frame."""
 
 
+class _MarkGroups(GroupsPanel):
+    def reset_scan_view(self):
+        super().reset_scan_view()
+        self._pick_layers = []
+        self._pick_layer_i = 0
+        self._update_depth_controls()
+        self._clear_cylinder_seeds(silent=True)
+        host = self.win
+        host.feature_panel._clear_feature_candidates()
+        host.feature_panel._feat_cloud_cache = None
+        host.uv_panel.uv_fit_circle_btn.setChecked(False)
+        host.render_panel._clear_active_plane_bbox()
+        host.render_panel._box_key = None
+
+
 class _MarkScans(MultiScanPanel):
     def __init__(self, win):
         super().__init__(win)
@@ -97,20 +112,10 @@ class _MarkScans(MultiScanPanel):
     def _ms_switch_now(self, sid, *, load_cloud):
         host = self.win
         previous = host.open_scan
-        if previous != sid:
+        if previous is not None and previous != sid:
             camera = self._ms_camera()
-            if previous is not None and camera is not None:
+            if camera is not None:
                 self._scan_cameras[previous] = camera
-            groups = host.groups_panel
-            groups._pick_layers = []
-            groups._pick_layer_i = 0
-            groups._update_depth_controls()
-            groups._clear_cylinder_seeds(silent=True)
-            host.feature_panel._clear_feature_candidates()
-            host.feature_panel._feat_cloud_cache = None
-            host.uv_panel.uv_fit_circle_btn.setChecked(False)
-            host.render_panel._clear_active_plane_bbox()
-            host.render_panel._box_key = None
         super()._ms_switch_now(sid, load_cloud=load_cloud)
 
     def _ms_set_camera(self, _previous_camera):
@@ -178,23 +183,34 @@ class _FacePane(QWidget):
         plot_layout.setContentsMargins(0, 0, 0, 0)
         plot_layout.setSpacing(2)
         plot_layout.addWidget(plot, 1)
+        caption.setWordWrap(False)
+        caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         plot_layout.addWidget(caption)
-        plot.setMinimumHeight(130)
+        plots.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        controls.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        plot.setMinimumHeight(120)
         plot.setMinimumWidth(230)
         plot.ci.layout.setRowStretchFactor(0, 5)
         plot.ci.layout.setRowStretchFactor(1, 2)
 
-        self.body = QBoxLayout(QBoxLayout.TopToBottom, self)
+        self.controls = controls
+        self.wide = False
+        self.body = QGridLayout(self)
         self.body.setContentsMargins(6, 4, 6, 4)
         self.body.setSpacing(4)
-        self.body.addWidget(plots, 1)
-        self.body.addWidget(controls)
+        self.body.addWidget(plots, 0, 0)
+        self.body.addWidget(controls, 1, 0)
+        self.body.setRowStretch(0, 1)
+        self.body.setColumnStretch(0, 1)
 
     def resizeEvent(self, event):  # noqa: N802 (Qt)
         size = event.size()
-        direction = QBoxLayout.LeftToRight if size.width() >= max(700, size.height()) else QBoxLayout.TopToBottom
-        if direction != self.body.direction():
-            self.body.setDirection(direction)
+        wide = size.width() >= max(700, size.height())
+        if wide != self.wide:
+            self.wide = wide
+            self.body.removeWidget(self.controls)
+            row, column = (0, 1) if wide else (1, 0)
+            self.body.addWidget(self.controls, row, column, Qt.AlignTop if wide else Qt.Alignment())
         super().resizeEvent(event)
 
 
@@ -293,7 +309,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._project_menubar = QMenuBar(self)
         self._project_menubar.setNativeMenuBar(False)
         self._project_menubar.hide()
-        self.groups_panel = GroupsPanel(self)
+        self.groups_panel = _MarkGroups(self)
         self.settings_panel = MarkDisplay(self)
         self.render_panel = RenderPanel(self)
         self.frame_panel = _MarkFrame(self)

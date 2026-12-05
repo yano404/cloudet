@@ -389,6 +389,7 @@ class NewWindow(QMainWindow):
             self.mark_host = MarkHost(self)
             self.pages.addWidget(self.mark_host)
             self.pages.setCurrentWidget(self.mark_host)
+            self.layout().activate()
             self.pages.layout().activate()
             self.mark_host.build()
             self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
@@ -406,6 +407,7 @@ class NewWindow(QMainWindow):
             if not host.workspace_panel._ws_restore_layout("mark"):
                 host.workspace_panel._ws_arrange()
             host.workspace_panel.bring_back_lost()
+            host.layout().activate()
             self.reload_registration()
             if first:
                 host.start_project()

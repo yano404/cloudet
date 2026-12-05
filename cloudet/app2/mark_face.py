@@ -52,7 +52,7 @@ class MarkFace(UvPanel):
 
     def add_marker_controls(self, content):
         title = next(b for b in content.findChildren(QToolButton, "sectionTitle") if b.text() == "SELECTION")
-        title.setText("FIT")
+        self._compact_card(title.parentWidget(), "FIT")
         body = self.uv_refit_btn.parentWidget().layout()
         hint = body.takeAt(0).widget()
         hint.hide()
@@ -66,6 +66,7 @@ class MarkFace(UvPanel):
         marker_actions.removeWidget(detect)
         marker_actions.insertWidget(0, detect)
         body.insertLayout(0, settings)
+        body.setSpacing(3)
 
         self.uv_fit_circle_btn.setToolTip("Press, then click near a marker centre on the map. Esc cancels.")
         self.uv_refit_btn.setText("Fit plane in region")
@@ -98,12 +99,25 @@ class MarkFace(UvPanel):
         body.addWidget(self.region_clear_actions)
 
         card, marker_controls = make_collapsible_card("MARKERS ON THIS FACE")
+        self._compact_card(card, "MARKERS ON THIS FACE")
         self.face_markers = FaceMarkers(self)
         marker_controls.addWidget(self.face_markers)
         content.layout().addWidget(card)
         content.layout().setContentsMargins(0, 0, 0, 0)
         content.layout().setSpacing(4)
         self._sync_fit_controls()
+
+    @staticmethod
+    def _compact_card(card, heading):
+        layout = card.layout()
+        toggle = layout.takeAt(0).widget()
+        toggle.hide()
+        toggle.deleteLater()
+        title = QLabel(heading)
+        title.setObjectName("sectionTitle")
+        layout.insertWidget(0, title)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(3)
 
     def show_uv_for_selection(self):
         super().show_uv_for_selection()
