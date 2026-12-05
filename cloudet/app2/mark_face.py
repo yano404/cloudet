@@ -1,5 +1,7 @@
 """Adapters for the reused Face map and marker controls in the Mark workspace."""
 
+from dataclasses import dataclass, field
+
 from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton
 from shiboken6 import isValid
@@ -7,11 +9,20 @@ from shiboken6 import isValid
 from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.face_markers import FaceMarkers, FaceViewLegend
 from cloudet.app2.plot_settings import PlotSettings
+from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.feature_panel import CircularFeaturePanel
-from cloudet.ui.uv_panel import UvPanel
+from cloudet.ui.one_at_a_time import OneAtATime
+from cloudet.ui.uv_panel import UvPanel, _NO_CLOUD, _PLANE_NO_MAP, _Same
 from cloudet.ui.widgets import make_collapsible_card
+from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["MarkFace", "MarkFeatures"]
+
+
+@dataclass(frozen=True)
+class _MapRequest:
+    key: tuple
+    compute: object = field(compare=False, repr=False)
 
 
 class MarkFeatures(CircularFeaturePanel):
@@ -33,6 +44,66 @@ class MarkFeatures(CircularFeaturePanel):
 class MarkFace(UvPanel):
     region_hint = None
     face_markers = None
+
+    def __init__(self, win):
+        super().__init__(win)
+        self._map_jobs = OneAtATime(self._start_map)
+
+    def _plane_map_key(self, group, plane):
+        return (self.win.open_scan, group["id"], _Same(group["indices"]), entity_signature(plane),
+                self._uv_key(group, plane, "plane"))
+
+    def _on_uv_timer(self):
+        if self.win.closed:
+            self._uv_scheduled = False
+            return
+        target = self._uv_target()
+        if isinstance(target, str) or target[2] != "plane" or self.win.pumping:
+            super()._on_uv_timer()
+            return
+        self._uv_scheduled = False
+        group, plane, kind = target
+        if self._uv_state(group, plane, kind) != "missing":
+            return
+        key = self._plane_map_key(group, plane)
+        wanted = self._map_jobs.wanted
+        if wanted is not None and wanted.key == key:
+            return
+        compute = self._uv_computation(group, plane, kind)
+        if compute is None:
+            self._store_uv(plane, key[-1], None, _NO_CLOUD)
+            self.show_uv_for_selection()
+            return
+        self._map_jobs.request(_MapRequest(key, compute))
+
+    def _start_map(self, request):
+        worker = ComputeWorker(request.compute, self.win)
+        worker.finished.connect(lambda: self.win.outer.finish_job(worker, lambda: self._map_finished(request, worker)))
+        worker.start()
+
+    def _map_finished(self, request, worker):
+        if not self._map_jobs.done(request):
+            return
+        target = self._uv_target()
+        if isinstance(target, str):
+            return
+        group, plane, kind = target
+        if kind != "plane" or self._plane_map_key(group, plane) != request.key:
+            return
+        if self._uv_state(group, plane, kind) != "missing":
+            return  # an explicit fit or display operation has already made this map
+        error = worker.error
+        if error is None:
+            self._store_uv(plane, request.key[-1], worker.result)
+        else:
+            reason = _PLANE_NO_MAP if isinstance(error, ValueError) else f"Residual map failed: {error}"
+            self._store_uv(plane, request.key[-1], None, reason)
+        self.show_uv_for_selection()
+
+    def stop_background(self):
+        self._map_jobs.cancel()
+        if self.face_markers is not None:
+            self.face_markers.stop_views()
 
     def add_display_settings(self, content):
         display = next(b.parentWidget() for b in content.findChildren(QToolButton, "sectionTitle")
@@ -140,6 +211,10 @@ class MarkFace(UvPanel):
         layout.setSpacing(3)
 
     def show_uv_for_selection(self):
+        if (wanted := self._map_jobs.wanted) is not None:
+            target = self._uv_target()
+            if isinstance(target, str) or target[2] != "plane" or self._plane_map_key(*target[:2]) != wanted.key:
+                self._map_jobs.cancel()
         super().show_uv_for_selection()
         self.refresh_markers()
 

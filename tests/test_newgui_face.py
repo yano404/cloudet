@@ -293,6 +293,60 @@ def test_view_sectors_keep_the_map_directions_and_match_fit_occupancy():
     assert sum(counts) / 96 == _occupancy(distance[keep], angle[keep], 0.6, 1.0)
 
 
+def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_window, qapp, monkeypatch):
+    from threading import Event
+
+    from PySide6.QtCore import Qt
+
+    from cloudet.app2 import face_markers
+
+    host = mark_window.mark_host
+    table = host.uv_panel.face_markers
+    first, second = fitted_face(host), fitted_face(host)
+    started = [Event(), Event()]
+    release = [Event(), Event()]
+    calls = []
+
+    def compute(request, cancelled):
+        call = len(calls)
+        calls.append(request.markers[0].name)
+        started[call].set()
+        assert release[call].wait(5)
+        return {0: ((call + 1,) * 24, (0,) * 24)}
+
+    def put_marker(gid, name):
+        circle = {"circle_index": 0, "name": name, "center": [1000, 40, 60], "normal": [1, 0, 0],
+                  "diameter_mm": 20.32, "reasons": ["circular_feature"], "support_plane_index": 0}
+        fit = host._group_fit(gid)
+        fit["circles"] = [circle]
+        host.model.update_group(gid, fit=fit)
+
+    monkeypatch.setattr(face_markers, "_compute_views", compute)
+    try:
+        host.model.select(first, "plane", 0)
+        put_marker(first, "FIRST")
+        _wait(qapp, started[0].is_set, timeout=2)
+        host.model.select(second, "plane", 0)
+        put_marker(second, "SECOND")
+        assert table.item(0, 1).text() == "SECOND"
+        assert table.item(0, 0).data(Qt.UserRole) is None
+        release[0].set()
+        _wait(qapp, started[1].is_set, timeout=2)
+        assert table.item(0, 0).data(Qt.UserRole) is None
+        release[1].set()
+        _wait(qapp, lambda: table.item(0, 0).data(Qt.UserRole) is not None, timeout=2)
+        assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
+        # A new basis dictionary with equal contents and a new name reuse the same calculation.
+        slot = host.aux(host.uv_panel.active_plane_entry())
+        slot["uv_basis"] = dict(slot["uv_basis"])
+        put_marker(second, "RENAMED")
+        assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
+        assert table.item(0, 1).text() == "RENAMED" and calls == ["FIRST", "SECOND"]
+    finally:
+        for done in release:
+            done.set()
+
+
 def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(mark_window, qapp, monkeypatch):
     from PySide6.QtCore import QItemSelectionModel, Qt
     from PySide6.QtGui import QContextMenuEvent

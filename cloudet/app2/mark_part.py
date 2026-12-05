@@ -557,5 +557,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     def finish_background(self) -> None:
         self.closed = True
         self.activate_shortcuts(False)
+        self.uv_panel.stop_background()
         self.groups_panel._finish_background()
         self.render_panel._finish_background()

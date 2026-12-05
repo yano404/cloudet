@@ -1,8 +1,11 @@
 """The markers of the plane shown on the Mark map."""
 
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, field
+from hashlib import blake2b
+from itertools import count
 from math import hypot, isfinite
+from weakref import ref
 
 import numpy as np
 from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSignalBlocker, QSize, QTimer, Qt
@@ -13,10 +16,12 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2.button_colours import follow_button_colours
+from cloudet.app2.jobs import Job
 from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
 from cloudet.project.schema import plane_from_json
 from cloudet.registration.stickers import is_marker_circle
 from cloudet.ui.feature_panel import sigma_text
+from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.plane_labels import circle_label
 
 __all__ = ["FaceMarkers", "FaceViewLegend"]
@@ -90,6 +95,32 @@ class _Marker:
     feature_coverage: float | None
     ring_coverage: float | None
     warnings: tuple[str, ...]
+
+    @property
+    def geometry(self):
+        return self.index, self.u, self.v, self.radius, self.up
+
+
+@dataclass(frozen=True)
+class _ViewRequest:
+    key: tuple
+    points: np.ndarray = field(compare=False, repr=False)
+    indices: np.ndarray = field(compare=False, repr=False)
+    frame: FeatureFrame = field(compare=False, repr=False)
+    params: object = field(compare=False)
+    markers: tuple[_Marker, ...] = field(compare=False)
+
+
+def _compute_views(request, cancelled):
+    if cancelled():
+        return {}
+    cloud = FaceCloud(request.points[request.indices], request.frame, request.params.slab_mm)
+    result = {}
+    for marker in request.markers:
+        if cancelled():
+            break
+        result[marker.index] = _marker_view(cloud, marker, request.params)
+    return result
 
 
 class _SortCell(QTableWidgetItem):
@@ -168,9 +199,11 @@ class FaceMarkers(QTableWidget):
         self.markers = ()
         self._view_inputs = None
         self._height_budget = None
-        self._view_timer = QTimer(self)
-        self._view_timer.setSingleShot(True)
-        self._view_timer.timeout.connect(self._fill_views_when_idle)
+        self._view_jobs = OneAtATime(self._start_views)
+        self._view_cache = OrderedDict()
+        self._cloud_versions = {}
+        self._next_cloud_version = count()
+        self._index_versions = OrderedDict()
         self.setHorizontalHeaderLabels(("view", "name", "u, v (mm)", "status"))
         view_header = self.horizontalHeaderItem(0)
         view_header.setData(Qt.InitialSortOrderRole, Qt.AscendingOrder)
@@ -292,9 +325,8 @@ class FaceMarkers(QTableWidget):
         selected = self.host._active_circle_index if self.host._tree_focus == "circle" else None
         self.highlight.hide()
         with QSignalBlocker(self):
-            plane = self.panel.active_plane_entry() if face is not None else None
-            basis = self.host.aux_peek(plane).get("uv_basis") if plane is not None else None
-            inputs = (id(basis), self.host.settings.features) if markers else None
+            request = self._view_request(face, markers) if markers else None
+            inputs = request.key if request is not None else None
             if (face, markers, inputs) != (self.face, self.markers, self._view_inputs):
                 selected_rows = {i.data(Qt.UserRole) for i in self.selectionModel().selectedRows(_NAME_COLUMN)}
                 if face != self.face:
@@ -307,10 +339,14 @@ class FaceMarkers(QTableWidget):
                     if item.data(Qt.UserRole) in selected_rows:
                         self.selectionModel().select(self.indexFromItem(item),
                                                      QItemSelectionModel.Select | QItemSelectionModel.Rows)
-                if markers:
-                    self._view_timer.start(0)
+                if request is not None and inputs in self._view_cache:
+                    self._view_jobs.cancel()
+                    self._view_cache.move_to_end(inputs)
+                    self._apply_views(self._view_cache[inputs])
+                elif request is not None:
+                    self._view_jobs.request(request)
                 else:
-                    self._view_timer.stop()
+                    self._view_jobs.cancel()
             for row in range(self.rowCount()):
                 if self.item(row, _NAME_COLUMN).data(Qt.UserRole) == selected:
                     if not self.selectionModel().isRowSelected(row):
@@ -351,16 +387,7 @@ class FaceMarkers(QTableWidget):
         self.setSortingEnabled(True)
         self._resize_to_rows(self._face_row_capacity())
 
-    def _fill_views_when_idle(self):
-        if self.host.closed or not self.markers:
-            return
-        if self.host.pumping:
-            self._view_timer.start(30)
-            return
-        self.host.guard(self._fill_views, busy=False)
-
-    def _fill_views(self):
-        group = self.host.active_group()
+    def _view_request(self, face, markers):
         entry = self.panel.active_plane_entry()
         basis = self.host.aux_peek(entry)["uv_basis"]
         plane = plane_from_json(entry)
@@ -368,13 +395,55 @@ class FaceMarkers(QTableWidget):
         origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
         frame = FeatureFrame.from_axes(origin, basis["u"], basis["v"], plane.normal)
         params = self.host.settings.features
-        cloud = FaceCloud(self.host.full_points[group["indices"]], frame, params.slab_mm)
+        points = self.host.full_points
+        cloud_ref, version = self._cloud_versions.get(face[0], (None, None))
+        if cloud_ref is None or cloud_ref() is not points:
+            version = next(self._next_cloud_version)
+            self._cloud_versions[face[0]] = (ref(points), version)
+        indices = self.host.active_group()["indices"]
+        group_key = face[:2]
+        index_ref, digest = self._index_versions.get(group_key, (None, None))
+        if index_ref is None or index_ref() is not indices:
+            digest = blake2b(np.ascontiguousarray(indices), digest_size=16).digest()
+            self._index_versions[group_key] = (ref(indices), digest)
+        self._index_versions.move_to_end(group_key)
+        if len(self._index_versions) > 64:
+            self._index_versions.popitem(last=False)
+        key = (face, version, digest, tuple(plane.as_array()), tuple(center), tuple(basis["u"]), tuple(basis["v"]),
+               params, tuple(marker.geometry for marker in markers))
+        return _ViewRequest(key, points, indices, frame, params, markers)
+
+    def _start_views(self, request):
+        worker = Job(lambda cancelled: _compute_views(request, cancelled), self.host)
+        worker.finished.connect(self._views_finished)
+        worker.start()
+
+    def _views_finished(self):
+        worker = self.sender()
+        try:
+            request = self._view_jobs.running
+            if not self._view_jobs.done(request) or self.host.closed or request.key != self._view_inputs:
+                return
+            if worker.error is not None:
+                self.host.status(f"error: marker view could not be calculated: {worker.error}")
+                return
+            self._view_cache[request.key] = worker.result
+            if len(self._view_cache) > 32:
+                self._view_cache.popitem(last=False)
+            self._apply_views(worker.result)
+        finally:
+            worker.deleteLater()
+
+    def stop_views(self):
+        self._view_jobs.cancel()
+
+    def _apply_views(self, result):
         by_index = {marker.index: marker for marker in self.markers}
         with QSignalBlocker(self):
             self.setSortingEnabled(False)
             for row in range(self.rowCount()):
                 marker = by_index[self.item(row, _NAME_COLUMN).data(Qt.UserRole)]
-                bands = _marker_view(cloud, marker, params)
+                bands = result[marker.index]
                 rim, ring = (sum(value > 0 for value in band) for band in bands)
                 cell = self.item(row, 0)
                 cell.key = (rim, ring)
