@@ -206,17 +206,82 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
     assert host.registration_doc["created"] == solution["created"]
 
 
-def test_window_close_keeps_the_old_mark_confirmation(mark_window, monkeypatch):
+def _saved_sticker(win):
+    from cloudet.registration.markers import load_markers
+
+    host = win.mark_host
+    circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
+              "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
+              "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
+    gid = host.model.add_group([0, 1, 2], fit={"circles": [circle]})
+    host.scans_panel.ms_save_all_scans()
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    return gid
+
+
+@pytest.mark.parametrize("retry_from", ["workspace", "save_all"])
+def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_from):
+    from PySide6.QtWidgets import QMessageBox
+
+    from cloudet.project import load_group_doc
+    from cloudet.registration.markers import load_markers
+    from cloudet.ui import scans_panel
+
     win = mark_window
     host = win.mark_host
-    host.model.add_group([0, 1, 2], name="close saves this")
-    decisions = iter(("cancel", "save"))
-    monkeypatch.setattr(host.scans_panel, "_ms_ask_unsaved", lambda *args: next(decisions))
+    scans = host.scans_panel
+    gid = _saved_sticker(win)
+    host.groups_panel._delete_circles([(gid, 0)])
+    export = scans_panel.export_markers
+    prompts = []
+
+    def fail_once(*args, **kwargs):
+        monkeypatch.setattr(scans_panel, "export_markers", export)
+        raise PermissionError("registration not writable")
+
+    def save(box):
+        prompts.append(box.text())
+        return QMessageBox.Save
+
+    monkeypatch.setattr(scans_panel, "export_markers", fail_once)
+    monkeypatch.setattr(win, "run_dialog", save)
+    win.raise_errors = False
+    win.ws_buttons["register"].click()
+    assert win.workspace == "mark" and scans.export_pending and not scans.ms_dirty()
+    assert "Sticker export still pending" in win.errors[-1]
+    assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    for box in win.findChildren(QMessageBox):
+        box.close()
+
+    if retry_from == "save_all":
+        host.save_all_btn.click()
+    win.ws_buttons["register"].click()
+    assert win.workspace == "register" and not scans.export_pending
+    assert len(prompts) == (2 if retry_from == "workspace" else 1)
+    if retry_from == "workspace":
+        assert prompts[-1].startswith("Sticker export is still pending")
+    assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+
+
+def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from cloudet.project import load_group_doc
+    from cloudet.registration.markers import load_markers
+
+    win = mark_window
+    host = win.mark_host
+    gid = _saved_sticker(win)
+    host.groups_panel._delete_circles([(gid, 0)])
+    decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
+    monkeypatch.setattr(win, "run_dialog", lambda box: next(decisions))
     assert not win.close()
     assert not win.closed
     assert win.close()
     assert win.closed and not host.scans_panel.ms_dirty()
-    assert (win.project_root / "scans" / host.open_scan / "groups" / "group_000.json").is_file()
+    assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
+    assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
 
 
 def test_finished_register_job_is_applied_after_mark_stops_pumping(mark_window, qapp):

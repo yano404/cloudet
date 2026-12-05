@@ -20,6 +20,7 @@ from cloudet.registration.files import load_registration
 from cloudet.registration.scans import ScanSet, load_scans
 from cloudet.ui.app_common import AppCommonMixin, _InputGate
 from cloudet.ui.edit_state import EditStateMixin
+from cloudet.ui.errors import UserError
 from cloudet.ui.frame_panel import FramePanel
 from cloudet.ui.groups_panel import GroupsPanel
 from cloudet.ui.render_panel import RenderPanel
@@ -110,6 +111,7 @@ class _MarkScans(MultiScanPanel):
         super().__init__(win)
         self._scan_cameras = {}
         self._default_view_angle = None
+        self.export_pending = False
 
     def _ms_switch_now(self, sid, *, load_cloud):
         host = self.win
@@ -168,6 +170,39 @@ class _MarkScans(MultiScanPanel):
     def _markers_refresh(self, *, reload_disk=False, clouds=True):
         super()._markers_refresh(reload_disk=reload_disk, clouds=clouds)
         self.win.uv_panel.refresh_markers()
+
+    def ms_save_all_scans(self, *, markers=True):
+        model = self.win.model
+        saved = []
+        for sid in model.dirty_sids():
+            before = model.doc(sid).disk
+            try:
+                if model.save(sid):
+                    saved.append(sid)
+            finally:
+                # A partial group commit can reach disk even when save raises.
+                if model.doc(sid).disk != before:
+                    self._set_export_pending(True)
+        if markers and (self.export_pending or self.markers_unexported()):
+            self._set_export_pending(True)
+            try:
+                note = self._markers_write()
+            except (OSError, ValueError) as error:
+                raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
+            self.win.status(note)
+        elif saved:
+            self.win.status(f"saved scans: {', '.join(saved)}")
+        else:
+            self.win.status("nothing to save")
+
+    def _markers_export_checked(self, merged):
+        path = super()._markers_export_checked(merged)
+        self._set_export_pending(False)
+        return path
+
+    def _set_export_pending(self, pending):
+        self.export_pending = pending
+        self.win.sync_action_states()
 
     def _filter_scan_rows(self) -> None:
         if self.mk_table is None:
@@ -508,6 +543,11 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         if not self.closed and self.outer.workspace == WS_MARK:
             super().status(msg)
 
+    def sync_action_states(self):
+        super().sync_action_states()
+        if self.scans_panel.export_pending:
+            self.save_all_btn.setEnabled(True)
+
     def activate_shortcuts(self, active: bool) -> None:
         for shortcut in self.shortcuts:
             shortcut.setEnabled(active)
@@ -535,12 +575,18 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             return True
         return super().eventFilter(watched, event)
 
-    def confirm_workspace_change(self) -> bool:
+    def confirm_leave(self, *, closing=False) -> bool:
         scans = self.scans_panel
-        if not (scans.ms_dirty() or scans.markers_unexported()):
+        if not (scans.ms_dirty() or scans.markers_unexported() or scans.export_pending):
             return True
-        box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", "Save Mark changes before leaving?",
-                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self.outer)
+        action = "closing" if closing else "leaving"
+        message = f"Save Mark changes before {action}?"
+        buttons = QMessageBox.Save | QMessageBox.Cancel
+        if scans.export_pending:
+            message = f"Sticker export is still pending. Save and export before {action}?"
+        else:
+            buttons |= QMessageBox.Discard
+        box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", message, buttons, self.outer)
         box.setDefaultButton(QMessageBox.Save)
         follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
         answer = self.outer.run_dialog(box)

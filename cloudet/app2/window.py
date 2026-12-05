@@ -343,7 +343,7 @@ class NewWindow(QMainWindow):
         changed = ws != self.workspace
         self.ws_buttons[self.workspace].setChecked(True)  # a refused switch leaves the former button checked
         if changed and self.workspace == "mark" and self.mark_host is not None:
-            if not self.mark_host.confirm_workspace_change():
+            if not self.mark_host.confirm_leave():
                 return
             self.mark_host.workspace_panel.save_current_layout()
             self.mark_host.workspace_panel.hide_floating()
@@ -869,9 +869,16 @@ class NewWindow(QMainWindow):
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.ui.workers import Worker
 
-        if self.mark_host is not None and not self.closed and not self.mark_host.scans_panel.confirm_close():
-            ev.ignore()
-            return
+        if self.mark_host is not None and not self.closed:
+            accepted = False
+
+            def confirm():
+                nonlocal accepted
+                accepted = self.mark_host.confirm_leave(closing=True)
+
+            if not self.guard(confirm) or not accepted:
+                ev.ignore()
+                return
         if self.workspace == "register" and getattr(self, "_layout_ready", False):
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
         if self.workspace == "mark" and self.mark_host is not None:
