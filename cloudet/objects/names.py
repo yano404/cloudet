@@ -76,3 +76,10 @@ def parse_photo_name(name: str) -> PhotoName | None:
         return None
     num = m.group("num")
     return PhotoName(s, m.group("sym"), m.group("sym"), m.group("dir"), int(num[0]), int(num[1:]), False)
+
+
+def example_name_rules():
+    """The survey’s historical naming table, offered as an example."""
+    from cloudet.project.name_rules import NameRules
+
+    return NameRules({**SYMBOLS, **ALIAS_DETECTORS}, dict(DIRECTIONS), dict(SYMBOL_ALIASES))

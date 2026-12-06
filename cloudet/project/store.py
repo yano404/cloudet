@@ -35,7 +35,7 @@ mutable settings file.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import ClassVar
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +49,7 @@ from cloudet.core.circular_feature import CircularFeatureParams
 from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.project.name_rules import NameRules
 from cloudet.project.schema import (
     circle_from_json,
     circle_to_json,
@@ -219,6 +220,7 @@ class CloudetSettings:
     features: CircularFeatureParams = CircularFeatureParams()
     registration: RegistrationParams = RegistrationParams()
     markers: MarkerSettings = MarkerSettings()
+    name_rules: NameRules = field(default_factory=NameRules)
 
     def __post_init__(self):
         if self.view is None:
@@ -235,6 +237,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "features": asdict(settings.features),
         "registration": asdict(settings.registration),
         "markers": asdict(settings.markers),
+        "name_rules": asdict(settings.name_rules),
     }
     # atomic: the other window reads it at any time (a half-written file is never read)
     import os
@@ -251,7 +254,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
     return path
 
 
-SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers")
+SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules")
 
 
 def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
@@ -328,6 +331,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         registration=build(PositionRegistrationParams if "cone_position_shifts" in reg_raw else RegistrationParams,
                            "registration", reg_raw),
         markers=build(MarkerSettings, "markers"),
+        name_rules=build(NameRules, "name_rules"),
     )
 
 

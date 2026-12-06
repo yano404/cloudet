@@ -139,6 +139,10 @@ class NewWindow(QMainWindow):
             self.ws_buttons[ws] = b
             row.addWidget(b)
         self.ws_buttons["register"].setChecked(True)
+        rules = QPushButton("⚙ Rules & values…")
+        rules.clicked.connect(lambda: self.guard(self.edit_name_rules))
+        row.addWidget(rules)
+        self.rules_button = rules
         row.addStretch()
         self.mark_path = QLabel("")
         self.mark_path.setObjectName("muted")
@@ -352,6 +356,11 @@ class NewWindow(QMainWindow):
             self.mark_host.activate_shortcuts(False)
         if ready and self.workspace == "register" and changed:
             self.dockset.save(self.workspace)  # the layout of the workspace left, kept
+        # Hide the outgoing label or button before the docks measure the new layout.
+        if ws != "mark":
+            self.mark_path.hide()
+        if ws != "register":
+            self.rules_button.hide()
         self.workspace = ws
         if changed:
             self.statusBar().clearMessage()
@@ -359,6 +368,7 @@ class NewWindow(QMainWindow):
         for name, act in getattr(self, "menu_actions", {}).items():  # the View menu: this workspace's docks
             act.setVisible(self.dockset.workspace_of.get(name, "register") == ws)
         if ws == "register":
+            self.rules_button.show()
             self.pages.setCurrentWidget(self.view3d)
             if ready and changed and not self.dockset.restore(ws):
                 self._arrange(ws)  # no layout kept for it: the layout design's
@@ -369,6 +379,7 @@ class NewWindow(QMainWindow):
         elif ws == "mark":
             self.dockset.show_all(False)
             self._show_mark(changed)
+            self.mark_path.show()
         else:
             self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
@@ -377,7 +388,6 @@ class NewWindow(QMainWindow):
             if changed:
                 self.reload_registration()
         self.view_menu.setEnabled(ws in ("mark", "register"))
-        self.mark_path.setVisible(ws == "mark")
         for action in self.mark_menu_actions:
             action.setVisible(ws == "mark")
         if self.mark_host is not None:
@@ -567,6 +577,23 @@ class NewWindow(QMainWindow):
         return any(k in self.jobs for k in ("adjust", "check", "compare"))
 
     # ---------------------------------------------------------------- settings, Pre-check (R4, R5)
+
+    def edit_name_rules(self) -> None:
+        from dataclasses import replace
+
+        from cloudet.app2.name_rules_dialog import NameRulesDialog
+        from cloudet.project.store import load_settings, save_settings_changes
+
+        if self.project_root is None:
+            raise UserError("Open a project to edit its naming rules.")
+        before = load_settings(self.project_root, warn=self.status)
+        dlg = NameRulesDialog(self, before.name_rules)
+        if self.run_dialog(dlg) != QDialog.Accepted or dlg.rules == before.name_rules:
+            return
+        self.settings = save_settings_changes(self.project_root, before, replace(before, name_rules=dlg.rules),
+                                              warn=self.status)
+        self.objects_tab.update_create_button()
+        self.status("Naming rules saved (settings.json)")
 
     def set_registration_settings(self, changes: dict) -> None:
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is

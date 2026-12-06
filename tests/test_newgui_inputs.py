@@ -52,21 +52,53 @@ def _accept(seen=None):
 
 
 def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window, tmp_path):
+    from cloudet.objects.references import load_references
     from cloudet.registration.markers import load_markers
+    from cloudet.registration.scans import load_scans
 
-    files = [tmp_path / name for name in ("markers_位置 1.txt", "markers_位置 2 (3).txt", "markers_位置 15.txt")]
+    files = [tmp_path / name for name in ("markers_位置1.txt", "markers_位置 2 (3).txt", "markers_位置 15.txt")]
     for i, file in enumerate(files, 1):
-        file.write_text(f"P{i}-T12,1,2,3\n", encoding="utf-8")
-    previews = []
+        file.write_text(f"P{i}-T12,{i},2,3\n", encoding="utf-8")
+
+    def confirm(dlg):
+        assert dlg.table.cellWidget(0, 2).text() == "scan_1"
+        assert dlg.table.cellWidget(2, 2).text() == "—"
+        assert "位置 15 has no scan" in dlg.details.text()
+        dlg.table.item(0, 1).setText("arm west")
+        dlg.table.item(1, 1).setText("arm east")
+        dlg.set_members(1, ())
+        dlg.set_members(0, ("scan_2",))
+        dlg.set_members(1, ("scan_1",))
+        assert dlg.import_button.isEnabled()
+        return 1
+
     window.ask_open_files = lambda *_args: list(map(str, files))
-    window.run_dialog = _accept(previews)
+    window.run_dialog = confirm
     window.inputs.import_cones()
-    assert len(previews) == 1
-    preview = _text(previews[0])
-    assert "2 observations" in preview and "no coordinate conversion" in preview
-    assert "位置 1 → scan_1" in preview and "位置 15 has no scan" in preview
-    observations = load_markers(window.project_root).observations
-    assert {o.position for o in observations if o.marker == "T12"} == {"位置 1", "位置 2"}
+    scans = load_scans(window.project_root)
+    assert scans.get("scan_2").position == "arm west"
+    assert scans.get("scan_1").position == "arm east"
+    observations = {o.position: o for o in load_markers(window.project_root).observations if o.marker == "T12"}
+    assert set(observations) == {"arm west", "arm east"}
+    assert observations["arm west"].scan == "scan_2" and observations["arm west"].xyz == (1., 2., 3.)
+    assert observations["arm east"].scan == "scan_1" and observations["arm east"].xyz == (2., 2., 3.)
+    edits = [e for e in load_references(window.project_root).edits if e["op"] == "assign PolyWorks file"]
+    assert [e["after"]["decided_by"] for e in edits] == ["edited", "edited", "default accepted"]
+    assert all(e["at"] for e in edits)
+
+
+    def reassign(dlg):
+        dlg.table.item(0, 1).setText("arm north")
+        # Names on these files are only proposals, so choose both scans again.
+        dlg.table.item(1, 1).setText("arm east")
+        dlg.set_members(0, ("scan_2",))
+        dlg.set_members(1, ("scan_1",))
+        return 1
+
+    window.run_dialog = reassign
+    window.inputs.import_cones()
+    assert load_scans(window.project_root).get("scan_2").position == "arm north"
+    assert {o.position for o in load_markers(window.project_root) if o.marker == "T12"} == {"arm north", "arm east"}
 
 
 def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_the_cli(window, tmp_path_factory):
@@ -246,12 +278,15 @@ def test_faces_of_the_old_faces_json_are_marked_in_the_tree():
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.app2.objects_tab import CreateObjectsDialog
     from cloudet.objects.model import load_objects
+    from cloudet.objects.names import example_name_rules
+    from cloudet.project.store import CloudetSettings, save_settings
 
     w = window
     csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
     w.run_dialog = _accept()
     w.inputs.read_photogrammetry_file(csv)
+    save_settings(w.project_root, CloudetSettings(name_rules=example_name_rules()))
     w.tabs.setCurrentWidget(w.objects_tab.page)
     rows = []
     w.run_dialog = lambda dlg: (rows.append(dlg.table.rowCount()) or 1) if isinstance(dlg, CreateObjectsDialog) else 1

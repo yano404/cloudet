@@ -99,8 +99,7 @@ class Face:
     name: str
     direction: str | None = None
     photo: tuple = ()  # the photogrammetry points' names on it
-    sources: list = field(default_factory=list)  # picks, and Mark faces given by name in faces.json (migrated);
-    # the Mark faces given by their stickers are worked out each time (assign.py), not kept here
+    sources: list = field(default_factory=list)  # saved picks and explicitly assigned Mark faces
     made: dict = field(default_factory=dict)  # how it came to be: {"by": "photo-names" | "pick" | "faces.json" | "split", …}
 
     def picks(self, scan: str | None = None) -> list[Source]:
@@ -282,18 +281,19 @@ class Objects:
                 pr["status"] = "applied" if same else "replaced by hand"
         return new
 
-    def move_photo(self, name: str, fid: str, *, at: str | None = None) -> None:
+    def move_photo(self, name: str, fid: str, *, at: str | None = None, allow_unassigned: bool = False) -> None:
         """Photogrammetry point ``name`` (a sticker's) from its face to face ``fid``."""
         src, dst = self.face_of_photo(name), self.face(fid)
-        if src is None:
+        if src is None and not allow_unassigned:
             raise KeyError(f"no face has the photogrammetry point {name!r}")
         if src is dst:
             return
-        src.photo = tuple(n for n in src.photo if n != name)
+        if src is not None:
+            src.photo = tuple(n for n in src.photo if n != name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
-        self._edit("move photogrammetry point", name, src.id, dst.id, at)
+        self._edit("move photogrammetry point", name, src.id if src else None, dst.id, at)
         for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
-            if pr.get("face") in (src.id, dst.id) and pr.get("status") == "proposed":
+            if pr.get("face") in (src.id if src else None, dst.id) and pr.get("status") == "proposed":
                 pr["status"] = "stale (a point moved)"
 
     def proposal(self, fid: str) -> dict | None:

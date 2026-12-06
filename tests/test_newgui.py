@@ -39,7 +39,7 @@ def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every
     assert o.edits[-1] == {"at": "t1", "op": "move photogrammetry point", "target": "ZBOXL11", "before": "BOX_L",
                            "after": "BOX_U"}
     o = edit_objects(tmp_path, "apply split", "B1_D", at="t2")
-    parts = [f.id for f in o.object("B1").faces if f.id.startswith("B1_D")]
+    parts = [f.id for f in o.object("B1").faces if f.made.get("of") == "B1_D"]
     assert len(parts) == 2 and o.proposals[0]["status"] == "applied"
     o = edit_objects(tmp_path, "undo split", "B1_D", at="t3")
     assert [f.id for f in o.object("B1").faces] == ["B1_D"] and len(o.face("B1_D").photo) == 9
@@ -65,18 +65,30 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
         objs.undo_split("B1_D")
 
 
-def test_creating_the_objects_writes_them_once_with_the_record(tmp_path):
-    from cloudet.app2.objects_ops import create_objects, proposal_rows
-    from cloudet.objects.project import project_view
+def test_creating_the_objects_keeps_existing_objects_and_claimed_points(tmp_path):
+    from cloudet.app2.objects_ops import create_objects, edit_objects, name_proposal, proposal_rows
+    from cloudet.project.name_rules import NameRules
 
     _photo_project(tmp_path)
-    rows = proposal_rows(project_view(tmp_path))
-    assert ("Block One › B1_D", "9", rows[[r[0] for r in rows].index("Block One › B1_D")][2]) in rows
-    assert "split into" in dict((r[0], r[2]) for r in rows)["Block One › B1_D"]
-    objs = create_objects(tmp_path, at="t0")
-    assert load_objects(tmp_path) is not None and objs.edits[-1]["op"] == "create from photogrammetry names"
-    with pytest.raises(ValueError, match="exists"):
-        create_objects(tmp_path)
+    edit_objects(tmp_path, "new object", "rail", "Rail")
+    edit_objects(tmp_path, "new face", "rail", "Rail bracket")
+    edit_objects(tmp_path, "move photo", ("ZBOXL12",), "Rail_bracket")
+    base = load_objects(tmp_path)
+    with pytest.raises(ValueError, match="Rules & values"):
+        name_proposal(tmp_path, base, NameRules())
+    rules = NameRules({"B1": "Chamber", "BOX": "BOX", "FRAME": "Magnet"},
+                      {"D": "exit", "L": "side"}, {"SQ": "FRAME"})
+    additions, notes = name_proposal(tmp_path, base, rules, at="t0")
+    rows = {name: (count, note) for name, count, note in proposal_rows(additions)}
+    assert rows["Chamber › Chamber exit"][0] == "9"
+    assert "split into" in rows["Chamber › Chamber exit"][1]
+    assert rows["BOX › BOX side"][0] == "3"
+    assert "Magnet › Magnet exit" in rows and any("ZBOXU" in note for note in notes)
+    create_objects(tmp_path, base, additions, at="t0")
+    saved = load_objects(tmp_path)
+    assert saved.face("Rail_bracket").photo == ("ZBOXL12",)
+    assert saved.edits[-1]["op"] == "create from photogrammetry names"
+    assert not name_proposal(tmp_path, saved, rules)[0].objects
 
 
 # ---------------------------------------------------------------------- matches: by hand, kept
@@ -283,7 +295,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
     w = window
     w.tabs.setCurrentWidget(w.objects_tab.page)
     tab = w.objects_tab
-    assert ("cones",) in tab.items and ("cone", "T1") in tab.items
+    _wait(qapp, lambda: ("cones",) in tab.items and ("cone", "T1") in tab.items)
     tab.tree.setCurrentItem(tab.items[("cones",)])
     assert "1 cones · 2 probe values" in w.card.text()
     tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
@@ -307,32 +319,104 @@ def _wait(qapp, cond, timeout=30.0):
 
 
 def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
+    from PySide6.QtWidgets import QInputDialog, QPushButton
+
+    from cloudet.app2.name_rules_dialog import NameRulesDialog
     from cloudet.app2.objects_tab import CreateObjectsDialog
+    from cloudet.project import load_settings
 
     w = window
-    w.tabs.setCurrentWidget(w.objects_tab.page)
-    assert w.objects_tab.tree.topLevelItem(0).text(0) == "(no objects yet)"
+    tab = w.objects_tab
+    w.tabs.setCurrentWidget(tab.page)
+    assert load_objects(w.project_root) is None
+    assert not tab.create_btn.isEnabled()
+    assert "Rules & values" in tab.create_btn.toolTip()
+    _wait(qapp, lambda: tab.worker is None and ("photo", "ZBOXL12", None) in tab.items)
+    w.run_dialog = _answer(text="Rail")
+    tab.new_object()
+    assert load_objects(w.project_root).object("Rail").name == "Rail"
+
+    def answer_face(dlg):
+        assert isinstance(dlg, QInputDialog)
+        dlg.setTextValue("Rail (Rail)" if dlg.comboBoxItems() else "Rail bracket")
+        return 1
+
+    w.run_dialog = answer_face
+    tab.new_face()
+    _wait(qapp, lambda: tab.worker is None and ("face", "Rail_bracket") in tab.items)
+    photos = ("ZBOXL12", "ZBOXL13")
+    for name in photos:
+        tab.items[("photo", name, None)].setSelected(True)
+    w.run_dialog = _answer(text="Rail › Rail bracket")
+    tab.move_selected_photo()
+    assert load_objects(w.project_root).face("Rail_bracket").photo == photos
+
+    def set_rules(dlg):
+        assert isinstance(dlg, NameRulesDialog)
+        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Load example").click()
+        dlg.accept()
+        return dlg.result()
+
+    w.run_dialog = set_rules
+    w.edit_name_rules()
+    assert load_settings(w.project_root).name_rules.aliases["SQ"] == "FRAME"
+    assert tab.create_btn.isEnabled()
     seen = []
     w.run_dialog = lambda dlg: (seen.append(dlg.table.rowCount()) or 1) if isinstance(dlg, CreateObjectsDialog) else 0
-    w.objects_tab.create()
-    assert seen and load_objects(w.project_root) is not None
-    _wait(qapp, lambda: w.objects_tab.worker is None and w.objects_tab.items)
-    item = w.objects_tab.items[("face", "B1_D")]
-    assert item.text(1).startswith("2 levels 24.0 mm apart · split into 2 faces?")  # the new window's words
-    w.objects_tab.tree.setCurrentItem(item)
+    tab.create_btn.click()
+    assert seen and load_objects(w.project_root).face("Rail_bracket").photo == photos
+    _wait(qapp, lambda: tab.worker is None and ("face", "B1_D") in tab.items)
+    item = tab.items[("face", "B1_D")]
+    assert item.text(1).startswith("2 levels 24.0 mm apart · split into 2 faces?")
+    tab.tree.setCurrentItem(item)
     assert "split into" in w.card.text() and "Split as proposed" in w.card_button
     w.card_button["Split as proposed"].click()
-    objs = load_objects(w.project_root)
-    assert len([f for f in objs.object("B1").faces if f.id.startswith("B1_D")]) == 2
-    w.run_dialog = _answer(text="BOX left")
-    w.objects_tab.ask_rename("face", "BOX_L", "BOX_L")
-    assert load_objects(w.project_root).face("BOX_L").name == "BOX left"
-    w.run_dialog = _answer(text="BOX › BOX_U")
-    w.objects_tab.ask_move_photo("ZBOXL12")
-    assert "ZBOXL12" in load_objects(w.project_root).face("BOX_U").photo
-    w.run_dialog = lambda dlg: 0  # cancelled: nothing
-    w.objects_tab.ask_rename("object", "BOX", "BOX")
-    assert load_objects(w.project_root).object("BOX").name == "BOX"
+    assert len([f for f in load_objects(w.project_root).object("B1").faces if f.made.get("of") == "B1_D"]) == 2
+    w.run_dialog = _answer(text="BOX inside")
+    tab.ask_rename("face", "BOX_L", "BOX left")
+    assert load_objects(w.project_root).face("BOX_L").name == "BOX inside"
+    w.run_dialog = _answer(text="BOX › BOX upstream")
+    tab.ask_move_photo("ZBOXL11")
+    assert "ZBOXL11" in load_objects(w.project_root).face("BOX_U").photo
+
+
+def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
+    from cloudet.app2.objects_ops import edit_objects
+    from cloudet.objects import project as project_module
+    from cloudet.objects.assign import MarkFace, assign_mark_faces
+    from cloudet.objects.model import Objects
+
+    root = window.project_root
+    edit_objects(root, "new object", "rail", "Rail")
+    edit_objects(root, "new face", "rail", "Rail bracket")
+    edit_objects(root, "move photo", ("ZBOXL12",), "Rail_bracket")
+    marks = [MarkFace("scan_1", 4, 0, "side", 1, ("S12",), ("ZBOXL12",)),
+             MarkFace("scan_2", 3, 1, "corner", 1, ("S12",), ("ZBOXL12",))]
+    monkeypatch.setattr(project_module, "mark_faces", lambda _: marks)
+    assert assign_mark_faces(load_objects(root), marks).given == {}
+
+    def choose(dlg):
+        assert dlg.table.item(0, 1).text() == "S12"
+        assert all(combo.currentText() == "—" for combo in dlg.choices.values())
+        dlg.choices[marks[0].key].setCurrentIndex(1)
+        return 1
+
+    window.run_dialog = choose
+    window.objects_tab.mark_faces()
+    saved = load_objects(root) or Objects()
+    assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
+    view = project_module.project_view(root, manual=True)
+    assert [source.mark_key for source in view.mark_sources["Rail_bracket"]] == [marks[0].key]
+
+    def clear(dlg):
+        assert dlg.choices[marks[0].key].currentData() == "Rail_bracket"
+        assert dlg.choices[marks[1].key].currentText() == "—"
+        dlg.choices[marks[0].key].setCurrentIndex(0)
+        return 1
+
+    window.run_dialog = clear
+    window.objects_tab.mark_faces()
+    assert assign_mark_faces(load_objects(root), marks).given == {}
 
 
 def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):

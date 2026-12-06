@@ -1,8 +1,7 @@
 """Which face a source belongs to.
 
-- :func:`assign_mark_faces` — each Mark face (a Register group's plane) to the face its stickers' photogrammetry
-  names are on (layout design M3): one face → given; two or more → not given, said; none → not given, with why.
-  Never by hand.
+- :func:`assign_mark_faces` reads the saved choice of object face for each Mark plane.
+  :func:`assign_mark_faces_from_stickers` supplies the legacy browser's sticker-based suggestions.
 - :func:`route_pick` — where a Measure P goes (layout design M1): 1 the face selected (Add mode); 2 the one face the
   stickers inside its range point to; 3 an existing face it overlaps in the registered frame (3 mm, 10°); 4 a new
   face (Unassigned). When 2–4 disagree with the person's choice they are said, not followed; stickers pointing to
@@ -43,6 +42,10 @@ class MarkFace:
     markers: tuple = ()
     photo: tuple = ()
 
+    @property
+    def key(self):
+        return self.scan, self.group_id, self.plane_index
+
 
 @dataclass
 class MarkAssignment:
@@ -52,6 +55,13 @@ class MarkAssignment:
 
 
 def assign_mark_faces(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
+    """Use saved Mark assignments for the planes currently in the project."""
+    named = {s.mark_key: f.id for _o, f in objs.faces() for s in f.sources if s.kind == "mark"}
+    return MarkAssignment(given={m.key: named[m.key] for m in marks if m.key in named},
+                          not_given=[(m, "no face selected") for m in marks if m.key not in named])
+
+
+def assign_mark_faces_from_stickers(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
     """Each Mark face to the one face its stickers' photogrammetry names are on. A Register plane is in one face
     only: one already kept in a face (named in faces.json) is not given again — to that face it is there once,
     to another one it is not given and said."""
@@ -94,11 +104,13 @@ def assign_mark_faces(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
 
 def mark_sources(objs: Objects, marks: list[MarkFace], a: MarkAssignment) -> dict:
     """face id -> its Mark sources (as the face's LLP of each scan)."""
-    by_key = {(m.scan, m.group_id, m.plane_index): m for m in marks}
+    by_key = {m.key: m for m in marks}
+    saved = {s.mark_key: s for _, f in objs.faces() for s in f.sources if s.kind == "mark"}
     out = {}
     for key, fid in sorted(a.given.items()):
         m = by_key[key]
-        out.setdefault(fid, []).append(Source("mark", m.scan, m.group_id, m.plane_index, group=m.group or None))
+        out.setdefault(fid, []).append(saved.get(key) or Source("mark", m.scan, m.group_id, m.plane_index,
+                                                                group=m.group or None))
     return out
 
 

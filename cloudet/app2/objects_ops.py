@@ -1,23 +1,17 @@
-"""R1c's operations on the project's objects (``objects/objects.json``, the data layer's :mod:`cloudet.objects.model`;
-objects.json is the truth: the new window never writes faces.json). No Qt here.
-
-* :func:`proposal_rows` / :func:`create_objects`: the objects and faces made from the photogrammetry names (with
-  faces.json's names migrated, as ``cloudet objects`` shows them), shown as a table, then written.
-* :func:`edit_objects`: one hand change (rename, move a sticker to another face, move a face, confirm or turn down
-  a split proposed, undo a split, a new object), checked, written whole; each kept in ``edits`` with when and the
-  value before (the model does that).
-"""
+"""Operations for editing the new window's objects and face assignments."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from cloudet.objects.model import Objects, load_objects, now, save_objects
+import numpy as np
+
+from cloudet.objects.model import Face, Obj, Objects, Source, load_objects, now, save_objects
 
 __all__ = ["OPS", "create_objects", "edit_objects", "proposal_flag", "proposal_rows", "proposal_text"]
 
 OPS = ("rename object", "rename face", "move photo", "move face", "apply split", "reject split", "undo split",
-       "new object")
+       "new object", "new face")
 
 
 def proposal_flag(pr: dict) -> str:
@@ -42,47 +36,123 @@ def proposal_text(pr: dict) -> str:
     return f"{n} levels, {ang:.1f}° apart · split into {n} faces? ({parts}){line}"
 
 
-def proposal_rows(view) -> list[tuple[str, str, str]]:
-    """(object › face, points, note) per face of the objects made from the names (``view``: a ProjectView)."""
-    prop = {p["face"]: p for p in view.objects.proposals if p.get("status") == "proposed"}
-    rows = []
-    for o in view.objects.objects:
-        for f in o.faces:
-            note = proposal_text(prop[f.id]) if f.id in prop else "✓ one plane"
-            rows.append((f"{o.name} › {f.name}", str(len(f.photo)), note))
-    for f in view.objects.unassigned:
-        rows.append((f"Unassigned › {f.name}", str(len(f.photo)), (f.made or {}).get("by", "")))
-    return rows
+def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = None):
+    """Propose only new objects and faces for currently unassigned points."""
+    from cloudet.objects.photo import step_proposal
+    from cloudet.registration.photogrammetry import load_photogrammetry
+
+    if not rules.configured:
+        raise ValueError("Set symbol and face direction rules in Rules & values first.")
+    photo = load_photogrammetry(root)
+    assigned = {name for _, face in base.faces() for name in face.photo}
+    by_face = {}
+    notes = []
+    for point in photo.points if photo else ():
+        if point.name in assigned:
+            continue
+        match = rules.match(point.name)
+        if match is None:
+            notes.append(f"{point.name}: no configured rule")
+            continue
+        symbol, direction = match
+        # Distinct symbols or directions may deliberately name the same object or face.
+        key = (rules.symbols[symbol], rules.directions[direction])
+        by_face.setdefault(key, []).append((symbol, direction, point))
+
+    result = Objects()
+    used_ids = {obj.id.casefold() for obj in base.objects}
+    used_objects = {obj.name.casefold() for obj in base.objects}
+    used_faces = {face.name.casefold() for _, face in base.faces()}
+    face_ids = {face.id.casefold() for _, face in base.faces()}
+    added = {}
+    for (object_name, face_label), points in sorted(by_face.items()):
+        symbol, direction, _ = points[0]
+        if object_name not in added and (symbol.casefold() in used_ids or object_name.casefold() in used_objects):
+            notes.append(f"{object_name} › {face_label}: object already exists")
+            continue
+        name = f"{object_name} {face_label}"
+        fid = f"{symbol}_{direction}"
+        if name.casefold() in used_faces or fid.casefold() in face_ids:
+            notes.append(f"{name}: face already exists")
+            continue
+        if object_name not in added:
+            added[object_name] = Obj(symbol, object_name, symbol)
+            result.objects.append(added[object_name])
+            used_ids.add(symbol.casefold())
+            used_objects.add(object_name.casefold())
+        used_faces.add(name.casefold())
+        face_ids.add(fid.casefold())
+        ordered = sorted((p for _, _, p in points), key=lambda p: (len(p.name), p.name))
+        names = [p.name for p in ordered]
+        face = Face(fid, name, direction, tuple(names), made={"by": "photo-names", "at": at or now()})
+        added[object_name].faces.append(face)
+        proposal = step_proposal(fid, names, np.asarray([p.xyz for p in ordered]))
+        if proposal is not None:
+            result.proposals.append(proposal)
+    return result, notes
 
 
-def create_objects(root: str | Path, *, at: str | None = None) -> Objects:
-    """Write objects.json from the photogrammetry names (and faces.json's names migrated); refused when there is
-    one already (it is the truth: edit it, do not make it again)."""
-    from cloudet.objects.project import project_view
+def proposal_rows(objs: Objects) -> list[tuple[str, str, str]]:
+    proposals = {p["face"]: p for p in objs.proposals}
+    return [(f"{o.name} › {f.name}", str(len(f.photo)),
+             proposal_text(proposals[f.id]) if f.id in proposals else "")
+            for o, f in objs.faces()]
 
-    root = Path(root)
-    if load_objects(root) is not None:
-        raise ValueError("objects/objects.json exists: edit its objects (it is not made again)")
-    view = project_view(root)
-    objs = view.objects
-    objs.edits.append({"at": at or now(), "op": "create from photogrammetry names", "target": "",
-                       "before": None, "after": {"objects": len(objs.objects), "notes": list(view.notes)}})
-    save_objects(root, objs)
+
+def create_objects(root: str | Path, base: Objects, additions: Objects, *, at: str | None = None) -> Objects:
+    """Save exactly the previewed additions if the underlying objects are unchanged."""
+    if (load_objects(root) or Objects()) != base:
+        raise ValueError("Objects changed during preview. Open Create from names… again.")
+    if not additions.objects:
+        return base
+    base.objects.extend(additions.objects)
+    base.proposals.extend(additions.proposals)
+    base.edits.append({"at": at or now(), "op": "create from photogrammetry names", "target": "",
+                       "before": None, "after": {"objects": [o.id for o in additions.objects]}})
+    save_objects(root, base)
+    return base
+
+
+def save_mark_assignments(root, marks, before, assignments, *, at=None):
+    """Save changes to the Mark sources of these planes, preserving all other sources."""
+    from cloudet.objects.assign import assign_mark_faces
+
+    objs = load_objects(root) or Objects()
+    if assign_mark_faces(objs, marks).given != before:
+        raise ValueError("Mark face assignments changed while the table was open. Open Mark faces… again.")
+    by_key = {mark.key: mark for mark in marks}
+    changes = {key: face for key, face in assignments.items() if face != before.get(key)}
+    for key, fid in changes.items():
+        mark = by_key[key]
+        if key in before:
+            source_face = objs.face(before[key])
+            source_face.sources = [s for s in source_face.sources if s.mark_key != key]
+        if fid is not None:
+            objs.face(fid).sources.append(Source("mark", mark.scan, mark.group_id, mark.plane_index,
+                                                group=mark.group or None))
+        objs.edits.append({"at": at or now(), "op": "assign Mark face", "target": list(key),
+                           "before": before.get(key), "after": fid})
+    if changes:
+        save_objects(root, objs)
     return objs
 
 
 def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None) -> Objects:
     """One change to the project's objects, written. ``target``: the object id, face id or photogrammetry name;
     ``value``: the new name, the face / object to move to, or the new object's name."""
-    objs = load_objects(root)
-    if objs is None:
-        raise ValueError("no objects yet: Create objects from names first")
+    objs = load_objects(root) or Objects()
     if op == "rename object":
         objs.rename_object(target, value, at=at)
     elif op == "rename face":
         objs.rename_face(target, value, at=at)
     elif op == "move photo":
-        objs.move_photo(target, value, at=at)
+        from cloudet.registration.photogrammetry import load_photogrammetry
+
+        names = (target,) if isinstance(target, str) else target
+        photo = load_photogrammetry(root)
+        for name in names:
+            known = photo is not None and photo.get(name) is not None
+            objs.move_photo(name, value, at=at, allow_unassigned=known)
     elif op == "move face":
         objs.move_face(target, value, at=at)
     elif op == "apply split":
@@ -93,6 +163,11 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
         objs.undo_split(target, at=at)
     elif op == "new object":
         objs.add_object(value, oid=target or None, at=at)
+    elif op == "new face":
+        name = value.strip()
+        face = objs.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or now()}), target)
+        objs.edits.append({"at": at or now(), "op": "add face", "target": face.id,
+                          "before": None, "after": {"name": face.name, "object": target}})
     else:
         raise ValueError(f"unknown change {op!r}")
     save_objects(root, objs)

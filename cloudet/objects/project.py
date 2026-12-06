@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.objects.assign import MarkFace, assign_mark_faces, face_geom, mark_sources, overlaps
+from cloudet.objects.assign import MarkFace, assign_mark_faces, assign_mark_faces_from_stickers, face_geom, mark_sources, overlaps
 from cloudet.objects.migrate import migrate_faces
 from cloudet.objects.model import Objects, load_objects
 from cloudet.objects.photo import objects_from_photo
@@ -184,7 +184,7 @@ def _suggest(root: Path, objs: Objects, photo: dict):
     return suggest
 
 
-def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> ProjectView:
+def project_view(root: str | Path, *, photo_csv: str | Path | None = None, manual: bool = False) -> ProjectView:
     from cloudet.registration.markers import load_markers
     from cloudet.registration.named_faces import load_faces
     from cloudet.registration.scans import load_scans
@@ -195,7 +195,7 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
     v = ProjectView(root, photo_src, photo, objs if objs is not None else Objects(), objs is None)
     fj = root / "measure" / "faces.json"
     fj_sha = hashlib.sha256(fj.read_bytes()).hexdigest() if fj.is_file() else None
-    if objs is None:
+    if objs is None and not manual:
         v.objects, v.notes = objects_from_photo(photo)
         gids = {(sid, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))): int(g.doc.get("group_id"))
                 for sid, g in _register_groups(root)}
@@ -203,7 +203,7 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
         if faces.faces:
             v.migration = migrate_faces(v.objects, faces, group_ids=gids, suggest=_suggest(root, v.objects, photo),
                                         faces_sha256=fj_sha)
-    else:
+    elif objs is not None:
         then = (objs.origin.get("faces.json") or {}).get("sha256")
         if then is not None and then != fj_sha:
             v.notes.append("measure/faces.json changed since objects.json was made from it (Measure still writes "
@@ -217,7 +217,8 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
                               "only_given": len(set(photo) - set(own)), "only_project": sorted(set(own) - set(photo)),
                               "max_mm": max(d) if d else None, "median_mm": float(np.median(d)) if d else None}
     v.marks = mark_faces(root)
-    v.assignment = assign_mark_faces(v.objects, v.marks)
+    assign = assign_mark_faces if manual else assign_mark_faces_from_stickers
+    v.assignment = assign(v.objects, v.marks)
     v.mark_sources = mark_sources(v.objects, v.marks, v.assignment)
     for _o, f in v.objects.faces():
         for s in f.sources:

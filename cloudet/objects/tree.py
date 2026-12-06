@@ -84,7 +84,7 @@ def proposal_words(pr: dict) -> tuple[str, str]:
     return text, tip
 
 
-def objects_tree(view, *, matches=None, markers=None, transforms=None) -> tuple[list[Node], TreeSummary]:
+def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False) -> tuple[list[Node], TreeSummary]:
     """The tree's top nodes (the objects, then the unassigned faces) and the counts for the status line."""
     used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
@@ -158,19 +158,26 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None) -> tuple[
         un = Node("Unassigned", f"{len(view.objects.unassigned)} faces", data=("object", None))
         un.children = [face_node(f) for f in view.objects.unassigned]
         top.append(un)
+    if show_unassigned_photo:
+        assigned = {name for _, face in view.objects.faces() for name in face.photo}
+        names = sorted(view.photo.keys() - assigned, key=lambda name: (len(name), name))
+        if names:
+            top.append(Node("Unassigned photogrammetry", f"{len(names)} points",
+                            children=[photo_node(name) for name in names]))
     return top, s
 
 
-def load_objects_tree(root: str | Path) -> tuple[list[Node], TreeSummary]:
+def load_objects_tree(root: str | Path, *, manual: bool = False) -> tuple[list[Node], TreeSummary]:
     """The tree for a project folder (reads only; a few seconds on a large project: run it off the UI thread)."""
     from cloudet.objects.project import project_view
     from cloudet.registration.markers import load_markers
     from cloudet.registration.photogrammetry import load_matches
     from cloudet.registration.run import load_transforms
 
-    view = project_view(root)
+    view = project_view(root, manual=manual)
     try:
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
-    return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms)
+    return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms,
+                        show_unassigned_photo=manual)

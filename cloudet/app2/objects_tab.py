@@ -1,6 +1,7 @@
 """R1c / R1d: the Objects tab — object › face › photogrammetry point ↔ its sticker › the scans observing it
-(:mod:`cloudet.objects.tree`, read off the UI thread), now editable: Create objects from names (the proposal shown
-as a table first), New object…, and on the selected row's card Rename…, Move to face…, Move to object…, the split
+(:mod:`cloudet.objects.tree`, read off the UI thread). Create from names… previews additions under the configured
+rules. New object…, New face… and Move to face… edit the assignments by hand. The selected row’s card offers
+Rename…, Move to object…, and the split
 proposed for a stepped face (Split as proposed / Keep one face), Undo split, Match to stickers, Change… (link a point
 to a sticker, exclude, use again, unlink; a reason is required and kept across matchings)."""
 
@@ -11,13 +12,16 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QPlainTextEdit,
     QLineEdit,
     QPushButton,
     QRadioButton,
@@ -45,10 +49,7 @@ class CreateObjectsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Objects and faces from photogrammetry names")
         lay = QVBoxLayout(self)
-        head = QLabel("names: Z + symbol + face + numbers · faces: L R T U D B")
-        head.setToolTip("Z + symbol + face direction + numbers (SQ → FRAME, DB → BD) · L R T U D B: left, right, top, "
-                        "upstream, downstream, bottom. Stepped faces are split by the points' positions only when you "
-                        "confirm it (the digits are not used).")
+        head = QLabel("Review the objects and faces proposed by the project’s naming rules.")
         head.setWordWrap(True)
         lay.addWidget(head)
         t = QTableWidget(len(rows), 3)
@@ -63,13 +64,12 @@ class CreateObjectsDialog(QDialog):
         t.resizeColumnsToContents()
         lay.addWidget(t, 1)
         self.table = t
-        foot = QLabel(f"points: {sum(int(r[1]) for r in rows)}" + ("\n" + "\n".join(notes) if notes else ""))
-        foot.setToolTip("Names and splits can be changed later (rename, move a sticker to another face).")
-        foot.setWordWrap(True)
-        foot.setObjectName("muted")
-        lay.addWidget(foot)
+        if notes:
+            foot = QPlainTextEdit("\n".join(notes))
+            foot.setReadOnly(True)
+            lay.addWidget(foot, 1)
         bb = QDialogButtonBox()
-        bb.addButton("Create", QDialogButtonBox.AcceptRole)
+        bb.addButton("Create", QDialogButtonBox.AcceptRole).setEnabled(bool(rows))
         bb.addButton(QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
@@ -134,24 +134,29 @@ class ObjectsTab:
         t = QTreeWidget()
         t.setHeaderLabels(["object › face › sticker › observation", "flag"])
         t.setColumnWidth(0, 200)
+        t.setSelectionMode(QAbstractItemView.ExtendedSelection)
         t.currentItemChanged.connect(lambda cur, _p: self.win.guard(lambda: self.selected(cur)))
         lay.addWidget(t, 1)
         self.tree = t
-        row = QHBoxLayout()
-        self.create_btn = QPushButton("Create objects from names")
-        self.create_btn.setToolTip("Objects and faces from the photogrammetry names (a table to look at first)")
+        actions = QGridLayout()
+        self.create_btn = QPushButton("Create from names…")
+        self.update_create_button()
         self.create_btn.clicked.connect(lambda: self.win.guard(self.create))
-        row.addWidget(self.create_btn)
-        for text, fn, tip in (("New object…", self.new_object, "An object of your own (a chamber, the floor, a rail)"),
-                              ("Match to stickers", self.match, "Match the photogrammetry points to the registered "
-                                                                "stickers again (2 mm; pairs linked or excluded by hand "
-                                                                "are kept, with their notes)")):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, f=fn: self.win.guard(f))
-            row.addWidget(b)
-        row.addStretch()
-        lay.addLayout(row)
+        actions.addWidget(self.create_btn, 0, 0)
+        buttons = (
+            ("Mark faces…", self.mark_faces, "Choose which object face uses each Mark plane"),
+            ("New object…", self.new_object, "Add an object"),
+            ("New face…", self.new_face, "Create a face on one object or under Unassigned"),
+            ("Move to face…", self.move_selected_photo, "Move the selected photogrammetry points"),
+            ("Match to stickers", self.match, "Match again within 2 mm and keep manual links and exclusions"),
+        )
+        for i, (text, fn, tip) in enumerate(buttons, 1):
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _=False, f=fn: self.win.guard(f))
+            actions.addWidget(button, i // 2, i % 2)
+        actions.setColumnStretch(2, 1)
+        lay.addLayout(actions)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         self.summary.setObjectName("muted")
@@ -169,27 +174,17 @@ class ObjectsTab:
         self.refresh()
 
     def refresh(self) -> None:
-        from cloudet.objects.model import load_objects
+        from cloudet.objects.model import Objects, load_objects
 
         root = self.win.project_root
         try:
-            self.objs = load_objects(root)
+            self.objs = load_objects(root) or Objects()
         except (OSError, ValueError) as e:
             self.objs = None
             self.tree.clear()
             self.summary.setText(f"objects/objects.json cannot be read: {e}")
             return
-        self.create_btn.setVisible(self.objs is None)
-        if self.objs is None:
-            self.tree.clear()
-            self.items = {}
-            self.tree.addTopLevelItem(QTreeWidgetItem(["(no objects yet)", ""]))
-            self.add_references()
-            self.summary.setText("")
-            self.win.set_card("<b>OBJECTS</b> · none yet (Create objects from names)",
-                              tip="Not typed: an object is the faces that were seen. Chamber, floor and rail are objects "
-                                  "too (New object…). Create objects from names makes them from the photogrammetry names.")
-            return
+        self.update_create_button()
         self._serial += 1
         self.summary.setText("reading the objects …")
         self._jobs.request((str(root), self._serial))
@@ -198,7 +193,7 @@ class ObjectsTab:
         from cloudet.objects.tree import load_objects_tree
 
         root = Path(job[0])
-        w = ComputeWorker(lambda: load_objects_tree(root), self.page)
+        w = ComputeWorker(lambda: load_objects_tree(root, manual=True), self.page)
         w.finished.connect(lambda: self.win.finish_job(w, lambda: self._done(w, job)))
         self.worker = w
         w.start()
@@ -246,7 +241,9 @@ class ObjectsTab:
             return item
 
         for n in top:
-            add(None, n)
+            item = add(None, n)
+            if n.label == "Unassigned photogrammetry" and n.data is None:
+                item.setExpanded(True)
         t.blockSignals(False)
         self.add_references()
         self.summary.setText(summary.text())
@@ -418,7 +415,7 @@ class ObjectsTab:
                               f"{self._photo_values(name)}{how}",
                               [("Edit in table…", lambda: self.win.inputs.edit_table("photogrammetry", ("photo", name)),
                                 "The photogrammetry table, at this row"),
-                               ("Move to face…", lambda: self.ask_move_photo(name), "This sticker belongs to another face"),
+                               ("Move to face…", lambda: self.move_selected_photo(name), "Move the selected photogrammetry points"),
                                ("Change match…", lambda: self.ask_change(name), "Link to a sticker, exclude, use again, "
                                                                                 "unlink (a reason is required)")])
             self.win.table.select_keys([("photo", name)])
@@ -470,7 +467,7 @@ class ObjectsTab:
 
     # ---------------------------------------------------------------- changes
 
-    def edit(self, op: str, target: str, value=None) -> None:
+    def edit(self, op: str, target, value=None) -> None:
         from cloudet.app2.objects_ops import edit_objects
 
         try:
@@ -480,19 +477,31 @@ class ObjectsTab:
         self.win.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)")
         self.refresh()
 
-    def create(self) -> None:
-        from cloudet.app2.objects_ops import create_objects, proposal_rows
-        from cloudet.objects.project import project_view
+    def update_create_button(self) -> None:
+        settings = self.win.settings
+        enabled = settings is not None and settings.name_rules.configured
+        self.create_btn.setEnabled(enabled)
+        self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
+                                   "Set symbol and face direction rules in Rules & values first.")
 
-        view = project_view(self.win.project_root)
-        if not view.made_now:
-            raise UserError("objects/objects.json exists already")
-        dlg = CreateObjectsDialog(self.win, proposal_rows(view), view.notes + [m if isinstance(m, str) else str(m)
-                                                                              for m in view.migration][:10])
-        if self.win.run_dialog(dlg) != QDialog.Accepted:
+    def create(self) -> None:
+        from cloudet.app2.objects_ops import create_objects, name_proposal, proposal_rows
+        from cloudet.objects.model import Objects, load_objects, now
+        from cloudet.project import load_settings
+
+        root = self.win.project_root
+        rules = load_settings(root).name_rules
+        base = load_objects(root) or Objects()
+        at = now()
+        additions, notes = name_proposal(root, base, rules, at=at)
+        dlg = CreateObjectsDialog(self.win, proposal_rows(additions), notes)
+        if self.win.run_dialog(dlg) != QDialog.Accepted or not additions.objects:
             return
-        objs = create_objects(self.win.project_root)
-        self.win.status(f"{len(objs.objects)} objects made from the photogrammetry names (objects/objects.json)")
+        current, _ = name_proposal(root, base, load_settings(root).name_rules, at=at)
+        if current.objects != additions.objects or current.proposals != additions.proposals:
+            raise UserError("Names or rules changed during preview. Open Create from names… again.")
+        create_objects(root, base, additions, at=at)
+        self.win.status(f"{len(additions.objects)} objects added from the photogrammetry names (objects.json)")
         self.refresh()
 
     def _ask_text(self, title: str, label: str, value: str = "") -> str | None:
@@ -522,11 +531,23 @@ class ObjectsTab:
     def _face_choices(self) -> dict:
         return {f"{(o.name if o else 'Unassigned')} › {f.name}": f.id for o, f in self.objs.faces()}
 
-    def ask_move_photo(self, name: str) -> None:
+    def move_selected_photo(self, fallback=None) -> None:
+        names = [data[1] for item in self.tree.selectedItems()
+                 if (data := item.data(0, Qt.UserRole)) and data[0] == "photo"]
+        if not names and fallback is not None:
+            names = [fallback]
+        if not names:
+            raise UserError("Select the photogrammetry points to move.")
+        self.ask_move_photo(names)
+
+    def ask_move_photo(self, names) -> None:
+        names = [names] if isinstance(names, str) else names
         choices = self._face_choices()
-        got = self._ask_item("Move a sticker", f"Face for {name}:", list(choices))
+        if not choices:
+            raise UserError("Use New face… to create a destination face.")
+        got = self._ask_item("Move to face", f"Destination for {len(names)} photogrammetry point(s):", list(choices))
         if got:
-            self.edit("move photo", name, choices[got])
+            self.edit("move photo", tuple(names), choices[got])
 
     def ask_move_face(self, fid: str) -> None:
         choices = {o.name: o.id for o in self.objs.objects}
@@ -536,11 +557,41 @@ class ObjectsTab:
             self.edit("move face", fid, choices[got])
 
     def new_object(self) -> None:
-        if self.objs is None:
-            raise UserError("Create objects from names first (objects/objects.json)")
         name = self._ask_text("New object", "Name (e.g. chamber, floor, rail):")
         if name and name.strip():
             self.edit("new object", name.strip().replace(" ", "_"), name.strip())
+
+    def new_face(self) -> None:
+        from cloudet.objects.model import Objects, load_objects
+
+        objs = load_objects(self.win.project_root) or Objects()
+        choices = {f"{obj.name} ({obj.id})": obj.id for obj in objs.objects}
+        choices["Unassigned"] = None
+        owner = self._ask_item("New face", "Object:", list(choices)) if objs.objects else "Unassigned"
+        if owner is None:
+            return
+        name = self._ask_text("New face", "Face name:")
+        if name and name.strip():
+            self.edit("new face", choices[owner], name.strip())
+
+    def mark_faces(self) -> None:
+        from cloudet.app2.mark_faces_dialog import MarkFacesDialog
+        from cloudet.app2.objects_ops import save_mark_assignments
+        from cloudet.objects.assign import assign_mark_faces
+        from cloudet.objects.model import Objects, load_objects
+        from cloudet.objects.project import mark_faces
+
+        root = Path(self.win.project_root)
+        objs = load_objects(root) or Objects()
+        marks = mark_faces(root)
+        before = assign_mark_faces(objs, marks).given
+        dlg = MarkFacesDialog(self.win, marks, objs.faces(), before)
+        if self.win.run_dialog(dlg) != QDialog.Accepted:
+            return
+        if mark_faces(root) != marks:
+            raise UserError("Mark faces changed while the table was open. Open Mark faces… again.")
+        save_mark_assignments(root, marks, before, dlg.assignments())
+        self.refresh()
 
     def match(self) -> None:
         from cloudet.registration.photogrammetry import match_project

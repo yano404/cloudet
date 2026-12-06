@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, assign_mark_faces, face_geom, route_pick)
+from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, assign_mark_faces_from_stickers, face_geom, route_pick)
 from cloudet.objects.migrate import migrate_faces
 from cloudet.objects.model import Objects, load_objects, save_objects
 from cloudet.objects.names import parse_photo_name
@@ -104,7 +104,7 @@ def test_a_mark_face_is_given_by_its_stickers_and_not_when_they_point_to_two_fac
              MarkFace("s1", 2, 0, "G2"),  # no stickers
              MarkFace("s1", 3, 0, "G3", 3),  # circles not exported
              MarkFace("s1", 4, 0, "G4", 1, ("S9",))]  # a sticker matched to nothing
-    a = assign_mark_faces(objs, marks)
+    a = assign_mark_faces_from_stickers(objs, marks)
     assert a.given == {("s1", 0, 0): "BOX_L"}
     why = {m.group_id: w for m, w in a.not_given}
     assert "BOX_L" in why[1] and "BOX_U" in why[1] and "not used" in why[1]
@@ -460,7 +460,7 @@ def test_a_register_plane_is_in_one_face_and_a_face_has_one_pick_per_scan():
     assert pk.refs == (("measure", "BOX_L_st", 0, "fpm"), ("measure", "BOX_L_x", 0, "fpx"))
     marks = [MarkFace("s1", 0, 0, "G0", 2, ("S1",), ("ZBOXU11",)),  # named floor28; its stickers: BOX_U
              MarkFace("s1", 3, 0, "G3", 2, ("S2",), ("ZBOXL13",))]  # named into BOX_L; its stickers: BOX_L too
-    a = assign_mark_faces(objs, marks)
+    a = assign_mark_faces_from_stickers(objs, marks)
     assert a.given == {}
     why = {m.group_id: w for m, w in a.not_given}
     assert "named fj_floor28" in why[0] and "BOX_U" in why[0] and len(a.warnings) == 1

@@ -86,31 +86,57 @@ class Inputs:
             raise UserError("Choose PolyWorks position exports together, or choose one reference table.")
 
     def import_polyworks(self, paths) -> None:
+        from cloudet.app2.polyworks_dialog import PolyWorksDialog
+        from cloudet.objects.model import now
         from cloudet.objects.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
-        from cloudet.registration.polyworks_cones import read_polyworks_cones
-        from cloudet.ui.long_message import LongMessage
+        from cloudet.registration.polyworks_cones import apply_mappings, propose_polyworks_mappings
+        from cloudet.registration.scans import load_scans, save_scans
 
         self.win.refresh_from_disk()
         scans = self.win.scans
+        record = self.root / "objects" / "references.json"
+        before = record.read_bytes() if record.is_file() else None
         state = load_reference_points(self.root)
         if state.unfinished:
             raise UserError("Finish the pending save in Edit table… before importing PolyWorks observations.")
-        plan = read_polyworks_cones(paths, scans)
-        count = len(plan.observations)
-        details = "\n".join(plan.files + plan.notices)
-        summary = (f"PolyWorks probe measurements in each device position's exported frame (mm). "
-                   f"{count} observations of {len({o.marker for o in plan.observations})} cones; no coordinate conversion.")
-        dlg = LongMessage(self.win, "Import PolyWorks cones", summary, details, ok="Import" if count else "OK")
-        if self.win.run_dialog(dlg) != QDialog.Accepted or not count:
+        proposals = propose_polyworks_mappings(paths, scans)
+        dlg = PolyWorksDialog(self.win, proposals, scans)
+        if self.win.run_dialog(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
             return
-        self.win.refresh_from_disk(precheck=False)
-        if scans != self.win.scans:
+        if scans != load_scans(self.root):
             raise UserError("Scan definitions changed while previewing the import. Open Import… again.")
-        refs = apply_polyworks_cones(state.references, plan.observations, scans)
-        save_reference_points(self.root, refs, based_on=state.based_on)
+        current = record.read_bytes() if record.is_file() else None
+        if current != before or load_reference_points(self.root).based_on != state.based_on:
+            raise UserError("Reference points changed while previewing the import. Open Import… again.")
+
+        mappings = dlg.mappings()
+        new_scans = apply_mappings(scans, mappings)
+        refs = apply_polyworks_cones(state.references, dlg.plan.observations, new_scans)
+        positions = {scan.position for scan in new_scans if scan.position}
+        orphaned = sorted({o.position for p in refs.points for o in p.observations
+                           if o.position and o.use and o.position not in positions})
+        if orphaned:
+            raise UserError("These cone positions would lose all their scans: " + ", ".join(orphaned))
+        at = now()
+        for proposal, mapping in zip(proposals, mappings):
+            refs.edits.append({"at": at, "op": "assign PolyWorks file", "target": mapping.path.name,
+                               "before": {"position": proposal.position, "scans": list(proposal.scan_ids)},
+                               "after": {"position": mapping.position, "scans": list(mapping.scan_ids),
+                                         "decided_by": "default accepted" if mapping == proposal else "edited"}})
+
+        if new_scans != scans:
+            save_scans(self.root, new_scans)
+        try:
+            save_reference_points(self.root, refs, based_on=state.based_on)
+        except (OSError, ValueError):
+            current = record.read_bytes() if record.is_file() else None
+            # Once references.json is written, its existing recovery uses the confirmed scans.
+            if new_scans != scans and current == before and load_scans(self.root) == new_scans:
+                save_scans(self.root, scans)
+            raise
         self.win.inputs_changed()
-        self.win.status(f"Imported {count} PolyWorks cone observations" +
-                        (f" · {' '.join(plan.notices)}" if plan.notices else ""))
+        self.win.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
+                        (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""))
 
     def import_cones_text(self, text: str, name: str) -> None:
         """Import… of a file (R1): what it holds said first; probe values replace those of the same scan and ID (the
