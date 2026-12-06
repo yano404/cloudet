@@ -42,7 +42,9 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from pathlib import Path, PurePath
 from typing import Iterable, Sequence
 
@@ -51,6 +53,7 @@ from cloudet.registration._jsonio import read_json, write_json_atomic
 __all__ = [
     "SCANS_FILE",
     "SCANS_VERSION",
+    "DevicePosition",
     "Scan",
     "ScanSet",
     "is_valid_scan_id",
@@ -75,6 +78,28 @@ def is_valid_scan_id(scan_id: str) -> bool:
 
 
 @dataclass(frozen=True)
+class DevicePosition:
+    id: str
+    name: str
+    history: tuple[dict, ...] = ()
+    legacy_name: str = ""
+
+    def __post_init__(self):
+        if not is_valid_scan_id(self.id) or not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("A device position needs a valid ID and a name")
+        object.__setattr__(self, "history", tuple(self.history))
+
+    @classmethod
+    def create(cls, name, event, *, actor="default accepted", legacy=False):
+        token = uuid5(NAMESPACE_URL, "cloudet:device-position:" + name) if legacy else uuid4()
+        return cls("pos-" + token.hex, name, (position_event(event, actor),), name if legacy else "")
+
+
+def position_event(event, actor="edited"):
+    return {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, "decided_by": actor}
+
+
+@dataclass(frozen=True)
 class Scan:
     """One point-cloud file and how it takes part in registration."""
 
@@ -84,7 +109,8 @@ class Scan:
     fixed: bool = False
     enabled: bool = True
     n_points: int | None = None
-    position: str = ""
+    position: str = ""  # legacy input
+    position_id: str = ""
 
     def __post_init__(self) -> None:
         if not is_valid_scan_id(self.id):
@@ -100,11 +126,17 @@ class Scan:
         object.__setattr__(self, "position", self.position.strip())
 
 
+    @property
+    def position_key(self):
+        return self.position_id or self.position
+
+
 @dataclass
 class ScanSet:
     """Ordered collection of scans (the order is the display / index order)."""
 
     scans: list[Scan] = field(default_factory=list)
+    positions: tuple[DevicePosition, ...] = ()
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
@@ -134,16 +166,28 @@ class ScanSet:
     def enabled(self) -> list[Scan]:
         return [s for s in self.scans if s.enabled]
 
+    def position_name(self, key):
+        return next((pos.name for pos in self.positions if pos.id == key), key)
+
+    def members(self, key):
+        return [s for s in self if key and s.position_key == key]
+
+    def position_bindings(self):
+        return {s.id: s.position_key for s in self if s.position_key}
+
+    def matches_position_bindings(self, saved):
+        aliases = {p.legacy_name: p.id for p in self.positions if p.legacy_name}
+        return self.position_bindings() == {sid: aliases.get(key, key) for sid, key in (saved or {}).items()}
+
     def position_representatives(self) -> dict[str, str]:
         """Map each enabled scan to the scan used to label its shared pose."""
         groups = {}
         enabled = self.enabled()
         for scan in enabled:
-            if scan.position:
-                rep = groups.get(scan.position)
-                if rep is None or (scan.fixed and not rep.fixed):
-                    groups[scan.position] = scan
-        return {scan.id: groups[scan.position].id if scan.position else scan.id for scan in enabled}
+            key = scan.position_key
+            if key and (key not in groups or scan.fixed and not groups[key].fixed):
+                groups[key] = scan
+        return {scan.id: groups[scan.position_key].id if scan.position_key else scan.id for scan in enabled}
 
     def fixed(self) -> list[Scan]:
         return [s for s in self.scans if s.fixed]
@@ -183,7 +227,9 @@ def _scan_to_json(s: Scan) -> dict:
         d["enabled"] = False
     if s.n_points is not None:
         d["n_points"] = int(s.n_points)
-    if s.position:
+    if s.position_id:
+        d["position_id"] = s.position_id
+    elif s.position:
         d["position"] = s.position
     return d
 
@@ -203,6 +249,7 @@ def _scan_from_json(d: dict, index: int) -> Scan:
         enabled=bool(d.get("enabled", True)),
         n_points=None if n_points is None else int(n_points),
         position=d.get("position", ""),
+        position_id=d.get("position_id", ""),
     )
 
 
@@ -213,6 +260,12 @@ def save_scans(project_dir: str | Path, scans: ScanSet) -> Path:
         "units": "mm",
         "scans": [_scan_to_json(s) for s in scans.scans],
     }
+    positions = scans.positions
+    if not positions and any(s.position_id for s in scans):
+        saved = load_scans(project_dir)
+        positions = saved.positions if saved is not None else ()
+    if positions:
+        doc["positions"] = [asdict(p) for p in positions]
     return write_json_atomic(scans_path(project_dir), doc)
 
 
@@ -236,7 +289,8 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
     raw = doc.get("scans")
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'scans' must be a list")
-    return ScanSet([_scan_from_json(d, i) for i, d in enumerate(raw)])
+    return ScanSet([_scan_from_json(d, i) for i, d in enumerate(raw)],
+                   tuple(DevicePosition(**p) for p in doc.get("positions", ())))
 
 
 def _relative_cloud_path(project_dir: str | Path, cloud: str | Path, *, pathmod=os.path) -> str:

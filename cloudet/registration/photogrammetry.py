@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.rules import PHOTO_MATCH_MM
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
 __all__ = [
@@ -619,7 +620,7 @@ def _xyz(v) -> tuple[float, float, float]:
 
 
 def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scale, best, second,
-            notes=None) -> MatchResult:
+            notes=None, near_mm=None) -> MatchResult:
     """The result of a matching, with its warnings. ``kept``: pairs of the
     previous matches carried over as they are (excluded ones, and fixed
     ones that no longer resolve). ``notes``: (point, sticker) -> the note
@@ -639,13 +640,14 @@ def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scal
     held_b = {p.photo for p in kept}
     left_a = [i for i in range(len(A)) if i not in matched_a and names_a[i] not in held_a]
     left_b = [j for j in range(len(B)) if j not in matched_b and names_b[j] not in held_b]
+    near = tol * NEAR_LIMIT if near_mm is None else near_mm
     warnings = []
     for p in kept:
         if not p.excluded:
             warnings.append(f"{p.photo}–{p.marker} (fixed): {_unresolved_why(p, names_a, names_b, B)}; "
                             "exclude it or fix it to another sticker")
     for p in out_pairs:
-        if not p.excluded and p.distance_mm is not None and p.distance_mm > NEAR_LIMIT * tol:
+        if not p.excluded and p.distance_mm is not None and p.distance_mm > near:
             warnings.append(f"{p.photo}–{p.marker}: {p.distance_mm:.2f} mm apart, near the limit {tol:g} mm")
     if left_a and left_b:
         tree = cKDTree(A[left_a])
@@ -697,13 +699,14 @@ def match_auto(
     llp: dict,
     photo: dict,
     *,
-    tolerance_mm: float = 2.0,
+    tolerance_mm: float = PHOTO_MATCH_MM,
     sigma_mm: float = 0.3,
     fixed_scale: bool = False,
     previous: MatchResult | None = None,
     neighbours: int = 7,
     max_hypotheses: int = 4000,
     seed: int = 0,
+    near_mm: float | None = None,
 ) -> MatchResult:
     """Match photogrammetry points to LLP stickers by their layout alone.
 
@@ -752,7 +755,7 @@ def match_auto(
         raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
     S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
     res = _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, kept, fixed_scale,
-                  len(pairs) + len(fixed_idx), second, _notes(previous))
+                  len(pairs) + len(fixed_idx), second, _notes(previous), near_mm)
     res.edits = list(previous.edits) if previous else []
     return res
 
@@ -762,9 +765,10 @@ def match_from_pairs(
     photo: dict,
     pairs,
     *,
-    tolerance_mm: float = 2.0,
+    tolerance_mm: float = PHOTO_MATCH_MM,
     fixed_scale: bool = False,
     previous: MatchResult | None = None,
+    near_mm: float | None = None,
 ) -> MatchResult:
     """Match from ``pairs`` given by hand (``(sticker, point)``, at least 3):
     their similarity, then every other point paired as in :func:`match_auto`.
@@ -796,7 +800,7 @@ def match_from_pairs(
     free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
     S, found = _refine(A, B, S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
     res = _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, kept, fixed_scale,
-                  len(found) + len(fixed_idx), 0, _notes(previous))
+                  len(found) + len(fixed_idx), 0, _notes(previous), near_mm)
     res.edits = list(previous.edits) if previous else []
     return res
 
@@ -874,7 +878,7 @@ def load_matches(root: str | Path) -> MatchResult | None:
 LLP_POINT_SIGMA_MM = 0.2
 
 
-def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
+def match_project(root: str | Path, params, *, pairs=None, near_mm=None) -> MatchResult:
     """Match the project's photogrammetry points to its stickers and save
     ``photogrammetry_matches.json``.
 
@@ -900,7 +904,7 @@ def match_project(root: str | Path, params, *, pairs=None) -> MatchResult:
     photo = {p.name: np.asarray(p.xyz) for p in points.used()}
     previous = load_matches(root)
     kw = dict(tolerance_mm=float(params.photogrammetry_match_mm), fixed_scale=bool(params.photogrammetry_fixed_scale),
-              previous=previous)
+              previous=previous, near_mm=near_mm)
     if pairs:
         res = match_from_pairs(llp, photo, pairs, **kw)
     else:  # triangles' sides: the photogrammetry noise and the stickers' (≈ 0.2 mm per point)

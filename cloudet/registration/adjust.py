@@ -44,6 +44,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
+from cloudet.project.rules import STRONG_P, SUSPECT_P
 from cloudet.registration.markers import DEFAULT_CLASS, MarkerSet
 from cloudet.registration.stickers import STICKER_CLASS
 from cloudet.registration.photogrammetry import Similarity
@@ -161,8 +162,7 @@ class PhotoObservations:
 
 # Leave-one-out test levels (chi-square tail probability of an observation against the prediction
 # without it): below SUSPECT_P "suspect", below STRONG_P "strongly suspect".
-SUSPECT_P = 0.01
-STRONG_P = 0.001
+
 
 
 @dataclass(frozen=True)
@@ -594,7 +594,7 @@ def adjust(
         photo_names=photo_names,
         photo_covariance=photo_cov,
         cone_shifts=shifts,
-        device_positions={s.id: s.position for s in scans if s.position},
+        device_positions=scans.position_bindings(),
     )
 
 
@@ -627,7 +627,7 @@ def _cone_shift_statistics(sol, scans):
         cov = sol.Ninv[col:col + 3, col:col + 3].copy()
         magnitude = float(np.linalg.norm(b))
         sigma = float(np.sqrt(max(0.0, b @ cov @ b)) / magnitude) if magnitude else None
-        result[p] = {"position": scans.get(p).position or p, "scans": [s for s, rep in sol.position_of.items() if rep == p],
+        result[p] = {"position": scans.position_name(scans.get(p).position_key) or p, "scans": [s for s, rep in sol.position_of.items() if rep == p],
                      "b_mm": b.tolist(), "covariance_mm2": cov.tolist(), "magnitude_mm": magnitude,
                      "direction_sigma_mm": sigma, "p": float(chi2.sf(b @ np.linalg.solve(cov, b), 3))}
     return result

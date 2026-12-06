@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.rules import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_MM as SAME_FACE_MM
 from cloudet.registration.propagate import PoseCovariance, scan_block
 from cloudet.registration.scans import scan_cloud_path
 
@@ -609,8 +610,6 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
 
 # --------------------------------------------------------------------------- every seeing scan's pick (v2.5, plan B)
 
-SAME_FACE_MM = 3.0  # another scan's pick is this face when its seed lies within this of P …
-SAME_FACE_DEG = 10.0  # … and its plane's normal within this of n
 
 
 @dataclass(frozen=True)
@@ -1098,7 +1097,7 @@ def seen_count(face: Face, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
 def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                      display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
-                     max_cube_mm: float = MAX_CUBE_MM, transforms: dict | None = None):
+                     max_cube_mm: float = MAX_CUBE_MM, transforms: dict | None = None, same_face=None):
     """:func:`_face_gap_once`; a new face whose pick reaches the cube's faces (``beyond``) is read again in a
     cube twice as large (up to ``max_cube_mm``; D84): a face over 1.5 m is taken whole up to that size.
     ``info["cube_mm"]``: the cube used. ``transforms``: scans placed otherwise than the registration in use
@@ -1108,7 +1107,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     while True:
         out = _face_gap_once(root, scan, x_reg, view_dir, view_up, scans, cache=cache, cube_mm=cube_mm, face=face,
                              gaps=gaps, display=display, screen_min=screen_min, progress=progress,
-                             transforms=transforms)
+                             transforms=transforms, same_face=same_face)
         new, _gaps, info = out
         info["cube_mm"] = cube_mm
         if face is not None or not new.beyond or cube_mm * 2 > max_cube_mm + 1e-9:
@@ -1121,7 +1120,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
 def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                    cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                    display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
-                   transforms: dict | None = None):
+                   transforms: dict | None = None, same_face=None):
     """The face at x and every shown scan alike on it (read only; v2.6).
 
     The scan the pick landed on (``scan``) gives only the seed: Mark's pick on its points (P, u, v
@@ -1156,6 +1155,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
     rounds = 0
     others = [s for s in scans if s != scan]
     delta, block = float(reg.long_sigma_mm), float(reg.block_mm)
+    same_mm, same_deg = same_face if same_face is not None else (SAME_FACE_MM, SAME_FACE_DEG)
 
     if face is None:
         t0 = time.perf_counter()
@@ -1222,7 +1222,8 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
                     secs[f"read {s}"] = time.perf_counter() - t
                 f = cur
                 picks[s] = timed(f"pick {s}", lambda c, Ts, name, f=f: scan_region(f, c.registered(Ts), c.index, x, det,
-                                                                                  scan=name), slabs[s], T[s], s)
+                                                                                  scan=name, same_mm=same_mm,
+                                                                                  same_deg=same_deg), slabs[s], T[s], s)
             joined = []
             for k, (s, fut) in enumerate(picks.items(), 1):
                 say(f"picking the face on the other scans (round {rounds}, {k}/{len(picks)}) ...")

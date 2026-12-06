@@ -225,8 +225,7 @@ class SolutionsTab:
         win.set_card(text, buttons, tip=tip)
 
     def _position_staleness(self, doc, stale, changed):
-        current = {s.id: s.position for s in self.win.scans if s.position}
-        if current != (doc.get("device_positions") or {}) and "scans" not in changed:
+        if not self.win.scans.matches_position_bindings(doc.get("device_positions")) and "scans" not in changed:
             return True, [*changed, "device positions"]
         return stale, changed
 
@@ -455,8 +454,7 @@ class CompareView(QWidget):
             self.tabs.setCurrentIndex(0)
         self.show_arrows(keep_camera=keep_tab)
 
-    @staticmethod
-    def _left_rows(res, la, lb) -> list:
+    def _left_rows(self, res, la, lb) -> list:
         rows = []
         for block in res["left_out"]:
             leaver = la if block["leaver"] == res["a"] else lb
@@ -472,7 +470,7 @@ class CompareView(QWidget):
                     rows.append((what, "—", why, ""))
                 else:
                     rows.append((what, f"{t_.chi2:.1f} / {t_.dof}", f"{t_.p:.2g}",
-                                 "red" if t_.p < 0.01 else "orange" if t_.p < 0.05 else ""))
+                                 {"strong": "red", "suspect": "orange", "ok": ""}[self.win.settings.rules.test_level(t_.p)]))
         return rows or [("nothing left out by one and used by the other", "", "", "")]
 
     @staticmethod

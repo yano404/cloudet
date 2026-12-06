@@ -139,10 +139,6 @@ class NewWindow(QMainWindow):
             self.ws_buttons[ws] = b
             row.addWidget(b)
         self.ws_buttons["register"].setChecked(True)
-        rules = QPushButton("⚙ Rules & values…")
-        rules.clicked.connect(lambda: self.guard(self.edit_name_rules))
-        row.addWidget(rules)
-        self.rules_button = rules
         row.addStretch()
         self.mark_path = QLabel("")
         self.mark_path.setObjectName("muted")
@@ -184,7 +180,7 @@ class NewWindow(QMainWindow):
 
         self.solutions_tab = SolutionsTab(self)
         self.tabs.addTab(self.objects_tab.page, "Objects")
-        self.tabs.addTab(self.scans_tab.page, "Scans")
+        self.tabs.addTab(self.scans_tab.page, "Positions")
         self.tabs.addTab(self.solutions_tab.page, "Solutions")
         self.tabs.currentChanged.connect(lambda _i: self.guard(self.on_tab))
         ll.addWidget(self.tabs, 1)
@@ -242,6 +238,9 @@ class NewWindow(QMainWindow):
                    "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"}
 
     def _build_view_menu(self) -> None:
+        self.project_menu = self.menuBar().addMenu("Project")
+        self.rules_action = self.project_menu.addAction("Rules & values…")
+        self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
         menu = self.menuBar().addMenu("View")
         self.view_menu = menu
         self.menu_actions: dict = {}
@@ -359,8 +358,6 @@ class NewWindow(QMainWindow):
         # Hide the outgoing label or button before the docks measure the new layout.
         if ws != "mark":
             self.mark_path.hide()
-        if ws != "register":
-            self.rules_button.hide()
         self.workspace = ws
         if changed:
             self.statusBar().clearMessage()
@@ -368,7 +365,6 @@ class NewWindow(QMainWindow):
         for name, act in getattr(self, "menu_actions", {}).items():  # the View menu: this workspace's docks
             act.setVisible(self.dockset.workspace_of.get(name, "register") == ws)
         if ws == "register":
-            self.rules_button.show()
             self.pages.setCurrentWidget(self.view3d)
             if ready and changed and not self.dockset.restore(ws):
                 self._arrange(ws)  # no layout kept for it: the layout design's
@@ -391,7 +387,8 @@ class NewWindow(QMainWindow):
         for action in self.mark_menu_actions:
             action.setVisible(ws == "mark")
         if self.mark_host is not None:
-            self.mark_host.project_menu.menuAction().setVisible(ws == "mark")
+            for action in self.mark_host.project_menu.actions():
+                action.setVisible(ws == "mark")
 
     def _show_mark(self, changed: bool) -> None:
         first = self.mark_host is None
@@ -404,7 +401,8 @@ class NewWindow(QMainWindow):
             self.layout().activate()
             self.pages.layout().activate()
             self.mark_host.build()
-            self.menuBar().insertMenu(self.view_menu.menuAction(), self.mark_host.project_menu)
+            for action in self.mark_host.project_menu.actions():
+                self.project_menu.addAction(action)
             for dock in self.mark_host.workspace_panel.docks:
                 action = dock.toggleViewAction()
                 self.view_menu.insertAction(self.layout_separator, action)
@@ -470,9 +468,11 @@ class NewWindow(QMainWindow):
     # ---------------------------------------------------------------- project
 
     def open_project(self, project_dir) -> None:
+        from cloudet.objects.position_migration import migrate_positions
         from cloudet.objects.solutions import migrate_runs
 
         self.project_root = Path(project_dir)
+        migrate_positions(self.project_root)
         moved = migrate_runs(self.project_root)  # once: objects/runs/ of a project opened before
         self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
         self.view3d.clear_project()
@@ -494,7 +494,8 @@ class NewWindow(QMainWindow):
         from cloudet.project import load_settings
         from cloudet.registration.scans import ScanSet, load_scans
 
-        self.scans = load_scans(self.project_root) or ScanSet()
+        scans = load_scans(self.project_root)
+        self.scans = scans if scans is not None else ScanSet()
         self.settings = load_settings(self.project_root, warn=self.status)
         self.reload_registration()
         if precheck and self.precheck_stale():
@@ -578,22 +579,23 @@ class NewWindow(QMainWindow):
 
     # ---------------------------------------------------------------- settings, Pre-check (R4, R5)
 
-    def edit_name_rules(self) -> None:
-        from dataclasses import replace
-
+    def edit_name_rules(self, *, names_first=False) -> None:
         from cloudet.app2.name_rules_dialog import NameRulesDialog
         from cloudet.project.store import load_settings, save_settings_changes
+        from cloudet.registration.photogrammetry import load_photogrammetry
 
         if self.project_root is None:
-            raise UserError("Open a project to edit its naming rules.")
+            raise UserError("Open a project to edit its rules.")
         before = load_settings(self.project_root, warn=self.status)
-        dlg = NameRulesDialog(self, before.name_rules)
-        if self.run_dialog(dlg) != QDialog.Accepted or dlg.rules == before.name_rules:
+        photo = load_photogrammetry(self.project_root)
+        dlg = NameRulesDialog(self, before, [p.name for p in photo.points] if photo else [],
+                              names_first=names_first)
+        if self.run_dialog(dlg) != QDialog.Accepted or dlg.settings == before:
             return
-        self.settings = save_settings_changes(self.project_root, before, replace(before, name_rules=dlg.rules),
-                                              warn=self.status)
+        self.settings = save_settings_changes(self.project_root, before, dlg.settings, warn=self.status)
         self.objects_tab.update_create_button()
-        self.status("Naming rules saved (settings.json)")
+        self.inputs_changed()
+        self.status("Rules & values saved (settings.json)")
 
     def set_registration_settings(self, changes: dict) -> None:
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
@@ -717,10 +719,12 @@ class NewWindow(QMainWindow):
             if res is None:
                 self.status("check cancelled: nothing saved")
                 return
-            n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values() if t["p"] < 0.01)
+            threshold = self.settings.rules.suspect_p
+            n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values()
+                    if t["p"] < threshold)
             from cloudet.registration.loo import leave_one_out_path
 
-            self.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < 0.01 · saved "
+            self.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < {threshold:g} · saved "
                         f"in {leave_one_out_path(root, name).name} with the solution's id; the solution unchanged")
             self.reload_registration()
 

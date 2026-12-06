@@ -75,7 +75,7 @@ def _placements(look, placement, T_reg):
 
 
 def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, T_reg: dict,
-                progress=None):
+                progress=None, *, values=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
     ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project (the old window's
     Review), the target scan the seed and the source compared with it. A cylinder: its two scans' radial
@@ -99,8 +99,9 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     n = Tt[:3, :3] @ np.asarray(f.normal, float)
     up = np.cross(n, [1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.cross(n, [0.0, 1.0, 0.0])
     up /= np.linalg.norm(up)
+    options = {} if values is None else {"same_face": (values.same_plane_mm, values.same_plane_deg)}
     face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=CropCache(read_only=True),
-                                         transforms=transforms, progress=progress)
+                                         transforms=transforms, progress=progress, **options)
     return face, gaps, lambda u, v: face.to_world(u, v)
 
 

@@ -50,6 +50,7 @@ from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.project.name_rules import NameRules
+from cloudet.project.rules import ICP_MIN_BLOCKS, ICP_MIN_INLIERS, PHOTO_MATCH_MM, RuleValues
 from cloudet.project.schema import (
     circle_from_json,
     circle_to_json,
@@ -152,8 +153,8 @@ class RegistrationParams:
     block_mm: float = 100.0
     max_iterations: int = 60
     long_sigma_mm: float = 0.05
-    min_blocks: int = 10
-    min_inliers: int = 3000
+    min_blocks: int = ICP_MIN_BLOCKS
+    min_inliers: int = ICP_MIN_INLIERS
     variance_components: bool = True
     sticker_sigma_normal_mm: float = 0.10
     sticker_sigma_tangent_mm: float = 0.21
@@ -175,7 +176,7 @@ class RegistrationParams:
     # Photogrammetry point groups left out of Adjust, by detector (the name's head less its face letter:
     # "ZBOX,ZFR"); empty: every point used (D88).
     photogrammetry_exclude: str = ""
-    photogrammetry_match_mm: float = 2.0  # a point and a sticker farther apart are not paired
+    photogrammetry_match_mm: float = PHOTO_MATCH_MM  # a point and a sticker farther apart are not paired
     photogrammetry_units: str = "mm"  # of the coordinates in an imported CSV
     # The reference frame: "" the scan scans.json marks fixed, a scan id (that scan fixed), or
     # "photogrammetry" (no scan fixed; the photogrammetry frame, its similarity held at the identity).
@@ -221,6 +222,7 @@ class CloudetSettings:
     registration: RegistrationParams = RegistrationParams()
     markers: MarkerSettings = MarkerSettings()
     name_rules: NameRules = field(default_factory=NameRules)
+    rules: RuleValues = RuleValues()
 
     def __post_init__(self):
         if self.view is None:
@@ -238,6 +240,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "registration": asdict(settings.registration),
         "markers": asdict(settings.markers),
         "name_rules": asdict(settings.name_rules),
+        "rules": asdict(settings.rules),
     }
     # atomic: the other window reads it at any time (a half-written file is never read)
     import os
@@ -254,7 +257,7 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
     return path
 
 
-SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules")
+SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules", "rules")
 
 
 def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
@@ -331,7 +334,8 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         registration=build(PositionRegistrationParams if "cone_position_shifts" in reg_raw else RegistrationParams,
                            "registration", reg_raw),
         markers=build(MarkerSettings, "markers"),
-        name_rules=build(NameRules, "name_rules"),
+        name_rules=NameRules.from_document(doc.get("name_rules", {})),
+        rules=build(RuleValues, "rules"),
     )
 
 

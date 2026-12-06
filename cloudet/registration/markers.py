@@ -125,6 +125,7 @@ class Observation:
     xyz_detect: tuple[float, float, float] | None = None
     position: str = ""
     source: str = ""
+    position_id: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.scan, str) or not self.scan.strip():
@@ -147,7 +148,7 @@ class Observation:
             raise ValueError(f"{where}: class must be a short lowercase name (got {self.kind!r})")
         if not isinstance(self.position, str) or not isinstance(self.source, str):
             raise ValueError(f"{where}: position and source must be strings")
-        if self.position and self.kind != DEFAULT_CLASS:
+        if self.position_key and self.kind != DEFAULT_CLASS:
             raise ValueError(f"{where}: only cones can belong to a position")
         if self.normal is not None:
             n = tuple(float(v) for v in self.normal)
@@ -188,6 +189,10 @@ class Observation:
                 v = getattr(self, name)
                 if not (math.isfinite(v) and v > 0):
                     raise ValueError(f"{where}: {name} must be a positive number")
+
+    @property
+    def position_key(self):
+        return self.position_id or self.position
 
     def has_dot_point(self) -> bool:
         """A sticker whose xyz is its silver-dot point (version 3 fields present)."""
@@ -256,7 +261,9 @@ def _obs_to_json(o: Observation) -> dict:
         d["sigma_mm"] = float(o.sigma_mm)
     if o.note:
         d["note"] = o.note
-    if o.position:
+    if o.position_id:
+        d["position_id"] = o.position_id
+    elif o.position:
         d["position"] = o.position
     if o.source:
         d["source"] = o.source
@@ -321,6 +328,7 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             sigma_t_mm=None if st is None else float(st),
             xyz_detect=None if xd is None else tuple(xd),
             position=d.get("position", ""),
+            position_id=d.get("position_id", ""),
             source=d.get("source", ""),
         )
     except (TypeError, ValueError) as e:

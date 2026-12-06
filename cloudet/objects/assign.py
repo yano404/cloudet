@@ -22,8 +22,7 @@ from cloudet.objects.model import Face, Objects, Source, now
 __all__ = ["FaceGeom", "MarkFace", "MarkAssignment", "PickInfo", "Routing", "add_pick", "assign_mark_faces",
            "face_geom", "route_pick", "OVERLAP_MM", "OVERLAP_DEG"]
 
-OVERLAP_MM = 3.0
-OVERLAP_DEG = 10.0
+from cloudet.project.rules import SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
 
 
 # ---------------------------------------------------------------------- Mark faces
@@ -187,8 +186,10 @@ def overlaps(g: FaceGeom, normal: np.ndarray, P: np.ndarray, *, tol_mm: float = 
 
 
 def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None = None,
-               tol_mm: float = OVERLAP_MM, tol_deg: float = OVERLAP_DEG) -> Routing:
+               tol_mm: float = OVERLAP_MM, tol_deg: float = OVERLAP_DEG, values=None) -> Routing:
     """Where ``pick`` goes (rules 1–4, see the module docstring). ``geoms``: face id -> FaceGeom (registered)."""
+    if values is not None:
+        tol_mm, tol_deg = values.same_plane_mm, values.same_plane_deg
     by_face = {}
     for n in pick.photo:
         f = objs.face_of_photo(n)

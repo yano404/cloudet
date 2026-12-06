@@ -53,7 +53,7 @@ def single_tests(doc: dict) -> list[tuple[str, str, float]]:
     return sorted(out, key=lambda r: r[2])
 
 
-def network_lines(doc: dict | None, pc=None) -> list[str]:
+def network_lines(doc: dict | None, pc=None, *, scans=None) -> list[str]:
     """② the network: the global test of the solution and its three largest 1σ (scan centres; no mark of "weak":
     the goal is judged on the measured quantities in Measure)."""
     from scipy.stats import chi2
@@ -71,9 +71,10 @@ def network_lines(doc: dict | None, pc=None) -> list[str]:
                       if not d.get("fixed")), key=lambda x: -x[1])
     top = {}
     for scan, sigma in ordered:
-        top.setdefault(positions.get(scan, scan), sigma)
+        key = positions.get(scan, scan)
+        top.setdefault(key, sigma)
     if top:
-        lines.append("largest 1σ: " + " · ".join(f"{escape(s.removeprefix('scan_'))} {v:.0f}"
+        lines.append("largest 1σ: " + " · ".join(f"{escape((scans.position_name(s) if scans is not None else s).removeprefix('scan_'))} {v:.0f}"
                                                   for s, v in list(top.items())[:3]) + " µm")
     return lines
 
@@ -90,16 +91,20 @@ def network_tip(doc: dict | None) -> str:
             + "\nlargest 1σ: translation at the scan's centre")
 
 
-def findings_lines(doc: dict | None, pc=None) -> list[str]:
+def findings_lines(doc: dict | None, pc=None, *, rules=None) -> list[str]:
     """③ FINDINGS: single observations (Baarda's test, weights kept), face / object disagreements (no computation
     in cloudet yet: the next stage). The geometry is in ② and the Pre-check (1σ, largest first), not counted."""
     if not doc:
         return ["no solution yet"]
+    from cloudet.project.rules import RuleValues
+
+    rules = rules or RuleValues()
     tests = single_tests(doc)
-    strong = [t for t in tests if t[2] < 0.01]
-    some = [t for t in tests if t[2] < 0.05]
-    lines = [f"p &lt; 0.01: {len(strong)} · p &lt; 0.05: {len(some)} of {len(tests)} (Observations)"]
-    lines += [f"&nbsp;&nbsp;{k} {what} · p {p:.2g}" for k, what, p in strong[:2]]
+    strong = [t for t in tests if t[2] < rules.strong_p]
+    suspect = [t for t in tests if t[2] < rules.suspect_p]
+    lines = [f"p &lt; {rules.strong_p:g}: {len(strong)} · p &lt; {rules.suspect_p:g}: {len(suspect)} of "
+             f"{len(tests)} (Observations)"]
+    lines += [f"&nbsp;&nbsp;{k} {what} · p {p:.2g}" for k, what, p in suspect[:2]]
     return lines
 
 
@@ -234,13 +239,13 @@ class SummaryPanel:
         self.cards["solution"].setText(f"<b>1 · SOLUTION</b> · {label}<br>" + "<br>".join(sol_lines))
         self.cards["solution"].setToolTip(sol_tip + "\nCheck: each observation left out, adjusted again (VCE again); "
                                           "saved with this solution's id, the solution unchanged")
-        net, net_tip = network_lines(doc, pc), network_tip(doc)
+        net, net_tip = network_lines(doc, pc, scans=win.scans), network_tip(doc)
         self.cards["network"].setText(f"<b>2 · NETWORK</b> · {label}<br>" + "<br>".join(net))
         self.cards["network"].setToolTip(net_tip)
-        self.cards["findings"].setText(f"<b>3 · FINDINGS</b> · {label}<br>" + "<br>".join(findings_lines(doc, pc)))
-        listed = [f"{k} {what} · p {p:.2g}" for k, what, p in (single_tests(doc) if doc else []) if p < 0.05]
+        self.cards["findings"].setText(f"<b>3 · FINDINGS</b> · {label}<br>" + "<br>".join(findings_lines(doc, pc, rules=win.settings.rules)))
+        listed = [f"{k} {what} · p {p:.2g}" for k, what, p in (single_tests(doc) if doc else []) if p < win.settings.rules.suspect_p]
         self.cards["findings"].setToolTip(
-            ("p < 0.05:\n" + "\n".join(listed) + "\n\n" if listed else "")
+            (f"p < {win.settings.rules.suspect_p:g}:\n" + "\n".join(listed) + "\n\n" if listed else "")
             + "Quick test (Baarda), weights kept; each one in the Observations table, sorted by p. Face / object "
               "disagreements (LLP vs photogrammetry): the next stage — cloudet has no such computation yet")
         self.cards["weights"].setText(f"<b>4 · WEIGHTS</b> · {label}<br>" + (" · ".join(w) if w else "—"))

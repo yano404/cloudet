@@ -67,7 +67,7 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
 
 def test_creating_the_objects_keeps_existing_objects_and_claimed_points(tmp_path):
     from cloudet.app2.objects_ops import create_objects, edit_objects, name_proposal, proposal_rows
-    from cloudet.project.name_rules import NameRules
+    from cloudet.project.name_rules import NameRules, PATTERN, SymbolRule
 
     _photo_project(tmp_path)
     edit_objects(tmp_path, "new object", "rail", "Rail")
@@ -76,8 +76,8 @@ def test_creating_the_objects_keeps_existing_objects_and_claimed_points(tmp_path
     base = load_objects(tmp_path)
     with pytest.raises(ValueError, match="Rules & values"):
         name_proposal(tmp_path, base, NameRules())
-    rules = NameRules({"B1": "Chamber", "BOX": "BOX", "FRAME": "Magnet"},
-                      {"D": "exit", "L": "side"}, {"SQ": "FRAME"})
+    rules = NameRules({k: SymbolRule(v) for k, v in {"B1": "Chamber", "BOX": "BOX", "SQ": "Magnet"}.items()},
+                      {"D": "exit", "L": "side"}, PATTERN)
     additions, notes = name_proposal(tmp_path, base, rules, at="t0")
     rows = {name: (count, note) for name, count, note in proposal_rows(additions)}
     assert rows["Chamber › Chamber exit"][0] == "9"
@@ -288,7 +288,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
     w.set_workspace("register")
     assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)
-    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Scans", "Solutions"]
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions"]
 
 
 def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
@@ -330,7 +330,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     w.tabs.setCurrentWidget(tab.page)
     assert load_objects(w.project_root) is None
     assert not tab.create_btn.isEnabled()
-    assert "Rules & values" in tab.create_btn.toolTip()
+    assert "Set rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
     _wait(qapp, lambda: tab.worker is None and ("photo", "ZBOXL12", None) in tab.items)
     w.run_dialog = _answer(text="Rail")
     tab.new_object()
@@ -347,7 +347,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     photos = ("ZBOXL12", "ZBOXL13")
     for name in photos:
         tab.items[("photo", name, None)].setSelected(True)
-    w.run_dialog = _answer(text="Rail › Rail bracket")
+    w.run_dialog = _answer(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("Rail_bracket")))
     tab.move_selected_photo()
     assert load_objects(w.project_root).face("Rail_bracket").photo == photos
 
@@ -359,23 +359,20 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
 
     w.run_dialog = set_rules
     w.edit_name_rules()
-    assert load_settings(w.project_root).name_rules.aliases["SQ"] == "FRAME"
+    assert load_settings(w.project_root).name_rules.symbols["SQ"].object_name == "FRAME"
     assert tab.create_btn.isEnabled()
     seen = []
     w.run_dialog = lambda dlg: (seen.append(dlg.table.rowCount()) or 1) if isinstance(dlg, CreateObjectsDialog) else 0
     tab.create_btn.click()
     assert seen and load_objects(w.project_root).face("Rail_bracket").photo == photos
-    _wait(qapp, lambda: tab.worker is None and ("face", "B1_D") in tab.items)
-    item = tab.items[("face", "B1_D")]
-    assert item.text(1).startswith("2 levels 24.0 mm apart · split into 2 faces?")
-    tab.tree.setCurrentItem(item)
-    assert "split into" in w.card.text() and "Split as proposed" in w.card_button
-    w.card_button["Split as proposed"].click()
-    assert len([f for f in load_objects(w.project_root).object("B1").faces if f.made.get("of") == "B1_D"]) == 2
+    _wait(qapp, lambda: tab.worker is None and ("face", "B1_D2") in tab.items)
+    objs = load_objects(w.project_root)
+    assert {f.name for f in objs.object("B1").faces} == {"Block One downstream 1", "Block One downstream 2"}
+    assert objs.face("B1_D2").photo == ("ZBL1D21", "ZBL1D22", "ZBL1D23", "ZBL1D24")
     w.run_dialog = _answer(text="BOX inside")
     tab.ask_rename("face", "BOX_L", "BOX left")
     assert load_objects(w.project_root).face("BOX_L").name == "BOX inside"
-    w.run_dialog = _answer(text="BOX › BOX upstream")
+    w.run_dialog = _answer(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("BOX_U")))
     tab.ask_move_photo("ZBOXL11")
     assert "ZBOXL11" in load_objects(w.project_root).face("BOX_U").photo
 
@@ -392,7 +389,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     edit_objects(root, "move photo", ("ZBOXL12",), "Rail_bracket")
     marks = [MarkFace("scan_1", 4, 0, "side", 1, ("S12",), ("ZBOXL12",)),
              MarkFace("scan_2", 3, 1, "corner", 1, ("S12",), ("ZBOXL12",))]
-    monkeypatch.setattr(project_module, "mark_faces", lambda _: marks)
+    monkeypatch.setattr(project_module, "mark_faces", lambda _, **kwargs: marks)
     assert assign_mark_faces(load_objects(root), marks).given == {}
 
     def choose(dlg):

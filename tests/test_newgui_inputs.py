@@ -64,8 +64,8 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
         assert dlg.table.cellWidget(0, 2).text() == "scan_1"
         assert dlg.table.cellWidget(2, 2).text() == "—"
         assert "位置 15 has no scan" in dlg.details.text()
-        dlg.table.item(0, 1).setText("arm west")
-        dlg.table.item(1, 1).setText("arm east")
+        dlg.position_boxes[0].setEditText("arm west")
+        dlg.position_boxes[1].setEditText("arm east")
         dlg.set_members(1, ())
         dlg.set_members(0, ("scan_2",))
         dlg.set_members(1, ("scan_1",))
@@ -76,10 +76,10 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
     window.run_dialog = confirm
     window.inputs.import_cones()
     scans = load_scans(window.project_root)
-    assert scans.get("scan_2").position == "arm west"
-    assert scans.get("scan_1").position == "arm east"
-    observations = {o.position: o for o in load_markers(window.project_root).observations if o.marker == "T12"}
-    assert set(observations) == {"arm west", "arm east"}
+    assert scans.position_name(scans.get("scan_2").position_id) == "arm west"
+    assert scans.position_name(scans.get("scan_1").position_id) == "arm east"
+    observations = {scans.position_name(o.position_id): o for o in load_markers(window.project_root) if o.marker == "T12"}
+    assert set(observations) == {"arm west", "arm east", "位置 15"}
     assert observations["arm west"].scan == "scan_2" and observations["arm west"].xyz == (1., 2., 3.)
     assert observations["arm east"].scan == "scan_1" and observations["arm east"].xyz == (2., 2., 3.)
     edits = [e for e in load_references(window.project_root).edits if e["op"] == "assign PolyWorks file"]
@@ -88,17 +88,19 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
 
 
     def reassign(dlg):
-        dlg.table.item(0, 1).setText("arm north")
+        dlg.position_boxes[0].setEditText("arm north")
         # Names on these files are only proposals, so choose both scans again.
-        dlg.table.item(1, 1).setText("arm east")
+        dlg.position_boxes[1].setEditText("arm east")
         dlg.set_members(0, ("scan_2",))
         dlg.set_members(1, ("scan_1",))
         return 1
 
     window.run_dialog = reassign
     window.inputs.import_cones()
-    assert load_scans(window.project_root).get("scan_2").position == "arm north"
-    assert {o.position for o in load_markers(window.project_root) if o.marker == "T12"} == {"arm north", "arm east"}
+    scans = load_scans(window.project_root)
+    assert scans.position_name(scans.get("scan_2").position_id) == "arm north"
+    assert {scans.position_name(o.position_id) for o in load_markers(window.project_root)
+            if o.marker == "T12"} == {"arm north", "arm east", "位置 15"}
 
 
 def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_the_cli(window, tmp_path_factory):

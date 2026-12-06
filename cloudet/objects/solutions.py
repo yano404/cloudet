@@ -39,7 +39,7 @@ INPUTS = {
     "references": "objects/references.json",
     "edge_exclusions": "registration/excluded_edges.json",
 }
-SETTINGS_LEFT_OUT = ("view",)
+SETTINGS_LEFT_OUT = ("view", "name_rules", "rules")
 _RECORD_KEYS = ("version", "id", "created", "inputs", "note")
 
 
@@ -84,6 +84,12 @@ def _digest(path: Path, kind: str) -> str:
                 h.update(f.name.encode("utf-8") + b"\0" + hashlib.sha256(f.read_bytes()).digest())
         return h.hexdigest()
     data = path.read_bytes()
+    if kind == "scans":
+        doc = json.loads(data)
+        if "positions" in doc:
+            doc["positions"] = sorted(p["id"] for p in doc["positions"]
+                                      if any(s.get("position_id") == p["id"] for s in doc["scans"]))
+            data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if kind == "settings":
         doc = json.loads(data.decode("utf-8"))
         doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}

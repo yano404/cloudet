@@ -28,6 +28,7 @@ clouds).
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -228,8 +229,22 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
 
 def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
     """Append ``new`` to ``<root>/scans.json`` (created if missing) and make their folders."""
-    existing = load_scans(root) or ScanSet()
-    scans = ScanSet(list(existing.scans) + list(new))
+    existing = load_scans(root)
+    if existing is None:
+        existing = ScanSet()
+    from cloudet.registration.scans import DevicePosition
+
+    positions = list(existing.positions)
+    added = []
+    for scan in new:
+        if not scan.position_key:
+            number = re.search(r"_(\d+)[a-z]*$", scan.id)
+            name = f"位置 {number[1]}" if number else scan.id
+            pos = DevicePosition.create(name, f"scan added ({scan.id})")
+            positions.append(pos)
+            scan = replace(scan, position_id=pos.id)
+        added.append(scan)
+    scans = ScanSet([*existing, *added], tuple(positions))
     save_scans(root, scans)
     for s in new:
         scan_dir(root, s.id).mkdir(parents=True, exist_ok=True)
@@ -554,14 +569,17 @@ def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str],
     more than 1 mm (check the name, scan id and coordinate frame).
     """
     from cloudet.registration.checks import check_markers
+    from cloudet.registration.polyworks_cones import is_polyworks_cones, source_file
 
     scans = load_scans(root)
     known = set(known_scan_ids(scans))
     errors, warnings = [], []
+    position_ids = {p.id for p in scans.positions} if scans is not None else set()
     for o in manual:
         if o.kind == STICKER_CLASS:
             errors.append(f"{o.scan}/{o.marker}: class 'sticker' comes from the fitted circles; use another class")
-        if o.scan not in known:
+        retained_file = o.kind == "cone" and is_polyworks_cones(source_file(o.source))
+        if o.scan not in known and o.position_id not in position_ids and not retained_file:
             errors.append(f"{o.scan}/{o.marker}: scan {o.scan!r} is not in scans.json")
     stickers = [o for o in (load_markers(root) or MarkerSet()).observations if o.kind == STICKER_CLASS]
     combined = MarkerSet(list(manual) + stickers)

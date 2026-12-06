@@ -90,7 +90,7 @@ class Inputs:
         from cloudet.objects.model import now
         from cloudet.objects.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
         from cloudet.registration.polyworks_cones import apply_mappings, propose_polyworks_mappings
-        from cloudet.registration.scans import load_scans, save_scans
+        from cloudet.registration.scans import ScanSet, load_scans, save_scans
 
         self.win.refresh_from_disk()
         scans = self.win.scans
@@ -99,30 +99,32 @@ class Inputs:
         state = load_reference_points(self.root)
         if state.unfinished:
             raise UserError("Finish the pending save in Edit table… before importing PolyWorks observations.")
-        proposals = propose_polyworks_mappings(paths, scans)
+        from cloudet.registration.markers import load_markers
+
+        proposals = propose_polyworks_mappings(paths, scans, load_markers(self.root) or ())
         dlg = PolyWorksDialog(self.win, proposals, scans)
         if self.win.run_dialog(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
             return
-        if scans != load_scans(self.root):
+        current_scans = load_scans(self.root)
+        if scans != (current_scans if current_scans is not None else ScanSet()):
             raise UserError("Scan definitions changed while previewing the import. Open Import… again.")
         current = record.read_bytes() if record.is_file() else None
         if current != before or load_reference_points(self.root).based_on != state.based_on:
             raise UserError("Reference points changed while previewing the import. Open Import… again.")
 
         mappings = dlg.mappings()
-        new_scans = apply_mappings(scans, mappings)
+        decisions = ["default accepted" if (before.position, before.scan_ids) == (after.position, after.scan_ids)
+                     and (not before.position_id or after.position_id == before.position_id) else "edited"
+                     for before, after in zip(proposals, mappings)]
+        new_scans, bound = apply_mappings(scans, mappings, decisions=decisions)
         refs = apply_polyworks_cones(state.references, dlg.plan.observations, new_scans)
-        positions = {scan.position for scan in new_scans if scan.position}
-        orphaned = sorted({o.position for p in refs.points for o in p.observations
-                           if o.position and o.use and o.position not in positions})
-        if orphaned:
-            raise UserError("These cone positions would lose all their scans: " + ", ".join(orphaned))
         at = now()
-        for proposal, mapping in zip(proposals, mappings):
+        for proposal, mapping, position, decision in zip(proposals, mappings, bound, decisions):
             refs.edits.append({"at": at, "op": "assign PolyWorks file", "target": mapping.path.name,
                                "before": {"position": proposal.position, "scans": list(proposal.scan_ids)},
-                               "after": {"position": mapping.position, "scans": list(mapping.scan_ids),
-                                         "decided_by": "default accepted" if mapping == proposal else "edited"}})
+                               "after": {"position": mapping.position, "position_id": position.position_id,
+                                         "scans": list(mapping.scan_ids),
+                                         "decided_by": decision}})
 
         if new_scans != scans:
             save_scans(self.root, new_scans)

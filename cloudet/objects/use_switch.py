@@ -79,7 +79,8 @@ def _set_cone(root, scan: str, name: str, *, use, note) -> str:
     if o is None:
         raise ValueError(f"no observation of {name} in {scan}")
     st.references.set_observation(name, scan, o.xyz, covariance=o.covariance, use=o.use if use is None else use,
-                                  note=o.note if note is None else note, kind=o.kind, source=o.source)
+                                  note=o.note if note is None else note, kind=o.kind, source=o.source,
+                                  position=o.position, position_id=o.position_id)
     save_reference_points(root, st.references, based_on=st.based_on)
     return f"cone {name} in {scan}: " + ("note saved" if use is None else ("used" if use else "left out"))
 

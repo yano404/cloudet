@@ -1,0 +1,95 @@
+"""Stable positions and explicit project naming and suggestion rules."""
+
+import json
+from dataclasses import replace
+
+import numpy as np
+
+from cloudet.app2.objects_ops import edit_objects, name_proposal
+from cloudet.app2.position_ops import edit_position
+from cloudet.objects.model import Objects, load_objects
+from cloudet.objects.names import example_name_rules
+from cloudet.objects.position_migration import migrate_positions
+from cloudet.objects.solutions import input_versions
+from cloudet.project.name_rules import NameRules, PATTERN, SymbolRule
+from cloudet.project.rules import RuleValues
+from cloudet.project.store import CloudetSettings, RegistrationParams, load_settings, save_settings
+from cloudet.registration.adjust import PairEdge, adjust
+from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.registration.polyworks_cones import resolve_position_cones
+from cloudet.registration.scans import Scan, ScanSet, load_scans, save_scans
+
+
+def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
+    scans = ScanSet([Scan("a", "a.ply", fixed=True, position="位置 1"),
+                     Scan("b", "b.ply", position="位置 1"), Scan("c", "c.ply", position="位置 2")])
+    save_scans(tmp_path, scans)
+    xyz = (1, 2, 3)
+    markers = MarkerSet([Observation("a", "T4", xyz, position="位置 1"),
+                         Observation("c", "T4", xyz, position="位置 2"),
+                         Observation("no_scan", "T8", xyz, position="位置 15")], sigma_mm=.02)
+    save_markers(tmp_path, markers)
+    edge = np.eye(4)
+    edges = [PairEdge("c", "b", edge, np.eye(6)), PairEdge("b", "a", edge, np.eye(6))]
+    initial = adjust(scans, resolve_position_cones(markers, scans), edges)
+    original = (tmp_path / "scans.json").read_bytes()
+
+    assert migrate_positions(tmp_path)
+    assert (tmp_path / "scans.json.before-positions").read_bytes() == original
+    assert (tmp_path / "registration/markers.json.before-positions").exists()
+    assert not migrate_positions(tmp_path)
+    migrated = load_scans(tmp_path)
+    pid = migrated.get("a").position_id
+    assert migrated.get("b").position_id == pid
+    assert len(migrated.positions) == 3
+    assert migrated.matches_position_bindings(initial.device_positions)
+    assert not any("position" in s for s in json.loads((tmp_path / "scans.json").read_text())["scans"])
+    keys = input_versions(tmp_path)
+    edit_position(tmp_path, pid, "Left arm")
+    renamed = load_scans(tmp_path)
+    assert renamed.position_name(pid) == "Left arm"
+    assert renamed.position_bindings() == migrated.position_bindings()
+    assert input_versions(tmp_path) == keys
+    assert load_markers(tmp_path).observations[0].position_id == pid
+    resolved = resolve_position_cones(load_markers(tmp_path), renamed)
+    assert [m.marker for m in resolved] == ["T4", "T4"]
+    final = adjust(renamed, resolved, edges)
+    assert [(e.source, e.target) for e in final.edges] == [("c", "b")]
+    for scan in renamed.ids():
+        np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
+
+
+def test_name_forms_ambiguity_and_three_table_migration(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"name_rules": {
+        "symbols": {"B1": "Block One", "BOX": "BOX", "FRAME": "FRAME"}, "directions": {"D": "downstream", "L": "left"},
+        "aliases": {"SQ": "FRAME"}}}))
+    settings = load_settings(tmp_path)
+    assert settings.name_rules.symbols["SQ"].object_name == "FRAME"
+    for name, expected in (("ZBL1D21", ("Block One", "downstream 2", 1)), ("ZBOXL12", ("BOX", "left", 12))):
+        match, issue = settings.name_rules.interpret(name)
+        assert (match.object_name, match.face_name, match.marker) == expected and not issue
+    save_settings(tmp_path, settings)
+    assert "aliases" not in json.loads((tmp_path / "settings.json").read_text())["name_rules"]
+
+    rules = NameRules({"A": (SymbolRule("First", face_digits=1), SymbolRule("Second"))}, {"L": "left"}, PATTERN)
+    assert rules.interpret("ZAL12")[1].startswith("ambiguous")
+    assert "no configured symbol" in rules.interpret("ZUNKL1")[1]
+    assert rules.interpret("ZAL1234")[1] == "wrong form"
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZAL12", (0, 0, 0)), PhotoPoint("ZUNKL1", (1, 0, 0))]))
+    proposed, notices = name_proposal(tmp_path, Objects(), rules)
+    assert not proposed.objects and len(notices) == 2
+
+
+def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
+    edit_objects(tmp_path, "new object", "rail", "Rail")
+    edit_objects(tmp_path, "new face", "rail", "Rail support")
+    original = load_objects(tmp_path)
+    obs = MarkerSet([Observation("a", "T4", (1, 2, 3), use=False)])
+    save_markers(tmp_path, obs)
+    assert RuleValues().test_level(.005) == "suspect"
+    assert RegistrationParams().min_blocks == 10 and RegistrationParams().min_inliers == 3000
+    settings = CloudetSettings(name_rules=example_name_rules())
+    save_settings(tmp_path, replace(settings, rules=replace(settings.rules, strong_p=.006, same_plane_deg=5)))
+    assert load_settings(tmp_path).rules.test_level(.005) == "strong"
+    assert load_objects(tmp_path) == original and load_markers(tmp_path).observations == obs.observations

@@ -303,7 +303,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
     def ties(s, world, **kw):
         return ScanTies(s, world, {k: sorted(v) for k, v in links.get(s, {}).items()}, cones=cones.get(s, []),
                         overlaps=sorted(used.get(s, []), key=scan_order),
-                        left_out=sorted(left.get(s, []), key=scan_order), position=inp.scans.get(s).position,
+                        left_out=sorted(left.get(s, []), key=scan_order), position=inp.scans.position_name(inp.scans.get(s).position_key),
                         members=tuple(q for q, p in reps.items() if p == s), **kw)
 
     try:

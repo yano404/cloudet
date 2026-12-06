@@ -36,7 +36,7 @@ def proposal_text(pr: dict) -> str:
     return f"{n} levels, {ang:.1f}° apart · split into {n} faces? ({parts}){line}"
 
 
-def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = None):
+def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = None, values=None):
     """Propose only new objects and faces for currently unassigned points."""
     from cloudet.objects.photo import step_proposal
     from cloudet.registration.photogrammetry import load_photogrammetry
@@ -50,14 +50,12 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
     for point in photo.points if photo else ():
         if point.name in assigned:
             continue
-        match = rules.match(point.name)
+        match, problem = rules.interpret(point.name)
         if match is None:
-            notes.append(f"{point.name}: no configured rule")
+            notes.append(f"{point.name}: {problem}")
             continue
-        symbol, direction = match
-        # Distinct symbols or directions may deliberately name the same object or face.
-        key = (rules.symbols[symbol], rules.directions[direction])
-        by_face.setdefault(key, []).append((symbol, direction, point))
+        key = (match.object_name, match.face_name)
+        by_face.setdefault(key, []).append((match, point))
 
     result = Objects()
     used_ids = {obj.id.casefold() for obj in base.objects}
@@ -66,12 +64,14 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
     face_ids = {face.id.casefold() for _, face in base.faces()}
     added = {}
     for (object_name, face_label), points in sorted(by_face.items()):
-        symbol, direction, _ = points[0]
+        first, _ = points[0]
+        symbol, direction = first.symbol, first.direction
         if object_name not in added and (symbol.casefold() in used_ids or object_name.casefold() in used_objects):
             notes.append(f"{object_name} › {face_label}: object already exists")
             continue
         name = f"{object_name} {face_label}"
-        fid = f"{symbol}_{direction}"
+        _, _, face_number = face_label.rpartition(" ")
+        fid = f"{symbol}_{direction}" + (face_number if face_number.isdecimal() else "")
         if name.casefold() in used_faces or fid.casefold() in face_ids:
             notes.append(f"{name}: face already exists")
             continue
@@ -82,11 +82,11 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
             used_objects.add(object_name.casefold())
         used_faces.add(name.casefold())
         face_ids.add(fid.casefold())
-        ordered = sorted((p for _, _, p in points), key=lambda p: (len(p.name), p.name))
+        ordered = sorted((p for _, p in points), key=lambda p: (len(p.name), p.name))
         names = [p.name for p in ordered]
         face = Face(fid, name, direction, tuple(names), made={"by": "photo-names", "at": at or now()})
         added[object_name].faces.append(face)
-        proposal = step_proposal(fid, names, np.asarray([p.xyz for p in ordered]))
+        proposal = step_proposal(fid, names, np.asarray([p.xyz for p in ordered]), values=values)
         if proposal is not None:
             result.proposals.append(proposal)
     return result, notes

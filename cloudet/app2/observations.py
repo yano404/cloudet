@@ -72,6 +72,7 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
     from cloudet.registration.edge_exclusions import load_edge_exclusions
     from cloudet.registration import edges as edges_mod
     from cloudet.registration.markers import load_markers
+    from cloudet.registration.polyworks_cones import is_polyworks_cones, source_file
     from cloudet.registration.photogrammetry import excluded_groups, load_matches, load_photogrammetry, photo_group
     from cloudet.registration.scans import load_scans
 
@@ -86,7 +87,10 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
     for o in ms.observations if ms is not None else ():
         if o.use:
             seen.setdefault(o.marker, []).append(o.scan)
-        fit_key = ((positions.get(o.scan, o.scan) if o.position else o.scan), o.marker)
+        pid = o.position_key
+        members = scans.members(pid) if scans is not None and pid else []
+        enabled = next((scan for scan in members if scan.enabled), None)
+        fit_key = (positions.get(enabled.id, enabled.id) if enabled else o.scan, o.marker)
         f = fitted.get(fit_key, {})
         test, p = _test(f.get("test"))
         if o.kind == "sticker":
@@ -106,11 +110,19 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
                 switchable, status = False, "not used: no silver-dot point (Mark: Measure marker points)"
             note_editable = not o.use
         in_doc = fit_key in fitted
-        position = (o.position or (scans.get(o.scan).position if scans is not None and o.scan in scans else "")
-                    if kind == "cone" else "")
+        no_scan = kind == "cone" and pid and enabled is None
+        unassigned = kind == "cone" and not pid and is_polyworks_cones(source_file(o.source))
+        if no_scan or unassigned:
+            status, switchable, note_editable = ("no scan at this position" if no_scan else "not in a position",
+                                                  False, False)
+        if kind == "cone" and scans is not None:
+            position = scans.position_name(pid or (scans.get(o.scan).position_key if o.scan in scans else ""))
+        else:
+            position = ""
+        use = bool(o.use and not (no_scan or unassigned))
         rows.append(ObsRow(kind, position or short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
-                           _um(f.get("residual_mm")), test, p, use=bool(o.use), switchable=switchable, note=o.note,
-                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(o.use and used), source=o.source))
+                           _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
+                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source))
 
     try:
         points = load_photogrammetry(root)

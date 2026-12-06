@@ -148,6 +148,7 @@ class ObservationsTable:
         t.blockSignals(True)
         t.setSortingEnabled(False)
         t.setRowCount(len(self.rows))
+        t.horizontalHeaderItem(2).setText("position" if self.kind == "cone" else "scans")
         for i, r in enumerate(self.rows):
             use = QTableWidgetItem("")
             use.setData(Qt.UserRole + 1, r.key)
@@ -175,8 +176,9 @@ class ObservationsTable:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 if c == 7 and r.p is not None:
                     it.setData(Qt.UserRole, r.p)
-                    if r.p < 0.01:
-                        it.setForeground(QBrush(RED))
+                    level = win.settings.rules.test_level(r.p)
+                    if level != "ok":
+                        it.setForeground(QBrush(RED if level == "strong" else QColor("#b45309")))
                 if r.status != "use":
                     it.setForeground(QBrush(GREY))
                 t.setItem(i, c, it)

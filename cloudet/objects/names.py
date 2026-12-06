@@ -82,4 +82,4 @@ def example_name_rules():
     """The survey’s historical naming table, offered as an example."""
     from cloudet.project.name_rules import NameRules
 
-    return NameRules({**SYMBOLS, **ALIAS_DETECTORS}, dict(DIRECTIONS), dict(SYMBOL_ALIASES))
+    return NameRules.from_legacy({**SYMBOLS, **ALIAS_DETECTORS}, DIRECTIONS, SYMBOL_ALIASES)

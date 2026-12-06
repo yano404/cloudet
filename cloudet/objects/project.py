@@ -24,8 +24,7 @@ from cloudet.objects.solutions import INPUTS, check_solution, input_versions, lo
 
 __all__ = ["ProjectView", "project_view"]
 
-CIRCLE_ON_PLANE_MM = 3.0
-CIRCLE_ON_PLANE_DEG = 10.0
+from cloudet.project.rules import RuleValues
 _NOTE = re.compile(r"^(?P<group>.+)/cir(?P<k>\d+)$")
 
 
@@ -83,13 +82,14 @@ def _register_groups(root: Path):
     return _groups(root, "register")
 
 
-def mark_faces(root: Path) -> list[MarkFace]:
+def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
     """Each Register group's plane with its stickers: the group's circles on that plane (within 3 mm and 10°;
     a circle on none of its planes is left out), the sticker names markers.json gives them (scan, "group/cirK"),
     and the photogrammetry names matched to those stickers."""
     from cloudet.registration.markers import load_markers
     from cloudet.registration.photogrammetry import load_matches
 
+    rules = values or RuleValues()
     markers = load_markers(root)
     marker_of = {}
     for o in markers.observations if markers is not None else ():
@@ -116,7 +116,7 @@ def mark_faces(root: Path) -> list[MarkFace]:
                 n = n / np.linalg.norm(n)
                 d = abs(float(n @ x + float(p["d"])))
                 a = float(np.degrees(np.arccos(min(1.0, abs(float(n @ nc) / np.linalg.norm(nc))))))
-                if d <= CIRCLE_ON_PLANE_MM and a <= CIRCLE_ON_PLANE_DEG and (best is None or d < best[0]):
+                if d <= rules.circle_plane_mm and a <= rules.circle_plane_deg and (best is None or d < best[0]):
                     best = (d, int(p.get("plane_index", i)))
             if best is not None:
                 on[best[1]].append(int(c.get("circle_index", 0)))
@@ -216,7 +216,12 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None, manua
         v.photo_vs_project = {"project": len(own), "given": len(photo), "common": len(common),
                               "only_given": len(set(photo) - set(own)), "only_project": sorted(set(own) - set(photo)),
                               "max_mm": max(d) if d else None, "median_mm": float(np.median(d)) if d else None}
-    v.marks = mark_faces(root)
+    if manual:
+        from cloudet.project.store import load_settings
+
+        v.marks = mark_faces(root, values=load_settings(root).rules)
+    else:
+        v.marks = mark_faces(root)
     assign = assign_mark_faces if manual else assign_mark_faces_from_stickers
     v.assignment = assign(v.objects, v.marks)
     v.mark_sources = mark_sources(v.objects, v.marks, v.assignment)

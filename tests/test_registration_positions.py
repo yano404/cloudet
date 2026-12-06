@@ -45,23 +45,25 @@ def test_polyworks_import_replaces_at_position_and_preserves_the_probe_id(tmp_pa
     proposals = propose_polyworks_mappings(paths, scans)
     assert proposals[0].scan_ids == ("scan_1a", "scan_1b")
     assert proposals[2].scan_ids == ()
-    plan = read_polyworks_cones(proposals, apply_mappings(scans, proposals))
-    with pytest.raises(ValueError, match="no scan for cone position"):
-        resolve_position_cones(MarkerSet(plan.observations), scans)
-    scans = apply_mappings(scans, proposals)
+    scans, bound = apply_mappings(scans, proposals)
+    plan = read_polyworks_cones(bound, scans)
+    assert not list(resolve_position_cones(MarkerSet(plan.observations), ScanSet([replace(s, position_id="") for s in scans])))
+
     save_scans(tmp_path, scans)
-    assert len(plan.observations) == 2 and "位置 15" in plan.notices[0]
+    assert len(plan.observations) == 3 and "位置 15" in plan.notices[0]
     assert "scan_1a, scan_1b" in plan.files[0]
     state = load_reference_points(tmp_path)
     save_reference_points(tmp_path, apply_polyworks_cones(state.references, plan.observations, scans),
                           based_on=state.based_on)
     markers = load_markers(tmp_path)
-    first, seventh = markers.observations
-    assert first.scan == "scan_1a" and first.position == "位置 1" and first.xyz == (1, 2, 3)
+    first, seventh, orphan = markers.observations
+    assert not scans.members(orphan.position_id)
+    assert len(resolve_position_cones(markers, scans).observations) == 2
+    assert first.scan == "scan_1a" and first.position_id == scans.get("scan_1a").position_id and first.xyz == (1, 2, 3)
     assert not first.use and first.sigma_mm == .02 and "P1-T2" in first.source
-    assert seventh.scan == "scan_7" and seventh.position == "位置 7" and seventh.xyz == (4, 5, 6)
+    assert seventh.scan == "scan_7" and seventh.position_id == scans.get("scan_7").position_id and seventh.xyz == (4, 5, 6)
     assert seventh.sigma_mm == .017
-    alternate = ScanSet([replace(s, enabled=False) if s.id == "scan_1a" else s for s in scans])
+    alternate = replace(scans, scans=[replace(s, enabled=False) if s.id == "scan_1a" else s for s in scans])
     assert resolve_position_cones(markers, alternate).observations[0].scan == "scan_1b"
 
 

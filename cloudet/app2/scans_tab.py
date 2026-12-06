@@ -14,6 +14,10 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
+    QDialogButtonBox,
+    QInputDialog,
+    QListWidget,
+    QListWidgetItem,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -39,13 +43,12 @@ class ScansTab:
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
         t = QTreeWidget()
-        t.setHeaderLabels(["scan › ICP overlaps", "flag", "position"])
+        t.setHeaderLabels(["position › scan › ICP overlaps · cones", "flag"])
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        t.itemDoubleClicked.connect(self._edit_position)
-        t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._position_changed(item, col)))
+        t.itemDoubleClicked.connect(lambda item, col: self.win.guard(lambda: self._edit_position(item, col)))
         t.setColumnWidth(0, 190)
         t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
-                     "p < 0.01; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
+                     "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
                      "settings; * the adjustment in use differs from the next Adjust (press Adjust).")
         t.currentItemChanged.connect(lambda cur, _p: self.win.guard(lambda: self.selected(cur)))
         lay.addWidget(t, 1)
@@ -58,6 +61,13 @@ class ScansTab:
         row.addWidget(self.compute_btn)
         row.addStretch()
         lay.addLayout(row)
+        positions = QHBoxLayout()
+        for text, action in (("New position…", self.new_position), ("Move to position…", self.move_selected)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, fn=action: self.win.guard(fn))
+            positions.addWidget(button)
+        positions.addStretch()
+        lay.addLayout(positions)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         self.summary.setObjectName("muted")
@@ -68,13 +78,16 @@ class ScansTab:
         self.worker = None
         self.review_worker = None
         self.look_result = None
-        self.items: dict = {}  # (scan, pair) -> item
+        self.items: dict = {}  # (scan, pair) -> overlap item
+        self.nodes: dict = {}  # position, scan and cone-file items
 
     def shown(self) -> None:
         self.refresh()
 
     def refresh(self) -> None:
         from cloudet.app2.overlaps import overlap_rows
+        from cloudet.app2.position_ops import cone_files
+        from cloudet.registration.markers import load_markers
         from cloudet.registration.edge_exclusions import load_edge_exclusions
         from cloudet.registration.edges import load_edges
 
@@ -88,29 +101,55 @@ class ScansTab:
         self.rows = overlap_rows(self.edges, self.win.settings.registration, self.exclusions, self.win.registration_doc,
                                  positions=self.win.scans.position_representatives())
         cur = self.current_pair()
+        selected = self.tree.currentItem()
+        selected_key = selected.data(0, Qt.UserRole) if selected else None
+        self.files = cone_files(load_markers(root))
         t = self.tree
         t.blockSignals(True)
         t.clear()
         self.items = {}
-        for s in self.win.scans:
+        self.nodes = {}
+        parents = {}
+        scans = self.win.scans
+        for pid, name in [(p.id, p.name) for p in scans.positions] + [("", "Not in a position")]:
+            members = scans.members(pid) if pid else [s for s in scans if not s.position_key]
+            count = sum(len(rows) for (key, _), rows in self.files.items() if key == pid)
+            flag = f"{len(members)} scans · {count} cones" if members or not pid else f"no scan · {count} cones"
+            node = QTreeWidgetItem([name, flag])
+            node.setData(0, Qt.UserRole, ("position", pid))
+            if pid and not members:
+                node.setForeground(0, QBrush(ORANGE))
+            t.addTopLevelItem(node)
+            node.setExpanded(not pid or bool(selected_key and selected_key == ("position", pid)))
+            parents[pid] = node
+            self.nodes["position", pid] = node
+        for s in scans:
             mine = [r for r in self.rows if s.id in r.pair]
             top = QTreeWidgetItem([s.id, "overlaps " + " · ".join(r.label().replace(" ↔ ", "–") for r in mine)
-                                   if mine else "no overlap", s.position])
+                                   if mine else "no overlap"])
             top.setData(0, Qt.UserRole, ("scan", s.id))
-            top.setData(2, Qt.UserRole, s.position)
-            top.setToolTip(2, "Double-click to edit the device position. An empty value gives the scan its own pose.")
-            top.setFlags(top.flags() | Qt.ItemIsEditable)
+            self.nodes["scan", s.id] = top
             for r in mine:
-                ch = QTreeWidgetItem([r.label(), r.flag()])
+                flag = "same position: not used" if r.why == "same device position (shared pose)" else r.flag()
+                ch = QTreeWidgetItem([r.label(), flag])
                 ch.setData(0, Qt.UserRole, ("overlap", r.source, r.target))
                 ch.setToolTip(1, r.adjust_now())
-                colour = GREY if not r.used_next else None
-                if colour is not None:
+                if not r.used_next:
                     for c in (0, 1):
-                        ch.setForeground(c, QBrush(colour))
+                        ch.setForeground(c, QBrush(GREY))
                 top.addChild(ch)
                 self.items[(s.id, r.pair)] = ch
-            t.addTopLevelItem(top)
+            parents.get(s.position_key, parents[""]).addChild(top)
+        for (pid, filename), rows in self.files.items():
+            flag = f"{len(rows)}" if not pid or scans.members(pid) else "not used: no scan"
+            node = QTreeWidgetItem([f"cones · {filename}", flag])
+            node.setData(0, Qt.UserRole, ("cone file", pid, filename))
+            self.nodes["cone file", pid, filename] = node
+            parents.get(pid, parents[""]).addChild(node)
+            for obs in rows:
+                child = QTreeWidgetItem([obs.marker, ""])
+                child.setData(0, Qt.UserRole, ("cone", pid, filename, obs.marker))
+                node.addChild(child)
         t.blockSignals(False)
         n_used = sum(r.used_next for r in self.rows)
         n_ex = sum(r.excluded for r in self.rows)
@@ -121,50 +160,139 @@ class ScansTab:
              f"{sum(r.by_rule for r in self.rows)}"
              + (" · off in the settings" if not self.win.settings.registration.use_edges else "")
              + (f" · {n_diff} treated otherwise by the solution shown" if n_diff else "")) + bad)
-        if cur is not None:
-            for (sid, pair), it in self.items.items():
-                if pair == cur:
-                    t.setCurrentItem(it)
-                    it.parent().setExpanded(True)
-                    break
+        found = next((it for key, it in self.items.items() if len(key) == 2 and key[1] == cur), None) if cur else None
+        found = found or self.nodes.get(selected_key)
+        if found is not None:
+            parent = found.parent()
+            while parent is not None:
+                parent.setExpanded(True)
+                parent = parent.parent()
+            t.setCurrentItem(found)
+        missing = [p.name for p in scans.positions if not scans.members(p.id)]
+        self.summary.setText(f"{len(scans.positions)} positions · {len(scans)} scans · "
+                             f"{sum(map(len, self.files.values()))} cone values"
+                             + (f" · no scan: {', '.join(missing)}" if missing else "")
+                             + "\n" + self.summary.text())
 
     def _edit_position(self, item, col):
-        if col == 2 and item.parent() is None:
-            self.tree.editItem(item, col)
+        key = item.data(0, Qt.UserRole)
+        if col == 0 and key and key[0] == "position" and key[1]:
+            self.new_position(key[1])
 
-    def _position_changed(self, item, col):
-        if col != 2 or item.parent() is not None:
+    def new_position(self, pid=None):
+        from cloudet.app2.position_ops import edit_position
+
+        dlg = QInputDialog(self.win)
+        dlg.setWindowTitle("Position name" if pid else "New position")
+        dlg.setLabelText("Name:")
+        if pid:
+            dlg.setTextValue(self.win.scans.position_name(pid))
+        if self.win.run_dialog(dlg) == QDialog.Accepted and dlg.textValue().strip():
+            key = edit_position(self.win.project_root, pid, dlg.textValue().strip())
+            self.win.inputs_changed()
+            self.tree.setCurrentItem(self.nodes.get(("position", key)))
+
+    def _destination(self):
+        dlg = QInputDialog(self.win)
+        dlg.setWindowTitle("Move to position")
+        dlg.setLabelText("Device position:")
+        choices = {f"{p.name} ({p.id[:12]})": p.id for p in self.win.scans.positions}
+        choices["Not in a position"] = ""
+        dlg.setComboBoxItems(list(choices))
+        if self.win.run_dialog(dlg) == QDialog.Accepted:
+            return choices[dlg.textValue()]
+        return None
+
+    def move_selected(self):
+        from cloudet.app2.position_ops import move_cone_file, move_scans
+
+        item = self.tree.currentItem()
+        key = item.data(0, Qt.UserRole) if item else None
+        if not key or key[0] not in ("scan", "cone file"):
+            raise UserError("Select a scan or a cone file to move.")
+        target = self._destination()
+        if target is None:
             return
-        from dataclasses import replace
+        if key[0] == "scan":
+            move_scans(self.win.project_root, target, [key[1]])
+        else:
+            move_cone_file(self.win.project_root, key[1], key[2], target)
+        self.win.inputs_changed()
 
-        from PySide6.QtCore import QSignalBlocker
+    def change_scans(self, pid):
+        from cloudet.app2.position_ops import move_scans
 
-        from cloudet.registration.scans import ScanSet, load_scans, save_scans
+        dlg = QDialog(self.win)
+        dlg.setWindowTitle("Scans measured at this position")
+        layout = QVBoxLayout(dlg)
+        choices = QListWidget()
+        layout.addWidget(choices)
+        for scan in self.win.scans:
+            item = QListWidgetItem(scan.id, choices)
+            item.setCheckState(Qt.Checked if scan.position_key == pid else Qt.Unchecked)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+        if self.win.run_dialog(dlg) == QDialog.Accepted:
+            ids = [choices.item(i).text() for i in range(choices.count()) if choices.item(i).checkState() == Qt.Checked]
+            move_scans(self.win.project_root, pid, ids, replace_members=True)
+            self.win.inputs_changed()
 
-        sid = item.data(0, Qt.UserRole)[1]
-        before = item.data(2, Qt.UserRole)
-        position = item.text(2).strip()
-        try:
-            current = load_scans(self.win.project_root)
-            if current is None or sid not in current or current.get(sid).position != before:
-                raise UserError("The scan's position changed on disk. Reopen the Scans tab and try again.")
-            if position == before:
-                with QSignalBlocker(self.tree):
-                    item.setText(2, before)
-                return
-            save_scans(self.win.project_root, ScanSet([replace(s, position=position) if s.id == sid else s
-                                                       for s in current]))
-        except (OSError, ValueError):
-            with QSignalBlocker(self.tree):
-                item.setText(2, before)
-            raise
-        # Rebuild outside Qt's model edit callback (the old item can then be deleted safely).
-        with QSignalBlocker(self.tree):
-            item.setData(2, Qt.UserRole, position)
-            item.setText(2, position)
-        from PySide6.QtCore import QTimer
+    def change_cones(self, pid):
+        from cloudet.app2.position_ops import move_cone_file
 
-        QTimer.singleShot(0, self.page, self.win.inputs_changed)
+        dlg = QInputDialog(self.win)
+        dlg.setWindowTitle("Cone file at this position")
+        dlg.setLabelText("Select a file to move:")
+        files = {name: key for key, name in self.files if key == pid}
+        if not files:
+            raise UserError("Select a cone file in the tree or import a new file.")
+        dlg.setComboBoxItems(list(files))
+        if self.win.run_dialog(dlg) != QDialog.Accepted:
+            return
+        filename = dlg.textValue()
+        target = self._destination()
+        if target is not None:
+            move_cone_file(self.win.project_root, files[filename], filename, target)
+            self.win.inputs_changed()
+
+    def show_position(self, pid, filename=None, marker=None):
+        from html import escape
+        import numpy as np
+
+        scans = self.win.scans
+        pos = next((p for p in scans.positions if p.id == pid), None)
+        members = scans.members(pid)
+        files = {name: rows for (key, name), rows in self.files.items() if key == pid}
+        label = pos.name if pos else "Not in a position"
+        history = "\n".join(f"{entry['at']} · {entry['event']} · {entry['decided_by']}"
+                            for entry in (pos.history if pos else ()))
+        text = [f"<b>{escape(label)}</b>", f"ID {escape(pid)}" if pos else "",
+                "Scans: " + (", ".join(s.id for s in members) or "no scan"),
+                "Cones: " + (", ".join(f"{escape(f)} · {len(rows)}" for f, rows in files.items()) or "—")]
+        if history:
+            text.append("History: " + "<br>".join(escape(entry) for entry in history.splitlines()[-3:]))
+        pc = self.win.precheck_result
+        pose = next((r for r in pc.scans if r.scan in {s.id for s in members}), None) if pc and pc.ok else None
+        if pose is not None:
+            text.append(f"1σ at the centre: {pose.t_std_um:.0f} µm (Pre-check)")
+        buttons = [("Change scans…", lambda: self.change_scans(pid), "Choose which scans measured here"),
+                   ("Change cones…", lambda: self.change_cones(pid), "Choose a cone file to move")] if pos else []
+        self.win.set_card("<br>".join(part for part in text if part), buttons, tip=history)
+        view = self.win.view3d
+        matrices = view.registered()
+        rep = next((s.id for s in members if s.id in matrices), None)
+        points = []
+        if rep:
+            T = matrices[rep]
+            rows = (files.get(filename, []) if filename else [o for xs in files.values() for o in xs])
+            for obs in rows:
+                if marker and marker != obs.marker:
+                    continue
+                points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], view.colour(rep), obs.marker))
+        view.show_focus({"scans": [s.id for s in members], "points": points, "lines": [], "label": label,
+                         "scan_colour": view.colour(rep) if rep else None})
 
     def current_pair(self):
         it = self.tree.currentItem()
@@ -199,9 +327,13 @@ class ScansTab:
         fr = self.win.face_review
         if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
             self.win.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
+        if d[0] in ("position", "cone file", "cone"):
+            self.show_position(*d[1:])
+            return
         if d[0] == "scan":
             s = self.win.scans.get(d[1])
             self.win.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.win.transforms else 'not registered'}",
+                              [("Move to position…", self.move_selected, "Change position")],
                               tip=f"cloud: {s.cloud if s else ''}")
             self.win.view3d.show_focus({"scans": [d[1]], "points": [], "lines": [], "label": d[1]})
             return
@@ -498,5 +630,6 @@ class ScansTab:
             self.win.face_review.review.draw_in_3d()
             self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 
+        rules = self.win.settings.rules
         self.win.status(f"reviewing face {LABELS[k]} ({placement}): reading the clouds around it …")
-        self.win.start_job("review", lambda _c: face_review(root, lk, k, placement, T), done)
+        self.win.start_job("review", lambda _c: face_review(root, lk, k, placement, T, values=rules), done)

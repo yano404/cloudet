@@ -17,7 +17,7 @@ import numpy as np
 
 __all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree", "proposal_words"]
 
-NEAR_LIMIT_MM = 1.5
+from cloudet.project.rules import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 
 
 @dataclass
@@ -84,7 +84,7 @@ def proposal_words(pr: dict) -> tuple[str, str]:
     return text, tip
 
 
-def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False) -> tuple[list[Node], TreeSummary]:
+def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM) -> tuple[list[Node], TreeSummary]:
     """The tree's top nodes (the objects, then the unassigned faces) and the counts for the status line."""
     used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
@@ -105,11 +105,11 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
             s.matched += 1
             scans = sorted(set(seen.get(p.marker, [])), key=lambda x: (len(x), x))
             d = p.distance_mm
-            near = d is not None and d >= NEAR_LIMIT_MM
+            near = d is not None and d >= near_mm
             s.near_limit += near
             node = Node(f"{name} ↔ {p.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
                         f"matched to sticker {p.marker}" + (f", {d:.2f} mm apart" if d is not None else "")
-                        + (" (near the 2 mm limit)" if near else ""), ("photo", name, p.marker))
+                        + (f" (near the {match_mm:g} mm limit)" if near else ""), ("photo", name, p.marker))
             if near:
                 node.info = f"⚠ {d:.2f} mm · " + node.info
             node.children = [Node(sid, "observation (scan frame)", data=("obs", sid, p.marker)) for sid in scans]
@@ -162,7 +162,7 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
         assigned = {name for _, face in view.objects.faces() for name in face.photo}
         names = sorted(view.photo.keys() - assigned, key=lambda name: (len(name), name))
         if names:
-            top.append(Node("Unassigned photogrammetry", f"{len(names)} points",
+            top.append(Node("Unassigned photogrammetry", f"{len(names)} points", data=("unassigned photo",),
                             children=[photo_node(name) for name in names]))
     return top, s
 
@@ -179,5 +179,11 @@ def load_objects_tree(root: str | Path, *, manual: bool = False) -> tuple[list[N
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
+    opts = {}
+    if manual:
+        from cloudet.project.store import load_settings
+
+        settings = load_settings(root)
+        opts.update(near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm)
     return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms,
-                        show_unassigned_photo=manual)
+                        show_unassigned_photo=manual, **opts)

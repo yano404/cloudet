@@ -140,6 +140,9 @@ class ObjectsTab:
         self.tree = t
         actions = QGridLayout()
         self.create_btn = QPushButton("Create from names…")
+        self.set_rules_btn = QPushButton("Set rules…")
+        self.set_rules_btn.clicked.connect(lambda: self.win.guard(lambda: self.win.edit_name_rules(names_first=True)))
+        actions.addWidget(self.set_rules_btn, 0, 1)
         self.update_create_button()
         self.create_btn.clicked.connect(lambda: self.win.guard(self.create))
         actions.addWidget(self.create_btn, 0, 0)
@@ -148,9 +151,9 @@ class ObjectsTab:
             ("New object…", self.new_object, "Add an object"),
             ("New face…", self.new_face, "Create a face on one object or under Unassigned"),
             ("Move to face…", self.move_selected_photo, "Move the selected photogrammetry points"),
-            ("Match to stickers", self.match, "Match again within 2 mm and keep manual links and exclusions"),
+            ("Match to stickers", self.match, "Match again with the project rules and keep manual links and exclusions"),
         )
-        for i, (text, fn, tip) in enumerate(buttons, 1):
+        for i, (text, fn, tip) in enumerate(buttons, 2):
             button = QPushButton(text)
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, f=fn: self.win.guard(f))
@@ -167,6 +170,7 @@ class ObjectsTab:
         self._jobs = OneAtATime(self._start)
         self._serial = 0
         self.items: dict = {}  # data tuple -> item (tests find rows)
+        self.photo_pick = set()
 
     # ---------------------------------------------------------------- reading
 
@@ -242,7 +246,7 @@ class ObjectsTab:
 
         for n in top:
             item = add(None, n)
-            if n.label == "Unassigned photogrammetry" and n.data is None:
+            if n.data == ("unassigned photo",):
                 item.setExpanded(True)
         t.blockSignals(False)
         self.add_references()
@@ -376,7 +380,11 @@ class ObjectsTab:
     def _card_of(self, data) -> None:
         kind = data[0]
         o = self.objs
-        if kind == "object" and data[1] is not None:
+        if kind == "unassigned photo":
+            self.win.set_card("<b>PHOTOGRAMMETRY POINTS</b>", [
+                ("Select in 3D", self.pick_photo_in_3d, "Click photogrammetry points to select or deselect them"),
+                ("Move to face…", self.move_selected_photo, "Choose points and their destination")])
+        elif kind == "object" and data[1] is not None:
             obj = o.object(data[1])
             self.win.set_card(f"<b>OBJECT {obj.name}</b><br>faces: {len(obj.faces)} · photogrammetry points: "
                               f"{sum(len(f.photo) for f in obj.faces)}",
@@ -481,8 +489,9 @@ class ObjectsTab:
         settings = self.win.settings
         enabled = settings is not None and settings.name_rules.configured
         self.create_btn.setEnabled(enabled)
+        self.set_rules_btn.setVisible(not enabled)
         self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
-                                   "Set symbol and face direction rules in Rules & values first.")
+                                   "No name rules yet: Set rules… first.")
 
     def create(self) -> None:
         from cloudet.app2.objects_ops import create_objects, name_proposal, proposal_rows
@@ -490,14 +499,16 @@ class ObjectsTab:
         from cloudet.project import load_settings
 
         root = self.win.project_root
-        rules = load_settings(root).name_rules
+        settings = load_settings(root)
+        rules = settings.name_rules
         base = load_objects(root) or Objects()
         at = now()
-        additions, notes = name_proposal(root, base, rules, at=at)
+        additions, notes = name_proposal(root, base, rules, at=at, values=settings.rules)
         dlg = CreateObjectsDialog(self.win, proposal_rows(additions), notes)
         if self.win.run_dialog(dlg) != QDialog.Accepted or not additions.objects:
             return
-        current, _ = name_proposal(root, base, load_settings(root).name_rules, at=at)
+        current_settings = load_settings(root)
+        current, _ = name_proposal(root, base, current_settings.name_rules, at=at, values=current_settings.rules)
         if current.objects != additions.objects or current.proposals != additions.proposals:
             raise UserError("Names or rules changed during preview. Open Create from names… again.")
         create_objects(root, base, additions, at=at)
@@ -534,20 +545,60 @@ class ObjectsTab:
     def move_selected_photo(self, fallback=None) -> None:
         names = [data[1] for item in self.tree.selectedItems()
                  if (data := item.data(0, Qt.UserRole)) and data[0] == "photo"]
+        names.extend(key[1] for key in self.win.table.selected_keys() if key[0] == "photo")
+        names.extend(self.photo_pick)
         if not names and fallback is not None:
             names = [fallback]
-        if not names:
-            raise UserError("Select the photogrammetry points to move.")
         self.ask_move_photo(names)
 
+    def pick_photo_in_3d(self):
+        import numpy as np
+
+        from cloudet.objects.project import _similarity
+        from cloudet.registration.photogrammetry import load_photogrammetry
+
+        photo = load_photogrammetry(self.win.project_root)
+        if not photo or not photo.points:
+            raise UserError("Read the photogrammetry points first.")
+        similarity = _similarity(self.win.project_root)
+        M, t = similarity if similarity is not None else (np.eye(3), np.zeros(3))
+        coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
+
+        def draw(keep_camera=False):
+            points = [(x, "#b45309" if p.name in self.photo_pick else "#2563eb", p.name)
+                      for x, p in zip(coordinates, photo.points)]
+            self.win.view3d.show_focus({"points": points, "scans": [], "label": "Photogrammetry points",
+                                        "pick": "click", "pick_points": True, "on_pick": picked,
+                                        "fit": "points", "keep_camera": keep_camera})
+
+        def picked(point):
+            p = photo.points[int(np.argmin(np.linalg.norm(coordinates - point, axis=1)))]
+            self.photo_pick.symmetric_difference_update({p.name})
+            self.win.status(f"{len(self.photo_pick)} photogrammetry points selected")
+            draw(keep_camera=True)
+
+        draw()
+
     def ask_move_photo(self, names) -> None:
-        names = [names] if isinstance(names, str) else names
-        choices = self._face_choices()
-        if not choices:
-            raise UserError("Use New face… to create a destination face.")
-        got = self._ask_item("Move to face", f"Destination for {len(names)} photogrammetry point(s):", list(choices))
-        if got:
-            self.edit("move photo", tuple(names), choices[got])
+        from cloudet.app2.move_photo_dialog import MovePhotoDialog
+        from cloudet.objects.model import Objects, load_objects
+        from cloudet.registration.photogrammetry import load_photogrammetry
+
+        root = self.win.project_root
+        photo = load_photogrammetry(root)
+        if not photo or not photo.points:
+            raise UserError("Read the photogrammetry points first.")
+        selected = {names} if isinstance(names, str) else set(names)
+
+        def add_face():
+            chosen = self.new_face()
+            return load_objects(root) or Objects(), chosen
+
+        dlg = MovePhotoDialog(self.win, photo.points, load_objects(root) or Objects(),
+                              selected & {p.name for p in photo.points}, add_face)
+        if self.win.run_dialog(dlg) == QDialog.Accepted and dlg.move.isEnabled():
+            self.photo_pick.difference_update(dlg.selected())
+            self.edit("move photo", dlg.selected(), dlg.faces.currentData())
 
     def ask_move_face(self, fid: str) -> None:
         choices = {o.name: o.id for o in self.objs.objects}
@@ -573,6 +624,9 @@ class ObjectsTab:
         name = self._ask_text("New face", "Face name:")
         if name and name.strip():
             self.edit("new face", choices[owner], name.strip())
+            if self.objs is not None:
+                return next((f.id for _, f in self.objs.faces() if f.name == name.strip()), None)
+        return None
 
     def mark_faces(self) -> None:
         from cloudet.app2.mark_faces_dialog import MarkFacesDialog
@@ -583,12 +637,12 @@ class ObjectsTab:
 
         root = Path(self.win.project_root)
         objs = load_objects(root) or Objects()
-        marks = mark_faces(root)
+        marks = mark_faces(root, values=self.win.settings.rules)
         before = assign_mark_faces(objs, marks).given
         dlg = MarkFacesDialog(self.win, marks, objs.faces(), before)
         if self.win.run_dialog(dlg) != QDialog.Accepted:
             return
-        if mark_faces(root) != marks:
+        if mark_faces(root, values=self.win.settings.rules) != marks:
             raise UserError("Mark faces changed while the table was open. Open Mark faces… again.")
         save_mark_assignments(root, marks, before, dlg.assignments())
         self.refresh()
@@ -598,7 +652,8 @@ class ObjectsTab:
 
         self.win.refresh_from_disk()  # the tolerance as set now
         try:
-            res = match_project(self.win.project_root, self.win.settings.registration)
+            res = match_project(self.win.project_root, self.win.settings.registration,
+                                near_mm=self.win.settings.rules.photo_near_mm)
         except (OSError, ValueError) as e:
             raise UserError(f"not matched: {e}") from e
         self.win.status(f"photogrammetry: {len(res.used_pairs())} matched, RMS {res.rms_mm * 1e3:.0f} µm, "

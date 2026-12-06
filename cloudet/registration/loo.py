@@ -93,8 +93,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if doc is None:
         raise ValueError("no registration to check (Adjust first)")
     used, inp = inputs_in_use(root, params, name)
-    positions = {s.id: s.position for s in inp.scans if s.position}
-    if positions != (doc.get("device_positions") or {}):
+    if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     full = inp.adjust(used)
     _same_as_saved(full, doc)

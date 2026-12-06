@@ -155,7 +155,7 @@ def _resolve_reference(scans: ScanSet, reference: str) -> ScanSet:
         raise ValueError(f"reference {reference!r}: no such scan")
     if not s.enabled:
         raise ValueError(f"reference {reference}: the scan is disabled")
-    return ScanSet([replace(x, fixed=x.id == reference) for x in scans.scans])
+    return replace(scans, scans=[replace(x, fixed=x.id == reference) for x in scans.scans])
 
 
 def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
@@ -231,7 +231,7 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
     if excluded:
         if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
             raise ValueError("the reference (fixed) scan cannot be left out")
-        scans = ScanSet([replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
+        scans = replace(scans, scans=[replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
     from cloudet.registration.polyworks_cones import resolve_position_cones
 
     markers = resolve_position_cones(load_markers(root), scans)

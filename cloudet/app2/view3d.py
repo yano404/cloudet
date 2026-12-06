@@ -215,7 +215,7 @@ class View3D(QWidget):
             pts = spec.get("points", [])
             for k, (x, colour, _label) in enumerate(pts):
                 p.add_points(np.asarray(x, float)[None], name=f"{PREFIX}pt{k}", color=colour, point_size=22,
-                             render_points_as_spheres=True, reset_camera=False, pickable=False)
+                             render_points_as_spheres=True, reset_camera=False, pickable=bool(spec.get("pick_points")))
             if pts:
                 p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
                                    name=f"{PREFIX}labels", font_size=11, point_size=1, shape_opacity=0.6,
@@ -242,7 +242,7 @@ class View3D(QWidget):
                 c = np.asarray(spec["focus_point"], float)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
-            elif pts and spec.get("fit") == "points":
+            elif pts and spec.get("fit") == "points" and not spec.get("keep_camera"):
                 c = np.mean([np.asarray(x, float) for x, _c, _l in pts], axis=0)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
