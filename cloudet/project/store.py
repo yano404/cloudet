@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
+from typing import ClassVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -161,6 +162,7 @@ class RegistrationParams:
     # other non-sticker markers), stickers, ICP edges; photogrammetry below. A kind left out
     # gets no variance factor.
     use_cones: bool = True
+    cone_position_shifts: ClassVar[bool] = False
     use_stickers: bool = True
     use_edges: bool = True
     # Photogrammetry (registration/photogrammetry.json, matched in
@@ -177,6 +179,25 @@ class RegistrationParams:
     # The reference frame: "" the scan scans.json marks fixed, a scan id (that scan fixed), or
     # "photogrammetry" (no scan fixed; the photogrammetry frame, its similarity held at the identity).
     reference: str = ""
+
+
+@dataclass(frozen=True)
+class PositionRegistrationParams(RegistrationParams):
+    """Settings with the new window's device-position controls.
+
+    The legacy form creates a widget for every field of RegistrationParams.
+    Keep that field list stable while making this setting persistent.
+    """
+
+    cone_position_shifts: bool = False
+
+
+def with_registration_changes(params: RegistrationParams, changes: dict) -> RegistrationParams:
+    from dataclasses import replace
+
+    if "cone_position_shifts" in changes and not isinstance(params, PositionRegistrationParams):
+        return PositionRegistrationParams(**{**asdict(params), **changes})
+    return replace(params, **changes)
 
 
 @dataclass(frozen=True)
@@ -245,7 +266,10 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
     for sec in SETTINGS_SECTIONS:
         b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
         changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
-        out[sec] = replace(n, **changed) if changed else n
+        if sec == "registration":
+            out[sec] = with_registration_changes(n, changed) if changed else n
+        else:
+            out[sec] = replace(n, **changed) if changed else n
     merged = CloudetSettings(**out)
     save_settings(project_dir, merged)
     return merged
@@ -301,7 +325,8 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         detection=detection,
         view=build(ViewSettings, "view", view_raw),
         features=build(CircularFeatureParams, "features"),
-        registration=build(RegistrationParams, "registration", reg_raw),
+        registration=build(PositionRegistrationParams if "cone_position_shifts" in reg_raw else RegistrationParams,
+                           "registration", reg_raw),
         markers=build(MarkerSettings, "markers"),
     )
 

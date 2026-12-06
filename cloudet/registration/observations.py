@@ -86,6 +86,9 @@ class Solution:
     scale: dict  # variance class → weight scale
     n: int = 0
     Ninv: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))  # in these frames
+    position_of: dict[str, str] = field(default_factory=dict)
+    cone_shift_columns: dict[str, int] = field(default_factory=dict)
+    cone_shifts: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 @dataclass
@@ -263,7 +266,19 @@ class MarkerObservation(_Kind):
 
     def registered(self, sol: Solution) -> np.ndarray:
         T = sol.T[self.scan]
-        return T[:3, :3] @ self.xs + T[:3, 3]
+        return T[:3, :3] @ self._corrected(sol, self.xs) + T[:3, 3]
+
+    def _shift_position(self, sol: Solution) -> str | None:
+        position = sol.position_of.get(self.scan, self.scan)
+        return position if self.kind == DEFAULT_CLASS and position in sol.cone_shift_columns else None
+
+    def _corrected(self, sol: Solution, x) -> np.ndarray:
+        position = self._shift_position(sol)
+        return x if position is None else x - sol.cone_shifts[position]
+
+    def _shift_block(self, sol: Solution, blocks: list) -> None:
+        if (position := self._shift_position(sol)) is not None:
+            blocks.append((sol.cone_shift_columns[position], -sol.T[self.scan][:3, :3]))
 
     def linearize(self, sol: Solution) -> Linear:
         y = self.registered(sol)
@@ -272,6 +287,7 @@ class MarkerObservation(_Kind):
         if self.scan in sol.scan_col:
             blocks.append((sol.scan_col[self.scan], np.hstack([-skew(y), np.eye(3)])))
         blocks.append((sol.marker_col[self.marker], -np.eye(3)))
+        self._shift_block(sol, blocks)
         cols, J = _dense(blocks)
         return Linear(r, cols, J, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
 
@@ -302,7 +318,7 @@ class MarkerObservation(_Kind):
         if self.scan not in b.T:
             return None
         T = b.T[self.scan]
-        y = T[:3, :3] @ (self.x - b.o) + T[:3, 3]
+        y = T[:3, :3] @ self._corrected(b, self.x - b.o) + T[:3, 3]
         blocks = []
         if self.scan in b.scan_col:
             blocks.append((b.scan_col[self.scan], np.hstack([-skew(y), np.eye(3)])))
@@ -320,6 +336,7 @@ class MarkerObservation(_Kind):
                 blocks.append((photo.col, -blk))
         else:
             return None
+        self._shift_block(b, blocks)
         W = sum(Wc for _c, Wc in self.weights(b.T[self.scan][:3, :3], _Scales(scales)))
         cols, J = _dense(blocks)
         return prediction_test(y - pred, J, cols, np.linalg.inv(W) + C_pred, b.Ninv)

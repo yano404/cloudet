@@ -69,7 +69,7 @@ def _short(sid: str) -> str:
     return sid[5:] if sid.startswith("scan_") else sid
 
 
-def overlap_rows(edges, params, exclusions, doc: dict | None) -> list[OverlapRow]:
+def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None) -> list[OverlapRow]:
     """One row per computed pair that overlaps (``edges``: the EdgeSet; ``doc``: the adjustment in use)."""
     from cloudet.registration.inputs import edge_acceptance
 
@@ -79,7 +79,7 @@ def overlap_rows(edges, params, exclusions, doc: dict | None) -> list[OverlapRow
     for (a, b), rec in (edges.records.items() if edges is not None else ()):
         if rec.status == "no_overlap":
             continue
-        ok, why = edge_acceptance(rec, params, exclusions)
+        ok, why = edge_acceptance(rec, params, exclusions, positions=positions)
         is_excluded = frozenset((a, b)) in excluded
         by_rule = not ok and not is_excluded
         setting_off = ok and not params.use_edges

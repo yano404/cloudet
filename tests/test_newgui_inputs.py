@@ -51,6 +51,24 @@ def _accept(seen=None):
     return run
 
 
+def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window, tmp_path):
+    from cloudet.registration.markers import load_markers
+
+    files = [tmp_path / name for name in ("markers_位置 1.txt", "markers_位置 2 (3).txt", "markers_位置 15.txt")]
+    for i, file in enumerate(files, 1):
+        file.write_text(f"P{i}-T12,1,2,3\n", encoding="utf-8")
+    previews = []
+    window.ask_open_files = lambda *_args: list(map(str, files))
+    window.run_dialog = _accept(previews)
+    window.inputs.import_cones()
+    assert len(previews) == 1
+    preview = _text(previews[0])
+    assert "2 observations" in preview and "no coordinate conversion" in preview
+    assert "位置 1 → scan_1" in preview and "位置 15 has no scan" in preview
+    observations = load_markers(window.project_root).observations
+    assert {o.position for o in observations if o.marker == "T12"} == {"位置 1", "位置 2"}
+
+
 def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_the_cli(window, tmp_path_factory):
     from cloudet.cli import main
     from cloudet.registration.photogrammetry import photogrammetry_path

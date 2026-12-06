@@ -102,12 +102,13 @@ def load_reference_points(root: str | Path) -> ReferenceState:
         ex = extras.pop((o.scan, o.marker), None)
         if ex is not None and np.allclose(ex.xyz, o.xyz, rtol=0, atol=_SAME_MM) and ex.use == o.use \
                 and ex.kind == o.kind and _sigma_of(ex.covariance, strict=False) == o.sigma_mm:
-            obs = replace(ex, note=o.note)
+            obs = replace(ex, note=o.note, position=o.position, source=o.source or ex.source)
         else:
             if ex is not None:
                 notes.append(f"{o.marker} in {o.scan}: changed in markers.json after references.json was saved "
                              "(Enter markers… in Mark?): taken from markers.json")
-            obs = RefObservation(o.scan, o.xyz, _cov_of_sigma(o.sigma_mm), o.use, o.note, "markers.json", o.kind)
+            obs = RefObservation(o.scan, o.xyz, _cov_of_sigma(o.sigma_mm), o.use, o.note,
+                                 o.source or "markers.json", o.kind, o.position)
         point(o.marker).observations.append(obs)
     for (scan, name) in sorted(extras):
         notes.append(f"{name} in {scan}: in references.json but not in markers.json (removed in Mark?): left out")
@@ -315,7 +316,8 @@ def apply_rows(base: References, rows: list[dict], parsed: References, *, at: st
         if b is not None and _same(b, o):
             continue
         out.set_observation(k[1], k[0], o.xyz, covariance=o.covariance, use=o.use, note=o.note, kind=o.kind,
-                            source=src.get(k, "typed"), at=at)
+                            source=src.get(k, "typed"), position=b.position if b is not None and o.kind == "cone" else "",
+                            at=at)
     return out
 
 
@@ -341,6 +343,29 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
     return out
 
 
+def apply_polyworks_cones(base: References, imported, scans) -> References:
+    """Update the reference table and its edit history from a position-based import."""
+    from cloudet.registration.markers import Observation
+    from cloudet.registration.polyworks_cones import merge_polyworks_cones
+
+    existing = [Observation(o.scan, p.name, o.xyz, use=o.use, sigma_mm=_sigma_of(o.covariance),
+                            note=o.note, kind=o.kind, position=o.position, source=o.source)
+                for p in base.points for o in p.observations]
+    merged = merge_polyworks_cones(existing, imported, scans)
+    by_key = {(o.scan, o.marker): o for o in existing}
+    wanted = {(o.scan, o.marker): o for o in merged}
+    if len(wanted) != len(merged):
+        raise ValueError("PolyWorks import would give a scan two observations of the same cone")
+    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in base.points], list(base.edits))
+    for scan, marker in by_key.keys() - wanted.keys():
+        out.remove_observation(marker, scan)
+    for key, o in wanted.items():
+        if by_key.get(key) != o:
+            out.set_observation(o.marker, o.scan, o.xyz, covariance=_cov_of_sigma(o.sigma_mm), use=o.use,
+                                note=o.note, kind=o.kind, source=o.source, position=o.position)
+    return out
+
+
 def save_reference_points(root: str | Path, refs: References, *, based_on: str | None = None) -> tuple[Path, Path]:
     """Write the observations to markers.json (its stickers kept; what Enter markers… writes) and everything to
     references.json. Refused (ValueError, nothing written) for an observation markers.json cannot hold or one
@@ -360,7 +385,7 @@ def save_reference_points(root: str | Path, refs: References, *, based_on: str |
                 problems.append(f"{p.name} in {o.scan}: {e}")
                 continue
             manual.append(Observation(o.scan, p.name, tuple(o.xyz), use=o.use, sigma_mm=sigma, note=o.note,
-                                      kind=o.kind))
+                                      kind=o.kind, position=o.position, source=o.source if o.position else ""))
     errors, _warnings = check_manual_markers(root, manual)
     problems += errors
     if problems:

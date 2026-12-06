@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -38,7 +39,10 @@ class ScansTab:
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
         t = QTreeWidget()
-        t.setHeaderLabels(["scan › ICP overlaps", "flag"])
+        t.setHeaderLabels(["scan › ICP overlaps", "flag", "position"])
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.itemDoubleClicked.connect(self._edit_position)
+        t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._position_changed(item, col)))
         t.setColumnWidth(0, 190)
         t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
                      "p < 0.01; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
@@ -81,17 +85,21 @@ class ScansTab:
             bad = ""
         except (OSError, ValueError) as e:
             self.exclusions, bad = [], f" The overlaps left out cannot be read ({e}): Adjust will refuse."
-        self.rows = overlap_rows(self.edges, self.win.settings.registration, self.exclusions, self.win.registration_doc)
+        self.rows = overlap_rows(self.edges, self.win.settings.registration, self.exclusions, self.win.registration_doc,
+                                 positions=self.win.scans.position_representatives())
         cur = self.current_pair()
         t = self.tree
         t.blockSignals(True)
         t.clear()
         self.items = {}
-        for s in self.win.scans.enabled():
+        for s in self.win.scans:
             mine = [r for r in self.rows if s.id in r.pair]
             top = QTreeWidgetItem([s.id, "overlaps " + " · ".join(r.label().replace(" ↔ ", "–") for r in mine)
-                                   if mine else "no overlap"])
+                                   if mine else "no overlap", s.position])
             top.setData(0, Qt.UserRole, ("scan", s.id))
+            top.setData(2, Qt.UserRole, s.position)
+            top.setToolTip(2, "Double-click to edit the device position. An empty value gives the scan its own pose.")
+            top.setFlags(top.flags() | Qt.ItemIsEditable)
             for r in mine:
                 ch = QTreeWidgetItem([r.label(), r.flag()])
                 ch.setData(0, Qt.UserRole, ("overlap", r.source, r.target))
@@ -119,6 +127,44 @@ class ScansTab:
                     t.setCurrentItem(it)
                     it.parent().setExpanded(True)
                     break
+
+    def _edit_position(self, item, col):
+        if col == 2 and item.parent() is None:
+            self.tree.editItem(item, col)
+
+    def _position_changed(self, item, col):
+        if col != 2 or item.parent() is not None:
+            return
+        from dataclasses import replace
+
+        from PySide6.QtCore import QSignalBlocker
+
+        from cloudet.registration.scans import ScanSet, load_scans, save_scans
+
+        sid = item.data(0, Qt.UserRole)[1]
+        before = item.data(2, Qt.UserRole)
+        position = item.text(2).strip()
+        try:
+            current = load_scans(self.win.project_root)
+            if current is None or sid not in current or current.get(sid).position != before:
+                raise UserError("The scan's position changed on disk. Reopen the Scans tab and try again.")
+            if position == before:
+                with QSignalBlocker(self.tree):
+                    item.setText(2, before)
+                return
+            save_scans(self.win.project_root, ScanSet([replace(s, position=position) if s.id == sid else s
+                                                       for s in current]))
+        except (OSError, ValueError):
+            with QSignalBlocker(self.tree):
+                item.setText(2, before)
+            raise
+        # Rebuild outside Qt's model edit callback (the old item can then be deleted safely).
+        with QSignalBlocker(self.tree):
+            item.setData(2, Qt.UserRole, position)
+            item.setText(2, position)
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(0, self.page, self.win.inputs_changed)
 
     def current_pair(self):
         it = self.tree.currentItem()

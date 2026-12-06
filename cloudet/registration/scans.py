@@ -84,6 +84,7 @@ class Scan:
     fixed: bool = False
     enabled: bool = True
     n_points: int | None = None
+    position: str = ""
 
     def __post_init__(self) -> None:
         if not is_valid_scan_id(self.id):
@@ -94,6 +95,9 @@ class Scan:
             raise ValueError(f"scan {self.id!r}: 'cloud' must be a non-empty path")
         if self.n_points is not None and self.n_points < 0:
             raise ValueError(f"scan {self.id!r}: n_points must be >= 0")
+        if not isinstance(self.position, str):
+            raise ValueError(f"scan {self.id!r}: position must be a string")
+        object.__setattr__(self, "position", self.position.strip())
 
 
 @dataclass
@@ -129,6 +133,17 @@ class ScanSet:
 
     def enabled(self) -> list[Scan]:
         return [s for s in self.scans if s.enabled]
+
+    def position_representatives(self) -> dict[str, str]:
+        """Map each enabled scan to the scan used to label its shared pose."""
+        groups = {}
+        enabled = self.enabled()
+        for scan in enabled:
+            if scan.position:
+                rep = groups.get(scan.position)
+                if rep is None or (scan.fixed and not rep.fixed):
+                    groups[scan.position] = scan
+        return {scan.id: groups[scan.position].id if scan.position else scan.id for scan in enabled}
 
     def fixed(self) -> list[Scan]:
         return [s for s in self.scans if s.fixed]
@@ -168,6 +183,8 @@ def _scan_to_json(s: Scan) -> dict:
         d["enabled"] = False
     if s.n_points is not None:
         d["n_points"] = int(s.n_points)
+    if s.position:
+        d["position"] = s.position
     return d
 
 
@@ -185,6 +202,7 @@ def _scan_from_json(d: dict, index: int) -> Scan:
         fixed=bool(d.get("fixed", False)),
         enabled=bool(d.get("enabled", True)),
         n_points=None if n_points is None else int(n_points),
+        position=d.get("position", ""),
     )
 
 

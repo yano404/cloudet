@@ -5,6 +5,8 @@ section says which solution (and which diagnostic) it is of. The texts are made 
 
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2.panels import summary_lines
+from cloudet.app2.cone_shifts import cone_shift_summary
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "findings_lines", "network_lines", "single_tests"]
 
@@ -28,6 +31,7 @@ SETTING_BOXES = {
             ("use_photogrammetry", "photogrammetry")),
     "Hold σ": (("hold_sticker_normal", "sticker normal"), ("hold_sticker_tangent", "in face"),
                ("hold_photogrammetry", "photogrammetry")),
+    "Cones": (("cone_position_shifts", "Cones: allow a shift per device position"),),
 }
 
 
@@ -62,10 +66,15 @@ def network_lines(doc: dict | None, pc=None) -> list[str]:
     lines = []
     if red > 0:
         lines.append(f"global test: χ²/dof {total / red:.3f}, p {chi2.sf(total, red):.2g}")
-    top = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
-                  if not d.get("fixed")), key=lambda x: -x[1])[:3]
+    positions = doc.get("device_positions") or {}
+    ordered = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
+                      if not d.get("fixed")), key=lambda x: -x[1])
+    top = {}
+    for scan, sigma in ordered:
+        top.setdefault(positions.get(scan, scan), sigma)
     if top:
-        lines.append("largest 1σ: " + " · ".join(f"{s.replace('scan_', '')} {v:.0f}" for s, v in top) + " µm")
+        lines.append("largest 1σ: " + " · ".join(f"{escape(s.removeprefix('scan_'))} {v:.0f}"
+                                                  for s, v in list(top.items())[:3]) + " µm")
     return lines
 
 
@@ -128,7 +137,7 @@ class SummaryPanel:
         self.precheck_line.setObjectName("muted")
         lay.addWidget(self.precheck_line)
         self.cards = {}
-        for key in ("solution", "network", "findings", "weights"):
+        for key in ("solution", "network", "findings", "weights", "cone_shifts"):
             c = QLabel("")
             c.setObjectName("card")
             c.setWordWrap(True)
@@ -237,7 +246,16 @@ class SummaryPanel:
         self.cards["weights"].setText(f"<b>4 · WEIGHTS</b> · {label}<br>" + (" · ".join(w) if w else "—"))
         self.cards["weights"].setToolTip("The weight scale per type (= 1 / variance factor; the covariance used is "
                                          "the given one ÷ the scale)")
-        self.precheck_line.setText("" if pc is None else pc.summary())
+        rows, tip = cone_shift_summary(doc)
+        shift_card = self.cards["cone_shifts"]
+        shift_card.setVisible(bool(rows))
+        shift_card.setText("<br>".join(map(escape, rows)))
+        shift_card.setToolTip(tip)
+        eligible = pc.cone_shift_positions if pc is not None else ()
+        precheck_text = "" if pc is None else pc.summary()
+        if pc is not None and pc.ok and win.settings.registration.cone_position_shifts:
+            precheck_text += " · M1: " + (", ".join(eligible) or "no eligible device position")
+        self.precheck_line.setText(precheck_text)
         self.sync_buttons()
 
     def sync_buttons(self) -> None:

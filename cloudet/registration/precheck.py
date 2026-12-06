@@ -51,6 +51,8 @@ class ScanTies:
     cones: list = field(default_factory=list)  # (cone, the other scans observing it)
     overlaps: list = field(default_factory=list)  # the other scan of each overlap used
     left_out: list = field(default_factory=list)  # the other scan of each overlap left out by a decision
+    position: str = ""
+    members: tuple = ()
 
     def links_text(self) -> str:
         """What links it to other scans: the cones (IDs and the scans they are shared with), the overlaps (and
@@ -155,6 +157,7 @@ class PreCheck:
     undetermined: tuple = ()
     reference: str = ""
     weights: dict = field(default_factory=dict)  # the weight scales the 1σ were computed with
+    cone_shift_positions: tuple[str, ...] = ()
 
     def largest(self, k: int = 3) -> list:
         return [r for r in self.scans if r.t_std_um is not None][:k]
@@ -163,19 +166,21 @@ class PreCheck:
         if not self.ok:
             return f"Pre-check: not determined — {self.reason}"
         top = self.largest(1)
-        return (f"Pre-check: all {len(self.scans)} scans determined"
-                + (f" · largest 1σ {top[0].scan} {top[0].t_std_um:.0f} µm" if top else ""))
+        unit = "device positions" if any(r.position for r in self.scans) else "scans"
+        return (f"Pre-check: all {len(self.scans)} {unit} determined"
+                + (f" · largest 1σ {top[0].position or top[0].scan} {top[0].t_std_um:.0f} µm" if top else ""))
 
 
 def _links(inp) -> dict:
     """scan -> kind -> the other scans it shares an observation of that kind with."""
+    reps = inp.scans.position_representatives()
     by_kind: dict[str, dict[str, set]] = {"cones": {}, "stickers": {}}
     for o in inp.markers.observations if inp.markers is not None else ():
-        if not o.use:
+        if not o.use or o.scan not in reps:
             continue
         kind = "stickers" if o.kind == STICKER_CLASS else "cones"
-        by_kind[kind].setdefault(o.marker, set()).add(o.scan)
-    enabled = {s.id for s in inp.scans.enabled()}
+        by_kind[kind].setdefault(o.marker, set()).add(reps[o.scan])
+    enabled = set(reps.values())
     out: dict[str, dict[str, set]] = {s: {} for s in enabled}
     for kind, groups in by_kind.items():
         for scans in groups.values():
@@ -184,9 +189,10 @@ def _links(inp) -> dict:
                 if scans - {s}:
                     out[s].setdefault(kind, set()).update(scans - {s})
     for e in inp.edges:
-        if e.source in out and e.target in out:
-            out[e.source].setdefault("overlaps", set()).add(e.target)
-            out[e.target].setdefault("overlaps", set()).add(e.source)
+        source, target = reps.get(e.source), reps.get(e.target)
+        if source in out and target in out and source != target:
+            out[source].setdefault("overlaps", set()).add(target)
+            out[target].setdefault("overlaps", set()).add(source)
     photo = inp.photogrammetry
     if photo is not None:
         sticker_scans = by_kind["stickers"]
@@ -203,20 +209,21 @@ def _photo_stickers(inp) -> dict:
     if photo is None or inp.markers is None:
         return {}
     marks = set(photo.markers)
-    out: dict[str, int] = {}
+    out: dict[str, set] = {}
+    reps = inp.scans.position_representatives()
     for o in inp.markers.observations:
-        if o.use and o.kind == STICKER_CLASS and o.marker in marks:
-            out[o.scan] = out.get(o.scan, 0) + 1
-    return out
+        if o.use and o.kind == STICKER_CLASS and o.marker in marks and o.scan in reps:
+            out.setdefault(reps[o.scan], set()).add(o.marker)
+    return {s: len(m) for s, m in out.items()}
 
 
 def _cones_of(inp) -> dict:
     """scan -> [(cone, the other enabled scans observing it)]."""
-    enabled = {s.id for s in inp.scans.enabled()}
+    reps = inp.scans.position_representatives()
     seen: dict[str, set] = {}
     for o in inp.markers.observations if inp.markers is not None else ():
-        if o.use and o.kind != STICKER_CLASS and o.scan in enabled:
-            seen.setdefault(o.marker, set()).add(o.scan)
+        if o.use and o.kind != STICKER_CLASS and o.scan in reps:
+            seen.setdefault(o.marker, set()).add(reps[o.scan])
     out: dict[str, list] = {}
     for name, scans in seen.items():
         for s in scans:
@@ -277,29 +284,34 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
     links = _links(inp)
     stickers = _photo_stickers(inp)
     cones = _cones_of(inp)
+    reps = inp.scans.position_representatives()
     used = {}
     for e in inp.edges:
-        used.setdefault(e.source, []).append(e.target)
-        used.setdefault(e.target, []).append(e.source)
+        source, target = reps.get(e.source), reps.get(e.target)
+        if source is not None and target is not None:
+            used.setdefault(source, set()).add(target)
+            used.setdefault(target, set()).add(source)
     left = {}
     for x in inp.edge_exclusions:
-        a, b = sorted(x.scans)
-        left.setdefault(a, []).append(b)
-        left.setdefault(b, []).append(a)
+        a, b = (reps.get(s, s) for s in sorted(x.scans))
+        if a != b:
+            left.setdefault(a, set()).add(b)
+            left.setdefault(b, set()).add(a)
     datum = inp.photogrammetry_datum
     ref = "photogrammetry (world)" if datum else next((f"{s.id} fixed" for s in inp.scans.enabled() if s.fixed), "?")
 
     def ties(s, world, **kw):
         return ScanTies(s, world, {k: sorted(v) for k, v in links.get(s, {}).items()}, cones=cones.get(s, []),
                         overlaps=sorted(used.get(s, []), key=scan_order),
-                        left_out=sorted(left.get(s, []), key=scan_order), **kw)
+                        left_out=sorted(left.get(s, []), key=scan_order), position=inp.scans.get(s).position,
+                        members=tuple(q for q, p in reps.items() if p == s), **kw)
 
     try:
         # the prior σ (every weight scale 1, no VCE): the same whatever solution is in use, and leaving an
         # observation out never makes a 1σ smaller (with VCE the others' weights rise and every 1σ shrank)
         a = inp.adjust(params, variance_components=False)
     except UndeterminedScans as e:
-        rows = [ties(s, "not tied" if s in e.scans else "?") for s in (x.id for x in inp.scans.enabled())]
+        rows = [ties(s, "not tied" if s in e.scans else "?") for s in dict.fromkeys(reps.values())]
         return PreCheck(False, str(e), rows, [], tuple(e.scans), ref)
     except ValueError as e:
         return PreCheck(False, str(e), reference=ref)
@@ -307,6 +319,8 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
     rows = []
     base = 1 if datum else 0  # the hops of a scan tied to the reference itself
     for s, d in a.scans.items():
+        if reps[s] != s:
+            continue
         if d.fixed and not datum:
             world = "the reference (fixed)"
         elif datum and hops[s] == base:
@@ -329,7 +343,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
         if found is not None and found.faces and not d["faces"]:
             why = f"its faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
         holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
-    return PreCheck(True, "", rows, holds, (), ref, w)
+    return PreCheck(True, "", rows, holds, (), ref, w, tuple(b["position"] for b in a.cone_shifts.values()))
 
 
 def changes(before: PreCheck | None, now: PreCheck) -> dict:

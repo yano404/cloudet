@@ -93,10 +93,15 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if doc is None:
         raise ValueError("no registration to check (Adjust first)")
     used, inp = inputs_in_use(root, params, name)
+    positions = {s.id: s.position for s in inp.scans if s.position}
+    if positions != (doc.get("device_positions") or {}):
+        raise ValueError("device positions changed since this solution was made (Adjust again)")
     full = inp.adjust(used)
     _same_as_saved(full, doc)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
     start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner
+    if used.cone_position_shifts:
+        start["shift_positions"] = tuple(full.cone_shifts)  # keep the model, re-estimate every shift
     testable = {(o.scan, o.marker) for o in full.observations if o.test is not None}
     photo = inp.photogrammetry
     jobs = []

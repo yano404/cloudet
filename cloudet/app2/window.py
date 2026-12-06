@@ -574,10 +574,10 @@ class NewWindow(QMainWindow):
         Pre-check runs again."""
         from dataclasses import replace
 
-        from cloudet.project.store import load_settings, save_settings
+        from cloudet.project.store import load_settings, save_settings, with_registration_changes
 
         settings = load_settings(self.project_root, warn=self.status)
-        params = replace(settings.registration, **changes)
+        params = with_registration_changes(settings.registration, changes)
         if params == settings.registration:
             return
         save_settings(self.project_root, replace(settings, registration=params))
@@ -866,6 +866,12 @@ class NewWindow(QMainWindow):
 
         path, _ = QFileDialog.getOpenFileName(self, title, str(self.project_root or ""), filters)
         return path
+
+    def ask_open_files(self, title: str, filters: str) -> list[str]:
+        from PySide6.QtWidgets import QFileDialog
+
+        paths, _ = QFileDialog.getOpenFileNames(self, title, str(self.project_root or ""), filters)
+        return paths
 
     def run_dialog(self, dlg) -> int:
         """Every dialog of the new window goes through here (tests answer it)."""

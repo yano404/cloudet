@@ -166,6 +166,8 @@ class ObservationsTable:
                 it.setData(Qt.UserRole + 1, r.key)
                 it.setToolTip(v if c != 8 or not r.differs else
                               f"{v} — * the solution shown and the next Adjust treat it differently")
+                if c == 3 and r.source:
+                    it.setToolTip(f"{v}\nSource: {r.source}")
                 if c == self.NOTE and r.switchable:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
                     it.setToolTip("note (optional): why it is left out")

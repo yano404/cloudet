@@ -7,6 +7,8 @@ when there are some). A name is edited in its cell (double-click); a name alread
 
 from __future__ import annotations
 
+from html import escape
+
 import numpy as np
 
 from PySide6.QtCore import QItemSelectionModel, Qt
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.ui.errors import UserError
+from cloudet.app2.cone_shifts import cone_shift_summary
 
 __all__ = ["CompareView", "SolutionsTab"]
 
@@ -113,6 +116,7 @@ class SolutionsTab:
                 continue
             sol = next((r for r in self.sols if r.id == sid), None)
             stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
+            stale, changed = self._position_staleness(doc, stale, changed)
             inputs = ("⚠ " + ", ".join(changed)) if stale else ("—" if sol is None or sol.extra.get("inputs_unknown")
                                                                  else "✓")
             it = QTreeWidgetItem(["", solution_label(sid, self.names), uses_text(doc), left_out_text(doc, sol),
@@ -200,6 +204,7 @@ class SolutionsTab:
                                 ("photogrammetry", "hold_photogrammetry")) if p.get(k)]
         used = measure_solution(root, self.sols) == sid
         stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
+        stale, changed = self._position_staleness(doc, stale, changed)
         made = str((sol.created if sol else doc.get("created")) or "")[:16].replace("T", " ")
         text = (f"<b>SOLUTION {solution_label(sid, self.names)}</b>" + (" · used by Measure" if used else "")
                 + f"<br>uses: {uses_text(doc)} · frame: {frame_text(doc)}"
@@ -208,12 +213,22 @@ class SolutionsTab:
                    ("not known (made before solutions were recorded)"
                     if sol is None or sol.extra.get("inputs_unknown") else "as it read them ✓")))
         tip = f"made {made} · σ held: {', '.join(holds) or 'none'}"
+        shift_rows, shift_tip = cone_shift_summary(doc)
+        if shift_rows:
+            text += "<br>" + "<br>".join(map(escape, shift_rows))
+            tip += "\n" + shift_tip
         buttons = []
         if win.can_compare() and not win.busy():
             buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
                             lambda: win.compare(), "What differs, how far each scan moved, whether what one leaves "
                                                    "out agrees with it"))
         win.set_card(text, buttons, tip=tip)
+
+    def _position_staleness(self, doc, stale, changed):
+        current = {s.id: s.position for s in self.win.scans if s.position}
+        if current != (doc.get("device_positions") or {}) and "scans" not in changed:
+            return True, [*changed, "device positions"]
+        return stale, changed
 
     # ---------------------------------------------------------------- actions
 

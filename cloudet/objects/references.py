@@ -70,6 +70,7 @@ class RefObservation:
     note: str = ""
     source: str = ""  # where it was read from (file:row, markers.json) or "typed" / "pasted" (by hand)
     kind: str = "cone"  # its class in markers.json (cone, …; never sticker)
+    position: str = ""
 
     def __post_init__(self):
         self.xyz = tuple(float(x) for x in self.xyz)
@@ -108,7 +109,7 @@ class References:
         self._edit("set world", name, before, _world_json(p.world), at)
 
     def set_observation(self, name: str, scan: str, xyz, *, covariance=None, use: bool = True, note: str = "",
-                        kind: str = "cone", source: str = "typed", at: str | None = None) -> None:
+                        kind: str = "cone", source: str = "typed", position: str = "", at: str | None = None) -> None:
         """Type or correct one scan's observation of a point, a new point made when the name is new (kept: when,
         and the value before)."""
         try:
@@ -117,7 +118,7 @@ class References:
             p = RefPoint(name)
             self.points.append(p)
         old = next((o for o in p.observations if o.scan == scan), None)
-        new = RefObservation(scan, xyz, covariance, use, note, source, kind)
+        new = RefObservation(scan, xyz, covariance, use, note, source, kind, position)
         if old is None:
             p.observations.append(new)
         else:
@@ -156,6 +157,8 @@ def _obs_json(o: RefObservation) -> dict:
         d["source"] = o.source
     if o.kind != "cone":
         d["kind"] = o.kind
+    if o.position:
+        d["position"] = o.position
     return d
 
 
@@ -176,7 +179,7 @@ def from_json(doc: dict) -> References:
                             None if w is None else World(w["xyz"], w.get("covariance"), w.get("use", "none")),
                             [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), bool(o.get("use", True)),
                                             str(o.get("note", "")), str(o.get("source", "")),
-                                            str(o.get("kind", "cone")))
+                                            str(o.get("kind", "cone")), str(o.get("position", "")))
                              for o in d.get("observations") or ()]))
     return References(pts, [dict(e) for e in doc.get("edits") or ()], dict(doc["sync"]) if doc.get("sync") else None)
 

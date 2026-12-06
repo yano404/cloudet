@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.project.store import RegistrationParams
+from cloudet.project.store import PositionRegistrationParams, RegistrationParams, with_registration_changes
 from cloudet.registration.adjust import Adjustment, adjust
 from cloudet.registration.markers import MarkerSet, load_markers
 from cloudet.registration.scans import ScanSet, load_scans
@@ -78,18 +78,20 @@ def _markers_in_use(markers: MarkerSet | None, params: RegistrationParams) -> Ma
     return replace(markers, observations=keep)
 
 
-def edge_acceptance(rec, params: RegistrationParams, exclusions=()) -> tuple[bool, str]:
+def edge_acceptance(rec, params: RegistrationParams, exclusions=(), *, positions=None) -> tuple[bool, str]:
     """Whether the pair's edge enters the adjustment, and why not: ICP's result and the settings
     (:meth:`EdgeRecord.acceptance`), then the overlaps left out by a decision (``exclusions``:
     :mod:`cloudet.registration.edge_exclusions`)."""
     pair = frozenset((rec.source, rec.target))
+    if positions is not None and positions.get(rec.source, rec.source) == positions.get(rec.target, rec.target):
+        return False, "same device position (shared pose)"
     for e in exclusions:
         if e.pair == pair:
             return False, e.why()
     return rec.acceptance(params)
 
 
-def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusions) -> tuple[list, dict]:
+def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusions, positions=None) -> tuple[list, dict]:
     """The adjustment's edges from the accepted pairwise results (with the
     surface-correlated ``long_sigma_mm`` in their information), and
     ``{pair: (accepted, why)}`` for every pair. The pairs of ``exclusions`` are left out: required, so that no
@@ -97,7 +99,7 @@ def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusi
     status: dict[tuple[str, str], tuple[bool, str]] = {}
     use = []
     for p, rec in (edges.records.items() if edges else ()):
-        ok, why = edge_acceptance(rec, params, exclusions)
+        ok, why = edge_acceptance(rec, params, exclusions, positions=positions)
         status[p] = (ok, why)
         if ok:
             r = rec.result
@@ -202,7 +204,7 @@ class AdjustmentInputs:
     def adjust(self, params: RegistrationParams, **overrides) -> Adjustment:
         kw = dict(centers=self.centers, variance_components=params.variance_components,
                   fixed_variance=held_classes(params), photogrammetry=self.photogrammetry,
-                  photogrammetry_datum=self.photogrammetry_datum)
+                  photogrammetry_datum=self.photogrammetry_datum, cone_position_shifts=params.cone_position_shifts)
         kw.update(overrides)
         return adjust(self.scans, self.markers, self.edges, **kw)
 
@@ -230,9 +232,11 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
         if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
             raise ValueError("the reference (fixed) scan cannot be left out")
         scans = ScanSet([replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
-    markers = load_markers(root)
+    from cloudet.registration.polyworks_cones import resolve_position_cones
+
+    markers = resolve_position_cones(load_markers(root), scans)
     edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
-    use, status = accepted_edges(edges, params, exclusions=exclusions)
+    use, status = accepted_edges(edges, params, exclusions=exclusions, positions=scans.position_representatives())
     if not params.use_edges:
         use = []
         status = {p: (False, "edges not used") if ok else (ok, why) for p, (ok, why) in status.items()}
@@ -260,13 +264,15 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = "") -> tupl
         doc = None
     if not doc:
         return params, ()
-    names = {f.name for f in fields(RegistrationParams)}
+    names = {f.name for f in fields(PositionRegistrationParams)}
     saved = {k: v for k, v in (doc.get("params") or {}).items() if k in names}
+    if params.cone_position_shifts:
+        saved.setdefault("cone_position_shifts", False)
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used
         saved.setdefault(name, True)
     if "reference" not in saved:  # adjusted before the reference was a choice: the scan it held fixed
         saved["reference"] = next((s for s, d in (doc.get("scans") or {}).items() if d.get("fixed")), "")
-    return replace(params, **saved), tuple(doc.get("excluded_scans") or ())
+    return with_registration_changes(params, saved), tuple(doc.get("excluded_scans") or ())
 
 
 def edge_exclusions_in_use(root: str | Path, name: str = ""):

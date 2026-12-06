@@ -73,9 +73,44 @@ class Inputs:
     # ------------------------------------------------------------------ Import… (cones)
 
     def import_cones(self) -> None:
-        path = self.win.ask_open_file("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")
-        if path:
-            self.import_cones_text(Path(path).read_text(encoding="utf-8-sig"), Path(path).name)
+        from cloudet.registration.polyworks_cones import is_polyworks_cones
+
+        paths = [Path(p) for p in self.win.ask_open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
+        if not paths:
+            return
+        if all(is_polyworks_cones(p.name) for p in paths):
+            self.import_polyworks(paths)
+        elif len(paths) == 1:
+            self.import_cones_text(paths[0].read_text(encoding="utf-8-sig"), paths[0].name)
+        else:
+            raise UserError("Choose PolyWorks position exports together, or choose one reference table.")
+
+    def import_polyworks(self, paths) -> None:
+        from cloudet.objects.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
+        from cloudet.registration.polyworks_cones import read_polyworks_cones
+        from cloudet.ui.long_message import LongMessage
+
+        self.win.refresh_from_disk()
+        scans = self.win.scans
+        state = load_reference_points(self.root)
+        if state.unfinished:
+            raise UserError("Finish the pending save in Edit table… before importing PolyWorks observations.")
+        plan = read_polyworks_cones(paths, scans)
+        count = len(plan.observations)
+        details = "\n".join(plan.files + plan.notices)
+        summary = (f"PolyWorks probe measurements in each device position's exported frame (mm). "
+                   f"{count} observations of {len({o.marker for o in plan.observations})} cones; no coordinate conversion.")
+        dlg = LongMessage(self.win, "Import PolyWorks cones", summary, details, ok="Import" if count else "OK")
+        if self.win.run_dialog(dlg) != QDialog.Accepted or not count:
+            return
+        self.win.refresh_from_disk(precheck=False)
+        if scans != self.win.scans:
+            raise UserError("Scan definitions changed while previewing the import. Open Import… again.")
+        refs = apply_polyworks_cones(state.references, plan.observations, scans)
+        save_reference_points(self.root, refs, based_on=state.based_on)
+        self.win.inputs_changed()
+        self.win.status(f"Imported {count} PolyWorks cone observations" +
+                        (f" · {' '.join(plan.notices)}" if plan.notices else ""))
 
     def import_cones_text(self, text: str, name: str) -> None:
         """Import… of a file (R1): what it holds said first; probe values replace those of the same scan and ID (the

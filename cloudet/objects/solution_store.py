@@ -233,7 +233,10 @@ def uses_text(doc: dict) -> str:
     """"cones · stickers · ICP · photo" of a solution's settings."""
     p = doc.get("params") or {}
     short = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "ICP", "use_photogrammetry": "photo"}
-    return " · ".join(w for k, w in short.items() if p.get(k, True)) or "nothing"
+    uses = [w for k, w in short.items() if p.get(k, True)]
+    if p.get("cone_position_shifts"):
+        uses.append("M1")
+    return " · ".join(uses) or "nothing"
 
 
 def left_out_text(doc: dict, sol: Solution | None = None) -> str:

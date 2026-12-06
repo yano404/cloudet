@@ -446,6 +446,10 @@ def registration_doc(res: RegistrationResult) -> dict:
     }
     if a.photogrammetry is not None:
         doc["photogrammetry"] = a.photogrammetry.to_doc()
+    if res.params.cone_position_shifts:
+        doc["cone_shifts"] = a.cone_shifts
+    if a.device_positions:
+        doc["device_positions"] = a.device_positions
     return doc
 
 

@@ -42,6 +42,7 @@ class ObsRow:
     note: str = ""  # the optional reason (an overlap's recorded reason, a cone's / sticker's note, the pair's)
     note_editable: bool = False
     differs: bool = False  # "*": the solution shown and the next Adjust treat it differently
+    source: str = ""
 
 
 def _um(v) -> str:
@@ -72,17 +73,21 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
     from cloudet.registration import edges as edges_mod
     from cloudet.registration.markers import load_markers
     from cloudet.registration.photogrammetry import excluded_groups, load_matches, load_photogrammetry, photo_group
+    from cloudet.registration.scans import load_scans
 
     root = Path(root)
     doc = doc or {}
     rows: list[ObsRow] = []
     fitted = {(o["scan"], o["marker"]): o for o in doc.get("observations", [])}
     ms = load_markers(root)
+    scans = load_scans(root) if scans is None else scans
+    positions = {} if scans is None else scans.position_representatives()
     seen: dict[str, list[str]] = {}
     for o in ms.observations if ms is not None else ():
         if o.use:
             seen.setdefault(o.marker, []).append(o.scan)
-        f = fitted.get((o.scan, o.marker), {})
+        fit_key = ((positions.get(o.scan, o.scan) if o.position else o.scan), o.marker)
+        f = fitted.get(fit_key, {})
         test, p = _test(f.get("test"))
         if o.kind == "sticker":
             kind, used = "sticker", params.use_stickers
@@ -100,10 +105,12 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
             if not o.has_dot_point() or o.dot_point_error():
                 switchable, status = False, "not used: no silver-dot point (Mark: Measure marker points)"
             note_editable = not o.use
-        in_doc = (o.scan, o.marker) in fitted
-        rows.append(ObsRow(kind, short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
+        in_doc = fit_key in fitted
+        position = (o.position or (scans.get(o.scan).position if scans is not None and o.scan in scans else "")
+                    if kind == "cone" else "")
+        rows.append(ObsRow(kind, position or short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
                            _um(f.get("residual_mm")), test, p, use=bool(o.use), switchable=switchable, note=o.note,
-                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(o.use and used)))
+                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(o.use and used), source=o.source))
 
     try:
         points = load_photogrammetry(root)
@@ -168,7 +175,7 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         if x is not None:
             status = "left out" + (f" {x.date}" if x.date else "")
         else:
-            ok, why = edge_acceptance(rec, params, ())
+            ok, why = edge_acceptance(rec, params, (), positions=positions)
             if not ok:  # the acceptance rule (blocks, inliers) or ICP's result: not a decision to switch
                 status, by_rule = (why or str(rec.status)), True
             else:

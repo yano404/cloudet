@@ -37,7 +37,10 @@ class PrecheckView(QWidget):
 
         t = self.table
         moved = changes(self.win.precheck_before, pc)
-        rows = [(r.scan, "" if r.t_std_um is None else f"{r.t_std_um:.0f}", moved.get(r.scan, ""), r.world,
+        positions = any(r.position for r in pc.scans)
+        t.horizontalHeaderItem(0).setText("device position" if positions else "scan")
+        rows = [((f"{r.position} · {', '.join(r.members)}" if r.position else r.scan),
+                 "" if r.t_std_um is None else f"{r.t_std_um:.0f}", moved.get(r.scan, ""), r.world,
                  r.links_text(), False) for r in pc.scans]
         if pc.overlaps:
             rows.append(("overlaps", "which directions they hold (by the faces they share)", "", "", "", True))
@@ -55,10 +58,12 @@ class PrecheckView(QWidget):
                 t.setItem(i, j, it)
         t.resizeColumnsToContents()
         used = kinds_text({"used_observations": observation_kinds(params)})
-        verdict = (f"✓ {len(pc.scans)} scans determined, Adjust can run" if pc.ok else
+        unit = "device positions" if positions else "scans"
+        verdict = (f"✓ {len(pc.scans)} {unit} determined, Adjust can run" if pc.ok else
                    f"<span style='color:#b00020'>✗ Adjust stopped: {pc.reason}</span>")
         self.head.setText(f"<b>Pre-check</b> · 1σ with the prior σ (before VCE) · {verdict}")
-        self.foot.setText("")
+        self.foot.setText("M1 eligible positions: " + (", ".join(pc.cone_shift_positions) or "none")
+                          if pc.ok and params.cone_position_shifts else "")
         self.head.setToolTip(f"uses: {used} · frame: {pc.reference}\n" + "1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
                           "and settings with the prior σ (every weight scale 1, before VCE; nothing saved): it does not "
                           "depend on any solution, and leaving an observation out never makes it smaller. The 1σ after "
@@ -68,4 +73,4 @@ class PrecheckView(QWidget):
                           "Overlaps: their faces as R3 finds them (the ICP's thinned clouds), the 1σ along each face's "
                           "normal and the weakest direction, as the adjustment weighs the overlap (δ included). Stickers "
                           "shared are not listed. Runs again when a setting or an input changes.")
-        self.foot.setVisible(False)
+        self.foot.setVisible(bool(self.foot.text()))

@@ -7,6 +7,8 @@ from pathlib import Path
 from socket import gethostname
 from uuid import uuid4
 
+from cloudet.project.osfiles import glob_files
+
 __all__ = ["PROJECT_ALREADY_OPEN", "ProjectPresence"]
 
 PROJECT_ALREADY_OPEN = (
@@ -37,7 +39,7 @@ class ProjectPresence:
             _remove(temporary)
 
         other = False
-        for entry in root.glob(".cloudet-open-*.json"):
+        for entry in glob_files(root, ".cloudet-open-*.json"):
             try:
                 doc = json.loads(entry.read_text(encoding="utf-8"))
                 other_machine, other_pid = doc["machine"], doc["pid"]
