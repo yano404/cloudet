@@ -21,12 +21,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QPlainTextEdit,
     QLineEdit,
     QPushButton,
     QRadioButton,
-    QTableWidget,
-    QTableWidgetItem,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -37,44 +34,9 @@ from cloudet.ui.errors import UserError
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
 
-__all__ = ["ChangeMatchDialog", "CreateObjectsDialog", "ObjectsTab"]
+__all__ = ["ChangeMatchDialog", "ObjectsTab"]
 
 ORANGE, GREY, PURPLE, BROWN = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed"), QColor("#92400e")
-
-
-class CreateObjectsDialog(QDialog):
-    """Objects and faces from photogrammetry names: the proposal as a table (R1c)."""
-
-    def __init__(self, parent, rows, notes):
-        super().__init__(parent)
-        self.setWindowTitle("Objects and faces from photogrammetry names")
-        lay = QVBoxLayout(self)
-        head = QLabel("Review the objects and faces proposed by the project’s naming rules.")
-        head.setWordWrap(True)
-        lay.addWidget(head)
-        t = QTableWidget(len(rows), 3)
-        t.setHorizontalHeaderLabels(["object › face", "points", "note"])
-        for i, row in enumerate(rows):
-            for c, v in enumerate(row):
-                it = QTableWidgetItem(v)
-                if c == 2 and "split" in v:
-                    it.setForeground(QBrush(ORANGE))
-                t.setItem(i, c, it)
-        t.horizontalHeader().setStretchLastSection(True)
-        t.resizeColumnsToContents()
-        lay.addWidget(t, 1)
-        self.table = t
-        if notes:
-            foot = QPlainTextEdit("\n".join(notes))
-            foot.setReadOnly(True)
-            lay.addWidget(foot, 1)
-        bb = QDialogButtonBox()
-        bb.addButton("Create", QDialogButtonBox.AcceptRole).setEnabled(bool(rows))
-        bb.addButton(QDialogButtonBox.Cancel)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-        self.resize(720, 460)
 
 
 class ChangeMatchDialog(QDialog):
@@ -494,26 +456,7 @@ class ObjectsTab:
                                    "No name rules yet: Set rules… first.")
 
     def create(self) -> None:
-        from cloudet.app2.objects_ops import create_objects, name_proposal, proposal_rows
-        from cloudet.objects.model import Objects, load_objects, now
-        from cloudet.project import load_settings
-
-        root = self.win.project_root
-        settings = load_settings(root)
-        rules = settings.name_rules
-        base = load_objects(root) or Objects()
-        at = now()
-        additions, notes = name_proposal(root, base, rules, at=at, values=settings.rules)
-        dlg = CreateObjectsDialog(self.win, proposal_rows(additions), notes)
-        if self.win.run_dialog(dlg) != QDialog.Accepted or not additions.objects:
-            return
-        current_settings = load_settings(root)
-        current, _ = name_proposal(root, base, current_settings.name_rules, at=at, values=current_settings.rules)
-        if current.objects != additions.objects or current.proposals != additions.proposals:
-            raise UserError("Names or rules changed during preview. Open Create from names… again.")
-        create_objects(root, base, additions, at=at)
-        self.win.status(f"{len(additions.objects)} objects added from the photogrammetry names (objects.json)")
-        self.refresh()
+        self.win.edit_name_rules(names_first=True)
 
     def _ask_text(self, title: str, label: str, value: str = "") -> str | None:
         dlg = QInputDialog(self.win)

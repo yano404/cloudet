@@ -278,7 +278,7 @@ def test_faces_of_the_old_faces_json_are_marked_in_the_tree():
 
 
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
-    from cloudet.app2.objects_tab import CreateObjectsDialog
+    from cloudet.app2.name_rules_dialog import NameRulesDialog
     from cloudet.objects.model import load_objects
     from cloudet.objects.names import example_name_rules
     from cloudet.project.store import CloudetSettings, save_settings
@@ -291,7 +291,13 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     save_settings(w.project_root, CloudetSettings(name_rules=example_name_rules()))
     w.tabs.setCurrentWidget(w.objects_tab.page)
     rows = []
-    w.run_dialog = lambda dlg: (rows.append(dlg.table.rowCount()) or 1) if isinstance(dlg, CreateObjectsDialog) else 1
+    def apply(dlg):
+        assert isinstance(dlg, NameRulesDialog)
+        rows.append(dlg.preview_table.rowCount())
+        dlg.accept()
+        return dlg.result()
+
+    w.run_dialog = apply
     w.objects_tab.create()
     objs = load_objects(w.project_root)
     assert rows and objs is not None

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-
 from cloudet.objects.model import Face, Obj, Objects, Source, load_objects, now, save_objects
+from cloudet.project.name_rules import NameMatch
 
-__all__ = ["OPS", "create_objects", "edit_objects", "proposal_flag", "proposal_rows", "proposal_text"]
+__all__ = ["OPS", "apply_marker_rows", "edit_objects", "marker_rows", "proposal_flag", "proposal_text"]
 
 OPS = ("rename object", "rename face", "move photo", "move face", "apply split", "reject split", "undo split",
        "new object", "new face")
@@ -36,88 +36,108 @@ def proposal_text(pr: dict) -> str:
     return f"{n} levels, {ang:.1f}° apart · split into {n} faces? ({parts}){line}"
 
 
-def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = None, values=None):
-    """Propose only new objects and faces for currently unassigned points."""
-    from cloudet.objects.photo import step_proposal
-    from cloudet.registration.photogrammetry import load_photogrammetry
-
-    if not rules.configured:
-        raise ValueError("Set the name pattern and rules in Rules & values first.")
-    photo = load_photogrammetry(root)
-    assigned = {name for _, face in base.faces() for name in face.photo}
-    by_face = {}
-    notes = []
-    for point in photo.points if photo else ():
-        if point.name in assigned:
-            continue
-        match, problem = rules.interpret(point.name)
-        if match is None:
-            notes.append(f"{point.name}: {problem}")
-            continue
-        key = (match.object_name, match.face_name or "")
-        by_face.setdefault(key, []).append((match, point))
-
-    result = Objects()
-    used_ids = {obj.id.casefold() for obj in base.objects}
-    used_objects = {obj.name.casefold() for obj in base.objects}
-    used_faces = {face.name.casefold() for _, face in base.faces()}
-    face_ids = {face.id.casefold() for _, face in base.faces()}
-    added = {}
-    for (object_name, face_label), points in sorted(by_face.items()):
-        first, _ = points[0]
-        symbol, direction = first.symbol, first.direction
-        if object_name not in added and (symbol.casefold() in used_ids or object_name.casefold() in used_objects):
-            notes.append(f"{object_name} › {face_label}: object already exists")
-            continue
-        name = f"{object_name} {face_label}"
-        _, _, face_number = face_label.rpartition(" ")
-        fid = f"{symbol}_{direction}" + (face_number if face_number.isdecimal() else "")
-        if face_label and (name.casefold() in used_faces or fid.casefold() in face_ids):
-            notes.append(f"{name}: face already exists")
-            continue
-        if object_name not in added:
-            added[object_name] = Obj(symbol, object_name, symbol)
-            result.objects.append(added[object_name])
-            used_ids.add(symbol.casefold())
-            used_objects.add(object_name.casefold())
-        if not face_label:
-            continue
-        used_faces.add(name.casefold())
-        face_ids.add(fid.casefold())
-        ordered = sorted((p for _, p in points), key=lambda p: (len(p.name), p.name))
-        names = [p.name for p in ordered]
-        face = Face(fid, name, direction, tuple(names), made={"by": "photo-names", "at": at or now()})
-        added[object_name].faces.append(face)
-        proposal = step_proposal(fid, names, np.asarray([p.xyz for p in ordered]), values=values)
-        if proposal is not None:
-            result.proposals.append(proposal)
-    return result, notes
+@dataclass(frozen=True)
+class MarkerRow:
+    name: str
+    target: str = ""
+    number: int | None = None
+    source: str = ""
+    note: str = ""
+    suggestion: NameMatch | None = None
+    problem: str = ""
 
 
-def proposal_rows(objs: Objects) -> list[tuple[str, str, str]]:
-    proposals = {p["face"]: p for p in objs.proposals}
+def _face_label(obj, face):
+    if obj is not None:
+        return face.name.removeprefix(obj.name + " ")
+    return face.name
+
+
+def marker_rows(rules, names, objects):
+    assigned = {name: (obj, face) for obj, face in objects.faces() for name in face.photo}
+    provenance = {}
+    for edit in objects.edits:
+        if edit.get("op") == "move photogrammetry point":
+            provenance[edit["target"]] = "hand"
+        elif edit.get("op") == "assign photogrammetry by name rule":
+            provenance[edit["target"]] = "rule"
     rows = []
-    for obj in objs.objects:
-        if not obj.faces:
-            rows.append((obj.name, "0", "The pattern identifies the object. Choose faces for its points by hand."))
-        for face in obj.faces:
-            note = proposal_text(proposals[face.id]) if face.id in proposals else ""
-            rows.append((f"{obj.name} › {face.name}", str(len(face.photo)), note))
+    for name in dict.fromkeys(names):
+        match, issue = rules.interpret(name)
+        suggestion = match if match is not None and match.face_name is not None else None
+        if name in assigned:
+            obj, face = assigned[name]
+            label = _face_label(obj, face)
+            object_name = obj.name if obj else "Unassigned"
+            source = provenance.get(name, "rule" if face.made.get("by") == "photo-names" else "hand")
+            note = issue
+            if suggestion and (suggestion.object_name, suggestion.face_name) != (object_name, label):
+                note = f"The rule reads {suggestion.object_name} › {suggestion.face_name}; kept as assigned."
+            name_number = match.marker if match else None
+            rows.append(MarkerRow(name, f"{object_name} › {label}", name_number, source, note))
+        elif suggestion:
+            rows.append(MarkerRow(name, f"{match.object_name} › {match.face_name}", match.marker,
+                                  "rule", match.note, suggestion))
+        elif match:
+            rows.append(MarkerRow(name, match.object_name, match.marker, note="The pattern reads an object only."))
+        else:
+            status = "two faces" if " in two faces:" in issue else "not read"
+            rows.append(MarkerRow(name, note=issue, problem=status))
     return rows
 
 
-def create_objects(root: str | Path, base: Objects, additions: Objects, *, at: str | None = None) -> Objects:
-    """Save exactly the previewed additions if the underlying objects are unchanged."""
-    if (load_objects(root) or Objects()) != base:
-        raise ValueError("Objects changed during preview. Open Create from names… again.")
-    if not additions.objects:
-        return base
-    base.objects.extend(additions.objects)
-    base.proposals.extend(additions.proposals)
-    base.edits.append({"at": at or now(), "op": "create from photogrammetry names", "target": "",
-                       "before": None, "after": {"objects": [o.id for o in additions.objects]}})
-    save_objects(root, base)
-    return base
+def apply_marker_rows(root, rows, *, at=None):
+    """Fill only still-empty rows with the destinations accepted in the preview."""
+    from cloudet.registration.photogrammetry import load_photogrammetry
+
+    photo = load_photogrammetry(root)
+    known = {p.name for p in photo.points} if photo else set()
+    objects = load_objects(root) or Objects()
+    filled = {name for _, face in objects.faces() for name in face.photo}
+    by_object = {o.name: o for o in objects.objects}
+    used_ids = {o.id.casefold() for o in objects.objects}
+    by_face = {}
+    for obj, face in objects.faces():
+        if obj:
+            by_face.setdefault((obj.id, _face_label(obj, face)), face)
+            by_face[obj.id, face.name] = face
+    count = 0
+    for row in rows:
+        target = row.suggestion
+        if not target or row.name not in known or row.name in filled:
+            continue
+        obj = by_object.get(target.object_name)
+        if obj is None:
+            oid = target.symbol
+            index = 2
+            while oid.casefold() in used_ids:
+                oid = f"{target.symbol}_{index}"
+                index += 1
+            obj = Obj(oid, target.object_name, target.symbol)
+            objects.objects.append(obj)
+            by_object[obj.name] = obj
+            used_ids.add(oid.casefold())
+        face = by_face.get((obj.id, target.face_name))
+        if face is None:
+            # The underlying document has globally unique face names and IDs.
+            label = f"{obj.name} {target.face_name}"
+            names = {f.name for _, f in objects.faces()}
+            while label in names:
+                label += " (rule)"
+            face = objects.add_face(Face(f"{obj.id}_{target.direction}", label, target.direction,
+                                         made={"by": "photo-names", "at": at or now()}), obj.id)
+            by_face[obj.id, target.face_name] = face
+        face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
+        filled.add(row.name)
+        objects.edits.append({"at": at or now(), "op": "assign photogrammetry by name rule",
+                              "target": row.name, "before": None, "after": face.id})
+        proposal = objects.proposal(face.id)
+        if proposal is not None:
+            proposal["status"] = "stale (a point moved)"
+        count += 1
+    if count:
+        save_objects(root, objects)
+    return count
 
 
 def save_mark_assignments(root, marks, before, assignments, *, at=None):

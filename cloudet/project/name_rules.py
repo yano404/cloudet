@@ -32,23 +32,54 @@ def pattern_parts(pattern: str) -> tuple[tuple[str | None, str], ...]:
     return tuple(parts)
 
 
+@lru_cache(maxsize=512)
+def _number_ranges(text):
+    if text.casefold() == "rest":
+        return None
+    ranges = []
+    for part in re.split(r"[,·]", text):
+        match = re.fullmatch(r"\s*([0-9]+)(?:\s*[-–—]\s*([0-9]+))?\s*", part)
+        if match is None:
+            raise ValueError("Use a list of numbers, ranges, or rest.")
+        low = int(match[1])
+        high = int(match[2]) if match[2] else low
+        if low > high:
+            raise ValueError("A number range must run from lowest to highest.")
+        ranges.append((low, high))
+    return tuple(ranges)
+
+
 @dataclass(frozen=True)
-class SymbolRule:
-    object_name: str
-    face_digits: int = 0
-    num_digits_min: int = 1
-    num_digits_max: int = 2
-    num_min: int | None = None
-    num_max: int | None = None
+class FaceRule:
+    name: str
+    letter: str
+    numbers: str = "rest"
 
     def __post_init__(self):
-        if not self.object_name.strip() or not 0 <= self.face_digits <= 12:
-            raise ValueError("Enter an object and a valid face digit count (0–12).")
-        if not 1 <= self.num_digits_min <= self.num_digits_max <= 12:
-            raise ValueError("Enter an ordered marker digit range (1–12).")
-        if (self.num_min is not None and self.num_min < 0 or self.num_max is not None and self.num_max < 0
-                or self.num_min is not None and self.num_max is not None and self.num_max < self.num_min):
-            raise ValueError("Enter an ordered, non-negative marker value range.")
+        if not self.name.strip() or not re.fullmatch(r"[A-Z]", self.letter):
+            raise ValueError("Give each face a name and one capital letter.")
+        _number_ranges(self.numbers)
+
+    def takes(self, number):
+        ranges = _number_ranges(self.numbers)
+        return number is not None and ranges is not None and any(lo <= number <= hi for lo, hi in ranges)
+
+    @property
+    def rest(self):
+        return _number_ranges(self.numbers) is None
+
+
+@dataclass(frozen=True)
+class ObjectRule:
+    name: str
+    symbols: tuple[str, ...]
+    faces: tuple[FaceRule, ...] = ()
+
+    def __post_init__(self):
+        if not self.name.strip() or not self.symbols or any(
+            not re.fullmatch(r"[A-Z][A-Z0-9]*", symbol) for symbol in self.symbols
+        ):
+            raise ValueError("Give each object a name and a symbol in capitals and digits.")
 
 
 @dataclass(frozen=True)
@@ -58,88 +89,110 @@ class NameMatch:
     direction: str | None
     face_name: str | None
     marker: int | None
+    note: str = ""
 
 
 @dataclass(frozen=True)
 class NameRules:
-    symbols: dict[str, SymbolRule | tuple[SymbolRule, ...]] = field(default_factory=dict)
-    directions: dict[str, str] = field(default_factory=dict)
+    objects: tuple[ObjectRule, ...] = ()
     pattern: str = ""
+    migration: str = field(default="", compare=False)
 
     @classmethod
     def from_document(cls, doc):
-        standard = doc.get("symbols", {})
-        if all(isinstance(row, (dict, list)) for row in standard.values()) and "aliases" not in doc:
-            return cls({symbol: SymbolRule(**row) if isinstance(row, dict) else tuple(SymbolRule(**r) for r in row)
-                        for symbol, row in standard.items()},
-                       doc.get("directions", {}), doc.get("pattern", ""))
-        return cls.from_legacy(standard, doc.get("directions", {}), doc.get("aliases", {}))
+        if "objects" in doc:
+            objects = tuple(ObjectRule(o["name"], tuple(o["symbols"]),
+                                       tuple(FaceRule(**f) for f in o.get("faces", ())))
+                            for o in doc["objects"])
+            return cls(objects, doc.get("pattern", ""), doc.get("migration", ""))
 
-    @classmethod
-    def from_legacy(cls, symbols, directions, aliases):
-        def rule(symbol, name):
-            named_face = symbol in ("B1", "B2", "TX")
-            return SymbolRule(name, int(named_face), 1, 1 if named_face else 2)
-
-        rows = {symbol: rule(symbol, name) for symbol, name in symbols.items()}
-        for written, canonical in aliases.items():
-            rows[written] = rule(canonical, symbols.get(canonical, canonical))
-        return cls(rows, dict(directions), PATTERN if rows else "")
+        symbols = doc.get("symbols", {})
+        directions = doc.get("directions", {})
+        aliases = doc.get("aliases", {})
+        if not (symbols or directions or aliases):
+            return cls(pattern=doc.get("pattern", ""))
+        by_symbol = {}
+        discarded = False
+        for symbol, raw in symbols.items():
+            variants = raw if isinstance(raw, list) else [raw]
+            by_symbol[symbol] = tuple(row["object_name"] if isinstance(row, dict) else row for row in variants)
+            discarded |= any(isinstance(row, dict) for row in variants)
+        for alias, original in aliases.items():
+            by_symbol[alias] = by_symbol.get(original, (original,))
+        grouped = {}
+        for symbol, names in by_symbol.items():
+            for name in names:
+                grouped.setdefault(name, set()).add(symbol)
+        faces = tuple(FaceRule(name, letter) for letter, name in directions.items())
+        objects = tuple(ObjectRule(name, tuple(sorted(codes)), faces) for name, codes in grouped.items())
+        notes = []
+        if directions:
+            notes.append("Copied the old common Letter → face table to each object as rest rows.")
+        if discarded:
+            notes.append("Dropped Face digits and marker digit/value limits. The marker number is now all its digits.")
+        if aliases:
+            notes.append("Moved aliases to their objects' symbol lists.")
+        if not objects:
+            notes.append("There were no objects to receive the old face rules.")
+        notes.append("Saved objects, faces and marker assignments were kept.")
+        return cls(objects, doc.get("pattern", PATTERN if objects else ""), " ".join(notes))
 
     @property
     def configured(self):
-        if not self.symbols:
+        if not self.objects:
             return False
         try:
             parts = pattern_parts(self.pattern)
         except ValueError:
             return False
-        return bool(self.directions) or all(token != "face" for token, _ in parts)
-
-    def symbol_rows(self):
-        for symbol, forms in self.symbols.items():
-            for rule in forms if isinstance(forms, tuple) else (forms,):
-                yield symbol, rule
+        return all(token != "face" for token, _ in parts) or any(o.faces for o in self.objects)
 
     def interpret(self, name):
         if not self.configured:
             return None, "no name rules"
         parts = pattern_parts(self.pattern)
-        letters = "|".join(re.escape(letter) for letter in self.directions)
-        candidates = []
-        known_symbol = False
-        for symbol, rule in self.symbol_rows():
-            fields = {
-                "sym": re.escape(symbol),
-                "face": rf"(?P<letter>{letters})(?P<face>[0-9]{{{rule.face_digits}}})",
-                "num": rf"(?P<num>[0-9]{{{rule.num_digits_min},{rule.num_digits_max}}})",
-            }
-            fragments = [fields[token] if token else re.escape(text) for token, text in parts]
-            matched = re.fullmatch("".join(fragments), name)
-            if matched is None:
-                if not known_symbol:
-                    prefix = []
-                    for (token, _), fragment in zip(parts, fragments):
-                        if token == "sym":
-                            prefix.append(fragment)
-                            break
-                        prefix.append({"face": r"[A-Z][0-9]*", "num": r"[0-9]+"}.get(token, fragment))
-                    known_symbol = re.match("".join(prefix), name) is not None
-                continue
-            known_symbol = True
-            groups = matched.groupdict()
-            number = int(groups["num"]) if "num" in groups else None
-            if number is not None and (rule.num_min is not None and number < rule.num_min
-                                       or rule.num_max is not None and number > rule.num_max):
-                continue
-            direction = groups.get("letter")
-            face = self.directions[direction] if direction is not None else None
-            if face is not None and groups["face"]:
-                face += " " + groups["face"]
-            candidates.append(NameMatch(symbol, rule.object_name, direction, face, number))
-        candidates = list(dict.fromkeys(candidates))
+        candidates, problems = {}, []
+        for obj in self.objects:
+            for symbol in obj.symbols:
+                matched = _expression(parts, symbol).fullmatch(name)
+                if matched is None:
+                    continue
+                groups = matched.groupdict()
+                direction = groups.get("face")
+                number = int(groups["num"]) if "num" in groups else None
+                faces = [f for f in obj.faces if f.letter == direction]
+                if direction is None:
+                    candidates[obj.name, None, number] = NameMatch(symbol, obj.name, None, None, number)
+                    continue
+                picked = [f for f in faces if f.takes(number)] or [f for f in faces if f.rest]
+                taken = {f.name: f for f in picked}
+                if len(taken) > 1:
+                    return None, f"{obj.name} · {number if number is not None else direction} in two faces: {', '.join(taken)}"
+                if not taken:
+                    problems.append(f"{obj.name} has no face with {{face}} {direction}" if not faces else
+                                    f"{obj.name} · no face takes marker {number} for {{face}} {direction}")
+                    continue
+                face = next(iter(taken.values()))
+                note = f"{number} in {face.numbers}" if not face.rest else "rest"
+                candidates[obj.name, face.name, number] = NameMatch(symbol, obj.name, direction, face.name, number, note)
         if len(candidates) == 1:
-            return candidates[0], ""
+            return next(iter(candidates.values())), ""
         if candidates:
-            return None, "ambiguous: " + ", ".join(f"{c.object_name} › {c.face_name or '—'} / {c.marker if c.marker is not None else '—'}" for c in candidates)
-        return None, "wrong form" if known_symbol else "no configured symbol"
+            targets = ", ".join(f"{m.object_name} › {m.face_name or '—'}" for m in candidates.values())
+            return None, "ambiguous name: " + targets
+        if problems:
+            return None, problems[0]
+        unknown = _expression(parts, None).fullmatch(name)
+        if unknown and not any(unknown["sym"] in o.symbols for o in self.objects):
+            return None, f"no object with {{sym}} {unknown['sym']}"
+        return None, "name does not match the pattern"
+
+
+@lru_cache(maxsize=512)
+def _expression(parts, symbol):
+    fields = {
+        "sym": re.escape(symbol) if symbol is not None else r"(?P<sym>[A-Z][A-Z0-9]*?)",
+        "face": r"(?P<face>[A-Z])" if symbol is not None else "",
+        "num": r"(?P<num>[0-9]+)",
+    }
+    return re.compile("".join(fields[token] if token is not None else re.escape(text) for token, text in parts))

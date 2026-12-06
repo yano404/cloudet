@@ -65,32 +65,6 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
         objs.undo_split("B1_D")
 
 
-def test_creating_the_objects_keeps_existing_objects_and_claimed_points(tmp_path):
-    from cloudet.app2.objects_ops import create_objects, edit_objects, name_proposal, proposal_rows
-    from cloudet.project.name_rules import NameRules, PATTERN, SymbolRule
-
-    _photo_project(tmp_path)
-    edit_objects(tmp_path, "new object", "rail", "Rail")
-    edit_objects(tmp_path, "new face", "rail", "Rail bracket")
-    edit_objects(tmp_path, "move photo", ("ZBOXL12",), "Rail_bracket")
-    base = load_objects(tmp_path)
-    with pytest.raises(ValueError, match="Rules & values"):
-        name_proposal(tmp_path, base, NameRules())
-    rules = NameRules({k: SymbolRule(v) for k, v in {"B1": "Chamber", "BOX": "BOX", "SQ": "Magnet"}.items()},
-                      {"D": "exit", "L": "side"}, PATTERN)
-    additions, notes = name_proposal(tmp_path, base, rules, at="t0")
-    rows = {name: (count, note) for name, count, note in proposal_rows(additions)}
-    assert rows["Chamber › Chamber exit"][0] == "9"
-    assert "split into" in rows["Chamber › Chamber exit"][1]
-    assert rows["BOX › BOX side"][0] == "3"
-    assert "Magnet › Magnet exit" in rows and any("ZBOXU" in note for note in notes)
-    create_objects(tmp_path, base, additions, at="t0")
-    saved = load_objects(tmp_path)
-    assert saved.face("Rail_bracket").photo == ("ZBOXL12",)
-    assert saved.edits[-1]["op"] == "create from photogrammetry names"
-    assert not name_proposal(tmp_path, saved, rules)[0].objects
-
-
 # ---------------------------------------------------------------------- matches: by hand, kept
 
 
@@ -319,10 +293,9 @@ def _wait(qapp, cond, timeout=30.0):
 
 
 def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
-    from PySide6.QtWidgets import QInputDialog, QPushButton
+    from PySide6.QtWidgets import QInputDialog
 
     from cloudet.app2.name_rules_dialog import NameRulesDialog
-    from cloudet.app2.objects_tab import CreateObjectsDialog
     from cloudet.project import load_settings
 
     w = window
@@ -353,22 +326,21 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
 
     def set_rules(dlg):
         assert isinstance(dlg, NameRulesDialog)
-        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Load example").click()
+        dlg.example_button.click()
+        assert dlg.preview_table.rowCount()
         dlg.accept()
         return dlg.result()
 
     w.run_dialog = set_rules
-    w.edit_name_rules()
-    assert load_settings(w.project_root).name_rules.symbols["SQ"].object_name == "FRAME"
+    w.edit_name_rules(names_first=True)
+    assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_root).name_rules.objects)
     assert tab.create_btn.isEnabled()
-    seen = []
-    w.run_dialog = lambda dlg: (seen.append(dlg.table.rowCount()) or 1) if isinstance(dlg, CreateObjectsDialog) else 0
-    tab.create_btn.click()
-    assert seen and load_objects(w.project_root).face("Rail_bracket").photo == photos
-    _wait(qapp, lambda: tab.worker is None and ("face", "B1_D2") in tab.items)
+    assert load_objects(w.project_root).face("Rail_bracket").photo == photos
+    _wait(qapp, lambda: tab.worker is None and ("face", "B1_D") in tab.items)
     objs = load_objects(w.project_root)
-    assert {f.name for f in objs.object("B1").faces} == {"Block One downstream 1", "Block One downstream 2"}
-    assert objs.face("B1_D2").photo == ("ZBL1D21", "ZBL1D22", "ZBL1D23", "ZBL1D24")
+    assert {f.name for f in objs.object("B1").faces} == {"Block One downstream", "Block One downstream flange"}
+    assert objs.face_of_photo("ZBL1D21").name == "Block One downstream flange"
+    assert objs.face_of_photo("ZBL1D23").name == "Block One downstream"
     w.run_dialog = _answer(text="BOX inside")
     tab.ask_rename("face", "BOX_L", "BOX left")
     assert load_objects(w.project_root).face("BOX_L").name == "BOX inside"
@@ -713,24 +685,26 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
 
     dlg = NameRulesDialog(None, CloudetSettings(name_rules=example_name_rules()),
                           ["ZBL1D21", "ZBL1-D21"], names_first=True)
-    assert dlg.preview_table.item(0, 1).text() == "Block One"
-    dlg.pattern.setText("Z-{face}{num}")
-    dlg.pattern.setCursorPosition(1)
+    assert dlg.preview_table.item(0, 1).text() == "Block One › downstream flange"
+    dlg.pattern.setPlainText("Z-{face}{num}")
+    cursor = dlg.pattern.textCursor()
+    cursor.setPosition(1)
+    dlg.pattern.setTextCursor(cursor)
     dlg.token_buttons["sym"].click()
-    assert dlg.pattern.text() == "Z{sym}-{face}{num}"
-    _wait(qapp, lambda: dlg.preview_table.item(1, 1).text() == "Block One")
-    assert dlg.preview_table.item(1, 2).text() == "downstream 2"
-    assert dlg.preview_table.item(1, 3).text() == "1"
+    assert dlg.pattern.toPlainText() == "Z{sym}-{face}{num}"
+    _wait(qapp, lambda: dlg.preview_table.item(1, 1).text() == "Block One › downstream flange")
+    assert dlg.preview_table.item(1, 2).text() == "21"
+    assert dlg.preview_table.item(1, 3).text() == "rule"
     assert dlg.token_buttons["sym"].isEnabled()
     dlg.token_buttons["sym"].click()
     dlg.accept()
     assert dlg.result() != QDialog.Accepted
     assert "more than once" in dlg.pattern_error.text()
     for pattern, error in (("Z{symbol}", "Unknown"), ("Z{face}{num}", "must include")):
-        dlg.pattern.setText(pattern)
+        dlg.pattern.setPlainText(pattern)
         dlg.accept()
         assert dlg.result() != QDialog.Accepted and error in dlg.pattern_error.text()
-    dlg.pattern.setText("Z{sym}-{face}{num}")
+    dlg.pattern.setPlainText("Z{sym}-{face}{num}")
     pick_editor, pick_default = dlg.numbers[("rules", "pick_angle_mrad")]
     assert pick_editor.value() == pick_default == 2.0
     pick_editor.setValue(2.75)

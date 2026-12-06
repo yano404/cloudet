@@ -6,13 +6,13 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.app2.objects_ops import edit_objects, name_proposal
+from cloudet.app2.objects_ops import apply_marker_rows, edit_objects, marker_rows
 from cloudet.app2.position_ops import edit_position
 from cloudet.objects.model import Objects, load_objects
 from cloudet.objects.names import example_name_rules
 from cloudet.objects.position_migration import migrate_positions
 from cloudet.objects.solutions import input_versions
-from cloudet.project.name_rules import NameRules, PATTERN, SymbolRule
+from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.project.rules import RuleValues
 from cloudet.project.store import CloudetSettings, RegistrationParams, load_settings, save_settings
 from cloudet.registration.adjust import PairEdge, adjust
@@ -61,25 +61,60 @@ def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
         np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
 
 
-def test_name_forms_ambiguity_and_three_table_migration(tmp_path):
-    (tmp_path / "settings.json").write_text(json.dumps({"name_rules": {
-        "symbols": {"B1": "Block One", "BOX": "BOX", "FRAME": "FRAME"}, "directions": {"D": "downstream", "L": "left"},
-        "aliases": {"SQ": "FRAME"}}}))
+def test_reading_old_rules_copies_letters_and_drops_digit_limits(tmp_path):
+    original = {"name_rules": {
+        "symbols": {"B1": {"object_name": "Block One", "face_digits": 1, "num_digits_min": 1,
+                            "num_digits_max": 1, "num_min": 1, "num_max": 9},
+                    "BOX": "BOX", "FRAME": "FRAME"},
+        "directions": {"D": "downstream", "L": "left"},
+        "aliases": {"SQ": "FRAME"}, "pattern": PATTERN}}
+    (tmp_path / "settings.json").write_text(json.dumps(original))
     settings = load_settings(tmp_path)
-    assert settings.name_rules.symbols["SQ"].object_name == "FRAME"
-    for name, expected in (("ZBL1D21", ("Block One", "downstream 2", 1)), ("ZBOXL12", ("BOX", "left", 12))):
-        match, issue = settings.name_rules.interpret(name)
+    rules = settings.name_rules
+    assert next(o for o in rules.objects if o.name == "FRAME").symbols == ("SQ", "FRAME")
+    assert "common Letter" in rules.migration and "Dropped Face digits" in rules.migration
+    for name, expected in (("ZBL1D21981", ("Block One", "downstream", 21981)), ("ZBOXD12", ("BOX", "downstream", 12))):
+        match, issue = rules.interpret(name)
         assert (match.object_name, match.face_name, match.marker) == expected and not issue
     save_settings(tmp_path, settings)
-    assert "aliases" not in json.loads((tmp_path / "settings.json").read_text())["name_rules"]
+    document = json.loads((tmp_path / "settings.json").read_text())["name_rules"]
+    assert "directions" not in document and "face_digits" not in json.dumps(document)
+    assert load_settings(tmp_path).name_rules == rules
 
-    rules = NameRules({"A": (SymbolRule("First", face_digits=1), SymbolRule("Second"))}, {"L": "left"}, PATTERN)
-    assert rules.interpret("ZAL12")[1].startswith("ambiguous")
-    assert "no configured symbol" in rules.interpret("ZUNKL1")[1]
-    assert rules.interpret("ZAL1234")[1] == "wrong form"
-    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZAL12", (0, 0, 0)), PhotoPoint("ZUNKL1", (1, 0, 0))]))
-    proposed, notices = name_proposal(tmp_path, Objects(), rules)
-    assert not proposed.objects and len(notices) == 2
+
+def test_layout_examples_and_unread_names():
+    rules = example_name_rules()
+    examples = {"ZBL1D21": ("Block One", "downstream flange", 21),
+                "ZBL1D25": ("Block One", "downstream", 25),
+                "ZPN1L17": ("Panel One", "left plate", 17)}
+    for name, expected in examples.items():
+        match, issue = rules.interpret(name)
+        assert (match.object_name, match.face_name, match.marker) == expected and not issue
+    assert rules.interpret("ZMG21") == (None, "no object with {sym} MG")
+    assert rules.interpret("ZBL1X3") == (None, "Block One has no face with {face} X")
+
+
+def test_overlapping_ranges_flag_the_marker_and_apply_only_fills_empty_rows(tmp_path):
+    rules = NameRules((ObjectRule("Block One", ("B1",), (
+        FaceRule("downstream", "D"), FaceRule("flange", "D", "21–24"), FaceRule("bracket", "D", "22, 29"),
+    )),), PATTERN)
+    names = ("ZBL1D21", "ZBL1D22", "ZBL1D25", "ZBL1D26")
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
+    edit_objects(tmp_path, "new object", "B1", "Block One")
+    edit_objects(tmp_path, "new face", "B1", "downstream")
+    edit_objects(tmp_path, "new face", "B1", "hand-picked")
+    edit_objects(tmp_path, "move photo", ("ZBL1D21",), "hand-picked")
+    rows = marker_rows(rules, names, load_objects(tmp_path))
+    assert rows[0].source == "hand" and "flange" in rows[0].note
+    assert rows[1].problem == "two faces" and not rows[1].suggestion
+    # A human edit after the preview is protected too.
+    edit_objects(tmp_path, "move photo", ("ZBL1D26",), "hand-picked")
+    assert apply_marker_rows(tmp_path, rows) == 1
+    saved = load_objects(tmp_path)
+    assert saved.face("hand-picked").photo == ("ZBL1D21", "ZBL1D26")
+    assert saved.face("downstream").photo == ("ZBL1D25",)
+    assert saved.face_of_photo("ZBL1D22") is None
+    assert apply_marker_rows(tmp_path, rows) == 0
 
 
 def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
@@ -99,7 +134,7 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
 @pytest.mark.parametrize(("pattern", "point"), [
     ("Z{sym}{face}{num}", "ZBL1D21"),
     ("Z{sym}-{face}{num}", "ZBL1-D21"),
-    ("P[{num}].{face}+{sym}$", "P[1].D2+B1$"),
+    ("P[{num}].{face}+{sym}$", "P[21].D+B1$"),
 ])
 def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, pattern, point):
     rules = replace(example_name_rules(), pattern=pattern)
@@ -108,16 +143,17 @@ def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, patter
     assert rules.pattern == pattern
     match, problem = rules.interpret(point)
     assert not problem
-    assert (match.object_name, match.face_name, match.marker) == ("Block One", "downstream 2", 1)
+    assert (match.object_name, match.face_name, match.marker) == ("Block One", "downstream flange", 21)
     if pattern.startswith("P"):
-        assert rules.interpret("P[1]xD2+B1$")[0] is None
+        assert rules.interpret("P[21]xD+B1$")[0] is None
 
 
 def test_only_the_symbol_is_required_and_points_keep_their_unassigned_face(tmp_path):
-    rules = NameRules({"BOX": SymbolRule("BOX")}, pattern="Z{sym}")
+    rules = NameRules((ObjectRule("BOX", ("BOX",)),), pattern="Z{sym}")
     match, problem = rules.interpret("ZBOX")
     assert not problem and match.object_name == "BOX"
     assert match.face_name is None and match.marker is None
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZBOX", (0, 0, 0))]))
-    proposed, _ = name_proposal(tmp_path, Objects(), rules)
-    assert len(proposed.objects) == 1 and proposed.objects[0].faces == []
+    rows = marker_rows(rules, ["ZBOX"], Objects())
+    assert rows[0].target == "BOX" and apply_marker_rows(tmp_path, rows) == 0
+    assert load_objects(tmp_path) is None

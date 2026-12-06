@@ -581,6 +581,8 @@ class NewWindow(QMainWindow):
 
     def edit_name_rules(self, *, names_first=False) -> None:
         from cloudet.app2.name_rules_dialog import NameRulesDialog
+        from cloudet.app2.objects_ops import apply_marker_rows
+        from cloudet.objects.model import load_objects
         from cloudet.project.store import load_settings, save_settings_changes
         from cloudet.registration.photogrammetry import load_photogrammetry
 
@@ -589,13 +591,19 @@ class NewWindow(QMainWindow):
         before = load_settings(self.project_root, warn=self.status)
         photo = load_photogrammetry(self.project_root)
         dlg = NameRulesDialog(self, before, [p.name for p in photo.points] if photo else [],
-                              names_first=names_first)
-        if self.run_dialog(dlg) != QDialog.Accepted or dlg.settings == before:
+                              objects=load_objects(self.project_root), names_first=names_first)
+        if self.run_dialog(dlg) != QDialog.Accepted:
             return
-        self.settings = save_settings_changes(self.project_root, before, dlg.settings, warn=self.status)
+        names = dlg.tabs.currentIndex() == 1
+        if dlg.settings != before or (names and before.name_rules.migration):
+            self.settings = save_settings_changes(self.project_root, before, dlg.settings, warn=self.status)
+        count = apply_marker_rows(self.project_root, dlg.rows_to_apply) if dlg.rows_to_apply else 0
         self.objects_tab.update_create_button()
         self.inputs_changed()
-        self.status("Rules & values saved (settings.json)")
+        if names:
+            self.status(f"{count} empty marker rows filled · existing assignments kept")
+        else:
+            self.status("Rules & values saved (settings.json)")
 
     def set_registration_settings(self, changes: dict) -> None:
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is

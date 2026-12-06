@@ -122,7 +122,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         """Every dialog opened; the ones that make something to touch next accepted, the others closed."""
         opened.append(type(dlg).__name__)
         title = dlg.windowTitle()
-        if type(dlg).__name__ == "CreateObjectsDialog" or title.startswith("Save"):
+        if type(dlg).__name__ == "NameRulesDialog":
+            dlg.example_button.click()
+            dlg.accept()
+            return dlg.result()
+        if title.startswith("Save"):
             if hasattr(dlg, "setTextValue"):
                 dlg.setTextValue(f"s{len(opened)}")
             return QDialog.Accepted
@@ -130,6 +134,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
 
     w.run_dialog = answer
     w.ask_open_file = lambda *a: ""
+    w.ask_open_files = lambda *a: []
     _settle(qapp, w)
 
     def press_summary(skip=()):
@@ -142,8 +147,9 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     # make the things to touch: the objects, an adjustment saved
     w.tabs.setCurrentWidget(w.objects_tab.page)
     _settle(qapp, w)
-    if w.objects_tab.create_btn.isVisibleTo(w):
-        w.objects_tab.create_btn.click()
+    names_button = w.objects_tab.create_btn if w.objects_tab.create_btn.isEnabled() else w.objects_tab.set_rules_btn
+    if names_button.isVisibleTo(w):
+        names_button.click()
         _settle(qapp, w)
     press_summary()  # Adjust, then Save … (accepted): a saved solution shown
     press_summary(skip=("Adjust",))  # Check, Compare on it
