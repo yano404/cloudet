@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.objects.names import example_name_rules
-from cloudet.project.name_rules import NameRules, PATTERN, SymbolRule
+from cloudet.project.name_rules import NameRules, PATTERN, SymbolRule, pattern_parts
 from cloudet.project.rules import RuleValues
 from cloudet.project.store import RegistrationParams
 
@@ -47,7 +47,6 @@ class NameRulesDialog(QDialog):
         self.resize(900, 650)
         self.settings = settings
         self.photo_names = photo_names
-        self.tokens = set()
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
@@ -110,23 +109,24 @@ class NameRulesDialog(QDialog):
         self.tabs.addTab(page, "Name rules")
         row = QHBoxLayout()
         row.addWidget(QLabel("Name pattern"))
-        self.literal = QLineEdit("Z")
-        self.literal.setReadOnly(True)
-        self.literal.setMaximumWidth(42)
-        row.addWidget(self.literal)
-        self.chips, self.token_buttons = {}, {}
+        self.pattern = QLineEdit()
+        self.pattern.setPlaceholderText(PATTERN)
+        row.addWidget(self.pattern, 1)
+        self.token_buttons = {}
         for token, caption in (("sym", "symbol"), ("face", "face"), ("num", "number")):
-            chip = QLabel("{" + token + "}")
-            chip.setStyleSheet("background: #dbeafe; color: #1e3a5f; border-radius: 4px; padding: 3px")
-            row.addWidget(chip)
-            self.chips[token] = chip
             button = QPushButton("＋ " + caption)
             button.clicked.connect(lambda _=False, token=token: self.add_token(token))
             self.token_buttons[token] = button
-        row.addStretch()
-        for button in self.token_buttons.values():
             row.addWidget(button)
         box.addLayout(row)
+        self.pattern_error = QLabel()
+        self.pattern_error.setTextFormat(Qt.PlainText)
+        self.pattern_error.setWordWrap(True)
+        box.addWidget(self.pattern_error)
+        guide = QLabel("sym → object · face → face · num → marker number. "
+                       "Set the length of face and num for each symbol below.")
+        guide.setWordWrap(True)
+        box.addWidget(guide)
         box.addWidget(QLabel("Symbol → object · face form · marker number"))
         self.symbols = self._table(["Symbol", "Object", "Face digits¹", "Min digits", "Max digits",
                                     "Min value", "Max value"])
@@ -154,6 +154,7 @@ class NameRulesDialog(QDialog):
         box.addWidget(self.preview_table, 2)
         self.preview_timer = QTimer(self, singleShot=True, interval=50)
         self.preview_timer.timeout.connect(self.preview)
+        self.pattern.textChanged.connect(self.preview_timer.start)
         for table in (self.symbols, self.directions):
             table.itemChanged.connect(self.preview_timer.start)
         self.fill(rules)
@@ -165,14 +166,8 @@ class NameRulesDialog(QDialog):
         self.preview()
 
     def add_token(self, token):
-        self.tokens.add(token)
-        self._show_tokens()
-        self.preview()
-
-    def _show_tokens(self):
-        for token, chip in self.chips.items():
-            chip.setVisible(token in self.tokens)
-            self.token_buttons[token].setEnabled(token not in self.tokens)
+        self.pattern.insert("{" + token + "}")
+        self.pattern.setFocus()
 
     @staticmethod
     def _fill(table, rows):
@@ -182,8 +177,7 @@ class NameRulesDialog(QDialog):
                 table.setItem(i, j, _item("" if value is None else value))
 
     def fill(self, rules):
-        self.tokens = set(self.chips) if rules.pattern == PATTERN else set()
-        self._show_tokens()
+        self.pattern.setText(rules.pattern)
         self._fill(self.symbols, [(sym, r.object_name, r.face_digits, r.num_digits_min, r.num_digits_max,
                                    r.num_min, r.num_max) for sym, r in rules.symbol_rows()])
         self._fill(self.directions, list(rules.directions.items()))
@@ -199,21 +193,29 @@ class NameRulesDialog(QDialog):
     def read_names(self):
         import re
 
+        pattern = self.pattern.text()
+        symbol_rows = list(self._rows(self.symbols))
+        direction_rows = list(self._rows(self.directions))
+        try:
+            if pattern or symbol_rows or direction_rows or self.settings.name_rules.pattern:
+                pattern_parts(pattern)
+        except ValueError as e:
+            self.pattern_error.setText(str(e))
+            raise
+        self.pattern_error.clear()
         symbols, directions = {}, {}
-        for symbol, label, face, lo, hi, minimum, maximum in self._rows(self.symbols):
+        for symbol, label, face, lo, hi, minimum, maximum in symbol_rows:
             if not re.fullmatch(r"[A-Z][A-Z0-9]*", symbol):
                 raise ValueError("Symbol codes use capitals and digits.")
             rule = SymbolRule(label, int(face or 0), int(lo or 1), int(hi or lo or 1),
                               int(minimum) if minimum else None, int(maximum) if maximum else None)
             symbols.setdefault(symbol, []).append(rule)
-        for letter, label in self._rows(self.directions):
+        for letter, label in direction_rows:
             if not re.fullmatch("[A-Z]", letter) or not label or letter in directions:
                 raise ValueError("Each face letter must be a unique capital with a name.")
             directions[letter] = label
-        if self.tokens and self.tokens != set(self.chips):
-            raise ValueError("Add symbol, face and number to complete the pattern.")
         return NameRules({key: rows[0] if len(rows) == 1 else tuple(rows) for key, rows in symbols.items()},
-                         directions, PATTERN if self.tokens else "")
+                         directions, pattern)
 
     def preview(self):
         self.preview_table.setRowCount(0)
@@ -226,7 +228,8 @@ class NameRulesDialog(QDialog):
         flagged = 0
         for i, name in enumerate(self.photo_names):
             match, problem = rules.interpret(name)
-            values = (name, match.object_name, match.face_name, match.marker) if match else (name, problem, "", "")
+            values = ((name, match.object_name, match.face_name or "—", match.marker if match.marker is not None else "—")
+                      if match else (name, problem, "", ""))
             flagged += bool(problem)
             for j, value in enumerate(values):
                 item = _item(value, editable=False)

@@ -42,7 +42,7 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
     from cloudet.registration.photogrammetry import load_photogrammetry
 
     if not rules.configured:
-        raise ValueError("Set symbol and face direction rules in Rules & values first.")
+        raise ValueError("Set the name pattern and rules in Rules & values first.")
     photo = load_photogrammetry(root)
     assigned = {name for _, face in base.faces() for name in face.photo}
     by_face = {}
@@ -54,7 +54,7 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
         if match is None:
             notes.append(f"{point.name}: {problem}")
             continue
-        key = (match.object_name, match.face_name)
+        key = (match.object_name, match.face_name or "")
         by_face.setdefault(key, []).append((match, point))
 
     result = Objects()
@@ -72,7 +72,7 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
         name = f"{object_name} {face_label}"
         _, _, face_number = face_label.rpartition(" ")
         fid = f"{symbol}_{direction}" + (face_number if face_number.isdecimal() else "")
-        if name.casefold() in used_faces or fid.casefold() in face_ids:
+        if face_label and (name.casefold() in used_faces or fid.casefold() in face_ids):
             notes.append(f"{name}: face already exists")
             continue
         if object_name not in added:
@@ -80,6 +80,8 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
             result.objects.append(added[object_name])
             used_ids.add(symbol.casefold())
             used_objects.add(object_name.casefold())
+        if not face_label:
+            continue
         used_faces.add(name.casefold())
         face_ids.add(fid.casefold())
         ordered = sorted((p for _, p in points), key=lambda p: (len(p.name), p.name))
@@ -94,9 +96,14 @@ def name_proposal(root: str | Path, base: Objects, rules, *, at: str | None = No
 
 def proposal_rows(objs: Objects) -> list[tuple[str, str, str]]:
     proposals = {p["face"]: p for p in objs.proposals}
-    return [(f"{o.name} › {f.name}", str(len(f.photo)),
-             proposal_text(proposals[f.id]) if f.id in proposals else "")
-            for o, f in objs.faces()]
+    rows = []
+    for obj in objs.objects:
+        if not obj.faces:
+            rows.append((obj.name, "0", "The pattern identifies the object. Choose faces for its points by hand."))
+        for face in obj.faces:
+            note = proposal_text(proposals[face.id]) if face.id in proposals else ""
+            rows.append((f"{obj.name} › {face.name}", str(len(face.photo)), note))
+    return rows
 
 
 def create_objects(root: str | Path, base: Objects, additions: Objects, *, at: str | None = None) -> Objects:

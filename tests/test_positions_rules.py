@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from cloudet.app2.objects_ops import edit_objects, name_proposal
 from cloudet.app2.position_ops import edit_position
@@ -93,3 +94,30 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
     save_settings(tmp_path, replace(settings, rules=replace(settings.rules, strong_p=.006, same_plane_deg=5)))
     assert load_settings(tmp_path).rules.test_level(.005) == "strong"
     assert load_objects(tmp_path) == original and load_markers(tmp_path).observations == obs.observations
+
+
+@pytest.mark.parametrize(("pattern", "point"), [
+    ("Z{sym}{face}{num}", "ZBL1D21"),
+    ("Z{sym}-{face}{num}", "ZBL1-D21"),
+    ("P[{num}].{face}+{sym}$", "P[1].D2+B1$"),
+])
+def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, pattern, point):
+    rules = replace(example_name_rules(), pattern=pattern)
+    save_settings(tmp_path, CloudetSettings(name_rules=rules))
+    rules = load_settings(tmp_path).name_rules
+    assert rules.pattern == pattern
+    match, problem = rules.interpret(point)
+    assert not problem
+    assert (match.object_name, match.face_name, match.marker) == ("Block One", "downstream 2", 1)
+    if pattern.startswith("P"):
+        assert rules.interpret("P[1]xD2+B1$")[0] is None
+
+
+def test_only_the_symbol_is_required_and_points_keep_their_unassigned_face(tmp_path):
+    rules = NameRules({"BOX": SymbolRule("BOX")}, pattern="Z{sym}")
+    match, problem = rules.interpret("ZBOX")
+    assert not problem and match.object_name == "BOX"
+    assert match.face_name is None and match.marker is None
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZBOX", (0, 0, 0))]))
+    proposed, _ = name_proposal(tmp_path, Objects(), rules)
+    assert len(proposed.objects) == 1 and proposed.objects[0].faces == []

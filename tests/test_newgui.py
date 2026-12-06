@@ -702,3 +702,40 @@ def test_the_review_s_figures_fit_the_review_dock_without_scrolling(window, qapp
     w.reset_layout()
     qapp.processEvents()
     assert split.orientation() == Qt.Horizontal
+
+
+def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
+    from PySide6.QtWidgets import QDialog
+
+    from cloudet.app2.name_rules_dialog import NameRulesDialog
+    from cloudet.objects.names import example_name_rules
+    from cloudet.project.store import CloudetSettings
+
+    dlg = NameRulesDialog(None, CloudetSettings(name_rules=example_name_rules()),
+                          ["ZBL1D21", "ZBL1-D21"], names_first=True)
+    assert dlg.preview_table.item(0, 1).text() == "Block One"
+    dlg.pattern.setText("Z-{face}{num}")
+    dlg.pattern.setCursorPosition(1)
+    dlg.token_buttons["sym"].click()
+    assert dlg.pattern.text() == "Z{sym}-{face}{num}"
+    _wait(qapp, lambda: dlg.preview_table.item(1, 1).text() == "Block One")
+    assert dlg.preview_table.item(1, 2).text() == "downstream 2"
+    assert dlg.preview_table.item(1, 3).text() == "1"
+    assert dlg.token_buttons["sym"].isEnabled()
+    dlg.token_buttons["sym"].click()
+    dlg.accept()
+    assert dlg.result() != QDialog.Accepted
+    assert "more than once" in dlg.pattern_error.text()
+    for pattern, error in (("Z{symbol}", "Unknown"), ("Z{face}{num}", "must include")):
+        dlg.pattern.setText(pattern)
+        dlg.accept()
+        assert dlg.result() != QDialog.Accepted and error in dlg.pattern_error.text()
+    dlg.pattern.setText("Z{sym}-{face}{num}")
+    pick_editor, pick_default = dlg.numbers[("rules", "pick_angle_mrad")]
+    assert pick_editor.value() == pick_default == 2.0
+    pick_editor.setValue(2.75)
+    dlg.accept()
+    assert dlg.result() == QDialog.Accepted and not dlg.pattern_error.text()
+    assert dlg.settings.name_rules.pattern == "Z{sym}-{face}{num}"
+    assert dlg.settings.rules.pick_angle_mrad == 2.75
+    assert dlg.settings.rules.same_plane_deg == dlg.settings.rules.circle_plane_deg == 10
