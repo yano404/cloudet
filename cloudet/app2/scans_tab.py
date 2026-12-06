@@ -275,8 +275,10 @@ class ScansTab:
             text.append("History: " + "<br>".join(escape(entry) for entry in history.splitlines()[-3:]))
         pc = self.win.precheck_result
         pose = next((r for r in pc.scans if r.scan in {s.id for s in members}), None) if pc and pc.ok else None
-        if pose is not None:
+        if pose is not None and pose.t_std_um is not None:
             text.append(f"1σ at the centre: {pose.t_std_um:.0f} µm (Pre-check)")
+        elif pose is not None:
+            text.append(f"1σ at the centre: — ({escape(pose.scan)} is the fixed frame)")
         buttons = [("Change scans…", lambda: self.change_scans(pid), "Choose which scans measured here"),
                    ("Change cones…", lambda: self.change_cones(pid), "Choose a cone file to move")] if pos else []
         self.win.set_card("<br>".join(part for part in text if part), buttons, tip=history)
