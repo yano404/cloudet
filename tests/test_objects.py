@@ -135,9 +135,15 @@ def test_where_a_p_goes_rules_1_to_4_and_the_notices():
     r = route_pick(objs, _plane_pick("s6", range(5), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0),
                                      photo=("ZBOXL11", "ZBOXL12")), geoms)
     assert (r.face, r.rule) == ("BOX_L", 2) and not r.notices
-    # 3: no sticker inside, but it lies on BOX_L (within 3 mm and 10°, its extent meeting the face's)
-    r = route_pick(objs, _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, 0.05)), geoms)
+    # 3: no sticker inside, but it lies on BOX_L within 3 mm and 2 mrad.
+    r = route_pick(objs, _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, np.tan(.0019))), geoms)
     assert (r.face, r.rule) == ("BOX_L", 3)
+    from cloudet.project.rules import RuleValues
+
+    just_outside = _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, np.tan(.0021)))
+    assert route_pick(objs, just_outside, geoms).rule == 4
+    assert route_pick(objs, just_outside, geoms, values=RuleValues(same_plane_deg=20)).rule == 4
+    assert route_pick(objs, just_outside, geoms, values=RuleValues(pick_angle_mrad=3)).rule == 3
     # … not 3 when 4 mm off, or 12° off, or beside it on the same plane
     assert route_pick(objs, _plane_pick("s7", [1], (4.0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0)), geoms).rule == 4
     tilt = np.array([1.0, 0.0, np.tan(np.radians(12))])

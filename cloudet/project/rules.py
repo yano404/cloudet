@@ -12,6 +12,7 @@ CIRCLE_PLANE_MM = 3.0
 CIRCLE_PLANE_DEG = 10.0
 SAME_PLANE_MM = 3.0
 SAME_PLANE_DEG = 10.0
+PICK_ANGLE_MRAD = 2.0
 STEP_PARALLEL_DEG = 1.0
 STEP_PLANE_MM = 1.0
 STEP_LINE_MM = 2.0
@@ -26,6 +27,7 @@ class RuleValues:
     circle_plane_deg: float = CIRCLE_PLANE_DEG
     same_plane_mm: float = SAME_PLANE_MM
     same_plane_deg: float = SAME_PLANE_DEG
+    pick_angle_mrad: float = PICK_ANGLE_MRAD
     step_parallel_deg: float = STEP_PARALLEL_DEG
     step_plane_mm: float = STEP_PLANE_MM
     step_line_mm: float = STEP_LINE_MM

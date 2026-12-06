@@ -1,6 +1,7 @@
 """Project Rules & values and the photogrammetry name preview."""
 
 from dataclasses import replace
+from math import pi
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor
@@ -27,7 +28,8 @@ VALUES = (
     ("rules", "circle_plane_mm", "Sticker on plane (mm)", "Mark faces", 3),
     ("rules", "circle_plane_deg", "Sticker on plane (°)", "Mark faces", 3),
     ("rules", "same_plane_mm", "Same face (mm)", "Pick and Review", 3),
-    ("rules", "same_plane_deg", "Same face (°)", "Pick and Review", 3),
+    ("rules", "same_plane_deg", "Same face (°)", "Review", 3),
+    ("rules", "pick_angle_mrad", "Pick angle (mrad)", "Measure pick routing", 3),
 )
 
 
@@ -76,7 +78,8 @@ class NameRulesDialog(QDialog):
                 table.setItem(i, col, _item(text, editable=False))
             editor = QDoubleSpinBox()
             editor.setDecimals(decimals)
-            editor.setRange(0, 1 if key.endswith("_p") else 180 if key.endswith("_deg") else 10**8)
+            limit = 1 if key.endswith("_p") else 180 if key.endswith("_deg") else 10**8
+            editor.setRange(0, pi * 500 if key == "pick_angle_mrad" else limit)
             editor.setValue(getattr(getattr(settings, section), key))
             table.setCellWidget(i, 1, editor)
             self.numbers[section, key] = editor, default

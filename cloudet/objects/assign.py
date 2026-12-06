@@ -3,7 +3,7 @@
 - :func:`assign_mark_faces` reads the saved choice of object face for each Mark plane.
   :func:`assign_mark_faces_from_stickers` supplies the legacy browser's sticker-based suggestions.
 - :func:`route_pick` — where a Measure P goes (layout design M1): 1 the face selected (Add mode); 2 the one face the
-  stickers inside its range point to; 3 an existing face it overlaps in the registered frame (3 mm, 10°); 4 a new
+  stickers inside its range point to; 3 an existing face it overlaps in the registered frame (3 mm, 2 mrad); 4 a new
   face (Unassigned). When 2–4 disagree with the person's choice they are said, not followed; stickers pointing to
   two faces: not added, said.
 - :func:`add_pick` — a pick joined to its face: one source per face and scan, the union of the vertex numbers
@@ -22,7 +22,7 @@ from cloudet.objects.model import Face, Objects, Source, now
 __all__ = ["FaceGeom", "MarkFace", "MarkAssignment", "PickInfo", "Routing", "add_pick", "assign_mark_faces",
            "face_geom", "route_pick", "OVERLAP_MM", "OVERLAP_DEG"]
 
-from cloudet.project.rules import SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
+from cloudet.project.rules import PICK_ANGLE_MRAD, SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
 
 
 # ---------------------------------------------------------------------- Mark faces
@@ -186,10 +186,13 @@ def overlaps(g: FaceGeom, normal: np.ndarray, P: np.ndarray, *, tol_mm: float = 
 
 
 def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None = None,
-               tol_mm: float = OVERLAP_MM, tol_deg: float = OVERLAP_DEG, values=None) -> Routing:
+               tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None) -> Routing:
     """Where ``pick`` goes (rules 1–4, see the module docstring). ``geoms``: face id -> FaceGeom (registered)."""
     if values is not None:
-        tol_mm, tol_deg = values.same_plane_mm, values.same_plane_deg
+        tol_mm = values.same_plane_mm
+    if tol_deg is None:
+        angle_mrad = PICK_ANGLE_MRAD if values is None else values.pick_angle_mrad
+        tol_deg = float(np.degrees(angle_mrad * 1e-3))
     by_face = {}
     for n in pick.photo:
         f = objs.face_of_photo(n)
@@ -214,7 +217,7 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
         elif by_face and next(iter(by_face)) != add_to:
             r.notices.append(f"the stickers in the range point to {stickers}, not {add_to}")
         elif not by_face and over and over[0][2] != add_to:
-            r.notices.append(f"it overlaps {over[0][2]} ({over[0][0]:.1f} mm, {over[0][1]:.1f}°), not {add_to}")
+            r.notices.append(f"it overlaps {over[0][2]} ({over[0][0]:.1f} mm, {np.radians(over[0][1]) * 1000:.2f} mrad), not {add_to}")
         return r
     if two:
         return Routing(None, "refused", f"the stickers in the range point to two faces: {stickers}; not added")
@@ -222,11 +225,11 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
         fid, ns = next(iter(by_face.items()))
         r = Routing(fid, 2, f"{len(ns)} sticker(s) in the range are on {fid} ({', '.join(ns)})")
         if over and over[0][2] != fid:
-            r.notices.append(f"it also overlaps {over[0][2]} ({over[0][0]:.1f} mm, {over[0][1]:.1f}°)")
+            r.notices.append(f"it also overlaps {over[0][2]} ({over[0][0]:.1f} mm, {np.radians(over[0][1]) * 1000:.2f} mrad)")
         return r
     if over:
         d, a, fid = over[0]
-        r = Routing(fid, 3, f"it overlaps {fid} in the registered frame ({d:.1f} mm, {a:.1f}°)")
+        r = Routing(fid, 3, f"it overlaps {fid} in the registered frame ({d:.1f} mm, {np.radians(a) * 1000:.2f} mrad)")
         if len(over) > 1:
             r.notices.append("it overlaps " + ", ".join(f"{x[2]} ({x[0]:.1f} mm)" for x in over[1:]) + " too")
         return r
