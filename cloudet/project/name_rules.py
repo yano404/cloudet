@@ -1,6 +1,6 @@
 """Project rules for the single photogrammetry name pattern."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 import re
 
@@ -96,46 +96,13 @@ class NameMatch:
 class NameRules:
     objects: tuple[ObjectRule, ...] = ()
     pattern: str = ""
-    migration: str = field(default="", compare=False)
 
     @classmethod
     def from_document(cls, doc):
-        if "objects" in doc:
-            objects = tuple(ObjectRule(o["name"], tuple(o["symbols"]),
-                                       tuple(FaceRule(**f) for f in o.get("faces", ())))
-                            for o in doc["objects"])
-            return cls(objects, doc.get("pattern", ""), doc.get("migration", ""))
-
-        symbols = doc.get("symbols", {})
-        directions = doc.get("directions", {})
-        aliases = doc.get("aliases", {})
-        if not (symbols or directions or aliases):
-            return cls(pattern=doc.get("pattern", ""))
-        by_symbol = {}
-        discarded = False
-        for symbol, raw in symbols.items():
-            variants = raw if isinstance(raw, list) else [raw]
-            by_symbol[symbol] = tuple(row["object_name"] if isinstance(row, dict) else row for row in variants)
-            discarded |= any(isinstance(row, dict) for row in variants)
-        for alias, original in aliases.items():
-            by_symbol[alias] = by_symbol.get(original, (original,))
-        grouped = {}
-        for symbol, names in by_symbol.items():
-            for name in names:
-                grouped.setdefault(name, set()).add(symbol)
-        faces = tuple(FaceRule(name, letter) for letter, name in directions.items())
-        objects = tuple(ObjectRule(name, tuple(sorted(codes)), faces) for name, codes in grouped.items())
-        notes = []
-        if directions:
-            notes.append("Copied the old common Letter → face table to each object as rest rows.")
-        if discarded:
-            notes.append("Dropped Face digits and marker digit/value limits. The marker number is now all its digits.")
-        if aliases:
-            notes.append("Moved aliases to their objects' symbol lists.")
-        if not objects:
-            notes.append("There were no objects to receive the old face rules.")
-        notes.append("Saved objects, faces and marker assignments were kept.")
-        return cls(objects, doc.get("pattern", PATTERN if objects else ""), " ".join(notes))
+        objects = tuple(ObjectRule(o["name"], tuple(o["symbols"]),
+                                   tuple(FaceRule(**f) for f in o.get("faces", ())))
+                        for o in doc.get("objects", ()))
+        return cls(objects, doc.get("pattern", ""))
 
     @property
     def configured(self):
@@ -196,3 +163,20 @@ def _expression(parts, symbol):
         "num": r"(?P<num>[0-9]+)",
     }
     return re.compile("".join(fields[token] if token is not None else re.escape(text) for token, text in parts))
+
+
+def example_name_rules():
+    """The editable example offered by R10b's Load example button."""
+    faces = tuple(FaceRule(name, letter) for letter, name in (
+        ("L", "left"), ("R", "right"), ("T", "top"), ("U", "upstream"), ("D", "downstream"), ("B", "bottom"),
+    ))
+    examples = (
+        ("COVER", ("COVER",)), ("BASE", ("BASE",)), ("Block One", ("B1",)), ("Duct between blocks", ("BD", "DB")),
+        ("Block Two", ("B2",)), ("Rail", ("TX",)), ("BOX", ("BOX",)), ("Panel One", ("F1",)), ("Panel Two", ("F2",)),
+        ("Rear Bracket", ("HP",)), ("Front Bracket", ("HF",)), ("POST", ("POST",)), ("Inner Stand", ("HME",)), ("Outer Stand", ("HMP",)),
+        ("Outer Frame", ("NBP",)), ("Inner Frame", ("NBL",)), ("FRAME", ("SQ",)),
+    )
+    extra = {"Block One": FaceRule("downstream flange", "D", "21, 22, 24"),
+             "Panel One": FaceRule("left plate", "L", "12, 13, 17, 18")}
+    return NameRules(tuple(ObjectRule(name, symbols, (*faces, extra[name]) if name in extra else faces)
+                           for name, symbols in examples), PATTERN)

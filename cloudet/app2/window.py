@@ -595,7 +595,7 @@ class NewWindow(QMainWindow):
         if self.run_dialog(dlg) != QDialog.Accepted:
             return
         names = dlg.tabs.currentIndex() == 1
-        if dlg.settings != before or (names and before.name_rules.migration):
+        if dlg.settings != before:
             self.settings = save_settings_changes(self.project_root, before, dlg.settings, warn=self.status)
         count = apply_marker_rows(self.project_root, dlg.rows_to_apply) if dlg.rows_to_apply else 0
         self.objects_tab.update_create_button()

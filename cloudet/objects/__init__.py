@@ -8,6 +8,6 @@ reference points (cones) and the records of runs. GUI-independent; ``cloudet obj
 - :mod:`.assign` — Mark's faces given to a face by their stickers; where a Measure P goes; the union of picks.
 - :mod:`.references` — the reference points (``objects/references.json``; ``cones_import.csv`` read as is).
 - :mod:`.solutions` — a solution's record of its inputs' versions, and whether they changed since.
-- :mod:`.migrate` — ``measure/faces.json`` read as objects and faces.
+- :mod:`.legacy_view` — read-only compatibility for the old Register browser.
 - :mod:`.project` — all of the above for a project folder, read only (the CLI).
 """

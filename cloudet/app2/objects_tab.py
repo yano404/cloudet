@@ -36,7 +36,7 @@ from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["ChangeMatchDialog", "ObjectsTab"]
 
-ORANGE, GREY, PURPLE, BROWN = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed"), QColor("#92400e")
+ORANGE, GREY, PURPLE = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed")
 
 
 class ChangeMatchDialog(QDialog):
@@ -194,8 +194,7 @@ class ObjectsTab:
             item.setData(0, Qt.UserRole, node.data)
             item.setToolTip(0, node.tip or node.label)
             item.setToolTip(1, node.tip or info)
-            colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE,
-                      "faces.json": BROWN}.get(node.flag)
+            colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE}.get(node.flag)
             if colour is not None:
                 for c in (0, 1):
                     item.setForeground(c, QBrush(colour))
@@ -482,9 +481,6 @@ class ObjectsTab:
         if name is not None and name.strip() != old:
             self.edit(f"rename {what}", target, name)
 
-    def _face_choices(self) -> dict:
-        return {f"{(o.name if o else 'Unassigned')} › {f.name}": f.id for o, f in self.objs.faces()}
-
     def move_selected_photo(self, fallback=None) -> None:
         names = [data[1] for item in self.tree.selectedItems()
                  if (data := item.data(0, Qt.UserRole)) and data[0] == "photo"]
@@ -555,7 +551,7 @@ class ObjectsTab:
         if name and name.strip():
             self.edit("new object", name.strip().replace(" ", "_"), name.strip())
 
-    def new_face(self) -> None:
+    def new_face(self) -> str | None:
         from cloudet.objects.model import Objects, load_objects
 
         objs = load_objects(self.win.project_root) or Objects()
@@ -568,7 +564,9 @@ class ObjectsTab:
         if name and name.strip():
             self.edit("new face", choices[owner], name.strip())
             if self.objs is not None:
-                return next((f.id for _, f in self.objs.faces() if f.name == name.strip()), None)
+                oid = choices[owner]
+                faces = self.objs.object(oid).faces if oid is not None else self.objs.unassigned
+                return next((f.id for f in faces if f.name == name.strip()), None)
         return None
 
     def mark_faces(self) -> None:

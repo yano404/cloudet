@@ -328,20 +328,13 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert "Solution: <b>no a–c" in w.run_label.text()
     st = w.solutions_tab
     assert st.radios[other].isChecked() and not st.radios[base].isChecked()
-    # with Measure results (the old window's named faces), switching back asks first; cancelled: nothing changes
+    # The new window changes solutions independently of the old Measure files.
     faces = w.project_root / "measure" / "faces.json"
     faces.parent.mkdir(exist_ok=True)
-    faces.write_text(json.dumps({"version": 1, "faces": {"B": [{"scan": "a", "phase": "measure", "group": "B",
-                                                                    "plane_index": 0, "fingerprint": "x"}]},
-                                 "settings": {}}))
-    w.run_dialog = lambda dlg: asked.append(dlg) or 0
+    faces.write_text("{not a document")
     st.radios[base].click()
-    assert len(asked) == 1 and st.measure_results() == [
-        "the old window's Measure: 1 named faces (measure/faces.json) — fit them again there"]
-    assert measure_solution(w.project_root) == other and st.radios[other].isChecked()
-    w.run_dialog = lambda dlg: QDialogAccepted()
-    st.radios[base].click()
-    assert measure_solution(w.project_root) == base
+    assert not asked and measure_solution(w.project_root) == base
+    assert faces.read_text() == "{not a document"
     # one chosen: compared with the one Measure uses
     w.solutions_tab.tree.clearSelection()
     w.solutions_tab.items[other].setSelected(True)

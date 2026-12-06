@@ -7,7 +7,8 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, assign_mark_faces_from_stickers, face_geom, route_pick)
+from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, face_geom, route_pick)
+from cloudet.objects.legacy_view import assign_mark_faces_from_stickers
 from cloudet.objects.migrate import migrate_faces
 from cloudet.objects.model import Objects, load_objects, save_objects
 from cloudet.objects.names import parse_photo_name
@@ -377,7 +378,8 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     before = state()
     assert main(["objects", str(root), "--photogrammetry", str(csv)]) == 0
     out = capsys.readouterr().out
-    assert "== Objects › faces › sources" in out and "Block One  [B1]" in out and "B1_D: proposed; parallel planes" in out
+    assert "== Objects › faces › sources" in out and "Objects: none saved" in out
+    assert "Block One  [B1]" not in out and "faces.json" not in out
     assert "== Mark faces:" in out and "== Solutions" in out and "no solution record" in out
     assert state() == before  # no file written, changed or touched
 
@@ -441,12 +443,15 @@ def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_pa
 
 
 def test_a_split_with_wrong_arguments_changes_nothing():
+    from cloudet.objects.model import Face
+
     objs, _ = objects_from_photo(_points())
+    objs.add_face(Face("B1_existing", "existing"), "B1")
     add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="B1_D"), PickInfo("s1", np.arange(5)))
     parts = objs.proposals[0]["parts"]
     before = to_json(objs)
     for kw in ({"names": ["only"]}, {"picks_to": 2}, {"picks_to": -1}, {"names": ["a", "a"]},
-               {"names": ["BOX_L", "x"]}):  # a name another face has
+               {"names": ["existing", "x"]}):  # a name another face of Block One has
         with pytest.raises(ValueError):
             objs.split_face("B1_D", parts, **kw)
         assert to_json(objs) == before, kw
@@ -492,3 +497,34 @@ def test_the_migration_keeps_every_member_fingerprint_and_setting():
         assert records[name]["members"] == [m.to_json() for m in f.faces[name]]
         assert records[name]["settings"] == dict(f.settings.get(name) or {})
     assert any("gone" in n and "G42" in n and "kept in its record" in n for n in notes)
+
+
+def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path):
+    from cloudet.objects.model import Face
+
+    objs = Objects()
+    objs.add_object("Block One", oid="B1")
+    objs.add_object("BOX", oid="BOX")
+    b1 = objs.add_face(Face("D", "D"), "B1")
+    box = objs.add_face(Face("D", "D"), "BOX")
+    other = objs.add_face(Face("U", "U"), "BOX")
+    detached = objs.add_face(Face("loose", "D"))
+    assert b1.id != box.id and not objs.problems()
+    before = to_json(objs)
+    with pytest.raises(ValueError, match="Block One"):
+        objs.add_face(Face("b1d2", "D"), "B1")
+    with pytest.raises(ValueError, match="BOX"):
+        objs.rename_face(other.id, "D")
+    with pytest.raises(ValueError, match="BOX"):
+        objs.move_face(b1.id, "BOX")
+    with pytest.raises(ValueError, match="Unassigned"):
+        objs.move_face(b1.id, None)
+    assert to_json(objs) == before
+    objs.move_face(other.id, "B1")
+    objs.rename_face(other.id, "upstream")
+    save_objects(tmp_path, objs)
+    saved = load_objects(tmp_path)
+    assert saved.face(b1.id).name == saved.face(box.id).name == saved.face(detached.id).name == "D"
+    assert saved.owner(other.id).id == "B1"
+    saved.object("B1").faces.append(Face("duplicate", "D"))
+    assert any("Block One" in issue and "two faces named 'D'" in issue for issue in saved.problems())

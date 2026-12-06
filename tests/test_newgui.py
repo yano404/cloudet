@@ -338,11 +338,11 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     assert load_objects(w.project_root).face("Rail_bracket").photo == photos
     _wait(qapp, lambda: tab.worker is None and ("face", "B1_D") in tab.items)
     objs = load_objects(w.project_root)
-    assert {f.name for f in objs.object("B1").faces} == {"Block One downstream", "Block One downstream flange"}
-    assert objs.face_of_photo("ZBL1D21").name == "Block One downstream flange"
-    assert objs.face_of_photo("ZBL1D23").name == "Block One downstream"
+    assert {f.name for f in objs.object("B1").faces} == {"downstream", "downstream flange"}
+    assert objs.face_of_photo("ZBL1D21").name == "downstream flange"
+    assert objs.face_of_photo("ZBL1D23").name == "downstream"
     w.run_dialog = _answer(text="BOX inside")
-    tab.ask_rename("face", "BOX_L", "BOX left")
+    tab.ask_rename("face", "BOX_L", "left")
     assert load_objects(w.project_root).face("BOX_L").name == "BOX inside"
     w.run_dialog = _answer(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("BOX_U")))
     tab.ask_move_photo("ZBOXL11")
@@ -680,7 +680,7 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
     from PySide6.QtWidgets import QDialog
 
     from cloudet.app2.name_rules_dialog import NameRulesDialog
-    from cloudet.objects.names import example_name_rules
+    from cloudet.project.name_rules import example_name_rules
     from cloudet.project.store import CloudetSettings
 
     dlg = NameRulesDialog(None, CloudetSettings(name_rules=example_name_rules()),

@@ -202,7 +202,7 @@ class Inputs:
 
     def read_photogrammetry_file(self, path: str | Path) -> None:
         """The vendor's CSV read and checked as ``cloudet photogrammetry <project> import`` does (its format and a
-        name twice refuse the file; the count, σ, two names for one point and the names not in the rule are said),
+        name twice refuse the file; the count, σ and duplicate coordinates are reported),
         then written as that command writes it: the same registration/photogrammetry.json."""
         from cloudet.objects.photo_table import file_digest, import_notes, read_points_text
         from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry

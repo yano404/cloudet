@@ -9,35 +9,24 @@ import numpy as np
 __all__ = ["format_view"]
 
 
-def _src(s, counts) -> str:
+def _src(s) -> str:
     if s.kind == "mark":
         g = s.group or f"group {s.group_id}"
-        return f"Mark {g}" + (f" p{s.plane_index}" if s.plane_index else "") + " (given by name in faces.json)"
-    parts = [f"{len(s.region):,} points"] if s.region is not None else []
-    for _ph, g, k, _fp in s.refs:
-        n = counts.get((s.scan, g, k))
-        parts.append(f"measure group {g} p{k}" + (f" ({n:,} inliers)" if n is not None else ""))
-    return "P = " + " ∪ ".join(parts)
+        return f"Mark {g}" + (f" p{s.plane_index}" if s.plane_index else "")
+    return f"P = {len(s.region):,} points" if s.region is not None else "P (saved source)"
 
 
-def _face_lines(f, v, ind: str) -> list[str]:
+def _face_lines(f, ind: str) -> list[str]:
     head = f"{ind}{f.name}" + (f"  [{f.id}]" if f.id != f.name else "")
     head += f"  photogrammetry {len(f.photo)}" if f.photo else "  no photogrammetry"
     out = [head]
     by_scan = defaultdict(list)
-    for s in v.mark_sources.get(f.id, []):
-        by_scan[s.scan].append(f"Mark {s.group or s.group_id}" + (f" p{s.plane_index}" if s.plane_index else "")
-                               + " (by its stickers)")
     for s in f.sources:
-        by_scan[s.scan].append(_src(s, v.pick_counts))
+        by_scan[s.scan].append(_src(s))
     for sid in sorted(by_scan, key=lambda x: (len(x), x)):
         out.append(f"{ind}    {sid}: " + "; ".join(by_scan[sid]))
     if not by_scan:
         out.append(f"{ind}    (no LLP source)")
-    for m in f.made.get("faces.json", []) if isinstance(f.made, dict) else []:
-        st = {k: (f"{len(x)} names" if k == "stickers" else x) for k, x in (m.get("settings") or {}).items()}
-        out.append(f"{ind}    from faces.json {m['name']!r} ({m['how']}; {len(m.get('members', []))} members)"
-                   + (f", settings {st}" if st else ""))
     return out
 
 
@@ -52,7 +41,7 @@ def format_view(v) -> str:
           + (f" (apart by median {c['median_mm']:.3f} mm, at most {c['max_mm']:.3f} mm)" if c["common"] else "")
           + f", {c['only_given']} only in the table given"
           + (f", only in the project: {', '.join(c['only_project'])}" if c['only_project'] else ""))
-    w("Objects: " + ("none saved (objects/objects.json is not there) — made now from the names, faces.json migrated"
+    w("Objects: " + ("none saved (objects/objects.json is not there)"
                      if v.made_now else "objects/objects.json"))
     w("")
     w("== Objects › faces › sources")
@@ -60,10 +49,10 @@ def format_view(v) -> str:
         nph = sum(len(f.photo) for f in o.faces)
         w(f"{o.name}  [{o.id}]  {len(o.faces)} faces, photogrammetry {nph}")
         for f in o.faces:
-            L.extend(_face_lines(f, v, "  "))
+            L.extend(_face_lines(f, "  "))
     w(f"Unassigned  {len(v.objects.unassigned)} faces")
     for f in v.objects.unassigned:
-        L.extend(_face_lines(f, v, "  "))
+        L.extend(_face_lines(f, "  "))
     w("")
     w("== Stepped faces: splits proposed (a person applies them)")
     for p in v.objects.proposals:
@@ -71,8 +60,7 @@ def format_view(v) -> str:
         if p.get("levels_without_plane"):
             kind += "; levels without a plane of their own (1-2 points): " + \
                 " / ".join(", ".join(x) for x in p["levels_without_plane"])
-        w(f"{p['face']}: {p['status']}; {kind}; follows the names' face numbers: {'yes' if p['follows_face_numbers'] else 'NO'}"
-          f"  (face numbers: " + "; ".join(f"{k}: {', '.join(n)}" for k, n in p["face_numbers"].items()) + ")")
+        w(f"{p['face']}: {p['status']}; {kind}")
         for lv in p["levels"]:
             fl = "—" if lv["flatness_mm"] is None else f"{lv['flatness_mm']:.2f} mm"
             an = "—" if lv["angle_deg"] is None else f"{lv['angle_deg']:.2f}°"
@@ -88,13 +76,6 @@ def format_view(v) -> str:
     w("== Notices (making the objects)")
     for n in v.notes or ["none"]:
         w(f"- {n}")
-    if v.migration:
-        w("")
-        w("== faces.json migrated")
-        for n in v.migration:
-            w(f"- {n}")
-        for e in v.objects.edits:
-            w(f"- edit: {e['op']} {e['target']} → {e['after'].get('faces') if isinstance(e['after'], dict) else e['after']}")
     w("")
     w("== Reference points")
     w(f"from {v.reference_source or '(none)'}")
@@ -115,7 +96,7 @@ def format_view(v) -> str:
         w(f"- {n}")
     w("")
     a = v.assignment
-    w(f"== Mark faces: {len(v.marks)} Register planes; given to a face by their stickers: {len(a.given)}; "
+    w(f"== Mark faces: {len(v.marks)} Register planes; assigned to a face: {len(a.given)}; "
       f"not given: {len(a.not_given)}")
     for m, why in sorted(a.not_given, key=lambda x: (x[1].split(' ')[0], x[0].scan, x[0].group_id)):
         if m.circles:

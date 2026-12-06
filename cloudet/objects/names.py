@@ -76,26 +76,3 @@ def parse_photo_name(name: str) -> PhotoName | None:
         return None
     num = m.group("num")
     return PhotoName(s, m.group("sym"), m.group("sym"), m.group("dir"), int(num[0]), int(num[1:]), False)
-
-
-def example_name_rules():
-    """Offer the layout design's explicit number sets alongside the survey's symbols."""
-    from dataclasses import replace
-
-    from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
-
-    symbols = {symbol: name for symbol, name in SYMBOLS.items() if symbol != "MG"}
-    symbols.update({"SQ": "FRAME", "DB": SYMBOLS["BD"]})
-    grouped = {}
-    for symbol, name in symbols.items():
-        grouped.setdefault(name, []).append(symbol)
-    faces = tuple(FaceRule(name, letter) for letter, name in DIRECTIONS.items())
-    objects = []
-    for name, codes in grouped.items():
-        obj = ObjectRule(name, tuple(codes), faces)
-        if name == "Block One":
-            obj = replace(obj, faces=(*faces, FaceRule("downstream flange", "D", "21, 22, 24")))
-        if name == "Panel One":
-            obj = replace(obj, faces=(*faces, FaceRule("left plate", "L", "12, 13, 17, 18")))
-        objects.append(obj)
-    return NameRules(tuple(objects), PATTERN)

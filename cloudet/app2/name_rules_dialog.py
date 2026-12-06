@@ -15,8 +15,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.app2.objects_ops import marker_rows
 from cloudet.objects.model import Objects
-from cloudet.objects.names import example_name_rules
-from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, pattern_parts
+from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, example_name_rules, pattern_parts
 from cloudet.project.rules import RuleValues
 from cloudet.project.store import RegistrationParams
 
@@ -201,11 +200,6 @@ class NameRulesDialog(QDialog):
         box.addWidget(QLabel(_coloured("{sym}") + " picks the object, " + _coloured("{face}") +
                              " picks a face of that object, " + _coloured("{num}") +
                              " is all the digits there (the marker number)."))
-        self.migration = QLabel(rules.migration)
-        self.migration.setWordWrap(True)
-        self.migration.setVisible(bool(rules.migration))
-        box.addWidget(self.migration)
-
         split = QSplitter(Qt.Horizontal)
         box.addWidget(split, 1)
         left = QWidget()
@@ -344,7 +338,7 @@ class NameRulesDialog(QDialog):
                                    face.text(2).strip() or "rest")
                           for face in (obj.child(j) for j in range(obj.childCount())))
             rules.append(ObjectRule(name, symbols, faces))
-        return NameRules(tuple(rules), pattern, self.settings.name_rules.migration)
+        return NameRules(tuple(rules), pattern)
 
     def preview(self):
         self.preview_table.setRowCount(0)

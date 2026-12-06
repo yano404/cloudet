@@ -115,7 +115,6 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     w.inputs.read_photogrammetry_file(csv)
     gui = photogrammetry_path(w.project_root).read_text(encoding="utf-8")
     assert "5 points (mm), 4 with their own sigma" in _text(seen[0])  # what was read is said first
-    assert "XYZ9: not in the naming rule" in _text(seen[0])
     other = tmp_path_factory.mktemp("cli")
     _photo_project(other)
     assert main(["photogrammetry", str(other), "import", str(csv)]) == 0
@@ -145,15 +144,6 @@ def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_pa
     with pytest.raises(UserError, match="twice"):
         w.inputs.read_photogrammetry_file(csv)
     assert photogrammetry_path(w.project_root).read_bytes() == before
-
-
-def test_the_import_notes_tell_the_names_outside_the_rule():
-    from cloudet.objects.photo_table import import_notes, read_points_text
-
-    pts = read_points_text(VENDOR)
-    lines = import_notes(pts, units="mm", default_sigma_mm=0.2)
-    assert lines[0].startswith("5 points (mm), 4 with their own sigma")
-    assert any("XYZ9: not in the naming rule" in t for t in lines)
 
 
 def test_a_probe_value_with_sigma_per_axis_is_an_error_on_its_row_only(window):
@@ -264,23 +254,10 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
         dlg.save()
 
 
-def test_faces_of_the_old_faces_json_are_marked_in_the_tree():
-    from types import SimpleNamespace
-
-    from cloudet.objects.model import Face, Objects
-    from cloudet.objects.tree import objects_tree
-
-    f = Face("slope", "slope", made={"by": "faces.json"})
-    view = SimpleNamespace(objects=Objects(unassigned=[f]), mark_sources={}, notes=[])
-    top, _ = objects_tree(view)
-    node = top[-1].children[0]
-    assert node.flag == "faces.json" and "[faces.json]" in node.label and node.label.startswith("slope")
-
-
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.app2.name_rules_dialog import NameRulesDialog
     from cloudet.objects.model import load_objects
-    from cloudet.objects.names import example_name_rules
+    from cloudet.project.name_rules import example_name_rules
     from cloudet.project.store import CloudetSettings, save_settings
 
     w = window

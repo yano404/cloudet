@@ -47,12 +47,6 @@ class MarkerRow:
     problem: str = ""
 
 
-def _face_label(obj, face):
-    if obj is not None:
-        return face.name.removeprefix(obj.name + " ")
-    return face.name
-
-
 def marker_rows(rules, names, objects):
     assigned = {name: (obj, face) for obj, face in objects.faces() for name in face.photo}
     provenance = {}
@@ -67,7 +61,7 @@ def marker_rows(rules, names, objects):
         suggestion = match if match is not None and match.face_name is not None else None
         if name in assigned:
             obj, face = assigned[name]
-            label = _face_label(obj, face)
+            label = face.name
             object_name = obj.name if obj else "Unassigned"
             source = provenance.get(name, "rule" if face.made.get("by") == "photo-names" else "hand")
             note = issue
@@ -99,7 +93,6 @@ def apply_marker_rows(root, rows, *, at=None):
     by_face = {}
     for obj, face in objects.faces():
         if obj:
-            by_face.setdefault((obj.id, _face_label(obj, face)), face)
             by_face[obj.id, face.name] = face
     count = 0
     for row in rows:
@@ -119,12 +112,7 @@ def apply_marker_rows(root, rows, *, at=None):
             used_ids.add(oid.casefold())
         face = by_face.get((obj.id, target.face_name))
         if face is None:
-            # The underlying document has globally unique face names and IDs.
-            label = f"{obj.name} {target.face_name}"
-            names = {f.name for _, f in objects.faces()}
-            while label in names:
-                label += " (rule)"
-            face = objects.add_face(Face(f"{obj.id}_{target.direction}", label, target.direction,
+            face = objects.add_face(Face(f"{obj.id}_{target.direction}", target.face_name, target.direction,
                                          made={"by": "photo-names", "at": at or now()}), obj.id)
             by_face[obj.id, target.face_name] = face
         face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))

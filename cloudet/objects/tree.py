@@ -1,6 +1,5 @@
 """Register's Objects tab, read only: object › face › photogrammetry point (with the sticker it is matched to) ›
-the scans that observe that sticker. Built from :func:`cloudet.objects.project.project_view` (objects.json, or
-the objects made from the photogrammetry names with faces.json migrated) and the project's matches.
+the scans that observe that sticker. Built from the project object view and its matches.
 
 A point matched to a sticker shows the sticker and the match distance, marked when it is near the 2 mm limit
 (1.5 mm or more); a point with no sticker shows the nearest sticker (the registration's stickers, the point moved
@@ -70,7 +69,7 @@ def _nearest(view, matches, markers, transforms) -> dict:
     return out
 
 
-def proposal_words(pr: dict) -> tuple[str, str]:
+def proposal_words(pr: dict, *, legacy=False) -> tuple[str, str]:
     offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
     sep = max(offs) - min(offs) if offs else 0.0
     if pr.get("parallel"):
@@ -79,12 +78,13 @@ def proposal_words(pr: dict) -> tuple[str, str]:
         ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
         text = f"split proposed: not parallel ({ang:.1f}°)"
     tip = "; ".join(f"level at {lv['offset_mm']:+.1f} mm: {', '.join(lv['photo'])}" for lv in pr.get("levels", []))
-    tip += f". Follows the names' face numbers: {'yes' if pr.get('follows_face_numbers') else 'no'}. A person " \
-           "applies a split (not here)."
+    if legacy:
+        tip += f". Follows the names' face numbers: {'yes' if pr.get('follows_face_numbers') else 'no'}."
+    tip += " A person applies a split (not here)." if legacy else ". A person applies a split."
     return text, tip
 
 
-def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM) -> tuple[list[Node], TreeSummary]:
+def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM, decorate_legacy=None) -> tuple[list[Node], TreeSummary]:
     """The tree's top nodes (the objects, then the unassigned faces) and the counts for the status line."""
     used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
@@ -131,16 +131,12 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
         n.info = ("Mark: " + ", ".join(scans)) if scans else ""
         if f.id in proposed:
             n.flag, n.proposal = "proposed", proposed[f.id]
-            text, n.tip = proposal_words(proposed[f.id])
+            text, n.tip = proposal_words(proposed[f.id], legacy=decorate_legacy is not None)
             n.info = (text + (" · " + n.info if n.info else ""))
         elif (f.made or {}).get("by") == "split":
             n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")
-        elif (f.made or {}).get("by") == "faces.json":  # a name of the old faces.json in no face: kept as written
-            n.flag = "faces.json"
-            n.label = f"{f.name}  [faces.json]"
-            n.info = "from faces.json · no stickers, no known name" + (" · " + n.info if n.info else "")
-            n.tip = ("a name of measure/faces.json that went to no face (no stickers, not a known name): kept as it "
-                     "is, not renamed by a guess; move it to an object by hand")
+        elif decorate_legacy is not None:
+            decorate_legacy(n, f)
         n.children = [photo_node(nm) for nm in f.photo]
         if not f.photo:
             n.children = [Node("(no photogrammetry)", "", data=("face", f.id))]
@@ -185,5 +181,9 @@ def load_objects_tree(root: str | Path, *, manual: bool = False) -> tuple[list[N
 
         settings = load_settings(root)
         opts.update(near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm)
+    if not manual:
+        from cloudet.objects.legacy_view import decorate_migrated_face
+
+        opts["decorate_legacy"] = decorate_migrated_face
     return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms,
                         show_unassigned_photo=manual, **opts)

@@ -3,15 +3,12 @@
 An object has no kind: it is the faces seen of one thing (a detector, the chamber, the floor, a rail). A face
 has the photogrammetry points on it (names) and, per scan, where its LLP points come from:
 
-- a **Mark face** — a plane of a Register group: (scan, group_id, plane_index). Given to a face by its stickers
-  (:func:`cloudet.objects.assign.assign_mark_faces`), never by hand; not written in the file (worked out from
-  the groups, the markers and the matches each time they are read: design note §3.2). Only those migrated from
-  faces.json (a Register name given by a person) are kept, marked so (report.md, open points).
-- a **pick** (Measure's P) — (scan, region): the source-cloud vertex numbers picked, and/or saved Measure groups'
-  planes it is read from (``refs``, as faces.json's members migrate). One per face and scan: a second pick of the
-  same scan is joined to it (union: no point counted twice).
+- a **Mark face** — an explicitly assigned Register plane, identified by scan, group ID and plane index.
+- a **pick** (Measure's P) — the source-cloud vertex numbers selected on one scan. Picks from the same
+  scan on one face are joined by taking their union.
 
-Faces no object holds are **unassigned** (a P that went to no face, a face of faces.json not tied to one).
+Faces detached from an object are **unassigned**. Face names are unique within an object, or within the
+unassigned list. Face IDs are unique across the project.
 Every change made by hand (rename, move, split, a value typed) is kept in ``edits`` with when and the value
 before. The picks' regions are files named by their content (``picks/<sha256>.npy``): written before the JSON that
 points to them, never overwritten (the same name is the same content), checked against the JSON's count and
@@ -53,9 +50,8 @@ def objects_path(root: str | Path) -> Path:
 @dataclass(frozen=True)
 class Source:
     """Where one scan's LLP points of a face come from: kind "mark" (scan, group_id, plane_index; ``fingerprint``
-    of the plane when it was named, from faces.json) or "pick" (scan; its ``region`` — the source-cloud vertex
-    numbers — and/or ``refs``: saved Measure groups' planes (phase, group, plane_index, fingerprint) whose
-    inliers it is, as faces.json's members migrate; all of them together, as one union)."""
+    of the saved plane) or "pick" (scan and its source-cloud vertex numbers). Older saved pick sources can also
+    carry plane references for the legacy browser."""
 
     kind: str
     scan: str
@@ -64,7 +60,7 @@ class Source:
     region: np.ndarray | None = field(default=None, compare=False, repr=False)
     refs: tuple = ()  # ((phase, group, plane_index, fingerprint), …)
     group: str | None = None  # a Mark face's group name when it was found (shown; the id is what is kept)
-    fingerprint: str = ""  # a Mark face's plane when it was named (faces.json)
+    fingerprint: str = ""  # the saved Mark plane fingerprint
 
     def __post_init__(self):
         if self.kind not in ("mark", "pick"):
@@ -100,7 +96,7 @@ class Face:
     direction: str | None = None
     photo: tuple = ()  # the photogrammetry points' names on it
     sources: list = field(default_factory=list)  # saved picks and explicitly assigned Mark faces
-    made: dict = field(default_factory=dict)  # how it came to be: {"by": "photo-names" | "pick" | "faces.json" | "split", …}
+    made: dict = field(default_factory=dict)  # provenance for the face
 
     def picks(self, scan: str | None = None) -> list[Source]:
         return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]
@@ -124,7 +120,7 @@ class Objects:
     unassigned: list = field(default_factory=list)  # faces no object holds
     proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied (photo.py)
     edits: list = field(default_factory=list)  # every hand-made change: {"at", "op", "target", "before", "after"}
-    origin: dict = field(default_factory=dict)  # what it was made from: {"faces.json": {"sha256", "at"}, …}
+    origin: dict = field(default_factory=dict)  # document provenance
 
     # ------------------------------------------------------------------ finding
 
@@ -158,17 +154,19 @@ class Objects:
             nid, k = f"{base}_{k}", k + 1
         return nid
 
-    def _name_free(self, name: str, *, but=()) -> str:
+    def _name_free(self, name: str, owner: Obj | None, *, but=()) -> str:
         name = str(name).strip()
         if not name:
             raise ValueError("a face needs a name")
-        if any(g.name == name and g.id not in but for _o, g in self.faces()):
-            raise ValueError(f"another face is named {name!r}")
+        faces = owner.faces if owner is not None else self.unassigned
+        if any(face.name == name and face.id not in but for face in faces):
+            where = f"{owner.name} ({owner.id})" if owner is not None else "Unassigned"
+            raise ValueError(f"a face named {name!r} already exists in {where}")
         return name
 
     def problems(self) -> list[str]:
         """What must hold across the faces and does not: ids unique ignoring case (objects, faces), face names
-        unique, a photogrammetry name on one face, one pick per face and scan, a Register plane in one face."""
+        unique within each object or Unassigned, a photogrammetry name on one face, one pick per face and scan, a Register plane in one face."""
         out = []
         for what, ids in (("object", [o.id for o in self.objects]), ("face", [f.id for _o, f in self.faces()])):
             seen = {}
@@ -177,10 +175,12 @@ class Objects:
                     out.append(f"two {what}s with one id (ignoring case): {seen[_key(i)]!r}, {i!r}")
                 seen.setdefault(_key(i), i)
         names, photo, marks = {}, {}, {}
-        for _o, f in self.faces():
-            if f.name in names:
-                out.append(f"two faces named {f.name!r}: {names[f.name]}, {f.id}")
-            names.setdefault(f.name, f.id)
+        for owner, f in self.faces():
+            key = (owner.id if owner is not None else None, f.name)
+            if key in names:
+                where = f"{owner.name} ({owner.id})" if owner is not None else "Unassigned"
+                out.append(f"two faces named {f.name!r} in {where}: {names[key]}, {f.id}")
+            names.setdefault(key, f.id)
             for n in f.photo:
                 if n in photo and photo[n] != f.id:
                     out.append(f"photogrammetry point {n} on two faces: {photo[n]}, {f.id}")
@@ -213,7 +213,7 @@ class Objects:
 
     def rename_face(self, fid: str, name: str, *, at: str | None = None) -> None:
         f = self.face(fid)
-        name = self._name_free(name, but=(fid,))
+        name = self._name_free(name, self.owner(fid), but=(fid,))
         self._edit("rename face", fid, f.name, name, at)
         f.name = name
 
@@ -223,6 +223,7 @@ class Objects:
         dst = None if oid is None else self.object(oid)
         if src is dst:
             return
+        self._name_free(f.name, dst)
         (src.faces if src is not None else self.unassigned).remove(f)
         (dst.faces if dst is not None else self.unassigned).append(f)
         self._edit("move face", fid, None if src is None else src.id, oid, at)
@@ -238,9 +239,10 @@ class Objects:
 
     def add_face(self, face: Face, oid: str | None = None) -> Face:
         """``face`` (its id made unique, its name free) to object ``oid`` (None: unassigned)."""
-        face.name = self._name_free(face.name)
+        owner = self.object(oid) if oid is not None else None
+        face.name = self._name_free(face.name, owner)
         face.id = self.new_face_id(face.id)
-        (self.object(oid).faces if oid is not None else self.unassigned).append(face)
+        (owner.faces if owner is not None else self.unassigned).append(face)
         return face
 
     def split_face(self, fid: str, parts: list, *, names: list | None = None, picks_to: int = 0,
@@ -256,10 +258,9 @@ class Objects:
         names = [f"{f.name}_{k + 1}" for k in range(len(parts))] if names is None else [str(n).strip() for n in names]
         if len(names) != len(parts):
             raise ValueError(f"{fid}: {len(parts)} parts need {len(parts)} names, not {len(names)}")
+        names = [self._name_free(nm, owner, but=(fid,)) for nm in names]
         if len(set(names)) != len(names):
             raise ValueError(f"{fid}: the parts' names must differ")
-        for nm in names:
-            self._name_free(nm, but=(fid,))
         if not 0 <= int(picks_to) < len(parts):
             raise ValueError(f"{fid}: picks_to must be a part (0 … {len(parts) - 1})")
         new, ids = [], []
@@ -333,6 +334,7 @@ class Objects:
         sources = [x for f in parts for x in f.sources]
         whole = Face(fid, last["before"]["name"], parts[0].direction, tuple(last["before"]["photo"]), sources,
                      {"by": "undo split", "of": [f.id for f in parts]})
+        self._name_free(whole.name, owner, but=tuple(f.id for f in parts))
         i = min(home.index(f) for f in parts)
         for f in parts:
             home.remove(f)

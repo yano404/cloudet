@@ -276,25 +276,10 @@ class SolutionsTab:
             self.win.reload_registration()
         self.win.status(f"solution {sid} is called {new}")
 
-    def measure_results(self) -> list[str]:
-        """What Measure has computed with the solution it uses (to be recomputed when another is used): the old
-        window's named faces (measure/faces.json) — Measure is not in the new window yet."""
-        from cloudet.registration.named_faces import faces_path, load_faces
-
-        root = self.win.project_root
-        if not faces_path(root).is_file():
-            return []
-        try:
-            n = len(load_faces(root).faces)
-        except (OSError, ValueError, KeyError):
-            return ["the old window's Measure: measure/faces.json (cannot be read)"]
-        return [f"the old window's Measure: {n} named faces (measure/faces.json) — fit them again there"] if n else []
-
     def choose_for_measure(self, sid: str) -> None:
         """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept
-        in previous/ and as a solution). Asked first only when Measure has results that would be recomputed."""
-        from cloudet.objects.solution_store import IN_USE, solution_label, solution_stale, use_in_measure
-        from cloudet.ui.long_message import LongMessage
+        in previous/ and as a solution)."""
+        from cloudet.objects.solution_store import IN_USE, solution_label, use_in_measure
 
         if sid == getattr(self, "used", None):
             return
@@ -302,18 +287,6 @@ class SolutionsTab:
         if sid == IN_USE:
             raise UserError("the solution in use is in use already")
         now = solution_label(self.used, self.names) if self.used is not None else "none"
-        results = self.measure_results()
-        if results:
-            sol = next((r for r in self.sols if r.id == sid), None)
-            stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
-            text = (f"Use {solution_label(sid, self.names)} in Measure? Measure now uses {now}. These will be marked "
-                    "for recomputing:" + (f" (Note: its inputs changed since it was made: {', '.join(changed)}.)"
-                                          if stale else ""))
-            details = "\n".join("· " + r for r in results) + f"\n\n{now} stays saved and can be used again."
-            if self.win.run_dialog(LongMessage(self.win, "Use in Measure", text, details, ok="Use in Measure")) \
-                    != QDialog.Accepted:
-                self.refresh()  # the radio back on the one in use
-                return
         try:
             use_in_measure(root, sid)
         except (OSError, ValueError) as e:

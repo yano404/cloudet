@@ -1,7 +1,6 @@
 """Which face a source belongs to.
 
 - :func:`assign_mark_faces` reads the saved choice of object face for each Mark plane.
-  :func:`assign_mark_faces_from_stickers` supplies the legacy browser's sticker-based suggestions.
 - :func:`route_pick` — where a Measure P goes (layout design M1): 1 the face selected (Add mode); 2 the one face the
   stickers inside its range point to; 3 an existing face it overlaps in the registered frame (3 mm, 2 mrad); 4 a new
   face (Unassigned). When 2–4 disagree with the person's choice they are said, not followed; stickers pointing to
@@ -58,47 +57,6 @@ def assign_mark_faces(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
     named = {s.mark_key: f.id for _o, f in objs.faces() for s in f.sources if s.kind == "mark"}
     return MarkAssignment(given={m.key: named[m.key] for m in marks if m.key in named},
                           not_given=[(m, "no face selected") for m in marks if m.key not in named])
-
-
-def assign_mark_faces_from_stickers(objs: Objects, marks: list[MarkFace]) -> MarkAssignment:
-    """Each Mark face to the one face its stickers' photogrammetry names are on. A Register plane is in one face
-    only: one already kept in a face (named in faces.json) is not given again — to that face it is there once,
-    to another one it is not given and said."""
-    named = {s.mark_key: f.id for _o, f in objs.faces() for s in f.sources if s.kind == "mark"}
-    out = MarkAssignment()
-    for m in marks:
-        key = (m.scan, m.group_id, m.plane_index)
-        if not m.circles:
-            out.not_given.append((m, "no stickers found on it"))
-            continue
-        if not m.markers:
-            out.not_given.append((m, f"{m.circles} circle(s), none exported to markers.json"))
-            continue
-        if not m.photo:
-            out.not_given.append((m, f"stickers {', '.join(m.markers)} matched to no photogrammetry point"))
-            continue
-        faces = {}
-        for n in m.photo:
-            f = objs.face_of_photo(n)
-            faces.setdefault(None if f is None else f.id, []).append(n)
-        known = {fid: ns for fid, ns in faces.items() if fid is not None}
-        if not known:
-            out.not_given.append((m, f"its photogrammetry points {', '.join(m.photo)} are on no face"))
-        elif len(known) > 1:
-            why = "points to " + " and ".join(f"{fid} ({', '.join(ns)})" for fid, ns in sorted(known.items()))
-            out.not_given.append((m, why + ": not used (pick it again in Measure)"))
-            out.warnings.append(f"{m.scan} {m.group or m.group_id} p{m.plane_index}: {why}")
-        elif key in named:
-            fid = next(iter(known))
-            if named[key] == fid:
-                out.not_given.append((m, f"kept in {fid} already (named in faces.json); not given twice"))
-            else:
-                why = f"named {named[key]} in faces.json, its stickers point to {fid}"
-                out.not_given.append((m, why + ": not given (a Register plane is in one face)"))
-                out.warnings.append(f"{m.scan} {m.group or m.group_id} p{m.plane_index}: {why}")
-        else:
-            out.given[key] = next(iter(known))
-    return out
 
 
 def mark_sources(objs: Objects, marks: list[MarkFace], a: MarkAssignment) -> dict:

@@ -4,7 +4,7 @@ row per point (name · X · Y · Z · σX · σY · σZ · use · note), checked
 
 * :func:`read_points_text`: a file read as ``cloudet photogrammetry import`` reads it (its format and its names
   twice refuse the whole file, as there); :func:`import_notes`: what is said of the points read (their count and σ,
-  two names for one point, names not in the naming rule).
+  two names for one point).
 * :func:`point_rows` / :func:`check_rows` / :func:`apply_rows`: the table's rows, their checks, and the points they
   make. A row not changed keeps its point as it is (its covariance too); one typed or changed is recorded in the
   file's ``edits`` (when, the value before), as the reference points' and the objects' are.
@@ -34,7 +34,7 @@ from cloudet.registration.photogrammetry import (
 )
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "file_digest",
-           "import_notes", "load_point_edits", "name_notes", "point_rows", "read_points_text", "save_point_table"]
+           "import_notes", "load_point_edits", "point_rows", "read_points_text", "save_point_table"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
 
@@ -73,26 +73,9 @@ def read_points_text(text: str, *, units: str = "mm") -> list[PhotoPoint]:
     return points
 
 
-def name_notes(names) -> list[str]:
-    """The names that do not follow the naming rule (Z + symbol + face + numbers), or whose symbol is not in the
-    table: said, nothing refused (the objects are made from the names: such a point goes to no object)."""
-    from cloudet.objects.names import parse_photo_name
-
-    out = []
-    for n in names:
-        p = parse_photo_name(n)
-        if p is None:
-            out.append(f"{n}: not in the naming rule (Z + symbol + face + numbers)")
-        elif not p.known:
-            out.append(f"{n}: symbol {p.written!r} is not in the naming table (kept as written)")
-    return out
-
-
 def import_notes(points: list[PhotoPoint], *, units: str, default_sigma_mm: float | None) -> list[str]:
-    """What is said of the points read: :func:`describe_photogrammetry` (count, σ, two names for one point) and
-    the names not in the naming rule."""
-    return describe_photogrammetry(points, units=units, default_sigma_mm=default_sigma_mm) + [
-        f"note: {t}" for t in name_notes(p.name for p in points)]
+    """Report the imported points' count, uncertainties and duplicate coordinates."""
+    return describe_photogrammetry(points, units=units, default_sigma_mm=default_sigma_mm)
 
 
 def _text(v: float) -> str:
@@ -177,8 +160,7 @@ def _point_of(r: dict) -> PhotoPoint:
 def check_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
                file_sigma_mm: float | None = None) -> tuple[list[PhotoPoint | None], list[PointCheck]]:
     """Each row's point (None for a row with an error) and every row's checks: no name, a name twice, a value that
-    is not a number, σ for some axes only or not > 0 (errors); a name not in the naming rule, two names for one
-    point (notices); no σ: the file's or the setting's default (said, not a notice)."""
+    is not a number, σ for some axes only or not > 0 (errors); two names for one point (notices); no σ: the file's or the setting's default (said, not a notice)."""
     out: list[PhotoPoint | None] = []
     checks: list[PointCheck] = []
     seen: dict[str, int] = {}
@@ -199,8 +181,6 @@ def check_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
             d, where = (file_sigma_mm, "file") if file_sigma_mm is not None else (default_sigma_mm, "setting")
             checks.append(PointCheck(i, "info", f"σ: default {d:g} mm ({where})" if d is not None else "σ: no default"))
     row_of = {p.name: i for i, p in enumerate(out) if p is not None}
-    for text in name_notes(row_of):
-        checks.append(PointCheck(row_of[text.split(":")[0]], "notice", text))
     good = [p for p in out if p is not None]
     for w in photogrammetry_warnings(good):
         checks.append(PointCheck(row_of[w.split(" and ")[0]], "notice", w))

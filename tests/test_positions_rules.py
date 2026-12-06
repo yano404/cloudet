@@ -9,7 +9,7 @@ import pytest
 from cloudet.app2.objects_ops import apply_marker_rows, edit_objects, marker_rows
 from cloudet.app2.position_ops import edit_position
 from cloudet.objects.model import Objects, load_objects
-from cloudet.objects.names import example_name_rules
+from cloudet.project.name_rules import example_name_rules
 from cloudet.objects.position_migration import migrate_positions
 from cloudet.objects.solutions import input_versions
 from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
@@ -59,27 +59,6 @@ def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
     assert [(e.source, e.target) for e in final.edges] == [("c", "b")]
     for scan in renamed.ids():
         np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
-
-
-def test_reading_old_rules_copies_letters_and_drops_digit_limits(tmp_path):
-    original = {"name_rules": {
-        "symbols": {"B1": {"object_name": "Block One", "face_digits": 1, "num_digits_min": 1,
-                            "num_digits_max": 1, "num_min": 1, "num_max": 9},
-                    "BOX": "BOX", "FRAME": "FRAME"},
-        "directions": {"D": "downstream", "L": "left"},
-        "aliases": {"SQ": "FRAME"}, "pattern": PATTERN}}
-    (tmp_path / "settings.json").write_text(json.dumps(original))
-    settings = load_settings(tmp_path)
-    rules = settings.name_rules
-    assert next(o for o in rules.objects if o.name == "FRAME").symbols == ("SQ", "FRAME")
-    assert "common Letter" in rules.migration and "Dropped Face digits" in rules.migration
-    for name, expected in (("ZBL1D21981", ("Block One", "downstream", 21981)), ("ZBOXD12", ("BOX", "downstream", 12))):
-        match, issue = rules.interpret(name)
-        assert (match.object_name, match.face_name, match.marker) == expected and not issue
-    save_settings(tmp_path, settings)
-    document = json.loads((tmp_path / "settings.json").read_text())["name_rules"]
-    assert "directions" not in document and "face_digits" not in json.dumps(document)
-    assert load_settings(tmp_path).name_rules == rules
 
 
 def test_layout_examples_and_unread_names():
@@ -157,3 +136,20 @@ def test_only_the_symbol_is_required_and_points_keep_their_unassigned_face(tmp_p
     rows = marker_rows(rules, ["ZBOX"], Objects())
     assert rows[0].target == "BOX" and apply_marker_rows(tmp_path, rows) == 0
     assert load_objects(tmp_path) is None
+
+
+def test_apply_creates_local_face_names_and_uses_the_existing_face(tmp_path):
+    rules = NameRules(tuple(ObjectRule(obj, (symbol,), (FaceRule("D", "D"),))
+                            for obj, symbol in (("Block One", "B1"), ("BOX", "BOX"))), PATTERN)
+    names = ("ZBL1D21", "ZBOXD21")
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
+    edit_objects(tmp_path, "new object", "B1", "Block One")
+    edit_objects(tmp_path, "new face", "B1", "D")
+    rows = marker_rows(rules, names, load_objects(tmp_path))
+    assert apply_marker_rows(tmp_path, rows) == 2
+    objs = load_objects(tmp_path)
+    first, second = [objs.face_of_photo(name) for name in names]
+    assert first.name == second.name == "D"
+    assert first.id == "D" and first.id != second.id
+    assert [objs.owner(face.id).name for face in (first, second)] == ["Block One", "BOX"]
+    assert [row.target for row in marker_rows(rules, names, objs)] == ["Block One › D", "BOX › D"]
