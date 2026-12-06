@@ -264,6 +264,159 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
 
 
+def _close_without_retry(win):
+    """Release the window while keeping the simulated failure on disk."""
+    with pytest.MonkeyPatch.context() as cleanup:
+        if win.mark_host is not None:
+            cleanup.setattr(win.mark_host, "confirm_leave", lambda **kwargs: True)
+        assert win.close()
+
+
+@pytest.fixture
+def mark_export_window(mark_window):
+    try:
+        yield mark_window
+    finally:
+        if not mark_window.closed:
+            _close_without_retry(mark_window)
+
+
+def _assert_deleted_sticker_is_out_of_register(win):
+    from cloudet.registration.inputs import adjustment_inputs
+
+    assert win.settings.registration.use_stickers
+    inputs = adjustment_inputs(win.project_root, win.settings.registration)
+    assert inputs.markers is not None
+    assert all(o.marker != "SAVED_MARK" for o in inputs.markers.observations)
+    assert any(o.marker == "T1" for o in inputs.markers.observations)
+
+
+def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from cloudet.project import load_group_doc
+    from cloudet.registration.markers import load_markers
+
+    win = mark_export_window
+    host = win.mark_host
+    gid = _saved_sticker(win)
+    broken_id = host.model.add_group([3, 4, 5], name="unreadable group", fit={"planes": []})
+    host.scans_panel.ms_save_all_scans()
+    broken_indices = host.project_dir / "groups" / load_group_doc(host.project_dir, broken_id)["indices_file"]
+    original = broken_indices.read_bytes()
+    damaged = b"not a NumPy indices file"
+    broken_indices.write_bytes(damaged)
+    # Group loading schedules its own modal integrity warning for the next Qt event.
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
+    host.model.discard("scan_1")
+    assert broken_id in host.model.doc("scan_1").unreadable
+    host.groups_panel._delete_circles([(gid, 0)])
+    monkeypatch.setattr(win, "run_dialog", lambda _dialog: QMessageBox.Save)
+
+    win.raise_errors = False
+    win.ws_buttons["register"].click()
+    assert win.workspace == "mark"
+    assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
+    assert broken_indices.read_bytes() == damaged
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+
+    for box in win.findChildren(QMessageBox):
+        box.close()
+
+    broken_indices.write_bytes(original)
+    host.model.discard("scan_1")
+    assert not host.model.doc("scan_1").unreadable
+    win.raise_errors = True
+    assert host.save_all_btn.isEnabled()
+    host.save_all_btn.click()
+    win.ws_buttons["register"].click()
+    assert win.workspace == "register"
+    _assert_deleted_sticker_is_out_of_register(win)
+
+
+def test_register_refuses_pending_stickers_after_reopening(mark_export_window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from cloudet.app2.window import NewWindow
+    from cloudet.project import load_group_doc
+    from cloudet.registration.markers import load_markers
+    from cloudet.ui import scans_panel
+    from cloudet.ui.errors import UserError
+
+    win = mark_export_window
+    host = win.mark_host
+    gid = _saved_sticker(win)
+    host.groups_panel._delete_circles([(gid, 0)])
+
+    def fail_export(*args, **kwargs):
+        raise PermissionError("registration not writable")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(scans_panel, "export_markers", fail_export)
+        with pytest.raises(UserError, match="Sticker export still pending"):
+            host.scans_panel.ms_save_all_scans()
+        assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
+        assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+        _close_without_retry(win)
+
+    started = []
+    monkeypatch.setattr(NewWindow, "_start", lambda _win, name, _fn, _done: started.append(name))
+    reopened = NewWindow(win.project_root)
+    monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
+    try:
+        assert reopened.workspace == "register"
+        reopened.guard(reopened.run_precheck)
+        reopened.guard(reopened.adjust)
+        assert not {"precheck", "adjust"}.intersection(started)
+        messages = " ".join([*reopened.errors, reopened.statusBar().currentMessage()]).lower()
+        assert "sticker" in messages and "export" in messages
+        for box in reopened.findChildren(QMessageBox):
+            box.close()
+
+        reopened.set_workspace("mark")
+        reopened.raise_errors = True
+        assert reopened.mark_host.save_all_btn.isEnabled()
+        reopened.mark_host.save_all_btn.click()
+        reopened.set_workspace("register")
+        assert reopened.workspace == "register"
+        _assert_deleted_sticker_is_out_of_register(reopened)
+
+        reopened.run_precheck()
+        assert "precheck" in started
+    finally:
+        _close_without_retry(reopened)
+
+
+def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
+    from cloudet.project import load_group_doc
+    from cloudet.registration.markers import load_markers
+    from cloudet.ui import scans_panel
+    from cloudet.ui.errors import UserError
+
+    win = mark_export_window
+    host = win.mark_host
+    gid = _saved_sticker(win)
+    assert len(host.groups) == 1
+    host.groups_panel._delete_groups([gid])
+
+    def fail_export(*args, **kwargs):
+        raise PermissionError("registration not writable")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(scans_panel, "export_markers", fail_export)
+        with pytest.raises(UserError, match="Sticker export still pending"):
+            host.scans_panel.ms_save_all_scans()
+
+    assert not host.groups and not host.scans_panel.ms_dirty()
+    assert load_group_doc(host.project_dir, gid) is None
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert host.save_all_btn.isEnabled()
+    host.save_all_btn.click()
+    win.set_workspace("register")
+    assert win.workspace == "register"
+    _assert_deleted_sticker_is_out_of_register(win)
+
+
 def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 

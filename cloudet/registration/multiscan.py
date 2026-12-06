@@ -417,7 +417,9 @@ def sticker_table(
             circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))
         rows += scan_rows
     existing = load_markers(root)
-    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=[s for s in scan_ids if s not in held])
+    replaced = [sid for sid in scan_ids if sid not in held]
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced)
+    merged.replaced_scans = frozenset(replaced)
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
         merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)

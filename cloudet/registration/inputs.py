@@ -234,7 +234,13 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
         scans = replace(scans, scans=[replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
     from cloudet.registration.polyworks_cones import resolve_position_cones
 
+    from cloudet.registration.sticker_export import pending_export_message
+
+    if message := pending_export_message(root):
+        raise ValueError(message)
     markers = resolve_position_cones(load_markers(root), scans)
+    if message := pending_export_message(root):
+        raise ValueError(message)
     edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
     use, status = accepted_edges(edges, params, exclusions=exclusions, positions=scans.position_representatives())
     if not params.use_edges:

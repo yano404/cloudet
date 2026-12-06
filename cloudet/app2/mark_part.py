@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from contextlib import contextmanager
+from uuid import uuid4
+
+from PySide6.QtCore import QCoreApplication, QEvent, QLockFile, Qt
 from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
@@ -16,7 +19,12 @@ from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
 from cloudet.project import load_manifest, load_settings
+from cloudet.project.group_files import scan_group_docs
+from cloudet.project.layout import scan_dir
 from cloudet.registration.files import load_registration
+from cloudet.registration.markers import markers_path
+from cloudet.registration.multiscan import sticker_table
+from cloudet.registration.sticker_export import pending_export_message, pending_path, pending_scans, save_pending_scans
 from cloudet.registration.scans import ScanSet, load_scans
 from cloudet.ui.app_common import AppCommonMixin, _InputGate
 from cloudet.ui.edit_state import EditStateMixin
@@ -92,6 +100,14 @@ class _MarkFrame(FramePanel):
 
 
 class _MarkGroups(GroupsPanel):
+    def _save_all(self):
+        scans = self.win.scans_panel
+        if scans.export_pending and not scans.ms_dirty():
+            # A retry uses the groups already committed to disk.
+            scans.ms_save_all_scans()
+            return
+        super()._save_all()
+
     def reset_scan_view(self):
         super().reset_scan_view()
         self._pick_layers = []
@@ -112,6 +128,24 @@ class _MarkScans(MultiScanPanel):
         self._scan_cameras = {}
         self._default_view_angle = None
         self.export_pending = False
+        self._prepared_export = {}
+
+    def ms_setup(self, path):
+        self.export_pending = bool(pending_export_message(path))
+        super().ms_setup(path)
+
+    @contextmanager
+    def _sticker_export_lock(self):
+        path = pending_path(self.win.project_root).with_suffix(".lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(path))
+        lock.setStaleLockTime(0)  # a long-running save in another live process is still active
+        if not lock.tryLock(0):
+            raise UserError("Another Mark save or sticker export is in progress, or the project is not writable.")
+        try:
+            yield
+        finally:
+            lock.unlock()
 
     def _ms_switch_now(self, sid, *, load_cloud):
         host = self.win
@@ -172,37 +206,75 @@ class _MarkScans(MultiScanPanel):
         self.win.uv_panel.refresh_markers()
 
     def ms_save_all_scans(self, *, markers=True):
+        root = self.win.project_root
         model = self.win.model
+        dirty = model.dirty_sids()
         saved = []
-        for sid in model.dirty_sids():
-            before = model.doc(sid).disk
-            try:
-                if model.save(sid):
-                    saved.append(sid)
-            finally:
-                # A partial group commit can reach disk even when save raises.
-                if model.doc(sid).disk != before:
-                    self._set_export_pending(True)
+        if dirty:
+            with self._sticker_export_lock():
+                pending = pending_scans(root)
+                for sid in dirty:
+                    # Record the risk before the first group file for this scan can change.
+                    pending[sid] = uuid4().hex
+                    save_pending_scans(root, pending)
+                    self.export_pending = True
+                    try:
+                        if model.save(sid):
+                            saved.append(sid)
+                    finally:
+                        self.win.sync_action_states()
+        self.export_pending = bool(pending_export_message(root))
         if markers and (self.export_pending or self.markers_unexported()):
-            self._set_export_pending(True)
             try:
                 note = self._markers_write()
             except (OSError, ValueError) as error:
                 raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
+            if message := pending_export_message(root):
+                raise UserError(message)
             self.win.status(note)
         elif saved:
             self.win.status(f"saved scans: {', '.join(saved)}")
         else:
             self.win.status("nothing to save")
 
-    def _markers_export_checked(self, merged):
-        path = super()._markers_export_checked(merged)
-        self._set_export_pending(False)
-        return path
+    def _sticker_export_snapshot(self):
+        path = markers_path(self.win.project_root)
+        try:
+            markers = path.read_bytes()
+        except FileNotFoundError:
+            markers = None
+        return pending_scans(self.win.project_root), markers
 
-    def _set_export_pending(self, pending):
-        self.export_pending = pending
+    def _markers_export_table(self):
+        root = self.win.project_root
+        with self._sticker_export_lock():
+            self._prepared_export = self._sticker_export_snapshot()
+            # Export from disk, including repairs made since the group browser loaded.
+            scan_ids = self.project_scan_ids()
+            groups = {sid: scan_group_docs(scan_dir(root, sid), editable=True) for sid in scan_ids}
+            return sticker_table(
+                root, scan_ids, {sid: docs for sid, (docs, _) in groups.items()},
+                unreadable={sid: bad for sid, (_, bad) in groups.items()},
+                diameter_mm=float(self.mk_diam_spin.value()) or None,
+                include_warned=self.mk_warned_cb.isChecked(),
+                sigma_mm=float(self.mk_sigma_spin.value()),
+                manual=self._mk_manual_pending,
+            )
+
+    def _markers_export_checked(self, merged):
+        root = self.win.project_root
+        with self._sticker_export_lock():
+            snapshot = self._sticker_export_snapshot()
+            if snapshot != self._prepared_export:
+                raise UserError("Mark groups or markers changed while preparing the sticker export. Retry the export.")
+            pending, _ = snapshot
+            path = super()._markers_export_checked(merged)
+            remaining = {sid: generation for sid, generation in pending.items() if sid not in merged.replaced_scans}
+            if remaining != pending:
+                save_pending_scans(root, remaining)
+            self.export_pending = bool(remaining)
         self.win.sync_action_states()
+        return path
 
     def _filter_scan_rows(self) -> None:
         if self.mk_table is None:

@@ -591,12 +591,15 @@ class MultiScanPanel:
                 raise UserError(f"scans saved ({', '.join(saved) or 'none'}); registration/markers.json not written: "
                                 f"{e}") from e
 
+    def _markers_export_table(self):
+        return self._markers_table()
+
     def _markers_write(self) -> str:
         """Gather every scan's saved stickers (with the hand-entered markers, as Export markers… does) and write
         markers.json without asking; what is not written stays in the Markers table with why. Returns what it
         says."""
         self._markers_refresh(reload_disk=True)
-        rows, merged = self._markers_table()
+        rows, merged = self._markers_export_table()
         path = self._markers_export_checked(merged)
         manual_written = self._mk_manual_pending is not None
         self._mk_manual_pending = None  # written
@@ -1654,7 +1657,7 @@ class MultiScanPanel:
                 return
             self.ms_save_all_scans(markers=False)  # the export writes them below, after asking
         self._markers_refresh(reload_disk=True)
-        rows, merged = self._markers_table()
+        rows, merged = self._markers_export_table()
         if not self._markers_confirm(rows, merged):
             return
         path = self._markers_export_checked(merged)

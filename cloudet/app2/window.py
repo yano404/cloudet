@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.project.presence import ProjectPresence
+from cloudet.registration.sticker_export import pending_export_message
 from cloudet.ui.errors import UserError
 
 __all__ = ["NewWindow", "run"]
@@ -642,6 +643,11 @@ class NewWindow(QMainWindow):
 
         if self.project_root is None:
             return
+        if message := pending_export_message(self.project_root):
+            self.precheck_key = None
+            self.summary.precheck_line.setText(message)
+            self.status(message)
+            return
         if "precheck" in self.jobs:
             self._precheck_again = True
             return
@@ -681,6 +687,8 @@ class NewWindow(QMainWindow):
         from cloudet.objects.solutions import input_versions
         from cloudet.registration.results import adjust_project
 
+        if message := pending_export_message(self.project_root):
+            raise UserError(message)
         self.refresh_from_disk()
         if self.precheck_stale() or not self.precheck_result.ok:
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if self.precheck_stale()

@@ -440,6 +440,7 @@ class StickerMerge:
     names: dict[tuple[str, str], str] = field(default_factory=dict)  # (scan, source) -> sticker name
     # what each row's Status says too (quality warnings): counted, not asked about
     notes: list[str] = field(default_factory=list)
+    replaced_scans: frozenset[str] = frozenset()  # scans whose stickers this export replaces
 
 
 # A sticker observation set not used is kept so by a re-export while its
