@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
@@ -49,10 +50,15 @@ __all__ = [
     "SIGN_OPS",
     "named_face_plane",
     "sign_dependent_faces",
+    "FaceObservation",
+    "ReductionInputs",
     "MultiScanModel",
     "Uncertainty",
     "reduction_registration_stale",
     "registration_record",
+    "source_digest",
+    "prepare_multiscan_inputs",
+    "reduce_observations",
     "run_multiscan_reduction",
     "scan_face_specs",
     "suggest_face_merges",
@@ -146,21 +152,21 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
 
 
 @dataclass(frozen=True)
-class _Resolved:
+class FaceObservation:
+    """One fitted plane with its inlier points, both in the scan frame."""
+
     face: FacePlane
-    group_json: Path | None  # the group's document (its hash goes in the result: a refit makes it stale); None:
-    # a plane not saved yet (Measure's Fit before Save All, D95)
-    points: np.ndarray  # the plane's inlier points (scan frame)
-    phase: str = "measure"
+    points: np.ndarray
+    phase: str
 
     @property
     def key(self) -> str:
-        """The observation's label with its phase when it is Register's (Mark's planes)."""
+        """The source label, qualified by its phase outside Measure."""
         return self.face.label if self.phase == "measure" else f"{self.phase}:{self.face.label}"
 
 
 def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict | None = None
-             ) -> dict[str, list[_Resolved]]:
+             ) -> tuple[dict[str, list[FaceObservation]], dict]:
     """Each observation's fitted plane, from its phase's groups (``phase``: for observations naming
     none), by the single-scan rules: a group name used twice in a scan is refused, the plane is
     matched by its index; a plane without its inlier indices is refused (its centre, point count and
@@ -190,13 +196,16 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
     for ph in {p_ for _s, p_, _n in wanted}:
         for p, pts, known in face_planes(root, ph):
             planes[(p.scan, ph, p.group, p.plane_index)] = (p, known, pts)
-    out: dict[str, list[_Resolved]] = {}
+    out: dict[str, list[FaceObservation]] = {}
+    files = {}
     for alias, obs in specs.items():
         got = []
         for o in obs:
             mine = unsaved.get((o["scan"], o["phase"], o["name"], o["plane_index"]))
             if mine is not None:
-                got.append(_Resolved(mine[0], None, mine[1], o["phase"]))
+                observation = FaceObservation(mine[0], mine[1], o["phase"])
+                got.append(observation)
+                files[observation.key] = ["(not saved)", None]
                 continue
             hit = planes.get((o["scan"], o["phase"], o["name"], o["plane_index"]))
             if hit is None:
@@ -206,9 +215,12 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
                                f"in {o['scan']} ({o['phase']}){why}")
             if not hit[1]:
                 raise ValueError(f"faces.{alias}: {hit[0].label} has no inlier indices (fit it again)")
-            got.append(_Resolved(hit[0], sources[(o["scan"], o["phase"], o["name"])][0], hit[2], o["phase"]))
+            observation = FaceObservation(hit[0], hit[2], o["phase"])
+            got.append(observation)
+            path = sources[(o["scan"], o["phase"], o["name"])][0]
+            files[observation.key] = [str(path.relative_to(root)), source_digest(path)]
         out[alias] = got
-    return out
+    return out, files
 
 
 # --------------------------------------------------------------------------- model
@@ -986,7 +998,8 @@ def _sigma_of(unc: Uncertainty, key, value: float | None = None, op: str | None 
 # --------------------------------------------------------------------------- registration record
 
 
-def _sha256(path: Path) -> str | None:
+def source_digest(path: Path) -> str | None:
+    """The content digest of a saved reduction input, if it is readable."""
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
@@ -995,15 +1008,14 @@ def _sha256(path: Path) -> str | None:
 
 def registration_record(root: str | Path) -> dict:
     """What registration a reduction used: transforms.json's date and both files' hashes."""
-    import json
 
     reg = Path(root) / "registration"
     try:
         created = json.loads((reg / "transforms.json").read_text(encoding="utf-8")).get("created")
     except (OSError, ValueError):
         created = None
-    return {"created": created, "transforms_sha256": _sha256(reg / "transforms.json"),
-            "covariance_sha256": _sha256(reg / "covariance.npz")}
+    return {"created": created, "transforms_sha256": source_digest(reg / "transforms.json"),
+            "covariance_sha256": source_digest(reg / "covariance.npz")}
 
 
 def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None:
@@ -1015,9 +1027,13 @@ def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None
     if not used:
         return None
     root = Path(root)
-    changed = [label for label, (rel, sha) in (unc.get("groups") or {}).items() if _sha256(root / rel) != sha]
+    changed = [label for label, (rel, sha) in (unc.get("groups") or {}).items() if source_digest(root / rel) != sha]
     if changed:
         return f"groups saved again since: {', '.join(changed)}; run cloudet reduce again"
+    sources = unc.get("face_sources") or {}
+    changed = [label for label, (rel, sha) in sources.items() if source_digest(root / rel) != sha]
+    if changed:
+        return f"face sources changed since: {', '.join(changed)}; run cloudet reduce again"
     now = registration_record(root)
     if used.get("transforms_sha256") is None:  # made without a registration (one scan, held fixed)
         if now["transforms_sha256"] is not None:
@@ -1091,7 +1107,9 @@ def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovarian
             out.append(f"faces.{alias}: merged over {', '.join(merged)}, whose ICP edge is accepted: the face's "
                        "surface error is in that edge too (the 1σ may be optimistic)")
         for r in rs:
-            T = pose.transforms[r.face.scan]
+            T = pose.transforms.get(r.face.scan)
+            if T is None:
+                continue
             pts = r.points[:: max(1, len(r.points) // 500)] @ T[:3, :3].T + T[:3, 3]
             for pair in sorted(pairs, key=sorted):
                 if r.face.scan not in pair:
@@ -1113,18 +1131,28 @@ def _saved_perfect_photogrammetry(root: Path, reg: dict, pose: PoseCovariance) -
     return load_perfect_photogrammetry_pose(root, reg, pose)
 
 
-@dataclass
-class _Setup:
-    params: object
-    delta: float
-    resolved: dict
-    faces: dict
+@dataclass(frozen=True)
+class ReductionInputs:
+    """Resolved observations and uncertainties for a geometry recipe.
+
+    The keys of observations, face_sigmas and photo are the recipe's face IDs.
+    The solver takes the same inputs for a saved fit and a fitted selection.
+    """
+
+    observations: dict[str, list[FaceObservation]]
     pose: PoseCovariance
-    model: "MultiScanModel"
-    tilt_info: dict
+    fixed: frozenset
+    face_sigma_mm: float
+    tilt_region_mm: float
+    face_sigmas: dict[str, float]
+    llp: dict
+    photo: dict
+    photo_cross: dict
     perfect: PoseCovariance | None
-    notes: list
+    source_project: str
+    phase: str
     used: dict
+    notes: list
     warnings: list
 
 
@@ -1188,35 +1216,23 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
 
             reg_pts = {p.name: M @ np.asarray(p.xyz, dtype=np.float64) + t for p in pts.points}
             outward, source = shape_outward(names, reg_pts), "shape"
-        if outward is None:  # the thickness would be taken off on a side chosen by a sign convention (D77)
+        thickness = float(ps.get("thickness_mm", 0.285))
+        thickness_sigma = float(ps.get("thickness_sigma_mm", 0.02))
+        if outward is None and (thickness or thickness_sigma):
             raise ValueError(f"faces.{alias}: none of its stickers is matched to an observed sticker and its detector "
                              "has no other face's stickers, so the side they stand out to is unknown: match them, "
                              "or leave the photogrammetry out")
-        out[alias] = PhotoFace(tuple(names), np.asarray(P), C, float(ps.get("thickness_mm", 0.285)),
-                               float(ps.get("thickness_sigma_mm", 0.02)), outward, source)
+        out[alias] = PhotoFace(tuple(names), np.asarray(P), C, thickness, thickness_sigma, outward, source)
     note = ("photogrammetry planes: the poses' covariance with their points included" if cross is not None else
             "photogrammetry planes: this registration has no covariance of the poses with the points (adjust "
             "again): taken as independent")
     return out, xc, note
 
 
-def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, max_tilt_regions,
-           include_photo_cross: bool = True, unsaved: dict | None = None) -> _Setup:
-    """What a reduction across scans needs: the faces resolved, the registration checked and loaded,
-    the faces' tilt errors, the model, the saved photogrammetry share, the records of what was used."""
-    import json
-
-    from cloudet.project.store import load_settings
-    from cloudet.reduction.session import check_recipe
-
-    check_recipe(recipe)
-    specs = scan_face_specs(recipe)
-    if specs is None:
-        raise ValueError("no face of the recipe names a scan (use run_reduction for a single-scan project)")
-    params = params or load_settings(root).registration
-    delta = float(params.face_sigma_mm)
-    resolved = _resolve(root, specs, phase, unsaved)
-    faces = {a: [r.face for r in rs] for a, rs in resolved.items()}
+def prepare_multiscan_inputs(root: Path, recipe: dict, observations: dict[str, list[FaceObservation]], *,
+                             phase: str, params, face_sigma_mm: float, provenance: dict) -> ReductionInputs:
+    """Read the registration and photo uncertainties for already resolved face observations."""
+    faces = {alias: [r.face for r in records] for alias, records in observations.items()}
     tpath = root / "registration" / "transforms.json"
     lone = lone_scan(root)
     if lone is not None:  # one scan and no registration: it is the frame, held fixed, known exactly
@@ -1246,16 +1262,7 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
             if sigma is not None:
                 deltas[alias] = float(sigma)
     llp = {a: str(fspecs[a]["llp"]) for a in faces if isinstance(fspecs.get(a), dict) and fspecs[a].get("llp")}
-    tilts, tilt_info = {}, {}
-    for alias, rs in resolved.items():
-        for r in rs:
-            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.icp_block_mm),
-                                             face_sigma_mm=deltas.get(alias, delta), max_regions=max_tilt_regions)
-            tilts[id(r.face)], tilt_info[r.key] = cov, info
     photo, photo_cross, photo_note = _photo_faces(root, fspecs, faces, reg, pose, lone)
-    model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts,
-                           sign_faces=sign_dependent_faces(recipe), deltas=deltas, llp=llp, photo=photo,
-                           photo_cross=photo_cross, include_photo_cross=include_photo_cross)
     notes = ([f"one scan ({lone}) and no registration: it is the frame, held fixed (transform the identity, "
               "no pose uncertainty)"] if lone is not None else [])
     if photo_note:
@@ -1274,13 +1281,38 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
         perfect, why = _saved_perfect_photogrammetry(root, reg, pose)
         if why:
             notes.append(f"photogrammetry share not given: {why}")
-    used = {"registration": registration_record(root),  # taken with the inputs, not after computing
-            **({"lone_scan": lone} if lone is not None else {}),
-            "groups": {r.key: ([str(r.group_json.relative_to(root)), _sha256(r.group_json)] if r.group_json is not None
-                             else ["(not saved)", None])
-                       for rs in resolved.values() for r in rs}}
-    warnings = _icp_overlap_warnings(root, params, resolved, pose)
-    return _Setup(params, delta, resolved, faces, pose, model, tilt_info, perfect, notes, used, warnings)
+    used = {"registration": registration_record(root), **({"lone_scan": lone} if lone is not None else {}), **provenance}
+    warnings = _icp_overlap_warnings(root, params, observations, pose)
+    return ReductionInputs(observations, pose, fixed, face_sigma_mm, float(params.icp_block_mm), deltas, llp,
+                           photo, photo_cross, perfect, str(root.resolve()), phase, used, notes, warnings)
+
+
+def _legacy_inputs(root: Path, recipe: dict, phase: str, params, unsaved) -> ReductionInputs:
+    from cloudet.project.store import load_settings
+
+    params = params or load_settings(root).registration
+    specs = scan_face_specs(recipe)
+    if specs is None:
+        raise ValueError("no face of the recipe names a scan (use run_reduction for a single-scan project)")
+    observations, groups = _resolve(root, specs, phase, unsaved)
+    return prepare_multiscan_inputs(root, recipe, observations, phase=phase, params=params,
+                                    face_sigma_mm=float(params.face_sigma_mm), provenance={"groups": groups})
+
+
+def _fit_model(inputs: ReductionInputs, recipe: dict, *, include_cross, max_tilt_regions, include_photo_cross):
+    faces = {alias: [r.face for r in records] for alias, records in inputs.observations.items()}
+    tilts, tilt_info = {}, {}
+    for alias, records in inputs.observations.items():
+        for record in records:
+            cov, info = face_tilt_covariance(record.points, record.face, region_mm=inputs.tilt_region_mm,
+                                             face_sigma_mm=inputs.face_sigmas.get(alias, inputs.face_sigma_mm),
+                                             max_regions=max_tilt_regions)
+            tilts[id(record.face)], tilt_info[record.key] = cov, info
+    model = MultiScanModel(inputs.pose, faces, inputs.face_sigma_mm, fixed=inputs.fixed, include_cross=include_cross,
+                           tilts=tilts, sign_faces=sign_dependent_faces(recipe), deltas=inputs.face_sigmas,
+                           llp=inputs.llp, photo=inputs.photo, photo_cross=inputs.photo_cross,
+                           include_photo_cross=include_photo_cross)
+    return model, tilt_info
 
 
 def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "measure", params=None,
@@ -1292,22 +1324,32 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     records carry ``sigma`` and whose ``uncertainty`` says what was used. Observations may name their
     phase (``"phase": "register"``: Mark's planes); ``phase`` is for those that do not. ``unsaved``: planes not
     saved yet, used instead of their groups on disk (:func:`_resolve`; Measure's Fit before Save All)."""
-    from cloudet.reduction.session import export_reduction_result
-
     from cloudet.registration.named_faces import follow_names
 
     root = Path(root)
-    recipe, changed = follow_names(root, recipe)  # faces saved by name: their members and settings as named now
-    st = _setup(root, recipe, phase, params, include_cross, max_tilt_regions, include_photo_cross, unsaved)
+    recipe, changed = follow_names(root, recipe)
+    inputs = _legacy_inputs(root, recipe, phase, params, unsaved)
     if changed:
-        st.notes.append("faces taken as named now (members or settings differ from the recipe's): " + ", ".join(changed))
-    params, delta, resolved, faces, model = st.params, st.delta, st.resolved, st.faces, st.model
-    tilt_info, perfect, notes, used, warnings = st.tilt_info, st.perfect, st.notes, st.used, st.warnings
+        inputs.notes.append("faces taken as named now (members or settings differ from the recipe's): " + ", ".join(changed))
+    return reduce_observations(recipe, inputs, include_cross=include_cross, model_out=model_out,
+                               max_tilt_regions=max_tilt_regions, include_photo_cross=include_photo_cross)
+
+
+def reduce_observations(recipe: dict, inputs: ReductionInputs, *, include_cross: bool = True,
+                        model_out: list | None = None, max_tilt_regions: int | None = DEFAULT_MAX_TILT_REGIONS,
+                        include_photo_cross: bool = True):
+    """Compute planes, construction and uncertainties from resolved observations."""
+    from cloudet.reduction.session import export_reduction_result
+
+    model, tilt_info = _fit_model(inputs, recipe, include_cross=include_cross, max_tilt_regions=max_tilt_regions,
+                                  include_photo_cross=include_photo_cross)
+    resolved, faces = inputs.observations, model.faces
+    warnings = list(inputs.warnings)
     if model_out is not None:
         model_out.append(model)
     records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in faces}
-    sess, unc, y0 = _propagate(recipe, model, records, perfect)
-    result = export_reduction_result(sess, source_project=str(root.resolve()), export=recipe.get("export"),
+    sess, unc, y0 = _propagate(recipe, model, records, inputs.perfect)
+    result = export_reduction_result(sess, source_project=inputs.source_project, export=recipe.get("export"),
                                      aligned_frame=sess.rigid_frame())
     measures = {str(m["id"]): m for m in result.measures or []}
     for key, rows in unc.layout.rows.items():
@@ -1330,11 +1372,11 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                     rec["photogrammetry"] = {"points": list(ph.names), "thickness_mm": ph.thickness_mm,
                                              "thickness_sigma_mm": ph.thickness_sigma_mm, "outward": ph.outward_source}
                 rec["llp"] = (model.gls[eid]["mode"] if eid in model.gls else "full")  # as used (a fallback says full)
-                rec["pick_check"] = _pick_checks(model, eid, resolved[eid], st.pose)
+                rec["pick_check"] = _pick_checks(model, eid, resolved[eid], inputs.pose)
                 for sid, pc in rec["pick_check"].items():
                     if pc["warn"]:
                         warnings.append(f"faces.{eid}: {sid}'s pick: {pc['why']}")
-                rec["face_sigma_mm"] = float(model.deltas.get(eid, delta))
+                rec["face_sigma_mm"] = float(model.deltas.get(eid, inputs.face_sigma_mm))
                 if model.consistency.get(eid):
                     rec["merge"] = model.consistency[eid]
             result.planes[eid] = rec
@@ -1355,14 +1397,14 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
             warnings.append(f"faces.{alias}: its planes disagree (χ² {c['chi2']:.1f} > {c['chi2_limit']:.1f} for "
                             f"{c['dof']} dof): not one face, or a σ too small (merged anyway; see its merge)")
     result.uncertainty = {
-        **used,
-        "phase": phase,
-        "face_sigma_mm": delta,
+        **inputs.used,
+        "phase": inputs.phase,
+        "face_sigma_mm": inputs.face_sigma_mm,
         "face_tilts": tilt_info,
         "max_tilt_regions": max_tilt_regions,
-        "photogrammetry": perfect is not None,
+        "photogrammetry": inputs.perfect is not None,
         "warnings": warnings,
-        "notes": notes,
+        "notes": list(inputs.notes),
     }
     return result
 
@@ -1444,8 +1486,9 @@ def face_relation(root: str | Path, recipe: dict, a: str, b: str, *, phase: str 
     from cloudet.registration.named_faces import follow_names
 
     recipe, _changed = follow_names(Path(root), recipe)
-    st = _setup(Path(root), recipe, phase, params, True, max_tilt_regions)
-    model = st.model
+    inputs = _legacy_inputs(root, recipe, phase, params, None)
+    model, _ = _fit_model(inputs, recipe, include_cross=True, max_tilt_regions=max_tilt_regions,
+                           include_photo_cross=True)
     pA = model.ref_points[a]
     nA0, nB0 = model.normals[a], model.normals[b]
     u, v = _perp(nA0)
@@ -1473,11 +1516,11 @@ def face_relation(root: str | Path, recipe: dict, a: str, b: str, *, phase: str 
     if model.n_photo:
         X = Jx @ model.cross_block() @ Jp.T
         cov["total"] = cov["total"] + Jp @ model.photo_block() @ Jp.T + X + X.T
-    if st.perfect is not None:
-        cov["photogrammetry"] = cov["connection"] - Jx @ model.pose_block(st.perfect) @ Jx.T
+    if inputs.perfect is not None:
+        cov["photogrammetry"] = cov["connection"] - Jx @ model.pose_block(inputs.perfect) @ Jx.T
     nb = model.planes()[b].normal
     angle = float(np.degrees(np.arccos(min(1.0, abs(float(nb @ nA0))))))
-    out = {"distance_um": float(y0[0]) * 1e3, "angle_deg": angle, "notes": st.notes, "warnings": st.warnings}
+    out = {"distance_um": float(y0[0]) * 1e3, "angle_deg": angle, "notes": inputs.notes, "warnings": inputs.warnings}
     for part in ("total", "connection", "fit", "photogrammetry"):
         C = cov.get(part)
         out[f"distance_sigma_{part}_um"] = None if C is None else float(np.sqrt(max(C[0, 0], 0.0))) * 1e3

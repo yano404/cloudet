@@ -334,6 +334,8 @@ def build_reduce_parser() -> argparse.ArgumentParser:
              '("scan": id, or "scans": [...] for one face seen by several) run across the scans in the '
              "registered frame, with a 1σ per result",
     )
+    p.add_argument("--objects", action="store_true",
+                   help="resolve recipe faces from the saved object face IDs")
     p.add_argument("--phase", choices=("measure", "register"), default="measure",
                    help="multi-scan: whose groups the faces are read from (default: measure)")
     p.add_argument("--max-tilt-regions", type=int, default=9, metavar="N",
@@ -467,9 +469,16 @@ def _run_reduce(argv: list[str]) -> int:
         recipe = load_recipe(args.recipe)
         from cloudet.reduction.multiscan import run_multiscan_reduction, scan_face_specs
 
-        multi = scan_face_specs(recipe) is not None
-        result = (run_multiscan_reduction(project, recipe, phase=args.phase, max_tilt_regions=args.max_tilt_regions)
-                  if multi else run_reduction(project, recipe))
+        if args.objects:
+            from cloudet.objects.reduction_io import load_reduction_inputs
+            from cloudet.reduction.multiscan import reduce_observations
+
+            inputs = load_reduction_inputs(project, recipe)
+            result = reduce_observations(recipe, inputs, max_tilt_regions=args.max_tilt_regions)
+        elif scan_face_specs(recipe) is not None:
+            result = run_multiscan_reduction(project, recipe, phase=args.phase, max_tilt_regions=args.max_tilt_regions)
+        else:
+            result = run_reduction(project, recipe)
         out = write_geometry_json(args.output, result)
         summary_out = write_geometry_summary_json(
             geometry_summary_path(out), result

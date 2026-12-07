@@ -815,3 +815,72 @@ def test_merged_observations_are_compared_at_one_common_point_with_their_tilts()
     assert abs(c["residuals_mm"][0] - c["residuals_mm"][1]) == pytest.approx(0.5, abs=0.01)
     with pytest.raises(ValueError, match="disagree"):
         MultiScanModel(pose, {"F": [a, b]}, 0.05, fixed=frozenset({"a", "b"}))
+
+
+def test_saved_face_and_explicit_face_id_reduce_to_the_same_plane(tmp_path):
+    from shutil import copytree
+
+    from cloudet.cli import main
+    from cloudet.objects.model import Face, Objects, Source, save_objects
+    from cloudet.objects.reduction_io import load_reduction_inputs
+    from cloudet.reduction.multiscan import reduce_observations
+    from cloudet.registration.faces import scan_groups_dir
+    from cloudet.registration.named_faces import FaceMember, NamedFaces, recipe_from_faces, save_faces
+
+    root = _project(tmp_path)
+    copytree(scan_groups_dir(root, "a", "measure"), scan_groups_dir(root, "a", "register"), dirs_exist_ok=True)
+    named = NamedFaces().with_member("Platform", FaceMember("a", "register", "M_a", 0))
+    save_faces(root, named)
+    expected = run_multiscan_reduction(root, recipe_from_faces(named)).planes["Platform"]
+
+    model = Objects(unassigned=[Face("top-face", "Renamed platform", sources=[Source("mark", "a", group_id=9)])])
+    save_objects(root, model)
+    recipe = {"version": 3, "faces": {"Platform": {"face_id": "top-face", "face_sigma_mm": 0.085}}}
+    inputs = load_reduction_inputs(root, recipe)
+    actual = reduce_observations(recipe, inputs).planes["Platform"]
+    np.testing.assert_allclose(actual["normal"], expected["normal"], atol=1e-9, rtol=0)
+    assert actual["d"] == pytest.approx(expected["d"], abs=1e-6)
+    assert actual["sigma"] == expected["sigma"]
+    np.testing.assert_allclose(inputs.observations["Platform"][0].face.normal, expected["normal"], atol=1e-9)
+
+    file = tmp_path / "recipe.json"
+    file.write_text(json.dumps(recipe))
+    out = tmp_path / "geometry.json"
+    assert main(["reduce", str(root), "--objects", "--recipe", str(file), "-o", str(out)]) == 0
+    assert json.loads(out.read_text())["planes"]["Platform"]["d"] == actual["d"]
+
+
+def test_object_reduction_accepts_picked_vertices_and_a_photo_only_face(tmp_path):
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.objects.model import Face, Objects, Source, save_objects
+    from cloudet.objects.reduction_io import load_reduction_inputs
+    from cloudet.reduction.multiscan import reduce_observations
+    from cloudet.registration.files import transforms_path
+    from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+    from cloudet.registration.scans import scan_cloud_path
+
+    root = _project(tmp_path)
+    x, y = np.meshgrid(np.linspace(800, 1100, 42), np.linspace(850, 1150, 42))
+    cloud = np.c_[x.ravel(), y.ravel(), np.full(x.size, 800.0)]
+    write_ply_xyz(scan_cloud_path(root, "a"), cloud)
+    save_objects(root, Objects(unassigned=[
+        Face("pick-a", "Picked", sources=[Source("pick", "a", region=np.arange(len(cloud)))]),
+        Face("photo-a", "Photo only", photo=("A", "B", "C", "D", "E")),
+    ]))
+    save_photogrammetry(root, PhotoSet([
+        PhotoPoint("A", (0., 0., 600.)), PhotoPoint("B", (100., 0., 600.)), PhotoPoint("C", (0., 100., 600.)),
+        PhotoPoint("D", (100., 100., 800.), use=False), PhotoPoint("E", (200., 200., 800.)),
+    ], sigma_mm=0.2))
+    path = transforms_path(root)
+    reg = json.loads(path.read_text())
+    reg["reference"] = {"kind": "photogrammetry"}
+    reg["photogrammetry"] = {"similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.]}}
+    path.write_text(json.dumps(reg))
+    recipe = {"version": 3, "faces": {"pick-a": {}, "photo-a": {"photogrammetry": {"exclude": ["E"]}}}}
+    inputs = load_reduction_inputs(root, recipe)
+    np.testing.assert_array_equal(inputs.observations["pick-a"][0].points, cloud)
+    assert inputs.photo["photo-a"].names == ("A", "B", "C")
+    assert inputs.face_sigma_mm == 0.0 and inputs.observations["photo-a"] == []
+    result = reduce_observations(recipe, inputs)
+    assert result.planes["pick-a"]["d"] == pytest.approx(-800.)
+    assert result.planes["photo-a"]["d"] == pytest.approx(-600.)
