@@ -21,16 +21,15 @@ __all__ = ["ConeShiftCard"]
 
 
 class _Number(QTableWidgetItem):
-    def __init__(self, value, *, signed=False, dot=False):
-        if dot:
-            text = "●"
-        elif value is None:
-            text = "—"
-        else:
-            text = (f"{value:+.0f}" if signed else f"{value:.0f}").replace("-", "−")
+    def __init__(self, value, *, signed=False, text=None):
+        if text is None:
+            if value is None:
+                text = "—"
+            else:
+                text = (f"{value:+.0f}" if signed else f"{value:.0f}").replace("-", "−")
         super().__init__(text)
         self.value = float("inf") if value is None else value
-        self.setTextAlignment((Qt.AlignHCenter if dot else Qt.AlignRight) | Qt.AlignVCenter)
+        self.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
     def __lt__(self, other):
         return self.value < other.value
@@ -62,8 +61,7 @@ class ConeShiftCard(QFrame):
         axes.setWordWrap(True)
         detail.addWidget(axes)
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["position", "shift µm", "x", "y", "z", "±1σ µm", ""])
-        self.table.horizontalHeaderItem(6).setToolTip("Test against zero shift. Hover a row for p.")
+        self.table.setHorizontalHeaderLabels(["position", "shift µm", "x", "y", "z", "±1σ µm", "p"])
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -99,18 +97,23 @@ class ConeShiftCard(QFrame):
                              f"up to {largest['magnitude_mm'] * 1000:.0f} µm ({largest['position']})")
 
         table = self.table
+        table.horizontalHeaderItem(6).setToolTip(
+            "Is the shift real? The chance of a shift this large or larger if the true shift were 0 "
+            "(χ², 3 degrees of freedom).\n"
+            f"Red: p < {rules.strong_p:g}. Orange: {rules.strong_p:g} ≤ p < {rules.suspect_p:g}. "
+            f"Grey: within the error (p ≥ {rules.suspect_p:g})."
+        )
         table.setSortingEnabled(False)
         table.setRowCount(len(estimates))
         for row, estimate in enumerate(estimates.values()):
             p = estimate["p"]
             sigma = estimate["direction_sigma_mm"]
-            status = _Number(p, dot=True)
+            status = _Number(p, text=f"● {p:.2g}")
             status.setForeground(QBrush(test_colour(rules.test_level(p))))
             cells = [QTableWidgetItem(estimate["position"]), _Number(estimate["magnitude_mm"] * 1000),
                      *(_Number(v * 1000, signed=True) for v in estimate["b_mm"]),
                      _Number(None if sigma is None else sigma * 1000), status]
             for column, item in enumerate(cells):
-                item.setToolTip(f"p = {p:g}")
                 table.setItem(row, column, item)
         table.setSortingEnabled(True)
         header = table.horizontalHeader()

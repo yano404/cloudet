@@ -934,7 +934,7 @@ def test_cone_shifts_show_all_estimated_positions_on_request(window):
         scan: {"position": f"位置 {index}", "b_mm": [-magnitude, 0., 0.],
                "magnitude_mm": magnitude, "direction_sigma_mm": .104, "p": p}
         for scan, index, magnitude, p in (
-            ("d", 4, .009, .3), ("a", 1, .050, .008), ("c", 3, .683, 3e-10),
+            ("d", 4, .009, .3), ("a", 1, .050, .00994219), ("c", 3, .683, 3e-10),
             ("e", 5, .007, .7), ("f", 6, .101, .1))
     }
     summary = window.summary
@@ -947,10 +947,17 @@ def test_cone_shifts_show_all_estimated_positions_on_request(window):
     assert not card.details.isHidden() and card.toggle.arrowType() == Qt.DownArrow
     table = card.table
     assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
-        "position", "shift µm", "x", "y", "z", "±1σ µm", ""]
+        "position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
     assert table.rowCount() == 5
-    assert [table.item(0, i).text() for i in range(7)] == ["位置 3", "683", "−683", "+0", "+0", "104", "●"]
-    assert table.item(0, 0).toolTip() == "p = 3e-10"
+    assert [table.item(0, i).text() for i in range(7)] == ["位置 3", "683", "−683", "+0", "+0", "104", "● 3e-10"]
+    tip = table.horizontalHeaderItem(6).toolTip()
+    assert "χ², 3 degrees of freedom" in tip and "Red: p < 0.001" in tip
+    assert "Orange: 0.001 ≤ p < 0.01" in tip and "Grey: within the error (p ≥ 0.01)" in tip
+    assert all(not table.item(0, i).toolTip() for i in range(table.columnCount()))
+    table.sortItems(6, Qt.AscendingOrder)
+    assert [table.item(i, 6).text() for i in range(5)] == [
+        "● 3e-10", "● 0.0099", "● 0.1", "● 0.3", "● 0.7"]
+    assert table.item(0, 6).foreground() != table.item(1, 6).foreground()
     assert table.item(0, 6).foreground() != table.item(4, 6).foreground()
     table.sortItems(1, Qt.AscendingOrder)
     assert [table.item(i, 1).text() for i in range(5)] == ["7", "9", "50", "101", "683"]
