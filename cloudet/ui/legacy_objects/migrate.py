@@ -11,8 +11,7 @@ Each name of faces.json goes to a face of the objects made from the photogrammet
    (rule 3 of a P, when the geometry is given) — said, not followed.
 
 Its members become sources: a Measure member a pick referring to its saved group (``ref``), a Register member a
-Mark face given by name (kept, marked as from faces.json: the layout design gives Mark faces by their stickers only,
-report.md open points). Its settings (δ, LLP, scans left out, planes p1…) are kept in the face's ``made``.
+Mark face given by name (kept, marked as from faces.json: the browser also assigns Mark faces by their stickers). Its settings (δ, LLP, scans left out, planes p1…) are kept in the face's ``made``.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from __future__ import annotations
 import re
 
 from cloudet.objects.model import Face, Objects, Source, now
-from cloudet.objects.names import SYMBOL_ALIASES
+from cloudet.ui.legacy_objects.names import SYMBOL_ALIASES
 
 __all__ = ["migrate_faces"]
 

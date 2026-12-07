@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree", "proposal_words"]
+__all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree", "proposal_words", "tree_with_observations"]
 
 from cloudet.project.rules import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 
@@ -69,7 +69,7 @@ def _nearest(view, matches, markers, transforms) -> dict:
     return out
 
 
-def proposal_words(pr: dict, *, legacy=False) -> tuple[str, str]:
+def proposal_words(pr: dict) -> tuple[str, str]:
     offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
     sep = max(offs) - min(offs) if offs else 0.0
     if pr.get("parallel"):
@@ -78,15 +78,15 @@ def proposal_words(pr: dict, *, legacy=False) -> tuple[str, str]:
         ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
         text = f"split proposed: not parallel ({ang:.1f}°)"
     tip = "; ".join(f"level at {lv['offset_mm']:+.1f} mm: {', '.join(lv['photo'])}" for lv in pr.get("levels", []))
-    if legacy:
-        tip += f". Follows the names' face numbers: {'yes' if pr.get('follows_face_numbers') else 'no'}."
-    elif "follows_name_rules" in pr:
+    if "follows_name_rules" in pr:
         tip += f". Follows the project's face rules: {'yes' if pr['follows_name_rules'] else 'no'}."
-    tip += " A person applies a split (not here)." if legacy else ". A person applies a split."
+    tip += ". A person applies a split."
     return text, tip
 
 
-def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM, decorate_legacy=None, proposals=None) -> tuple[list[Node], TreeSummary]:
+def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False,
+                 near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM, inclusive_near=False, proposals=None,
+                 describe_proposal=proposal_words, decorate_face=None) -> tuple[list[Node], TreeSummary]:
     """The tree's top nodes (the objects, then the unassigned faces) and the counts for the status line."""
     used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
@@ -109,7 +109,7 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
             s.matched += 1
             scans = sorted(set(seen.get(p.marker, [])), key=lambda x: (len(x), x))
             d = p.distance_mm
-            near = d is not None and (d >= near_mm if decorate_legacy is not None else d > near_mm)
+            near = d is not None and (d >= near_mm if inclusive_near else d > near_mm)
             s.near_limit += near
             node = Node(f"{name} ↔ {p.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
                         f"matched to sticker {p.marker}" + (f", {d:.2f} mm apart" if d is not None else "")
@@ -135,12 +135,12 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
         n.info = ("Mark: " + ", ".join(scans)) if scans else ""
         if f.id in proposed:
             n.flag, n.proposal = "proposed", proposed[f.id]
-            text, n.tip = proposal_words(proposed[f.id], legacy=decorate_legacy is not None)
+            text, n.tip = describe_proposal(proposed[f.id])
             n.info = (text + (" · " + n.info if n.info else ""))
         elif (f.made or {}).get("by") == "split":
             n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")
-        elif decorate_legacy is not None:
-            decorate_legacy(n, f)
+        elif decorate_face is not None:
+            decorate_face(n, f)
         n.children = [photo_node(nm) for nm in f.photo]
         if not f.photo:
             n.children = [Node("(no photogrammetry)", "", data=("face", f.id))]
@@ -167,29 +167,27 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
     return top, s
 
 
-def load_objects_tree(root: str | Path, *, manual: bool = False) -> tuple[list[Node], TreeSummary]:
-    """The tree for a project folder (reads only; a few seconds on a large project: run it off the UI thread)."""
-    from cloudet.objects.project import project_view
+def tree_with_observations(view, **options) -> tuple[list[Node], TreeSummary]:
     from cloudet.registration.markers import load_markers
     from cloudet.registration.photogrammetry import load_matches
     from cloudet.registration.run import load_transforms
 
-    view = project_view(root, manual=manual)
+    root = view.root
     try:
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
-    opts = {}
-    if manual:
-        from cloudet.objects.plane_levels import level_proposals
-        from cloudet.project.store import load_settings
+    return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms, **options)
 
-        settings = load_settings(root)
-        opts.update(near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
-                    proposals=level_proposals(view.objects, view.photo, settings.rules, name_rules=settings.name_rules))
-    if not manual:
-        from cloudet.objects.legacy_view import decorate_migrated_face
 
-        opts["decorate_legacy"] = decorate_migrated_face
-    return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms,
-                        show_unassigned_photo=manual, **opts)
+def load_objects_tree(root: str | Path) -> tuple[list[Node], TreeSummary]:
+    """Read the explicitly assigned faces and their observations for the browser."""
+    from cloudet.objects.plane_levels import level_proposals
+    from cloudet.objects.project import project_view
+    from cloudet.project.store import load_settings
+
+    view = project_view(root)
+    settings = load_settings(root)
+    proposals = level_proposals(view.objects, view.photo, settings.rules, name_rules=settings.name_rules)
+    return tree_with_observations(view, show_unassigned_photo=True, near_mm=settings.rules.photo_near_mm,
+                                  match_mm=settings.registration.photogrammetry_match_mm, proposals=proposals)

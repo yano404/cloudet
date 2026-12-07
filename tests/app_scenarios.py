@@ -2775,8 +2775,8 @@ def measure_cycle_after_save(tmp: Path) -> None:
     gp._delete_active()
     win.groups_panel._save_all()
     assert load_faces(root).names() == []
-    rv._set_face(None, {})
     show("ab")
+    rv._set_face(None, {})
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
     gp._cycle_pick_depth(+1)
     assert list(fp.pending) == ["G0"]

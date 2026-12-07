@@ -118,7 +118,7 @@ def _key(s: str) -> str:
 class Objects:
     objects: list = field(default_factory=list)
     unassigned: list = field(default_factory=list)  # faces no object holds
-    proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied (photo.py)
+    proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied
     edits: list = field(default_factory=list)  # every hand-made change: {"at", "op", "target", "before", "after"}
     origin: dict = field(default_factory=dict)  # document provenance
 

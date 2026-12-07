@@ -415,10 +415,10 @@ class RegisterBrowserPanel:
         self._obj_jobs.request((Path(self.win.project_root), self._obj_serial))
 
     def _start_objects(self, job) -> None:
-        from cloudet.objects.tree import load_objects_tree
+        from cloudet.ui.legacy_objects.view import load_preview_tree
 
         root = job[0]
-        worker = ComputeWorker(lambda: load_objects_tree(root), self.win)
+        worker = ComputeWorker(lambda: load_preview_tree(root), self.win)
         worker.finished.connect(lambda: self.win.guard(lambda: self._objects_done(worker, job), busy=False))
         worker.finished.connect(worker.deleteLater)
         self._obj_worker = worker

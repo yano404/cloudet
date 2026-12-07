@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.objects.photo import objects_from_photo
+from cloudet.ui.legacy_objects.photo import objects_from_photo
 from cloudet.objects.reference_points import (apply_rows, check_rows, edit_note, import_world, load_reference_points,
                                               observation_rows, parse_rows, save_reference_points, world_rows)
 from cloudet.objects.references import RefObservation, RefPoint, References, World, import_table, load_references

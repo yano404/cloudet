@@ -12,7 +12,7 @@ import numpy as np
 
 from cloudet.objects.plane_levels import _plane
 from cloudet.objects.model import Face, Obj, Objects, now
-from cloudet.objects.names import DIRECTIONS, parse_photo_name
+from cloudet.ui.legacy_objects.names import DIRECTIONS, parse_photo_name
 
 __all__ = ["objects_from_photo", "step_proposal", "ONE_PLANE_MM", "PARALLEL_DEG"]
 

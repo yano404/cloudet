@@ -15,7 +15,7 @@ from cloudet.objects.model import Objects, load_objects
 from cloudet.objects.references import import_table, load_references
 from cloudet.objects.solutions import INPUTS, check_solution, input_versions, load_solutions
 
-__all__ = ["ProjectView", "project_view"]
+__all__ = ["ProjectView", "project_inputs", "project_view", "register_groups"]
 
 from cloudet.project.rules import RuleValues
 _NOTE = re.compile(r"^(?P<group>.+)/cir(?P<k>\d+)$")
@@ -53,7 +53,7 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
         "registration/photogrammetry.json"
 
 
-def _register_groups(root: Path):
+def register_groups(root: Path):
     """Read the enabled scans' Register groups without recovering or saving files."""
     from cloudet.project.group_files import scan_groups_folder
     from cloudet.registration.faces import scan_groups_dir
@@ -82,7 +82,7 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
     matches = load_matches(root)
     photo_of = {} if matches is None else {p.marker: p.photo for p in matches.used_pairs()}
     out = []
-    for sid, g in _register_groups(root):
+    for sid, g in register_groups(root):
         doc = g.doc
         gname = str(doc.get("name", f"G{doc.get('group_id')}"))
         planes = (doc.get("fit") or {}).get("planes") or []
@@ -120,7 +120,8 @@ def _similarity(root: Path):
     return float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float)
 
 
-def project_view(root: str | Path, *, photo_csv: str | Path | None = None, manual: bool = True) -> ProjectView:
+def project_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ProjectView:
+    """Read the persisted objects, points, and solutions used by both browsers."""
     from cloudet.registration.markers import load_markers
     from cloudet.registration.scans import load_scans
 
@@ -128,11 +129,6 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None, manua
     photo, photo_src = _photo(root, photo_csv)
     objs = load_objects(root)
     v = ProjectView(root, photo_src, photo, objs if objs is not None else Objects(), objs is None)
-    if not manual:
-        from cloudet.objects.legacy_view import fill_legacy_objects
-
-        fill_legacy_objects(v)
-    v.problems = v.objects.problems()
     if photo_csv is not None:  # the table given against the project's own
         own, _ = _photo(root, None)
         common = sorted(set(own) & set(photo))
@@ -140,17 +136,6 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None, manua
         v.photo_vs_project = {"project": len(own), "given": len(photo), "common": len(common),
                               "only_given": len(set(photo) - set(own)), "only_project": sorted(set(own) - set(photo)),
                               "max_mm": max(d) if d else None, "median_mm": float(np.median(d)) if d else None}
-    if manual:
-        from cloudet.project.store import load_settings
-
-        v.marks = mark_faces(root, values=load_settings(root).rules)
-        v.assignment = assign_mark_faces(v.objects, v.marks)
-    else:
-        from cloudet.objects.legacy_view import assign_mark_faces_from_stickers
-
-        v.marks = mark_faces(root)
-        v.assignment = assign_mark_faces_from_stickers(v.objects, v.marks)
-    v.mark_sources = mark_sources(v.objects, v.marks, v.assignment)
 
     # reference points
     scans = load_scans(root)
@@ -184,6 +169,18 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None, manua
     if not v.solutions:
         v.run_estimate = _estimate(root)
     return v
+
+
+def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> ProjectView:
+    """Use the face memberships explicitly recorded in the objects."""
+    from cloudet.project.store import load_settings
+
+    view = project_inputs(root, photo_csv=photo_csv)
+    view.problems = view.objects.problems()
+    view.marks = mark_faces(view.root, values=load_settings(view.root).rules)
+    view.assignment = assign_mark_faces(view.objects, view.marks)
+    view.mark_sources = mark_sources(view.objects, view.marks, view.assignment)
+    return view
 
 
 def _estimate(root: Path) -> dict | None:

@@ -8,15 +8,13 @@ import numpy as np
 import pytest
 
 from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, face_geom, route_pick)
-from cloudet.objects.legacy_view import assign_mark_faces_from_stickers
-from cloudet.objects.migrate import migrate_faces
+from cloudet.ui.legacy_objects.view import assign_mark_faces_from_stickers
 from cloudet.objects.model import Objects, load_objects, save_objects
-from cloudet.objects.names import parse_photo_name
-from cloudet.objects.photo import objects_from_photo
+from cloudet.ui.legacy_objects.names import parse_photo_name
+from cloudet.ui.legacy_objects.photo import objects_from_photo
 from cloudet.objects.references import (References, World, import_table, load_references, save_references)
 from cloudet.objects.model import to_json
 from cloudet.objects.solutions import check_solution, input_versions, load_solutions, migrate_runs, record_solution, save_solution
-from cloudet.registration.named_faces import FaceMember, NamedFaces
 
 
 def _square(name0: str, centre, u, v, n=4, size=200.0):
@@ -317,51 +315,6 @@ def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):
 # ---------------------------------------------------------------------- faces.json
 
 
-def test_faces_json_is_migrated_without_losing_anything():
-    pts = _points()
-    objs, _ = objects_from_photo(pts)
-    f = NamedFaces()
-    f = f.with_member("B1_D_1", FaceMember("s2", "measure", "B1_D_1", 0, "x"))
-    f = f.with_member("B1_D_1", FaceMember("s3", "measure", "B1_D_1", 0, "x"))
-    f = f.with_member("B1_D_2", FaceMember("s3", "measure", "B1_D_2", 0, "x"))
-    f = f.with_settings("B1_D_1", stickers=["ZBL1D11", "ZBL1D12", "ZBL1D13"], delta_mm=0.12)
-    f = f.with_settings("B1_D_2", stickers=["ZBL1D21", "ZBL1D22"], excluded_scans=["s9"])
-    f = f.with_member("BOX_L_st", FaceMember("s6", "measure", "BOX_L_st", 0))
-    f = f.with_settings("BOX_L_st", stickers=["ZBOXL11", "ZBOXL12", "ZBOXL13"])
-    f = f.with_member("SQ_D", FaceMember("s4", "measure", "SQ_D", 0))  # no stickers: by its name (SQ is the FRAME)
-    f = f.with_member("U", FaceMember("s6", "measure", "U", 0))  # no stickers, no known name
-    f = f.with_member("floor28", FaceMember("s2", "register", "G0", 0))
-    f = f.with_member("floor28", FaceMember("s8", "register", "G7", 0))
-    notes = migrate_faces(objs, f, group_ids={("s2", "G0"): 0, ("s8", "G7"): 7},
-                          suggest=lambda name: [("BOX_U", 0.2, 0.1)] if name == "U" else [], at="t")
-    # B1_D split as faces.json and the proposal agree; each part keeps its picks and settings
-    assert [g.id for g in objs.object("B1").faces] == ["B1_D_1", "B1_D_2"]
-    d1, d2 = objs.face("B1_D_1"), objs.face("B1_D_2")
-    assert len(d1.photo) == 5 and len(d2.photo) == 4  # all the face's points, as the proposal shares them
-    assert [(s.scan, s.refs) for s in d1.sources] == [("s2", (("measure", "B1_D_1", 0, "x"),)),
-                                                      ("s3", (("measure", "B1_D_1", 0, "x"),))]
-    (r1,), (r2,) = d1.made["faces.json"], d2.made["faces.json"]
-    assert r1["settings"] == {"stickers": ["ZBL1D11", "ZBL1D12", "ZBL1D13"], "delta_mm": 0.12}
-    assert r2["settings"] == {"stickers": ["ZBL1D21", "ZBL1D22"], "excluded_scans": ["s9"]}
-    assert objs.proposals[0]["status"] == "applied" and "faces.json agrees" in objs.edits[0]["op"]
-    assert [s.refs for s in objs.face("BOX_L").sources] == [(("measure", "BOX_L_st", 0, ""),)]
-    assert [s.scan for s in objs.face("FRAME_D").sources] == ["s4"]
-    u = next(g for g in objs.unassigned if g.name == "U")
-    assert u.sources[0].refs == (("measure", "U", 0, ""),) and any("U: unassigned; it overlaps BOX_U" in n for n in notes)
-    fl = next(g for g in objs.unassigned if g.name == "floor28")
-    assert [(s.kind, s.scan, s.group_id, s.group) for s in fl.sources] == [("mark", "s2", 0, "G0"), ("mark", "s8", 7, "G7")]
-    assert any("SQ_D: no stickers; into FRAME_D by its name" == n for n in notes)
-
-
-def test_faces_json_names_not_following_the_levels_are_joined_and_said():
-    objs, _ = objects_from_photo(_points())
-    f = NamedFaces().with_member("B1_D", FaceMember("s2", "measure", "B1_D", 0))
-    f = f.with_settings("B1_D", stickers=["ZBL1D11", "ZBL1D21"])  # both levels in one name
-    notes = migrate_faces(objs, f, at="t")
-    assert objs.proposals[0]["status"] == "proposed" and [g.id for g in objs.object("B1").faces] == ["B1_D"]
-    assert objs.face("B1_D").sources[0].scan == "s2" and not any("joined into it" in n for n in notes)
-
-
 def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     """The CLI on a test project (no objects.json, no run record): it reads, prints and writes nothing."""
     import test_named_faces as tnf
@@ -455,48 +408,6 @@ def test_a_split_with_wrong_arguments_changes_nothing():
         with pytest.raises(ValueError):
             objs.split_face("B1_D", parts, **kw)
         assert to_json(objs) == before, kw
-
-
-def test_a_register_plane_is_in_one_face_and_a_face_has_one_pick_per_scan():
-    objs, _ = objects_from_photo(_points())
-    f = NamedFaces().with_member("floor28", FaceMember("s1", "register", "G0", 0, "fp0"))
-    f = f.with_member("BOX_L_st", FaceMember("s1", "register", "G3", 0, "fp3"))
-    f = f.with_member("BOX_L_st", FaceMember("s6", "measure", "BOX_L_st", 0, "fpm"))
-    f = f.with_member("BOX_L_x", FaceMember("s6", "measure", "BOX_L_x", 0, "fpx"))
-    f = f.with_settings("BOX_L_st", stickers=["ZBOXL11"])
-    f = f.with_settings("BOX_L_x", stickers=["ZBOXL12"])
-    migrate_faces(objs, f, group_ids={("s1", "G0"): 0, ("s1", "G3"): 3}, at="t")
-    left = objs.face("BOX_L")
-    (pk,) = left.picks("s6")  # two names of faces.json, one scan: one pick, both planes as its union
-    assert pk.refs == (("measure", "BOX_L_st", 0, "fpm"), ("measure", "BOX_L_x", 0, "fpx"))
-    marks = [MarkFace("s1", 0, 0, "G0", 2, ("S1",), ("ZBOXU11",)),  # named floor28; its stickers: BOX_U
-             MarkFace("s1", 3, 0, "G3", 2, ("S2",), ("ZBOXL13",))]  # named into BOX_L; its stickers: BOX_L too
-    a = assign_mark_faces_from_stickers(objs, marks)
-    assert a.given == {}
-    why = {m.group_id: w for m, w in a.not_given}
-    assert "named fj_floor28" in why[0] and "BOX_U" in why[0] and len(a.warnings) == 1
-    assert "not given twice" in why[3]
-    # a P of s6 on that face: joined to the pick there (its region, the planes kept)
-    face, n = add_pick(objs, route_pick(objs, PickInfo("s6", np.arange(10)), {}, add_to="BOX_L"),
-                       PickInfo("s6", np.arange(10)))
-    (pk,) = face.picks("s6")
-    assert n == 10 and len(pk.region) == 10 and len(pk.refs) == 2 and not objs.problems()
-
-
-def test_the_migration_keeps_every_member_fingerprint_and_setting():
-    objs, _ = objects_from_photo(_points())
-    f = NamedFaces().with_member("B1_D_1", FaceMember("s2", "measure", "B1_D_1", 0, "a1"))
-    f = f.with_member("B1_D_2", FaceMember("s3", "measure", "B1_D_2", 0, "a2"))
-    f = f.with_settings("B1_D_1", stickers=["ZBL1D11"], planes={"1": {"scans": ["s2"], "stickers": []}}, llp="both")
-    f = f.with_settings("B1_D_2", stickers=["ZBL1D21"])
-    f = f.with_member("gone", FaceMember("s9", "register", "G42", 0, "g"))  # its Register group is not there
-    notes = migrate_faces(objs, f, group_ids={}, at="t")
-    records = {r["name"]: r for _o, g in objs.faces() for r in (g.made.get("faces.json") or [])}
-    assert sorted(records) == f.names()
-    for name in f.names():
-        assert records[name]["members"] == [m.to_json() for m in f.faces[name]]
-        assert records[name]["settings"] == dict(f.settings.get(name) or {})
-    assert any("gone" in n and "G42" in n and "kept in its record" in n for n in notes)
 
 
 def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path):

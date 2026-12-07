@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.objects.assign import MarkAssignment, MarkFace, face_geom, overlaps
-from cloudet.objects.migrate import migrate_faces
+from cloudet.ui.legacy_objects.migrate import migrate_faces
 from cloudet.objects.model import Objects
-from cloudet.objects.photo import objects_from_photo
+from cloudet.ui.legacy_objects.photo import objects_from_photo
 
 
 def _suggest(root: Path, objs: Objects, photo: dict):
@@ -63,7 +63,7 @@ def _suggest(root: Path, objs: Objects, photo: dict):
 
 
 def fill_legacy_objects(v):
-    from cloudet.objects.project import _register_groups
+    from cloudet.objects.project import register_groups
     from cloudet.registration.named_faces import load_faces
 
     root, photo = v.root, v.photo
@@ -72,7 +72,7 @@ def fill_legacy_objects(v):
     if v.made_now:
         v.objects, v.notes = objects_from_photo(photo)
         gids = {(sid, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))): int(g.doc.get("group_id"))
-                for sid, g in _register_groups(root)}
+                for sid, g in register_groups(root)}
         faces = load_faces(root)
         if faces.faces:
             migrate_faces(v.objects, faces, group_ids=gids, suggest=_suggest(root, v.objects, photo),
@@ -132,3 +132,28 @@ def assign_mark_faces_from_stickers(objs: Objects, marks: list[MarkFace]) -> Mar
         else:
             out.given[key] = next(iter(known))
     return out
+
+
+def _preview_proposal_words(proposal):
+    from cloudet.objects.tree import proposal_words
+
+    text, tip = proposal_words({k: v for k, v in proposal.items() if k != "follows_name_rules"})
+    tip = tip.removesuffix(". A person applies a split.")
+    numbered = "yes" if proposal.get("follows_face_numbers") else "no"
+    return text, f"{tip}. Follows the names' face numbers: {numbered}. A person applies a split (not here)."
+
+
+def load_preview_tree(root):
+    """Show the original browser's inferred faces without saving assignments."""
+    from cloudet.objects.assign import mark_sources
+    from cloudet.objects.project import mark_faces, project_inputs
+    from cloudet.objects.tree import tree_with_observations
+
+    view = project_inputs(root)
+    fill_legacy_objects(view)
+    view.problems = view.objects.problems()
+    view.marks = mark_faces(view.root)
+    view.assignment = assign_mark_faces_from_stickers(view.objects, view.marks)
+    view.mark_sources = mark_sources(view.objects, view.marks, view.assignment)
+    return tree_with_observations(view, inclusive_near=True, describe_proposal=_preview_proposal_words,
+                                  decorate_face=decorate_migrated_face)

@@ -3,7 +3,7 @@
 
 The face number is not trusted to tell faces apart: it sometimes counts markers on one
 plane and does not reflect the levels of a stepped plate; the levels are found from the
-points (:func:`cloudet.objects.photo.step_proposals`) and a person confirms them.
+points (:func:`cloudet.ui.legacy_objects.photo.step_proposals`) and a person confirms them.
 """
 
 from __future__ import annotations

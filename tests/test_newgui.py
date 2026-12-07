@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from cloudet.objects.model import load_objects, save_objects
-from cloudet.objects.photo import objects_from_photo, step_proposal
+from cloudet.ui.legacy_objects.photo import objects_from_photo, step_proposal
 
 from test_objects import _points, _square
 
@@ -385,7 +385,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     window.objects_tab.mark_faces()
     saved = load_objects(root) or Objects()
     assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
-    view = project_module.project_view(root, manual=True)
+    view = project_module.project_view(root)
     assert [source.mark_key for source in view.mark_sources["Rail_bracket"]] == [marks[0].key]
 
     def clear(dlg):
