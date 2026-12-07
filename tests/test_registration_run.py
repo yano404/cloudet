@@ -33,7 +33,7 @@ def test_overlap_estimate():
 def test_registration_settings_round_trip(tmp_path):
     s = load_settings(tmp_path)
     assert s.registration == RegistrationParams()
-    assert (s.registration.voxel_mm, s.registration.block_mm, s.registration.long_sigma_mm) == (2.0, 100.0, 0.05)
+    assert (s.registration.voxel_mm, s.registration.icp_block_mm, s.registration.icp_shared_sigma_mm) == (2.0, 100.0, 0.05)
     # the a-priori sticker noise (the starting point of variance component
     # estimation, which estimates both parts by default)
     assert (s.registration.sticker_sigma_normal_mm, s.registration.sticker_sigma_tangent_mm) == (0.10, 0.21)
@@ -41,10 +41,26 @@ def test_registration_settings_round_trip(tmp_path):
     assert not hasattr(s.registration, "hold_sticker_sigma")
     from dataclasses import replace
 
-    s.registration = replace(s.registration, block_mm=50.0, long_sigma_mm=0.02)
+    s.registration = replace(s.registration, icp_block_mm=50.0, icp_shared_sigma_mm=0.02)
     save_settings(tmp_path, s)
-    assert load_settings(tmp_path).registration.block_mm == 50.0
-    assert json.loads((tmp_path / "settings.json").read_text())["registration"]["long_sigma_mm"] == 0.02
+    assert load_settings(tmp_path).registration.icp_block_mm == 50.0
+    assert json.loads((tmp_path / "settings.json").read_text())["registration"]["icp_shared_sigma_mm"] == 0.02
+
+
+def test_legacy_error_settings_keep_their_numbers_by_role(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"registration": {
+        "long_sigma_mm": 0.08, "block_mm": 120.0, "face_gap_block_mm": 90.0,
+    }}))
+    settings = load_settings(tmp_path)
+    params = settings.registration
+    assert params.icp_shared_sigma_mm == params.face_gap_surface_sigma_mm == params.face_sigma_mm == 0.08
+    assert params.icp_block_mm == 120.0
+    assert params.face_gap_block_mm == 90.0
+    save_settings(tmp_path, settings)
+    saved = json.loads(path.read_text())["registration"]
+    assert not {"long_sigma_mm", "block_mm"} & saved.keys()
+    assert load_settings(tmp_path).registration == params
 
 
 @pytest.mark.parametrize("held", [True, False])
@@ -80,7 +96,8 @@ TRUE = {
     "c": make_transform(so3_exp([-2e-4, 5e-4, 1e-4]), [-0.6, 0.2, 0.3]),
 }
 CROP = {"a": (0, 0.0, 350.0), "b": (0, 150.0, 500.0), "c": (1, 0.0, 350.0)}
-PARAMS = RegistrationParams(min_overlap_points=500, block_mm=50.0, min_blocks=5, min_inliers=1000)
+PARAMS = RegistrationParams(min_overlap_points=500, icp_block_mm=50.0, face_gap_block_mm=50.0,
+                            min_blocks=5, min_inliers=1000)
 
 
 def _world(rng, n=60000):
@@ -137,7 +154,7 @@ def test_edges_and_adjustment_recover_the_poses(project):
     for sid in TRUE:
         np.testing.assert_allclose(saved[sid], res.adjustment.transforms[sid], atol=1e-8)
     doc = json.loads(transforms_path(root).read_text())
-    assert doc["params"]["block_mm"] == 50.0
+    assert doc["params"]["icp_block_mm"] == 50.0
     assert {(e["source"], e["target"]) for e in doc["edges"] if e["used"]} == set(edges.records)
     assert doc["scans"]["a"]["fixed"] is True
     with np.load(root / "registration" / "covariance.npz") as z:
@@ -158,7 +175,7 @@ def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, m
 
     monkeypatch.setattr(edges_mod, "pair_icp", counting)
 
-    again = compute_edges(root, replace(PARAMS, long_sigma_mm=0.01, min_blocks=3))
+    again = compute_edges(root, replace(PARAMS, icp_shared_sigma_mm=0.01, min_blocks=3))
     assert calls == [] and len(again.accepted(PARAMS)) == 3
 
     loaded = load_edges(root)
@@ -176,7 +193,7 @@ def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, m
     compute_edges(root, PARAMS)
     assert len(calls) == 2  # a-c and b-c only
 
-    compute_edges(root, replace(PARAMS, block_mm=60.0))
+    compute_edges(root, replace(PARAMS, icp_block_mm=60.0))
     assert len(calls) == 5
     compute_edges(root, PARAMS, force=True)
     assert len(calls) == 8
@@ -265,8 +282,8 @@ def test_gates_and_delta_apply_without_icp(project):
     with pytest.raises(ValueError, match="not linked"):
         adjust_project(root, replace(PARAMS, min_blocks=10**6), edges, save=False)
 
-    no_delta = adjust_project(root, replace(PARAMS, long_sigma_mm=0.0, variance_components=False), edges, save=False)
-    with_delta = adjust_project(root, replace(PARAMS, long_sigma_mm=0.2, variance_components=False), edges, save=False)
+    no_delta = adjust_project(root, replace(PARAMS, icp_shared_sigma_mm=0.0, variance_components=False), edges, save=False)
+    with_delta = adjust_project(root, replace(PARAMS, icp_shared_sigma_mm=0.2, variance_components=False), edges, save=False)
     assert with_delta.adjustment.scans["b"].rotation_std_max_rad > no_delta.adjustment.scans["b"].rotation_std_max_rad
 
 
@@ -359,7 +376,7 @@ def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(pr
     assert "ICP edges are stale" in err and "b" in err and f"cloudet register {root}" in err
     assert main(["register", str(root), "--adjust-only"]) == 0  # adjusting with them: said too
     assert "ICP edges are stale" in capsys.readouterr().err
-    save_settings(root, CloudetSettings(registration=replace(PARAMS, block_mm=61.0)))
+    save_settings(root, CloudetSettings(registration=replace(PARAMS, icp_block_mm=61.0)))
     assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
     assert "ICP settings changed" in capsys.readouterr().err
     save_settings(root, CloudetSettings(registration=PARAMS))

@@ -11,7 +11,7 @@ cell alone, both planar (RMS ≤ 0.3 mm, at least 10 points) and facing the same
 normal (10°) and plane (20 mm). (A plane fitted on a cell and its 26 neighbours — 3 cells wide — mixes the faces
 at every edge and step: at 20 mm almost no cell of these overlaps passed.) A face's share is of the ICP's points.
 Read from the ICP's thinned clouds, only when they are cached (nothing is written here). The directions come from
-the overlap's information as the adjustment weighs it (δ included, the overlaps' weight scale applied), the
+the overlap's information as the adjustment weighs it (including the shared overlap error, the overlaps' weight scale applied), the
 rotation marginalised.
 """
 

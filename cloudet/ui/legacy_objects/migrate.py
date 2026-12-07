@@ -11,7 +11,8 @@ Each name of faces.json goes to a face of the objects made from the photogrammet
    (rule 3 of a P, when the geometry is given) — said, not followed.
 
 Its members become sources: a Measure member a pick referring to its saved group (``ref``), a Register member a
-Mark face given by name (kept, marked as from faces.json: the browser also assigns Mark faces by their stickers). Its settings (δ, LLP, scans left out, planes p1…) are kept in the face's ``made``.
+Mark face given by name (kept, marked as from faces.json: the browser also assigns Mark faces by their stickers). Its settings, including the face error, LLP, excluded
+scans and plane settings, are kept in the face's ``made``.
 """
 
 from __future__ import annotations

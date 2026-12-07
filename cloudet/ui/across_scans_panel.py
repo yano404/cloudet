@@ -263,7 +263,7 @@ class AcrossScansPanel:
             return
         reg = u.get("registration") or {}
         self.info_label.setText(
-            f"registration of {reg.get('created')}; {u.get('phase')} faces; δ = {u.get('delta_mm', 0) * 1e3:.0f} µm"
+            f"registration of {reg.get('created')}; {u.get('phase')} faces; face error (1σ) = {u.get('face_sigma_mm', 0) * 1e3:.0f} µm"
             + ("; photogrammetry share given" if u.get("photogrammetry") else "") + "\n"
             + "\n".join(u.get("notes") or []))
 

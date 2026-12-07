@@ -235,7 +235,7 @@ def build_evaluate_faces_parser() -> argparse.ArgumentParser:
         description=(
             "Every pair of fitted faces (planes of the Measure groups): the 1σ of "
             "their relative position along the normal, from the saved registration, "
-            "split into scan connection, plane fit (δ = long_sigma_mm, not reduced "
+            "split into scan connection, plane fit (face error, not reduced "
             "by the number of points) and the photogrammetry's share. Read only."
         ),
     )
@@ -243,12 +243,12 @@ def build_evaluate_faces_parser() -> argparse.ArgumentParser:
     p.add_argument("--phase", default="measure", choices=("measure", "register"),
                    help="whose groups are the faces (default: measure)")
     p.add_argument("--limit-um", type=float, default=100.0, help="pairs above this are listed (default 100)")
-    p.add_argument("--delta-mm", type=float, default=None, help="surface error per face (default: long_sigma_mm)")
+    p.add_argument("--face-sigma-mm", "--delta-mm", type=float, default=None, help="surface error per face (1σ)")
     p.add_argument("--json", metavar="FILE", default=None, help="write every face and pair to FILE")
     p.add_argument("--top", type=int, default=20, help="pairs listed (worst first; default 20)")
-    d = p.add_argument_group("measuring δ (--estimate-delta)")
+    d = p.add_argument_group("measuring surface error (--estimate-delta)")
     d.add_argument("--estimate-delta", action="store_true",
-                   help="measure δ instead: from faces seen by 2+ scans (their gaps after the registration) and "
+                   help="measure surface error instead: from faces seen by 2+ scans (their gaps after the registration) and "
                         "from the regions of faces seen by one scan")
     d.add_argument("--max-angle-deg", type=float, default=1.0, help="same face in two scans: normals within (default 1)")
     d.add_argument("--max-gap-mm", type=float, default=2.0, help="same face in two scans: gap within (default 2)")
@@ -268,17 +268,17 @@ def _run_estimate_delta(args) -> int:
     if est.multi_delta_um is None:
         print("faces in 2+ scans: no face matched in another scan")
     else:
-        print(f"faces in 2+ scans: {len(est.pairs)} pairs; δ {est.multi_delta_um:.0f} um (1σ {est.multi_sigma_um:.0f} um)")
+        print(f"faces in 2+ scans: {len(est.pairs)} pairs; surface error {est.multi_delta_um:.0f} um (1σ {est.multi_sigma_um:.0f} um)")
         for p in sorted(est.pairs, key=lambda p: -abs(p.gap_um))[: args.top]:
             print(f"  {p.a:28s} {p.b:28s} gap {p.gap_um:+7.0f} um  pose + noise {p.v0_um:5.0f} um")
     one = [r for r in est.regions if r.single_scan]
     single = "none" if est.single_delta_um is None else f"{est.single_delta_um:.0f} um"
     every = "none" if est.all_regions_delta_um is None else f"{est.all_regions_delta_um:.0f} um"
-    print(f"faces in one scan: {len(one)} faces, {args.grid}×{args.grid} regions; δ {single} "
+    print(f"faces in one scan: {len(one)} faces, {args.grid}×{args.grid} regions; surface error {single} "
           f"(every face's regions: {every})")
     for r in sorted(one, key=lambda r: -r.delta_um)[: args.top]:
         print(f"  {r.face:28s} {r.n_regions} regions  scatter {r.scatter_um:5.0f} um  noise {r.noise_um:4.0f} um  "
-              f"δ {r.delta_um:5.0f} um")
+              f"surface error {r.delta_um:5.0f} um")
     for n in est.notes:
         print(f"  note: {n}")
     if args.json:
@@ -294,12 +294,12 @@ def _run_evaluate_faces(argv: list[str]) -> int:
     if args.estimate_delta:
         return _run_estimate_delta(args)
     try:
-        res = evaluate_faces(args.project_dir, phase=args.phase, limit_um=args.limit_um, delta_mm=args.delta_mm)
+        res = evaluate_faces(args.project_dir, phase=args.phase, limit_um=args.limit_um, face_sigma_mm=args.face_sigma_mm)
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     over = res.over_limit()
-    print(f"{len(res.planes)} faces ({args.phase}), {len(res.pairs)} pairs; δ {res.delta_mm:g} mm; "
+    print(f"{len(res.planes)} faces ({args.phase}), {len(res.pairs)} pairs; surface error {res.face_sigma_mm:g} mm; "
           f"photogrammetry {'split out' if res.photogrammetry else 'not used'}; "
           f"{len(over)} pair(s) above {res.limit_um:g} um")
     print(f"  {'face A':28s} {'face B':28s} {'1σ um':>7s} {'scans':>7s} {'fit':>6s} {'photo':>6s}  dominant")
@@ -494,7 +494,7 @@ def _run_reduce(argv: list[str]) -> int:
 def _print_reduce_sigma(result) -> None:
     """The 1σ of every result across scans and its parts (µm, or millidegrees for angles)."""
     u = result.uncertainty
-    print(f"1σ (registration of {u['registration'].get('created')}; δ = {u['delta_mm'] * 1e3:.0f} µm"
+    print(f"1σ (registration of {u['registration'].get('created')}; face error (1σ) = {u.get('face_sigma_mm', u.get('delta_mm', 0.0)) * 1e3:.0f} µm"
           f"{'; with photogrammetry' if u['photogrammetry'] else ''}):")
     print(f"  {'':12} {'kind':8} {'total':>9} {'connection':>11} {'fit':>9} {'photo':>9}  (µm; angles: mdeg)")
     rows = [(eid, kind, rec.get("sigma") or {}) for kind, recs in (("plane", result.planes), ("line", result.lines),
@@ -646,11 +646,11 @@ def _run_face_gap(argv: list[str]) -> int:
         if "median_um" in m:
             print(f"  {s}: median {m['median_um']:+.0f} µm {m['words']}, {m['n_bins']} bins, spread {m['spread_um']:.0f} µm, "
                   f"tilt {m.get('tilt_urad', float('nan')):.0f} µrad, predicted 1σ {m.get('sigma_um', float('nan')):.0f} "
-                  f"(with δ {m.get('sigma_delta_um', float('nan')):.0f}) µm, {m.get('times_sigma', float('nan')):.1f}σ; "
+                  f"(with surface error {m.get('sigma_with_surface_um', float('nan')):.0f}) µm, {m.get('times_sigma', float('nan')):.1f}σ; "
                   f"{m['points']} points" + ("  few bins" if m["few_bins"] else ""))
             for t, q in m.get("pairs", {}).items():
                 print(f"      vs {t}: {q['median_um']:+.0f} µm in {q['n_bins']} common bins, 1σ "
-                      f"{q.get('sigma_delta_um', float('nan')):.0f} µm (with δ)")
+                      f"{q.get('sigma_with_surface_um', float('nan')):.0f} µm (with surface error)")
         else:
             print(f"  {s}: {m.get('note', '')}")
     for s, why in info["skipped"].items():

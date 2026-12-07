@@ -8,15 +8,15 @@ centre and A's four corners (the largest is reported), split into:
 
 * **scan connection**: the registration's pose covariance with the cross
   blocks between scans (zero for two faces of one scan);
-* **plane fit**: per face δ² (``long_sigma_mm``: surface-correlated, not
+* **plane fit**: per face σ_surface² (``face_sigma_mm``: surface-correlated, not
   reduced by the number of points) + σ_point² / N;
 * **photogrammetry** (when the registration uses it): the part of the scan
   connection a perfect photogrammetry would remove (the difference of the
   variances).
 
 GUI-independent; ``cloudet evaluate-faces`` prints it. :func:`estimate_delta`
-measures δ itself from the faces (``cloudet evaluate-faces --estimate-delta``;
-see the section "measuring δ" below).
+measures surface error itself from the faces (``cloudet evaluate-faces --estimate-delta``;
+see the section "measuring surface error" below).
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class FaceReport:
     planes: list[FacePlane]
     pairs: list[FacePair]
     limit_um: float
-    delta_mm: float
+    face_sigma_mm: float
     phase: str
     photogrammetry: bool = False
     notes: list[str] = field(default_factory=list)
@@ -97,7 +97,7 @@ class FaceReport:
 
     def to_json(self) -> dict:
         return {
-            "phase": self.phase, "limit_um": self.limit_um, "delta_mm": self.delta_mm,
+            "phase": self.phase, "limit_um": self.limit_um, "face_sigma_mm": self.face_sigma_mm,
             "photogrammetry": self.photogrammetry, "notes": self.notes,
             "faces": [{"label": p.label, "scan": p.scan, "n_points": p.n_points, "sigma_point_mm": p.sigma_point_mm,
                        "center": p.center.tolist(), "normal": p.normal.tolist()} for p in self.planes],
@@ -270,17 +270,17 @@ def evaluate_faces(
     params=None,
     limit_um: float = 100.0,
     corners: bool = True,
-    delta_mm: float | None = None,
+    face_sigma_mm: float | None = None,
 ) -> FaceReport:
     """Every pair of faces of ``phase`` with the 1σ of their relative position
     along the normal and its breakdown (see the module docstring), from the
     project's saved registration. ``params``: RegistrationParams (default:
-    the project's settings); ``delta_mm`` defaults to its ``long_sigma_mm``."""
+    the project's settings); ``face_sigma_mm`` defaults to its ``face_sigma_mm``."""
     from cloudet.project.store import load_settings
 
     root = Path(root)
     params = params or load_settings(root).registration
-    delta = float(params.long_sigma_mm if delta_mm is None else delta_mm)
+    delta = float(params.face_sigma_mm if face_sigma_mm is None else face_sigma_mm)
     planes = load_face_planes(root, phase)
     pose = load_pose_covariance(root)
     notes = []
@@ -292,7 +292,7 @@ def evaluate_faces(
         perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment
         if why:
             notes.append(f"photogrammetry share not given: {why}")
-    obs = {p.label: PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, delta_mm=delta,
+    obs = {p.label: PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, face_sigma_mm=delta,
                                      sigma_point_mm=p.sigma_point_mm) for p in planes}
     pairs = []
     for pa, pb in combinations(planes, 2):
@@ -322,24 +322,24 @@ def evaluate_faces(
     return FaceReport(planes, pairs, float(limit_um), delta, phase, perfect is not None, notes)
 
 
-# --- measuring δ -------------------------------------------------------------
+# --- measuring surface error -------------------------------------------------------------
 #
-# δ is the error of a fitted face's position along its normal that more points
+# surface error is the error of a fitted face's position along its normal that more points
 # do not reduce (surface-correlated scanner errors). It is measured two ways:
 #
 # * faces seen by 2+ scans: the same face fitted in each scan, after the
 #   registration without the ICP edge between the two scans (that edge
 #   aligned these very faces, so with it their gaps are residuals). For a pair, the gap g (A's centre to plane B along n_B) has
-#   E[g²] = v0 + (1 + cos²)·δ², v0 the pose and point-noise variance the
-#   registration and the fits give (δ left out). δ² is the weighted moment
-#   estimate Σ w (g² − v0) / Σ w (1 + cos²), w = 1 / (v0 + 2δ²)², iterated;
+#   E[g²] = v0 + (1 + cos²)·σ_surface², v0 the pose and point-noise variance the
+#   registration and the fits give (surface error left out). σ_surface² is the weighted moment
+#   estimate Σ w (g² − v0) / Σ w (1 + cos²), w = 1 / (v0 + 2σ_surface²)², iterated;
 #   its 1σ assumes independent Gaussian gaps (pairs sharing a scan are not
 #   independent, so it is optimistic).
 # * faces seen by one scan: the face cut into a grid of regions in its plane;
 #   each region's mean offset from the whole face's fitted plane along the
 #   normal. Their scatter (K − 3 degrees of freedom: the plane took 3) less
-#   the point noise σ²/N_r of each region is δ² at the region scale, taken as
-#   the face's δ (not divided by the number of regions: a deformation of the
+#   the point noise σ²/N_r of each region is σ_surface² at the region scale, taken as
+#   the face's surface error (not divided by the number of regions: a deformation of the
 #   face is not averaged away by fitting it).
 
 
@@ -348,7 +348,7 @@ class DeltaPair:
     a: str
     b: str
     gap_um: float
-    v0_um: float  # sqrt of the pose + point-noise variance (no δ)
+    v0_um: float  # sqrt of the pose + point-noise variance (no surface error)
     cos2: float
 
 
@@ -367,7 +367,7 @@ class DeltaEstimate:
     pairs: list[DeltaPair]
     regions: list[DeltaRegions]
     multi_delta_um: float | None
-    multi_sigma_um: float | None      # 1σ of the δ estimate (from that of δ²)
+    multi_sigma_um: float | None      # 1σ of the surface error estimate (from that of σ_surface²)
     single_delta_um: float | None     # pooled over the faces seen by one scan
     all_regions_delta_um: float | None  # pooled over every face (a cross-check of the two ways)
     notes: list[str] = field(default_factory=list)
@@ -380,8 +380,8 @@ class DeltaEstimate:
 
 
 def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float, float]:
-    """``(δ², 1σ of δ²)`` (mm²) from gaps ``g`` with known variances ``v0``
-    besides δ (see above). δ² is held at ≥ 0."""
+    """``(σ_surface², 1σ of σ_surface²)`` (mm²) from gaps ``g`` with known variances ``v0``
+    besides surface error (see above). σ_surface² is held at ≥ 0."""
     g2 = np.asarray(g_mm, dtype=np.float64) ** 2
     v0 = np.asarray(v0_mm2, dtype=np.float64)
     k = np.ones_like(v0) * 2.0 if cos2 is None else 1.0 + np.asarray(cos2, dtype=np.float64)
@@ -394,7 +394,7 @@ def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float
             break
         d2 = new
     w = 1.0 / (v0 + k * d2) ** 2
-    # Var(g²) = 2 (v0 + kδ²)² for a Gaussian gap; with these weights the estimate's variance is 2 / (Σ w k)²·Σ w
+    # Var(g²) = 2 (v0 + kσ_surface²)² for a Gaussian gap; with these weights the estimate's variance is 2 / (Σ w k)²·Σ w
     se = float(np.sqrt(2.0 * np.sum(w)) / np.sum(w * k))
     return d2, se
 
@@ -459,7 +459,7 @@ def estimate_delta(
     grid: int = 3,
     min_points: int = 50,
 ) -> DeltaEstimate:
-    """δ measured from the project's faces (see above): the same face in two
+    """surface error measured from the project's faces (see above): the same face in two
     scans (normals within ``max_angle_deg``, ``max_gap_mm`` apart along the
     normal, each one's centre within the other's extent), and the regions of
     faces seen by one scan. Read only.
@@ -517,9 +517,9 @@ def estimate_delta(
         pk = poses[key]
         if pk is None:
             continue
-        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, delta_mm=0.0,
+        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, face_sigma_mm=0.0,
                               sigma_point_mm=pa.sigma_point_mm)
-        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, delta_mm=0.0,
+        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, face_sigma_mm=0.0,
                               sigma_point_mm=pb.sigma_point_mm)
         g = plane_pair_gap(oa, ob, pk)
         pairs.append(DeltaPair(pa.label, pb.label, g.gap_mm * 1e3, float(np.sqrt(g.var_mm2)) * 1e3, cos2))
@@ -528,11 +528,11 @@ def estimate_delta(
         d2, se = delta_from_gaps([p.gap_um / 1e3 for p in pairs], [(p.v0_um / 1e3) ** 2 for p in pairs],
                                  [p.cos2 for p in pairs])
         multi = float(np.sqrt(d2)) * 1e3
-        # 1σ of δ from that of δ²: sqrt(δ² + se) − δ (se / 2δ for a large δ, sqrt(se) at δ = 0)
+        # Convert the variance uncertainty to a standard deviation by taking the difference of square roots.
         sigma = float(np.sqrt(d2 + se) - np.sqrt(d2)) * 1e3
         if np.median([p.v0_um for p in pairs]) > 2.0 * max(multi, 1e-9):
-            notes.append("faces in 2+ scans: the pose and noise terms are more than twice δ; "
-                         "δ is poorly determined there (see its 1σ)")
+            notes.append("faces in 2+ scans: the pose and noise terms are more than twice the surface error; "
+                         "surface error is poorly determined there (see its 1σ)")
     regions = []
     for k, (p, pts, known) in enumerate(faces):
         if not known:

@@ -71,6 +71,6 @@ class PrecheckView(QWidget):
                           "first; no mark of \"weak\": the goal is judged on the measured quantities in Measure. Change: since the "
                           "Pre-check before (for other settings or inputs; empty: no change). "
                           "Overlaps: faces found in the downsampled points used by ICP, the 1σ along each face's "
-                          "normal and the weakest direction, as the adjustment weighs the overlap (δ included). Stickers "
+                          "normal and the weakest direction, as the adjustment weighs the overlap (including the shared overlap error). Stickers "
                           "shared are not listed. Runs again when a setting or an input changes.")
         self.foot.setVisible(bool(self.foot.text()))

@@ -7,9 +7,9 @@ every registered scan at once.
   (and its photogrammetry plane) merged, p1, p2… made by refitting a part of it (a rectangle on the Residuals
   map). After Fit, a plane's row has its merged plane (n, d in the registered frame) and its 1σ, the χ²
   verdict and the pick warnings (⚠). Changes are kept until Save All (*): picks, merges, deletions, renames
-  (double-click), scans left out, new planes, δ and LLP; Fit uses them before (D95). Under the tree f1682aa's
+  (double-click), scans left out, new planes, surface error and LLP; Fit uses them before (D95). Under the tree f1682aa's
   buttons in two rows: Fit, Fit All, Merge, Delete / Load All, Clear, From stickers…, Save All. Then the FIT
-  card: the selected group's scans (uncheck one to leave its pick out of this group), δ and the LLP use, the
+  card: the selected group's scans (uncheck one to leave its pick out of this group), surface error and the LLP use, the
   stickers of its photogrammetry plane (D96).
 * The view coloured by plane (each plane in its colour, the tree's swatches; the clouds grey) or by scan (the
   Scans tab's colours): the choice in the tabs' corner.
@@ -134,7 +134,7 @@ class FacesPanel:
         self.excluded: dict = {}  # name -> the scans left out of it (as it will be saved), written at Save All
         self.new_planes: dict = {}  # name -> {k: {"members": {scan: plane entry}, "stickers": [...]}} (p1, p2…)
         self.dropped_planes: dict = {}  # name -> saved planes k ≥ 1 deleted, written at Save All
-        self.edits: dict = {}  # name -> its δ / LLP set in the FIT card, written at Save All (Fit uses them; D96)
+        self.edits: dict = {}  # name -> its surface error / LLP set in the FIT card, written at Save All (Fit uses them; D96)
         self.fits: dict = {}  # (name, k) -> the merged plane's record (after Fit), with the inputs it was of;
         # read through fit_of: a fit of other inputs than the group's now is not shown nor used (review of stage 5)
         # (name, its members before the last P — None for a new group —, "new" | "join"): what < > replace; kept
@@ -324,7 +324,7 @@ class FacesPanel:
 
     def _build_fit_card(self) -> QWidget:
         """FIT: what Fit uses for the selected group (as f1682aa's PICK card held the fit kind): its scans (checked:
-        in it), δ and the LLP use, its plane's photogrammetry (the stickers). Changes kept until Save All; Fit uses
+        in it), surface error and the LLP use, its plane's photogrammetry (the stickers). Changes kept until Save All; Fit uses
         them before (D96). Greyed with the reason when there is nothing to set."""
         from cloudet.ui.widgets import make_collapsible_card
 
@@ -342,13 +342,13 @@ class FacesPanel:
         rl.addWidget(lst)
         self.scan_checks = lst
         sr = QHBoxLayout()
-        sr.addWidget(QLabel("δ µm"))
+        sr.addWidget(QLabel("Error of the face (1σ) µm"))
         self.delta_spin = QDoubleSpinBox()
         self.delta_spin.setRange(0.0, 1000.0)
         self.delta_spin.setDecimals(0)
         self.delta_spin.setValue(85.0)
         self.delta_spin.setKeyboardTracking(False)
-        self.delta_spin.setToolTip("The selected group's LLP offset error δ (mirror bias); Fit uses it at once, "
+        self.delta_spin.setToolTip("The selected group's LLP offset error (1σ); Fit uses it at once, "
                                    "Save All writes it")
         self.delta_spin.setMinimumWidth(self.delta_spin.sizeHint().width())
         self.delta_spin.valueChanged.connect(lambda _v: self.win.guard(self._settings_edited, busy=False))
@@ -551,7 +551,7 @@ class FacesPanel:
         out += [f"{self.shown_name(n)} (scans left out)" for n in self.excluded if n not in self.deleted]
         out += [f"{self.shown_name(n)}/p{k} (new plane)" for n, ps in self.new_planes.items() for k in sorted(ps)]
         out += [f"{self.shown_name(n)}/p{k} (deleted)" for n, ks in self.dropped_planes.items() for k in sorted(ks)]
-        out += [f"{self.shown_name(n)} (δ, LLP)" for n in self.edits if n not in self.deleted and n not in self.pending]
+        out += [f"{self.shown_name(n)} (surface error, LLP)" for n in self.edits if n not in self.deleted and n not in self.pending]
         return out
 
     def plane_numbers(self, name: str) -> list[int]:
@@ -625,7 +625,7 @@ class FacesPanel:
 
     def fit_inputs(self, name: str, k: int = 0) -> tuple:
         """What a Fit of ``name``'s plane pk is computed from, by content: its picks not saved, its saved members
-        and settings, the files of its scans' groups, its scans left out, δ / LLP set, its stickers, its planes
+        and settings, the files of its scans' groups, its scans left out, surface error / LLP set, its stickers, its planes
         p1… (made or deleted). A fit is shown and used only while these are the same (fit_of)."""
         def plane(e) -> tuple:
             return (int(e.get("n_points") or 0), float(e["d"]), tuple(float(x) for x in e["normal"]))
@@ -748,20 +748,20 @@ class FacesPanel:
     # ------------------------------------------------------------------ the detail row
 
     def face_settings(self, name: str) -> dict:
-        """δ (mm) and the LLP use of ``name`` as Fit uses them: set in the FIT card (not saved yet), else saved, else
+        """surface error (mm) and the LLP use of ``name`` as Fit uses them: set in the FIT card (not saved yet), else saved, else
         the defaults."""
-        from cloudet.registration.named_faces import DEFAULT_FACE_DELTA_MM, DEFAULT_LLP
+        from cloudet.registration.named_faces import DEFAULT_FACE_SIGMA_MM, DEFAULT_LLP
 
         saved = self._saved(name)
-        out = {"delta_mm": float(self.faces.setting(name, "delta_mm", DEFAULT_FACE_DELTA_MM) if saved
-                                 else DEFAULT_FACE_DELTA_MM),
+        out = {"face_sigma_mm": float(self.faces.setting(name, "face_sigma_mm", DEFAULT_FACE_SIGMA_MM) if saved
+                                 else DEFAULT_FACE_SIGMA_MM),
                "llp": str(self.faces.setting(name, "llp", DEFAULT_LLP) if saved else DEFAULT_LLP)}
         out.update(self.pending_settings.get(name) or {})
         out.update(self.edits.get(name) or {})
-        return {k: out[k] for k in ("delta_mm", "llp")}
+        return {k: out[k] for k in ("face_sigma_mm", "llp")}
 
     def _fill_fit_card(self) -> None:
-        """FIT: the selected group's scans (checked: in it), δ, LLP use, stickers; greyed with the reason when
+        """FIT: the selected group's scans (checked: in it), surface error, LLP use, stickers; greyed with the reason when
         there is nothing to set (no group selected, or a group marked deleted)."""
         name = self.selected_name if self.selected_name in self.names() else None
         why = ("Select a group to set what its Fit uses." if name is None else
@@ -797,7 +797,7 @@ class FacesPanel:
             st = self.face_settings(name)
             self.delta_spin.blockSignals(True)
             self.llp_combo.blockSignals(True)
-            self.delta_spin.setValue(st["delta_mm"] * 1e3)
+            self.delta_spin.setValue(st["face_sigma_mm"] * 1e3)
             self.llp_combo.setCurrentIndex(max(self.llp_combo.findData(st["llp"]), 0))
             self.delta_spin.blockSignals(False)
             self.llp_combo.blockSignals(False)
@@ -810,18 +810,18 @@ class FacesPanel:
             self._filling = False
 
     def _commit_typing(self) -> None:
-        """A δ typed and not yet confirmed (the field still has the focus: F, Ctrl+S and a click do not take it)
+        """A surface error typed and not yet confirmed (the field still has the focus: F, Ctrl+S and a click do not take it)
         taken before Fit or Save All."""
         if self.delta_spin is not None:
             self.delta_spin.interpretText()
 
     def _settings_edited(self) -> None:
-        """δ or the LLP use changed in the FIT card: kept until Save All, used by Fit at once; the group's fits
+        """surface error or the LLP use changed in the FIT card: kept until Save All, used by Fit at once; the group's fits
         are of the old settings (dropped)."""
         name = self.selected_name
         if self._filling or name is None or name not in self.names() or name in self.deleted:
             return
-        st = {"delta_mm": float(self.delta_spin.value()) / 1e3, "llp": str(self.llp_combo.currentData())}
+        st = {"face_sigma_mm": float(self.delta_spin.value()) / 1e3, "llp": str(self.llp_combo.currentData())}
         if st == self.face_settings(name):
             return
         self.edits.pop(name, None)
@@ -830,7 +830,7 @@ class FacesPanel:
         for key in [k for k in self.fits if k[0] == name]:
             self.fits.pop(key)
         self.fill_tree()
-        self.win.status(f"{self.shown_name(name)}: δ {st['delta_mm'] * 1e3:.0f} µm, LLP {st['llp']} — Fit (F) uses "
+        self.win.status(f"{self.shown_name(name)}: surface error {st['face_sigma_mm'] * 1e3:.0f} µm, LLP {st['llp']} — Fit (F) uses "
                         "them, Save All writes them")
 
     def _stickers(self, name: str, k: int = 0) -> list[str]:
@@ -1190,7 +1190,7 @@ class FacesPanel:
         for name, st in self.edits.items():
             if name in faces.faces:
                 faces = faces.with_settings(name, **st)
-                done.append(f"{name}: δ {st['delta_mm'] * 1e3:.0f} µm, LLP {st['llp']}")
+                done.append(f"{name}: surface error {st['face_sigma_mm'] * 1e3:.0f} µm, LLP {st['llp']}")
         save_faces(self._root(), faces)
         self.faces = faces
         names = set(self.excluded) | set(self.edits)
@@ -1325,7 +1325,7 @@ class FacesPanel:
     def _unsaved_spec(self, name: str, k: int) -> tuple[dict, dict]:
         """The recipe face of ``name``'s plane pk as Save All would write it, and the planes not saved yet it uses
         ((scan, "measure", name, plane) → (FacePlane, inlier points); :func:`run_multiscan_reduction`'s
-        ``unsaved``): its picks, its scans left out, its stickers, δ and LLP, its new planes. Not followed by
+        ``unsaved``): its picks, its scans left out, its stickers, surface error and LLP, its new planes. Not followed by
         name (it is not the saved face)."""
         from cloudet.registration.faces import entry_face_plane
         from cloudet.registration.measure_pick import faces_with_pick
@@ -1743,8 +1743,8 @@ class FacesPanel:
         self.win.status(f"faces from stickers: {', '.join(entries) or 'none'}"
                         + (f" — split: {'; '.join(notes)}" if notes else ""))
 
-    def set_face_settings(self, name: str, *, delta_mm: float | None = None, llp: str | None = None) -> None:
-        """A name's δ and LLP use (faces.json settings); the steps using it are recomputed."""
+    def set_face_settings(self, name: str, *, face_sigma_mm: float | None = None, llp: str | None = None) -> None:
+        """A name's surface error and LLP use (faces.json settings); the steps using it are recomputed."""
         from cloudet.registration.named_faces import load_faces, save_faces
 
         faces = load_faces(self._root())
@@ -1752,12 +1752,12 @@ class FacesPanel:
             raise UserError(f"no face named {name!r}")
         if llp is not None and llp not in ("full", "position"):
             raise UserError(f"LLP use must be full or position, not {llp!r}")
-        faces = faces.with_settings(name, delta_mm=None if delta_mm is None else float(delta_mm), llp=llp)
+        faces = faces.with_settings(name, face_sigma_mm=None if face_sigma_mm is None else float(face_sigma_mm), llp=llp)
         save_faces(self._root(), faces)
         self.faces = faces
         self.fill_tree()
         self.win.reduction_panel.faces_changed({name})
-        self.win.status(f"face {name!r}: δ {faces.setting(name, 'delta_mm', 0.085) * 1e3:.0f} µm, "
+        self.win.status(f"face {name!r}: surface error {faces.setting(name, 'face_sigma_mm', 0.085) * 1e3:.0f} µm, "
                         f"LLP {faces.setting(name, 'llp', 'position')}")
 
     def rename(self, old: str, new: str) -> None:

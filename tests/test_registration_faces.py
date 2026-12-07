@@ -64,14 +64,14 @@ def test_face_planes_are_read_from_the_measure_groups(tmp_path):
 
 
 def test_a_pair_in_one_scan_has_no_scan_connection_term_but_keeps_the_surface_error(tmp_path):
-    """Within one scan the pose cancels; the plane fits keep δ (long_sigma_mm)
+    """Within one scan the pose cancels; the plane fits keep surface error (face_sigma_mm)
     however many points they have."""
     root = _project(tmp_path)
     res = evaluate_faces(root, params=PARAMS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1/p0", "a/F_a2/p0"})
     assert pair.same_scan and pair.pose_um == pytest.approx(0.0, abs=1e-6)
-    delta = PARAMS.long_sigma_mm
-    assert pair.fit_um >= np.sqrt(2) * delta * 1e3 * 0.999          # two faces, δ each, not reduced by N
+    delta = PARAMS.face_sigma_mm
+    assert pair.fit_um >= np.sqrt(2) * delta * 1e3 * 0.999          # two faces, surface error each, not reduced by N
     assert abs(pair.gap_mm) == pytest.approx(60.0, abs=0.5)  # signed along n_B
     assert pair.photo_um is None
 
@@ -122,7 +122,7 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
     assert main(["evaluate-faces", str(tmp_path / "nothing")]) == 1
 
 
-# --- measuring δ ---------------------------------------------------------------
+# --- measuring surface error ---------------------------------------------------------------
 
 
 def test_delta_from_gaps_recovers_delta_beside_known_variances():
@@ -144,7 +144,7 @@ def test_delta_from_gaps_recovers_delta_beside_known_variances():
 
 
 def _bumpy_face(rng, delta, *, grid=3, n=9000, noise=0.03, tilt=(0.0, 0.0), size=(200.0, 100.0)):
-    """A face z = tilt·(x, y) whose grid × grid regions are offset by N(0, δ)."""
+    """A face z = tilt·(x, y) whose grid × grid regions are offset by N(0, surface error)."""
     xy = rng.uniform(0, 1, (n, 2)) * size
     cell = np.minimum((xy / size * grid).astype(int), grid - 1)
     off = rng.normal(scale=delta, size=(grid, grid)) if delta > 0 else np.zeros((grid, grid))
@@ -255,8 +255,8 @@ def test_cli_estimates_delta(tmp_path, capsys):
 
 def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypatch):
     """An ICP edge between a and b aligns their overlapping faces, so in the
-    registration their gaps are residuals; δ comes from the adjustment
-    without the a–b edge (with it, δ is too small)."""
+    registration their gaps are residuals; surface error comes from the adjustment
+    without the a–b edge (with it, surface error is too small)."""
     import cloudet.registration.faces as faces_mod
     import cloudet.registration.inputs as inputs_mod
     import cloudet.registration.run as run_mod
@@ -266,7 +266,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     from cloudet.registration.se3 import make_transform, so3_exp
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
-    params = replace(PARAMS, long_sigma_mm=0.0)
+    params = replace(PARAMS, icp_shared_sigma_mm=0.0)
     T = load_transforms(root)
     planes = {(p.scan, p.group): p for p in load_face_planes(root)}
     T0 = np.linalg.inv(T["b"]) @ T["a"]                    # a's frame -> b's frame
@@ -279,7 +279,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
         rows.append(np.r_[np.cross(y, pb.normal), pb.normal])
         rhs.append(-pb.normal @ (y - pb.center))
     xi, *_ = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)
-    Tab = make_transform(so3_exp(xi[:3]), xi[3:]) @ T0     # aligns a's faces onto b's, δ included
+    Tab = make_transform(so3_exp(xi[:3]), xi[3:]) @ T0     # aligns a's faces onto b's, including surface error
     H = np.diag([1e12, 1e12, 1e12, 1e4, 1e4, 1e4])
     res = IcpResult(Tab, H, (0.0, 0.0, 0.0), 10 ** 5, 10 ** 5, 10 ** 5, 0.01, 0.01, 1.0, n_blocks=100,
                     shape_information=np.eye(6))
@@ -293,7 +293,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
         return float(np.sqrt(np.mean(np.square(g))))
 
     est = estimate_delta(root, params=params, max_gap_mm=3.0)
-    assert len(est.pairs) == 18 and ab_rms(est) > 150.0           # δ √2 ≈ 420 um, not absorbed
+    assert len(est.pairs) == 18 and ab_rms(est) > 150.0           # surface error √2 ≈ 420 um, not absorbed
     monkeypatch.setattr(faces_mod, "_edge_pairs", lambda root, params: set())  # as before: the edge kept
     kept = estimate_delta(root, params=params, max_gap_mm=3.0)
     assert ab_rms(kept) < 30.0                                    # the edge made them residuals

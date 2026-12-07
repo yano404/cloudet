@@ -93,7 +93,7 @@ def edge_acceptance(rec, params: RegistrationParams, exclusions=(), *, positions
 
 def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusions, positions=None) -> tuple[list, dict]:
     """The adjustment's edges from the accepted pairwise results (with the
-    surface-correlated ``long_sigma_mm`` in their information), and
+    surface-correlated ``icp_shared_sigma_mm`` in their information), and
     ``{pair: (accepted, why)}`` for every pair. The pairs of ``exclusions`` are left out: required, so that no
     caller picks edges without the overlaps left out by a decision (:func:`exclusions_for`)."""
     status: dict[tuple[str, str], tuple[bool, str]] = {}
@@ -103,7 +103,7 @@ def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusi
         status[p] = (ok, why)
         if ok:
             r = rec.result
-            info = r.with_long_sigma(params.long_sigma_mm) if params.long_sigma_mm > 0 else None
+            info = r.with_shared_sigma(params.icp_shared_sigma_mm) if params.icp_shared_sigma_mm > 0 else None
             use.append(r.to_edge(rec.source, rec.target, information=info))
     return use, status
 
@@ -270,8 +270,10 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = "") -> tupl
         doc = None
     if not doc:
         return params, ()
+    from cloudet.project.store import registration_fields
+
     names = {f.name for f in fields(PositionRegistrationParams)}
-    saved = {k: v for k, v in (doc.get("params") or {}).items() if k in names}
+    saved = {k: v for k, v in registration_fields(doc.get("params") or {}).items() if k in names}
     if params.cone_position_shifts:
         saved.setdefault("cone_position_shifts", False)
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used

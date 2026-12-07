@@ -378,7 +378,7 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     i, j = np.meshgrid(np.arange(-15, 15), np.arange(-15, 15))
     i, j = i.ravel(), j.ravel()
     d = 1e-4 * i + 2e-5 * j  # an exact plane: the robust fit keeps every bin
-    args = dict(a="a", b="b", pose=pose, delta_mm=0.05, block_mm=50.0, n_points_b=1)
+    args = dict(a="a", b="b", pose=pose, face_gap_surface_sigma_mm=0.05, face_gap_block_mm=50.0, n_points_b=1)
     o, n, u, v = np.zeros(3), np.array([0, 0, 1.0]), np.array([1.0, 0, 0]), np.array([0, 1.0, 0])
     s = gap_summary(d, i, j, 5.0, o, n, u, v, **args)
     # the N × N form it replaces
@@ -391,7 +391,7 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     Cd = J @ Q @ J.T
     cell = np.floor(np.c_[cu, cv] / 50.0).astype(int)
     same = np.all(cell[:, None, :] == cell[None, :, :], axis=2)
-    for name, M in (("tilt_sigma_urad", Cd), ("tilt_sigma_delta_urad", Cd + 2 * 0.05 ** 2 * same)):
+    for name, M in (("tilt_sigma_urad", Cd), ("tilt_sigma_with_surface_urad", Cd + 2 * 0.05 ** 2 * same)):
         want = np.sqrt(np.linalg.eigvalsh((L @ M @ L.T)[1:, 1:]).max()) * 1e6
         assert s[name] == pytest.approx(want, rel=1e-9)
     # 40 000 bins (a 1 m face): well under the 12.8 GB an N × N float64 would take

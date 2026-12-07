@@ -1,7 +1,7 @@
 """ICP edges between the scans of a multi-scan project: computed, cached and read back.
 
 :func:`compute_edges` reuses a cached pair while both clouds (path, size, modification time)
-and the ICP settings are unchanged; δ and the acceptance gates are applied at the adjustment."""
+and the ICP settings are unchanged; the shared overlap error and the acceptance gates are applied at the adjustment."""
 
 from __future__ import annotations
 
@@ -190,7 +190,7 @@ def _load_result(path: Path) -> IcpResult:
 
 
 def edge_key(params: RegistrationParams) -> dict:
-    return {k: getattr(params, k) for k in EDGE_KEYS}
+    return {k: getattr(params, "icp_block_mm" if k == "block_mm" else k) for k in EDGE_KEYS}
 
 
 def read_index(root: Path) -> dict | None:
@@ -293,7 +293,7 @@ def compute_edges(
                     src,
                     tgt,
                     max_distance_mm=params.overlap_mm,
-                    block_mm=params.block_mm,
+                    icp_block_mm=params.icp_block_mm,
                     max_iterations=params.max_iterations,
                 )
             except ValueError as e:

@@ -6,7 +6,7 @@ solving them as Adjust would without saving anything: so what it says cannot dif
 Per scan: how it is tied to the world (directly: its stickers carry photogrammetry points, or the fixed scan; or
 through other scans, the hops), what links it to other scans (cones, stickers, ICP overlaps, photogrammetry), and
 its weakest translation and rotation (1σ, the solution's covariance). Per ICP overlap used: which translation
-directions its information holds (as weighted in the solution: δ included, the overlaps' weight scale applied).
+directions its information holds (as weighted in the solution: including the shared overlap error, the overlaps' weight scale applied).
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 Given planes fitted in each scan's exported frame, map them into the common
 registered frame and attach a posterior covariance that combines:
 
-* plane-fit uncertainty (surface-correlated δ that does not shrink with N,
+* plane-fit uncertainty (surface error that does not shrink with N,
   plus an independent term that does), and
 * pose uncertainty from ``covariance.npz``, including **cross-blocks**
   between scans (``scan_columns``). Dropping those cross-terms biases the
@@ -25,7 +25,7 @@ import numpy as np
 from cloudet.registration.se3 import apply, skew
 
 __all__ = [
-    "DEFAULT_DELTA_MM",
+    "DEFAULT_SURFACE_SIGMA_MM",
     "GapResult",
     "PlaneObservation",
     "PoseCovariance",
@@ -41,7 +41,7 @@ __all__ = [
     "twist_jacobian_point",
 ]
 
-DEFAULT_DELTA_MM = 0.05
+DEFAULT_SURFACE_SIGMA_MM = 0.05
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +55,7 @@ class PlaneObservation:
 
     ``normal`` is unit length; ``center`` is any point on the plane (typically
     the inlier centroid). Fit variance along the normal defaults to
-    :func:`plane_fit_variance` from ``n_points``, ``delta_mm``, and
+    :func:`plane_fit_variance` from ``n_points``, ``face_sigma_mm``, and
     ``sigma_point_mm``; set ``fit_var_mm2`` to override.
     """
 
@@ -63,7 +63,7 @@ class PlaneObservation:
     normal: np.ndarray
     center: np.ndarray
     n_points: int = 1
-    delta_mm: float = DEFAULT_DELTA_MM
+    face_sigma_mm: float = DEFAULT_SURFACE_SIGMA_MM
     sigma_point_mm: float = 0.05
     fit_var_mm2: float | None = None
 
@@ -85,7 +85,7 @@ class PlaneObservation:
             return v
         return plane_fit_variance(
             self.n_points,
-            delta_mm=self.delta_mm,
+            face_sigma_mm=self.face_sigma_mm,
             sigma_point_mm=self.sigma_point_mm,
         )
 
@@ -116,20 +116,20 @@ class PoseCovariance:
 def plane_fit_variance(
     n_points: int,
     *,
-    delta_mm: float = DEFAULT_DELTA_MM,
+    face_sigma_mm: float = DEFAULT_SURFACE_SIGMA_MM,
     sigma_point_mm: float = 0.05,
 ) -> float:
     """Variance (mm²) of the plane offset along its normal.
 
-    ``delta_mm`` is a surface-correlated error that does **not** shrink with
+    ``face_sigma_mm`` is a surface-correlated error that does **not** shrink with
     the number of points; ``sigma_point_mm`` is independent per-point noise
     whose contribution scales as ``1/N``.
     """
     n = max(int(n_points), 1)
-    d = float(delta_mm)
+    d = float(face_sigma_mm)
     s = float(sigma_point_mm)
     if d < 0.0 or s < 0.0:
-        raise ValueError("delta_mm and sigma_point_mm must be non-negative")
+        raise ValueError("face_sigma_mm and sigma_point_mm must be non-negative")
     return d * d + (s * s) / n
 
 
@@ -196,7 +196,7 @@ def project_pose(root: str | Path) -> PoseCovariance:
 def twist_jacobian_point(point_world, origin) -> np.ndarray:
     """3×6 Jacobian of a registered point w.r.t. the scan twist about ``origin``.
 
-    ``δy = ω × (y − o) + τ``, so ``G = [-skew(y − o) | I]``.
+    ``Δy = ω × (y − o) + τ``, so ``G = [-skew(y − o) | I]``.
     """
     y = np.asarray(point_world, dtype=np.float64).reshape(3)
     o = np.asarray(origin, dtype=np.float64).reshape(3)
@@ -350,7 +350,7 @@ def gap_pose_variance(
     nb = nb / np.linalg.norm(nb)
     o = pose.origin
 
-    # δs = [((c_A−o)×n_B)^T, n_B^T] ξ_A  −  [((c_A−o)×n_B)^T, n_B^T] ξ_B
+    # Δs = [((c_A−o)×n_B)^T, n_B^T] ξ_A  −  [((c_A−o)×n_B)^T, n_B^T] ξ_B
     # (see module docstring / SE(3) invariance when scan_a == scan_b).
     j = np.concatenate([np.cross(ca - o, nb), nb]).reshape(1, 6)
     Qa = scan_block(pose, scan_a, scan_a, include_cross=True)

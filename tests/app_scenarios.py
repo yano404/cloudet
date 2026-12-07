@@ -2141,7 +2141,7 @@ def review_register(tmp: Path) -> None:
     assert abs(gb["median_um"] - 400.0) < 15.0 and gb["words"] == "in front (nearer)", gb
     assert abs(ga["median_um"] + 200.0) < 15.0 and abs(gc["median_um"] + 200.0) < 15.0  # the median of two: their mean
     assert abs(gb["pairs"]["a"]["median_um"] - 400.0) < 15.0 and abs(gc["pairs"]["a"]["median_um"]) < 15.0
-    assert gb["times_sigma"] > ga["times_sigma"] and gb["sigma_delta_um"] > gb["sigma_um"]
+    assert gb["times_sigma"] > ga["times_sigma"] and gb["sigma_with_surface_um"] > gb["sigma_um"]
     legend = {rp.legend_list.item(i).data(Qt.UserRole): rp.legend_list.item(i) for i in range(rp.legend_list.count())}
     assert set(legend) == {None, "a", "b", "c"}  # which plane P is, then one row per scan that sees the face
     assert legend[None].text() == "P: the common plane of 3 scans"  # short; the weights on hovering
@@ -3031,34 +3031,34 @@ def measure_layout_and_colours(tmp: Path) -> None:
 
     # the FIT card with nothing selected: greyed, with its reason
     assert fp.fit_card.isVisibleTo(win) and fp.fit_reason.isVisibleTo(win) and not fp.delta_spin.isEnabled()
-    # P → G0 (not saved); its FIT card set: δ 120 µm; F fits it as it is, the map shown, nothing written
+    # P → G0 (not saved); its FIT card set: surface error 120 µm; F fits it as it is, the map shown, nothing written
     gp._on_pick(np.array([1000.0, 1000.0, 700.0]))
     assert _group_rows(fp) == {"G0 *": ["p0"]} and not load_faces(root).names()
     assert fp.delta_spin.isEnabled() and fp.scan_checks.isEnabled() and not fp.fit_reason.isVisibleTo(win)
     fp.delta_spin.setValue(120.0)
-    assert fp.edits == {"G0": {"delta_mm": 0.12, "llp": "position"}}
+    assert fp.edits == {"G0": {"face_sigma_mm": 0.12, "llp": "position"}}
     fp.fit_selected()
     unsaved = fp.fits[("G0", 0)]
-    assert unsaved.get("unsaved") and unsaved["delta_mm"] == 0.12 and "error" not in unsaved, unsaved
+    assert unsaved.get("unsaved") and unsaved["face_sigma_mm"] == 0.12 and "error" not in unsaved, unsaved
     _select(fp, "G0 *", 0)
     assert mr.data is not None and sorted(mr.data["scans"]) == ["a", "b"], mr.message  # without Save All
     assert "not saved" in fp.tree.topLevelItem(0).child(0).text(3)
     assert not load_faces(root).names()
     # saved, then fitted again: the same plane and 1σ (Fit before Save All is the same computation)
     win.groups_panel._save_all()
-    assert load_faces(root).setting("G0", "delta_mm") == 0.12
+    assert load_faces(root).setting("G0", "face_sigma_mm") == 0.12
     _select(fp, "G0")
     fp.fit_selected()
     saved = fp.fits[("G0", 0)]
     assert not saved.get("unsaved")
     assert np.allclose(saved["normal"], unsaved["normal"], atol=1e-9) and abs(saved["d"] - unsaved["d"]) < 1e-6
     assert abs(saved["sigma"]["total_mm"] - unsaved["sigma"]["total_mm"]) < 1e-9
-    # a fit is of the group as it was fitted (review of stage 5): δ set, fitted, then Load All → no fit, no map
+    # a fit is of the group as it was fitted (review of stage 5): surface error set, fitted, then Load All → no fit, no map
     win.scans_panel.confirm_drop_faces = lambda *_a: True
     fp.delta_spin.setValue(300.0)
-    assert fp.fit_of("G0") is None  # δ changed: F again
+    assert fp.fit_of("G0") is None  # surface error changed: F again
     fp.fit_selected()
-    assert fp.fit_of("G0")["delta_mm"] == 0.3
+    assert fp.fit_of("G0")["face_sigma_mm"] == 0.3
     fp.load_all()
     _select(fp, "G0", 0)
     assert fp.fit_of("G0") is None and mr.data is None and fp.delta_spin.value() == 120.0
@@ -3159,24 +3159,24 @@ def faces_from_stickers(tmp: Path) -> None:
     win.across_scans_panel.run_steps()
     res = win.across_scans_panel.result
     rec = res.planes["T_T_p0"]
-    assert rec["photogrammetry"]["points"] == [f"ZTT{11 + i}" for i in range(4)] and rec["delta_mm"] == 0.085
+    assert rec["photogrammetry"]["points"] == [f"ZTT{11 + i}" for i in range(4)] and rec["face_sigma_mm"] == 0.085
     assert set(rec["merge"]["by_kind"]) == {"llp:a", "llp:b", "llp:c", "photogrammetry"} and rec["merge"]["one_face"]
     plane = win.reduction.plane("T_T_p0")
     assert abs(abs(plane.d) - 700.0) < 0.05
     assert any("taken as independent" in n for n in res.uncertainty["notes"])  # this covariance.npz has no cross
-    # δ and the LLP use per name (§3): set in the dock, the steps' face follows (recomputed), the result says so
+    # surface error and the LLP use per name (§3): set in the dock, the steps' face follows (recomputed), the result says so
     names = [fp.tree.topLevelItem(i) for i in range(fp.tree.topLevelItemCount())]
     fp.tree.setCurrentItem(names[0])
     names[0].setSelected(True)
     fp.delta_spin.setValue(120.0)
     fp.llp_combo.setCurrentIndex(fp.llp_combo.findData("position"))
-    assert fp.unsaved() == ["T_T (δ, LLP)"], fp.unsaved()  # set in the FIT card: written at Save All (D96)
+    assert fp.unsaved() == ["T_T (surface error, LLP)"], fp.unsaved()  # set in the FIT card: written at Save All (D96)
     fp.save_pending()
     spec = win.reduction.to_recipe()["faces"]["T_T_p0"]
-    assert spec["delta_mm"] == 0.12 and spec["llp"] == "position"
+    assert spec["face_sigma_mm"] == 0.12 and spec["llp"] == "position"
     win.across_scans_panel.run_steps()
     rec = win.across_scans_panel.result.planes["T_T_p0"]
-    assert rec["llp"] == "position" and rec["delta_mm"] == 0.12 and rec["merge"]["mode"] == "position"
+    assert rec["llp"] == "position" and rec["face_sigma_mm"] == 0.12 and rec["merge"]["mode"] == "position"
     assert rec["merge"]["dof"] == 3 + 3 - 3  # three positions and the photogrammetry plane, three parameters
     # stage 4 (D91): a rectangle on T_T's Residuals map → its next plane, with the stickers inside it (3 or more;
     # fewer: no photogrammetry plane for that part)

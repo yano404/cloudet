@@ -11,7 +11,7 @@ Every result gets a 1σ by linear propagation of
 
 * the scan poses' posterior covariance (``covariance.npz``, its blocks between
   scans included): the **scan connection**;
-* each observed face's offset error along its normal, δ² + σ_point²/N (δ is
+* each observed face's offset error along its normal, σ_surface² + σ_point²/N (surface error is
   not reduced by the number of points): the **plane fit**;
 
 and, when the registration uses photogrammetry, the **photogrammetry** share
@@ -225,7 +225,7 @@ def _face_axes(plane: FacePlane) -> tuple[np.ndarray, np.ndarray, float, float]:
     return a1 / L1, a2 / L2, L1, L2
 
 
-def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: float, delta_mm: float,
+def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: float, face_sigma_mm: float,
                          min_points: int = 50,
                          max_regions: int | None = DEFAULT_MAX_TILT_REGIONS) -> tuple[np.ndarray, dict]:
     """The 2 × 2 covariance (rad²) of a face's tilt about its in-plane axes ``a1``, ``a2`` (the long
@@ -234,7 +234,7 @@ def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: flo
     error of variance v + σ²/N_k independent between regions; the tilt is that of a plane fitted
     to the regions' offsets (GLS; its covariance (AᵀWA)⁻¹, A = [1, u_k, v_k] about the centroid).
     v is the regions' measured scatter about the face's own plane (K − 3 degrees of freedom, less
-    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else δ².
+    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else σ_surface².
     At most ``max_regions`` regions count as independent: with K above it the covariance is scaled
     by K / max_regions (as many regions' worth; None: no cap). Until detector faces show how their
     errors correlate, this keeps large faces from a tilt error that shrinks with their size."""
@@ -269,8 +269,8 @@ def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: flo
         v = max(float(np.sum(np.square(offs))) / (K - 3) - float(noise.mean()), 0.0)
         info.update(source="regions", region_sigma_mm=float(np.sqrt(v)))
     else:
-        v = float(delta_mm) ** 2
-        info.update(source="delta", region_sigma_mm=float(delta_mm))
+        v = float(face_sigma_mm) ** 2
+        info.update(source="delta", region_sigma_mm=float(face_sigma_mm))
     A = np.asarray(rows)
     W = np.diag(1.0 / (v + noise))
     cov = np.linalg.inv(A.T @ W @ A)[1:, 1:]
@@ -372,12 +372,12 @@ class MultiScanModel:
 
     pose: PoseCovariance
     faces: dict[str, list[FacePlane]]
-    delta_mm: float
+    face_sigma_mm: float
     fixed: frozenset = frozenset()  # scans fixed by the registration (no pose covariance by definition)
     tilts: dict = field(default_factory=dict)  # face label -> 2 × 2 tilt covariance (none: no tilt error)
     include_cross: bool = True
     sign_faces: frozenset | None = None  # faces whose results depend on their normal's sign (None: all)
-    deltas: dict = field(default_factory=dict)  # face → its δ (mm; none: delta_mm), stage 2 (D73)
+    deltas: dict = field(default_factory=dict)  # face → its surface error (mm; none: face_sigma_mm), stage 2 (D73)
     llp: dict = field(default_factory=dict)  # face → "full" | "position": how its LLP planes are used (D74)
     photo: dict = field(default_factory=dict)  # face → PhotoFace: its photogrammetry plane as an observation
     photo_cross: dict = field(default_factory=dict)  # (scan, point name) → 6 × 3 Cov(twist, point), registered
@@ -507,7 +507,7 @@ class MultiScanModel:
 
     def _observation(self, p: FacePlane, alias: str | None = None) -> PlaneObservation:
         return PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points,
-                                delta_mm=float(self.deltas.get(alias, self.delta_mm)), sigma_point_mm=p.sigma_point_mm)
+                                face_sigma_mm=float(self.deltas.get(alias, self.face_sigma_mm)), sigma_point_mm=p.sigma_point_mm)
 
     @property
     def n_pose(self) -> int:
@@ -1214,7 +1214,7 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
     if specs is None:
         raise ValueError("no face of the recipe names a scan (use run_reduction for a single-scan project)")
     params = params or load_settings(root).registration
-    delta = float(params.long_sigma_mm)
+    delta = float(params.face_sigma_mm)
     resolved = _resolve(root, specs, phase, unsaved)
     faces = {a: [r.face for r in rs] for a, rs in resolved.items()}
     tpath = root / "registration" / "transforms.json"
@@ -1238,14 +1238,19 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
                              "adjust again")
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
     fspecs = recipe.get("faces") or {}
-    deltas = {a: float(fspecs[a]["delta_mm"]) for a in faces if isinstance(fspecs.get(a), dict)
-              and fspecs[a].get("delta_mm") is not None}
+    deltas = {}
+    for alias in faces:
+        spec = fspecs.get(alias)
+        if isinstance(spec, dict):
+            sigma = spec.get("face_sigma_mm", spec.get("delta_mm"))
+            if sigma is not None:
+                deltas[alias] = float(sigma)
     llp = {a: str(fspecs[a]["llp"]) for a in faces if isinstance(fspecs.get(a), dict) and fspecs[a].get("llp")}
     tilts, tilt_info = {}, {}
     for alias, rs in resolved.items():
         for r in rs:
-            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.block_mm),
-                                             delta_mm=deltas.get(alias, delta), max_regions=max_tilt_regions)
+            cov, info = face_tilt_covariance(r.points, r.face, region_mm=float(params.icp_block_mm),
+                                             face_sigma_mm=deltas.get(alias, delta), max_regions=max_tilt_regions)
             tilts[id(r.face)], tilt_info[r.key] = cov, info
     photo, photo_cross, photo_note = _photo_faces(root, fspecs, faces, reg, pose, lone)
     model = MultiScanModel(pose, faces, delta, fixed=fixed, include_cross=include_cross, tilts=tilts,
@@ -1260,10 +1265,10 @@ def _setup(root: Path, recipe: dict, phase: str, params, include_cross: bool, ma
         notes.append("the stickers' outward side from the detector's shape (no matched sticker observation): "
                      + ", ".join(shaped))
     notes += ["1σ by linear propagation of the scan poses' covariance (with the blocks between scans) and each "
-             "face's offset error δ² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
+             "face's offset error σ_surface² + σ_point²/N along its normal; survey coordinates' 1σ are relative to the "
              "registration's fixed scan(s), aligned ones (when the recipe has a frame) to that frame",
-             "plane fit: offset δ² + σ_point²/N along the normal, and tilt from the face's regions (block_mm; "
-             "their measured scatter, or δ when too few to measure)"]
+             "plane fit: offset σ_surface² + σ_point²/N along the normal, and tilt from the face's regions (block_mm; "
+             "their measured scatter, or surface error when too few to measure)"]
     perfect = None
     if (reg.get("photogrammetry") or {}).get("points"):
         perfect, why = _saved_perfect_photogrammetry(root, reg, pose)
@@ -1329,7 +1334,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
                 for sid, pc in rec["pick_check"].items():
                     if pc["warn"]:
                         warnings.append(f"faces.{eid}: {sid}'s pick: {pc['why']}")
-                rec["delta_mm"] = float(model.deltas.get(eid, delta))
+                rec["face_sigma_mm"] = float(model.deltas.get(eid, delta))
                 if model.consistency.get(eid):
                     rec["merge"] = model.consistency[eid]
             result.planes[eid] = rec
@@ -1352,7 +1357,7 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     result.uncertainty = {
         **used,
         "phase": phase,
-        "delta_mm": delta,
+        "face_sigma_mm": delta,
         "face_tilts": tilt_info,
         "max_tilt_regions": max_tilt_regions,
         "photogrammetry": perfect is not None,
@@ -1414,9 +1419,9 @@ def suggest_face_merges(root: str | Path, phase: str = "measure", *, phases: tup
         overlap = min(fraction_in(ka, kb), fraction_in(kb, ka))
         if require_overlap and not (inside(ca, kb) and inside(cb, ka)):
             continue
-        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, delta_mm=params.long_sigma_mm,
+        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, face_sigma_mm=params.face_sigma_mm,
                               sigma_point_mm=pa.sigma_point_mm)
-        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, delta_mm=params.long_sigma_mm,
+        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, face_sigma_mm=params.face_sigma_mm,
                               sigma_point_mm=pb.sigma_point_mm)
         g = plane_pair_gap(ob, oa, pose)  # n_A · (c_B − c_A) and its 1σ
         out.append({"faces": [label(pa, pha), label(pb, phb)], "gap_mm": g.gap_mm,

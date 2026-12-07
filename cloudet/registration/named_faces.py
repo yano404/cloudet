@@ -29,11 +29,11 @@ __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "
 
 FACES_VERSION = 2  # 2: "settings" per name (stage 2); version 1 files are read as names without settings
 PHASES = ("register", "measure")
-DEFAULT_FACE_DELTA_MM = 0.085  # a named face's δ unless set (D73)
+DEFAULT_FACE_SIGMA_MM = 0.085  # a named face's surface error unless set (D73)
 DEFAULT_LLP = "position"  # how its LLP planes are used unless set: their position only (D74, report_stage2 §4)
 DEFAULT_THICKNESS_MM = 0.285  # the stickers' thickness (D75)
 DEFAULT_THICKNESS_SIGMA_MM = 0.02
-SETTING_KEYS = ("stickers", "delta_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group",
+SETTING_KEYS = ("stickers", "face_sigma_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group",
                 "excluded_scans", "planes")
 # stage 4 (D91): "excluded_scans" — scans whose pick is left out of the face (their groups kept);
 # "planes" — {"1": {"scans": [...], "stickers": [...]}, …}: the face's planes p1, p2… (plane_index k of each
@@ -83,7 +83,7 @@ class NamedFaces:
     """Immutable: ``with_member`` / ``without_member`` / ``renamed`` return a new value."""
 
     faces: dict = field(default_factory=dict)  # name -> tuple[FaceMember, ...]
-    settings: dict = field(default_factory=dict)  # name -> {stickers, delta_mm, llp, thickness_mm, …} (stage 2)
+    settings: dict = field(default_factory=dict)  # name -> {stickers, face_sigma_mm, llp, thickness_mm, …} (stage 2)
 
     def setting(self, name: str, key: str, default=None):
         return (self.settings.get(name) or {}).get(key, default)
@@ -174,6 +174,9 @@ def load_faces(root: str | Path) -> NamedFaces:
             faces[str(name)] = tuple(ms)
     settings = {str(n): {k: v for k, v in (st or {}).items() if k in SETTING_KEYS}
                 for n, st in (doc.get("settings") or {}).items() if str(n) in faces}
+    for name, raw in (doc.get("settings") or {}).items():
+        if name in settings and "delta_mm" in (raw or {}):
+            settings[name].setdefault("face_sigma_mm", raw["delta_mm"])
     return NamedFaces(faces, settings)
 
 
@@ -295,9 +298,9 @@ def compare_members(root: str | Path, faces: NamedFaces, name: str, planes: dict
     out = []
     for ma, mb in combinations(members, 2):
         pa, pb = planes[ma.key][0], planes[mb.key][0]
-        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, delta_mm=params.long_sigma_mm,
+        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, face_sigma_mm=params.face_sigma_mm,
                               sigma_point_mm=pa.sigma_point_mm)
-        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, delta_mm=params.long_sigma_mm,
+        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, face_sigma_mm=params.face_sigma_mm,
                               sigma_point_mm=pb.sigma_point_mm)
         # B's centre from A's plane along A's normal: n_A · (c_B − c_A), with its 1σ (B as the point side)
         g = plane_pair_gap(ob, oa, pose)
@@ -340,7 +343,7 @@ def face_spec(faces: NamedFaces, name: str, plane: int = 0) -> dict:
         stickers = rec.get("stickers")
     spec = {"from": "group", "kind": "plane", "face": str(name),
             "scans": [{"scan": s, "phase": ph, "name": g, "plane_index": k} for s, ph, g, k in members],
-            "delta_mm": float(faces.setting(name, "delta_mm", DEFAULT_FACE_DELTA_MM)),
+            "face_sigma_mm": float(faces.setting(name, "face_sigma_mm", DEFAULT_FACE_SIGMA_MM)),
             "llp": str(faces.setting(name, "llp", DEFAULT_LLP))}
     if plane:
         spec["plane"] = plane
@@ -368,7 +371,7 @@ def follow_names(root: str | Path, recipe: dict) -> tuple[dict, list[str]]:
             fresh = face_spec(faces, spec["face"], int(spec.get("plane", 0)))
         except KeyError:  # that plane of the name is gone: kept as saved in the recipe
             continue
-        keys = ("scans", "photogrammetry", "delta_mm", "llp")
+        keys = ("scans", "photogrammetry", "face_sigma_mm", "llp")
         if any(fresh.get(k) != spec.get(k) for k in keys):
             changed.append(str(spec["face"]))
         spec.pop("scan", None)

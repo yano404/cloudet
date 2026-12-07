@@ -42,7 +42,7 @@ first five change the ICP result; the rest only the adjustment.
 | `min_overlap_points` | 3000 | Pairs with fewer overlapping points are not tried |
 | `block_mm` | 100 | Block size of the correlated-residual edge information |
 | `max_iterations` | 60 | ICP iterations |
-| `long_sigma_mm` | 0.05 | δ: error shared by a whole overlap (0 = none) |
+| `icp_shared_sigma_mm` | 0.05 | Error shared by a whole overlap (0 = none) |
 | `min_blocks`, `min_inliers` | 10, 3000 | Edges with fewer are not used |
 | `variance_components` | true | Re-weight markers / edges by variance component estimation |
 | `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.10, 0.21 | A-priori sticker noise along the face normal and in the face (the one source of it; `markers.json` does not keep it for stickers); VCE starts from them |
@@ -142,25 +142,25 @@ dominates; `--json` writes every face and pair. Read only.
 cloudet evaluate-faces <project_dir> --estimate-delta [--max-angle-deg 1] [--max-gap-mm 2] [--grid 3] [--json delta.json]
 ```
 
-`--estimate-delta` measures that surface error δ from the faces instead of
+`--estimate-delta` measures the surface error from the faces instead of
 taking `long_sigma_mm`:
 
 * **faces seen by 2+ scans**: two faces of different scans are the same face
   when their normals are within `--max-angle-deg`, they are within
   `--max-gap-mm` along the normal and each one's centre lies in the other's
-  extent. A pair's gap g has E[g²] = v0 + (1 + cos²)·δ², v0 the pose and
-  point-noise variance; δ² is the weighted moment estimate of what is left,
+  extent. A pair's gap g has E[g²] = v0 + (1 + cos²)·σ_surface², v0 the pose and
+  point-noise variance; σ_surface² is the weighted moment estimate of what is left,
   with its 1σ (optimistic: pairs sharing a scan share its pose error). The
   faces where two scans overlap are what their ICP edge aligned, so g and v0
   come from the adjustment redone without the edge between the pair's two
   scans (a pair whose scans that leaves unlinked is left out, said). When v0
-  is much larger than δ, δ is poorly determined there and the output says
+  is much larger than surface error, surface error is poorly determined there and the output says
   so. Normals have either sign: keep `--max-gap-mm` below the thickness of a
   plate seen from both sides.
 * **faces seen by one scan**: the face cut into `--grid` × `--grid` regions
   of its extent; each region's mean offset from the face's own fitted plane
   along the normal. Their scatter (K − 3 degrees of freedom) less the point
-  noise σ²/N of each region is δ² at the region scale, pooled over the faces;
+  noise σ²/N of each region is σ_surface² at the region scale, pooled over the faces;
   every face's regions are also pooled as a cross-check of the first way.
   A face whose inlier indices are missing is not used here (its group's
   points could hold other faces).
@@ -287,8 +287,8 @@ the Measure groups (`--phase register` for Register's), moved into the registere
 line, point and measure gets a 1σ split into scan connection, plane fit and the photogrammetry share
 (`sigma` in geometry.json, which keeps its other keys; survey and, with a frame, aligned coordinates).
 
-- Plane fit: each face's offset error δ² + σ²/N along its normal and its tilt error, from the face cut into
-  regions of `block_mm` (their measured scatter with 6+ regions, else δ per region); at most
+- Plane fit: each face's offset error σ_surface² + σ²/N along its normal and its tilt error, from the face cut into
+  regions of `block_mm` (their measured scatter with 6+ regions, else surface error per region); at most
   `--max-tilt-regions` (default 9, as 3 × 3) regions count as independent, so a large face's tilt error
   does not shrink with its size.
 - Photogrammetry share: from `registration/covariance_perfect_photogrammetry.npz`, written by an

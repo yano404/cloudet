@@ -46,7 +46,7 @@ class OverlapCell:
     median_um: float  # B's points from A's plane along the normal
     spread_um: float  # B's points' 1.4826 MAD about their median
     sigma_um: float  # predicted 1σ of the difference (the two scans' poses)
-    sigma_delta_um: float = 0.0  # with each scan's surface error δ too: √(σ² + 2δ²)
+    sigma_delta_um: float = 0.0  # with each scan's surface error too: √(σ² + 2σ_surface²)
 
     @property
     def ratio(self) -> float:
@@ -126,7 +126,7 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
                          block_mm: float = 100.0, overlap_mm: float = 3.0, local_mm: float = 10.0,
                          min_points: int = 50, min_local_points: int = 20, max_rms_mm: float = 0.3,
                          max_angle_deg: float = 10.0, min_local_planes: int = 5,
-                         delta_mm: float = 0.05) -> OverlapResult:
+                         face_gap_surface_sigma_mm: float = 0.05) -> OverlapResult:
     """:func:`check_overlap` on clouds already in the registered frame (``pose``: the registration's
     pose covariance, for the predicted 1σ).
 
@@ -137,7 +137,7 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
     planarity, a surface near another one does not mix into it. The distances are gathered per
     ``block_mm`` cube: points whose local normal is within ``max_angle_deg`` of the cube's dominant
     one, their median, spread, count, centre and the predicted 1σ there (and with each scan's
-    surface error δ, the ICP's ``long_sigma_mm``: √(σ² + 2δ²)). A cube whose points meet fewer than
+    the two faces' surface error: √(σ² + 2 surface_sigma²)). A cube whose points meet fewer than
     ``min_local_planes`` of A's local planes (a narrow strip, a grazing view) is left out."""
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
@@ -183,14 +183,14 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
                 continue
             cells.append(OverlapCell(tuple(map(float, centre)), tuple(map(float, n_cell)), n_a, int(keep.sum()),
                                      med * 1e3, spread * 1e3, float(np.sqrt(var)) * 1e3,
-                                     float(np.sqrt(var + 2 * delta_mm ** 2)) * 1e3))
+                                     float(np.sqrt(var + 2 * face_gap_surface_sigma_mm ** 2)) * 1e3))
     params = {"block_mm": block_mm, "overlap_mm": overlap_mm, "local_mm": local_mm, "min_points": min_points,
               "max_rms_mm": max_rms_mm, "max_angle_deg": max_angle_deg, "min_local_planes": min_local_planes,
-              "delta_mm": delta_mm}
-    return OverlapResult(a, b, cells, _summary(cells, pose, a, b, delta_mm), params)
+              "face_gap_surface_sigma_mm": face_gap_surface_sigma_mm}
+    return OverlapResult(a, b, cells, _summary(cells, pose, a, b, face_gap_surface_sigma_mm), params)
 
 
-def _summary(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, delta_mm: float = 0.0) -> dict:
+def _summary(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_gap_surface_sigma_mm: float = 0.0) -> dict:
     if not cells:
         return {"n_cells": 0}
     d = np.array([c.median_um for c in cells])
@@ -204,11 +204,11 @@ def _summary(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, del
            "ratio_delta_abs_median": float(np.median(np.abs(rd))), "ratio_delta_abs_p90": float(np.percentile(np.abs(rd), 90)),
            "frac_ratio_delta_over_3": float(np.mean(np.abs(rd) > 3)),
            "n_points_b": int(sum(c.n_b for c in cells))}
-    out.update(_tilt(cells, pose, a, b, delta_mm))
+    out.update(_tilt(cells, pose, a, b, face_gap_surface_sigma_mm))
     return out
 
 
-def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, delta_mm: float = 0.0) -> dict:
+def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_gap_surface_sigma_mm: float = 0.0) -> dict:
     """The cubes of the dominant orientation (normals within 10° of the most common one): their
     differences as offset + gu·u + gv·v over their in-plane positions; the tilt |(gu, gv)| (µrad)
     and its predicted 1σ (the same fit of the differences a relative twist of the scans gives)."""
@@ -249,7 +249,7 @@ def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, delta_
     Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
     Cd = J @ Q @ J.T
     Cg = (L @ Cd @ L.T)[1:, 1:]
-    Cgd = (L @ (Cd + 2 * delta_mm ** 2 * np.eye(len(Cd))) @ L.T)[1:, 1:]  # each cube's surface error too
+    Cgd = (L @ (Cd + 2 * face_gap_surface_sigma_mm ** 2 * np.eye(len(Cd))) @ L.T)[1:, 1:]  # each cube's surface error too
     return {"tilt_cells": int(use.sum()), "tilt_cells_left_out": int((~use).sum()), "tilt_normal": n0.tolist(), "tilt_urad": float(np.hypot(coef[1], coef[2])) * 1e6,
             "tilt_u_urad": float(coef[1]) * 1e6, "tilt_v_urad": float(coef[2]) * 1e6,
             "tilt_sigma_urad": float(np.sqrt(max(np.linalg.eigvalsh(Cg).max(), 0.0))) * 1e6,
@@ -283,9 +283,9 @@ def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict
             raise KeyError(f"{s} has no registration (transforms.json)")
         if s not in clouds:
             clouds[s] = _registered_cloud(root, s, pose)
-    kw.setdefault("block_mm", float(params.block_mm))
+    kw.setdefault("block_mm", float(params.face_gap_block_mm))
     kw.setdefault("overlap_mm", float(params.overlap_mm))
-    kw.setdefault("delta_mm", float(params.long_sigma_mm))
+    kw.setdefault("face_gap_surface_sigma_mm", float(params.face_gap_surface_sigma_mm))
     return check_overlap_points(a, b, clouds[a], clouds[b], pose, **kw)
 
 
@@ -329,7 +329,7 @@ def write_overlap(results: list[OverlapResult], out_dir: str | Path) -> list[Pat
                              f"{c.sigma_delta_um:.1f}", f"{c.ratio_delta:.2f}"])
         written += [stem.with_suffix(".json"), stem.with_suffix(".csv")]
     lines = ["| pair | edge χ²/dof | cells | median µm | RMS µm | mean σ µm | |ratio| median (p90) | >3σ | "
-             "|ratio| with δ median (p90) | >3σ with δ | tilt µrad | tilt σ µrad (with δ) |",
+             "|ratio| with surface error median (p90) | >3σ with surface error | tilt µrad | tilt σ µrad (with surface error) |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         s = r.summary

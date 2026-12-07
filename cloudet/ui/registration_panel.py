@@ -23,7 +23,7 @@ the project's ``settings.json``, saved as they change.
 
 from __future__ import annotations
 
-from dataclasses import asdict, fields
+from dataclasses import asdict
 
 import numpy as np
 
@@ -177,9 +177,10 @@ ICP_FIELDS = (
     ("voxel_mm", "Thinning mm", 2, 0.1, 50.0, "Each scan is thinned to one point per cube of this size before ICP."),
     ("overlap_mm", "ICP radius mm", 2, 0.1, 50.0, "ICP correspondence radius; also the overlap test."),
     ("min_overlap_points", "Min overlap", None, 0, 10**8, "Pairs with fewer overlapping (thinned) points are not tried."),
-    ("block_mm", "Block mm", 1, 1.0, 10000.0, "Residuals within cubes of this size are treated as correlated."),
+    ("icp_block_mm", "Block mm", 1, 1.0, 10000.0, "Residuals within cubes of this size are correlated."),
     ("max_iterations", "ICP iterations", None, 1, 1000, "ICP iterations per pair."),
-    ("long_sigma_mm", "δ mm", 3, 0.0, 10.0, "Error shared by a whole overlap, added to every edge (0 = none)."),
+    ("icp_shared_sigma_mm", "Error shared by a whole overlap (1σ)", 3, 0.0, 10.0,
+     "Error shared by a whole overlap, added to every edge (0 = none)."),
     ("min_blocks", "Min blocks", None, 0, 10**6, "Edges with fewer blocks are not used."),
     ("min_inliers", "Min inliers", None, 0, 10**8, "Edges with fewer inlier correspondences are not used."),
 )
@@ -217,7 +218,8 @@ PHOTO_CHECK_FIELDS = (
     ("hold_photogrammetry", "Hold photo σ", "Variance components leave the photogrammetry noise as given."),
 )
 # Apply when matching / importing, not at Adjust.
-NOT_AT_ADJUST = frozenset({"photogrammetry_match_mm", "photogrammetry_units"})
+NOT_AT_ADJUST = frozenset({"photogrammetry_match_mm", "photogrammetry_units",
+                          "face_gap_surface_sigma_mm", "face_gap_block_mm", "face_sigma_mm"})
 CLASS_WORDS = {
     "markers": "cones", "markers:sticker": "stickers", "markers:sticker:normal": "stickers normal",
     "markers:sticker:tangent": "stickers in face", "edges": "ICP edges", "photogrammetry": "photogrammetry",
@@ -1009,25 +1011,29 @@ class RegistrationPanel:
 
     def _rg_params(self, **override) -> RegistrationParams:
         vals = {}
-        for f in fields(RegistrationParams):
-            box = self.rg_inputs[f.name]
-            if f.name == "reference":
-                vals[f.name] = box.currentData() or ""
-            elif f.name == "photogrammetry_exclude":
-                vals[f.name] = box.text()
+        for name, box in self.rg_inputs.items():
+            if name == "reference":
+                vals[name] = box.currentData() or ""
+            elif name == "photogrammetry_exclude":
+                vals[name] = box.text()
             elif isinstance(box, QCheckBox):
-                vals[f.name] = box.isChecked()
+                vals[name] = box.isChecked()
             elif isinstance(box, QComboBox):
-                vals[f.name] = box.currentText()
+                vals[name] = box.currentText()
             else:
-                vals[f.name] = box.value()
+                vals[name] = box.value()
         vals.update(override)
-        return RegistrationParams(**vals)
+        base = self._rg_form_base or self.win.settings.registration
+        kept = {k: getattr(base, k) for k in NOT_AT_ADJUST if k not in vals}
+        return RegistrationParams(**kept, **vals)
 
     def _rg_changed_since(self, used: dict) -> bool:
         """Settings that apply at Adjust differ from those of the adjustment
         ``used`` (keys only one of them has do not count)."""
+        from cloudet.project.store import registration_fields
+
         now = asdict(self._rg_params())
+        used = registration_fields(used)
         return any(used[k] != now[k] for k in used.keys() & now.keys() if k not in NOT_AT_ADJUST)
 
     # the registration settings the form was last filled with or saved: what the user changed is measured from it

@@ -187,6 +187,11 @@ def migrate_recipe(doc: dict) -> dict:
     version = int(out.get("version", 1))
     if version > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {version}")
+    faces = out.get("faces")
+    if isinstance(faces, dict):
+        for spec in faces.values():
+            if isinstance(spec, dict) and "delta_mm" in spec:
+                spec.setdefault("face_sigma_mm", spec.pop("delta_mm"))
     construct = out.get("construct")
     if isinstance(construct, list):
         out["construct"] = [

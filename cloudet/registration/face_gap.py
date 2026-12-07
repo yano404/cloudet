@@ -13,7 +13,7 @@ For a pick on the registered view (read only: source clouds, ``transforms.json``
 * each scan's height per bin h_s: from its pick's points, or from its band points (within ±3 mm of
   P, local surface within 10° of n: :func:`band_points`) when it has no pick;
 * d_s per bin = h_s − the median of the other scans' h there; its summary (:func:`compare_scans`):
-  the median, bins, spread, tilt, the predicted 1σ from the poses of the scans it combines (with δ)
+  the median, bins, spread, tilt, the predicted 1σ from the poses and the error of a face over the overlap
   and how many of it; and each scan's one-to-one gaps to every other scan;
 * a section (:func:`point_section`): every scan's points within ±band of a line along u or v, their
   heights, and a moving median along the line of the same points.
@@ -330,12 +330,12 @@ def _combination(pose: PoseCovariance, coeffs: dict) -> np.ndarray:
 
 
 def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: float, origin, n, u, v, *, a: str,
-                b: str, pose: PoseCovariance | None, delta_mm: float, block_mm: float, n_points_b: int,
+                b: str, pose: PoseCovariance | None, face_gap_surface_sigma_mm: float, face_gap_block_mm: float, n_points_b: int,
                 coeffs: dict | None = None) -> dict:
     """The summary of one gap d over the bins (mm, nan without a value): count, median, spread (1.4826
     MAD), the tilt difference (robust linear fit over u, v), the predicted 1σ at the bins' centre along
     n from the pose covariance of the scans d combines (cross blocks included) and with each scan's
-    surface error δ (common within a block_mm square); the same for the tilt. d combines the scans'
+    surface error (common within a square of side face_gap_block_mm); the same for the tilt. d combines the scans'
     heights as ``coeffs`` ({scan: c}, d = Σ c_s h_s); default d = h_b − h_a."""
     coeffs = {b: 1.0, a: -1.0} if coeffs is None else dict(coeffs)
     c2 = float(sum(c * c for c in coeffs.values()))
@@ -370,7 +370,7 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
         Q = _combination(pose, coeffs)
         var = max(float(jc @ Q @ jc), 0.0)
         out["sigma_um"] = float(np.sqrt(var)) * 1e3
-        out["sigma_delta_um"] = float(np.sqrt(var + c2 * delta_mm ** 2)) * 1e3
+        out["sigma_with_surface_um"] = float(np.sqrt(var + c2 * face_gap_surface_sigma_mm ** 2)) * 1e3
         if "tilt_urad" in out:
             # the fit's 3 × 3 covariance only: L (3 × N) times the bins' gap covariance, never N × N
             L = np.linalg.pinv(X[use])
@@ -379,13 +379,13 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
             J = np.c_[np.cross(P3 - pose.origin, n), np.tile(n, (len(P3), 1))]  # gap per bin over the pose (6)
             LJ = L @ J
             Cg = LJ @ Q @ LJ.T
-            # each scan's surface error δ, common within a block_mm square: sum L's columns per square
-            cell = np.floor(C / block_mm).astype(np.int64)
+            # each scan's surface error, common within a square of side face_gap_block_mm: sum L's columns per square
+            cell = np.floor(C / face_gap_block_mm).astype(np.int64)
             _u, ids = np.unique(cell, axis=0, return_inverse=True)
             W = np.zeros((3, len(_u)))
             np.add.at(W.T, ids.ravel(), L.T)
-            Cgd = Cg + c2 * delta_mm ** 2 * (W @ W.T)
-            for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_delta_urad", Cgd)):
+            Cgd = Cg + c2 * face_gap_surface_sigma_mm ** 2 * (W @ W.T)
+            for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_with_surface_urad", Cgd)):
                 out[name] = float(np.sqrt(max(np.linalg.eigvalsh(M[1:, 1:]).max(), 0.0))) * 1e6
     return out
 
@@ -786,12 +786,12 @@ def scan_heights(face: Face, uvh: np.ndarray, min_points: int = MIN_POINTS) -> n
     return _bin_medians_dense(pos[keep], uvh[keep, 2], len(face.bins_i), min_points)
 
 
-def compare_scans(face: Face, seen: dict, *, pose=None, delta_mm: float = 0.05, block_mm: float = 100.0):
+def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_mm: float = 0.05, face_gap_block_mm: float = 100.0):
     """Every scan against the others (v2.6). ``seen``: {scan: (its points on the face (u, v, h), their
     vertex numbers, "pick" | "band", its pick's mad µm or None)}. Per scan s: h_s per bin; d_s(bin) =
     h_s − the median of the other scans' h in that bin (where at least one other has one); its summary
     (:func:`gap_summary`: the median of d_s, its bins, spread, tilt; the predicted 1σ from the pose
-    covariance of s and the others as d_s combines them, δ included; and |median| / that 1σ), and the
+    covariance of s and the others as d_s combines them, including surface error; and |median| / that 1σ), and the
     one-to-one gaps to each other scan (``summary["pairs"]``: h_s − h_t in their common bins).
     Returns (the face with h the median of every scan's h per bin, {scan: Gap})."""
     from dataclasses import replace as _replace
@@ -821,15 +821,15 @@ def compare_scans(face: Face, seen: dict, *, pose=None, delta_mm: float = 0.05, 
                 for j in others:
                     coeffs[order[j]] = -float(np.mean(valid[j, has] / m_bin[has]))
         uvh, idx, kind, mad = seen[s]
-        summ = gap_summary(d, *geo, a=s, b=s, pose=pose, delta_mm=delta_mm, block_mm=block_mm, n_points_b=len(uvh),
+        summ = gap_summary(d, *geo, a=s, b=s, pose=pose, face_gap_surface_sigma_mm=face_gap_surface_sigma_mm, face_gap_block_mm=face_gap_block_mm, n_points_b=len(uvh),
                            coeffs=coeffs)
         if face.surface != "plane":  # a cylinder unrolled: no plane's tilt (its slopes are not a turn of a plane)
             for k2 in [k2 for k2 in summ if k2.startswith("tilt_")]:
                 del summ[k2]
         if "median_um" in summ:
             summ["words"] = words(summ["median_um"], face.surface)
-            if summ.get("sigma_delta_um"):
-                summ["times_sigma"] = abs(summ["median_um"]) / summ["sigma_delta_um"]
+            if summ.get("sigma_with_surface_um"):
+                summ["times_sigma"] = abs(summ["median_um"]) / summ["sigma_with_surface_um"]
         summ["n_points"] = int(len(uvh))
         summ["points"] = kind
         if kind == "pick":
@@ -839,9 +839,9 @@ def compare_scans(face: Face, seen: dict, *, pose=None, delta_mm: float = 0.05, 
             t = order[j]
             dd = H[s] - H[t]
             if np.isfinite(dd).any():
-                ps = gap_summary(dd, *geo, a=t, b=s, pose=pose, delta_mm=delta_mm, block_mm=block_mm,
+                ps = gap_summary(dd, *geo, a=t, b=s, pose=pose, face_gap_surface_sigma_mm=face_gap_surface_sigma_mm, face_gap_block_mm=face_gap_block_mm,
                                  n_points_b=len(uvh))
-                pairs[t] = {k2: ps[k2] for k2 in ("median_um", "n_bins", "sigma_um", "sigma_delta_um", "few_bins")
+                pairs[t] = {k2: ps[k2] for k2 in ("median_um", "n_bins", "sigma_um", "sigma_with_surface_um", "few_bins")
                             if k2 in ps}
         summ["pairs"] = pairs
         out[s] = Gap(s, H[s], d, uvh, idx, summ)
@@ -1153,7 +1153,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
     skipped, screen, read, secs = {}, {}, {}, {}
     rounds = 0
     others = [s for s in scans if s != scan]
-    delta, block = float(reg.long_sigma_mm), float(reg.block_mm)
+    surface_sigma, block = float(reg.face_gap_surface_sigma_mm), float(reg.face_gap_block_mm)
     same_mm, same_deg = same_face if same_face is not None else (SAME_FACE_MM, SAME_FACE_DEG)
 
     if face is None:
@@ -1259,7 +1259,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
             uvh, idx = fut.result()
             seen[s] = (uvh, idx, "band", None)
     seen = {s: seen[s] for s in [scan] + others if s in seen}
-    new, out = compare_scans(new, seen, pose=pose, delta_mm=delta, block_mm=block)
+    new, out = compare_scans(new, seen, pose=pose, face_gap_surface_sigma_mm=surface_sigma, face_gap_block_mm=block)
     for s in others:
         if s in skipped or s in out:
             if s in out and s in new.refused:
@@ -1308,7 +1308,7 @@ def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
         if "median_um" not in s:
             rows.append((g.scan, f"{g.scan}: {s.get('note', 'no bin it shares with another scan')}", True))
             continue
-        sig = (f", predicted 1σ {s['sigma_delta_um']:.0f} µm (δ included), {s['times_sigma']:.1f}σ"
+        sig = (f", predicted 1σ {s['sigma_with_surface_um']:.0f} µm (including surface error), {s['times_sigma']:.1f}σ"
                if "times_sigma" in s else "")
         pairs = "; ".join(f"vs {t} {q['median_um']:+.0f} µm ({q['n_bins']} bins)" for t, q in s.get("pairs", {}).items())
         rows.append((g.scan, f"{g.scan}: {s['median_um']:+.0f} µm {s['words']} — median of its gaps to the other scans "
@@ -1343,7 +1343,7 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
         side = ("inside" if s["median_um"] < 0 else "outside") if cyl else ("behind" if s["median_um"] < 0 else "in front")
         short = f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins"
         if "times_sigma" in s:
-            short += f" · 1σ {s['sigma_delta_um']:.0f} µm ({s['times_sigma']:.1f}σ)"
+            short += f" · 1σ {s['sigma_with_surface_um']:.0f} µm ({s['times_sigma']:.1f}σ)"
         pts = (f"its own pick of the face ({s['region']['bins']:,} bins, {s['n_points']:,} points, mad "
                f"{s['region']['mad_um']:.0f} µm about its own plane)" if s.get("points") == "pick" else
                (f"its {s['n_points']:,} points within ±3 mm of the cylinder whose local surface faces out from its axis"
@@ -1351,10 +1351,10 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
                 f"its {s['n_points']:,} points within ±3 mm of P passing the local plane test (no pick of its own"
                 + (f": {s['region_note']}" if "region_note" in s else "") + ")"))
         sig = (f" Predicted 1σ from the poses of {g.scan} and the scans it is compared with: {s['sigma_um']:.0f} µm, "
-               f"{s['sigma_delta_um']:.0f} µm with δ; the median is {s['times_sigma']:.1f} times that."
+               f"{s['sigma_with_surface_um']:.0f} µm including surface error; the median is {s['times_sigma']:.1f} times that."
                if "times_sigma" in s else "")
         pairs = "".join(f"\n  vs {t}: {q['median_um']:+.0f} µm in {q['n_bins']:,} common bins"
-                        + (f", 1σ {q['sigma_delta_um']:.0f} µm" if "sigma_delta_um" in q else "")
+                        + (f", 1σ {q['sigma_with_surface_um']:.0f} µm" if "sigma_with_surface_um" in q else "")
                         for t, q in s.get("pairs", {}).items())
         few = " Few bins: the number is not reliable." if s["few_bins"] else ""
         if g.scan in face.plane_tilts:

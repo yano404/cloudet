@@ -201,7 +201,7 @@ class ReductionResult:
     aligned: dict | None = None
     # Evaluated measurements (distances / angles). Invariant under Align Z.
     measures: list[dict] | None = None
-    # Across scans (cloudet.reduction.multiscan): the registration used, δ, notes. The 1σ of each
+    # Across scans (cloudet.reduction.multiscan): the registration used, surface error, notes. The 1σ of each
     # entity / measure is in its record (``sigma``). Absent for a single-scan reduction.
     uncertainty: dict | None = None
 

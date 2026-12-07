@@ -116,7 +116,7 @@ def test_a_merged_face_has_the_offset_variance_of_the_gls_merge(tmp_path):
     from cloudet.registration.faces import load_face_planes
 
     planes = {p.label: p for p in load_face_planes(root)}
-    obs = [PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, delta_mm=0.05,
+    obs = [PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, face_sigma_mm=0.05,
                             sigma_point_mm=p.sigma_point_mm) for p in
            (planes["a/M_a/p0"], planes["b/M_b/p0"], planes["c/M_c/p0"])]
     m = merge_planes(obs, load_pose_covariance(root))
@@ -166,7 +166,7 @@ def test_quantities_within_one_scan_have_no_scan_connection_part(tmp_path):
     res = run_multiscan_reduction(root, _same_scan_recipe())
     assert res.points["P"]["sigma"]["connection_mm"] > 0.01
     s = _measure(res, "d")["sigma"]
-    assert s["connection_mm"] < 1e-6 and s["fit_mm"] > 0.05  # δ of the faces stays
+    assert s["connection_mm"] < 1e-6 and s["fit_mm"] > 0.05  # surface error of the faces stays
     assert s["total_mm"] == pytest.approx(s["fit_mm"])
 
 
@@ -345,23 +345,23 @@ def test_cli_needs_a_recipe_unless_it_checks_or_suggests(tmp_path, capsys):
 
 def test_face_tilt_covariance_from_regions_of_block_size_or_delta():
     """The tilt of a face fitted to its regions' offsets: a 200 × 100 face cut into 100 mm regions
-    (2 × 2: too few to measure their scatter) gets δ per region; σ²(tilt about a1) = var / Σ v²."""
+    (2 × 2: too few to measure their scatter) gets surface error per region; σ²(tilt about a1) = var / Σ v²."""
     from cloudet.reduction.multiscan import face_tilt_covariance
 
     rng = np.random.default_rng(2)
     pts = tf._bumpy_face(rng, 0.0, n=20000, noise=0.01)
     plane = tf._face_plane_of(pts, noise=0.01)
-    cov, info = face_tilt_covariance(pts, plane, region_mm=100.0, delta_mm=0.05)
+    cov, info = face_tilt_covariance(pts, plane, region_mm=100.0, face_sigma_mm=0.05)
     assert info["source"] == "delta" and info["n_regions"] == 4
     var = 0.05 ** 2 + 0.01 ** 2 / 5000
     assert np.sqrt(cov[0, 0]) == pytest.approx(np.sqrt(var / (4 * 50.0 ** 2)), rel=0.05)  # along a1 (200 mm)
     assert np.sqrt(cov[1, 1]) == pytest.approx(np.sqrt(var / (4 * 25.0 ** 2)), rel=0.05)  # along a2 (100 mm)
-    # 25 mm regions (8 × 4): enough to measure their scatter; a bumpy face shows its own δ
+    # 25 mm regions (8 × 4): enough to measure their scatter; a bumpy face shows its own surface error
     bumpy = tf._bumpy_face(rng, 0.08, grid=4, n=40000, noise=0.01)
-    cov_b, info_b = face_tilt_covariance(bumpy, tf._face_plane_of(bumpy, 0.01), region_mm=50.0, delta_mm=0.05)
-    assert info_b["source"] == "regions" and 0.02 < info_b["region_sigma_mm"] < 0.14  # δ/√2 ≈ 0.057, 5 dof
+    cov_b, info_b = face_tilt_covariance(bumpy, tf._face_plane_of(bumpy, 0.01), region_mm=50.0, face_sigma_mm=0.05)
+    assert info_b["source"] == "regions" and 0.02 < info_b["region_sigma_mm"] < 0.14  # surface error/√2 ≈ 0.057, 5 dof
     flat = tf._bumpy_face(rng, 0.0, grid=4, n=40000, noise=0.01)
-    _cov_f, info_f = face_tilt_covariance(flat, tf._face_plane_of(flat, 0.01), region_mm=50.0, delta_mm=0.05)
+    _cov_f, info_f = face_tilt_covariance(flat, tf._face_plane_of(flat, 0.01), region_mm=50.0, face_sigma_mm=0.05)
     assert info_f["source"] == "regions" and info_f["region_sigma_mm"] < 0.01
 
 
@@ -371,7 +371,7 @@ TILTED = {("a", 8, "A60", (300.0, 1100.0, 700.0), (1, 0, 0), (0, 1, 0)),
 
 def test_the_angle_of_faces_in_two_scans_has_the_tilt_1sigma_of_their_size_and_delta(tmp_path):
     """Faces at 60° in scans a and b: the angle's plane-fit 1σ is that of each face's tilt about the
-    axis both normals turn around, from its size and δ (100 mm regions, 2 × 2)."""
+    axis both normals turn around, from its size and surface error (100 mm regions, 2 × 2)."""
     root = _project(tmp_path)
     rng = np.random.default_rng(4)
     for sid, gid, name, c, u, v in sorted(TILTED):
@@ -385,7 +385,7 @@ def test_the_angle_of_faces_in_two_scans_has_the_tilt_1sigma_of_their_size_and_d
          "construct": [], "measures": [{"id": "ang", "op": "angle_planes", "plane_a": "A", "plane_b": "B"}]}
     m = _measure(run_multiscan_reduction(root, r), "ang")
     assert m["value"] == pytest.approx(60.0, abs=0.5)
-    var = 0.05 ** 2 + 0.01 ** 2 / 1000  # δ² + σ²/N per region (4000 points, 4 regions)
+    var = 0.05 ** 2 + 0.01 ** 2 / 1000  # σ_surface² + σ²/N per region (4000 points, 4 regions)
     tilt = np.sqrt(var / (4 * 50.0 ** 2))  # each face turns about y: its 200 mm axis lever
     assert m["sigma"]["fit_deg"] == pytest.approx(np.degrees(np.sqrt(2) * tilt), rel=0.1)
 
@@ -667,12 +667,12 @@ def test_a_large_face_counts_at_most_max_tilt_regions_regions():
     rng = np.random.default_rng(6)
     pts = tf._bumpy_face(rng, 0.05, grid=8, n=60000, noise=0.01, size=(400.0, 200.0))
     plane = tf._face_plane_of(pts, noise=0.01)
-    free, info_free = face_tilt_covariance(pts, plane, region_mm=50.0, delta_mm=0.05, max_regions=None)
-    capped, info = face_tilt_covariance(pts, plane, region_mm=50.0, delta_mm=0.05)
+    free, info_free = face_tilt_covariance(pts, plane, region_mm=50.0, face_sigma_mm=0.05, max_regions=None)
+    capped, info = face_tilt_covariance(pts, plane, region_mm=50.0, face_sigma_mm=0.05)
     assert DEFAULT_MAX_TILT_REGIONS == 9 and info_free["n_regions"] == 32
     assert info["counted_regions"] == 9
     assert capped == pytest.approx(free * 32 / 9)
-    small, info_small = face_tilt_covariance(pts, plane, region_mm=200.0, delta_mm=0.05)  # 2 × 2: under the cap
+    small, info_small = face_tilt_covariance(pts, plane, region_mm=200.0, face_sigma_mm=0.05)  # 2 × 2: under the cap
     assert info_small["counted_regions"] == info_small["n_regions"] == 4
 
 
@@ -796,7 +796,7 @@ def test_a_face_saved_by_name_follows_the_name_and_old_recipes_still_run(tmp_pat
 def test_merged_observations_are_compared_at_one_common_point_with_their_tilts():
     """§2 of the range request (D69): two scans' fits of one face 1 m apart, b's tilted 1 mrad (within its
     tilt 1σ of 1 mrad). Compared at their own centres (as before) the offsets would differ by 0.5 mm against
-    a 50 µm δ; at the common point (the centre of both extents) the difference is b's tilt over its 500 mm
+    a 50 µm surface error; at the common point (the centre of both extents) the difference is b's tilt over its 500 mm
     lever arm, which its tilt covariance holds: accepted. Without the tilt error it is refused."""
     from cloudet.reduction.multiscan import MultiScanModel
     from cloudet.registration.faces import FacePlane

@@ -53,12 +53,12 @@ def _two_scan_pose(*, corr: float = 0.8, sigma_t: float = 0.1, seed: int = 0) ->
 
 
 def test_plane_fit_variance_delta_does_not_shrink():
-    assert plane_fit_variance(1, delta_mm=0.05, sigma_point_mm=0.0) == pytest.approx(0.05**2)
-    assert plane_fit_variance(10_000, delta_mm=0.05, sigma_point_mm=0.0) == pytest.approx(0.05**2)
-    v_small = plane_fit_variance(10, delta_mm=0.0, sigma_point_mm=0.1)
-    v_large = plane_fit_variance(1000, delta_mm=0.0, sigma_point_mm=0.1)
+    assert plane_fit_variance(1, face_sigma_mm=0.05, sigma_point_mm=0.0) == pytest.approx(0.05**2)
+    assert plane_fit_variance(10_000, face_sigma_mm=0.05, sigma_point_mm=0.0) == pytest.approx(0.05**2)
+    v_small = plane_fit_variance(10, face_sigma_mm=0.0, sigma_point_mm=0.1)
+    v_large = plane_fit_variance(1000, face_sigma_mm=0.0, sigma_point_mm=0.1)
     assert v_large == pytest.approx(v_small / 100)
-    assert plane_fit_variance(100, delta_mm=0.05, sigma_point_mm=0.1) == pytest.approx(
+    assert plane_fit_variance(100, face_sigma_mm=0.05, sigma_point_mm=0.1) == pytest.approx(
         0.05**2 + 0.1**2 / 100
     )
 

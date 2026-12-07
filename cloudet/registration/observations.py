@@ -18,7 +18,7 @@ Frames: the adjustment solves about an origin ``o``, every frame shifted by −o
 (:func:`cloudet.registration.se3.pose_in_shifted_frames`). A scan's correction is a twist applied on
 the left in the shifted common frame; ``T`` (exported → common, shifted) and the markers ``X``
 (shifted) are the solution. A new kind (a plane seen by several scans: 3 numbers per scan, its offset
-along the normal and two tilts, with a δ) is one more class here.
+along the normal and two tilts, with a surface error) is one more class here.
 """
 
 from __future__ import annotations

@@ -131,9 +131,8 @@ class RegistrationParams:
     ICP edges (cached; changing these recomputes them): ``voxel_mm`` thinning
     of each scan, ``overlap_mm`` ICP correspondence radius (also the overlap
     test), ``min_overlap_points`` estimated overlap below which a pair is not
-    tried, ``block_mm`` block size of the correlated-residual information,
-    ``max_iterations``. Applied at adjustment time: ``long_sigma_mm`` (δ,
-    error shared by a whole overlap; 0 = none), edge acceptance
+    tried, ``icp_block_mm`` block size of the correlated-residual information,
+    ``max_iterations``. Applied at adjustment time: ``icp_shared_sigma_mm`` (error shared by a whole overlap; 0 = none), edge acceptance
     (``min_blocks``, ``min_inliers``), variance component estimation, the
     a-priori sticker noise along the face normal ``sticker_sigma_normal_mm``
     and in the face ``sticker_sigma_tangent_mm`` (the one source of it:
@@ -150,9 +149,12 @@ class RegistrationParams:
     voxel_mm: float = 2.0
     overlap_mm: float = 3.0
     min_overlap_points: int = 3000
-    block_mm: float = 100.0
+    icp_block_mm: float = 100.0
     max_iterations: int = 60
-    long_sigma_mm: float = 0.05
+    icp_shared_sigma_mm: float = 0.05
+    face_gap_surface_sigma_mm: float = 0.05
+    face_gap_block_mm: float = 100.0
+    face_sigma_mm: float = 0.05  # default for unnamed faces in the original Measure
     min_blocks: int = ICP_MIN_BLOCKS
     min_inliers: int = ICP_MIN_INLIERS
     variance_components: bool = True
@@ -192,6 +194,20 @@ class PositionRegistrationParams(RegistrationParams):
     """
 
     cone_position_shifts: bool = False
+
+
+def registration_fields(values):
+    """Translate an older settings or solution record to the current names."""
+    data = dict(values)
+    for old, names in (
+        ("long_sigma_mm", ("icp_shared_sigma_mm", "face_gap_surface_sigma_mm", "face_sigma_mm")),
+        ("block_mm", ("icp_block_mm", "face_gap_block_mm")),
+    ):
+        if old in data:
+            value = data.pop(old)
+            for name in names:
+                data.setdefault(name, value)
+    return data
 
 
 def with_registration_changes(params: RegistrationParams, changes: dict) -> RegistrationParams:
@@ -250,6 +266,8 @@ def _write_settings_document(path, doc):
     import os
     import uuid
 
+    if "registration" in doc:
+        doc["registration"] = registration_fields(doc["registration"])
     tmp = path.with_name(f"settings.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as f:
@@ -336,7 +354,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     if detection.ransac_backend == "numpy":
         detection = replace(detection, ransac_backend="seeded")
 
-    reg_raw = dict(doc.get("registration", {}))
+    reg_raw = registration_fields(doc.get("registration", {}))
     # Legacy: one switch held both parts of the sticker noise (ignored once
     # either new key is there: a file written since has both).
     old_hold = reg_raw.pop("hold_sticker_sigma", None)

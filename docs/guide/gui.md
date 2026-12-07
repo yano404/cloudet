@@ -195,7 +195,7 @@ or is new (no `manifest.json` or saved groups):
   **Compute edges** runs ICP between every overlapping pair in the
   background (minutes; **Cancel** keeps the finished pairs; unchanged pairs
   are reused). **Adjust** solves the scan poses from `markers.json` and the
-  used edges. Settings marked `*` change the ICP edges; the others (δ,
+  used edges. Settings marked `*` change the ICP edges; the others (surface error,
   acceptance, variance components, sticker σn / σt, *Hold sticker σn / σt*) only the adjustment, and
   the edge table's *Used* column follows them immediately. Settings are saved
   to `settings.json` when either runs. The scan table shows the last
@@ -254,12 +254,12 @@ Mark (**Add scans** at the top of its Browser).
   one), Delete / Load All (read the saved groups again), Clear (empty the tree;
   the project keeps the groups), From stickers…, Save All. Every change —
   picks, merges, renames (double-click), deletions, scans left out, new planes,
-  δ and LLP — waits for **Save All** (`*` marks it). **Fit** works before Save
+  surface error and LLP — waits for **Save All** (`*` marks it). **Fit** works before Save
   All: it uses the changes as they are (the quality says "not saved").
 - The **FIT** card (under the buttons) holds what Fit uses for the selected
   group, saved or not: its scans with checks (uncheck one to leave its pick out
   of that group; `excluded_scans` in `measure/faces.json`, its group file
-  kept), δ and the LLP use, and the stickers of the selected plane. Greyed,
+  kept), surface error and the LLP use, and the stickers of the selected plane. Greyed,
   with the reason, when no group is selected or the group is marked deleted.
 - **Colour** (the tabs' corner): *planes* (default) draws every group's planes
   in their colours (the plane rows' swatches) over grey clouds; *scans* draws

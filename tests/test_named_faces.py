@@ -122,8 +122,8 @@ def test_a_recipe_from_the_names_reduces_as_a_hand_written_one(tmp_path):
         "top": {"from": "group", "kind": "plane", "scan": "a", "phase": "register", "name": "R2_a"},
         "x_b": {"from": "group", "kind": "plane", "scan": "b", "name": "X_b"}},  # measure by default
         "construct": [], "export": ["floor", "top", "x_b"]}
-    for spec in hand["faces"].values():  # a named face's δ is its own (85 µm unless set), not long_sigma (D73)
-        spec["delta_mm"] = 0.085
+    for spec in hand["faces"].values():  # a named face's surface error is its own (85 µm unless set), not long_sigma (D73)
+        spec["face_sigma_mm"] = 0.085
         spec["llp"] = "position"  # and its LLP planes by their position (D74)
     ra, rh = run_multiscan_reduction(root, auto), run_multiscan_reduction(root, hand)
     for name in ("floor", "top", "x_b"):
@@ -182,7 +182,7 @@ def test_cli_names_faces_lists_them_and_makes_the_recipe(tmp_path, capsys):
 
 
 def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
-    """Stage 2: faces.json version 2 keeps settings per name (stickers, δ, llp, thickness); a version 1 file
+    """Stage 2: faces.json version 2 keeps settings per name (stickers, surface error, llp, thickness); a version 1 file
     (names only) still reads, with the defaults; settings follow a rename and go with the name."""
     from cloudet.registration.named_faces import face_spec
 
@@ -192,15 +192,15 @@ def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
         {"scan": "a", "phase": "measure", "group": "top", "plane_index": 0, "fingerprint": ""}]}}))
     f = load_faces(root)
     spec = face_spec(f, "top")
-    assert spec["delta_mm"] == 0.085 and spec["llp"] == "position" and "photogrammetry" not in spec
-    f = f.with_settings("top", stickers=["ZT11", "ZT12", "ZT13"], delta_mm=0.12, llp="position")
+    assert spec["face_sigma_mm"] == 0.085 and spec["llp"] == "position" and "photogrammetry" not in spec
+    f = f.with_settings("top", stickers=["ZT11", "ZT12", "ZT13"], face_sigma_mm=0.12, llp="position")
     save_faces(root, f)
     back = load_faces(root)
     assert back == f and json.loads(faces_path(root).read_text())["version"] == 2
     spec = face_spec(back, "top")
     assert spec["photogrammetry"] == {"points": ["ZT11", "ZT12", "ZT13"], "thickness_mm": 0.285,
                                       "thickness_sigma_mm": 0.02}
-    assert spec["delta_mm"] == 0.12 and spec["llp"] == "position"
+    assert spec["face_sigma_mm"] == 0.12 and spec["llp"] == "position"
     moved = back.renamed("top", "upper")
     assert moved.setting("upper", "llp") == "position" and moved.setting("top", "llp") is None
     gone = moved.without_member("upper", ("a", "measure", "top", 0))
@@ -213,10 +213,10 @@ def test_renaming_or_removing_a_name_keeps_every_settings_and_a_face_of_stickers
     last LLP plane goes."""
     m = FaceMember("a", "measure", "A", 0, "x")
     f = (NamedFaces({"A": (m,), "B": (FaceMember("b", "measure", "B"),), "S": ()},
-                    {"A": {"delta_mm": 0.14, "llp": "position", "stickers": ["Z1", "Z2", "Z3"]},
-                     "B": {"delta_mm": 0.12}, "S": {"stickers": ["Y1", "Y2", "Y3"]}}))
+                    {"A": {"face_sigma_mm": 0.14, "llp": "position", "stickers": ["Z1", "Z2", "Z3"]},
+                     "B": {"face_sigma_mm": 0.12}, "S": {"stickers": ["Y1", "Y2", "Y3"]}}))
     g = f.renamed("A", "A2", groups=True)
-    assert g.settings["A2"] == f.settings["A"] and g.settings["B"] == {"delta_mm": 0.12} and "S" in g.faces
+    assert g.settings["A2"] == f.settings["A"] and g.settings["B"] == {"face_sigma_mm": 0.12} and "S" in g.faces
     assert g.faces["A2"][0].group == "A2"
     h = g.without_name("B")
     assert set(h.faces) == {"A2", "S"} and h.settings["A2"]["llp"] == "position" and h.settings["S"]["stickers"]

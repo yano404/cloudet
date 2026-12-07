@@ -14,7 +14,7 @@ Files::
     <root>/registration/
       markers.json           marker observations (input)
       edges/index.json       every pair tried: status, statistics, cache key
-      edges/<a>__<b>.npz     ICP result of a pair (information without δ)
+      edges/<a>__<b>.npz     ICP result of a pair (information without surface error)
       transforms.json        per-scan transforms and the adjustment report
       covariance.npz         posterior covariance of that adjustment
       transforms_<name>.json, covariance_<name>.npz   an adjustment kept for comparison
