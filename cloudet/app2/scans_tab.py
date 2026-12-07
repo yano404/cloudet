@@ -74,6 +74,7 @@ class ScansTab:
         lay.addLayout(positions)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
+        self.summary.setMinimumHeight(self.summary.fontMetrics().height())
         self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
         self.rows = []
@@ -91,9 +92,6 @@ class ScansTab:
         self.name_editor = QLineEdit()
         self.name_editor.editingFinished.connect(lambda: win.guard(self._rename_from_card))
         card.addWidget(self.name_editor)
-        self.position_id_label = QLabel()
-        self.position_id_label.setWordWrap(True)
-        card.addWidget(self.position_id_label)
         card.addWidget(QLabel("MEASURED HERE"))
         self.measured = QLabel()
         self.measured.setWordWrap(True)
@@ -102,14 +100,17 @@ class ScansTab:
             button = QPushButton(label)
             button.clicked.connect(lambda _=False, f=fn: win.guard(lambda: f(self.card_pid)))
             card.addWidget(button)
-        card.addWidget(QLabel("HOW IT WAS MADE"))
         self.history = QLabel()
-        self.history.setWordWrap(True)
-        card.addWidget(self.history)
-        card.addWidget(QLabel("POSE"))
         self.pose_label = QLabel()
-        self.pose_label.setWordWrap(True)
-        card.addWidget(self.pose_label)
+        for title, detail in (("HOW IT WAS MADE", self.history), ("POSE", self.pose_label)):
+            section = QPushButton(title)
+            section.setCheckable(True)
+            section.setFlat(True)
+            section.toggled.connect(detail.setVisible)
+            card.addWidget(section)
+            detail.setWordWrap(True)
+            detail.hide()
+            card.addWidget(detail)
         card.addStretch()
         self.card_pid = ""
 
@@ -215,12 +216,16 @@ class ScansTab:
         n_used = sum(r.used_next for r in self.rows)
         n_ex = sum(r.excluded for r in self.rows)
         n_diff = sum(r.differs for r in self.rows)
-        self.summary.setText(
-            ("No overlaps yet (Compute overlaps)." if self.edges is None or not self.edges.records else
-             f"overlaps: {len(self.rows)} · used {n_used} · unticked {n_ex} · by the rule "
-             f"{sum(r.by_rule for r in self.rows)}"
-             + (" · off in the settings" if not self.win.settings.registration.use_edges else "")
-             + (f" · {n_diff} treated otherwise by the solution shown" if n_diff else "")) + bad)
+        counts = (f"{len(scans.positions)} positions · {len(scans)} scans · "
+                  f"{sum(map(len, self.files.values()))} cone values\n"
+                  f"overlaps: {len(self.rows)} · used {n_used} · unticked {n_ex} · by the rule {sum(r.by_rule for r in self.rows)}")
+        self.summary.setToolTip(counts)
+        missing = [p.name for p in scans.positions if not scans.members(p.id)]
+        notices = [f"no scan: {', '.join(missing)}" if missing else "",
+                   "No overlaps yet (Compute overlaps)." if not self.edges or not self.edges.records else "",
+                   "Overlap use is off in the settings." if not self.win.settings.registration.use_edges else "",
+                   f"{n_diff} treated otherwise by the solution shown" if n_diff else "", bad.strip()]
+        self.summary.setText("\n".join(filter(None, notices)))
         found = next((it for key, it in self.items.items() if len(key) == 2 and key[1] == cur), None) if cur else None
         found = found or self.nodes.get(selected_key)
         if found is not None:
@@ -231,11 +236,6 @@ class ScansTab:
             t.setCurrentItem(found)
         else:
             self.selected(None)
-        missing = [p.name for p in scans.positions if not scans.members(p.id)]
-        self.summary.setText(f"{len(scans.positions)} positions · {len(scans)} scans · "
-                             f"{sum(map(len, self.files.values()))} cone values"
-                             + (f" · no scan: {', '.join(missing)}" if missing else "")
-                             + "\n" + self.summary.text())
 
     def _edit_position(self, item, col):
         key = item.data(0, Qt.UserRole)
@@ -351,7 +351,7 @@ class ScansTab:
         self.card_pid = pid
         self.name_editor.setText(label)
         self.name_editor.setReadOnly(pos is None)
-        self.position_id_label.setText(f"ID {pid} (fixed). Renaming changes the label only." if pos else "—")
+        self.name_editor.setToolTip(f"ID {pid} (fixed). Renaming changes the label only." if pos else "—")
         self.measured.setText("\n".join([
             "scans: " + (", ".join(s.id for s in members) or "no scan"),
             "cones: " + (", ".join(f"{f} · {len(rows)}" for f, rows in files.items()) or "—"),
@@ -404,6 +404,18 @@ class ScansTab:
         else:
             text = f"1σ at the centre: {pose.t_std_um:.0f} µm (Pre-check)"
         self.pose_label.setText(text)
+
+    def select_overlap(self, pair):
+        """Reveal an overlap in the tree and open its card."""
+        key = frozenset(pair)
+        item = next((it for (_, ids), it in self.items.items() if frozenset(ids) == key), None)
+        if item is not None:
+            parent = item.parent()
+            while parent is not None:
+                parent.setExpanded(True)
+                parent = parent.parent()
+            self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item)
 
     def current_pair(self):
         it = self.tree.currentItem()
@@ -467,19 +479,22 @@ class ScansTab:
         pc = self.win.precheck_result
         hold = next((o for o in (pc.overlaps if pc is not None and pc.ok else [])
                      if {o.source, o.target} == {r.source, r.target}), None)
+        from cloudet.app2.panels import test_colour
+
+        level = self.win.settings.rules.test_level(r.test_p) if r.test_p is not None else None
+        mark = f"<span style='color:{test_colour(level).name()}'>● {level}</span>" if level else "—"
         parts = [f"<b>OVERLAP {r.label()}</b> · {state}",
-                 (f"ICP: {r.inliers:,} inliers · RMS {r.rms_um:.0f} µm" if r.rms_um is not None and r.inliers is not None
+                 (f"ICP: {r.inliers:,} inliers · RMS {r.rms_um:.0f} µm" if r.inliers is not None and r.rms_um is not None
                   else f"ICP: {r.status} {r.why}"),
-                 (f"test ({label}): χ²/dof {chi:.2f}, p {r.test_p:.2g}" if r.test_p is not None and chi is not None
-                  else f"test ({label}): —"),
-                 (f"weakest direction: 1σ {hold.weakest[1]:.0f} µm (Pre-check)" if hold is not None
-                  and hold.weakest[1] != float("inf") else
-                  "weakest direction: not held (Pre-check)" if hold is not None else "weakest direction: (Pre-check)")]
+                 f"test: {mark}"]
         self.card_tip = "\n".join(x for x in (
             f"{r.source} → {r.target}",
             f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.settings.registration.voxel_mm:g} mm voxels, "
             f"{r.blocks if r.blocks is not None else '—'} blocks of 100 mm",
-            (f"test: χ² {r.test_chi2:.1f} / {r.test_dof}, quick, weights kept" if r.test_p is not None else ""),
+            (f"test: χ²/dof {chi:.2f}, p {r.test_p:.2g}" if chi is not None else ""),
+            (f"weakest direction: 1σ {hold.weakest[1]:.0f} µm (Pre-check)" if hold is not None
+             and hold.weakest[1] != float("inf") else
+             "weakest direction: not held (Pre-check)" if hold is not None else ""),
             (f"residuals in the solution's fit: χ²/dof {r.chi2_dof:.2f}" if r.chi2_dof is not None else ""),
             f"Adjust now: {r.adjust_now()}",
             (f"the {label} " + ("used it" if r.in_use else "left it out"
@@ -591,7 +606,7 @@ class ScansTab:
         index = {f.faces.index(x): k for k, x in enumerate(shown)}  # a face's place among the faces shown
         lab = np.array([index.get(int(x), -1) for x in f.labels], int) if len(f.labels) else np.zeros(0, int)
         self.look_labels = lab
-        clouds, labels = [], []
+        clouds, labels, click_marks = [], [], []
         M = T.get(lk.target)
         if M is not None and len(f.points):
             P = f.points @ M[:3, :3].T + M[:3, 3]
@@ -600,14 +615,16 @@ class ScansTab:
             if grey.any():
                 clouds.append((P[grey], UNFACED, 2))
             for k, face in enumerate(shown):
-                clouds.append((P[lab == k], face_colour(k), 4))
+                xyz = P[lab == k]
+                clouds.append((xyz, face_colour(k), 4))
+                click_marks.append((k, xyz, False))
                 c = M[:3, :3] @ np.asarray(face.anchor if face.anchor is not None else face.centroid) + M[:3, 3]
                 labels.append((c, face_colour(k), f"face {LABELS[k]} · {face.n_points / max(f.n_overlap, 1):.0%}"))
         else:
             self.look_points = None
         r = self.row((lk.source, lk.target))
         self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [], "on_pick": self.picked_in_3d,
-                          "clouds": clouds, "scan_opacity": 0.15, "fit": "points" if labels else None,
+                          "clouds": clouds, "click_marks": click_marks, "scan_opacity": 0.15, "fit": "points" if labels else None,
                           "label": f"overlap {r.label() if r else ''} · the ICP's points by face (grey: no face)"}
         self.win.view3d.show_focus(self.look_spec)
         parts = list(getattr(self, "card_parts", []))
@@ -687,7 +704,7 @@ class ScansTab:
             return
         self.highlighted = k
         if k is None:
-            self.win.view3d.show_focus({**spec, "fit": None, "keep_camera": True})
+            self.win.view3d.restyle({**spec, "fit": None, "keep_camera": True})
             return
         from cloudet.app2.overlap_review import face_colour
         from cloudet.registration.overlap_faces import LABELS
@@ -700,22 +717,11 @@ class ScansTab:
                           int(q.blue() * 0.25 + 255 * 0.75)).name()
 
         clouds = [(xyz, colour, 7) if colour == chosen else (xyz, faint(colour), 2) for xyz, colour, _size in spec["clouds"]]
-        pts = [x for x in spec["points"] if x[1] == chosen]
-        self.win.view3d.show_focus({**spec, "clouds": clouds, "points": pts, "fit": None, "keep_camera": True,
+        self.win.view3d.restyle({**spec, "clouds": clouds, "fit": None, "keep_camera": True,
                                     "label": spec["label"] + f" · face {LABELS[k]} chosen (the others faint)"})
 
-    def picked_in_3d(self, point) -> None:
-        """A point clicked in the 3D view: the face shown whose ICP point is nearest (within 10 mm) is reviewed."""
-        import numpy as np
-
-        P = getattr(self, "look_points", None)
-        if P is None or not len(P):
-            return
-        i = int(np.argmin(np.sum((P - point) ** 2, axis=1)))
-        if np.linalg.norm(P[i] - point) > 10.0 or self.look_labels[i] < 0:
-            self.win.status("not on a face shown (grey points: on none)")
-            return
-        self.review_face(int(self.look_labels[i]), "joint")
+    def picked_in_3d(self, face_index) -> None:
+        self.review_face(face_index, "joint")
 
     def review_face(self, k: int, placement: str, look=None) -> None:
         """The old window's Review of face ``k`` (of the faces shown) of the overlap looked at, the scans placed by

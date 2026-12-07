@@ -237,10 +237,11 @@ def _answer(**values):
 
 def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w = window
-    assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.frame_label.text()
-    assert "converged: yes" in w.summary.solution.text() and "left out" not in w.summary.solution.text()
+    assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.run_label.toolTip() and w.frame_label.isHidden()
+    assert w.summary.convergence.isHidden() and "uses:" in w.summary.solution.toolTip()
+    assert w.summary.solution.text().startswith("Solution shown:")
     assert len(w.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
-    assert "cones 1.030" in w.summary.weights.text() and "ICP overlaps 0.890" in w.summary.weights.text()
+    assert "cones 1.030" in w.summary.cards["network"].toolTip() and "ICP overlaps 0.890" in w.summary.cards["network"].toolTip()
     kinds = [w.table.table.item(i, 1).text() for i in range(w.table.table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
     w.table.set_kind("ICP overlap")
@@ -256,7 +257,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert vis == {"Edit table…": True, "Import…": False, "Read file…": True}
     w.table.set_kind("sticker")
     assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
-    assert "σ obs / √(weight scale)" in w.table.caption.toolTip()
+    assert "σ obs / √(weight scale)" in w.table.table.horizontalHeader().toolTip()
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.mark_host
     assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
@@ -406,7 +407,8 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     assert item.text(1) == "✓ · 0.3"
     st.tree.setCurrentItem(item)
     assert "OVERLAP 1 ↔ 2" in w.card.text() and "20 blocks" in w.card.toolTip()  # the ICP's settings: on hovering
-    assert len(w.card.text().split("<br>")) == 4  # OVERLAP · ICP · test · weakest direction
+    assert len(w.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
+    assert "χ²/dof" in w.card.toolTip() and "χ²/dof" not in w.card.text()
     assert w.card_check is not None and w.card_check.isChecked()  # the card's use: the table's check box
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces only"]
@@ -625,7 +627,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     d.move(300, 200)
     qapp.processEvents()
     ds.mark("compare", "base and other", current=False)  # what it shows follows the selection, floating or not
-    assert d.windowTitle() == "Compare" and "does not match the current selection" in d.toolTip() and not ds.contents["compare"].isEnabled()
+    assert d.windowTitle() == "Compare" and "From the previous selection." in d.toolTip() and not ds.contents["compare"].isEnabled()
     w.reset_layout_action.trigger()  # Reset layout: back in the window
     qapp.processEvents()
     assert not d.isFloating() and w.dockWidgetArea(d) == Qt.BottomDockWidgetArea
@@ -830,3 +832,106 @@ def test_level_names_use_only_the_projects_rules():
     assert level_proposals(objects, sample, RuleValues(), name_rules=rule)["D"]["follows_name_rules"]
     wrong_alias = NameRules((ObjectRule("Frame", ("BB",), (FaceRule("end", "D"),)),), PATTERN)
     assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]
+
+
+def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(window, qapp, monkeypatch):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QApplication, QTabBar, QToolTip
+
+    from cloudet.app2.window import NewWindow
+
+    seen = []
+    monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_: seen.append(text))
+
+    def tab_for(win):
+        return next((bar, index) for bar in win.findChildren(QTabBar) if bar.isVisibleTo(win)
+                    for index in range(bar.count()) if bar.tabText(index) == "Compare")
+
+    def hover(win, move=False):
+        qapp.processEvents()
+        bar, i = tab_for(win)
+        if move and i:
+            bar.moveTab(i, 0)
+            qapp.processEvents()
+            bar, i = tab_for(win)
+        point = bar.tabRect(i).center()
+        assert bar.tabAt(point) == i
+        seen.clear()
+        QApplication.sendEvent(bar, QHelpEvent(QEvent.ToolTip, point, bar.mapToGlobal(point)))
+        assert seen and "Choose two solutions" in seen[-1]
+
+    window.show()
+    hover(window, move=True)
+    window.reset_layout()
+    hover(window)
+    root = window.project_root
+    window.close()
+    again = NewWindow(root)
+    try:
+        again.show()
+        hover(again)
+        again.dockset.mark("compare", "first and second", current=False)
+        hover(again)
+        assert seen[-1] == "first and second\nFrom the previous selection. Choose two solutions to update it."
+    finally:
+        again.close()
+
+
+def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
+    from PySide6.QtCore import Qt
+
+    w = window
+    doc = w.registration_doc
+    doc["observations"][0]["test"] = {"p": .001, "chi2": .3, "dof": 3}
+    doc["edges"][0]["test"] = {"p": .0001, "chi2": .3, "dof": 6}
+    w.summary.fill()
+    table = w.summary.findings
+    assert "Compare solutions…" not in w.summary.buttons
+    assert w.summary.convergence.isHidden() and "uses:" in w.summary.solution.toolTip()
+    assert "test" not in w.table.HEADERS
+    keys = {table.item(i, 0).data(Qt.UserRole)[0]: table.item(i, 0) for i in range(table.rowCount())}
+    table.itemClicked.emit(keys["cone"])
+    assert w.table.kind == "cone" and w.table.selected_keys() == [("cone", "scan_1", "T1")]
+    table.itemClicked.emit(keys["ICP overlap"])
+    assert w.tabs.currentWidget() is w.scans_tab.page and w.scans_tab.current_pair() == ("scan_1", "scan_2")
+
+
+def test_mark_hit_uses_projected_distance_including_a_segment():
+    from cloudet.app2.view3d import View3D
+
+    targets = [
+        ("face", [[0., 0., 0.]], False),
+        ("arrow", [[-.8, .5, 0.], [.8, .5, 0.]], True),
+        ("behind", [[0., 0., 2.]], False),
+    ]
+    for where, expected in (((100, 100), "face"), ((100, 50), "arrow"), ((100, 65), None)):
+        assert View3D._near_mark(targets, np.eye(4), (200, 200), where) == expected
+
+
+def test_only_a_click_release_picks_a_mark(window, qapp, monkeypatch):
+    from PySide6.QtCore import QPointF, QEvent, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    view = window.view3d
+    if view.plotter is None:
+        pytest.skip("3D unavailable")
+    picked = []
+    view.on_pick = picked.append
+    monkeypatch.setattr(view, "_click", lambda point, _: picked.append((point.x(), point.y())))
+
+    def event(kind, xy, button):
+        pos = QPointF(*xy)
+        mouse = QMouseEvent(kind, pos, pos, button, Qt.LeftButton, Qt.NoModifier)
+        view.eventFilter(view.plotter, mouse)
+        qapp.processEvents()
+
+    event(QEvent.MouseButtonPress, (20, 20), Qt.LeftButton)
+    assert not picked
+    event(QEvent.MouseMove, (29, 20), Qt.NoButton)
+    event(QEvent.MouseMove, (20, 20), Qt.NoButton)
+    event(QEvent.MouseButtonRelease, (20, 20), Qt.LeftButton)
+    assert not picked
+    event(QEvent.MouseButtonPress, (20, 20), Qt.LeftButton)
+    event(QEvent.MouseButtonRelease, (21, 20), Qt.LeftButton)
+    assert picked == [(21., 20.)]

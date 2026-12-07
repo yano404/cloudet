@@ -114,7 +114,8 @@ def _press_card(qapp, w, reselect):
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
                                                                      monkeypatch):
     from PySide6.QtCore import QEvent, Qt
-    from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar, QToolTip
 
     from cloudet.app2.window import NewWindow
     from cloudet.project.store import load_settings
@@ -152,9 +153,15 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert {w.dockset.docks[key].windowTitle() for key in ("review", "observations", "precheck", "compare")} == titles
     tabs = [bar for bar in w.findChildren(QTabBar)
             if {bar.tabText(i) for i in range(bar.count())} == titles]
-    assert tabs and {"Positions tab", "Solutions tab"} <= {
-        hint for bar in tabs for i in range(bar.count()) for hint in ("Positions tab", "Solutions tab")
-        if hint in bar.tabToolTip(i)}
+    assert tabs
+    hints = []
+    monkeypatch.setattr(QToolTip, "showText", lambda _pos, tip, *_: hints.append(tip))
+    for i in range(tabs[0].count()):
+        point = tabs[0].tabRect(i).center()
+        QApplication.sendEvent(tabs[0], QHelpEvent(QEvent.ToolTip, point, tabs[0].mapToGlobal(point)))
+    assert any("Positions tab" in hint for hint in hints)
+    assert any("Solutions tab" in hint for hint in hints)
+    assert "test" not in w.table.HEADERS
 
     def press_summary(skip=()):
         for label, b in list(w.summary.buttons.items()):
@@ -200,8 +207,8 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             if tab is w.solutions_tab:
                 text = w.card.text()
                 assert all(part not in text for part in ("uses:", "frame:", "left out:", "Cone shift"))
-                assert "inputs:" in text and "created:" in text and "used by Measure" in text
-                assert "uses:" in w.summary.solution.text()
+                assert all(part not in text for part in ("created:", "used by Measure"))
+                assert "uses:" in w.summary.solution.toolTip()
             _press_card(qapp, w, reselect)
 
     scans = w.scans_tab
@@ -221,7 +228,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.table.set_kind("cone")
     row = next(i for i in range(w.table.table.rowCount()) if w.table.table.item(i, 1).text() == "cone")
     assert w.table.table.item(row, 2).text() == "a"
-    assert w.table.table.item(row, 10).text() == "位置 1"
+    assert w.table.table.item(row, w.table.POSITION).text() == "位置 1"
     w.table.set_kind(None)
     scans.name_editor.setText("Position renamed on the card")
     scans.name_editor.editingFinished.emit()
@@ -255,7 +262,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     settings.apply_btn.click()
     _settle(qapp, w)
     assert w.settings.rules.suspect_p == 0.02
-    assert "observation rows change their test mark" in settings.effect.text()
+    assert "observation rows change their test mark" in w.statusBar().currentMessage()
     w.set_workspace("mark")
     mark.s_radius.setValue(mark.s_radius.value() + 1)
     wanted_radius = mark.s_radius.value()

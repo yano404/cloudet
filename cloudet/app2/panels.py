@@ -30,6 +30,10 @@ RED = QColor("#b00020")
 GREY = QColor(140, 140, 140)
 
 
+def test_colour(level):
+    return RED if level == "strong" else QColor("#b45309") if level == "suspect" else QColor("#555555")
+
+
 def summary_lines(doc: dict | None, n_excluded_recorded: int = 0, *, solution=None) -> tuple[list[str], list[str]]:
     """(① solution, ④ weights) lines of the registration in use."""
     from cloudet.objects.solution_store import left_out_text, uses_text
@@ -56,8 +60,8 @@ class ObservationsTable:
     (the residual and test columns empty then); choosing a kind shows that kind's input buttons above the table
     (Cones: Edit table… · Import…; Photogrammetry: Edit table… · Read file…; Stickers: none, Mark makes them)."""
 
-    HEADERS = ("use", "type", "scans", "target · component", "residual", "σ obs", "test", "p", "status", "note", "position", "photogrammetry")
-    USE, NOTE = 0, 9
+    HEADERS = ("use", "type", "scans", "target · component", "residual", "σ obs", "p", "status", "note", "position", "photogrammetry")
+    USE, P, STATUS, NOTE, POSITION, PHOTO = 0, 6, 7, 8, 9, 10
     FILTERS = (("All", None), ("Cones", "cone"), ("Stickers", "sticker"), ("ICP overlaps", "ICP overlap"),
                ("Photogrammetry", "photogrammetry"))
 
@@ -100,12 +104,11 @@ class ObservationsTable:
             row.addWidget(b)
             self.input_buttons[label] = (b, kinds)
         lay.addLayout(row)
-        self.caption = QLabel("")
-        self.caption.setObjectName("muted")
-        self.caption.setWordWrap(True)
-        lay.addWidget(self.caption)
         t = QTableWidget(0, len(self.HEADERS))
         t.setHorizontalHeaderLabels(self.HEADERS)
+        t.horizontalHeaderItem(self.P).setToolTip(
+            "Baarda's test compares this observation against all the others. Degrees of freedom: "
+            "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2.")
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -153,20 +156,19 @@ class ObservationsTable:
         self.position_caption.setText(f"filtered: {label_text}" if label_text else "")
         self.rows = [r for r in rows if (self.kind is None or r.kind == self.kind)
                      and (pid is None or pid in r.position_ids or not pid and not r.position_ids)]
-        what = (f"{label} · residuals of the fit · test: Baarda, weights kept" if doc else
-                "not adjusted: the inputs only (residual and test empty)")
+        what = (f"{label} · residuals of the fit" if doc else
+                "not adjusted: the inputs only")
         n_use = sum(1 for r in self.rows if r.status == "use")
-        self.caption.setText(f"{what} · {len(self.rows)} rows · {n_use} used")
-        self.caption.setToolTip(TEST_NOTE)
         t = self.table
         t.blockSignals(True)
         t.setSortingEnabled(False)
         t.setRowCount(len(self.rows))
-        t.setColumnHidden(10, self.kind not in (None, "cone", "sticker"))
-        t.setColumnHidden(11, self.kind not in (None, "sticker"))
+        t.setColumnHidden(self.POSITION, self.kind not in (None, "cone", "sticker", "photogrammetry"))
+        t.setColumnHidden(self.PHOTO, self.kind not in (None, "sticker"))
         header = t.horizontalHeader()
-        header.moveSection(header.visualIndex(10), 2)
-        header.moveSection(header.visualIndex(11), 5)
+        header.setToolTip(f"{what} · {len(self.rows)} rows · {n_use} used\n{TEST_NOTE}")
+        header.moveSection(header.visualIndex(self.POSITION), 2 if self.kind == "sticker" else self.POSITION)
+        header.moveSection(header.visualIndex(self.PHOTO), 5 if self.kind == "sticker" else self.PHOTO)
         for i, r in enumerate(self.rows):
             use = QTableWidgetItem("")
             use.setData(Qt.UserRole + 1, r.key)
@@ -180,13 +182,13 @@ class ObservationsTable:
             status = ("* " if r.differs else "") + r.status
             if r.kind == "sticker" and r.photogrammetry == "—":
                 status += " · no photogrammetry point"
-            vals = (r.kind, r.scans, r.target, r.residual, r.sigma, r.test,
+            vals = (r.kind, r.scans, r.target, r.residual, r.sigma,
                     "" if r.p is None else f"{r.p:.2g}", status, self.notes.get(r.key, r.note),
                     " · ".join(win.scans.position_name(p) or "—" for p in r.position_ids), r.photogrammetry)
             for c, v in enumerate(vals, start=1):
                 it = QTableWidgetItem(v)
                 it.setData(Qt.UserRole + 1, r.key)
-                it.setToolTip(v if c != 8 or not r.differs else
+                it.setToolTip(v if c != self.STATUS or not r.differs else
                               f"{v} — * the solution shown and the next Adjust treat it differently")
                 if c == 3 and r.source:
                     it.setToolTip(f"{v}\nSource: {r.source}")
@@ -195,12 +197,12 @@ class ObservationsTable:
                     it.setToolTip("note (optional): why it is left out")
                 else:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                if c == 7 and r.p is not None:
+                if c == self.P and r.p is not None:
                     it.setData(Qt.UserRole, r.p)
                     level = win.settings.rules.test_level(r.p)
                     if level != "ok":
-                        it.setForeground(QBrush(RED if level == "strong" else QColor("#b45309")))
-                if r.status != "use":
+                        it.setForeground(QBrush(test_colour(level)))
+                if r.status != "use" and c != self.P:
                     it.setForeground(QBrush(GREY))
                 t.setItem(i, c, it)
         t.setSortingEnabled(True)

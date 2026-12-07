@@ -74,7 +74,8 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
     from PySide6.QtCore import Qt
 
     t = w.table.table
-    assert t.item(_row(w, key), 0).checkState() == Qt.Unchecked and "left out" in t.item(_row(w, key), 8).text()
+    assert t.item(_row(w, key), 0).checkState() == Qt.Unchecked
+    assert "left out" in t.item(_row(w, key), w.table.STATUS).text()
     _tick(w, key, True)
     assert load_edge_exclusions(w.project_root) == []
 
@@ -85,7 +86,7 @@ def test_a_note_typed_first_is_the_reason_when_unticked(window):
     w = window
     w.table.set_kind("ICP overlap")
     key = ("overlap", "a", "c")
-    w.table.table.item(_row(w, key), 9).setText("mirror faces")
+    w.table.table.item(_row(w, key), w.table.NOTE).setText("mirror faces")
     _tick(w, key, False)
     assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces"]
 
@@ -112,7 +113,7 @@ def test_a_cone_and_a_sticker_are_switched_in_markers_json(window):
 
     i = _row(w, ("sticker", "a", "S1"))  # without its silver-dot point: read as not used whatever is written
     assert not (w.table.table.item(i, 0).flags() & Qt.ItemIsUserCheckable)
-    assert "silver-dot" in w.table.table.item(i, 8).text()
+    assert "silver-dot" in w.table.table.item(i, w.table.STATUS).text()
 
 
 def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
@@ -159,4 +160,4 @@ def test_an_overlap_left_out_by_the_rule_cannot_be_switched(window):
     w.table.set_kind("ICP overlap")
     i = _row(w, ("overlap", "a", "b"))
     assert not (w.table.table.item(i, 0).flags() & Qt.ItemIsUserCheckable)
-    assert "blocks" in w.table.table.item(i, 8).text()
+    assert "blocks" in w.table.table.item(i, w.table.STATUS).text()

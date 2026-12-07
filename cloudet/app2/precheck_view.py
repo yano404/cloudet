@@ -61,13 +61,13 @@ class PrecheckView(QWidget):
         unit = "device positions" if positions else "scans"
         verdict = (f"✓ {len(pc.scans)} {unit} determined, Adjust can run" if pc.ok else
                    f"<span style='color:#b00020'>✗ Adjust stopped: {pc.reason}</span>")
-        self.head.setText(f"<b>Pre-check</b> · 1σ with the prior σ (before VCE) · {verdict}")
+        self.head.setText(verdict)
         self.foot.setText("Positions whose cones may shift: " + (", ".join(pc.cone_shift_positions) or "none")
                           if pc.ok and params.cone_position_shifts else "")
-        self.head.setToolTip(f"uses: {used} · frame: {pc.reference}\n" + "1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
+        self.head.setToolTip(f"1σ with the prior σ (before VCE)\nUses: {used} · frame: {pc.reference}\n" + "1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
                           "and settings with the prior σ (every weight scale 1, before VCE; nothing saved): it does not "
                           "depend on any solution, and leaving an observation out never makes it smaller. The 1σ after "
-                          "Adjust (weights estimated) is in ② of the summary. Largest "
+                          "Adjust (weights estimated) is in Registration. Largest "
                           "first; no mark of \"weak\": the goal is judged on the measured quantities in Measure. Change: since the "
                           "Pre-check before (for other settings or inputs; empty: no change). "
                           "Overlaps: faces found in the downsampled points used by ICP, the 1σ along each face's "

@@ -124,6 +124,7 @@ class ObjectsTab:
         lay.addLayout(actions)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
+        self.summary.setMinimumHeight(self.summary.fontMetrics().height())
         self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
         self.objs = None
@@ -153,7 +154,7 @@ class ObjectsTab:
         self.win.refresh_name_rules()
         self.update_create_button()
         self._serial += 1
-        self.summary.setText("reading the objects …")
+        self.win.status("Reading the objects …")
         self._jobs.request((str(root), self._serial))
 
     def _start(self, job) -> None:
@@ -213,17 +214,17 @@ class ObjectsTab:
             if n.data == ("unassigned photo",):
                 item.setExpanded(True)
         t.blockSignals(False)
-        self.add_references()
-        self.summary.setText(summary.text())
+        reference_notes = self.add_references()
+        self.summary.setText(reference_notes)
+        self.summary.setToolTip(summary.text())
         if cur is not None and tuple(cur) in self.items:
             it = self.items[tuple(cur)]
             t.setCurrentItem(it)
             it.parent() and it.parent().setExpanded(True)
-        self.win.status(summary.text())
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
 
-    def add_references(self) -> None:
+    def add_references(self) -> str:
         """The tree's last section (layout design 12-01 evening): REFERENCE POINTS › Cones › each cone › each scan's
         observation (that scan's frame). Read each time (cheap; either window may have saved cones)."""
         from cloudet.objects.reference_points import load_reference_points, sigma_text
@@ -233,8 +234,7 @@ class ObjectsTab:
             self.refs = load_reference_points(self.win.project_root)
         except (OSError, ValueError) as e:
             self.refs = None
-            t.addTopLevelItem(QTreeWidgetItem([f"REFERENCE POINTS: cannot be read ({e})", ""]))
-            return
+            return f"Reference points cannot be read: {e}"
         t.blockSignals(True)
         head = QTreeWidgetItem(["REFERENCE POINTS", ""])
         head.setFlags(Qt.ItemIsEnabled)
@@ -264,8 +264,7 @@ class ObjectsTab:
             cones.addChild(it)
         t.addTopLevelItem(cones)
         t.blockSignals(False)
-        if self.refs.notes:
-            self.summary.setText((self.summary.text() + "\n" if self.summary.text() else "") + "\n".join(self.refs.notes))
+        return "\n".join(self.refs.notes)
 
     def _cone_card(self, data) -> None:
         from cloudet.objects.reference_points import sigma_text
@@ -507,20 +506,19 @@ class ObjectsTab:
         M, t = similarity if similarity is not None else (np.eye(3), np.zeros(3))
         coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
 
-        def draw(keep_camera=False):
-            points = [(x, "#b45309" if p.name in self.photo_pick else "#2563eb", p.name)
-                      for x, p in zip(coordinates, photo.points)]
-            self.win.view3d.show_focus({"points": points, "scans": [], "label": "Photogrammetry points",
-                                        "pick": "click", "pick_points": True, "on_pick": picked,
-                                        "fit": "points", "keep_camera": keep_camera})
+        def points():
+            return [(x, "#b45309" if p.name in self.photo_pick else "#2563eb", p.name)
+                    for x, p in zip(coordinates, photo.points)]
 
-        def picked(point):
-            p = photo.points[int(np.argmin(np.linalg.norm(coordinates - point, axis=1)))]
-            self.photo_pick.symmetric_difference_update({p.name})
-            self.win.status(f"{len(self.photo_pick)} photogrammetry points selected")
-            draw(keep_camera=True)
+        def picked(name):
+            self.photo_pick.symmetric_difference_update({name})
+            self.win.view3d.restyle(dict(spec, points=points(), point_sizes={
+                i: 28 for i, p in enumerate(photo.points) if p.name in self.photo_pick}))
 
-        draw()
+        spec = {"points": points(), "scans": [], "label": "Photogrammetry points", "on_pick": picked,
+                "click_marks": [(p.name, x[None], False) for x, p in zip(coordinates, photo.points)],
+                "fit": "points"}
+        self.win.view3d.show_focus(spec)
 
     def ask_move_photo(self, names) -> None:
         from cloudet.app2.move_photo_dialog import MovePhotoDialog

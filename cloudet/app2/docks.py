@@ -9,8 +9,8 @@ The layout is kept in the user's settings (``layout_settings``; the tests point 
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtWidgets import QDockWidget, QMainWindow, QTabBar, QWidget
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabBar, QToolTip, QWidget
 
 __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
@@ -30,6 +30,25 @@ class _PersistentDock(QDockWidget):
         event.ignore()
 
 
+class _DockTabHelp(QObject):
+    def __init__(self, owner):
+        super().__init__(owner.win)
+        self.owner = owner
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if (event.type() == QEvent.ToolTip and isinstance(watched, QTabBar)
+                and self.owner.win.isAncestorOf(watched)):
+            index = watched.tabAt(event.pos())
+            if index >= 0:
+                title = watched.tabText(index)
+                for dock in self.owner.docks.values():
+                    if dock.windowTitle() == title and dock.toolTip():
+                        QToolTip.showText(event.globalPos(), dock.toolTip(), watched, watched.tabRect(index))
+                        return True
+        return super().eventFilter(watched, event)
+
+
 class DockSet:
     """The window's docks: ``add`` each (its name, title, content); ``arrange`` the layout design's layout;
     ``save`` / ``restore`` a workspace's; ``mark`` a dock current or not."""
@@ -37,8 +56,7 @@ class DockSet:
     def __init__(self, win: QMainWindow):
         self.win = win
         self.docks: dict[str, QDockWidget] = {}
-        self.titles: dict[str, str] = {}
-        self.menu_titles: dict[str, str] = {}  # the View menu's word for each (kept when the title says more)
+        self._tab_help = _DockTabHelp(self)
         self.layouts: dict[str, bytes] = {}
         win.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
         for corner, area in ((Qt.TopLeftCorner, Qt.LeftDockWidgetArea), (Qt.BottomLeftCorner, Qt.LeftDockWidgetArea),
@@ -73,10 +91,7 @@ class DockSet:
         self.workspace_of = getattr(self, "workspace_of", {})
         self.workspace_of[name] = workspace  # a workspace's docks are shown in it only
         self.docks[name] = d
-        self.titles[name] = title
         self.win.addDockWidget(Qt.BottomDockWidgetArea, d)
-        for signal in (d.visibilityChanged, d.dockLocationChanged, d.topLevelChanged):
-            signal.connect(self._schedule_tab_tooltips)
         return d
 
     def arrange(self, layout: dict) -> None:
@@ -96,7 +111,6 @@ class DockSet:
             if docks:
                 docks[0].raise_()
         self.apply_sizes(layout)
-        self._schedule_tab_tooltips()
 
     def apply_sizes(self, layout: dict) -> None:
         """The layout's dock sizes (taken only once the window is shown: called again then)."""
@@ -133,7 +147,6 @@ class DockSet:
         ok = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
         if ok:
             self.bring_back_lost()
-            self._schedule_tab_tooltips()
         return ok
 
     def bring_back_lost(self) -> None:
@@ -151,6 +164,7 @@ class DockSet:
 
     def close_floating(self) -> None:
         """The floating docks closed with the window (after its layout is saved: their places are kept)."""
+        QApplication.instance().removeEventFilter(self._tab_help)
         for d in self.docks.values():
             if d.isFloating():
                 d.hide()
@@ -161,25 +175,17 @@ class DockSet:
         s.remove(KEY.format(workspace=workspace))
         s.sync()
 
-    def _schedule_tab_tooltips(self, *_):
-        QTimer.singleShot(0, self.win, self._tab_tooltips)
-
-    def _tab_tooltips(self):
-        tips = {dock.windowTitle(): dock.toolTip() for dock in self.docks.values()}
-        for bar in self.win.findChildren(QTabBar):
-            for i in range(bar.count()):
-                text = bar.tabText(i)
-                if text in tips:
-                    bar.setTabToolTip(i, tips[text])
-
     def mark(self, name: str, what: str = "", *, current: bool = True) -> None:
         """Describe the pane on hover and gray out an earlier result."""
         dock = self.docks[name]
-        note = "Earlier result. It does not match the current selection."
+        note = {
+            "review": "From the previous selection. Choose a face to update it.",
+            "compare": "From the previous selection. Choose two solutions to update it.",
+            "precheck": "From the previous inputs. Run Pre-check to update it.",
+        }.get(name, "From the previous selection.")
         dock.setToolTip("\n".join(text for text in (what, "" if current else note) if text))
         self.contents[name].setEnabled(current)
         dock.setProperty("stale", not current)
-        self._tab_tooltips()
 
     def raise_(self, name: str) -> None:
         """Dock ``name`` brought forward — in its own workspace only."""

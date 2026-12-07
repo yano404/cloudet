@@ -78,10 +78,6 @@ class RegisterSettings:
             for row, (label, token, unit) in enumerate(lines, 1):
                 self._add_row(group, row, label, token, unit)
             content.addWidget(card)
-        caption = QLabel("Defaults shown on hover. Apply uses and saves the values. What you set by hand stays.")
-        caption.setObjectName("muted")
-        caption.setWordWrap(True)
-        content.addWidget(caption)
         self.effect = QLabel("")
         self.effect.setWordWrap(True)
         self.effect.setStyleSheet("color: #b45309")
@@ -92,8 +88,10 @@ class RegisterSettings:
         actions = QHBoxLayout()
         actions.addStretch()
         self.restore_btn = QPushButton("Restore defaults")
+        self.restore_btn.setToolTip("Restore the values shown on hover. Apply to use and save them.")
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.setObjectName("primaryBtn")
+        self.apply_btn.setToolTip("Use and save the values in this project. What you set by hand stays.")
         self.restore_btn.clicked.connect(lambda: win.guard(self.restore))
         self.apply_btn.clicked.connect(lambda: win.guard(self.apply))
         actions.addWidget(self.restore_btn)
@@ -158,7 +156,7 @@ class RegisterSettings:
             return
         changes = self._changes()
         count = sum(map(len, changes.values()))
-        self.dirty.setText(f"Register settings: {count} changed, not applied" if count else "")
+        self.dirty.setText(f"{count} changed, not applied" if count else "")
         self.apply_btn.setEnabled(bool(count))
         if count:
             self.effect.clear()
@@ -185,7 +183,8 @@ class RegisterSettings:
         if {"same_plane_mm", "same_plane_deg"} & changed["v"].keys():
             self.win.review_left_behind()
         self.win.status("Register settings applied and saved (settings.json)")
-        self.effect.setText("Applied · checking what changed…")
+        self.effect.clear()
+        self.win.status("Applied · checking what changed…")
         root, scans, doc = self.win.project_root, self.win.scans, self.win.shown_doc()[0]
 
         def describe(_cancelled):
@@ -195,7 +194,8 @@ class RegisterSettings:
 
     def _show_effect(self, settings, result):
         if self.before == settings and not any(self._changes().values()):
-            self.effect.setText(result)
+            self.effect.setText("\n".join(line for line in result.splitlines() if "Count unavailable" in line))
+            self.win.status(result, 12000)
 
 
 _LABELS = {

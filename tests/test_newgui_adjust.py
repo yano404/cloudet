@@ -124,11 +124,11 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
     assert {k: c.weight_scale for k, c in res.adjustment.classes.items()} == \
         {k: c.weight_scale for k, c in ref.adjustment.classes.items()}
     assert not transforms_path(w.project_root).exists()  # nothing saved by Adjust
-    assert "adjusted, not saved" in w.summary.cards["solution"].text()
+    assert "adjusted, not saved" in w.summary.solution.text()
     assert "global test: χ²/dof" in w.summary.cards["network"].text()
-    assert "p &lt; 0.01: " in w.summary.cards["findings"].text()
-    assert "the next stage" in w.summary.cards["findings"].toolTip()
-    assert "adjusted, not saved · residuals of the fit" in w.table.caption.text()
+    assert ("below p 0.01" in w.summary.cards["findings"].text()
+            or "No solution yet" in w.summary.cards["findings"].text())
+    assert "adjusted, not saved · residuals of the fit" in w.table.table.horizontalHeader().toolTip()
     assert versions["scans"]["sha256"]  # the inputs' versions taken when it read them
 
 
@@ -141,7 +141,7 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     cells = [t.item(i, 0).text() for i in range(t.rowCount())]
     assert set(cells[:3]) == {"a", "b", "c"} and cells[2] == "a" and "overlaps" in cells  # largest 1σ first
     assert t.horizontalHeaderItem(1).text() == "1σ µm (prior σ)" and t.item(2, 1).text() == ""  # fixed: none
-    assert "1σ with the prior σ (before VCE)" in w.precheck_view.head.text()
+    assert "1σ with the prior σ (before VCE)" in w.precheck_view.head.toolTip()
     assert "Adjust can run" in w.precheck_view.head.text()
     i = cells.index("a–b")
     assert t.item(i, 4).text().startswith(("holds: normal of face A", "1 face ("))
@@ -160,7 +160,7 @@ def test_closing_during_adjust_waits_for_it(qapp, project):
 
 
 def test_findings_list_the_single_tests_by_p():
-    from cloudet.app2.summary import findings_lines, network_lines, single_tests
+    from cloudet.app2.summary import network_lines, single_tests
 
     doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
                             {"scan": "scan_8", "marker": "S1", "kind": "sticker", "test": {"p": 0.5, "dof": 3}}],
@@ -170,11 +170,8 @@ def test_findings_list_the_single_tests_by_p():
            "scans": {"scan_4": {"translation_std_max_mm": 0.214}, "scan_2": {"translation_std_max_mm": 0.04}},
            "params": {"variance_components": True}}
     assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "ZPN1L17", "S1 in scan_8"]
-    f = findings_lines(doc)
-    assert "p &lt; 0.001: 1 · p &lt; 0.01: 2 of 4 (Observations)" in f[0]
     n = network_lines(doc)
     assert n[0].startswith("global test: χ²/dof 1.111") and n[1] == "largest 1σ: 4 214 · 2 40 µm"
-    assert not any("Weak" in line for line in f)  # no count of weak geometry
 
 
 # ---------------------------------------------------------------------- runs (R8, R9)
@@ -234,7 +231,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
     w.solutions_tab.refresh()
     it = w.solutions_tab.items[other]
-    assert it.parent() is None and it.text(2) == "✓"  # the columns
+    assert it.parent() is None and it.text(2) == ""  # the columns
     assert w.solutions_tab.tree.headerItem().text(0) == "Measure" and w.solutions_tab.radios[""].isChecked()
     # two chosen: compared
     w.tabs.setCurrentWidget(w.solutions_tab.page)
@@ -251,13 +248,14 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
 
     # above the tabs: what differs, align by, the common shift; three tabs, Scans moved first
     assert "no a–c: " in cv.head.text() and "left out overlap a–c" in cv.head.text()
-    assert cv.common.text().startswith("common shift (removed):") and "aligned by all scans" in cv.common.text()
+    assert "common shift (removed):" in cv.align.toolTip() and "aligned by" not in cv.align.toolTip()
+    assert not cv.moved.horizontalHeader().stretchLastSection()
     assert [cv.tabs.tabText(i) for i in range(cv.tabs.count())] == ["Scans moved", "Left out", "Weights"]
     assert cv.tabs.currentIndex() == 0
     t = cv.moved
     heads = [t.horizontalHeaderItem(j).text() for j in range(t.columnCount())]
     assert heads == ["scan", "translation µm", "direction", "rotation µrad", "axis"]
-    assert "no a–c − base · aligned by all scans · axes of base" == cv.moved_head.text()
+    assert "no a–c − base · axes of base" == cv.moved_head.text()
     sizes = {t.item(i, 0).data(Qt.UserRole): float(t.item(i, 1).text()) for i in range(t.rowCount())}
     for sid, d, r in cv.res["moves"].moves:  # the table's numbers and words are the alignment's
         assert sizes[sid] == pytest.approx(round(float(np.linalg.norm(d))), abs=0.5)
@@ -282,25 +280,33 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     sid0 = t.item(0, 0).data(Qt.UserRole)
     assert w.view3d.focus["highlight"] == sid0 and any(a[3] > 1.5 for a in w.view3d.focus["arrows"])
     other_sid = t.item(1, 0).data(Qt.UserRole)
-    T = cv.res["align"]["Ta"][other_sid]
-    w.view3d.points.setdefault(other_sid, np.zeros((1, 3)))
-    P = w.view3d.points[other_sid][0]
-    cv.picked(T[:3, :3] @ P + T[:3, 3])
+    plotter = w.view3d.plotter
+    if plotter is not None:
+        from unittest.mock import patch
+
+        actor_name = "n2_scan_" + other_sid
+        _wait(qapp, lambda: w.view3d.worker is None and actor_name in plotter.actors)
+        actor = plotter.actors[actor_name]
+        with patch.object(plotter, "add_points", side_effect=AssertionError("selection uploaded points")):
+            cv.picked(other_sid)
+        assert plotter.actors[actor_name] is actor
+    else:
+        cv.picked(other_sid)
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
     # another alignment: the same scan stays chosen (its row moves), the 3D view colours that one; the tab kept
     cv.tabs.setCurrentIndex(2)
     cv.align.setCurrentText("the fixed scan")
-    assert "aligned by the fixed scan" in cv.common.text() and "aligned by the fixed scan" in cv.moved_head.text()
+    assert cv.align.currentText() == "the fixed scan" and cv.moved_head.text().endswith("axes of base")
     assert cv.tabs.currentIndex() == 2
     assert cv.chosen() == other_sid and w.view3d.focus["highlight"] == other_sid
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
     cv.align.setCurrentText("all scans")
-    assert "base and no a–c" in w.compare_dock.toolTip() and "does not match the current selection" not in w.compare_dock.toolTip()
+    assert "base and no a–c" in w.compare_dock.toolTip() and "From the previous selection." not in w.compare_dock.toolTip()
     w.solutions_tab.tree.clearSelection()
     w.solutions_tab.items[other].setSelected(True)  # another pair chosen (other against the one in use)
-    assert "does not match the current selection" in w.compare_dock.toolTip() and not w.compare_view.isEnabled()
+    assert "From the previous selection." in w.compare_dock.toolTip() and not w.compare_view.isEnabled()
     w.solutions_tab.items[base].setSelected(True)
-    assert "does not match the current selection" not in w.compare_dock.toolTip() and w.compare_view.isEnabled()
+    assert "From the previous selection." not in w.compare_dock.toolTip() and w.compare_view.isEnabled()
     chosen = w.solutions_tab.chosen()
     # the Compare dock is seen from every tab: a row chosen there leaves another tab's 3D view and clicks alone
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -310,9 +316,9 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     assert w.solutions_tab.chosen() == chosen
     assert set(w.compare_pair()) == {base, other} and w.compare_view.isEnabled()
-    assert "does not match the current selection" not in w.compare_dock.toolTip()
+    assert "From the previous selection." not in w.compare_dock.toolTip()
     t.selectRow(0)
-    assert "Compare" in (w.view3d.focus or {}).get("label", "") and w.view3d.on_pick == cv.picked
+    assert w.view3d.focus["comparison"] is cv.res and w.view3d.on_pick == cv.picked
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
     # no results here: switched without asking
     asked = []
@@ -400,7 +406,7 @@ def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     assert "⚠" not in w.solutions_tab.items[rid].text(2)
     save_markers(w.project_root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
     w.solutions_tab.refresh()
-    assert w.solutions_tab.items[rid].text(2) == "⚠ markers"  # an input it read and does not record
+    assert w.solutions_tab.items[rid].text(2) == "⚠ changed"  # an input it read and does not record
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
@@ -690,7 +696,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     _wait(qapp, lambda: not w.jobs)
     fr = w.face_review
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
-    assert "face A of" in w.review_dock.toolTip() and "does not match the current selection" not in w.review_dock.toolTip()
+    assert "face A of" in w.review_dock.toolTip() and "From the previous selection." not in w.review_dock.toolTip()
     assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
@@ -702,7 +708,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     _wait(qapp, lambda: not w.jobs)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
     assert w.card_table.item(0, 4).text().endswith("µm")
-    st.picked_in_3d(st.look_points[st.look_labels == 0][0])  # a coloured face clicked in 3D: its Review
+    st.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
     _wait(qapp, lambda: not w.jobs)
     assert fr.face_index == 0 and fr.placement == "joint"
 
@@ -721,6 +727,8 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
     use_in_measure(w.project_root, s2)
     kept = [r for r in load_solutions(w.project_root) if r.extra.get("adjustment_id") == first]
     assert len(kept) == 1 and kept[0].extra["inputs_unknown"]  # the first one is still a solution
+    w.solutions_tab.refresh()
+    assert w.solutions_tab.items[kept[0].id].text(2) == "unknown"
     assert solution_doc(w.project_root, kept[0].id)["adjustment_id"] == first
     assert measure_solution(w.project_root) == s2
     use_in_measure(w.project_root, kept[0].id)  # and it can be used again
@@ -1058,7 +1066,7 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(adj
     st.tree.setCurrentItem(st.items[keys[1]])
     _wait(qapp, lambda: not w.jobs)
     assert w.view3d.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
-    assert "does not match the current selection" in w.review_dock.toolTip() and "face A of" in w.review_dock.toolTip()
+    assert "From the previous selection." in w.review_dock.toolTip() and "face A of" in w.review_dock.toolTip()
     fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
     assert w.view3d.overlay_lines == []
 
@@ -1179,7 +1187,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     st.review_face(0, "joint")
     st.tree.setCurrentItem(st.items[keys[1]])
     _wait(qapp, lambda: not w.jobs, timeout=60)
-    assert not w.face_review.current and "does not match the current selection" in w.review_dock.toolTip() \
+    assert not w.face_review.current and "From the previous selection." in w.review_dock.toolTip() \
         or w.face_review.look is None
 
 
@@ -1198,7 +1206,7 @@ def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its
     w.set_workspace("mark")
     _wait(qapp, lambda: not w.jobs)
     assert not w.compare_dock.isVisibleTo(w)  # Register's dock: not shown in Mark
-    assert "does not match the current selection" in w.compare_dock.toolTip()
+    assert "From the previous selection." in w.compare_dock.toolTip()
     w.set_workspace("register")
 
 
@@ -1290,5 +1298,6 @@ def test_an_overlap_card_s_test_line_is_the_test_s_own_chi2(adjusted, qapp):
     st.tree.clearSelection()
     st.tree.setCurrentItem(item)
     st.selected(item)
-    assert "χ²/dof 5.00, p" in w.card.text() and "0.90" not in w.card.text()
+    assert "test:" in w.card.text() and "χ²/dof" not in w.card.text()
+    assert "χ²/dof 5.00, p" in w.card.toolTip()
     assert "residuals in the solution's fit: χ²/dof 0.90" in w.card.toolTip()

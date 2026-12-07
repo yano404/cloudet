@@ -45,6 +45,10 @@ class SolutionsTab:
         lay.setContentsMargins(0, 4, 0, 0)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(list(HEADERS))
+        for col, tip in enumerate(("Choose which solution Measure uses.", "Double-click to rename. Select two to "
+                                   "compare them, or one to compare it with the solution Measure uses.",
+                                   "Shows a warning when inputs changed. Unknown means inputs were not recorded.")):
+            self.tree.headerItem().setToolTip(col, tip)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click
@@ -59,6 +63,7 @@ class SolutionsTab:
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.note.setObjectName("muted")
+        self.note.hide()
         lay.addWidget(self.note)
         self.items: dict = {}
         self.sols = []
@@ -89,7 +94,9 @@ class SolutionsTab:
         except (OSError, ValueError, KeyError) as e:
             self.tree.clear()
             self.note.setText(f"the solutions cannot be read: {e}")
+            self.note.show()
             return
+        self.note.hide()
         used = measure_solution(root, self.sols)
         t = self.tree
         previous = t.currentItem()
@@ -113,8 +120,8 @@ class SolutionsTab:
             sol = next((r for r in self.sols if r.id == sid), None)
             stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
             stale, changed = self._position_staleness(doc, stale, changed)
-            inputs = ("⚠ " + ", ".join(changed)) if stale else ("—" if sol is None or sol.extra.get("inputs_unknown")
-                                                                 else "✓")
+            unknown = sol is None or sol.extra.get("inputs_unknown")
+            inputs = "⚠ changed" if stale else "unknown" if unknown else ""
             it = QTreeWidgetItem(["", solution_label(sid, self.names), inputs])
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
@@ -125,8 +132,8 @@ class SolutionsTab:
                 f = QFont()
                 f.setBold(True)
                 it.setFont(NAME, f)
-            if stale:
-                it.setForeground(2, QBrush(ORANGE))
+            if stale or unknown:
+                it.setForeground(2, QBrush(ORANGE if stale else GREY))
             t.addTopLevelItem(it)
             self.items[sid] = it
         for b in self.measure_group.buttons():
@@ -157,11 +164,6 @@ class SolutionsTab:
         if current is not None and self.win.tabs.currentWidget() is self.page:
             self.card(current_id)
         self._sync()
-        self.note.setText(f"{len(self.sols)} solutions · Measure uses "
-                          f"{solution_label(used, self.names) if used is not None else 'none'}")
-        self.note.setToolTip("Measure column: the one Measure uses (choose another to switch) · a name is edited in its "
-                             "cell (double-click) · choose two to compare them (one: against the one Measure uses)")
-
     def chosen(self) -> list:
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
 
@@ -180,7 +182,6 @@ class SolutionsTab:
 
     def card(self, sid) -> None:
         from cloudet.objects.solution_store import (
-            measure_solution,
             solution_doc,
             solution_label,
             solution_stale,
@@ -190,16 +191,15 @@ class SolutionsTab:
         root = win.project_root
         doc = solution_doc(root, sid)
         sol = next((r for r in self.sols if r.id == sid), None)
-        used = measure_solution(root, self.sols) == sid
         stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
         stale, changed = self._position_staleness(doc, stale, changed)
-        made = str((sol.created if sol else doc.get("created")) or "")[:16].replace("T", " ")
-        inputs = ("<span style='color:#b45309'>⚠ changed: " + escape(", ".join(changed)) + "</span>" if stale else
-                  ("not known (made before solutions were recorded)"
-                   if sol is None or sol.extra.get("inputs_unknown") else "as it read them ✓"))
-        text = (f"<b>{escape(solution_label(sid, self.names))}</b> · "
-                f"{'used by Measure' if used else 'not used by Measure'}"
-                f"<br>inputs: {inputs}<br>created: {escape(made) if made else '—'}")
+        text = f"<b>{escape(solution_label(sid, self.names))}</b>"
+        if stale:
+            text += ("<br><span style='color:#b45309'>Inputs changed since this solution was made: "
+                     f"{escape(', '.join(changed))}.</span><br>"
+                     "To use the current inputs, run Pre-check, then Adjust. This makes a new solution and keeps this one.")
+        elif sol is None or sol.extra.get("inputs_unknown"):
+            text += "<br>Inputs not recorded (made before inputs were recorded)."
         buttons = []
         if win.can_compare() and not win.busy():
             buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
@@ -305,17 +305,16 @@ class CompareView(QWidget):
         row.addWidget(QLabel("align by"))
         self.align = QComboBox()
         self.align.addItems([ALIGN_ALL, ALIGN_FIXED])
-        self.align.setToolTip("How the two solutions are put on each other before each scan's difference: all scans "
-                              "as close as possible (least squares over each scan's box corners and centre), or the "
-                              "fixed scan's pose")
+        self.align_tip = ("How the two solutions are put on each other before each scan's difference: "
+                          "least squares over each scan's box corners and centre, or the fixed scan's pose.")
+        self.align.setToolTip(self.align_tip)
         self.align.currentTextChanged.connect(lambda _t: self.win.guard(self.realign))
         row.addWidget(self.align)
-        self.common = QLabel("")
-        self.common.setObjectName("muted")
-        row.addWidget(self.common, 1)
+        row.addStretch()
         lay.addLayout(row)
         self.tabs = QTabWidget()
         self.moved = self._table(("scan", "translation µm", "direction", "rotation µrad", "axis"), sortable=True)
+        self.moved.horizontalHeader().setStretchLastSection(False)
         self.moved.itemSelectionChanged.connect(lambda: self.win.guard(self._row_chosen))
         self.moved_head = QLabel("")
         self.moved_head.setObjectName("muted")
@@ -331,9 +330,6 @@ class CompareView(QWidget):
         self.tabs.addTab(self.weights, "Weights")
         lay.addWidget(self.tabs, 1)
         self.table = self.moved  # (tests and older callers)
-        self.foot = QLabel("")
-        self.foot.setObjectName("muted")
-        self.foot.setVisible(False)
         self.res = None
 
     @staticmethod
@@ -367,12 +363,12 @@ class CompareView(QWidget):
         self.res, self.labels = res, (la, lb)
         what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"
         inputs = (" · inputs read: another version of " + ", ".join(res["inputs"])) if res.get("inputs") else ""
-        self.head.setText(f"<b>Compare</b> · {lb}: {what}{inputs}")
+        self.head.setText(f"{escape(lb)}: {escape(what + inputs)}")
         self.head.setToolTip(f"what differs: {lb} against {la}\nNot yet: the comparison with one solution's weights "
                              "held, and the final quantities")
         mv = res["moves"]
-        self.common.setText(mv.common_text())
-        self.moved_head.setText(f"{lb} − {la} · aligned by {mv.mode} · axes of {la}")
+        self.align.setToolTip(self.align_tip + "\n" + mv.common_text().split(" · aligned by", 1)[0])
+        self.moved_head.setText(f"{lb} − {la} · axes of {la}")
         t = self.moved
         t.blockSignals(True)
         t.clearSelection()
@@ -457,11 +453,8 @@ class CompareView(QWidget):
     def _row_chosen(self) -> None:
         self.show_arrows(keep_camera=True)
 
-    def picked(self, point) -> None:
-        """A click in 3D: the scan whose points (or centre) are nearest chooses its row."""
-        sid = self.win.view3d.nearest_scan(np.asarray(point, float))
-        if sid is None:
-            return
+    def picked(self, sid) -> None:
+        """Select the table row for the mark hit in the 3D view."""
         for i in range(self.moved.rowCount()):
             if self.moved.item(i, 0).data(Qt.UserRole) == sid:
                 self.moved.selectRow(i)
@@ -535,26 +528,33 @@ class CompareView(QWidget):
         def colour(f):
             return "#2563eb" if f < 0.34 else ("#d97706" if f < 0.67 else "#dc2626")
 
-        arrows, polylines, pts = [], [], []
+        arrows, polylines, pts, click_marks = [], [], [], []
         for sid, c, end, axis_pts, arc, tn, rn in marks:
             bold = sid == chosen
             ct, cr = colour(tn / t_top), colour(rn / r_top)
             arrows.append((c, end, ct, 2.2 if bold else 1.0))
+            click_marks.append((sid, np.array([c, end]), True))
             for a_, b_ in axis_pts:
                 polylines.append((np.array([a_, b_]), cr, 4 if bold else 2))
             if len(arc) >= 2:
                 polylines.append((arc, cr, 5 if bold else 3))
+                click_marks.append((sid, arc, True))
                 tip_dir = arc[-1] - arc[-2]
                 arrows.append((arc[-1] - tip_dir * 3, arc[-1] + tip_dir * 3, cr, 2.2 if bold else 1.0))
             pts.append((c, "#111111", sid.replace("scan_", "")))
         al = self.res["align"]
-        self.win.view3d.show_focus({
+        spec = {
             "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": chosen,
             "on_pick": self.picked,
-            "scan_opacity": 0.35, "pick": "click", "points": pts, "lines": [], "arrows": arrows,
+            "scan_opacity": 0.35, "comparison": self.res, "click_marks": click_marks, "points": pts, "lines": [], "arrows": arrows,
             "polylines": polylines, "fit": None if keep_camera else "all", "keep_camera": keep_camera,
-            "label": f"Compare · {self.labels[1]} − {self.labels[0]} · arrows ×{k:g} · arcs: {per90:g} µrad = 90° · "
-                     "colour = size"})
+            "label": f"{self.labels[1]} − {self.labels[0]} · arrows ×{k:g} · arcs: {per90:g} µrad = 90° · "
+                     "colour = size"}
+        view = self.win.view3d
+        if (view.focus or {}).get("comparison") is self.res:
+            view.restyle(spec)
+        else:
+            view.show_focus(spec)
         self.arrow_scale = k
 
 

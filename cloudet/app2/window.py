@@ -148,10 +148,9 @@ class NewWindow(QMainWindow):
         self.mark_path.hide()
         row.addWidget(self.mark_path)
         self.run_label = QLabel("")
-        self.run_label.setToolTip("The solution Measure uses (registration/transforms.json); the solutions: "
-                                  "Runs tab (a later stage)")
         row.addWidget(self.run_label)
         self.frame_label = QLabel("")
+        self.frame_label.hide()
         self.frame_label.setObjectName("muted")
         row.addWidget(self.frame_label)
         return row
@@ -159,7 +158,7 @@ class NewWindow(QMainWindow):
     REGISTER_LAYOUT = {
         "areas": {"left": ["browser"], "right": ["registration"],
                   "bottom": ["observations", "review", "precheck", "compare"]},
-        "sizes": {"browser": (320, None), "registration": (280, None), "observations": (None, 300)},
+        "sizes": {"browser": (300, None), "registration": (300, None), "observations": (None, 300)},
     }
 
     def _build_register(self) -> None:
@@ -177,6 +176,7 @@ class NewWindow(QMainWindow):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
+        self.tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 5px 7px; }")
         self.inputs = Inputs(self)
         self.objects_tab = ObjectsTab(self)
         self.scans_tab = ScansTab(self)
@@ -221,7 +221,7 @@ class NewWindow(QMainWindow):
         self.table = ObservationsTable(self)
         self.summary = SummaryPanel(self)
         for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
-                         ("Compare solutions…", self.compare), ("Save solution…", self.save_solution)):
+                         ("Save solution…", self.save_solution)):
             self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.guard(f))
         self.precheck_view = PrecheckView(self)
         self.compare_view = CompareView(self)
@@ -259,7 +259,6 @@ class NewWindow(QMainWindow):
             if dock.features() & QDockWidget.DockWidgetClosable:
                 act = dock.toggleViewAction()
                 act.setText(title)
-                self.dockset.menu_titles[name] = title
                 menu.addAction(act)
             else:
                 act = menu.addAction(title)
@@ -369,6 +368,7 @@ class NewWindow(QMainWindow):
         if ws != "mark":
             self.mark_path.hide()
         self.workspace = ws
+        self.frame_label.setVisible(ws == "mark")
         if changed:
             self.statusBar().clearMessage()
         self.ws_buttons[ws].setChecked(True)
@@ -531,6 +531,8 @@ class NewWindow(QMainWindow):
 
         self.transforms = {s: np.asarray(T, float) for s, T in (doc.get("transforms") or {}).items()}
         self.run_label.setText(f"Solution: <b>{self.run_name()}</b>")
+        frame = reference_text(doc) if doc else "—"
+        self.run_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
         self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
                                  f"  frame: {reference_text(doc) if doc else '—'}")
         self.summary.fill()
@@ -683,7 +685,7 @@ class NewWindow(QMainWindow):
             return
         if message := pending_export_message(self.project_root):
             self.precheck_key = None
-            self.summary.precheck_line.setText(message)
+            self.summary.set_blocker(message)
             self.status(message)
             return
         if "precheck" in self.jobs:
@@ -692,7 +694,8 @@ class NewWindow(QMainWindow):
         self._precheck_again = False
         self.refresh_from_disk(precheck=False)
         root, params, key = self.project_root, self.settings.registration, self._precheck_key()
-        self.summary.precheck_line.setText("Pre-check: running …")
+        self.summary.set_blocker()
+        self.status("Pre-check: running …")
         if self.precheck_result is not None:  # the table shown is of the settings or inputs before
             self.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.face_cache
@@ -704,7 +707,8 @@ class NewWindow(QMainWindow):
             self.precheck_before = self.precheck_result  # what the change column compares with
         self.precheck_result, self.precheck_key = result, key
         self.scans_tab.update_pose()
-        self.status(result.summary())
+        self.status(result.summary(), 10000)
+        self.summary.set_blocker("" if result.ok else result.reason)
         if getattr(self, "_precheck_again", False):
             self.run_precheck()
         self.precheck_view.show_result(result, self.settings.registration)
@@ -874,7 +878,7 @@ class NewWindow(QMainWindow):
             if job.error is not None:
                 self.summary.sync_buttons()
                 if name == "precheck":
-                    self.summary.precheck_line.setText(f"Pre-check failed: {job.error}")
+                    self.summary.set_blocker(f"Pre-check failed: {job.error}")
                     if self.precheck_result is not None:
                         self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now",
                                           current=False)
@@ -902,10 +906,11 @@ class NewWindow(QMainWindow):
 
     # ---------------------------------------------------------------- services the parts use
 
-    def status(self, msg: str) -> None:
+    def status(self, msg: str, timeout: int = 0) -> None:
         # Register jobs can finish after the user has switched to another page.
         if self.workspace == "register":
-            self.statusBar().showMessage(msg)
+            self.statusBar().setToolTip(msg if "\n" in msg else "")
+            self.statusBar().showMessage(msg.replace("\n", " · "), timeout)
 
     def guard(self, fn, *, busy: bool = False) -> bool:
         """Run a user action: a UserError is said (a box that does not block, and the status line); anything

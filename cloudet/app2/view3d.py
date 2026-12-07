@@ -6,6 +6,7 @@ points tab asks of the old window's Review (``registered``, ``colour``, ``show_f
 from __future__ import annotations
 
 import numpy as np
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from cloudet.ui.one_at_a_time import OneAtATime
@@ -34,11 +35,13 @@ class View3D(QWidget):
             render_while_visible(self.plotter)
             lay.addWidget(self.plotter, 1)
             self.plotter.set_background("white")
+            self.plotter.installEventFilter(self)
         except Exception as e:  # noqa: BLE001 - a window without 3D still works (said)
             lay.addWidget(QLabel(f"3D view not available: {e}"), 1)
         self.colours: dict = {}
         self.overlay_lines: list = []  # polylines over the focus (a face Review's section lines)
-        self.on_pick = None  # fn(point) when a picked point of a cloud is clicked (R3: a face chosen in 3D)
+        self.on_pick = None
+        self._press = None
         self.points: dict = {}  # scan -> display points (exported frame)
         self.focus: dict | None = None
         self.scans_shown: list = []
@@ -59,9 +62,9 @@ class View3D(QWidget):
 
     def show_focus(self, spec: dict | None) -> None:
         """A focus (the old window's Review's spec: ``scans``, ``points`` [(xyz, colour, label)], ``lines``,
-        ``label``; ``clouds`` [(xyz, colour, size)] drawn over the scans, those flagged pickable clicked through
-        ``on_pick``), or None: nothing but the caption. The spec's ``on_pick`` (or none) takes a click from now:
-        a click never reaches a tab whose display is gone."""
+        ``label``; ``clouds`` [(xyz, colour, size)] drawn over the scans), or None. If ``on_pick`` is set, only
+        ``click_marks`` can be selected, and a click never reaches a tab whose display is gone."""
+        self._press = None
         self.focus = spec
         self.on_pick = (spec or {}).get("on_pick")
         self.overlay_lines = []
@@ -86,45 +89,71 @@ class View3D(QWidget):
                 p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}ovl{k}", color=("#111111", "#7c3aed")[k % 2],
                            line_width=4, reset_camera=False, pickable=False)
 
-    def _set_picking(self, p, mode) -> None:
-        """How a point is picked: "click" (R3: a click on a coloured face; Compare: on a scan), "key" (P under the
-        cursor) or None (no picking)."""
-        if getattr(self, "_picking", None) == mode:
-            return
-        try:
-            p.disable_picking()
-        except Exception:  # noqa: BLE001 - none enabled yet
-            pass
-        self._picking = None
-        if mode is None:
-            return
-        try:
-            p.enable_point_picking(callback=self.picked, show_message=False, left_clicking=(mode == "click"),
-                                   show_point=False)
-        except Exception:  # noqa: BLE001 - picking is a convenience (R3's table, Mark's card do the same)
-            pass
-        self._picking = mode
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if watched is self.plotter:
+            kind = event.type()
+            if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+                self._press = (event.position(), self.focus) if event.button() == Qt.LeftButton and self.on_pick else None
+            elif kind == QEvent.MouseMove and self._press is not None:
+                if (event.position() - self._press[0]).manhattanLength() > 4:
+                    self._press = None
+            elif kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                press, self._press = self._press, None
+                if press is not None and (event.position() - press[0]).manhattanLength() <= 4:
+                    xy = event.position()
+                    focus = press[1]
+                    QTimer.singleShot(0, self, lambda: self._click(xy, focus))
+        # VTK still gets every mouse event, including the release of a drag.
+        return super().eventFilter(watched, event)
 
-    def nearest_scan(self, point) -> str | None:
-        """The scan shown whose points (as placed now) are nearest ``point`` (a click in 3D), within 50 mm."""
-        spec = self.focus or {}
-        T = spec.get("transforms") or self.registered()
-        best = (50.0, None)
-        for sid in self.scans_shown:
-            P = self.points.get(sid)
-            if P is None or not len(P) or sid not in T:
+    def _click(self, xy, focus):
+        if self.focus is not focus or self.on_pick is None or self.win.closed:
+            return
+        renderer = self.plotter.renderer
+        vtk_matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
+            renderer.GetTiledAspectRatio(), -1, 1)
+        matrix = np.array([[vtk_matrix.GetElement(i, j) for j in range(4)] for i in range(4)])
+        key = self._near_mark(focus.get("click_marks", ()), matrix, (self.plotter.width(), self.plotter.height()),
+                              (xy.x(), xy.y()))
+        if key is not None:
+            self.win.guard(lambda: self.on_pick(key))
+
+    @staticmethod
+    def _near_mark(marks, matrix, size, xy):
+        """Find a projected mark within ten Qt pixels, including the segments of an arrow or arc."""
+        best, key = (100.0, float("inf")), None
+        for identifier, points, connected in marks:
+            pts = np.asarray(points, float).reshape(-1, 3)
+            if not len(pts):
                 continue
-            M = np.asarray(T[sid], float)
-            Q = P[:: max(1, len(P) // 20000)] @ M[:3, :3].T + M[:3, 3]
-            d = float(np.min(np.linalg.norm(Q - point, axis=1)))
-            if d < best[0]:
-                best = (d, sid)
-        return best[1]
+            clip = pts @ matrix[:, :3].T + matrix[:, 3]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ndc = clip[:, :3] / clip[:, 3, None]
+            valid = (clip[:, 3] > 0) & (np.abs(ndc[:, 2]) <= 1)
+            xy_on_view = (ndc[:, :2] * [1, -1] + 1) * (np.asarray(size) / 2)
+            delta = xy_on_view - xy
+            distances = np.where(valid, np.sum(delta ** 2, axis=1), np.inf)
+            depth = ndc[:, 2]
+            if connected and len(pts) > 1:
+                d = np.diff(xy_on_view, axis=0)
+                denom = np.sum(d * d, axis=1)
+                numer = -np.sum(delta[:-1] * d, axis=1)
+                u = np.clip(np.divide(numer, denom, out=np.zeros_like(numer), where=denom > 0), 0, 1)
+                near = np.sum((delta[:-1] + u[:, None] * d) ** 2, axis=1)
+                distances = np.concatenate((distances, np.where(valid[:-1] & valid[1:], near, np.inf)))
+                depth = np.concatenate((depth, depth[:-1] + u * np.diff(depth)))
+            i = int(np.argmin(distances))
+            score = (distances[i], depth[i])
+            if score < best:
+                best, key = score, identifier
+        return key
 
-    def picked(self, point) -> None:
-        """A point of the 3D view picked (clicked): handed to ``on_pick``."""
-        if self.on_pick is not None and point is not None:
-            self.win.guard(lambda: self.on_pick(np.asarray(point, float)))
+    def restyle(self, spec):
+        """Restyle marks and existing point actors without uploading a cloud or resetting the camera."""
+        self._press = None
+        self.focus = spec
+        self.on_pick = spec.get("on_pick")
+        self.redraw(reuse_clouds=True)
 
     # ---------------------------------------------------------------- drawing
 
@@ -180,36 +209,51 @@ class View3D(QWidget):
     def clear_project(self) -> None:
         self._jobs.cancel()
         self.points, self.colours, self.focus, self.scans_shown = {}, {}, None, []
+        self.on_pick = self._press = None
         self.redraw()
 
-    def redraw(self) -> None:
+    def redraw(self, *, reuse_clouds=False) -> None:
         spec = self.focus
-        self.caption.setText("registered · " + (spec.get("label", "") if spec else
-                                                ", ".join(self.scans_shown) or "select a row to see it here"))
+        label = spec.get("label", "") if spec else ", ".join(self.scans_shown) or "select a row to see it here"
+        self.caption.setText(label if (spec or {}).get("comparison") else f"registered · {label}")
         p = self.plotter
         if p is None:
             return
-        for name in [n for n in p.actors if str(n).startswith(PREFIX)]:
-            p.remove_actor(name, render=False)
+        from pyvista import Color
+
+        keep = (PREFIX + "scan_", PREFIX + "cloud", PREFIX + "pt", PREFIX + "labels")
+        for name in list(p.actors):
+            if str(name).startswith(PREFIX) and not (reuse_clouds and str(name).startswith(keep)):
+                p.remove_actor(name, render=False)
+
+        def restyle(name, colour, size, opacity=None):
+            if not reuse_clouds or name not in p.actors:
+                return False
+            prop = p.actors[name].GetProperty()
+            prop.SetColor(*Color(colour).float_rgb)
+            prop.SetPointSize(size)
+            if opacity is not None:
+                prop.SetOpacity(opacity)
+            return True
         T = (spec or {}).get("transforms") or self.registered()
         own = bool((spec or {}).get("own"))
         grey, chosen = (spec or {}).get("scan_colour"), (spec or {}).get("highlight")
-        pick = (spec or {}).get("pick")
         for sid in self.scans_shown:
             P = self.points.get(sid)
             if P is None or not len(P) or (not own and sid not in T):
                 continue
             M = np.eye(4) if own else np.asarray(T[sid], float)
             colour = self.colour(sid) if grey is None or sid == chosen else grey
-            p.add_points(P @ M[:3, :3].T + M[:3, 3], name=f"{PREFIX}scan_{sid}", color=colour,
-                         point_size=3 if sid == chosen else 2,
-                         opacity=1.0 if sid == chosen and grey else float((spec or {}).get("scan_opacity", 0.5)),
-                         reset_camera=False, pickable=pick in ("key", "click"))
-        self._set_picking(p, "key" if pick == "key" else
-                          ("click" if (spec or {}).get("clouds") or pick == "click" else None))
-        for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):  # e.g. an ICP's points, per face
-            p.add_points(np.asarray(xyz, float), name=f"{PREFIX}cloud{k}", color=colour, point_size=size,
-                         reset_camera=False, pickable=True)
+            name, size = f"{PREFIX}scan_{sid}", 3 if sid == chosen else 2
+            opacity = float((spec or {}).get("scan_opacity", 0.5))
+            if not restyle(name, colour, size, opacity):
+                p.add_points(P @ M[:3, :3].T + M[:3, 3], name=name, color=colour, point_size=size,
+                             opacity=opacity, reset_camera=False, pickable=False)
+        for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):
+            name = f"{PREFIX}cloud{k}"
+            if not restyle(name, colour, size):
+                p.add_points(np.asarray(xyz, float), name=name, color=colour, point_size=size,
+                             reset_camera=False, pickable=False)
 
         if spec:
             pts = spec.get("points", [])
@@ -229,9 +273,12 @@ class View3D(QWidget):
                     p.add_actor(actor, name=f"{PREFIX}pt{k}", pickable=False, reset_camera=False, render=False)
             else:
                 for k, (x, colour, _label) in enumerate(pts):
-                    p.add_points(np.asarray(x, float)[None], name=f"{PREFIX}pt{k}", color=colour, point_size=22,
-                                 render_points_as_spheres=True, reset_camera=False, pickable=bool(spec.get("pick_points")))
-                if pts:
+                    name = f"{PREFIX}pt{k}"
+                    size = spec.get("point_sizes", {}).get(k, 22)
+                    if not restyle(name, colour, size):
+                        p.add_points(np.asarray(x, float)[None], name=name, color=colour, point_size=size,
+                                     render_points_as_spheres=True, reset_camera=False, pickable=False)
+                if pts and not reuse_clouds:
                     p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
                                        name=f"{PREFIX}labels", font_size=11, point_size=1, shape_opacity=0.6,
                                        always_visible=True, reset_camera=False)
@@ -253,7 +300,9 @@ class View3D(QWidget):
             for k, (a, b) in enumerate(spec.get("lines", [])):
                 p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
                            line_width=3, reset_camera=False, pickable=False)
-            if spec.get("focus_point") is not None:  # Mark: a sticker chosen, the camera to it
+            if reuse_clouds:
+                pass
+            elif spec.get("focus_point") is not None:  # Mark: a sticker chosen, the camera to it
                 c = np.asarray(spec["focus_point"], float)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
                 p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))

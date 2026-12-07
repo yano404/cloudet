@@ -1,14 +1,13 @@
-"""The right-hand column (layout design R4, R5): Pre-check · Adjust · Check · Compare solutions…, the settings of the next Adjust
-right below them, then the summary from the top: ① the solution, ② the network, ③ FINDINGS, ④ the weights. Each
-section says which solution (and which diagnostic) it is of. The texts are made by functions without Qt
-(:func:`network_lines`, :func:`findings_lines`), the panel only shows them."""
+"""Registration controls, the displayed solution's network, and observations that warrant a closer look."""
 
 from __future__ import annotations
 
 from html import escape
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QGridLayout,
@@ -16,14 +15,16 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from cloudet.app2.panels import summary_lines
+from cloudet.app2.panels import test_colour, summary_lines
 from cloudet.app2.cone_shifts import cone_shift_summary
 
-__all__ = ["SETTING_BOXES", "SummaryPanel", "findings_lines", "network_lines", "single_tests"]
+__all__ = ["SETTING_BOXES", "SummaryPanel", "network_lines", "single_tests"]
 
 # the settings row: (field, label) per group; the values are the project's settings (settings.json)
 SETTING_BOXES = {
@@ -31,25 +32,27 @@ SETTING_BOXES = {
             ("use_photogrammetry", "photogrammetry")),
     "Hold σ": (("hold_sticker_normal", "sticker normal"), ("hold_sticker_tangent", "in face"),
                ("hold_photogrammetry", "photogrammetry")),
-    "Cones": (("cone_position_shifts", "Cones: allow a shift per device position"),),
+    "Cones": (("cone_position_shifts", "allow a shift per device position"),),
 }
 
 
-def single_tests(doc: dict) -> list[tuple[str, str, float]]:
+def single_tests(doc: dict) -> list[tuple[str, str, float, tuple]]:
     """Every quick test of the adjustment ``doc``: (kind, what, p), smallest p first."""
     out = []
     for o in doc.get("observations", []):
         t = o.get("test")
         if t:
-            out.append(("sticker" if o.get("kind") == "sticker" else "cone", f"{o['marker']} in {o['scan']}", t["p"]))
+            kind = "sticker" if o.get("kind") == "sticker" else "cone"
+            out.append((kind, f"{o['marker']} in {o['scan']}", t["p"], (kind, o["scan"], o["marker"])))
     for p in (doc.get("photogrammetry") or {}).get("points", []):
         t = p.get("test")
         if t:
-            out.append(("photogrammetry", p["name"], t["p"]))
+            out.append(("photogrammetry", p["name"], t["p"], ("photo", p["name"])))
     for e in doc.get("edges", []):
         t = e.get("test") if e.get("used") else None
         if t:
-            out.append(("ICP overlap", f"{e['source']}–{e['target']}".replace("scan_", ""), t["p"]))
+            out.append(("ICP overlap", f"{e['source']}–{e['target']}".replace("scan_", ""), t["p"],
+                        ("overlap", e["source"], e["target"])))
     return sorted(out, key=lambda r: r[2])
 
 
@@ -91,23 +94,6 @@ def network_tip(doc: dict | None) -> str:
             + "\nlargest 1σ: translation at the scan's centre")
 
 
-def findings_lines(doc: dict | None, pc=None, *, rules=None) -> list[str]:
-    """③ FINDINGS: single observations (Baarda's test, weights kept), face / object disagreements (no computation
-    in cloudet yet: the next stage). The geometry is in ② and the Pre-check (1σ, largest first), not counted."""
-    if not doc:
-        return ["no solution yet"]
-    from cloudet.project.rules import RuleValues
-
-    rules = rules or RuleValues()
-    tests = single_tests(doc)
-    strong = [t for t in tests if t[2] < rules.strong_p]
-    suspect = [t for t in tests if t[2] < rules.suspect_p]
-    lines = [f"p &lt; {rules.strong_p:g}: {len(strong)} · p &lt; {rules.suspect_p:g}: {len(suspect)} of "
-             f"{len(tests)} (Observations)"]
-    lines += [f"&nbsp;&nbsp;{k} {what} · p {p:.2g}" for k, what, p in suspect[:2]]
-    return lines
-
-
 class SummaryPanel:
     def __init__(self, win):
         self.win = win
@@ -117,16 +103,13 @@ class SummaryPanel:
         self.widget.setWidget(body)
         lay = QVBoxLayout(body)
         lay.setContentsMargins(4, 0, 4, 0)
-        lay.addWidget(QLabel("<b>REGISTRATION</b>"))
         row = QHBoxLayout()
         self.buttons = {}
         for text, tip in (("Pre-check", "Does the next Adjust's network hold together, is every unknown determined? "
                                         "(runs again by itself when a setting or an overlap changes)"),
                           ("Adjust", "The joint adjustment with the settings below (the current computation)"),
                           ("Check", "Each observation left out, adjusted again (VCE again): the exact test; the "
-                                    "solution unchanged, saved with its id"),
-                          ("Compare solutions…", "Two solutions chosen in the Solutions tab (one: against the one "
-                                                 "Measure uses)")):
+                                    "solution unchanged, saved with its id")):
             b = QPushButton(text)
             b.setToolTip(tip)
             row.addWidget(b)
@@ -138,11 +121,19 @@ class SummaryPanel:
         lay.addWidget(self.buttons["Save solution…"])
         lay.addWidget(self._build_settings())
         self.precheck_line = QLabel("")
+        self.precheck_line.setTextFormat(Qt.PlainText)
         self.precheck_line.setWordWrap(True)
-        self.precheck_line.setObjectName("muted")
+        self.precheck_line.setStyleSheet("color: #b00020")
+        self.precheck_line.hide()
         lay.addWidget(self.precheck_line)
+        self.solution = QLabel("")
+        self.solution.setWordWrap(True)
+        lay.addWidget(self.solution)
+        self.convergence = QLabel("Converged: NO")
+        self.convergence.setStyleSheet("color: #b00020")
+        lay.addWidget(self.convergence)
         self.cards = {}
-        for key in ("solution", "network", "findings", "weights", "cone_shifts"):
+        for key in ("network", "findings", "cone_shifts"):
             c = QLabel("")
             c.setObjectName("card")
             c.setWordWrap(True)
@@ -150,26 +141,54 @@ class SummaryPanel:
             c.setTextInteractionFlags(Qt.TextSelectableByMouse)
             lay.addWidget(c)
             self.cards[key] = c
-        self.solution, self.weights = self.cards["solution"], self.cards["weights"]
+            if key == "findings":
+                self.findings = QTableWidget(0, 3)
+                self.findings.setHorizontalHeaderLabels(["type", "what", "p"])
+                self.findings.verticalHeader().hide()
+                self.findings.setSelectionMode(QAbstractItemView.SingleSelection)
+                self.findings.setSelectionBehavior(QAbstractItemView.SelectRows)
+                self.findings.setEditTriggers(QAbstractItemView.NoEditTriggers)
+                self.findings.setMinimumHeight(85)
+                self.findings.setMaximumHeight(165)
+                from PySide6.QtWidgets import QHeaderView
+
+                self.findings.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+                self.findings.setColumnWidth(0, 95)
+                self.findings.setColumnWidth(2, 63)
+                self.findings.itemClicked.connect(lambda item: win.guard(lambda: self._go_to_finding(item)))
+                lay.addWidget(self.findings)
         lay.addStretch()
+
+    def set_blocker(self, reason=""):
+        self.precheck_line.setText(f"Adjust stopped: {reason}" if reason else "")
+        self.precheck_line.setVisible(bool(reason))
 
     def _build_settings(self) -> QWidget:
         w = QWidget()
         w.setObjectName("settings")
         g = QGridLayout(w)
-        g.setContentsMargins(6, 4, 6, 4)
+        g.setContentsMargins(4, 4, 4, 4)
+        g.setHorizontalSpacing(4)
         g.addWidget(QLabel("<b>SETTINGS OF THE NEXT ADJUST</b>"), 0, 0, 1, 3)
         self.boxes: dict[str, QCheckBox] = {}
         r = 1
         for group, items in SETTING_BOXES.items():
-            g.addWidget(QLabel(group), r, 0, Qt.AlignTop)
+            caption = QLabel(group)
+            g.addWidget(caption, r, 0, Qt.AlignTop)
             inner = QWidget()
             il = QGridLayout(inner)
             il.setContentsMargins(0, 0, 0, 0)
+            il.setHorizontalSpacing(4)
             for i, (name, label) in enumerate(items):
                 cb = QCheckBox(label)
+                if name == "cone_position_shifts":
+                    cb.setAccessibleName(f"{group}: {label}")
+                    caption.setBuddy(cb)
                 cb.toggled.connect(lambda _on, n=name: self.win.guard(lambda: self._changed(n)))
-                il.addWidget(cb, i // 2, i % 2)
+                if name == "use_photogrammetry":
+                    il.addWidget(cb, 2, 0, 1, 2)
+                else:
+                    il.addWidget(cb, i // 2, i % 2)
                 self.boxes[name] = cb
             g.addWidget(inner, r, 1, 1, 2)
             r += 1
@@ -242,34 +261,62 @@ class SummaryPanel:
             except (OSError, ValueError, KeyError):
                 pass
         sol, w = summary_lines(doc, n, solution=record)
-        pc = win.precheck_result
         sol_lines, sol_tip = sol
-        self.cards["solution"].setText(f"<b>1 · SOLUTION</b> · {label}<br>" + "<br>".join(sol_lines))
-        self.cards["solution"].setToolTip(sol_tip + "\nCheck: each observation left out, adjusted again (VCE again); "
-                                          "saved with this solution's id, the solution unchanged")
-        net, net_tip = network_lines(doc, pc, scans=win.scans), network_tip(doc)
-        self.cards["network"].setText(f"<b>2 · NETWORK</b> · {label}<br>" + "<br>".join(net))
-        self.cards["network"].setToolTip(net_tip)
-        self.cards["findings"].setText(f"<b>3 · FINDINGS</b> · {label}<br>" + "<br>".join(findings_lines(doc, pc, rules=win.settings.rules)))
-        listed = [f"{k} {what} · p {p:.2g}" for k, what, p in (single_tests(doc) if doc else []) if p < win.settings.rules.suspect_p]
-        self.cards["findings"].setToolTip(
-            (f"p < {win.settings.rules.suspect_p:g}:\n" + "\n".join(listed) + "\n\n" if listed else "")
-            + "Quick test (Baarda), weights kept; each one in the Observations table, sorted by p. Face / object "
-              "disagreements (LLP vs photogrammetry): the next stage — cloudet has no such computation yet")
-        self.cards["weights"].setText(f"<b>4 · WEIGHTS</b> · {label}<br>" + (" · ".join(w) if w else "—"))
-        self.cards["weights"].setToolTip("The weight scale per type (= 1 / variance factor; the covariance used is "
-                                         "the given one ÷ the scale)")
+        name = label.removeprefix("solution ") if doc else "—"
+        self.solution.setText(f"Solution shown: <b>{escape(name)}</b>")
+        self.solution.setToolTip("<br>".join([*sol_lines, escape(sol_tip)]))
+        self.convergence.setVisible(bool(doc and doc.get("converged") is False))
+        net, net_tip = network_lines(doc, scans=win.scans), network_tip(doc)
+        self.cards["network"].setText("<b>NETWORK</b><br>" + "<br>".join(net))
+        self.cards["network"].setToolTip(net_tip + ("\nWeight scales: " + " · ".join(w) if w else ""))
+        self.cards["network"].setVisible(doc is not None)
+        self._fill_findings(doc, win.settings.rules)
         rows, tip = cone_shift_summary(doc)
         shift_card = self.cards["cone_shifts"]
         shift_card.setVisible(bool(rows))
         shift_card.setText("<br>".join(map(escape, rows)))
         shift_card.setToolTip(tip)
-        eligible = pc.cone_shift_positions if pc is not None else ()
-        precheck_text = "" if pc is None else pc.summary()
-        if pc is not None and pc.ok and win.settings.registration.cone_position_shifts:
-            precheck_text += " · cones may shift at: " + (", ".join(eligible) or "no eligible device position")
-        self.precheck_line.setText(precheck_text)
         self.sync_buttons()
+
+    def _fill_findings(self, doc, rules):
+        tests = single_tests(doc or {})
+        rows = [row for row in tests if row[2] < rules.suspect_p]
+        if rows:
+            strong = sum(p < rules.strong_p for _, _, p, _ in rows)
+            text = f"{len(rows)} of {len(tests)} observations below p {rules.suspect_p:g} · {strong} below {rules.strong_p:g}"
+        else:
+            text = f"No observation below p {rules.suspect_p:g}."
+        self.cards["findings"].setText(f"<b>FINDINGS</b><br>{text}")
+        self.cards["findings"].setVisible(doc is not None)
+        self.findings.setRowCount(len(rows))
+        self.findings.setVisible(bool(rows))
+        for i, (kind, what, p, key) in enumerate(rows):
+            for j, value in enumerate((kind, what, f"● {p:.2g}")):
+                item = QTableWidgetItem(value)
+                item.setData(Qt.UserRole, (kind, key))
+                item.setToolTip(f"p = {p:g}" if j == 2 else value)
+                if j == 2:
+                    item.setForeground(QBrush(test_colour(rules.test_level(p))))
+                self.findings.setItem(i, j, item)
+
+    def _go_to_finding(self, item):
+        kind, key = item.data(Qt.UserRole)
+        win = self.win
+        if kind == "ICP overlap":
+            win.tabs.setCurrentWidget(win.scans_tab.page)
+            win.scans_tab.select_overlap(key[1:])
+            return
+        win.table.set_position(None)
+        win.table.set_kind(kind)
+        win.dockset.raise_("observations")
+        if win.table.select_keys([key]) or kind != "cone":
+            return
+        # Position cones can be fitted under the representative scan and stored under the position ID.
+        scan = win.scans.get(key[1])
+        if scan is not None and scan.position_key:
+            keys = [row.key for row in win.table.rows if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
+            if keys:
+                win.table.select_keys(keys[:1])
 
     def sync_buttons(self) -> None:
         win = self.win
@@ -281,6 +328,5 @@ class SummaryPanel:
         self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or win.precheck_stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
         self.buttons["Check"].setEnabled(not busy and win.check_target() is not None)
-        self.buttons["Compare solutions…"].setEnabled(not busy and win.can_compare())
         self.buttons["Save solution…"].setVisible(win.pending is not None)
         self.buttons["Save solution…"].setEnabled(not busy)
