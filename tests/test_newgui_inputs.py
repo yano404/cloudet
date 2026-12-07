@@ -267,17 +267,12 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     w.inputs.read_photogrammetry_file(csv)
     save_settings(w.project_root, CloudetSettings(name_rules=example_name_rules()))
     w.tabs.setCurrentWidget(w.objects_tab.page)
-    rows = []
-    def apply(dlg):
-        assert isinstance(dlg, NameRulesDialog)
-        rows.append(dlg.preview_table.rowCount())
-        dlg.accept()
-        return dlg.result()
-
-    w.run_dialog = apply
     w.objects_tab.create()
+    dlg = w.name_rules_dialog
+    assert isinstance(dlg, NameRulesDialog) and dlg.preview_table.rowCount()
+    dlg.apply_button.click()
     objs = load_objects(w.project_root)
-    assert rows and objs is not None
+    assert objs is not None
     assert {o.id for o in objs.objects} >= {"B1", "BOX"}  # made from the names just read
     assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}
 

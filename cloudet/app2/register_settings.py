@@ -1,0 +1,281 @@
+"""Register's saved settings and the effect of edits on its proposals."""
+
+from dataclasses import replace
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
+
+from cloudet.project.rules import RuleValues
+from cloudet.project.store import RegistrationParams, load_settings, save_settings_changes
+from cloudet.ui.errors import UserError
+
+
+GROUPS = (
+    ("OBJECTS · PHOTOGRAMMETRY AND STICKERS", (
+        ("Pair a photogrammetry point with a sticker within", "r.photogrammetry_match_mm", "mm"),
+        ("Mark a pair ⚠ when it is farther than", "v.photo_near_mm", "mm"),
+        ("A sticker lies on a Mark plane within", "v.circle_plane_mm", "mm and", "v.circle_plane_deg", "°"),
+        ("Propose splitting a face into levels at least", "v.step_gap_mm"),
+        ("mm apart, each level within", "v.step_plane_mm", "mm thick;"),
+        ("levels parallel within", "v.step_parallel_deg", "°; a level on a line"),
+        ("within", "v.step_line_mm", "mm has no tilt"),
+    )),
+    ("ICP OVERLAPS", (
+        ("Propose using an overlap with at least", "r.min_blocks", "blocks and"),
+        ("", "r.min_inliers", "inlier points"),
+    )),
+    ("TESTS", (
+        ("Flag a test p below", "v.suspect_p", "as suspect, below", "v.strong_p", "as strong"),
+    )),
+    ("REVIEW", (
+        ("Treat planes of two scans as the same face within",),
+        ("", "v.same_plane_mm", "mm and", "v.same_plane_deg", "°"),
+    )),
+)
+
+
+class RegisterSettings:
+    def __init__(self, win):
+        self.win = win
+        self.before = None
+        self.editors = {}
+        self.defaults = {"r": RegistrationParams(), "v": RuleValues()}
+        self.page = QWidget()
+        layout = QVBoxLayout(self.page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        scroll = self.scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget()
+        content = QVBoxLayout(body)
+        for title, lines in GROUPS:
+            card = QWidget()
+            card.setObjectName("registerSettingsCard")
+            card.setStyleSheet("QWidget#registerSettingsCard { background: #fff; border: 1px solid #ddd; "
+                               "border-radius: 4px; }")
+            group = QVBoxLayout(card)
+            group.setContentsMargins(5, 4, 5, 4)
+            group.setSpacing(2)
+            heading = QLabel(title)
+            heading.setObjectName("muted")
+            group.addWidget(heading)
+            for line in lines:
+                self._add_line(group, line)
+            content.addWidget(card)
+        caption = QLabel("Defaults shown on hover. Apply uses and saves the values. What you set by hand stays.")
+        caption.setObjectName("muted")
+        caption.setWordWrap(True)
+        content.addWidget(caption)
+        self.effect = QLabel("")
+        self.effect.setWordWrap(True)
+        self.effect.setStyleSheet("color: #b45309")
+        content.addWidget(self.effect)
+        content.addStretch()
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.restore_btn = QPushButton("Restore defaults")
+        self.apply_btn = QPushButton("Apply")
+        self.apply_btn.setObjectName("primaryBtn")
+        self.restore_btn.clicked.connect(lambda: win.guard(self.restore))
+        self.apply_btn.clicked.connect(lambda: win.guard(self.apply))
+        actions.addWidget(self.restore_btn)
+        actions.addWidget(self.apply_btn)
+        layout.addLayout(actions)
+        self.dirty = QLabel("")
+        self.dirty.setObjectName("muted")
+        layout.addWidget(self.dirty)
+        self.apply_btn.setEnabled(False)
+
+    def _add_line(self, layout, line):
+        row = QHBoxLayout()
+        row.setSpacing(3)
+        for text in line:
+            if text.startswith(("r.", "v.")):
+                section, key = text.split(".")
+                default = getattr(self.defaults[section], key)
+                editor = QDoubleSpinBox()
+                editor.setDecimals(0 if isinstance(default, int) else 6 if key.endswith("_p") else 3)
+                editor.setRange(0, 1 if key.endswith("_p") else 180 if key.endswith("_deg") else 10**8)
+                editor.setGroupSeparatorShown(False)
+                editor.setFixedWidth(64)
+                editor.setToolTip(f"Default: {default:g}")
+                editor.valueChanged.connect(self.changed)
+                self.editors[section, key] = editor
+                row.addWidget(editor)
+            elif text:
+                label = QLabel(text)
+                label.setWordWrap(True)
+                label.setMinimumWidth(0)
+                row.addWidget(label)
+        row.addStretch()
+        layout.addLayout(row)
+
+    def shown(self):
+        if self.before is None or not any(self._changes().values()):
+            self.load(self.win.settings)
+
+    def load(self, settings):
+        self.before = settings
+        for (section, key), editor in self.editors.items():
+            editor.blockSignals(True)
+            editor.setValue(getattr(settings.registration if section == "r" else settings.rules, key))
+            editor.blockSignals(False)
+        self.changed()
+
+    def _changes(self):
+        out = {"r": {}, "v": {}}
+        for (section, key), editor in self.editors.items():
+            old = getattr(self.before.registration if section == "r" else self.before.rules, key)
+            value = int(editor.value()) if editor.decimals() == 0 else editor.value()
+            if value != old:
+                out[section][key] = value
+        return out
+
+    def changed(self):
+        if self.before is None:
+            return
+        changes = self._changes()
+        count = sum(map(len, changes.values()))
+        self.dirty.setText(f"Register settings: {count} changed, not applied" if count else "")
+        self.apply_btn.setEnabled(bool(count))
+        if count:
+            self.effect.clear()
+
+    def restore(self):
+        for (section, key), editor in self.editors.items():
+            editor.setValue(getattr(self.defaults[section], key))
+
+    def apply(self):
+        if self.before is None:
+            return
+        changed = self._changes()
+        current = load_settings(self.win.project_root, warn=self.win.status)
+        # Keep drafts scoped to the fields edited in this tab.
+        after = replace(current, registration=replace(current.registration, **changed["r"]),
+                        rules=replace(current.rules, **changed["v"]))
+        if not 0 < after.rules.strong_p <= after.rules.suspect_p <= 1:
+            raise UserError("Enter 0 < strong p ≤ suspect p ≤ 1.")
+        if not 0 < after.registration.photogrammetry_match_mm or after.rules.photo_near_mm > after.registration.photogrammetry_match_mm:
+            raise UserError("Enter a positive match distance and a warning distance within it.")
+        saved = save_settings_changes(self.win.project_root, current, after, warn=self.win.status)
+        self.load(saved)
+        self.win.inputs_changed()
+        if {"same_plane_mm", "same_plane_deg"} & changed["v"].keys():
+            self.win.review_left_behind()
+        self.win.status("Register settings applied and saved (settings.json)")
+        self.effect.setText("Applied · checking what changed…")
+        root, scans, doc = self.win.project_root, self.win.scans, self.win.shown_doc()[0]
+
+        def describe(_cancelled):
+            return settings_effects(root, scans, doc, current, saved)
+
+        self.win.start_job("Register settings effects", describe, lambda result: self._show_effect(saved, result))
+
+    def _show_effect(self, settings, result):
+        if self.before == settings and not any(self._changes().values()):
+            self.effect.setText(result)
+
+
+_LABELS = {
+    "photogrammetry_match_mm": "pair within",
+    "photo_near_mm": "pair warning distance",
+    "circle_plane_mm": "sticker on plane distance",
+    "circle_plane_deg": "sticker on plane angle",
+    "step_gap_mm": "level spacing",
+    "step_plane_mm": "level thickness",
+    "step_parallel_deg": "level parallelism",
+    "step_line_mm": "level straightness",
+    "min_blocks": "overlap blocks",
+    "min_inliers": "overlap inlier points",
+    "suspect_p": "suspect p",
+    "strong_p": "strong p",
+    "same_plane_mm": "Review same-face distance",
+    "same_plane_deg": "Review same-face angle",
+}
+
+
+def settings_effects(root, scans, doc, before, after):
+    """Count effects in field order, changing one value at a time to attribute related threshold edits."""
+    from cloudet.app2.observations import observation_rows
+    from cloudet.app2.overlaps import overlap_rows
+    from cloudet.objects.model import load_objects
+    from cloudet.objects.plane_levels import level_proposals
+    from cloudet.objects.project import mark_faces
+    from cloudet.registration.edge_exclusions import load_edge_exclusions
+    from cloudet.registration.edges import load_edges
+    from cloudet.registration.photogrammetry import load_matches, load_photogrammetry, match_project
+
+    def pairings(reg, rules):
+        matched = match_project(root, reg, near_mm=rules.photo_near_mm, save=False)
+        return {p.photo: p.marker for p in matched.used_pairs()}
+
+    def flags(reg, rules):
+        matches = load_matches(root)
+        return {p.photo: p.distance_mm is not None and p.distance_mm > rules.photo_near_mm
+                for p in matches.used_pairs()} if matches is not None else {}
+
+    def planes(reg, rules):
+        return {f.key: f.circle_indices for f in mark_faces(root, values=rules)}
+
+    def splits(reg, rules):
+        objects = load_objects(root)
+        points = load_photogrammetry(root)
+        photo = {p.name: p.xyz for p in points.points} if points is not None else {}
+        return level_proposals(objects, photo, rules) if objects is not None else {}
+
+    def overlaps(reg, rules):
+        return {row.pair: row.used_next for row in overlap_rows(
+            load_edges(root, scans), reg, load_edge_exclusions(root), doc,
+            positions=scans.position_representatives())}
+
+    def tests(reg, rules):
+        return {row.key: rules.test_level(row.p)
+                for row in observation_rows(root, reg, doc, scans=scans) if row.p is not None and row.status == "use"}
+
+    def count(read, msg, compare=lambda value: value):
+        try:
+            left, right = read(old_reg, old_rules), read(new_reg, new_rules)
+        except (OSError, ValueError):
+            return "Count unavailable · " + msg.format(n="—")
+        n = sum(compare(left.get(k)) != compare(right.get(k)) for k in left.keys() | right.keys())
+        return msg.format(n=n)
+
+    # Absence and presence differ for pairing; for other keys the maps represent the same observations.
+    descriptions = {
+        "photogrammetry_match_mm": lambda: count(pairings,
+            "on Match to stickers, {n} photogrammetry points pair with a different sticker (Objects)"),
+        "photo_near_mm": lambda: count(flags, "{n} pairs change their ⚠ (Objects)"),
+        "circle_plane_mm": lambda: count(planes,
+            "on opening Mark faces…, {n} Mark planes change which stickers lie on them (Objects)"),
+        "step_gap_mm": lambda: count(splits, "{n} faces change whether they can be split into levels (Objects)", bool),
+        "step_plane_mm": lambda: count(splits, "{n} faces change whether they can be split into levels (Objects)", bool),
+        "step_parallel_deg": lambda: count(splits, "{n} faces change whether their levels are parallel (Objects)",
+                                            lambda p: p and p["parallel"]),
+        "step_line_mm": lambda: count(splits, "{n} faces change which levels have no tilt (Objects)",
+                                        lambda p: p and p["levels_without_plane"]),
+        "min_blocks": lambda: count(overlaps, "{n} overlaps change whether they are used from the start (Positions)"),
+        "suspect_p": lambda: count(tests, "{n} observation rows change their test mark (Observations)"),
+        "same_plane_mm": lambda: "the next Review compares planes with the new same-face values",
+    }
+    descriptions.update(circle_plane_deg=descriptions["circle_plane_mm"], min_inliers=descriptions["min_blocks"],
+                        strong_p=descriptions["suspect_p"], same_plane_deg=descriptions["same_plane_mm"])
+
+    messages = []
+    old_reg, old_rules = before.registration, before.rules
+    for _, lines in GROUPS:
+        for token in (part for line in lines for part in line if part.startswith(("r.", "v."))):
+            section, key = token.split(".")
+            prev, wanted = (old_reg, after.registration) if section == "r" else (old_rules, after.rules)
+            was, value = getattr(prev, key), getattr(wanted, key)
+            if was == value:
+                continue
+            new_reg = replace(old_reg, **{key: value}) if section == "r" else old_reg
+            new_rules = replace(old_rules, **{key: value}) if section == "v" else old_rules
+            unit = " mm" if key.endswith("_mm") else "°" if key.endswith("_deg") else ""
+            messages.append(f"Applied · {_LABELS[key]} {was:g} → {value:g}{unit}: {descriptions[key]()}")
+            old_reg, old_rules = new_reg, new_rules
+    return "\n".join(messages)

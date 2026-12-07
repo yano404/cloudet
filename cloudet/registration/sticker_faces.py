@@ -19,13 +19,15 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.rules import STEP_GAP_MM as SPLIT_GAP_MM
+
 __all__ = ["GroupResult", "StickerPart", "extract_group", "face_name", "outward_normal", "photo_points",
            "shape_outward", "split_by_height", "sticker_groups"]
 
 STICKER_RE = re.compile(r"^(?P<head>[A-Za-z]+\d*[A-Za-z]+?)(?P<num>\d+)$")
 RING_MM = (12.0, 40.0)  # the seeds' ring about a sticker's centre (off the sticker and its rim)
 SEED_BAND_MM = 3.0  # a seed lies this close to the stickers' plane
-SPLIT_GAP_MM = 3.0  # stickers whose heights off their plane are apart by more are on another face
+
 SLAB_MM = 10.0  # each scan is read within this of the stickers' plane …
 MARGIN_MM = 300.0  # … over the stickers' extent widened by this
 SAME_FACE_DEG = 10.0

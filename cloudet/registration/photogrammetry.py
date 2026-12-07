@@ -878,7 +878,7 @@ def load_matches(root: str | Path) -> MatchResult | None:
 LLP_POINT_SIGMA_MM = 0.2
 
 
-def match_project(root: str | Path, params, *, pairs=None, near_mm=None) -> MatchResult:
+def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=True) -> MatchResult:
     """Match the project's photogrammetry points to its stickers and save
     ``photogrammetry_matches.json``.
 
@@ -909,7 +909,8 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None) -> Matc
         res = match_from_pairs(llp, photo, pairs, **kw)
     else:  # triangles' sides: the photogrammetry noise and the stickers' (≈ 0.2 mm per point)
         res = match_auto(llp, photo, sigma_mm=float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM)), **kw)
-    save_matches(root, res)
+    if save:
+        save_matches(root, res)
     return res
 
 

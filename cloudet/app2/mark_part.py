@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.app2 import docks
 from cloudet.app2.button_colours import follow_button_colours
-from cloudet.app2.mark_display import MarkDisplay
+from cloudet.app2.mark_display import MARK_SETTINGS_HELP, MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
@@ -187,8 +187,17 @@ class _MarkScans(MultiScanPanel):
         super()._build_markers_dock()
         dock = self.win.markers_dock
         dock.setWindowTitle("MARKERS OF THIS SCAN")
+        self.mk_manual_btn.hide()
+        self.mk_table.setToolTip("Double-click a sticker to open its scan and circle.")
+        self.mk_export_btn.setToolTip(
+            "Write the stickers from all scans to registration/markers.json and keep the cones. "
+            "This button previews the export and lists what cannot be written.")
         dock.widget().findChild(QLabel, "sectionTitle").hide()  # the dock title identifies the table
         self.mk_table.model().layoutChanged.connect(self._filter_scan_rows)
+
+    def _markers_edit_manual(self, select=None) -> None:
+        # The shared table still routes a double click on a cone here.
+        return
 
     def _markers_fill(self) -> None:
         super()._markers_fill()
@@ -566,7 +575,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.scans_panel._build_markers_dock()
         self.workspace_panel._build_workspace_chrome()
         follow_button_colours(self, writes=(
-            self.save_all_btn, self.scans_panel.mk_export_btn, self.settings_panel.save_settings_btn))
+            self.save_all_btn, self.scans_panel.mk_export_btn, self.apply_btn))
         self.rd_tree = QTreeWidget(self)
         self.rd_tree.hide()
         self._build_shortcuts()
@@ -633,6 +642,15 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         in_face = current is not None and (current is self.uv_dock or self.uv_dock.isAncestorOf(current))
         self._cylinder_escape.setEnabled(self.outer.workspace == WS_MARK and not in_face)
 
+    def set_settings_dirty(self, dirty):
+        self._settings_dirty = bool(dirty)
+        if self.settings_dirty_label is None:
+            return
+        count = sum(map(len, self.settings_panel.changed_fields())) if dirty else 0
+        self._settings_dirty = bool(count)
+        self.settings_dirty_label.setText(f"{count} changed, not applied" if count else "")
+        self.apply_btn.setEnabled(bool(count))
+
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.uv_panel.display_key(watched, event):
             return True
@@ -645,7 +663,10 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
                 self.uv_panel.uv_fit_circle_btn.setChecked(False)
             event.accept()
             return True
-        return super().eventFilter(watched, event)
+        handled = super().eventFilter(watched, event)
+        if event.type() == QEvent.Leave and watched in self._settings_help_targets:
+            self.settings_help_label.setText(MARK_SETTINGS_HELP)
+        return handled
 
     def confirm_leave(self, *, closing=False) -> bool:
         scans = self.scans_panel

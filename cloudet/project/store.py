@@ -242,7 +242,11 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "name_rules": asdict(settings.name_rules),
         "rules": asdict(settings.rules),
     }
-    # atomic: the other window reads it at any time (a half-written file is never read)
+    return _write_settings_document(path, doc)
+
+
+def _write_settings_document(path, doc):
+    # Atomic: the other window never reads a half-written file.
     import os
     import uuid
 
@@ -261,23 +265,35 @@ SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers",
 
 
 def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
-                          warn=print) -> CloudetSettings:
+                          warn=print, *, sections=None) -> CloudetSettings:
     """Put on settings.json, as it is now (read just before), only the fields that differ between ``before``
     and ``after`` (what this writer changed): two windows may have one project open, and what the other saved
     is kept. Returns what was written."""
     from dataclasses import fields, replace
 
     now = load_settings(project_dir, warn=warn)
+    path = Path(project_dir) / "settings.json"
+    document = None
+    if sections is not None:
+        document = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1, "units": "mm"}
     out = {}
     for sec in SETTINGS_SECTIONS:
         b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
         changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
+        if sections is not None and sec not in sections:
+            changed = {}
         if sec == "registration":
             out[sec] = with_registration_changes(n, changed) if changed else n
         else:
             out[sec] = replace(n, **changed) if changed else n
+        if document is not None and changed:
+            serialized = asdict(out[sec])
+            document.setdefault(sec, {}).update({key: serialized[key] for key in changed})
     merged = CloudetSettings(**out)
-    save_settings(project_dir, merged)
+    if document is None:
+        save_settings(project_dir, merged)
+    else:
+        _write_settings_document(path, document)
     return merged
 
 
@@ -327,6 +343,10 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     if old_hold is not None and not {"hold_sticker_normal", "hold_sticker_tangent"} & reg_raw.keys():
         reg_raw["hold_sticker_normal"] = reg_raw["hold_sticker_tangent"] = bool(old_hold)
 
+    rules_raw = dict(doc.get("rules", {}))
+    if "same_plane_mm" in rules_raw:
+        rules_raw.setdefault("pick_same_face_mm", rules_raw["same_plane_mm"])
+
     return CloudetSettings(
         detection=detection,
         view=build(ViewSettings, "view", view_raw),
@@ -335,7 +355,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
                            "registration", reg_raw),
         markers=build(MarkerSettings, "markers"),
         name_rules=NameRules.from_document(doc.get("name_rules", {})),
-        rules=build(RuleValues, "rules"),
+        rules=build(RuleValues, "rules", rules_raw),
     )
 
 

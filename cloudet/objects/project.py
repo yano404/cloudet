@@ -106,7 +106,7 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
         for k, cis in sorted(on.items()):
             mk = tuple(sorted({marker_of[(sid, gname, ci)] for ci in cis if (sid, gname, ci) in marker_of}))
             ph = tuple(sorted({photo_of[m] for m in mk if m in photo_of}))
-            out.append(MarkFace(sid, int(doc.get("group_id")), k, gname, len(cis), mk, ph))
+            out.append(MarkFace(sid, int(doc.get("group_id")), k, gname, len(cis), mk, ph, tuple(sorted(cis))))
     return out
 
 

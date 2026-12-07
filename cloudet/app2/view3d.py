@@ -213,13 +213,28 @@ class View3D(QWidget):
 
         if spec:
             pts = spec.get("points", [])
-            for k, (x, colour, _label) in enumerate(pts):
-                p.add_points(np.asarray(x, float)[None], name=f"{PREFIX}pt{k}", color=colour, point_size=22,
-                             render_points_as_spheres=True, reset_camera=False, pickable=bool(spec.get("pick_points")))
-            if pts:
-                p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
-                                   name=f"{PREFIX}labels", font_size=11, point_size=1, shape_opacity=0.6,
-                                   always_visible=True, reset_camera=False)
+            symbols = spec.get("point_symbols")
+            if symbols:
+                from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
+                from pyvista import Color
+
+                for k, ((x, colour, label), symbol) in enumerate(zip(pts, symbols)):
+                    actor = vtkBillboardTextActor3D()
+                    actor.SetPosition(*x)
+                    actor.SetInput(("×" if symbol == "cross" else "○") + " " + label)
+                    style = actor.GetTextProperty()
+                    style.SetFontSize(15)
+                    style.SetBold(True)
+                    style.SetColor(*Color(colour).float_rgb)
+                    p.add_actor(actor, name=f"{PREFIX}pt{k}", pickable=False, reset_camera=False, render=False)
+            else:
+                for k, (x, colour, _label) in enumerate(pts):
+                    p.add_points(np.asarray(x, float)[None], name=f"{PREFIX}pt{k}", color=colour, point_size=22,
+                                 render_points_as_spheres=True, reset_camera=False, pickable=bool(spec.get("pick_points")))
+                if pts:
+                    p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
+                                       name=f"{PREFIX}labels", font_size=11, point_size=1, shape_opacity=0.6,
+                                       always_visible=True, reset_camera=False)
             import pyvista as pv
 
             for k, arrow in enumerate(spec.get("arrows", [])):  # Compare: each scan's difference, enlarged

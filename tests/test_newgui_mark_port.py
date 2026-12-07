@@ -556,8 +556,8 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window, monkeypa
 
     host = mark_window.mark_host
     blue = sorted(b.text() for b in host.findChildren(QPushButton) if b.objectName() == "primaryBtn")
-    assert blue == sorted(["Save All", "Export markers…", "Save as Default"])
-    assert (host.fit_btn.objectName(), host.apply_btn.objectName()) == ("secondaryBtn", "secondaryBtn")
+    assert blue == sorted(["Save All", "Export markers…", "Apply"])
+    assert (host.fit_btn.objectName(), host.apply_btn.objectName()) == ("secondaryBtn", "primaryBtn")
     # other roles keep their own look: the red Delete and the depth candidate arrows
     assert host.delete_btn.objectName() == "dangerBtn"
     arrows = host.groups_panel.depth_prev_btn, host.groups_panel.depth_next_btn

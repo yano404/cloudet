@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -43,9 +44,9 @@ class ScansTab:
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
         t = QTreeWidget()
-        t.setHeaderLabels(["position › scan › ICP overlaps · cones", "flag"])
-        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        t.itemDoubleClicked.connect(lambda item, col: self.win.guard(lambda: self._edit_position(item, col)))
+        t.setHeaderLabels(["position › scan · cones · stickers", "flag"])
+        t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._edit_position(item, col)))
         t.setColumnWidth(0, 190)
         t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
                      "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
@@ -66,6 +67,9 @@ class ScansTab:
             button = QPushButton(text)
             button.clicked.connect(lambda _=False, fn=action: self.win.guard(fn))
             positions.addWidget(button)
+            if action == self.move_selected:
+                self.move_button = button
+                button.setEnabled(False)
         positions.addStretch()
         lay.addLayout(positions)
         self.summary = QLabel("")
@@ -79,12 +83,41 @@ class ScansTab:
         self.review_worker = None
         self.look_result = None
         self.items: dict = {}  # (scan, pair) -> overlap item
-        self.nodes: dict = {}  # position, scan and cone-file items
+        self.nodes: dict = {}  # position, scan, cone and sticker items
+        self.position_card = QWidget()
+        card = QVBoxLayout(self.position_card)
+        card.addWidget(QLabel("SELECTED POSITION"))
+        card.addWidget(QLabel("NAME"))
+        self.name_editor = QLineEdit()
+        self.name_editor.editingFinished.connect(lambda: win.guard(self._rename_from_card))
+        card.addWidget(self.name_editor)
+        self.position_id_label = QLabel()
+        self.position_id_label.setWordWrap(True)
+        card.addWidget(self.position_id_label)
+        card.addWidget(QLabel("MEASURED HERE"))
+        self.measured = QLabel()
+        self.measured.setWordWrap(True)
+        card.addWidget(self.measured)
+        for label, fn in (("Change scans…", self.change_scans), ("Change cones…", self.change_cones)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda _=False, f=fn: win.guard(lambda: f(self.card_pid)))
+            card.addWidget(button)
+        card.addWidget(QLabel("HOW IT WAS MADE"))
+        self.history = QLabel()
+        self.history.setWordWrap(True)
+        card.addWidget(self.history)
+        card.addWidget(QLabel("POSE"))
+        self.pose_label = QLabel()
+        self.pose_label.setWordWrap(True)
+        card.addWidget(self.pose_label)
+        card.addStretch()
+        self.card_pid = ""
 
     def shown(self) -> None:
         self.refresh()
 
     def refresh(self) -> None:
+        from cloudet.app2.observations import short_scan, sticker_pairs
         from cloudet.app2.overlaps import overlap_rows
         from cloudet.app2.position_ops import cone_files
         from cloudet.registration.markers import load_markers
@@ -103,7 +136,14 @@ class ScansTab:
         cur = self.current_pair()
         selected = self.tree.currentItem()
         selected_key = selected.data(0, Qt.UserRole) if selected else None
-        self.files = cone_files(load_markers(root))
+        markers = load_markers(root)
+        self.files = cone_files(markers)
+        self.pairs = sticker_pairs(root)
+        self.stickers = {}
+        for obs in markers or ():
+            if obs.kind == "sticker" and obs.scan in self.win.scans:
+                pid = self.win.scans.get(obs.scan).position_key
+                self.stickers.setdefault(pid, {}).setdefault(obs.marker, []).append(obs)
         t = self.tree
         t.blockSignals(True)
         t.clear()
@@ -116,11 +156,15 @@ class ScansTab:
             count = sum(len(rows) for (key, _), rows in self.files.items() if key == pid)
             flag = f"{len(members)} scans · {count} cones" if members or not pid else f"no scan · {count} cones"
             node = QTreeWidgetItem([name, flag])
+            flag += f" · {len(self.stickers.get(pid, {}))} stickers"
+            node.setText(1, flag)
             node.setData(0, Qt.UserRole, ("position", pid))
+            if pid:
+                node.setFlags(node.flags() | Qt.ItemIsEditable)
             if pid and not members:
                 node.setForeground(0, QBrush(ORANGE))
             t.addTopLevelItem(node)
-            node.setExpanded(not pid or bool(selected_key and selected_key == ("position", pid)))
+            node.setExpanded(not pid or bool(selected_key and selected_key[:2] == ("position", pid)))
             parents[pid] = node
             self.nodes["position", pid] = node
         for s in scans:
@@ -150,6 +194,23 @@ class ScansTab:
                 child = QTreeWidgetItem([obs.marker, ""])
                 child.setData(0, Qt.UserRole, ("cone", pid, filename, obs.marker))
                 node.addChild(child)
+                self.nodes["cone", pid, filename, obs.marker] = child
+        for pid, parent in parents.items():
+            observations = self.stickers.get(pid, {})
+            names = sorted(observations)
+            group = QTreeWidgetItem(["stickers", f"{len(names)} · {sum(n in self.pairs for n in names)} paired"])
+            parent.addChild(group)
+            group.setData(0, Qt.UserRole, ("stickers", pid))
+            self.nodes["stickers", pid] = group
+            for name in names:
+                seen = sorted({short_scan(o.scan) for o in observations[name]})
+                pair = self.pairs.get(name)
+                label = f"{name} → {pair.photo}" if pair else f"{name} · no photogrammetry point"
+                item = QTreeWidgetItem(group, [label, " · ".join(seen)])
+                item.setData(0, Qt.UserRole, ("sticker", pid, name))
+                self.nodes["sticker", pid, name] = item
+                if pair is None:
+                    item.setForeground(0, QBrush(GREY))
         t.blockSignals(False)
         n_used = sum(r.used_next for r in self.rows)
         n_ex = sum(r.excluded for r in self.rows)
@@ -168,6 +229,8 @@ class ScansTab:
                 parent.setExpanded(True)
                 parent = parent.parent()
             t.setCurrentItem(found)
+        else:
+            self.selected(None)
         missing = [p.name for p in scans.positions if not scans.members(p.id)]
         self.summary.setText(f"{len(scans.positions)} positions · {len(scans)} scans · "
                              f"{sum(map(len, self.files.values()))} cone values"
@@ -176,19 +239,38 @@ class ScansTab:
 
     def _edit_position(self, item, col):
         key = item.data(0, Qt.UserRole)
-        if col == 0 and key and key[0] == "position" and key[1]:
-            self.new_position(key[1])
+        if not key or key[0] != "position" or not key[1]:
+            return
+        if col == 1:
+            self.refresh()
+        elif item.text(0).strip() != self.win.scans.position_name(key[1]):
+            self.rename(key[1], item.text(0))
 
-    def new_position(self, pid=None):
+    def _rename_from_card(self):
+        if self.card_pid:
+            self.rename(self.card_pid, self.name_editor.text())
+
+    def rename(self, pid, name):
+        from cloudet.app2.position_ops import edit_position
+
+        old = self.win.scans.position_name(pid)
+        if not name.strip():
+            self.name_editor.setText(old)
+            self.refresh()
+        elif name.strip() != old:
+            edit_position(self.win.project_root, pid, name.strip())
+            self.win.inputs_changed()
+        else:
+            self.name_editor.setText(old)
+
+    def new_position(self):
         from cloudet.app2.position_ops import edit_position
 
         dlg = QInputDialog(self.win)
-        dlg.setWindowTitle("Position name" if pid else "New position")
+        dlg.setWindowTitle("New position")
         dlg.setLabelText("Name:")
-        if pid:
-            dlg.setTextValue(self.win.scans.position_name(pid))
         if self.win.run_dialog(dlg) == QDialog.Accepted and dlg.textValue().strip():
-            key = edit_position(self.win.project_root, pid, dlg.textValue().strip())
+            key = edit_position(self.win.project_root, None, dlg.textValue().strip())
             self.win.inputs_changed()
             self.tree.setCurrentItem(self.nodes.get(("position", key)))
 
@@ -257,44 +339,71 @@ class ScansTab:
             move_cone_file(self.win.project_root, files[filename], filename, target)
             self.win.inputs_changed()
 
-    def show_position(self, pid, filename=None, marker=None):
-        from html import escape
+    def show_position(self, pid, filename=None, marker=None, sticker=None):
         import numpy as np
 
         scans = self.win.scans
         pos = next((p for p in scans.positions if p.id == pid), None)
-        members = scans.members(pid)
+        members = scans.members(pid) if pid else [scan for scan in scans if not scan.position_key]
         files = {name: rows for (key, name), rows in self.files.items() if key == pid}
         label = pos.name if pos else "Not in a position"
-        history = "\n".join(f"{entry['at']} · {entry['event']} · {entry['decided_by']}"
-                            for entry in (pos.history if pos else ()))
-        text = [f"<b>{escape(label)}</b>", f"ID {escape(pid)}" if pos else "",
-                "Scans: " + (", ".join(s.id for s in members) or "no scan"),
-                "Cones: " + (", ".join(f"{escape(f)} · {len(rows)}" for f, rows in files.items()) or "—")]
-        if history:
-            text.append("History: " + "<br>".join(escape(entry) for entry in history.splitlines()[-3:]))
-        pc = self.win.precheck_result
-        pose = next((r for r in pc.scans if r.scan in {s.id for s in members}), None) if pc and pc.ok else None
-        if pose is not None and pose.t_std_um is not None:
-            text.append(f"1σ at the centre: {pose.t_std_um:.0f} µm (Pre-check)")
-        elif pose is not None:
-            text.append(f"1σ at the centre: — ({escape(pose.scan)} is the fixed frame)")
-        buttons = [("Change scans…", lambda: self.change_scans(pid), "Choose which scans measured here"),
-                   ("Change cones…", lambda: self.change_cones(pid), "Choose a cone file to move")] if pos else []
-        self.win.set_card("<br>".join(part for part in text if part), buttons, tip=history)
+        stickers = self.stickers.get(pid, {})
+        self.card_pid = pid
+        self.name_editor.setText(label)
+        self.name_editor.setReadOnly(pos is None)
+        self.position_id_label.setText(f"ID {pid} (fixed). Renaming changes the label only." if pos else "—")
+        self.measured.setText("\n".join([
+            "scans: " + (", ".join(s.id for s in members) or "no scan"),
+            "cones: " + (", ".join(f"{f} · {len(rows)}" for f, rows in files.items()) or "—"),
+            f"stickers: {len(stickers)} · {sum(n in self.pairs for n in stickers)} with a photogrammetry point",
+        ]))
+        self.history.setText("\n".join(f"{entry['at']} · {entry['event']} · {entry['decided_by']}"
+                                        for entry in (pos.history[-3:] if pos else ())) or "—")
+        self.update_pose(members)
+        self.win.set_card("")
+        self.win.register_right.setCurrentWidget(self.position_card)
+        self.win.table.set_position(pid)
         view = self.win.view3d
         matrices = view.registered()
         rep = next((s.id for s in members if s.id in matrices), None)
-        points = []
+        points, symbols = [], []
         if rep:
             T = matrices[rep]
             rows = (files.get(filename, []) if filename else [o for xs in files.values() for o in xs])
             for obs in rows:
                 if marker and marker != obs.marker:
                     continue
-                points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], view.colour(rep), obs.marker))
-        view.show_focus({"scans": [s.id for s in members], "points": points, "lines": [], "label": label,
+                points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], ORANGE.name(), obs.marker))
+                symbols.append("cross")
+        for name, observations in stickers.items():
+            if sticker is not None and sticker != name:
+                continue
+            pair = self.pairs.get(name)
+            for obs in observations:
+                T = matrices.get(obs.scan)
+                if T is not None:
+                    points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], "#2866d8" if pair else GREY.name(),
+                                   f"{name} · {pair.photo}" if pair else name))
+                    symbols.append("circle")
+        view.show_focus({"scans": [s.id for s in members], "points": points, "point_symbols": symbols, "lines": [],
+                         "label": f"{label} · cones × · stickers ○ (blue: paired, grey: not paired)",
                          "scan_colour": view.colour(rep) if rep else None})
+
+    def update_pose(self, members=None):
+        from html import escape
+
+        if members is None:
+            members = self.win.scans.members(self.card_pid)
+        ids = {s.id for s in members}
+        pc = self.win.precheck_result
+        pose = next((r for r in pc.scans if r.scan in ids), None) if pc and pc.ok else None
+        if pose is None:
+            text = "—"
+        elif pose.t_std_um is None:
+            text = f"1σ at the centre: — ({escape(pose.scan)} is the fixed frame)"
+        else:
+            text = f"1σ at the centre: {pose.t_std_um:.0f} µm (Pre-check)"
+        self.pose_label.setText(text)
 
     def current_pair(self):
         it = self.tree.currentItem()
@@ -323,12 +432,19 @@ class ScansTab:
 
     def selected(self, item) -> None:
         d = None if item is None else item.data(0, Qt.UserRole)
+        self.move_button.setEnabled(bool(d and d[0] in ("scan", "cone file")))
+        if not d or d[0] not in ("position", "cone file", "cone", "stickers", "sticker"):
+            self.win.register_right.setCurrentWidget(self.win.summary.widget)
+            self.win.table.set_position(None)
         if not d:
             return
         pair = (d[1], d[2]) if d[0] == "overlap" else None
         fr = self.win.face_review
         if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
             self.win.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
+        if d[0] in ("stickers", "sticker"):
+            self.show_position(d[1], sticker=d[2] if d[0] == "sticker" else None)
+            return
         if d[0] in ("position", "cone file", "cone"):
             self.show_position(*d[1:])
             return

@@ -170,10 +170,28 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             objs.move_photo(name, value, at=at, allow_unassigned=known)
     elif op == "move face":
         objs.move_face(target, value, at=at)
-    elif op == "apply split":
-        objs.apply_proposal(target, at=at)
-    elif op == "reject split":
-        objs.reject_proposal(target, at=at)
+    elif op in ("apply split", "reject split"):
+        from cloudet.objects.plane_levels import level_proposals
+        from cloudet.project.store import load_settings
+        from cloudet.registration.photogrammetry import load_photogrammetry
+
+        points = load_photogrammetry(root)
+        photo = {p.name: p.xyz for p in points.points} if points is not None else {}
+        proposal = level_proposals(objs, photo, load_settings(root).rules, only=target).get(target)
+        if proposal is None:
+            raise ValueError(f"{target}: no split is proposed")
+        if value is not None and proposal != value:
+            raise ValueError(f"{target}: split proposal changed. Select the face again.")
+        recorded = objs.proposal(target)
+        if recorded is None:
+            objs.proposals.append(proposal)
+        elif recorded is not proposal:
+            recorded.clear()
+            recorded.update(proposal)
+        if op == "apply split":
+            objs.apply_proposal(target, at=at)
+        else:
+            objs.reject_proposal(target, at=at)
     elif op == "undo split":
         objs.undo_split(target, at=at)
     elif op == "new object":

@@ -39,6 +39,7 @@ class MarkFace:
     circles: int = 0
     markers: tuple = ()
     photo: tuple = ()
+    circle_indices: tuple[int, ...] = ()
 
     @property
     def key(self):
@@ -147,7 +148,7 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
                tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None) -> Routing:
     """Where ``pick`` goes (rules 1–4, see the module docstring). ``geoms``: face id -> FaceGeom (registered)."""
     if values is not None:
-        tol_mm = values.same_plane_mm
+        tol_mm = values.pick_same_face_mm
     if tol_deg is None:
         angle_mrad = PICK_ANGLE_MRAD if values is None else values.pick_angle_mrad
         tol_deg = float(np.degrees(angle_mrad * 1e-3))

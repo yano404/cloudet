@@ -43,6 +43,8 @@ class ObsRow:
     note_editable: bool = False
     differs: bool = False  # "*": the solution shown and the next Adjust treat it differently
     source: str = ""
+    position_ids: tuple[str, ...] = ()
+    photogrammetry: str = ""
 
 
 def _um(v) -> str:
@@ -66,6 +68,16 @@ def _photo_sigma(p, file_sigma, params) -> str:
     return f"{params.photogrammetry_sigma_mm:g} (setting)"
 
 
+def sticker_pairs(root):
+    from cloudet.registration.photogrammetry import load_matches
+
+    try:
+        matches = load_matches(root)
+    except (OSError, ValueError):
+        matches = None
+    return {pair.marker: pair for pair in matches.used_pairs()} if matches is not None else {}
+
+
 def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) -> list[ObsRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
@@ -83,6 +95,11 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
     ms = load_markers(root)
     scans = load_scans(root) if scans is None else scans
     positions = {} if scans is None else scans.position_representatives()
+    pairs_by_marker = sticker_pairs(root)
+
+    def position_ids(*ids):
+        return tuple(dict.fromkeys(scans.get(s).position_key for s in ids if scans is not None and s in scans))
+
     seen: dict[str, list[str]] = {}
     for o in ms.observations if ms is not None else ():
         if o.use:
@@ -115,14 +132,17 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         if no_scan or unassigned:
             status, switchable, note_editable = ("no scan at this position" if no_scan else "not in a position",
                                                   False, False)
-        if kind == "cone" and scans is not None:
-            position = scans.position_name(pid or (scans.get(o.scan).position_key if o.scan in scans else ""))
-        else:
-            position = ""
+        keys = (pid,) if pid else () if unassigned else position_ids(o.scan)
+        position = scans.position_name(keys[0]) if scans is not None and keys else ""
+        pair = pairs_by_marker.get(o.marker) if kind == "sticker" else None
+        photo = pair.photo if pair else "—" if kind == "sticker" else ""
+        if pair and pair.distance_mm is not None:
+            photo += f" · {pair.distance_mm:.3g} mm"
         use = bool(o.use and not (no_scan or unassigned))
-        rows.append(ObsRow(kind, position or short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
+        rows.append(ObsRow(kind, position if kind == "cone" and position else short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
                            _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
-                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source))
+                           note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
+                           position_ids=keys, photogrammetry=photo))
 
     try:
         points = load_photogrammetry(root)
@@ -166,7 +186,8 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
                            _um(f.get("residual_mm")), test, p, use=bool(use_now and pt.use and excl is None
                                                                        and pair is not None),
                            switchable=bool(switchable), note=note,
-                           differs=bool(doc) and (pt.name in fitted_photo) != (status == "use")))
+                           differs=bool(doc) and (pt.name in fitted_photo) != (status == "use"),
+                           position_ids=position_ids(*scans_of)))
 
     from cloudet.registration.inputs import edge_acceptance
 
@@ -197,5 +218,5 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         rows.append(ObsRow("ICP overlap", pair_text(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
                            chi, test, p, use=x is None and not by_rule, switchable=not by_rule,
                            note=x.reason if x is not None else "", note_editable=x is not None,
-                           differs=bool(doc) and bool(d.get("used")) != next_use))
+                           differs=bool(doc) and bool(d.get("used")) != next_use, position_ids=position_ids(a, b)))
     return rows

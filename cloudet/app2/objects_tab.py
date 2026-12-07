@@ -102,8 +102,8 @@ class ObjectsTab:
         self.tree = t
         actions = QGridLayout()
         self.create_btn = QPushButton("Create from names…")
-        self.set_rules_btn = QPushButton("Set rules…")
-        self.set_rules_btn.clicked.connect(lambda: self.win.guard(lambda: self.win.edit_name_rules(names_first=True)))
+        self.set_rules_btn = QPushButton("Name rules…")
+        self.set_rules_btn.clicked.connect(lambda: self.win.guard(self.win.edit_name_rules))
         actions.addWidget(self.set_rules_btn, 0, 1)
         self.update_create_button()
         self.create_btn.clicked.connect(lambda: self.win.guard(self.create))
@@ -150,6 +150,7 @@ class ObjectsTab:
             self.tree.clear()
             self.summary.setText(f"objects/objects.json cannot be read: {e}")
             return
+        self.win.refresh_name_rules()
         self.update_create_button()
         self._serial += 1
         self.summary.setText("reading the objects …")
@@ -181,6 +182,7 @@ class ObjectsTab:
         t.blockSignals(True)
         t.clear()
         self.items = {}
+        self.levels = {}
 
         def add(parent, node):
             info = node.info
@@ -188,6 +190,7 @@ class ObjectsTab:
                 from cloudet.app2.objects_ops import proposal_flag
                 from cloudet.objects.tree import proposal_words
 
+                self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
             item = QTreeWidgetItem([node.label, info])
@@ -354,7 +357,7 @@ class ObjectsTab:
         elif kind == "face":
             f = o.face(data[1])
             owner = o.owner(f.id)
-            pr = o.proposal(f.id)
+            pr = self.levels.get(f.id)
             text = f"<b>FACE {owner.name if owner else 'Unassigned'} › {f.name}</b><br>photogrammetry points: {len(f.photo)}"
             face_tip = f"made by {(f.made or {}).get('by', '?')}"
             buttons = [("Rename…", lambda: self.ask_rename("face", f.id, f.name), "A new name"),
@@ -365,9 +368,9 @@ class ObjectsTab:
                 text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span>"
                 face_tip += "\ndistance from the largest level's plane: " + ", ".join(
                     f"{k} {v:+.1f}" for k, v in pr["distance_mm"].items())
-                buttons += [("Split as proposed", lambda: self.edit("apply split", f.id),
+                buttons += [("Split as proposed", lambda: self.edit("apply split", f.id, pr),
                              "Two (or more) faces, as the points' positions propose"),
-                            ("Keep one face", lambda: self.edit("reject split", f.id), "Turn the proposal down")]
+                            ("Keep one face", lambda: self.edit("reject split", f.id, pr), "Turn the proposal down")]
             if (f.made or {}).get("by") == "split":
                 of = f.made.get("of")
                 buttons.append(("Undo split", lambda: self.edit("undo split", of), f"One face {of} again"))
@@ -450,12 +453,11 @@ class ObjectsTab:
         settings = self.win.settings
         enabled = settings is not None and settings.name_rules.configured
         self.create_btn.setEnabled(enabled)
-        self.set_rules_btn.setVisible(not enabled)
         self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
-                                   "No name rules yet: Set rules… first.")
+                                   "No name rules yet: Name rules… first.")
 
     def create(self) -> None:
-        self.win.edit_name_rules(names_first=True)
+        self.win.edit_name_rules()
 
     def _ask_text(self, title: str, label: str, value: str = "") -> str | None:
         dlg = QInputDialog(self.win)

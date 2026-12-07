@@ -262,7 +262,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
     w.set_workspace("register")
     assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)
-    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions"]
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
 
 
 def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
@@ -303,7 +303,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     w.tabs.setCurrentWidget(tab.page)
     assert load_objects(w.project_root) is None
     assert not tab.create_btn.isEnabled()
-    assert "Set rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
+    assert "Name rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
     _wait(qapp, lambda: tab.worker is None and ("photo", "ZBOXL12", None) in tab.items)
     w.run_dialog = _answer(text="Rail")
     tab.new_object()
@@ -314,8 +314,15 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
         dlg.setTextValue("Rail (Rail)" if dlg.comboBoxItems() else "Rail bracket")
         return 1
 
+    w.edit_name_rules()
+    dlg = w.name_rules_dialog
+    assert isinstance(dlg, NameRulesDialog) and not dlg.isModal()
+    w.edit_name_rules()
+    assert w.name_rules_dialog is dlg
     w.run_dialog = answer_face
     tab.new_face()
+    assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket"
+               for item in dlg._object_items())
     _wait(qapp, lambda: tab.worker is None and ("face", "Rail_bracket") in tab.items)
     photos = ("ZBOXL12", "ZBOXL13")
     for name in photos:
@@ -324,15 +331,12 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     tab.move_selected_photo()
     assert load_objects(w.project_root).face("Rail_bracket").photo == photos
 
-    def set_rules(dlg):
-        assert isinstance(dlg, NameRulesDialog)
-        dlg.example_button.click()
-        assert dlg.preview_table.rowCount()
-        dlg.accept()
-        return dlg.result()
-
-    w.run_dialog = set_rules
-    w.edit_name_rules(names_first=True)
+    shown = {dlg.preview_table.item(i, 0).text(): dlg.preview_table.item(i, 1).text()
+             for i in range(dlg.preview_table.rowCount())}
+    assert all(shown[name] == "Rail › Rail bracket" for name in photos)
+    dlg.example_button.click()
+    dlg.apply_button.click()
+    assert w.name_rules_dialog is None
     assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_root).name_rules.objects)
     assert tab.create_btn.isEnabled()
     assert load_objects(w.project_root).face("Rail_bracket").photo == photos
@@ -684,7 +688,7 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
     from cloudet.project.store import CloudetSettings
 
     dlg = NameRulesDialog(None, CloudetSettings(name_rules=example_name_rules()),
-                          ["ZBL1D21", "ZBL1-D21"], names_first=True)
+                          ["ZBL1D21", "ZBL1-D21"])
     assert dlg.preview_table.item(0, 1).text() == "Block One › downstream flange"
     dlg.pattern.setPlainText("Z-{face}{num}")
     cursor = dlg.pattern.textCursor()
@@ -705,11 +709,103 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
         dlg.accept()
         assert dlg.result() != QDialog.Accepted and error in dlg.pattern_error.text()
     dlg.pattern.setPlainText("Z{sym}-{face}{num}")
-    pick_editor, pick_default = dlg.numbers[("rules", "pick_angle_mrad")]
-    assert pick_editor.value() == pick_default == 2.0
-    pick_editor.setValue(2.75)
     dlg.accept()
     assert dlg.result() == QDialog.Accepted and not dlg.pattern_error.text()
     assert dlg.settings.name_rules.pattern == "Z{sym}-{face}{num}"
-    assert dlg.settings.rules.pick_angle_mrad == 2.75
+    assert dlg.settings.rules.pick_angle_mrad == 2.0
     assert dlg.settings.rules.same_plane_deg == dlg.settings.rules.circle_plane_deg == 10
+
+
+def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(window, qapp):
+    from PySide6.QtCore import QPoint, QRect
+
+    window.resize(1240, 700)
+    window.show()
+    qapp.processEvents()
+    view = window.view3d.size()
+    window.tabs.setCurrentWidget(window.register_settings.page)
+    qapp.processEvents()
+    settings = window.register_settings
+    assert window.size().width() == 1240 and window.size().height() == 700
+    assert window.view3d.width() >= view.width() and window.view3d.height() >= view.height()
+    viewport = settings.scroll.viewport()
+    scrollbar = settings.scroll.verticalScrollBar()
+    for editor in settings.editors.values():
+        scrollbar.setValue(scrollbar.value() + editor.mapTo(viewport, QPoint()).y())
+        qapp.processEvents()
+        assert editor.isVisibleTo(window)
+        assert viewport.rect().contains(QRect(editor.mapTo(viewport, QPoint()), editor.size()))
+    assert settings.page.rect().contains(
+        QRect(settings.apply_btn.mapTo(settings.page, QPoint()), settings.apply_btn.size()))
+
+
+def test_default_level_spacing_preserves_the_existing_split():
+    from dataclasses import replace
+
+    from cloudet.project.rules import RuleValues
+    from cloudet.registration.sticker_faces import split_by_height
+
+    points = _points()
+    names = [name for name in points if name.startswith("ZBL1D")]
+    xyz = np.asarray([points[name] for name in names])
+    previous = [[names[i] for i in level] for level in split_by_height(xyz, level_mm=1.0)]
+    current = step_proposal("D", names, xyz)
+    assert current["parts"] == previous and current == step_proposal("D", names, xyz, values=RuleValues())
+    assert step_proposal("D", names, xyz, values=replace(RuleValues(), step_gap_mm=1000)) is None
+
+
+def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import cloudet.app2.observations as observations
+    import cloudet.app2.overlaps as overlaps
+    import cloudet.objects.plane_levels as levels
+    import cloudet.objects.project as project
+    import cloudet.objects.model as objects
+    import cloudet.registration.photogrammetry as photo
+    from cloudet.app2.register_settings import settings_effects
+    from cloudet.project.store import CloudetSettings
+    from cloudet.registration.scans import ScanSet
+
+    before = CloudetSettings()
+    r, v = before.registration, before.rules
+    after = replace(before,
+        registration=replace(r, photogrammetry_match_mm=2.5, min_blocks=11, min_inliers=4000),
+        rules=replace(v, photo_near_mm=1.7, circle_plane_mm=4., circle_plane_deg=11., step_gap_mm=4.,
+                      step_plane_mm=2., step_parallel_deg=2., step_line_mm=3., suspect_p=.02, strong_p=.002,
+                      same_plane_mm=4., same_plane_deg=11.))
+    pairs = [SimpleNamespace(photo="P", marker="S", distance_mm=1.6)]
+    monkeypatch.setattr(photo, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
+    monkeypatch.setattr(photo, "match_project", lambda root, params, *, near_mm, save: (
+        SimpleNamespace(used_pairs=lambda: [SimpleNamespace(photo="P", marker=str(params.photogrammetry_match_mm))])
+        if not save else pytest.fail("a count must not save matches")))
+    monkeypatch.setattr(project, "mark_faces", lambda root, *, values: [
+        SimpleNamespace(key="face", circle_indices=(values.circle_plane_mm, values.circle_plane_deg))])
+    monkeypatch.setattr(objects, "load_objects", lambda *_: object())
+    monkeypatch.setattr(levels, "level_proposals", lambda objects, photo, rules: {
+        "spacing": {"parallel": True, "levels_without_plane": []} if rules.step_gap_mm == 3 else None,
+        "thickness": {"parallel": True, "levels_without_plane": []} if rules.step_plane_mm == 1 else None,
+        "classified": {"parallel": rules.step_parallel_deg == 1, "levels_without_plane": [rules.step_line_mm]},
+    })
+    monkeypatch.setattr(overlaps, "overlap_rows", lambda edges, params, *a, **kw: [
+        SimpleNamespace(pair="blocks", used_next=params.min_blocks <= 10),
+        SimpleNamespace(pair="inliers", used_next=params.min_inliers <= 3000)])
+    monkeypatch.setattr(observations, "observation_rows", lambda *a, **kw: [
+        SimpleNamespace(key="suspect", p=.015, status="use"),
+        SimpleNamespace(key="strong", p=.0015, status="use")])
+
+    lines = settings_effects(tmp_path, ScanSet(), None, before, after).splitlines()
+    assert len(lines) == 14
+    expected = (
+        "on Match to stickers, 1 photogrammetry points pair",
+        "1 pairs change their ⚠",
+        "1 Mark planes change", "1 Mark planes change",
+        "1 faces change whether they can be split", "1 faces change whether they can be split",
+        "1 faces change whether their levels are parallel", "1 faces change which levels have no tilt",
+        "1 overlaps change", "1 overlaps change",
+        "1 observation rows change", "1 observation rows change",
+        "the next Review compares planes", "the next Review compares planes",
+    )
+    assert all(m in line for m, line in zip(expected, lines))
+    assert not (tmp_path / "settings.json").exists()

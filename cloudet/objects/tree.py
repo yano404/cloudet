@@ -84,7 +84,7 @@ def proposal_words(pr: dict, *, legacy=False) -> tuple[str, str]:
     return text, tip
 
 
-def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM, decorate_legacy=None) -> tuple[list[Node], TreeSummary]:
+def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM, decorate_legacy=None, proposals=None) -> tuple[list[Node], TreeSummary]:
     """The tree's top nodes (the objects, then the unassigned faces) and the counts for the status line."""
     used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
@@ -92,7 +92,9 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
     for o in markers.used() if markers is not None else ():
         seen.setdefault(o.marker, []).append(o.scan)
     nearest = _nearest(view, matches, markers, transforms)
-    proposed = {p["face"]: p for p in view.objects.proposals if p.get("status") == "proposed"}
+    proposed = proposals if proposals is not None else {
+        p["face"]: p for p in view.objects.proposals if p.get("status") == "proposed"
+    }
     mark_by_face = {}
     for fid, srcs in (view.mark_sources or {}).items():
         mark_by_face[fid] = sorted({s.scan for s in srcs}, key=lambda x: (len(x), x))
@@ -105,7 +107,7 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
             s.matched += 1
             scans = sorted(set(seen.get(p.marker, [])), key=lambda x: (len(x), x))
             d = p.distance_mm
-            near = d is not None and d >= near_mm
+            near = d is not None and (d >= near_mm if decorate_legacy is not None else d > near_mm)
             s.near_limit += near
             node = Node(f"{name} ↔ {p.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
                         f"matched to sticker {p.marker}" + (f", {d:.2f} mm apart" if d is not None else "")
@@ -177,10 +179,12 @@ def load_objects_tree(root: str | Path, *, manual: bool = False) -> tuple[list[N
         transforms = None
     opts = {}
     if manual:
+        from cloudet.objects.plane_levels import level_proposals
         from cloudet.project.store import load_settings
 
         settings = load_settings(root)
-        opts.update(near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm)
+        opts.update(near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
+                    proposals=level_proposals(view.objects, view.photo, settings.rules))
     if not manual:
         from cloudet.objects.legacy_view import decorate_migrated_face
 

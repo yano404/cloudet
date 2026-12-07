@@ -38,9 +38,9 @@ def _number_ranges(text):
         return None
     ranges = []
     for part in re.split(r"[,·]", text):
-        match = re.fullmatch(r"\s*([0-9]+)(?:\s*[-–—]\s*([0-9]+))?\s*", part)
+        match = re.fullmatch(r"\s*([0-9]+)(?:\s*(?:[-–—…]|\.\.\.)\s*([0-9]+))?\s*", part)
         if match is None:
-            raise ValueError("Use a list of numbers, ranges, or rest.")
+            raise ValueError("Use numbers separated by , or ·, ranges (11-13, 11–13, 11...13, 11…13), or rest.")
         low = int(match[1])
         high = int(match[2]) if match[2] else low
         if low > high:

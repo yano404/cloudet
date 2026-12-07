@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from cloudet.objects.plane_levels import _plane
 from cloudet.objects.model import Face, Obj, Objects, now
 from cloudet.objects.names import DIRECTIONS, parse_photo_name
 
@@ -18,66 +19,22 @@ __all__ = ["objects_from_photo", "step_proposal", "ONE_PLANE_MM", "PARALLEL_DEG"
 from cloudet.project.rules import RuleValues, STEP_PARALLEL_DEG as PARALLEL_DEG, STEP_PLANE_MM as ONE_PLANE_MM
 
 
-def _plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    c = P.mean(axis=0)
-    n = np.linalg.svd(P - c, full_matrices=False)[2][2]
-    k = int(np.argmax(np.abs(n)))
-    return (n if n[k] > 0 else -n), c
-
-
-def _on_a_line(Q: np.ndarray, line_mm) -> bool:
-    """The points lie along one straight line (their spread across it within LINE_MM rms)."""
-    s = np.linalg.svd(Q - Q.mean(axis=0), compute_uv=False)
-    return float(s[1]) / np.sqrt(len(Q)) <= line_mm
-
-
 def step_proposal(face_id: str, names: list[str], P: np.ndarray, *, values=None) -> dict | None:
-    """The proposal for one face: None when its points lie on one plane (within the splitter's 1.5 mm) or are
-    too few; else its parts with each point's distance from the plane of the largest part, each part's own
-    flatness, the parts' separation along that plane's normal and their angle, and whether the parts follow the
-    names' face numbers."""
-    from cloudet.registration.sticker_faces import split_by_height
+    """The geometric split with the old window's comparison to the names' face numbers."""
+    from cloudet.objects.plane_levels import propose_levels
 
-    if len(P) < 4:
-        return None
     rules = values or RuleValues()
-    parts = split_by_height(P, level_mm=rules.step_plane_mm)
-    if len(parts) < 2:
+    proposal = propose_levels(face_id, names, P, values=rules, gap_mm=rules.step_gap_mm)
+    if proposal is None:
         return None
-    big = max(parts, key=len)
-    n0, c0 = _plane(P[big])
-    out = []
-    for lv in parts:
-        Q = P[lv]
-        rec = {"photo": [names[i] for i in lv], "n": int(len(lv)),
-               "offset_mm": round(float(np.mean((Q - c0) @ n0)), 3)}
-        rec["line"] = bool(len(lv) >= 3 and _on_a_line(Q, rules.step_line_mm))
-        if len(lv) >= 3 and not rec["line"]:
-            n, c = _plane(Q)
-            rec["flatness_mm"] = round(float(np.abs((Q - c) @ n).max()), 3)
-            rec["angle_deg"] = round(float(np.degrees(np.arccos(min(1.0, abs(float(n @ n0)))))), 2)
-        else:
-            # one or two points, or points along one line (Rail's ZTXL21…25): no plane of their own, so no
-            # angle (a plane through a line takes any tilt about it: an angle shown would be an artefact)
-            rec["flatness_mm"] = None
-            rec["angle_deg"] = None
-        out.append(rec)
     digits = {}
     for nm in names:
         pn = parse_photo_name(nm)
         digits.setdefault(pn.face_number if pn else None, []).append(nm)
     by_digit = sorted(sorted(v) for v in digits.values())
-    angles = [r["angle_deg"] for r in out if r["angle_deg"] is not None]
-    return {
-        "face": face_id, "status": "proposed", "rule": "split_by_height (levels 3 mm apart, each within 1 mm)",
-        # parallel planes (a step): every level of three or more points within PARALLEL_DEG of the largest
-        "parallel": all(a <= rules.step_parallel_deg for a in angles),
-        "levels_without_plane": [r["photo"] for r in out if r["n"] < 3 or r["line"]],
-        "parts": [r["photo"] for r in out], "levels": out,
-        "distance_mm": {names[i]: round(float((P[i] - c0) @ n0), 3) for i in range(len(names))},
-        "follows_face_numbers": sorted(sorted(r["photo"]) for r in out) == by_digit,
-        "face_numbers": {str(k): sorted(v) for k, v in sorted(digits.items(), key=lambda x: str(x[0]))},
-    }
+    proposal["follows_face_numbers"] = sorted(sorted(part) for part in proposal["parts"]) == by_digit
+    proposal["face_numbers"] = {str(k): sorted(v) for k, v in sorted(digits.items(), key=lambda x: str(x[0]))}
+    return proposal
 
 
 def objects_from_photo(points: dict, *, at: str | None = None) -> tuple[Objects, list[str]]:

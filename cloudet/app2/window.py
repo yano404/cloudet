@@ -11,6 +11,7 @@ old window.
 from __future__ import annotations
 
 import sys
+import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, Qt, QTimer
@@ -66,6 +67,7 @@ class NewWindow(QMainWindow):
         self.closed = False
         self.workspace = "register"
         self.mark_host = None
+        self.name_rules_dialog = None
         self.raise_errors = False  # tests: an error raises instead of being shown
         self.errors: list[str] = []
         self.project_root: Path | None = None
@@ -169,6 +171,7 @@ class NewWindow(QMainWindow):
         from cloudet.app2.solutions_tab import CompareView
         from cloudet.app2.summary import SummaryPanel
         from cloudet.app2.scans_tab import ScansTab
+        from cloudet.app2.register_settings import RegisterSettings
 
         left = QWidget()
         ll = QVBoxLayout(left)
@@ -180,9 +183,11 @@ class NewWindow(QMainWindow):
         from cloudet.app2.solutions_tab import SolutionsTab
 
         self.solutions_tab = SolutionsTab(self)
+        self.register_settings = RegisterSettings(self)
         self.tabs.addTab(self.objects_tab.page, "Objects")
         self.tabs.addTab(self.scans_tab.page, "Positions")
         self.tabs.addTab(self.solutions_tab.page, "Solutions")
+        self.tabs.addTab(self.register_settings.page, "Settings")
         self.tabs.currentChanged.connect(lambda _i: self.guard(self.on_tab))
         ll.addWidget(self.tabs, 1)
         self.card = QLabel("")
@@ -221,7 +226,7 @@ class NewWindow(QMainWindow):
         self.precheck_view = PrecheckView(self)
         self.compare_view = CompareView(self)
         ds = self.dockset
-        ds.add("browser", "OBJECTS · SCANS · SOLUTIONS", left)
+        ds.add("browser", "BROWSER", left)
         ds.add("observations", "OBSERVATIONS", self.table.widget)
         # The old window keeps this VTK dock open. Closing it in the new window
         # has crashed on macOS, so keep the same restriction here.
@@ -229,18 +234,21 @@ class NewWindow(QMainWindow):
         self.face_review.attach_dock(self.review_dock)
         ds.add("precheck", "Pre-check", self.precheck_view)
         ds.add("compare", "Compare", self.compare_view)
-        ds.add("registration", "REGISTRATION", self.summary.widget, scroll=False)  # it scrolls itself
+        self.register_right = QStackedWidget()
+        self.register_right.addWidget(self.summary.widget)
+        self.register_right.addWidget(self.scans_tab.position_card)
+        ds.add("registration", "REGISTRATION", self.register_right, scroll=False)
         ds.mark("review", "choose a face of an overlap (Scans tab)")
         ds.mark("compare", "choose two solutions (Solutions tab)")
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
 
-    MENU_TITLES = {"browser": "Objects · Scans · Solutions", "observations": "Observations", "review": "Review",
+    MENU_TITLES = {"browser": "Browser", "observations": "Observations", "review": "Review",
                    "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"}
 
     def _build_view_menu(self) -> None:
         self.project_menu = self.menuBar().addMenu("Project")
-        self.rules_action = self.project_menu.addAction("Rules & values…")
+        self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
         menu = self.menuBar().addMenu("View")
         self.view_menu = menu
@@ -445,7 +453,10 @@ class NewWindow(QMainWindow):
         page = self.tabs.currentWidget()
         self.review_left_behind()
         self.view3d.show_focus(None)
-        for tab in (self.objects_tab, self.scans_tab, self.solutions_tab):
+        self.set_card("")
+        self.register_right.setCurrentWidget(self.summary.widget)
+        self.table.set_position(None)
+        for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):
             if tab.page is page:
                 tab.shown()
                 return
@@ -472,6 +483,8 @@ class NewWindow(QMainWindow):
         from cloudet.objects.position_migration import migrate_positions
         from cloudet.objects.solutions import migrate_runs
 
+        if self.name_rules_dialog is not None:
+            self.name_rules_dialog.reject()
         self.project_root = Path(project_dir)
         migrate_positions(self.project_root)
         moved = migrate_runs(self.project_root)  # once: objects/runs/ of a project opened before
@@ -580,31 +593,55 @@ class NewWindow(QMainWindow):
 
     # ---------------------------------------------------------------- settings, Pre-check (R4, R5)
 
-    def edit_name_rules(self, *, names_first=False) -> None:
-        from cloudet.app2.name_rules_dialog import NameRulesDialog
-        from cloudet.app2.objects_ops import apply_marker_rows
+    def _name_rules_context(self):
         from cloudet.objects.model import load_objects
-        from cloudet.project.store import load_settings, save_settings_changes
         from cloudet.registration.photogrammetry import load_photogrammetry
+
+        photo = load_photogrammetry(self.project_root)
+        return [p.name for p in photo.points] if photo else [], load_objects(self.project_root)
+
+    def refresh_name_rules(self):
+        if self.name_rules_dialog is not None:
+            names, objects = self._name_rules_context()
+            self.name_rules_dialog.refresh_context(names, objects)
+
+    def edit_name_rules(self) -> None:
+        from cloudet.app2.name_rules_dialog import NameRulesDialog
+        from cloudet.project.store import load_settings
 
         if self.project_root is None:
             raise UserError("Open a project to edit its rules.")
-        before = load_settings(self.project_root, warn=self.status)
-        photo = load_photogrammetry(self.project_root)
-        dlg = NameRulesDialog(self, before, [p.name for p in photo.points] if photo else [],
-                              objects=load_objects(self.project_root), names_first=names_first)
-        if self.run_dialog(dlg) != QDialog.Accepted:
+        if self.name_rules_dialog is not None:
+            self.refresh_name_rules()
+            self.name_rules_dialog.showNormal()
+            self.name_rules_dialog.raise_()
+            self.name_rules_dialog.activateWindow()
             return
-        names = dlg.tabs.currentIndex() == 1
-        if dlg.settings != before:
-            self.settings = save_settings_changes(self.project_root, before, dlg.settings, warn=self.status)
-        count = apply_marker_rows(self.project_root, dlg.rows_to_apply) if dlg.rows_to_apply else 0
-        self.objects_tab.update_create_button()
+        before = load_settings(self.project_root, warn=self.status)
+        names, objects = self._name_rules_context()
+        dlg = self.name_rules_dialog = NameRulesDialog(
+            self, before, names, objects=objects,
+            apply_rules=lambda old, new: self.guard(lambda: self._apply_name_rules(old, new)))
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.finished.connect(lambda _: setattr(self, "name_rules_dialog", None))
+        dlg.show()
+
+    def _apply_name_rules(self, before, after):
+        from cloudet.app2.objects_ops import apply_marker_rows, marker_rows
+        from cloudet.objects.model import Objects
+        from cloudet.project.store import load_settings, save_settings_changes
+
+        names, objects = self._name_rules_context()
+        current = load_settings(self.project_root, warn=self.status)
+        if before.name_rules != after.name_rules:
+            if current.name_rules not in (before.name_rules, after.name_rules):
+                raise UserError("Name rules were changed in another window. Close and reopen Name rules…")
+            current = save_settings_changes(self.project_root, before, after, warn=self.status)
+        rows = marker_rows(current.name_rules, names, objects or Objects())
+        count = apply_marker_rows(self.project_root, rows)
         self.inputs_changed()
-        if names:
-            self.status(f"{count} empty marker rows filled · existing assignments kept")
-        else:
-            self.status("Rules & values saved (settings.json)")
+        self.objects_tab.update_create_button()
+        self.status(f"{count} empty marker rows filled · existing assignments kept")
 
     def set_registration_settings(self, changes: dict) -> None:
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
@@ -612,13 +649,13 @@ class NewWindow(QMainWindow):
         Pre-check runs again."""
         from dataclasses import replace
 
-        from cloudet.project.store import load_settings, save_settings, with_registration_changes
+        from cloudet.project.store import load_settings, save_settings_changes, with_registration_changes
 
         settings = load_settings(self.project_root, warn=self.status)
         params = with_registration_changes(settings.registration, changes)
         if params == settings.registration:
             return
-        save_settings(self.project_root, replace(settings, registration=params))
+        save_settings_changes(self.project_root, settings, replace(settings, registration=params), warn=self.status)
         self.refresh_from_disk()
         self.status("settings of the next Adjust saved (settings.json): "
                     + ", ".join(f"{k} {v}" for k, v in changes.items()) + "; Pre-check runs again")
@@ -665,6 +702,7 @@ class NewWindow(QMainWindow):
         if self.precheck_result is not None and key != self.precheck_key:
             self.precheck_before = self.precheck_result  # what the change column compares with
         self.precheck_result, self.precheck_key = result, key
+        self.scans_tab.update_pose()
         self.status(result.summary())
         if getattr(self, "_precheck_again", False):
             self.run_precheck()
@@ -877,6 +915,7 @@ class NewWindow(QMainWindow):
             fn()
             return True
         except Exception as e:  # noqa: BLE001 - every action's failure is shown, none is lost
+            traceback.print_exc()
             if self.raise_errors:
                 raise
             text = str(e) if isinstance(e, UserError) else f"{type(e).__name__}: {e}"
@@ -906,6 +945,8 @@ class NewWindow(QMainWindow):
             self.objects_tab.refresh()
         elif self.tabs.currentWidget() is self.scans_tab.page:
             self.scans_tab.refresh()
+        if self.tabs.currentWidget() is not self.objects_tab.page:
+            self.refresh_name_rules()
 
     def ask_open_file(self, title: str, filters: str) -> str:
         """A file to read ("" when none is chosen); tests answer it."""
@@ -944,6 +985,8 @@ class NewWindow(QMainWindow):
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
         if self.workspace == "mark" and self.mark_host is not None:
             self.mark_host.workspace_panel.save_current_layout()
+        if self.name_rules_dialog is not None:
+            self.name_rules_dialog.reject()
         self.closed = True
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:

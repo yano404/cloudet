@@ -1,16 +1,98 @@
 """Move the appearance settings of Mark's 3D view to its gear."""
 
-from dataclasses import replace
+from dataclasses import fields, replace
 
-from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton
 
 from cloudet.app2.plot_settings import PlotSettings
+from cloudet.project.store import CloudetSettings, load_settings, save_settings_changes
+from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.settings_panel import SettingsPanel
+
+MARK_SETTINGS_HELP = SETTINGS_HELP_DEFAULT.replace(
+    "4. Press <b>Apply</b> to use changes; <b>Save as Default</b> keeps them.",
+    "4. Press <b>Apply</b> to use and save the changes in this project.")
 
 __all__ = ["MarkDisplay"]
 
 
 class MarkDisplay(SettingsPanel):
+    def __init__(self, win):
+        super().__init__(win)
+        self.applied_form = None
+        self.applying = None
+
+    def build_tab(self):
+        tab = super().build_tab()
+        self.applied_form = self._form()
+        return tab
+
+    def _build_settings_help(self, layout):
+        super()._build_settings_help(layout)
+        self.win.settings_help_label.setText(MARK_SETTINGS_HELP)
+
+    def _build_settings_buttons(self, layout):
+        row = QHBoxLayout()
+        self.restore_btn = QPushButton("Restore defaults")
+        self.restore_btn.clicked.connect(lambda: self.win.guard(self.restore, busy=False))
+        row.addWidget(self.restore_btn)
+        self.win.apply_btn = QPushButton("Apply")
+        self.win.apply_btn.setObjectName("primaryBtn")
+        self.win.apply_btn.clicked.connect(lambda: self.win.guard(self.apply, busy=False))
+        row.addWidget(self.win.apply_btn)
+        self.win.settings_dirty_label = QLabel("")
+        self.win.settings_dirty_label.setObjectName("muted")
+        row.addWidget(self.win.settings_dirty_label)
+        row.addStretch()
+        layout.addLayout(row)
+
+    def _form(self):
+        return super()._read_form_detection(), super()._read_form_view()
+
+    def changed_fields(self):
+        if self.applied_form is None:
+            return {}, {}
+        return tuple({f.name: getattr(new, f.name) for f in fields(new)
+                      if getattr(old, f.name) != getattr(new, f.name)}
+                     for old, new in zip(self.applied_form, self._form()))
+
+    def write_form(self):
+        super().write_form()
+        self.applied_form = self._form()
+        self.win.set_settings_dirty(False)
+
+    def restore(self):
+        settings = self.win.settings
+        try:
+            defaults = CloudetSettings()
+            self.win.settings = replace(settings, detection=defaults.detection, view=defaults.view)
+            super().write_form()
+        finally:
+            self.win.settings = settings
+        self.win.set_settings_dirty(True)
+
+    def _read_form_detection(self):
+        return super()._read_form_detection() if self.applying is None else self.applying.detection
+
+    def _read_form_view(self):
+        return super()._read_form_view() if self.applying is None else self.applying.view
+
+    def apply(self):
+        detection, view = self.changed_fields()
+        root = self.win.project_root or self.win.project_dir
+        current = load_settings(root, warn=self.win.status)
+        after = replace(current, detection=replace(current.detection, **detection),
+                        view=replace(current.view, **view))
+        self.applying = save_settings_changes(root, current, after, warn=self.win.status,
+                                              sections=("detection", "view"))
+        try:
+            summary = super().apply()
+            self.write_form()
+        finally:
+            self.applying = None
+        self.win.status(f"settings applied and saved (settings.json) · {summary}")
+        return summary
+
     def move_point_sizes(self, header):
         self.point_sizes = {
             "base_point_size": self.s_ptsize,

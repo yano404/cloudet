@@ -5,6 +5,7 @@ comes up is checked — not how anything looks. Widen it whenever a screen chang
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -19,6 +20,7 @@ from test_registration_run import PARAMS, _project  # noqa: E402
 
 @pytest.fixture(scope="module")
 def walls_with_inputs(tmp_path_factory):
+    from cloudet.app2.position_ops import edit_position, move_scans
     from cloudet.project.store import CloudetSettings, save_settings
     from cloudet.registration.edges import compute_edges
     from cloudet.registration.markers import MarkerSet, Observation, save_markers
@@ -29,9 +31,13 @@ def walls_with_inputs(tmp_path_factory):
     params = replace(PARAMS, use_photogrammetry=False)
     s0 = CloudetSettings()  # the walls are sparse (0.24 points/mm²): R3's pick of a face takes a wider round
     save_settings(root, CloudetSettings(registration=params, detection=replace(s0.detection, local_radius_mm=30.0)))
+    pid = edit_position(root, None, "位置 1")
+    move_scans(root, pid, ["a"])
     compute_edges(root, params)
-    save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0)),
-                                  Observation("b", "T1", (2100.0, -400.0, 1100.0))], sigma_mm=0.03))
+    save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0), position_id=pid),
+                                  Observation("b", "T1", (2100.0, -400.0, 1100.0)),
+                                  Observation("a", "S001", (2100.0, -400.0, 1100.0), kind="sticker",
+                                              use=False)], sigma_mm=0.03))
     save_photogrammetry(root, PhotoSet([PhotoPoint("ZBOXL11", (1.0, 2.0, 3.0)),
                                         PhotoPoint("ZBOXL12", (5.0, 2.0, 3.0)),
                                         PhotoPoint("ZBL1D11", (9.0, 2.0, 3.0))]))
@@ -108,9 +114,10 @@ def _press_card(qapp, w, reselect):
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
                                                                      monkeypatch):
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog, QPushButton
 
     from cloudet.app2.window import NewWindow
+    from cloudet.project.store import load_settings
 
     root = tmp_path / "p"
     shutil.copytree(walls_with_inputs, root)
@@ -122,10 +129,6 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         """Every dialog opened; the ones that make something to touch next accepted, the others closed."""
         opened.append(type(dlg).__name__)
         title = dlg.windowTitle()
-        if type(dlg).__name__ == "NameRulesDialog":
-            dlg.example_button.click()
-            dlg.accept()
-            return dlg.result()
         if title.startswith("Save"):
             if hasattr(dlg, "setTextValue"):
                 dlg.setTextValue(f"s{len(opened)}")
@@ -150,6 +153,9 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     names_button = w.objects_tab.create_btn if w.objects_tab.create_btn.isEnabled() else w.objects_tab.set_rules_btn
     if names_button.isVisibleTo(w):
         names_button.click()
+        dlg = w.name_rules_dialog
+        dlg.example_button.click()
+        dlg.apply_button.click()
         _settle(qapp, w)
     press_summary()  # Adjust, then Save … (accepted): a saved solution shown
     press_summary(skip=("Adjust",))  # Check, Compare on it
@@ -173,6 +179,88 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             reselect()
             _settle(qapp, w)
             _press_card(qapp, w, reselect)
+
+    scans = w.scans_tab
+    w.tabs.setCurrentWidget(scans.page)
+    _settle(qapp, w)
+    pid = w.scans.get("a").position_key
+    for key in (("position", pid), ("stickers", pid), ("sticker", pid, "S001")):
+        scans.tree.setCurrentItem(scans.nodes[key])
+        _settle(qapp, w)
+        assert "fixed frame" in scans.pose_label.text()
+        assert not scans.move_button.isEnabled()
+        assert w.table.position_filter == pid
+    cone = next(key for key in scans.nodes if key[:2] == ("cone", pid))
+    scans.tree.setCurrentItem(scans.nodes[cone])
+    _settle(qapp, w)
+    assert "fixed frame" in scans.pose_label.text()
+    scans.name_editor.setText("Position renamed on the card")
+    scans.name_editor.editingFinished.emit()
+    _settle(qapp, w)
+    scans.nodes["position", pid].setText(0, "Position renamed in the tree")
+    _settle(qapp, w)
+    assert w.scans.position_name(pid) == "Position renamed in the tree"
+    for button in scans.position_card.findChildren(QPushButton):
+        button.click()
+        _settle(qapp, w)
+    w.set_workspace("mark")
+    _settle(qapp, w)
+    host = w.mark_host
+    mark = host.settings_panel
+    w.set_workspace("register")
+    w.tabs.setCurrentWidget(w.register_settings.page)
+    settings = w.register_settings
+    settings.editors["v", "suspect_p"].setValue(0.02)
+    settings.apply_btn.click()
+    _settle(qapp, w)
+    assert w.settings.rules.suspect_p == 0.02
+    assert "observation rows change their test mark" in settings.effect.text()
+    w.set_workspace("mark")
+    mark.s_radius.setValue(mark.s_radius.value() + 1)
+    wanted_radius = mark.s_radius.value()
+    assert host.settings_dirty_label.text() == "1 changed, not applied"
+    settings_path = root / "settings.json"
+    before_mark = json.loads(settings_path.read_text())
+    host.apply_btn.click()
+    after_mark = json.loads(settings_path.read_text())
+    assert {k: v for k, v in after_mark.items() if k not in ("detection", "view")} == {
+        k: v for k, v in before_mark.items() if k not in ("detection", "view")}
+    assert load_settings(root).detection.local_radius_mm == wanted_radius
+    assert load_settings(root).rules.suspect_p == 0.02
+    assert load_settings(root).name_rules.configured
+    mark.restore_btn.click()
+    assert load_settings(root).detection.local_radius_mm == wanted_radius
+    host.apply_btn.click()
+    assert load_settings(root).detection.local_radius_mm == mark.s_radius.value()
+    assert load_settings(root).rules.suspect_p == 0.02
+    w.set_workspace("register")
+    settings.restore_btn.click()
+    settings.apply_btn.click()
+    _settle(qapp, w)
+    assert w.settings.rules.suspect_p == 0.01
+    w.rules_action.trigger()
+    dialog = w.name_rules_dialog
+    w.tabs.setCurrentWidget(w.objects_tab.page)
+    _settle(qapp, w)
+
+    def name_face(dlg):
+        if dlg.comboBoxItems():
+            dlg.setTextValue(dlg.comboBoxItems()[0])
+        else:
+            dlg.setTextValue("Touch face")
+        return QDialog.Accepted
+
+    w.run_dialog = name_face
+    face = w.objects_tab.new_face()
+    _settle(qapp, w)
+    assert any(p.child(i).text(0) == "Touch face"
+               for p in dialog._object_items() for i in range(p.childCount()))
+    w.objects_tab.edit("move photo", ("ZBOXL11",), face)
+    _settle(qapp, w)
+    assert any(dialog.preview_table.item(i, 1).text().endswith(" › Touch face")
+               for i in range(dialog.preview_table.rowCount()))
+    dialog.reject()
+    w.run_dialog = answer
 
     t = w.table
     for kind in [k for _label, k in t.FILTERS]:

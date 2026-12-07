@@ -54,7 +54,7 @@ class ObservationsTable:
     (the residual and test columns empty then); choosing a kind shows that kind's input buttons above the table
     (Cones: Edit table… · Import…; Photogrammetry: Edit table… · Read file…; Stickers: none, Mark makes them)."""
 
-    HEADERS = ("use", "type", "scans", "target · component", "residual", "σ obs", "test", "p", "status", "note")
+    HEADERS = ("use", "type", "scans", "target · component", "residual", "σ obs", "test", "p", "status", "note", "position", "photogrammetry")
     USE, NOTE = 0, 9
     FILTERS = (("All", None), ("Cones", "cone"), ("Stickers", "sticker"), ("ICP overlaps", "ICP overlap"),
                ("Photogrammetry", "photogrammetry"))
@@ -62,6 +62,7 @@ class ObservationsTable:
     def __init__(self, win):
         self.win = win
         self.kind = None
+        self.position_filter = None
         self.rows = []
         self.widget = QWidget()
         lay = QVBoxLayout(self.widget)
@@ -79,6 +80,9 @@ class ObservationsTable:
             self.filter_buttons[kind] = b
             row.addWidget(b)
         row.addStretch()
+        self.position_caption = QLabel("")
+        self.position_caption.setObjectName("muted")
+        row.addWidget(self.position_caption)
         self.input_buttons = {}
         for label, kinds, fn, tip in (
                 ("Edit table…", ("cone", "photogrammetry"), self.edit_table,
@@ -126,6 +130,11 @@ class ObservationsTable:
         self._sync_buttons()
         self.fill()
 
+    def set_position(self, pid):
+        if pid != self.position_filter:
+            self.position_filter = pid
+            self.fill()
+
     def fill(self) -> None:
         from cloudet.app2.observations import TEST_NOTE, observation_rows
 
@@ -138,7 +147,11 @@ class ObservationsTable:
         except (OSError, ValueError) as e:
             rows = []
             win.status(f"the observations cannot be read: {e}")
-        self.rows = [r for r in rows if self.kind is None or r.kind == self.kind]
+        pid = self.position_filter
+        label_text = (win.scans.position_name(pid) or "Not in a position") if pid is not None else ""
+        self.position_caption.setText(f"filtered: {label_text}" if label_text else "")
+        self.rows = [r for r in rows if (self.kind is None or r.kind == self.kind)
+                     and (pid is None or pid in r.position_ids or not pid and not r.position_ids)]
         what = (f"{label} · residuals of the fit · test: Baarda, weights kept" if doc else
                 "not adjusted: the inputs only (residual and test empty)")
         n_use = sum(1 for r in self.rows if r.status == "use")
@@ -148,6 +161,11 @@ class ObservationsTable:
         t.blockSignals(True)
         t.setSortingEnabled(False)
         t.setRowCount(len(self.rows))
+        for col in (10, 11):
+            t.setColumnHidden(col, self.kind not in (None, "sticker"))
+        header = t.horizontalHeader()
+        header.moveSection(header.visualIndex(10), 2)
+        header.moveSection(header.visualIndex(11), 5)
         t.horizontalHeaderItem(2).setText("position" if self.kind == "cone" else "scans")
         for i, r in enumerate(self.rows):
             use = QTableWidgetItem("")
@@ -160,8 +178,11 @@ class ObservationsTable:
                            else f"not switched here: {r.status}")
             t.setItem(i, self.USE, use)
             status = ("* " if r.differs else "") + r.status
+            if r.kind == "sticker" and r.photogrammetry == "—":
+                status += " · no photogrammetry point"
             vals = (r.kind, r.scans, r.target, r.residual, r.sigma, r.test,
-                    "" if r.p is None else f"{r.p:.2g}", status, self.notes.get(r.key, r.note))
+                    "" if r.p is None else f"{r.p:.2g}", status, self.notes.get(r.key, r.note),
+                    " · ".join(win.scans.position_name(p) or "—" for p in r.position_ids), r.photogrammetry)
             for c, v in enumerate(vals, start=1):
                 it = QTableWidgetItem(v)
                 it.setData(Qt.UserRole + 1, r.key)
