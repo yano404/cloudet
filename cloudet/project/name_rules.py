@@ -166,17 +166,12 @@ def _expression(parts, symbol):
 
 
 def example_name_rules():
-    """The editable example offered by R10b's Load example button."""
-    faces = tuple(FaceRule(name, letter) for letter, name in (
-        ("L", "left"), ("R", "right"), ("T", "top"), ("U", "upstream"), ("D", "downstream"), ("B", "bottom"),
-    ))
-    examples = (
-        ("COVER", ("COVER",)), ("BASE", ("BASE",)), ("Block One", ("B1",)), ("Duct between blocks", ("BD", "DB")),
-        ("Block Two", ("B2",)), ("Rail", ("TX",)), ("BOX", ("BOX",)), ("Panel One", ("F1",)), ("Panel Two", ("F2",)),
-        ("Rear Bracket", ("HP",)), ("Front Bracket", ("HF",)), ("POST", ("POST",)), ("Inner Stand", ("HME",)), ("Outer Stand", ("HMP",)),
-        ("Outer Frame", ("NBP",)), ("Inner Frame", ("NBL",)), ("FRAME", ("SQ",)),
-    )
-    extra = {"Block One": FaceRule("downstream flange", "D", "21, 22, 24"),
-             "Panel One": FaceRule("left plate", "L", "12, 13, 17, 18")}
-    return NameRules(tuple(ObjectRule(name, symbols, (*faces, extra[name]) if name in extra else faces)
-                           for name, symbols in examples), PATTERN)
+    """An editable illustration of aliases and number ranges for a face."""
+    return NameRules((
+        ObjectRule("Frame", ("FR", "FRM"), (
+            FaceRule("left", "L"),
+            FaceRule("end", "D"),
+            FaceRule("end plate", "D", "21–24"),
+        )),
+        ObjectRule("Panel", ("PN",), (FaceRule("top", "T"),)),
+    ), PATTERN)

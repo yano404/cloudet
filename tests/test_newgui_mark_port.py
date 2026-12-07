@@ -44,7 +44,7 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     scans = host.scans_panel
     dock = host.markers_dock
     table = scans.mk_table
-    assert dock.windowTitle() == "MARKERS OF THIS SCAN"
+    assert dock.windowTitle() == "Markers of this scan"
     assert host.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
     assert host.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
     assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == list(MARKER_COLUMNS)
@@ -124,9 +124,9 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qap
     assert win.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
     assert win.frame_label.text() == "frame: the scan's own (as exported)"
     assert [a.text() for a in win.view_menu.actions() if a.isVisible() and not a.isSeparator()] == [
-        "Browser", "Face", "MARKERS OF THIS SCAN", "Reset layout",
+        "Browser", "Face", "Markers of this scan", "Reset layout",
     ]
-    assert win.mark_menu_actions[2].text() == "MARKERS OF THIS SCAN"
+    assert win.mark_menu_actions[2].text() == "Markers of this scan"
     assert host.markers_dock.close()
     win.mark_menu_actions[2].trigger()
     assert host.markers_dock.isVisible()

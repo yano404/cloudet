@@ -223,6 +223,7 @@ class SummaryPanel:
     # ------------------------------------------------------------------ the summary
 
     def fill(self) -> None:
+        from cloudet.objects.solutions import load_solutions
         from cloudet.registration.edge_exclusions import load_edge_exclusions
 
         win = self.win
@@ -233,7 +234,14 @@ class SummaryPanel:
             n = len(load_edge_exclusions(win.project_root))
         except (OSError, ValueError):
             n = 0
-        sol, w = summary_lines(doc, n)
+        record = None
+        if adjustment_id := (doc or {}).get("adjustment_id"):
+            try:
+                record = next((s for s in load_solutions(win.project_root)
+                               if s.extra.get("adjustment_id") == adjustment_id), None)
+            except (OSError, ValueError, KeyError):
+                pass
+        sol, w = summary_lines(doc, n, solution=record)
         pc = win.precheck_result
         sol_lines, sol_tip = sol
         self.cards["solution"].setText(f"<b>1 · SOLUTION</b> · {label}<br>" + "<br>".join(sol_lines))
@@ -259,7 +267,7 @@ class SummaryPanel:
         eligible = pc.cone_shift_positions if pc is not None else ()
         precheck_text = "" if pc is None else pc.summary()
         if pc is not None and pc.ok and win.settings.registration.cone_position_shifts:
-            precheck_text += " · M1: " + (", ".join(eligible) or "no eligible device position")
+            precheck_text += " · cones may shift at: " + (", ".join(eligible) or "no eligible device position")
         self.precheck_line.setText(precheck_text)
         self.sync_buttons()
 

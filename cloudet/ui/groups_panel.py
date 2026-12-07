@@ -167,6 +167,7 @@ def _fit_detail(fit: dict, kind: str) -> str:
 class GroupsPanel:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
+    use_wait_cursor = True
     _cyl_seed_points: tuple = ()
     _grid_thread: Any = None  # the one running _GridWorker, if any
     _grid_error: str = ""
@@ -734,7 +735,9 @@ class GroupsPanel:
             f"building spatial index ({len(job.points):,} pts, "
             f"cell={job.cell:.1f} mm) — please wait ..."
         )
-        QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
+        cursor = self.use_wait_cursor
+        if cursor:
+            QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         try:
             while not self._grid_ready(job) and self._grid_jobs.running is not None:
                 self.win.pump()  # delivers the worker's result
@@ -742,7 +745,8 @@ class GroupsPanel:
                 if thread is not None:
                     thread.wait(50)
         finally:
-            QApplication.restoreOverrideCursor()
+            if cursor:
+                QApplication.restoreOverrideCursor()
         if not self._grid_ready(job):
             raise RuntimeError(f"spatial index failed: {self._grid_error or 'cancelled'}")
         return self.win.grid

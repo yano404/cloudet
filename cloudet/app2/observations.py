@@ -133,13 +133,18 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
             status, switchable, note_editable = ("no scan at this position" if no_scan else "not in a position",
                                                   False, False)
         keys = (pid,) if pid else () if unassigned else position_ids(o.scan)
-        position = scans.position_name(keys[0]) if scans is not None and keys else ""
+        shown_scans = short_scan(o.scan)
+        if kind == "cone":
+            if keys and keys[0] and scans is not None:
+                shown_scans = ", ".join(s.id for s in scans.members(keys[0])) or "—"
+            else:
+                shown_scans = "—" if unassigned or (scans is not None and o.scan not in scans) else o.scan
         pair = pairs_by_marker.get(o.marker) if kind == "sticker" else None
         photo = pair.photo if pair else "—" if kind == "sticker" else ""
         if pair and pair.distance_mm is not None:
             photo += f" · {pair.distance_mm:.3g} mm"
         use = bool(o.use and not (no_scan or unassigned))
-        rows.append(ObsRow(kind, position if kind == "cone" and position else short_scan(o.scan), f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
+        rows.append(ObsRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
                            _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
                            note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
                            position_ids=keys, photogrammetry=photo))

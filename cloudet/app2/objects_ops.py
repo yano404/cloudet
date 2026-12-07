@@ -177,7 +177,8 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
 
         points = load_photogrammetry(root)
         photo = {p.name: p.xyz for p in points.points} if points is not None else {}
-        proposal = level_proposals(objs, photo, load_settings(root).rules, only=target).get(target)
+        settings = load_settings(root)
+        proposal = level_proposals(objs, photo, settings.rules, only=target, name_rules=settings.name_rules).get(target)
         if proposal is None:
             raise ValueError(f"{target}: no split is proposed")
         if value is not None and proposal != value:

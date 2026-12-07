@@ -257,7 +257,7 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.app2.name_rules_dialog import NameRulesDialog
     from cloudet.objects.model import load_objects
-    from cloudet.project.name_rules import example_name_rules
+    from support import instrument_name_rules
     from cloudet.project.store import CloudetSettings, save_settings
 
     w = window
@@ -265,7 +265,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     csv.write_text(VENDOR, encoding="utf-8")
     w.run_dialog = _accept()
     w.inputs.read_photogrammetry_file(csv)
-    save_settings(w.project_root, CloudetSettings(name_rules=example_name_rules()))
+    save_settings(w.project_root, CloudetSettings(name_rules=instrument_name_rules()))
     w.tabs.setCurrentWidget(w.objects_tab.page)
     w.objects_tab.create()
     dlg = w.name_rules_dialog

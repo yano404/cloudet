@@ -102,8 +102,8 @@ def test_the_tab_and_enter_markers_give_the_same_markers_json(tmp_path):
     st = load_reference_points(a)
     assert st.references.point("T1").observations[0].xyz == (1.0, 2.0, 3.5)
     assert st.references.point("T1").observations[0].source == "markers.json"
-    assert st.notes == ["T1 in scan_5: changed in markers.json after references.json was saved (Enter markers… in "
-                        "Mark?): taken from markers.json"]
+    assert st.notes == ["T1 in scan_5: changed in markers.json after references.json was saved "
+                        "taken from markers.json"]
 
 
 def test_every_row_is_checked_before_saving(tmp_path):

@@ -106,12 +106,12 @@ def load_reference_points(root: str | Path) -> ReferenceState:
         else:
             if ex is not None:
                 notes.append(f"{o.marker} in {o.scan}: changed in markers.json after references.json was saved "
-                             "(Enter markers… in Mark?): taken from markers.json")
+                             "taken from markers.json")
             obs = RefObservation(o.scan, o.xyz, _cov_of_sigma(o.sigma_mm), o.use, o.note,
                                  o.source or "markers.json", o.kind, o.position, o.position_id)
         point(o.marker).observations.append(obs)
     for (scan, name) in sorted(extras):
-        notes.append(f"{name} in {scan}: in references.json but not in markers.json (removed in Mark?): left out")
+        notes.append(f"{name} in {scan}: in references.json but not in markers.json left out")
     for p in saved.points if saved else ():
         if p.world is not None:
             point(p.name).world = p.world

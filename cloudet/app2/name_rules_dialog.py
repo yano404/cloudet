@@ -280,7 +280,7 @@ class NameRulesDialog(QDialog):
             parent = self._tree_row(self.tree, obj.name, ", ".join(obj.symbols), "", None)
             for face in obj.faces:
                 self._tree_row(parent, face.name, face.letter, face.numbers, "{face}")
-            parent.setExpanded(obj.name in ("Block One", "Panel One"))
+            parent.setExpanded(self.tree.topLevelItemCount() <= 2)
         self.refresh_context(self.photo_names, self.objects)
 
     def refresh_context(self, photo_names, objects):

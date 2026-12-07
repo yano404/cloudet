@@ -17,7 +17,7 @@ class PrecheckView(QWidget):
         super().__init__()
         self.win = win
         lay = QVBoxLayout(self)
-        self.head = QLabel("<b>Pre-check — before adjusting</b>")
+        self.head = QLabel("Run Pre-check to see how the scans are linked.")
         lay.addWidget(self.head)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["scan", "1σ µm (prior σ)", "change", "to the world", "linked to other scans by"])
@@ -62,7 +62,7 @@ class PrecheckView(QWidget):
         verdict = (f"✓ {len(pc.scans)} {unit} determined, Adjust can run" if pc.ok else
                    f"<span style='color:#b00020'>✗ Adjust stopped: {pc.reason}</span>")
         self.head.setText(f"<b>Pre-check</b> · 1σ with the prior σ (before VCE) · {verdict}")
-        self.foot.setText("M1 eligible positions: " + (", ".join(pc.cone_shift_positions) or "none")
+        self.foot.setText("Positions whose cones may shift: " + (", ".join(pc.cone_shift_positions) or "none")
                           if pc.ok and params.cone_position_shifts else "")
         self.head.setToolTip(f"uses: {used} · frame: {pc.reference}\n" + "1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "
                           "and settings with the prior σ (every weight scale 1, before VCE; nothing saved): it does not "
@@ -70,7 +70,7 @@ class PrecheckView(QWidget):
                           "Adjust (weights estimated) is in ② of the summary. Largest "
                           "first; no mark of \"weak\": the goal is judged on the measured quantities in Measure. Change: since the "
                           "Pre-check before (for other settings or inputs; empty: no change). "
-                          "Overlaps: their faces as R3 finds them (the ICP's thinned clouds), the 1σ along each face's "
+                          "Overlaps: faces found in the downsampled points used by ICP, the 1σ along each face's "
                           "normal and the weakest direction, as the adjustment weighs the overlap (δ included). Stickers "
                           "shared are not listed. Runs again when a setting or an input changes.")
         self.foot.setVisible(bool(self.foot.text()))

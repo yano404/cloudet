@@ -9,7 +9,7 @@ import pytest
 from cloudet.app2.objects_ops import apply_marker_rows, edit_objects, marker_rows
 from cloudet.app2.position_ops import edit_position
 from cloudet.objects.model import Objects, load_objects
-from cloudet.project.name_rules import example_name_rules
+from support import instrument_name_rules
 from cloudet.objects.position_migration import migrate_positions
 from cloudet.objects.solutions import input_versions
 from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
@@ -62,7 +62,7 @@ def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
 
 
 def test_layout_examples_and_unread_names():
-    rules = example_name_rules()
+    rules = instrument_name_rules()
     examples = {"ZBL1D21": ("Block One", "downstream flange", 21),
                 "ZBL1D25": ("Block One", "downstream", 25),
                 "ZPN1L17": ("Panel One", "left plate", 17)}
@@ -104,7 +104,7 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
     save_markers(tmp_path, obs)
     assert RuleValues().test_level(.005) == "suspect"
     assert RegistrationParams().min_blocks == 10 and RegistrationParams().min_inliers == 3000
-    settings = CloudetSettings(name_rules=example_name_rules())
+    settings = CloudetSettings(name_rules=instrument_name_rules())
     save_settings(tmp_path, replace(settings, rules=replace(settings.rules, strong_p=.006, same_plane_deg=5)))
     assert load_settings(tmp_path).rules.test_level(.005) == "strong"
     assert load_objects(tmp_path) == original and load_markers(tmp_path).observations == obs.observations
@@ -116,7 +116,7 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
     ("P[{num}].{face}+{sym}$", "P[21].D+B1$"),
 ])
 def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, pattern, point):
-    rules = replace(example_name_rules(), pattern=pattern)
+    rules = replace(instrument_name_rules(), pattern=pattern)
     save_settings(tmp_path, CloudetSettings(name_rules=rules))
     rules = load_settings(tmp_path).name_rules
     assert rules.pattern == pattern

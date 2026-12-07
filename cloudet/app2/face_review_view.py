@@ -20,7 +20,7 @@ class FaceReviewView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(1)
         row = QHBoxLayout()
-        self._heading = "Review"
+        self._heading = "Choose a face of an overlap in the Positions tab."
         self.head = QLabel(self._heading)
         self.head.setTextFormat(Qt.PlainText)
         self.head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -46,6 +46,8 @@ class FaceReviewView(QWidget):
         self.current = False  # what it shows is the current selection (else its dock says so, greyed)
         self.rows = []
         self._dock = None
+        for button in self.place.values():
+            button.setEnabled(False)
 
     def attach_dock(self, dock) -> None:
         """Use the old Review's arrangement for each dock position."""
@@ -88,6 +90,7 @@ class FaceReviewView(QWidget):
         self.face_index, self.placement, self.look = face_index, placement, look
         self.current = True
         for k, b in self.place.items():
+            b.setEnabled(True)
             b.setChecked(k == placement)
         f = named_faces(look.found)[face_index]
         Tt = self.win.transforms.get(look.target)

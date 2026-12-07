@@ -190,3 +190,21 @@ def merge_planes(
         offset_var_fit_mm2=float(max(var_fit, 0.0)),
         observations=tuple(registered),
     )
+
+
+def instrument_name_rules():
+    """Fixture for the instrument names used by the synthetic photogrammetry data."""
+    from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
+    faces = tuple(FaceRule(name, letter) for letter, name in (
+        ("L", "left"), ("R", "right"), ("T", "top"), ("U", "upstream"), ("D", "downstream"), ("B", "bottom"),
+    ))
+    examples = (
+        ("COVER", ("COVER",)), ("BASE", ("BASE",)), ("Block One", ("B1",)), ("Duct between blocks", ("BD", "DB")),
+        ("Block Two", ("B2",)), ("Rail", ("TX",)), ("BOX", ("BOX",)), ("Panel One", ("F1",)), ("Panel Two", ("F2",)),
+        ("Rear Bracket", ("HP",)), ("Front Bracket", ("HF",)), ("POST", ("POST",)), ("Inner Stand", ("HME",)), ("Outer Stand", ("HMP",)),
+        ("Outer Frame", ("NBP",)), ("Inner Frame", ("NBL",)), ("FRAME", ("SQ",)),
+    )
+    extra = {"Block One": FaceRule("downstream flange", "D", "21, 22, 24"),
+             "Panel One": FaceRule("left plate", "L", "12, 13, 17, 18")}
+    return NameRules(tuple(ObjectRule(name, symbols, (*faces, extra[name]) if name in extra else faces)
+                           for name, symbols in examples), PATTERN)

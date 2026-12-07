@@ -230,13 +230,13 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
 
 
 def uses_text(doc: dict) -> str:
-    """"cones · stickers · ICP · photo" of a solution's settings."""
-    p = doc.get("params") or {}
-    short = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "ICP", "use_photogrammetry": "photo"}
-    uses = [w for k, w in short.items() if p.get(k, True)]
-    if p.get("cone_position_shifts"):
-        uses.append("M1")
-    return " · ".join(uses) or "nothing"
+    """The observations used in the adjustment and whether it allowed cone shifts."""
+    from cloudet.registration.inputs import kinds_text
+
+    observations = kinds_text(doc)
+    if (doc.get("params") or {}).get("cone_position_shifts"):
+        return observations + " · cone shift"
+    return observations
 
 
 def left_out_text(doc: dict, sol: Solution | None = None) -> str:

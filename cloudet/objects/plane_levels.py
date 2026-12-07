@@ -58,7 +58,20 @@ def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None
     }
 
 
-def level_proposals(objects, photo, values, *, only=None):
+def _name_rule_evidence(proposal, names, rules):
+    if rules is None or not rules.configured:
+        return {}
+    by_face = {}
+    for name in names:
+        match, _ = rules.interpret(name)
+        if match is None or match.face_name is None or match.marker is None:
+            return {}
+        by_face.setdefault((match.object_name, match.face_name), []).append(name)
+    groups = sorted(sorted(points) for points in by_face.values())
+    return {"follows_name_rules": sorted(sorted(part) for part in proposal["parts"]) == groups}
+
+
+def level_proposals(objects, photo, values, *, only=None, name_rules=None):
     """Current suggestions, retaining saved decisions and the legacy proposal when coordinates are absent."""
     decided = {p["face"] for p in objects.proposals if p.get("status") != "proposed"}
     proposals = {}
@@ -68,9 +81,13 @@ def level_proposals(objects, photo, values, *, only=None):
         current = objects.proposal(face.id)
         if current is None and face.id in decided:
             continue
-        if all(name in photo for name in face.photo):
+        has_coordinates = all(name in photo for name in face.photo)
+        if has_coordinates:
             points = np.asarray([photo[name] for name in face.photo], float)
             current = propose_levels(face.id, face.photo, points, values=values)
         if current is not None:
+            current = {key: value for key, value in current.items()
+                       if key not in ("face_numbers", "follows_face_numbers", "follows_name_rules")}
+            current.update(_name_rule_evidence(current, face.photo, name_rules))
             proposals[face.id] = current
     return proposals

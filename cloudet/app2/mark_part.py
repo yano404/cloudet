@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.app2 import docks
 from cloudet.app2.button_colours import follow_button_colours
-from cloudet.app2.mark_display import MARK_SETTINGS_HELP, MarkDisplay
+from cloudet.app2.mark_display import MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
@@ -100,6 +100,8 @@ class _MarkFrame(FramePanel):
 
 
 class _MarkGroups(GroupsPanel):
+    use_wait_cursor = False
+
     def _save_all(self):
         scans = self.win.scans_panel
         if scans.export_pending and not scans.ms_dirty():
@@ -186,7 +188,7 @@ class _MarkScans(MultiScanPanel):
     def _build_markers_dock(self):
         super()._build_markers_dock()
         dock = self.win.markers_dock
-        dock.setWindowTitle("MARKERS OF THIS SCAN")
+        dock.setWindowTitle("Markers of this scan")
         self.mk_manual_btn.hide()
         self.mk_table.setToolTip("Double-click a sticker to open its scan and circle.")
         self.mk_export_btn.setToolTip(
@@ -500,6 +502,11 @@ class MarkWorkspace(WorkspacePanel):
 class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     """Provide the state and widgets the seven Mark panels use."""
 
+    use_wait_cursor = False
+
+    def _register_settings_help(self, widget, html):
+        widget.setToolTip(html)
+
     def __init__(self, outer):
         super().__init__(outer.pages, Qt.Widget)
         # QMainWindow adds Qt.Window even with a parent.
@@ -663,10 +670,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
                 self.uv_panel.uv_fit_circle_btn.setChecked(False)
             event.accept()
             return True
-        handled = super().eventFilter(watched, event)
-        if event.type() == QEvent.Leave and watched in self._settings_help_targets:
-            self.settings_help_label.setText(MARK_SETTINGS_HELP)
-        return handled
+        return super().eventFilter(watched, event)
 
     def confirm_leave(self, *, closing=False) -> bool:
         scans = self.scans_panel

@@ -9,8 +9,8 @@ The layout is kept in the user's settings (``layout_settings``; the tests point 
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QDockWidget, QMainWindow, QWidget
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtWidgets import QDockWidget, QMainWindow, QTabBar, QWidget
 
 __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
@@ -75,6 +75,8 @@ class DockSet:
         self.docks[name] = d
         self.titles[name] = title
         self.win.addDockWidget(Qt.BottomDockWidgetArea, d)
+        for signal in (d.visibilityChanged, d.dockLocationChanged, d.topLevelChanged):
+            signal.connect(self._schedule_tab_tooltips)
         return d
 
     def arrange(self, layout: dict) -> None:
@@ -94,6 +96,7 @@ class DockSet:
             if docks:
                 docks[0].raise_()
         self.apply_sizes(layout)
+        self._schedule_tab_tooltips()
 
     def apply_sizes(self, layout: dict) -> None:
         """The layout's dock sizes (taken only once the window is shown: called again then)."""
@@ -130,6 +133,7 @@ class DockSet:
         ok = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
         if ok:
             self.bring_back_lost()
+            self._schedule_tab_tooltips()
         return ok
 
     def bring_back_lost(self) -> None:
@@ -157,18 +161,25 @@ class DockSet:
         s.remove(KEY.format(workspace=workspace))
         s.sync()
 
+    def _schedule_tab_tooltips(self, *_):
+        QTimer.singleShot(0, self.win, self._tab_tooltips)
+
+    def _tab_tooltips(self):
+        tips = {dock.windowTitle(): dock.toolTip() for dock in self.docks.values()}
+        for bar in self.win.findChildren(QTabBar):
+            for i in range(bar.count()):
+                text = bar.tabText(i)
+                if text in tips:
+                    bar.setTabToolTip(i, tips[text])
+
     def mark(self, name: str, what: str = "", *, current: bool = True) -> None:
-        """Dock ``name``'s title: its own, what it shows, and — when that is not the current selection — said so,
-        the content greyed."""
-        d = self.docks[name]
-        title = self.titles[name] + (f" · {what}" if what else "")
-        if not current:
-            title += " (not the current selection)"
-        d.setWindowTitle(title)
-        if name in self.menu_titles:  # Qt gives the menu's action the new title: its own word kept
-            d.toggleViewAction().setText(self.menu_titles[name])
+        """Describe the pane on hover and gray out an earlier result."""
+        dock = self.docks[name]
+        note = "Earlier result. It does not match the current selection."
+        dock.setToolTip("\n".join(text for text in (what, "" if current else note) if text))
         self.contents[name].setEnabled(current)
-        d.setProperty("stale", not current)
+        dock.setProperty("stale", not current)
+        self._tab_tooltips()
 
     def raise_(self, name: str) -> None:
         """Dock ``name`` brought forward — in its own workspace only."""

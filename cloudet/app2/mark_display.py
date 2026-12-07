@@ -6,17 +6,28 @@ from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton
 
 from cloudet.app2.plot_settings import PlotSettings
 from cloudet.project.store import CloudetSettings, load_settings, save_settings_changes
-from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.settings_panel import SettingsPanel
 
-MARK_SETTINGS_HELP = SETTINGS_HELP_DEFAULT.replace(
-    "4. Press <b>Apply</b> to use changes; <b>Save as Default</b> keeps them.",
-    "4. Press <b>Apply</b> to use and save the changes in this project.")
+MARK_SETTINGS_HELP = """
+<div>
+<b>SETTINGS WORKFLOW</b>
+<p>
+1. Press <b>P</b> to test a pick with the current values.<br>
+2. Change Detection only when face extraction needs adjustment.<br>
+3. Change Display to improve view density or interaction speed.<br>
+4. Press <b>Apply</b> to use and save the changes in this project.
+</p>
+<span style='color: #777;'>Hover a setting for what it controls.</span>
+</div>
+"""
 
 __all__ = ["MarkDisplay"]
 
 
 class MarkDisplay(SettingsPanel):
+    use_wait_cursor = False
+    native_settings_tooltips = True
+
     def __init__(self, win):
         super().__init__(win)
         self.applied_form = None
@@ -106,7 +117,7 @@ class MarkDisplay(SettingsPanel):
             self.win._settings_help_targets.pop(old_label, None)
             old_label.hide()
             old_label.deleteLater()
-            tip = self.win._settings_help_targets.pop(control, "")
+            tip = self.win._settings_help_targets.pop(control, control.toolTip())
             control.removeEventFilter(self.win)
             control.setToolTip(tip)
             form.addRow(label, control)

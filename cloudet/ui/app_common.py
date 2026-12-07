@@ -76,6 +76,8 @@ class _InputGate(QObject):
 class AppCommonMixin(WindowState):
     """Status bar, error guard, settings help event filter."""
 
+    use_wait_cursor = True
+
     def _build_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel._save_all))
         QShortcut(QKeySequence("F"), self, self._unless_register(lambda: self.guard(self.groups_panel._fit_active)))
@@ -416,8 +418,9 @@ class AppCommonMixin(WindowState):
             self.status_now(BUSY_MESSAGE)
             QTimer.singleShot(0, self._resync_views)
             return False
+        cursor = busy and self.use_wait_cursor
         try:
-            if busy:
+            if cursor:
                 QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
                 with self._rendering_held():  # one render of the 3D view per action
@@ -427,8 +430,11 @@ class AppCommonMixin(WindowState):
                     # Input that arrived while the action ran (a second click
                     # on its button) is queued: drop it, as during the action's
                     # own pumps, so it never runs once the action is over.
-                    self.pump()
-                    QApplication.restoreOverrideCursor()
+                    try:
+                        self.pump()
+                    finally:
+                        if cursor:
+                            QApplication.restoreOverrideCursor()
         except UserError as e:
             self.status(str(e))
         except Exception as e:  # OSError: shown only (report_exception skips it)

@@ -29,12 +29,11 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.ui.errors import UserError
-from cloudet.app2.cone_shifts import cone_shift_summary
 
 __all__ = ["CompareView", "SolutionsTab"]
 
 ORANGE, GREY, RED = QColor("#b45309"), QColor(130, 130, 130), QColor("#b00020")
-HEADERS = ("Measure", "solution", "uses", "left out", "frame", "inputs")
+HEADERS = ("Measure", "solution", "inputs")
 NAME = 1  # the name's column
 
 
@@ -75,14 +74,11 @@ class SolutionsTab:
     def refresh(self, *, select: str | None = None) -> None:
         from cloudet.objects.solution_store import (
             IN_USE,
-            frame_text,
-            left_out_text,
             measure_solution,
             solution_doc,
             solution_label,
             solution_names,
             solution_stale,
-            uses_text,
         )
         from cloudet.objects.solutions import load_solutions
 
@@ -109,7 +105,7 @@ class SolutionsTab:
             try:
                 doc = solution_doc(root, sid)
             except (OSError, ValueError) as e:
-                it = QTreeWidgetItem(["", solution_label(sid, self.names), f"cannot be read: {e}", "", "", ""])
+                it = QTreeWidgetItem(["", solution_label(sid, self.names), f"cannot be read: {e}"])
                 it.setData(0, Qt.UserRole, sid)
                 t.addTopLevelItem(it)
                 self.items[sid] = it
@@ -119,8 +115,7 @@ class SolutionsTab:
             stale, changed = self._position_staleness(doc, stale, changed)
             inputs = ("⚠ " + ", ".join(changed)) if stale else ("—" if sol is None or sol.extra.get("inputs_unknown")
                                                                  else "✓")
-            it = QTreeWidgetItem(["", solution_label(sid, self.names), uses_text(doc), left_out_text(doc, sol),
-                                  frame_text(doc).replace(" fixed", ""), inputs])
+            it = QTreeWidgetItem(["", solution_label(sid, self.names), inputs])
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
             it.setFlags(it.flags() | Qt.ItemIsEditable)
@@ -131,7 +126,7 @@ class SolutionsTab:
                 f.setBold(True)
                 it.setFont(NAME, f)
             if stale:
-                it.setForeground(5, QBrush(ORANGE))
+                it.setForeground(2, QBrush(ORANGE))
             t.addTopLevelItem(it)
             self.items[sid] = it
         for b in self.measure_group.buttons():
@@ -185,44 +180,32 @@ class SolutionsTab:
 
     def card(self, sid) -> None:
         from cloudet.objects.solution_store import (
-            IN_USE,
-            frame_text,
-            left_out_text,
             measure_solution,
             solution_doc,
             solution_label,
             solution_stale,
-            uses_text,
         )
 
         win = self.win
         root = win.project_root
         doc = solution_doc(root, sid)
         sol = next((r for r in self.sols if r.id == sid), None)
-        p = doc.get("params") or {}
-        holds = [n for n, k in (("sticker normal", "hold_sticker_normal"), ("in face", "hold_sticker_tangent"),
-                                ("photogrammetry", "hold_photogrammetry")) if p.get(k)]
         used = measure_solution(root, self.sols) == sid
         stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
         stale, changed = self._position_staleness(doc, stale, changed)
         made = str((sol.created if sol else doc.get("created")) or "")[:16].replace("T", " ")
-        text = (f"<b>SOLUTION {solution_label(sid, self.names)}</b>" + (" · used by Measure" if used else "")
-                + f"<br>uses: {uses_text(doc)} · frame: {frame_text(doc)}"
-                + f"<br>left out: {left_out_text(doc, sol)}<br>inputs: "
-                + ("<span style='color:#b45309'>⚠ changed: " + ", ".join(changed) + "</span>" if stale else
-                   ("not known (made before solutions were recorded)"
-                    if sol is None or sol.extra.get("inputs_unknown") else "as it read them ✓")))
-        tip = f"made {made} · σ held: {', '.join(holds) or 'none'}"
-        shift_rows, shift_tip = cone_shift_summary(doc)
-        if shift_rows:
-            text += "<br>" + "<br>".join(map(escape, shift_rows))
-            tip += "\n" + shift_tip
+        inputs = ("<span style='color:#b45309'>⚠ changed: " + escape(", ".join(changed)) + "</span>" if stale else
+                  ("not known (made before solutions were recorded)"
+                   if sol is None or sol.extra.get("inputs_unknown") else "as it read them ✓"))
+        text = (f"<b>{escape(solution_label(sid, self.names))}</b> · "
+                f"{'used by Measure' if used else 'not used by Measure'}"
+                f"<br>inputs: {inputs}<br>created: {escape(made) if made else '—'}")
         buttons = []
         if win.can_compare() and not win.busy():
             buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
                             lambda: win.compare(), "What differs, how far each scan moved, whether what one leaves "
                                                    "out agrees with it"))
-        win.set_card(text, buttons, tip=tip)
+        win.set_card(text, buttons)
 
     def _position_staleness(self, doc, stale, changed):
         if not self.win.scans.matches_position_bindings(doc.get("device_positions")) and "scans" not in changed:
@@ -315,7 +298,7 @@ class CompareView(QWidget):
 
         self.win = win
         lay = QVBoxLayout(self)
-        self.head = QLabel("<b>Compare solutions</b>")
+        self.head = QLabel("Choose two solutions in the Solutions tab.")
         self.head.setWordWrap(True)
         lay.addWidget(self.head)
         row = QHBoxLayout()

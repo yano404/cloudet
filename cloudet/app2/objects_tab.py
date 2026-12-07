@@ -368,6 +368,8 @@ class ObjectsTab:
                 text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span>"
                 face_tip += "\ndistance from the largest level's plane: " + ", ".join(
                     f"{k} {v:+.1f}" for k, v in pr["distance_mm"].items())
+                if "follows_name_rules" in pr:
+                    face_tip += "\nFollows the project's face rules: " + ("yes" if pr["follows_name_rules"] else "no")
                 buttons += [("Split as proposed", lambda: self.edit("apply split", f.id, pr),
                              "Two (or more) faces, as the points' positions propose"),
                             ("Keep one face", lambda: self.edit("reject split", f.id, pr), "Turn the proposal down")]

@@ -3,6 +3,8 @@ and test are of) and the solution's state and weights lines the right-hand summa
 
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from cloudet.ui.errors import UserError
@@ -28,20 +30,20 @@ RED = QColor("#b00020")
 GREY = QColor(140, 140, 140)
 
 
-def summary_lines(doc: dict | None, n_excluded_recorded: int = 0) -> tuple[list[str], list[str]]:
+def summary_lines(doc: dict | None, n_excluded_recorded: int = 0, *, solution=None) -> tuple[list[str], list[str]]:
     """(① solution, ④ weights) lines of the registration in use."""
-    from cloudet.registration.inputs import kinds_text, reference_text
+    from cloudet.objects.solution_store import left_out_text, uses_text
+    from cloudet.registration.inputs import reference_text
 
     if not doc:
         return (["not adjusted yet"], ""), []
     vce = (doc.get("params") or {}).get("variance_components")
     left = doc.get("excluded_edges") or []
     out = [f"converged: {'yes' if doc.get('converged') else 'NO'} · weights: {'estimated (VCE)' if vce else 'as given'}",
-           f"uses: {kinds_text(doc)} · frame: {reference_text(doc)}"]
-    gone = [("overlap " + "–".join(s.replace("scan_", "") for s in e["scans"])) for e in left]
-    gone += [f"scan {s}" for s in doc.get("excluded_scans") or []]
-    if gone:
-        out.append("left out: " + ", ".join(gone))
+           f"uses: {escape(uses_text(doc))} · frame: {escape(reference_text(doc))}"]
+    gone = left_out_text(doc, solution)
+    if gone != "—":
+        out.append("left out: " + escape(gone))
     tip = (f"{doc.get('iterations', '?')} iterations"
            + (f"\noverlaps left out recorded now: {n_excluded_recorded} (Adjust again to use them)"
               if n_excluded_recorded != len(left) else ""))
@@ -68,7 +70,6 @@ class ObservationsTable:
         lay = QVBoxLayout(self.widget)
         lay.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel("<b>OBSERVATIONS</b>"))
         self.group = QButtonGroup(self.widget)
         self.filter_buttons = {}
         for text, kind in self.FILTERS:
@@ -86,7 +87,7 @@ class ObservationsTable:
         self.input_buttons = {}
         for label, kinds, fn, tip in (
                 ("Edit table…", ("cone", "photogrammetry"), self.edit_table,
-                 "The table of this kind (R1b): type, paste or read rows; each row checked before saving"),
+                 "Type, paste or read rows; each row checked before saving"),
                 ("Import…", ("cone",), lambda: self.win.inputs.import_cones(),
                  "A CSV / TSV of cones: with a scan column, probe values per scan (cones_import.csv as it is); "
                  "without, world coordinates (ID, X, Y, Z, σ)"),
@@ -161,12 +162,11 @@ class ObservationsTable:
         t.blockSignals(True)
         t.setSortingEnabled(False)
         t.setRowCount(len(self.rows))
-        for col in (10, 11):
-            t.setColumnHidden(col, self.kind not in (None, "sticker"))
+        t.setColumnHidden(10, self.kind not in (None, "cone", "sticker"))
+        t.setColumnHidden(11, self.kind not in (None, "sticker"))
         header = t.horizontalHeader()
         header.moveSection(header.visualIndex(10), 2)
         header.moveSection(header.visualIndex(11), 5)
-        t.horizontalHeaderItem(2).setText("position" if self.kind == "cone" else "scans")
         for i, r in enumerate(self.rows):
             use = QTableWidgetItem("")
             use.setData(Qt.UserRole + 1, r.key)

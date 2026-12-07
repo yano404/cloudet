@@ -234,7 +234,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
     w.solutions_tab.refresh()
     it = w.solutions_tab.items[other]
-    assert it.parent() is None and it.text(3) == "overlap a–c" and it.text(5) == "✓"  # the columns
+    assert it.parent() is None and it.text(2) == "✓"  # the columns
     assert w.solutions_tab.tree.headerItem().text(0) == "Measure" and w.solutions_tab.radios[""].isChecked()
     # two chosen: compared
     w.tabs.setCurrentWidget(w.solutions_tab.page)
@@ -295,12 +295,12 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert cv.chosen() == other_sid and w.view3d.focus["highlight"] == other_sid
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
     cv.align.setCurrentText("all scans")
-    assert "base and no a–c" in w.compare_dock.windowTitle() and "not the current" not in w.compare_dock.windowTitle()
+    assert "base and no a–c" in w.compare_dock.toolTip() and "does not match the current selection" not in w.compare_dock.toolTip()
     w.solutions_tab.tree.clearSelection()
     w.solutions_tab.items[other].setSelected(True)  # another pair chosen (other against the one in use)
-    assert "(not the current selection)" in w.compare_dock.windowTitle() and not w.compare_view.isEnabled()
+    assert "does not match the current selection" in w.compare_dock.toolTip() and not w.compare_view.isEnabled()
     w.solutions_tab.items[base].setSelected(True)
-    assert "not the current" not in w.compare_dock.windowTitle() and w.compare_view.isEnabled()
+    assert "does not match the current selection" not in w.compare_dock.toolTip() and w.compare_view.isEnabled()
     chosen = w.solutions_tab.chosen()
     # the Compare dock is seen from every tab: a row chosen there leaves another tab's 3D view and clicks alone
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -310,7 +310,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     assert w.solutions_tab.chosen() == chosen
     assert set(w.compare_pair()) == {base, other} and w.compare_view.isEnabled()
-    assert "not the current selection" not in w.compare_dock.windowTitle()
+    assert "does not match the current selection" not in w.compare_dock.toolTip()
     t.selectRow(0)
     assert "Compare" in (w.view3d.focus or {}).get("label", "") and w.view3d.on_pick == cv.picked
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
@@ -397,10 +397,10 @@ def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
     w.tabs.setCurrentWidget(w.solutions_tab.page)
-    assert "⚠" not in w.solutions_tab.items[rid].text(5)
+    assert "⚠" not in w.solutions_tab.items[rid].text(2)
     save_markers(w.project_root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
     w.solutions_tab.refresh()
-    assert w.solutions_tab.items[rid].text(5) == "⚠ markers"  # an input it read and does not record
+    assert w.solutions_tab.items[rid].text(2) == "⚠ markers"  # an input it read and does not record
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
@@ -690,7 +690,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     _wait(qapp, lambda: not w.jobs)
     fr = w.face_review
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
-    assert "face A of" in w.review_dock.windowTitle() and "not the current" not in w.review_dock.windowTitle()
+    assert "face A of" in w.review_dock.toolTip() and "does not match the current selection" not in w.review_dock.toolTip()
     assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
@@ -1058,7 +1058,7 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(adj
     st.tree.setCurrentItem(st.items[keys[1]])
     _wait(qapp, lambda: not w.jobs)
     assert w.view3d.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
-    assert "(not the current selection)" in w.review_dock.windowTitle() and "face A of" in w.review_dock.windowTitle()
+    assert "does not match the current selection" in w.review_dock.toolTip() and "face A of" in w.review_dock.toolTip()
     fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
     assert w.view3d.overlay_lines == []
 
@@ -1179,7 +1179,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     st.review_face(0, "joint")
     st.tree.setCurrentItem(st.items[keys[1]])
     _wait(qapp, lambda: not w.jobs, timeout=60)
-    assert not w.face_review.current and "not the current selection" in w.review_dock.windowTitle() \
+    assert not w.face_review.current and "does not match the current selection" in w.review_dock.toolTip() \
         or w.face_review.look is None
 
 
@@ -1198,7 +1198,7 @@ def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its
     w.set_workspace("mark")
     _wait(qapp, lambda: not w.jobs)
     assert not w.compare_dock.isVisibleTo(w)  # Register's dock: not shown in Mark
-    assert "(not the current selection)" in w.compare_dock.windowTitle()
+    assert "does not match the current selection" in w.compare_dock.toolTip()
     w.set_workspace("register")
 
 

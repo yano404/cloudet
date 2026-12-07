@@ -103,6 +103,8 @@ def _settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QF
 class SettingsPanel:
     """The settings form over ``win.settings`` (detection: PickParams; display: ViewSettings)."""
 
+    use_wait_cursor = True
+    native_settings_tooltips = False
     controls: tuple = ()  # every settings control (hover help, the dirty flag)
 
     def __init__(self, win):
@@ -644,7 +646,8 @@ class SettingsPanel:
             if help_text:
                 self.win._register_settings_help(w, help_text)
                 # Native Qt tooltips can appear on the wrong macOS display.
-                w.setToolTip("")
+                if not self.native_settings_tooltips:
+                    w.setToolTip("")
             if isinstance(w, (QDoubleSpinBox, QSpinBox)):
                 w.valueChanged.connect(lambda *_: self.win.set_settings_dirty(True))
             elif isinstance(w, QCheckBox):
@@ -719,7 +722,11 @@ class SettingsPanel:
             return summary
 
         if effects.refresh_display:
-            QApplication.setOverrideCursor(Qt.WaitCursor)
+            cursor = self.use_wait_cursor
+            if cursor:
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+            else:
+                self.win.status_now("Refreshing the display — please wait …")
             try:
                 backend = resolve_display_backend(
                     self.win.settings.view.display_downsample_backend
@@ -733,7 +740,8 @@ class SettingsPanel:
                 )
                 self.win.status(f"settings applied ({summary})")
             finally:
-                QApplication.restoreOverrideCursor()
+                if cursor:
+                    QApplication.restoreOverrideCursor()
             self.win.set_settings_dirty(False)
             return summary
 

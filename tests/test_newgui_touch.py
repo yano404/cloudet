@@ -113,15 +113,21 @@ def _press_card(qapp, w, reselect):
 
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
                                                                      monkeypatch):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QDialog, QPushButton
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar
 
     from cloudet.app2.window import NewWindow
     from cloudet.project.store import load_settings
 
+    def unexpected_cursor(*_):
+        pytest.fail("the new window requested a native override cursor")
+
+    monkeypatch.setattr(QApplication, "setOverrideCursor", unexpected_cursor)
+    monkeypatch.setattr(QApplication, "restoreOverrideCursor", unexpected_cursor)
     root = tmp_path / "p"
     shutil.copytree(walls_with_inputs, root)
     w = NewWindow(root)
+    w.show()  # use the dock tabs created by Qt on the offscreen platform
     w.raise_errors = False  # errors are collected (the box the user would see), not raised
     opened = []
 
@@ -139,6 +145,16 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.ask_open_file = lambda *a: ""
     w.ask_open_files = lambda *a: []
     _settle(qapp, w)
+    assert not load_settings(root).name_rules.configured
+    assert not w.objects_tab.create_btn.isEnabled()
+    assert w.table.rows
+    titles = {"Review", "Observations", "Pre-check", "Compare"}
+    assert {w.dockset.docks[key].windowTitle() for key in ("review", "observations", "precheck", "compare")} == titles
+    tabs = [bar for bar in w.findChildren(QTabBar)
+            if {bar.tabText(i) for i in range(bar.count())} == titles]
+    assert tabs and {"Positions tab", "Solutions tab"} <= {
+        hint for bar in tabs for i in range(bar.count()) for hint in ("Positions tab", "Solutions tab")
+        if hint in bar.tabToolTip(i)}
 
     def press_summary(skip=()):
         for label, b in list(w.summary.buttons.items()):
@@ -154,7 +170,10 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     if names_button.isVisibleTo(w):
         names_button.click()
         dlg = w.name_rules_dialog
+        from support import instrument_name_rules
+
         dlg.example_button.click()
+        dlg.fill(instrument_name_rules())
         dlg.apply_button.click()
         _settle(qapp, w)
     press_summary()  # Adjust, then Save … (accepted): a saved solution shown
@@ -178,6 +197,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
                     tree.setCurrentItem(hit)
             reselect()
             _settle(qapp, w)
+            if tab is w.solutions_tab:
+                text = w.card.text()
+                assert all(part not in text for part in ("uses:", "frame:", "left out:", "Cone shift"))
+                assert "inputs:" in text and "created:" in text and "used by Measure" in text
+                assert "uses:" in w.summary.solution.text()
             _press_card(qapp, w, reselect)
 
     scans = w.scans_tab
@@ -194,6 +218,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     scans.tree.setCurrentItem(scans.nodes[cone])
     _settle(qapp, w)
     assert "fixed frame" in scans.pose_label.text()
+    w.table.set_kind("cone")
+    row = next(i for i in range(w.table.table.rowCount()) if w.table.table.item(i, 1).text() == "cone")
+    assert w.table.table.item(row, 2).text() == "a"
+    assert w.table.table.item(row, 10).text() == "位置 1"
+    w.table.set_kind(None)
     scans.name_editor.setText("Position renamed on the card")
     scans.name_editor.editingFinished.emit()
     _settle(qapp, w)
@@ -207,6 +236,18 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     _settle(qapp, w)
     host = w.mark_host
     mark = host.settings_panel
+    scan_item = next(item for item in _items(host.tree)
+                     if (key := item.data(0, Qt.UserRole)) and key[0] == "scan" and key[1] != host.open_scan)
+    sid = scan_item.data(0, Qt.UserRole)[1]
+    host.tree.itemDoubleClicked.emit(scan_item, 0)
+    _settle(qapp, w)
+    assert host.open_scan == sid
+    host.groups_panel._ensure_grid()
+    help_text = host.settings_help_label.text()
+    assert "Hover a setting for what it controls." in help_text and mark.s_radius.toolTip()
+    for event in (QEvent.Enter, QEvent.FocusIn, QEvent.Leave, QEvent.FocusOut):
+        QApplication.sendEvent(mark.s_radius, QEvent(event))
+        assert host.settings_help_label.text() == help_text
     w.set_workspace("register")
     w.tabs.setCurrentWidget(w.register_settings.page)
     settings = w.register_settings
@@ -221,7 +262,9 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert host.settings_dirty_label.text() == "1 changed, not applied"
     settings_path = root / "settings.json"
     before_mark = json.loads(settings_path.read_text())
+    mark.s_voxel.setValue(mark.s_voxel.value() + 0.1)
     host.apply_btn.click()
+    _settle(qapp, w)
     after_mark = json.loads(settings_path.read_text())
     assert {k: v for k, v in after_mark.items() if k not in ("detection", "view")} == {
         k: v for k, v in before_mark.items() if k not in ("detection", "view")}

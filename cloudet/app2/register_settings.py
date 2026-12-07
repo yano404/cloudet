@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from cloudet.project.rules import RuleValues
@@ -13,27 +13,38 @@ from cloudet.ui.errors import UserError
 
 
 GROUPS = (
-    ("OBJECTS · PHOTOGRAMMETRY AND STICKERS", (
-        ("Pair a photogrammetry point with a sticker within", "r.photogrammetry_match_mm", "mm"),
-        ("Mark a pair ⚠ when it is farther than", "v.photo_near_mm", "mm"),
-        ("A sticker lies on a Mark plane within", "v.circle_plane_mm", "mm and", "v.circle_plane_deg", "°"),
-        ("Propose splitting a face into levels at least", "v.step_gap_mm"),
-        ("mm apart, each level within", "v.step_plane_mm", "mm thick;"),
-        ("levels parallel within", "v.step_parallel_deg", "°; a level on a line"),
-        ("within", "v.step_line_mm", "mm has no tilt"),
+    ("PHOTOGRAMMETRY POINTS AND STICKERS", (
+        ("Pair a point with a sticker within", "r.photogrammetry_match_mm", "mm"),
+        ("Mark the pair ⚠ when farther than", "v.photo_near_mm", "mm"),
     )),
-    ("ICP OVERLAPS", (
-        ("Propose using an overlap with at least", "r.min_blocks", "blocks and"),
-        ("", "r.min_inliers", "inlier points"),
+    ("A STICKER LIES ON A MARK PLANE WHEN", (
+        ("Distance to the plane within", "v.circle_plane_mm", "mm"),
+        ("Angle to the plane within", "v.circle_plane_deg", "°"),
     )),
-    ("TESTS", (
-        ("Flag a test p below", "v.suspect_p", "as suspect, below", "v.strong_p", "as strong"),
+    ("SPLIT A FACE INTO LEVELS WHEN", (
+        ("Levels apart by at least", "v.step_gap_mm", "mm"),
+        ("Each level thick within", "v.step_plane_mm", "mm"),
+        ("Levels parallel within", "v.step_parallel_deg", "°"),
+        ("A level on a line within (no tilt)", "v.step_line_mm", "mm"),
     )),
-    ("REVIEW", (
-        ("Treat planes of two scans as the same face within",),
-        ("", "v.same_plane_mm", "mm and", "v.same_plane_deg", "°"),
+    ("USE AN ICP OVERLAP FROM THE START WHEN", (
+        ("Blocks at least", "r.min_blocks", ""),
+        ("Inlier points at least", "r.min_inliers", ""),
+    )),
+    ("FLAG A TEST WHEN p IS BELOW", (
+        ("Suspect", "v.suspect_p", ""),
+        ("Strong", "v.strong_p", ""),
+    )),
+    ("REVIEW: SAME FACE IN TWO SCANS WHEN", (
+        ("Distance within", "v.same_plane_mm", "mm"),
+        ("Angle within", "v.same_plane_deg", "°"),
     )),
 )
+
+
+class _ProbabilityEditor(QDoubleSpinBox):
+    def textFromValue(self, value):  # noqa: N802 (Qt)
+        return super().textFromValue(value).rstrip("0").rstrip(self.locale().decimalPoint())
 
 
 class RegisterSettings:
@@ -55,14 +66,17 @@ class RegisterSettings:
             card.setObjectName("registerSettingsCard")
             card.setStyleSheet("QWidget#registerSettingsCard { background: #fff; border: 1px solid #ddd; "
                                "border-radius: 4px; }")
-            group = QVBoxLayout(card)
-            group.setContentsMargins(5, 4, 5, 4)
-            group.setSpacing(2)
+            group = QGridLayout(card)
+            group.setContentsMargins(6, 4, 6, 4)
+            group.setHorizontalSpacing(5)
+            group.setVerticalSpacing(2)
+            group.setColumnStretch(0, 1)
             heading = QLabel(title)
             heading.setObjectName("muted")
-            group.addWidget(heading)
-            for line in lines:
-                self._add_line(group, line)
+            heading.setWordWrap(True)
+            group.addWidget(heading, 0, 0, 1, 3)
+            for row, (label, token, unit) in enumerate(lines, 1):
+                self._add_row(group, row, label, token, unit)
             content.addWidget(card)
         caption = QLabel("Defaults shown on hover. Apply uses and saves the values. What you set by hand stays.")
         caption.setObjectName("muted")
@@ -90,29 +104,31 @@ class RegisterSettings:
         layout.addWidget(self.dirty)
         self.apply_btn.setEnabled(False)
 
-    def _add_line(self, layout, line):
-        row = QHBoxLayout()
-        row.setSpacing(3)
-        for text in line:
-            if text.startswith(("r.", "v.")):
-                section, key = text.split(".")
-                default = getattr(self.defaults[section], key)
-                editor = QDoubleSpinBox()
-                editor.setDecimals(0 if isinstance(default, int) else 6 if key.endswith("_p") else 3)
-                editor.setRange(0, 1 if key.endswith("_p") else 180 if key.endswith("_deg") else 10**8)
-                editor.setGroupSeparatorShown(False)
-                editor.setFixedWidth(64)
-                editor.setToolTip(f"Default: {default:g}")
-                editor.valueChanged.connect(self.changed)
-                self.editors[section, key] = editor
-                row.addWidget(editor)
-            elif text:
-                label = QLabel(text)
-                label.setWordWrap(True)
-                label.setMinimumWidth(0)
-                row.addWidget(label)
-        row.addStretch()
-        layout.addLayout(row)
+    def _add_row(self, grid, row, label, token, unit):
+        section, key = token.split(".")
+        default = getattr(self.defaults[section], key)
+        probability = key.endswith("_p")
+        editor = _ProbabilityEditor() if probability else QDoubleSpinBox()
+        editor.setDecimals(6 if probability else 1 if unit == "mm" else 0)
+        editor.setRange(0, 1 if probability else 180 if unit == "°" else 10**8)
+        editor.setSingleStep(0.001 if probability else 0.1 if unit == "mm" else 1)
+        editor.setGroupSeparatorShown(False)
+        editor.setAlignment(Qt.AlignRight)
+        editor.setFixedWidth(84)
+        tip = f"Default: {default:g}" + (f" {unit}" if unit else "")
+        editor.setToolTip(tip)
+        editor.setAccessibleName(label)
+        editor.valueChanged.connect(self.changed)
+        self.editors[section, key] = editor
+        name = QLabel(label)
+        name.setWordWrap(True)
+        name.setToolTip(tip)
+        name.setBuddy(editor)
+        units = QLabel(unit)
+        units.setFixedWidth(22)
+        grid.addWidget(name, row, 0)
+        grid.addWidget(editor, row, 1)
+        grid.addWidget(units, row, 2)
 
     def shown(self):
         if self.before is None or not any(self._changes().values()):
@@ -120,16 +136,18 @@ class RegisterSettings:
 
     def load(self, settings):
         self.before = settings
+        self.displayed = {}
         for (section, key), editor in self.editors.items():
             editor.blockSignals(True)
             editor.setValue(getattr(settings.registration if section == "r" else settings.rules, key))
             editor.blockSignals(False)
+            self.displayed[section, key] = editor.value()
         self.changed()
 
     def _changes(self):
         out = {"r": {}, "v": {}}
         for (section, key), editor in self.editors.items():
-            old = getattr(self.before.registration if section == "r" else self.before.rules, key)
+            old = self.displayed[section, key]
             value = int(editor.value()) if editor.decimals() == 0 else editor.value()
             if value != old:
                 out[section][key] = value
@@ -267,7 +285,7 @@ def settings_effects(root, scans, doc, before, after):
     messages = []
     old_reg, old_rules = before.registration, before.rules
     for _, lines in GROUPS:
-        for token in (part for line in lines for part in line if part.startswith(("r.", "v."))):
+        for _, token, _ in lines:
             section, key = token.split(".")
             prev, wanted = (old_reg, after.registration) if section == "r" else (old_rules, after.rules)
             was, value = getattr(prev, key), getattr(wanted, key)

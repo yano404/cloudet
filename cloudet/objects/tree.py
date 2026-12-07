@@ -80,6 +80,8 @@ def proposal_words(pr: dict, *, legacy=False) -> tuple[str, str]:
     tip = "; ".join(f"level at {lv['offset_mm']:+.1f} mm: {', '.join(lv['photo'])}" for lv in pr.get("levels", []))
     if legacy:
         tip += f". Follows the names' face numbers: {'yes' if pr.get('follows_face_numbers') else 'no'}."
+    elif "follows_name_rules" in pr:
+        tip += f". Follows the project's face rules: {'yes' if pr['follows_name_rules'] else 'no'}."
     tip += " A person applies a split (not here)." if legacy else ". A person applies a split."
     return text, tip
 
@@ -184,7 +186,7 @@ def load_objects_tree(root: str | Path, *, manual: bool = False) -> tuple[list[N
 
         settings = load_settings(root)
         opts.update(near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
-                    proposals=level_proposals(view.objects, view.photo, settings.rules))
+                    proposals=level_proposals(view.objects, view.photo, settings.rules, name_rules=settings.name_rules))
     if not manual:
         from cloudet.objects.legacy_view import decorate_migrated_face
 

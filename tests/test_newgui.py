@@ -334,7 +334,11 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     shown = {dlg.preview_table.item(i, 0).text(): dlg.preview_table.item(i, 1).text()
              for i in range(dlg.preview_table.rowCount())}
     assert all(shown[name] == "Rail › Rail bracket" for name in photos)
+    from support import instrument_name_rules
+
     dlg.example_button.click()
+    assert dlg.tree.topLevelItem(0).text(0) == "Frame"
+    dlg.fill(instrument_name_rules())
     dlg.apply_button.click()
     assert w.name_rules_dialog is None
     assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_root).name_rules.objects)
@@ -621,7 +625,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     d.move(300, 200)
     qapp.processEvents()
     ds.mark("compare", "base and other", current=False)  # what it shows follows the selection, floating or not
-    assert "(not the current selection)" in d.windowTitle() and not ds.contents["compare"].isEnabled()
+    assert d.windowTitle() == "Compare" and "does not match the current selection" in d.toolTip() and not ds.contents["compare"].isEnabled()
     w.reset_layout_action.trigger()  # Reset layout: back in the window
     qapp.processEvents()
     assert not d.isFloating() and w.dockWidgetArea(d) == Qt.BottomDockWidgetArea
@@ -684,10 +688,10 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
     from PySide6.QtWidgets import QDialog
 
     from cloudet.app2.name_rules_dialog import NameRulesDialog
-    from cloudet.project.name_rules import example_name_rules
+    from support import instrument_name_rules
     from cloudet.project.store import CloudetSettings
 
-    dlg = NameRulesDialog(None, CloudetSettings(name_rules=example_name_rules()),
+    dlg = NameRulesDialog(None, CloudetSettings(name_rules=instrument_name_rules()),
                           ["ZBL1D21", "ZBL1-D21"])
     assert dlg.preview_table.item(0, 1).text() == "Block One › downstream flange"
     dlg.pattern.setPlainText("Z-{face}{num}")
@@ -809,3 +813,20 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     )
     assert all(m in line for m, line in zip(expected, lines))
     assert not (tmp_path / "settings.json").exists()
+
+
+def test_level_names_use_only_the_projects_rules():
+    from cloudet.objects.model import Face, Objects
+    from cloudet.objects.plane_levels import level_proposals
+    from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
+    from cloudet.project.rules import RuleValues
+
+    sample = {name.replace("ZBL1", "ZAA"): xyz for name, xyz in _points().items() if name.startswith("ZBL1D")}
+    face = Face("D", "end", photo=tuple(sample))
+    objects = Objects(unassigned=[face])
+    assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues())["D"]
+    rule = NameRules((ObjectRule("Frame", ("AA",), (FaceRule("end", "D"),
+                                                   FaceRule("end plate", "D", "21–24"))),), PATTERN)
+    assert level_proposals(objects, sample, RuleValues(), name_rules=rule)["D"]["follows_name_rules"]
+    wrong_alias = NameRules((ObjectRule("Frame", ("BB",), (FaceRule("end", "D"),)),), PATTERN)
+    assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]

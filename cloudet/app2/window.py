@@ -226,8 +226,8 @@ class NewWindow(QMainWindow):
         self.precheck_view = PrecheckView(self)
         self.compare_view = CompareView(self)
         ds = self.dockset
-        ds.add("browser", "BROWSER", left)
-        ds.add("observations", "OBSERVATIONS", self.table.widget)
+        ds.add("browser", "Browser", left)
+        ds.add("observations", "Observations", self.table.widget)
         # The old window keeps this VTK dock open. Closing it in the new window
         # has crashed on macOS, so keep the same restriction here.
         self.review_dock = ds.add("review", "Review", self.face_review, scroll=False, closable=False)
@@ -237,9 +237,10 @@ class NewWindow(QMainWindow):
         self.register_right = QStackedWidget()
         self.register_right.addWidget(self.summary.widget)
         self.register_right.addWidget(self.scans_tab.position_card)
-        ds.add("registration", "REGISTRATION", self.register_right, scroll=False)
-        ds.mark("review", "choose a face of an overlap (Scans tab)")
-        ds.mark("compare", "choose two solutions (Solutions tab)")
+        ds.add("registration", "Registration", self.register_right, scroll=False)
+        ds.mark("review", "Choose a face of an overlap in the Positions tab.")
+        ds.mark("compare", "Choose two solutions in the Solutions tab.")
+        ds.mark("precheck", "Run Pre-check to see how the scans are linked.")
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
 
@@ -267,7 +268,7 @@ class NewWindow(QMainWindow):
         self.layout_separator = menu.addSeparator()
         self.mark_menu_actions = []
         self.reset_layout_action = menu.addAction("Reset layout")
-        self.reset_layout_action.setToolTip("Put the panes back as the layout design has them (this workspace's layout "
+        self.reset_layout_action.setToolTip("Restore the panes to the default layout (this workspace's layout "
                                             "forgotten)")
         self.reset_layout_action.triggered.connect(lambda: self.guard(self.reset_layout))
 
