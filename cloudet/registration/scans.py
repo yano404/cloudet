@@ -340,7 +340,7 @@ def scan_set_from_files(
     """Build a :class:`ScanSet` from point-cloud files (e.g. a file dialog).
 
     Ids come from the file names: when every name ends in a distinct number,
-    ``survey_upstream_surface_scan_12.ply`` becomes ``scan_12``; otherwise the
+    ``surface_scan_12.ply`` becomes ``scan_12``; otherwise the
     (sanitised) file stem is used. Files are ordered naturally (``scan_2``
     before ``scan_10``) unless ``sort=False``. With ``fixed_first`` the first
     scan is marked as the reference frame.

@@ -119,7 +119,7 @@ class AppCommonMixin(WindowState):
         )
 
     def _unless_register(self, fn):
-        """A group-editing key: nothing in Register (review-design §4.4: no group is made or changed there)."""
+        """A group-editing key: nothing in Register (Register does not create or change groups)."""
         def run():
             if self.workspace == "register":
                 return

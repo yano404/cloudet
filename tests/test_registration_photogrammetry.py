@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -85,7 +86,7 @@ def test_points_from_csv_text_with_sigmas_use_and_note():
 
 
 REAL_HEADER = "Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z"
-REAL_CSV = Path("/example/projects/survey/photogrammetry/photo_points.csv")
+EXAMPLE_CSV = os.environ.get("CLOUDET_TEST_PHOTOGRAMMETRY_CSV")
 
 
 def _real_like(n=80, header=REAL_HEADER, sep=","):
@@ -174,9 +175,10 @@ def test_the_old_forms_still_read():
     assert c.sigma_mm == 0.3
 
 
-@pytest.mark.skipif(not REAL_CSV.is_file(), reason="the delivered photogrammetry file is not mounted")
 def test_the_delivered_file_reads_as_it_is():
-    pts = read_photogrammetry_csv(REAL_CSV)
+    if not EXAMPLE_CSV or not Path(EXAMPLE_CSV).is_file():
+        pytest.skip("no example photogrammetry file was supplied")
+    pts = read_photogrammetry_csv(EXAMPLE_CSV)
     lines = describe_photogrammetry(pts, units="mm")
     # The file is updated as the survey goes on (80 points, then 90): check its form, not its count.
     assert len(pts) >= 80

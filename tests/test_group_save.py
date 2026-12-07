@@ -1,6 +1,6 @@
 """Saving groups without copying: new files under a new generation, group_<id>.json is the commit point.
 
-design notes Each group reads as its previous or its new
+Each group reads as its previous or its new
 state whatever step a save stops at; an exception while writing changes
 nothing; unchanged groups, unreadable groups and foreign files are not
 touched; leftovers of a stopped save are removed by the next save, never by

@@ -28,7 +28,7 @@ inputs) so coordinates of a few thousand mm do not mix rotation and
 translation badly. Results are returned in the exported frame:
 ``x_registered = transforms[s] @ x_exported``.
 
-Diagnostics follow ``design notes``: per-class normalized residuals and variance
+Diagnostics report per-class normalized residuals and variance
 factors (optionally re-weighted by variance component estimation), with one
 class per marker class (cones ``markers``, stickers ``markers:sticker``, …)
 and one for the edges; per-scan

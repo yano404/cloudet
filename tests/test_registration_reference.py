@@ -1,5 +1,5 @@
 """The reference of an adjustment (a fixed scan or the photogrammetry frame) and the leave-one-out
-test of every observation (design notes, v2.3 C and E)."""
+test of every observation."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Reduction across the scans of a multi-scan project, with 1σ (design notes).
+"""Reduction across the scans of a multi-scan project, with 1σ.
 
 A recipe face that names a scan (``"scan": id``) or several (``"scans": [...]``,
 one physical face seen by each) is read from that scan's groups of a phase
@@ -1369,7 +1369,7 @@ def suggest_face_merges(root: str | Path, phase: str = "measure", *, phases: tup
     merged by this; a person decides). The rule of ``evaluate-faces --estimate-delta``: normals within
     ``max_angle_deg``, ``max_gap_mm`` apart along the normal and, with ``require_overlap``, each centre
     within the other's extent; without it, one plane seen in places that do not overlap (as the
-    plane ties of open-decisions §3; then use a tighter angle and gap). ``phases``: the phases whose
+    non-overlapping plane ties; then use a tighter angle and gap). ``phases``: the phases whose
     planes are compared (default: ``phase``'s only; Mark's are "register"). Each candidate: the angle,
     the difference n_A · (c_B − c_A) (µm), the centres' distance, the overlap (the smaller fraction of
     one face's extent inside the other's) and the ratio of the difference to its predicted 1σ."""

@@ -4,8 +4,7 @@ into the faces they lie on; an overlap is written by those faces ("1 face (n ≈
 The ICP's points are found again from its result, not stored: the source's thinned points placed by the overlap's
 ICP transform, each with its nearest target point within ``overlap_mm`` (a correspondence) and kept when its
 point-to-plane distance is within the Tukey width (0.2 mm), the target's normals estimated within 5 mm — the last
-step of :func:`cloudet.registration.icp.pair_icp`. On the survey copy it gives the very counts and RMS the edge
-cache holds (8–11: 57573 correspondences, 40601 inliers, 81 µm).
+step of :func:`cloudet.registration.icp.pair_icp`. This reproduces the correspondence count and RMS stored in the edge cache.
 
 Their faces (newgui_4 part 7): 10 mm cells of those points; in each, a plane fitted on each scan's points of the
 cell alone, both planar (RMS ≤ 0.3 mm, at least 10 points) and facing the same way (10°); the cells grouped by

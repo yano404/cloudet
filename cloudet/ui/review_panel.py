@@ -1,4 +1,4 @@
-"""Register: the result of the registration seen (design notes §4).
+"""Register: the result of the registration seen.
 
 * The Browser, in Register, is a list of the project's scans (check, colour, name, position 1σ):
   the checked ones are drawn in the main 3D view in the registered frame (each scan's T applied; no
@@ -57,7 +57,7 @@ from cloudet.ui.workers import Worker
 
 WS = ("register", "measure")  # the workspaces that show every checked scan registered and pick faces on them
 PREFIX = "rv_"
-SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect (open-decisions §4)
+SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect
 FOCUS_HALF_MM = 80.0  # a Registration row's marker: the camera takes in this much around it
 _COLOUR_WORDS = {"#ea580c": "orange", "#c026d3": "purple", "#0f766e": "green"}
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)

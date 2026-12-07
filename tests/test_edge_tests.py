@@ -1,4 +1,4 @@
-"""The leave-one-out test of ICP edges (design notes): quick at Adjust (Baarda's
+"""The leave-one-out test of ICP edges: quick at Adjust (Baarda's
 group test of the edge's 6 numbers), exact at Check (the edge left out, adjusted again)."""
 
 from __future__ import annotations

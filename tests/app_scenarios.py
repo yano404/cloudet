@@ -2097,7 +2097,7 @@ def _pair_project(tmp: Path, dz_b: float = 0.4, lower: bool = False) -> Path:
 
 
 def review_register(tmp: Path) -> None:
-    """Register (review-design §4): the Browser is a scan list; checked scans are drawn in the registered
+    """Register: the Browser is a scan list; checked scans are drawn in the registered
     frame and nothing else; P picks a face (no group is made), < > step to another scan's face, each
     shown scan's gap comes with its sign from the camera; every scan's points (S's too) are drawn with
     their heights from the plane; the projection moves the section; row / column, ▲ ▼, band, bins, ×k

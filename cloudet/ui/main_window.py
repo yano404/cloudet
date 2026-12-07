@@ -151,7 +151,7 @@ class CloudetAppWindow(EditStateMixin, AppCommonMixin, QMainWindow):
         self._rebuild_status_default()
         self.frame_panel._refresh_frame_overlay()
         self.statusBar().showMessage(self._status_default)
-        # the 3D view follows its inputs from here on (design notes)
+        # the 3D view follows its inputs from here on
         self._view_prepare = self._prepare_view_inputs
         self._view_sync = self._sync_view_listeners
 

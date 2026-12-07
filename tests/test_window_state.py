@@ -383,7 +383,7 @@ def test_cancelled_close_touches_no_worker():
 
 def test_the_3d_view_is_drawn_by_its_listeners_only():
     """Owners of the view's inputs say they changed (win.view_inputs_changed); only the window's
-    listeners draw (design notes): no panel calls the render panel's drawing, and
+    listeners draw: no panel calls the render panel's drawing, and
     the overlays are drawn by their owner only."""
     import re
 

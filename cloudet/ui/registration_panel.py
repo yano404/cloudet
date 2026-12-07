@@ -3,7 +3,7 @@
 Top (always shown): the kinds of observation Adjust uses, the reference (a scan, or the
 photogrammetry frame), Compute edges / Adjust / Restore previous, and the last adjustment in one
 line (when, reference, kinds, scans left out, √VF per kind). Below, one tab per kind, each with
-its own settings and a table taking the rest of the height (design notes v2.3 A):
+its own settings and a table taking the rest of the height:
 
 1. Scans — the result per scan (links, how far Adjust moved it, its 1σ) and the observations tying it;
 2. Cones — each cone's residual per scan;

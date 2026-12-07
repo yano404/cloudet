@@ -1,4 +1,4 @@
-"""One picked face and the shown scans' points on it (design notes §8, v2.1; computation)."""
+"""One picked face and the shown scans' points on it."""
 
 from __future__ import annotations
 

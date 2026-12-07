@@ -11,16 +11,9 @@ results/
 *.pcd
 *.npz
 .DS_Store
-CLAUDE.md
 .env
 .env.*
 session.json
 *.npy
 vtk.log
 site/
-
-# Local working notes, logs and scripts (never committed)
-local-notes/
-
-# Local development settings
-.local-settings/

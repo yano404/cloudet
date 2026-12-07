@@ -1,4 +1,4 @@
-"""The Registration dock's tables as data (design notes, v2.3 A, B, E).
+"""The Registration dock's tables as data.
 
 Read only, GUI-independent: from the adjustment in use (``transforms.json``'s document), the
 markers, the photogrammetry points and their matches. One row per scan, per cone, per sticker

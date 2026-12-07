@@ -52,7 +52,7 @@ makes the new files reach the disk, renames each ``.json.tmp`` onto its json
 (a deletion: the json onto a ``.deleted``), makes the folder reach the disk,
 and only then removes the old files. No file is copied or linked, so a save
 costs what the changed groups cost. Whatever step it stops at, each group
-reads as before or as saved (design notes):
+reads as before or as saved:
 
 - an exception while writing removes what this save wrote: nothing changed;
 - an exception once committing has begun raises :class:`PartialCommit`,

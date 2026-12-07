@@ -1,5 +1,4 @@
-"""Register: how the surfaces of the shown scans lie against each other on one picked face
-(design notes §3, §4; v2.6: every scan alike).
+"""Register: how the surfaces of the shown scans lie against each other on one picked face, treating every scan alike.
 
 For a pick on the registered view (read only: source clouds, ``transforms.json``, ``covariance.npz``):
 

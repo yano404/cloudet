@@ -108,12 +108,12 @@ def test_resolve_cloud_path(tmp_path):
 
 def test_scan_set_from_files_numbered_natural_order(tmp_path):
     files = [
-        tmp_path / "ply" / f"survey_upstream_surface_scan_{n}.ply"
+        tmp_path / "ply" / f"survey_surface_scan_{n}.ply"
         for n in (10, 2, 1)
     ]
     ss = scan_set_from_files(tmp_path, files)
     assert ss.ids() == ["scan_1", "scan_2", "scan_10"]  # natural, not lexical
-    assert ss.scans[0].cloud == "ply/survey_upstream_surface_scan_1.ply"
+    assert ss.scans[0].cloud == "ply/survey_surface_scan_1.ply"
     assert [s.fixed for s in ss.scans] == [True, False, False]
     assert all(s.enabled for s in ss.scans)
 
@@ -165,7 +165,7 @@ from cloudet.registration.scans import _relative_cloud_path  # noqa: E402
 
 
 def test_relative_cloud_paths_resolve_on_windows():
-    proj = PureWindowsPath(r"D:\survey\20261118\cloudet_survey")
+    proj = PureWindowsPath(r"D:\survey\20261118\survey_project")
     for cloud in ("../ply/scan_5.ply", r"..\ply\scan_5.ply", "./../ply//scan_5.ply"):
         p = resolve_cloud_path(proj, Scan("scan_5", cloud), path_type=PureWindowsPath)
         assert isinstance(p, PureWindowsPath)
@@ -173,7 +173,7 @@ def test_relative_cloud_paths_resolve_on_windows():
 
 
 def test_a_path_written_on_windows_resolves_on_macos_and_linux(tmp_path):
-    proj = tmp_path / "cloudet_survey"
+    proj = tmp_path / "survey_project"
     proj.mkdir()
     (tmp_path / "ply").mkdir()
     (tmp_path / "ply" / "scan_5.ply").write_bytes(b"ply\n")
@@ -182,7 +182,7 @@ def test_a_path_written_on_windows_resolves_on_macos_and_linux(tmp_path):
 
 
 def test_absolute_cloud_paths_are_never_joined_to_the_project():
-    win = PureWindowsPath(r"D:\survey\cloudet_survey")
+    win = PureWindowsPath(r"D:\survey\survey_project")
     assert resolve_cloud_path(win, Scan("a", r"E:\ply\a.ply"), path_type=PureWindowsPath) == \
         PureWindowsPath(r"E:\ply\a.ply")
     assert resolve_cloud_path(win, Scan("a", "E:/ply/a.ply"), path_type=PureWindowsPath) == \
@@ -190,17 +190,17 @@ def test_absolute_cloud_paths_are_never_joined_to_the_project():
     assert resolve_cloud_path(win, Scan("a", r"\\server\share\a.ply"), path_type=PureWindowsPath) == \
         PureWindowsPath(r"\\server\share\a.ply")
     # a macOS absolute path read on Windows names that path (missing there), not D:\Volumes\...
-    p = resolve_cloud_path(win, Scan("a", "/media/scans/ply/a.ply"), path_type=PureWindowsPath)
-    assert "survey" not in str(p) and str(p).replace("\\", "/").endswith("/media/scans/ply/a.ply")
+    p = resolve_cloud_path(win, Scan("a", "/storage/clouds/ply/a.ply"), path_type=PureWindowsPath)
+    assert "survey" not in str(p) and str(p).replace("\\", "/").endswith("/storage/clouds/ply/a.ply")
     # and a Windows absolute path read on macOS is not put under the project either
-    p = resolve_cloud_path("/example/project", Scan("a", r"E:\ply\a.ply"))
+    p = resolve_cloud_path("/survey/projects/example", Scan("a", r"E:\ply\a.ply"))
     assert "proj" not in str(p)
 
 
 def test_scans_added_on_windows_are_written_with_forward_slashes():
-    proj = r"D:\survey\20261118\cloudet_survey"
+    proj = r"D:\survey\20261118\survey_project"
     assert _relative_cloud_path(proj, r"D:\survey\20261118\ply\scan_5.ply", pathmod=ntpath) == "../ply/scan_5.ply"
-    assert _relative_cloud_path(proj, r"D:\survey\20261118\cloudet_survey\ply\a.ply", pathmod=ntpath) == "ply/a.ply"
+    assert _relative_cloud_path(proj, r"D:\survey\20261118\survey_project\ply\a.ply", pathmod=ntpath) == "ply/a.ply"
     # another drive: no relative path exists, the absolute one is kept (forward slashes)
     assert _relative_cloud_path(proj, r"E:\ply\scan_5.ply", pathmod=ntpath) == "E:/ply/scan_5.ply"
 
@@ -210,11 +210,11 @@ def test_project_and_clouds_moved_together_still_resolve(tmp_path):
     a = tmp_path / "internal" / "20261118"
     (a / "ply").mkdir(parents=True)
     (a / "ply" / "scan_5.ply").write_bytes(b"ply\n")
-    save_scans(a / "cloudet_survey", scan_set_from_files(a / "cloudet_survey", [a / "ply" / "scan_5.ply"]))
-    assert json.loads(scans_path(a / "cloudet_survey").read_text())["scans"][0]["cloud"] == "../ply/scan_5.ply"
+    save_scans(a / "survey_project", scan_set_from_files(a / "survey_project", [a / "ply" / "scan_5.ply"]))
+    assert json.loads(scans_path(a / "survey_project").read_text())["scans"][0]["cloud"] == "../ply/scan_5.ply"
     b = tmp_path / "ssd" / "20261118"
     shutil.copytree(a, b)
     shutil.rmtree(a)
-    s = load_scans(b / "cloudet_survey").scans[0]
-    assert resolve_cloud_path(b / "cloudet_survey", s).is_file()
+    s = load_scans(b / "survey_project").scans[0]
+    assert resolve_cloud_path(b / "survey_project", s).is_file()
 

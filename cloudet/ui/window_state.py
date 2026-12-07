@@ -251,7 +251,7 @@ class WindowState:
             self.view_inputs_changed()
         return True
 
-    # -- the 3D view's inputs changed (design notes) ---------
+    # -- the 3D view's inputs changed ---------
     # The owners of what the view shows (cloud, view frame, display settings, solo, u-v, edit
     # state) say so here after writing; the window's listeners then make the view match.
     _view_prepare: Any = None  # makes derived data the listeners draw (display points); may pump

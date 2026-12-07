@@ -1,4 +1,4 @@
-"""Every kind of observation gives the same answer whatever the frame (design notes code review, item 2).
+"""Every kind of observation gives the same answer whatever the frame.
 
 For each kind — cones, stickers (normal and in-face parts, with the photogrammetry), ICP edges, the
 photogrammetry — the adjustment is made with another scan fixed, about another origin and, where it

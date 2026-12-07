@@ -1,4 +1,4 @@
-"""Reduction across scans with 1σ (design notes)."""
+"""Reduction across scans with 1σ."""
 
 from __future__ import annotations
 

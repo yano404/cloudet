@@ -1,6 +1,6 @@
 """Single source of truth for scan edit state (Qt-free).
 
-Contract (``design notes``):
+State ownership and update contract:
 
 - Edit state lives only in :class:`ProjectModel`. The open scan and closed
   scans share one representation (:class:`ScanDoc`).

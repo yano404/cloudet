@@ -99,7 +99,7 @@ class RenderPanel:
         self._display_jobs = OneAtATime(self._start_display_thread)
         self._display_thread = None
 
-    # -- the view made to match its inputs (design notes) ----------------
+    # -- the view made to match its inputs ----------------
     # Keys of what is drawn hold the inputs they were drawn from weakly (_ref): a cloud its
     # owner let go is freed even while a batched switch has not synced yet.
     _base_key: tuple | None = None

@@ -1,8 +1,8 @@
 """The photogrammetry's point names: Z + symbol + face direction + face number + marker number
 (photogrammetry/upstream_marker_name.pdf, page 2). ZTXU11: Rail (TX), upstream face (U), face 1, marker 1.
 
-The face number is not trusted to tell faces apart: in the survey survey it sometimes counts markers on one
-plane (ZPN1U11…ZPN1U21) and does not follow the two levels of Panel One's left plate; the levels are found from the
+The face number is not trusted to tell faces apart: it sometimes counts markers on one
+plane and does not reflect the levels of a stepped plate; the levels are found from the
 points (:func:`cloudet.objects.photo.step_proposals`) and a person confirms them.
 """
 

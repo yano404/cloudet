@@ -1,4 +1,4 @@
-"""Named faces of a multi-scan project: ``measure/faces.json`` (design notes §2, §5).
+"""Named faces of a multi-scan project: ``measure/faces.json``.
 
 Measure refers to the planes fitted in Mark (Register's groups, ``scans/<id>/groups``) instead of
 copying them; Measure's own groups (``measure/<id>/groups``) hold only faces Mark has not fitted.
@@ -284,7 +284,7 @@ def member_for(planes: dict, scan: str, phase: str, group: str, plane_index: int
 
 def compare_members(root: str | Path, faces: NamedFaces, name: str, planes: dict, *, params=None) -> list[dict]:
     """The planes of one name pairwise, in the registered frame: B's centre from A's plane along A's
-    normal, n_A · (c_B − c_A) (µm; as open-decisions §3), the angle, the predicted 1σ of that
+    normal, n_A · (c_B − c_A) (µm), the angle, the predicted 1σ of that
     distance (scan connection and plane fit, as evaluate-faces) and their ratio."""
     from cloudet.project.store import load_settings
     from cloudet.registration.propagate import PlaneObservation, load_pose_covariance, plane_pair_gap

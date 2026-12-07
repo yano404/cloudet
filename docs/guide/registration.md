@@ -126,7 +126,7 @@ xyz = face_xyz + h_dot * normal
   3 MAD dropped) to the
   points of the ring 1.3–2.1 R around the sticker, not the group's plane:
   the group's plane can be tilted against the face at the sticker, which
-  moved centres along the normal by up to 0.26 mm on the survey scans.
+  moved centres along the normal by up to 0.26 mm in one survey.
   `normal` is its normal.
 * **`face_xyz`**: the centre fitted from the rim, carried along the circle's
   normal onto the local face. The silver dot and the rim are taken as
@@ -144,7 +144,7 @@ fitted to the points within 1.5 mm of its radius and re-centred until it
 stops moving (the *finish*, `cloudet.core.circle.rim_fit_finish`). Each
 round refines the current circle, with no random sampling, so the finish
 settles on one centre and finishing it again moves nothing (a RANSAC each
-round cycled between centres up to 1 mm apart on 22 of 215 survey circles);
+round cycled between centres up to 1 mm apart on 22 of 215 circles in one survey);
 one that has not settled after 20 rounds is a failure, said with why. Only
 where it starts differs:
 
@@ -166,7 +166,7 @@ Rim fits made before the finish get it from **Measure marker points**
 
 Detect's step classification and the rim fit differ by 0.1–0.3 mm on the
 same sticker (as much as a sticker's noise, and neither agrees better
-across scans on the survey project), and photogrammetry must see one
+across scans in one survey), and photogrammetry must see one
 definition of the point, so the two are not mixed: Detect only finds the
 stickers, and each one it stores is a rim fit started at its centre
 (`rim_refit` records how far the rim fit moved from it; a candidate whose rim
@@ -241,7 +241,7 @@ stickers). They are the starting point of variance component estimation:
 the two parts are variance classes of their own (`markers:sticker:normal`,
 `markers:sticker:tangent`), estimated by default; `hold_sticker_normal` /
 `hold_sticker_tangent` (Registration dock, or `cloudet register
---hold-sticker-normal`) keep either as given. On the survey project
+--hold-sticker-normal`) keep either as given. In one survey
 (206 sticker observations, 25 stickers seen by several scans, with cones and
 ICP edges) they come out at 0.10 mm and 0.20 mm. The in-face noise is the
 larger: how the laser sees the sticker's step edge shifts its in-face

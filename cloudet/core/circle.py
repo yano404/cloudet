@@ -568,7 +568,7 @@ def rim_fit_finish(
     Each round refines the current circle (:func:`robust_fit_circle` with
     ``init``), with no random sampling: a RANSAC each round could pick
     another consensus when a few band points change and cycle between
-    centres (22 of 215 survey circles, up to 1 mm apart) instead of
+    centres (22 of 215 circles in one survey, up to 1 mm apart) instead of
     settling, so the result was wherever the rounds ran out and measuring
     again moved it.
 
