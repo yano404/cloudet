@@ -233,7 +233,7 @@ class FaceMarkers(QTableWidget):
         self.highlight.setPen(pg.mkPen("#286dcc", width=3))
         self.highlight.setZValue(20)
         self.highlight.hide()
-        self.host._uv_plot.addItem(self.highlight, ignoreBounds=True)
+        self.host.face_map_plot.addItem(self.highlight, ignoreBounds=True)
 
     def sizeHint(self):  # noqa: N802 (Qt)
         return QSize(320, self.maximumHeight())
@@ -264,7 +264,7 @@ class FaceMarkers(QTableWidget):
     def _face_row_capacity(self):
         # Reserve the source face's table space while a region refit is shown.
         # The rows shown still belong to the active plane.
-        target = self.panel._uv_target()
+        target = self.panel.current_target()
         if isinstance(target, str) or target[2] != "plane":
             return 0
         group, plane, _ = target
@@ -285,8 +285,8 @@ class FaceMarkers(QTableWidget):
 
     def _current_markers(self):
         host = self.host
-        view = host._uv_view
-        if view is None or view.get("kind") != "plane" or not self.panel._uv_current:
+        view = host.face_map_data
+        if view is None or view.get("kind") != "plane" or not self.panel.has_current_map:
             return None, ()
         group = host.active_group()
         plane = self.panel.active_plane_entry()
@@ -297,7 +297,7 @@ class FaceMarkers(QTableWidget):
             return None, ()
         gid, pi = group["id"], int(plane.get("plane_index", 0))
         face = host.open_scan, gid, pi
-        scan_rows = (host.scans_panel._mk_rows or ((), None))[0]
+        scan_rows = host.scans_panel.marker_rows
         by_circle = {r.circle_index: r for r in scan_rows if r.scan == face[0] and r.group_id == gid}
         result = []
         for circle in group["fit"].get("circles") or ():
@@ -323,7 +323,7 @@ class FaceMarkers(QTableWidget):
 
     def refresh(self):
         face, markers = self._current_markers()
-        selected = self.host._active_circle_index if self.host._tree_focus == "circle" else None
+        selected = self.host.active_circle_for_face
         self.highlight.hide()
         with QSignalBlocker(self):
             request = self._view_request(face, markers) if markers else None
@@ -530,19 +530,19 @@ class FaceMarkers(QTableWidget):
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.host.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.host.guard(lambda: self.host.groups_panel._delete_circles(targets), busy=False)
+            self.host.guard(lambda: self.host.groups_panel.delete_circles(targets), busy=False)
 
     def _select_circle(self, index):
         if self.face is None:
             return
-        if self.host._tree_focus == "circle" and self.host._active_circle_index == index:
+        if self.host.active_circle_for_face == index:
             return
         self.host.guard(lambda: self.host.model.select(self.face[1], "circle", index), busy=False)
 
     def choose_at(self, u, v):
         if not self.markers:
             return False
-        view = self.host._uv_plot.getViewBox()
+        view = self.host.face_map_plot.getViewBox()
         padding = 4 * max(view.viewPixelSize())
         marker = min(self.markers, key=lambda m: hypot(u - m.u, v - m.v))
         if hypot(u - marker.u, v - marker.v) > marker.radius + padding:
@@ -555,6 +555,6 @@ class FaceMarkers(QTableWidget):
 
         def rename_current():
             if self.face == face and face is not None and not self.host.closed:
-                self.host.guard(lambda: self.host.groups_panel._rename_circle(text, face[1], index), busy=False)
+                self.host.guard(lambda: self.host.groups_panel.rename_circle(text, face[1], index), busy=False)
 
         QTimer.singleShot(0, self, rename_current)

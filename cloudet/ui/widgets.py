@@ -196,7 +196,7 @@ def make_collapsible_card(
     outer.setContentsMargins(10, 8, 10, 8)
     outer.setSpacing(6)
 
-    toggle = QToolButton()
+    toggle = QToolButton(card)
     toggle.setObjectName("sectionTitle")
     toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
     toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
@@ -208,7 +208,7 @@ def make_collapsible_card(
     toggle.setToolTip("Click to expand or collapse this section.")
     card._section_toggle = toggle  # noqa: SLF001 — callers update the heading
 
-    body = QWidget()
+    body = QWidget(card)
     body_lay = QVBoxLayout(body)
     body_lay.setContentsMargins(0, 0, 0, 0)
     body_lay.setSpacing(6)

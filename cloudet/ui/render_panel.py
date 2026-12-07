@@ -178,6 +178,13 @@ class RenderPanel:
         self._box_key = key
         return True
 
+    def reset_plane_box(self):
+        self._clear_active_plane_bbox()
+        self._box_key = None
+
+    def finish_background(self):
+        self._finish_background()
+
     def _clear_active_plane_bbox(self):
         self.win.plotter.remove_actor("active_plane_bbox", render=False)
         self.win.plotter.remove_actor("active_cylinder_overlay", render=False)

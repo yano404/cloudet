@@ -41,7 +41,7 @@ from cloudet.ui.uv_plot import UVSelectViewBox, rdbu_r_colormap
 from cloudet.ui.widgets import UI_STYLE, make_collapsible_card
 
 
-class _Same:
+class SameObject:
     """Part of a key: equal to another only while both refer to one live object (``is``)."""
 
     __slots__ = ("_ref",)
@@ -53,7 +53,7 @@ class _Same:
             self._ref = lambda obj=obj: obj
 
     def __eq__(self, other) -> bool:
-        if not isinstance(other, _Same):
+        if not isinstance(other, SameObject):
             return NotImplemented
         a = self._ref()
         return a is not None and a is other._ref()
@@ -61,9 +61,9 @@ class _Same:
     __hash__ = None
 
 
-_PLANE_NO_MAP = "Not enough inliers for residual plots."
+PLANE_NO_MAP = "Not enough inliers for residual plots."
 _CYLINDER_NO_MAP = "Not enough inliers for cylinder residual map."
-_NO_CLOUD = "Open the scan's cloud to see residuals."
+NO_CLOUD = "Open the scan's cloud to see residuals."
 # what a map's computation replaces; its u-v axes (uv_basis) are an input too, kept until a new map
 # replaces them (a selection rectangle and a locked refit basis are in those axes)
 _UV_DERIVED_KEYS = ("uv", "uv_local_idx", "residual_hist", "uv_samples", "uv_none", "uv_key")
@@ -91,6 +91,39 @@ class UvPanel:
     uv_meta_label = None
     uv_range_spin = None
     uv_refit_btn = None
+
+    @property
+    def plot_widget(self):
+        return self._uv_glw
+
+    @property
+    def histogram_plot(self):
+        return self._hist_plot
+
+    @property
+    def has_current_map(self):
+        return bool(self._uv_current)
+
+    def current_target(self):
+        return self._uv_target()
+
+    def map_key(self, group, entry, kind):
+        return self._uv_key(group, entry, kind)
+
+    def map_state(self, group, entry, kind):
+        return self._uv_state(group, entry, kind)
+
+    def map_computation(self, group, entry, kind):
+        return self._uv_computation(group, entry, kind)
+
+    def store_map(self, entry, key, data, reason=None):
+        if reason is None:
+            self._store_uv(entry, key, data)
+        else:
+            self._store_uv(entry, key, data, reason)
+
+    def build_uv_dock(self):
+        self._build_uv_dock()
 
     def __init__(self, win):
         self.win = win  # the main window: shared state and services
@@ -412,7 +445,7 @@ class UvPanel:
         the display settings, the open cloud (by identity) and the group's size. Scalars and
         references only: cheap enough for every redraw."""
         n = len(g.get("indices", [])) if g is not None else 0
-        cloud = _Same(self.win.full_points)
+        cloud = SameObject(self.win.full_points)
         bin_mm = float(self._uv_bin_mm_value())
         if kind == "cylinder":
             return ("cylinder", bin_mm, float(self._cylinder_vlim_mm(entry)), cloud, n)
@@ -490,11 +523,11 @@ class UvPanel:
         if state == "none":
             return None
         key = self._uv_key(g, entry, kind)
-        no_map = _CYLINDER_NO_MAP if kind == "cylinder" else _PLANE_NO_MAP
+        no_map = _CYLINDER_NO_MAP if kind == "cylinder" else PLANE_NO_MAP
         try:
             fn = self._uv_computation(g, entry, kind)
             if fn is None:
-                self._store_uv(entry, key, None, _NO_CLOUD)
+                self._store_uv(entry, key, None, NO_CLOUD)
                 return None
             data = self.win.compute_with_pump(fn)
         except ValueError:  # too few points for a map

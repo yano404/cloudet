@@ -195,10 +195,7 @@ class EmbeddedReview(ReviewPanel):
         self.to_world = to_world
         self.title = title
         self.focus = None
-        self._zoom_camera_set = False
-        self._set_face(face, gaps)
-        self.cross_u, self.cross_v = self._through(face, face.seed)
-        self._show()
+        self.present_face(face, gaps)
 
     def section_lines(self) -> list:
         """The two sections' lines on the face, in the registered frame: [(points along u at v = cross_v),

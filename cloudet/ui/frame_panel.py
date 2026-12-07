@@ -94,8 +94,12 @@ class FramePanel:
         frame_lay.addWidget(frame_hint)
         lay.addWidget(frame_card)
 
-    def __init__(self, win):
+    def __init__(self, win, *, show_frame_overlay=True):
+        self.show_frame_overlay = show_frame_overlay
         self.win = win  # the main window: shared state and services
+
+    def install_axes(self):
+        self._axes_widget = self.win.plotter.add_axes()
 
     def _frame_yaw_kind(self) -> str:
         if self.win.rd_frame_yaw_kind is None:
@@ -240,7 +244,7 @@ class FramePanel:
 
     def _refresh_frame_overlay(self) -> None:
         """Draw the current frame name under the orientation axes."""
-        if self.win.plotter is None:
+        if not self.show_frame_overlay or self.win.plotter is None:
             return
         text = self.win._frame_status_text()
         try:

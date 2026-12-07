@@ -26,7 +26,7 @@ from cloudet.registration.markers import markers_path
 from cloudet.registration.multiscan import sticker_table
 from cloudet.registration.sticker_export import pending_export_message, pending_path, pending_scans, save_pending_scans
 from cloudet.registration.scans import ScanSet, load_scans
-from cloudet.ui.app_common import AppCommonMixin, _InputGate
+from cloudet.ui.app_common import AppCommonMixin, InputGate
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.errors import UserError
 from cloudet.ui.frame_panel import FramePanel
@@ -94,38 +94,16 @@ class _ProjectListener:
     sync_project = _ignore
 
 
-class _MarkFrame(FramePanel):
-    def _refresh_frame_overlay(self) -> None:
-        """The workspace header names the coordinate frame."""
-
-
 class _MarkGroups(GroupsPanel):
     use_wait_cursor = False
 
-    def _grid_from_cache(self, job):
-        self.win.status_now("Checking for a cached spatial index …")
-        return super()._grid_from_cache(job)
-
-    def _save_all(self):
-        scans = self.win.scans_panel
-        if scans.export_pending and not scans.ms_dirty():
-            # A retry uses the groups already committed to disk.
-            scans.ms_save_all_scans()
-            return
-        super()._save_all()
-
     def reset_scan_view(self):
         super().reset_scan_view()
-        self._pick_layers = []
-        self._pick_layer_i = 0
-        self._update_depth_controls()
-        self._clear_cylinder_seeds(silent=True)
+        self.reset_pick_tools()
         host = self.win
-        host.feature_panel._clear_feature_candidates()
-        host.feature_panel._feat_cloud_cache = None
+        host.feature_panel.reset_cloud_candidates()
         host.uv_panel.uv_fit_circle_btn.setChecked(False)
-        host.render_panel._clear_active_plane_bbox()
-        host.render_panel._box_key = None
+        host.render_panel.reset_plane_box()
 
 
 class _MarkScans(MultiScanPanel):
@@ -315,7 +293,7 @@ class _FacePane(QWidget):
     def __init__(self, panel, controls):
         super().__init__()
         body = controls.layout()
-        plot, caption = panel._uv_glw, panel.uv_meta_label
+        plot, caption = panel.plot_widget, panel.uv_meta_label
         body.removeWidget(plot)
         body.removeWidget(caption)
         controls.findChild(QLabel, "sectionTitle").hide()
@@ -334,11 +312,11 @@ class _FacePane(QWidget):
         controls.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         plot.setMinimumHeight(self._PLOTS_MIN_HEIGHT)
         plot.setMinimumWidth(230)
-        panel.win._uv_plot.getViewBox().setMinimumHeight(120)
-        panel._hist_plot.getViewBox().setMinimumHeight(15)
+        panel.win.face_map_plot.getViewBox().setMinimumHeight(120)
+        panel.histogram_plot.getViewBox().setMinimumHeight(15)
         tick_font = QFont(plot.font())
         tick_font.setPixelSize(11)
-        for item in (panel.win._uv_plot, panel._hist_plot):
+        for item in (panel.win.face_map_plot, panel.histogram_plot):
             axis = item.getAxis("bottom")
             axis.label.document().setDocumentMargin(0)
             axis.setStyle(tickFont=tick_font, tickTextHeight=13, autoExpandTextSpace=False,
@@ -411,15 +389,15 @@ class MarkWorkspace(WorkspacePanel):
         return self.win.browser_dock, self.win.uv_dock, self.win.markers_dock
 
     def _build_workspace_chrome(self) -> None:
-        self._name_docks()
-        self._build_browser_dock()
+        self.name_docks()
+        self.build_browser_dock()
         for dock in self.docks:
             # The Face and Markers docks contain Qt plots and tables. The
             # native VTK view is in the centre and stays there when they close.
             dock.setFeatures(dock.features() | QDockWidget.DockWidgetClosable)
         face = self.win.uv_dock
         panel = self.win.uv_panel
-        if panel._uv_glw is not None:
+        if panel.plot_widget is not None:
             controls = face.widget()
             face.setWidget(_FacePane(panel, controls))
             face.dockLocationChanged.connect(panel.display_settings.popup.hide)
@@ -462,7 +440,7 @@ class MarkWorkspace(WorkspacePanel):
         """Size or restore the docks once Qt has placed the newly shown page."""
         win = self.win
         QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
-        if restore and self._ws_restore_layout(WS_MARK):
+        if restore and self.restore_workspace_layout(WS_MARK):
             self.bring_back_lost()
             win.layout().activate()
             # A layout saved on another screen can crowd out the 3D pane.
@@ -523,14 +501,17 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         # the VTK interactor creates its native surface in its constructor.
         outer = self.outer
         self.workspace = WS_MARK
-        self._input_gate = _InputGate(outer)
+        self._input_gate = InputGate(outer)
         self._project_menubar = QMenuBar(self)
         self._project_menubar.setNativeMenuBar(False)
         self._project_menubar.hide()
-        self.groups_panel = _MarkGroups(self)
+        self.groups_panel = _MarkGroups(
+            self, on_grid_cache_read=lambda: self.status_now("Checking for a cached spatial index …"),
+            save_pending_export=self._save_pending_sticker_export,
+        )
         self.settings_panel = MarkDisplay(self)
         self.render_panel = RenderPanel(self)
-        self.frame_panel = _MarkFrame(self)
+        self.frame_panel = FramePanel(self, show_frame_overlay=False)
         self.uv_panel = MarkFace(self)
         self.feature_panel = MarkFeatures(self)
         self.scans_panel = _MarkScans(self)
@@ -545,7 +526,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.workspace_panel = MarkWorkspace(self)
 
         self.project_root = outer.project_root
-        self._set_work_dir(self.project_root)
+        self.set_work_dir(self.project_root)
         self.scans = load_scans(self.project_root) or ScanSet()
         self.settings = load_settings(self.project_dir, warn=self.status)
         set_default_backend(self.settings.detection.compute_backend)
@@ -563,41 +544,41 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         self.plotter = make_embedded_vtk_view(central)
         render_while_visible(self.plotter)
-        self._install_render_hold()
+        self.install_render_hold()
         plot_header = QWidget()
         layout.addWidget(plot_header)
         layout.addWidget(self.plotter, 1)
         self.plotter.set_background("white")
-        self.frame_panel._axes_widget = self.plotter.add_axes()
+        self.frame_panel.install_axes()
         self.plotter.enable_point_picking(
-            callback=self.groups_panel._on_pick,
+            callback=self.groups_panel.pick_point,
             show_message=False,
             use_picker=True,
             show_point=False,
             tolerance=0.01,
         )
 
-        self.groups_panel._build_dock()
+        self.groups_panel.build_dock()
         self.settings_panel.move_point_sizes(plot_header)
-        self.uv_panel._build_uv_dock()
-        uv = self.uv_panel._uv_glw
+        self.uv_panel.build_uv_dock()
+        uv = self.uv_panel.plot_widget
         self._face_key_targets = (uv, uv.viewport()) if uv is not None else ()
         for widget in self._face_key_targets:
             widget.installEventFilter(self)
-        self.scans_panel._build_markers_dock()
-        self.workspace_panel._build_workspace_chrome()
+        self.scans_panel.build_markers_dock()
+        self.workspace_panel.build_workspace_chrome()
         follow_button_colours(self, writes=(
             self.save_all_btn, self.scans_panel.mk_export_btn, self.apply_btn))
         self.rd_tree = QTreeWidget(self)
         self.rd_tree.hide()
-        self._build_shortcuts()
+        self.build_shortcuts()
         # Qt resolves WindowShortcut against the outer top-level window.
         self.shortcuts = self.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly)
         for shortcut in self.shortcuts:
             shortcut.setParent(outer)
         self._cylinder_escape = next(s for s in self.shortcuts if s.key() == QKeySequence(Qt.Key_Escape))
         QApplication.instance().focusChanged.connect(self._focus_changed)
-        self._rebuild_status_default()
+        self.refresh_status_default()
         self._view_prepare = self._prepare_view_inputs
         self._view_sync = self._sync_view_listeners
 
@@ -609,20 +590,20 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     def start_project(self) -> None:
         self.status(self._status_default)
         manifest = load_manifest(self.project_dir) or {}
-        self._set_cloud_source(manifest.get("source", {}).get("path", ""))
-        self._update_source_meta()
+        self.set_cloud_source(manifest.get("source", {}).get("path", ""))
+        self.refresh_source_metadata()
         self.scans_panel.ms_setup(self.project_dir)
         self.groups_panel.update_project_labels()
         self.signals.notify(self.signals.project_changed)
 
     def _prepare_view_inputs(self) -> None:
         if not self.closed and len(self.full_points) and self.base_display_xyz is None:
-            self.groups_panel._ensure_base_display_xyz()
+            self.groups_panel.prepare_display_points()
 
     def _sync_view_listeners(self) -> None:
         if self.closed:
             return  # a queued display result can arrive after the VTK view has closed
-        with self._rendering_held():
+        with self.rendering_held():
             self.render_panel.sync_view()
             self.scans_panel.sync_overlays()
 
@@ -696,15 +677,33 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             scans.ms_save_all_scans()
             return True
         if answer == QMessageBox.Discard:
-            scans._mk_manual_pending = scans._mk_manual_based_on = None
-            scans._ms_discard_dirty()
-            scans._markers_refresh(reload_disk=True, clouds=False)
+            scans.discard_pending_marker_edits()
             return True
         return False
+
+    def _save_pending_sticker_export(self):
+        scans = self.scans_panel
+        if not scans.export_pending or scans.ms_dirty():
+            return False
+        # A retry uses the groups already committed to disk.
+        scans.ms_save_all_scans()
+        return True
+
+    @property
+    def face_map_plot(self):
+        return self._uv_plot
+
+    @property
+    def face_map_data(self):
+        return self._uv_view
+
+    @property
+    def active_circle_for_face(self):
+        return self._active_circle_index if self._tree_focus == "circle" else None
 
     def finish_background(self) -> None:
         self.closed = True
         self.activate_shortcuts(False)
         self.uv_panel.stop_background()
-        self.groups_panel._finish_background()
-        self.render_panel._finish_background()
+        self.groups_panel.finish_background()
+        self.render_panel.finish_background()

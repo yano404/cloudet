@@ -73,6 +73,21 @@ class WorkspacePanel:
     _ws_actions: dict  # action_id -> QAction
     _ws_toolbar_sep: object | None = None
 
+    def name_docks(self):
+        self._name_docks()
+
+    def build_browser_dock(self):
+        self._build_browser_dock()
+
+    def build_workspace_chrome(self):
+        self._build_workspace_chrome()
+
+    def arrange_workspace(self):
+        self._ws_arrange()
+
+    def restore_workspace_layout(self, workspace):
+        return self._ws_restore_layout(workspace)
+
     def _build_workspace_chrome(self) -> None:
         self._ws_layouts = {}
         self._ws_actions = {}

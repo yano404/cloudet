@@ -40,7 +40,7 @@ _USER_INPUT = frozenset({
 BUSY_MESSAGE = "busy: wait for the current step to finish (input ignored)"
 
 
-class _InputGate(QObject):
+class InputGate(QObject):
     """Drops user input to the app's own windows while a long step repaints.
 
     "Own" is the main window and every top-level window parented to it:
@@ -77,6 +77,21 @@ class AppCommonMixin(WindowState):
     """Status bar, error guard, settings help event filter."""
 
     use_wait_cursor = True
+
+    def build_shortcuts(self):
+        self._build_shortcuts()
+
+    def refresh_status_default(self):
+        self._rebuild_status_default()
+
+    def install_render_hold(self):
+        self._install_render_hold()
+
+    def rendering_held(self):
+        return self._rendering_held()
+
+    def refresh_source_metadata(self):
+        self._update_source_meta()
 
     def _build_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel._save_all))
@@ -256,13 +271,13 @@ class AppCommonMixin(WindowState):
         User input to the app's windows (main window, floating docks,
         non-modal dialogs) is dropped meanwhile, not queued, so a click can
         never start another action in the middle of this one (see
-        :class:`_InputGate`). Pumps may nest; the gate stays until the
+        :class:`InputGate`). Pumps may nest; the gate stays until the
         outermost one ends. Never call this inside a model command; use
         :meth:`status_now` there.
         """
         app = QApplication.instance()
         if self._input_gate is None:
-            self._input_gate = _InputGate(self)
+            self._input_gate = InputGate(self)
         gate = self._input_gate
         before = gate.dropped
         if self._render_pending and self._render_now is not None and not self._view_running:

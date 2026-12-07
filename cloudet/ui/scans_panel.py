@@ -1480,6 +1480,21 @@ class MultiScanPanel:
                 (reload_disk, clouds), self._markers_asked = self._markers_asked, None
                 self._markers_refresh(reload_disk=reload_disk, clouds=clouds)
 
+    def build_markers_dock(self):
+        self._build_markers_dock()
+
+    def refresh_marker_rows(self, *, reload_disk=False, clouds=True):
+        self._markers_refresh(reload_disk=reload_disk, clouds=clouds)
+
+    @property
+    def marker_rows(self):
+        return self._mk_rows[0] if self._mk_rows is not None else ()
+
+    def discard_pending_marker_edits(self):
+        self._mk_manual_pending = self._mk_manual_based_on = None
+        self._ms_discard_dirty()
+        self.refresh_marker_rows(reload_disk=True, clouds=False)
+
     def _markers_refresh(self, *, reload_disk: bool = False, clouds: bool = True) -> None:
         """Marker table, scan list and marker overlays (``reload_disk``: re-read markers.json).
 

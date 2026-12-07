@@ -12,7 +12,7 @@ from cloudet.app2.plot_settings import PlotSettings
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.one_at_a_time import OneAtATime
-from cloudet.ui.uv_panel import UvPanel, _NO_CLOUD, _PLANE_NO_MAP, _Same
+from cloudet.ui.uv_panel import UvPanel, NO_CLOUD, PLANE_NO_MAP, SameObject
 from cloudet.ui.widgets import make_collapsible_card
 from cloudet.ui.workers import ComputeWorker
 
@@ -52,28 +52,28 @@ class MarkFace(UvPanel):
         self._map_jobs = OneAtATime(self._start_map)
 
     def _plane_map_key(self, group, plane):
-        return (self.win.open_scan, group["id"], _Same(group["indices"]), entity_signature(plane),
-                self._uv_key(group, plane, "plane"))
+        return (self.win.open_scan, group["id"], SameObject(group["indices"]), entity_signature(plane),
+                self.map_key(group, plane, "plane"))
 
     def _on_uv_timer(self):
         if self.win.closed:
             self._uv_scheduled = False
             return
-        target = self._uv_target()
+        target = self.current_target()
         if isinstance(target, str) or target[2] != "plane" or self.win.pumping:
             super()._on_uv_timer()
             return
         self._uv_scheduled = False
         group, plane, kind = target
-        if self._uv_state(group, plane, kind) != "missing":
+        if self.map_state(group, plane, kind) != "missing":
             return
         key = self._plane_map_key(group, plane)
         wanted = self._map_jobs.wanted
         if wanted is not None and wanted.key == key:
             return
-        compute = self._uv_computation(group, plane, kind)
+        compute = self.map_computation(group, plane, kind)
         if compute is None:
-            self._store_uv(plane, key[-1], None, _NO_CLOUD)
+            self.store_map(plane, key[-1], None, NO_CLOUD)
             self.show_uv_for_selection()
             return
         self._map_jobs.request(_MapRequest(key, compute))
@@ -89,21 +89,21 @@ class MarkFace(UvPanel):
             if self._map_jobs.running is None and self.win.statusBar().currentMessage() == _READING_MAP:
                 self.win.status("Residual map cancelled")
             return
-        target = self._uv_target()
+        target = self.current_target()
         if isinstance(target, str):
             return
         group, plane, kind = target
         if kind != "plane" or self._plane_map_key(group, plane) != request.key:
             return
-        if self._uv_state(group, plane, kind) != "missing":
+        if self.map_state(group, plane, kind) != "missing":
             return  # an explicit fit or display operation has already made this map
         error = worker.error
         if error is None:
-            self._store_uv(plane, request.key[-1], worker.result)
+            self.store_map(plane, request.key[-1], worker.result)
             message = "Residual map ready"
         else:
-            reason = _PLANE_NO_MAP if isinstance(error, ValueError) else f"Residual map failed: {error}"
-            self._store_uv(plane, request.key[-1], None, reason)
+            reason = PLANE_NO_MAP if isinstance(error, ValueError) else f"Residual map failed: {error}"
+            self.store_map(plane, request.key[-1], None, reason)
             message = reason
         if self.win.statusBar().currentMessage() == _READING_MAP:
             self.win.status(message)
@@ -128,8 +128,8 @@ class MarkFace(UvPanel):
         self.uv_apply_display_btn.deleteLater()
         display.hide()
         display.deleteLater()
-        self._uv_glw.setToolTip("Wheel: zoom. Drag: pan. Cmd/Ctrl+drag: select a region.")
-        self.display_settings = PlotSettings(self._uv_glw, "Map display", form)
+        self.plot_widget.setToolTip("Wheel: zoom. Drag: pan. Cmd/Ctrl+drag: select a region.")
+        self.display_settings = PlotSettings(self.plot_widget, "Map display", form)
         self.display_settings.popup.dismissed.connect(self.commit_bin)
         self._display_timer = QTimer(self.win)
         self._display_timer.setSingleShot(True)
@@ -221,7 +221,7 @@ class MarkFace(UvPanel):
 
     def show_uv_for_selection(self):
         if (wanted := self._map_jobs.wanted) is not None:
-            target = self._uv_target()
+            target = self.current_target()
             if isinstance(target, str) or target[2] != "plane" or self._plane_map_key(*target[:2]) != wanted.key:
                 self._map_jobs.cancel()
         super().show_uv_for_selection()
@@ -238,8 +238,8 @@ class MarkFace(UvPanel):
 
     def _clear_uv_plot(self, *args, **kwargs):
         super()._clear_uv_plot(*args, **kwargs)
-        self._compact_plot_title(self.win._uv_plot)
-        self._compact_plot_title(self._hist_plot)
+        self._compact_plot_title(self.win.face_map_plot)
+        self._compact_plot_title(self.histogram_plot)
         self._sync_uv_action_buttons()
         self.refresh_markers()
 
@@ -252,11 +252,11 @@ class MarkFace(UvPanel):
 
     def _redraw_uv_view(self, **kwargs):
         super()._redraw_uv_view(**kwargs)
-        self._compact_plot_title(self.win._uv_plot)
+        self._compact_plot_title(self.win.face_map_plot)
 
     def _draw_hist(self, *args, **kwargs):
         super()._draw_hist(*args, **kwargs)
-        self._compact_plot_title(self._hist_plot)
+        self._compact_plot_title(self.histogram_plot)
 
     def _sync_uv_action_buttons(self):
         waiting = self.uv_fit_circle_btn.isChecked()
@@ -272,7 +272,7 @@ class MarkFace(UvPanel):
         self.fit_region_btn.setEnabled(self.uv_refit_btn.isEnabled())
         if selected:
             u0, u1, v0, v1 = self._uv_rect
-            hist = (self.win._uv_view or {}).get("hist")
+            hist = (self.win.face_map_data or {}).get("hist")
             count = int(hist["n_used"]) if hist else 0
             text = f"region: {abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {count:,} points"
         else:
@@ -331,7 +331,7 @@ class MarkFace(UvPanel):
         return False
 
     def _range_changed(self):
-        target = self._uv_target()
+        target = self.current_target()
         if self._uv_current and not isinstance(target, str):
             _, entry, kind = target
             limit = self._cylinder_vlim_mm(entry) if kind == "cylinder" else self._uv_vlim_mm()
@@ -348,5 +348,5 @@ class MarkFace(UvPanel):
         if self.win.pumping:
             self._display_timer.start(30)
             return
-        if not isinstance(self._uv_target(), str):
+        if not isinstance(self.current_target(), str):
             self.win.guard(self._apply_uv_display_settings)

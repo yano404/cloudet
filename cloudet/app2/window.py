@@ -426,9 +426,9 @@ class NewWindow(QMainWindow):
             self.layout().activate()
             self.pages.layout().activate()
             host.layout().activate()
-            default_layout = not host.workspace_panel._ws_restore_layout("mark")
+            default_layout = not host.workspace_panel.restore_workspace_layout("mark")
             if default_layout:
-                host.workspace_panel._ws_arrange()
+                host.workspace_panel.arrange_workspace()
             host.workspace_panel.bring_back_lost()
             if first:
                 host.workspace_panel.settle_layout(restore=not default_layout)
@@ -440,7 +440,7 @@ class NewWindow(QMainWindow):
                 host.workspace_panel.settle_layout(restore=not default_layout)
             else:
                 host.registration_panel.reload_registration()
-                host.scans_panel._markers_refresh(reload_disk=True, clouds=False)
+                host.scans_panel.refresh_marker_rows(reload_disk=True, clouds=False)
         host.activate_shortcuts(True)
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")

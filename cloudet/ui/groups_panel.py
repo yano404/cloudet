@@ -182,7 +182,9 @@ class GroupsPanel:
     diameter_fixed_cb = None
     diameter_mm_spin = None
 
-    def __init__(self, win):
+    def __init__(self, win, *, on_grid_cache_read=None, save_pending_export=None):
+        self.on_grid_cache_read = on_grid_cache_read
+        self.save_pending_export = save_pending_export
         self.win = win  # the main window: shared state and services
         # Spatial index builds cannot be stopped: run at most one at a time.
         self._grid_jobs = OneAtATime(self._start_grid_thread)
@@ -192,6 +194,31 @@ class GroupsPanel:
         self._pick_replace_gid: int | None = None
         # Cylinder 3-point circumference seeds (survey XYZ), length 0–2 while pending.
         self._cyl_seed_points: list[np.ndarray] = []
+
+    def build_dock(self):
+        """Build the group editor for the hosting window."""
+        self._build_dock()
+
+    def pick_point(self, point, *picker):
+        return self._on_pick(point, *picker)
+
+    def finish_background(self):
+        self._finish_background()
+
+    def prepare_display_points(self):
+        return self._ensure_base_display_xyz()
+
+    def delete_circles(self, targets):
+        return self._delete_circles(targets)
+
+    def rename_circle(self, text, group_id, circle_index):
+        return self._rename_circle(text, group_id, circle_index)
+
+    def reset_pick_tools(self):
+        self._pick_layers = []
+        self._pick_layer_i = 0
+        self._update_depth_controls()
+        self._clear_cylinder_seeds(silent=True)
 
     def _build_dock(self):
         dock = QDockWidget("Groups", self.win)
@@ -674,6 +701,8 @@ class GroupsPanel:
         return self.win.grid is not None and self.win.grid.cell_size == job.cell
 
     def _grid_from_cache(self, job: _GridJob) -> bool:
+        if self.on_grid_cache_read is not None:
+            self.on_grid_cache_read()
         source = self.source_cloud_path()
         if not source:
             return False
@@ -1529,6 +1558,8 @@ class GroupsPanel:
         Groups of the open scan that have no fit yet are fitted first. Measure: the faces picked and not
         saved yet first (D83).
         """
+        if self.save_pending_export is not None and self.save_pending_export():
+            return
         if self.win.workspace == "measure":
             self.win.faces_panel.save_pending()
             for sid in self.win.model.save_all(phase="measure"):

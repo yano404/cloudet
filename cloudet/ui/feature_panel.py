@@ -399,6 +399,10 @@ class CircularFeaturePanel:
             msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({'; '.join(missed)})"
         self.win.status(msg)
 
+    def reset_cloud_candidates(self):
+        self._clear_feature_candidates()
+        self._feat_cloud_cache = None
+
     def _clear_feature_candidates(self) -> None:
         self._close_feature_review()
         self._feat_candidates = []

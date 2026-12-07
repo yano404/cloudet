@@ -144,6 +144,12 @@ class WindowState:
     def phase(self) -> str:
         return "register" if self.model is None else self.model.phase
 
+    def set_work_dir(self, path: Path):
+        self._set_work_dir(path)
+
+    def set_cloud_source(self, path: str):
+        self._set_cloud_source(path)
+
     def _set_work_dir(self, path: Path) -> None:
         """Folder the open scan's groups, logs and recipe live in."""
         self.project_dir = Path(path)

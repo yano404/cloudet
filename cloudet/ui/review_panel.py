@@ -704,6 +704,13 @@ class ReviewPanel:
         self._set_face(None, {})
         self.compute()
 
+    def present_face(self, face, gaps: dict):
+        """Show an already computed face and put the sections through its seed."""
+        self._zoom_camera_set = False
+        self._set_face(face, gaps)
+        self.cross_u, self.cross_v = self._through(face, face.seed)
+        self._show()
+
     def _set_face(self, face, gaps: dict) -> None:
         """The face and every scan's gaps (computed)."""
         self.face, self.gaps = face, dict(gaps)
