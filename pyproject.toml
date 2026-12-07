@@ -22,7 +22,7 @@ dependencies = [
 open3d = ["open3d>=0.17"]
 # GPU compute for fit / residual QC / display voxel (CuPy + CUDA 12.x headers).
 gpu = ["cupy-cuda12x[ctk]>=13.0"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "pytest-xdist>=3.6"]
 docs = [
     "mkdocs-material>=9",
     "mkdocstrings[python]>=0.25",
@@ -36,3 +36,7 @@ include = ["cloudet*"]
 
 [tool.setuptools.package-data]
 cloudet = ["ui/assets/*"]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not old_window'"
+markers = ["old_window: end-to-end scenarios for the original window"]

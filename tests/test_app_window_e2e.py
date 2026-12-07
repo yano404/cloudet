@@ -23,6 +23,7 @@ PLATFORM = None if os.environ.get("CLOUDET_GUI_E2E") == "0" else "offscreen"
 
 
 SKIP = "CLOUDET_GUI_E2E=0"
+pytestmark = pytest.mark.old_window
 
 
 @pytest.mark.skipif(PLATFORM is None, reason=SKIP)
