@@ -585,8 +585,8 @@ class CompareView(QWidget):
             axis_pts, arc = [], np.zeros((0, 3))
             if rn > 0:
                 a = r / rn
-                axis_pts = [(c + f * radius * a, c + (f + 0.04) * radius * a)
-                            for f in np.linspace(-0.8, 0.75, 7)]
+                axis_pts = [(c + (-0.8 + 0.4 * i) * radius * a, c + (-0.6 + 0.4 * i) * radius * a)
+                            for i in range(4)]
                 u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
                 u /= np.linalg.norm(u)
                 v = np.cross(a, u)
@@ -632,10 +632,10 @@ class CompareView(QWidget):
             pts.append((c, colour, sid.replace("scan_", "")))
         al = self.res["align"]
         spec = {
-            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#dddddd", "highlight": chosen,
-            "selected_scan_colour": "#f2caa6",
+            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#f0f0f0", "highlight": chosen,
+            "selected_scan_colour": "#f8e4d2",
             "on_pick": self.picked,
-            "scan_opacity": 0.35, "comparison": self.res, "comparison_moves": self.res["moves"],
+            "scan_opacity": 1.0, "scan_stride": 4, "comparison": self.res, "comparison_moves": self.res["moves"],
             "display_result": f"Compared {self.labels[0]} and {self.labels[1]}",
             "click_marks": click_marks, "points": pts, "point_sizes": point_sizes, "front_marks": True, "arrows": arrows,
             "polylines": polylines, "arrowheads": tips, "fit": None if keep_camera else "all", "keep_camera": keep_camera,

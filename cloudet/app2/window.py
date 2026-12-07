@@ -40,7 +40,10 @@ from cloudet.ui.errors import UserError
 __all__ = ["NewWindow", "run"]
 
 WORKSPACES = ("mark", "register", "measure")
-CARD_STYLE = "QLabel#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; padding: 6px; }"
+CARD_STYLE = (
+    "QLabel#card, QFrame#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }"
+    "QLabel#card { padding: 6px; }"
+)
 # the docks' borders: wider to grab (7 px), coloured when the cursor is on one
 DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; background: #eceff3; } "
                         "QMainWindow::separator:hover { background: #93c5fd; }")

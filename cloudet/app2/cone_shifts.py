@@ -1,31 +1,119 @@
-"""Display text for the fitted PolyWorks cone shifts."""
+"""The estimated shifts in the displayed registration solution."""
 
-__all__ = ["cone_shift_summary"]
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHeaderView,
+    QLabel,
+    QStyle,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from cloudet.app2.panels import test_colour
+
+__all__ = ["ConeShiftCard"]
 
 
-def cone_shift_summary(doc):
-    """Up to four rows for a card, with all positions and full values in its tooltip."""
-    doc = doc or {}
-    if not (doc.get("params") or {}).get("cone_position_shifts"):
-        return [], ""
-    estimates = sorted((doc.get("cone_shifts") or {}).values(), key=lambda b: -b["magnitude_mm"])
-    rows, details = [], []
-    for b in estimates:
-        coords = b["b_mm"]
-        direction = ", ".join(f"{abs(v)*1000:.0f} µm toward {'+' if v > 0 else '−'}{axis}"
-                              for v, axis in zip(coords, "xyz") if abs(v) >= 0.0005) or "below 1 µm"
-        sigma = b["direction_sigma_mm"]
-        sigma_text = "—" if sigma is None else f"{sigma*1000:.0f} µm"
-        line = (f"Cone shift · {b['position']} · |b| {b['magnitude_mm']*1000:.0f} µm · "
-                f"in the scan's axes: {direction} · "
-                f"1σ along b {sigma_text} · p {b['p']:.2g}")
-        rows.append(line)
-        details.append(f"{line}\nScans: {', '.join(b['scans'])}\n"
-                       f"b in the scan's axes (µm): {', '.join(f'{v*1000:+.3f}' for v in coords)}\n"
-                       "Covariance (µm²):\n" + "\n".join(
-                           "  ".join(f"{v*1e6:.3f}" for v in row) for row in b["covariance_mm2"]))
-    if not rows:
-        return ["Cone shift · no device position qualifies"], ""
-    if len(rows) > 4:
-        rows = [*rows[:3], f"{len(rows) - 3} more device positions (hover for all values)"]
-    return rows, "\n\n".join(details)
+class _Number(QTableWidgetItem):
+    def __init__(self, value, *, signed=False, dot=False):
+        if dot:
+            text = "●"
+        elif value is None:
+            text = "—"
+        else:
+            text = (f"{value:+.0f}" if signed else f"{value:.0f}").replace("-", "−")
+        super().__init__(text)
+        self.value = float("inf") if value is None else value
+        self.setTextAlignment((Qt.AlignHCenter if dot else Qt.AlignRight) | Qt.AlignVCenter)
+
+    def __lt__(self, other):
+        return self.value < other.value
+
+
+class ConeShiftCard(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(3)
+        layout.addWidget(QLabel("<b>CONE SHIFTS</b>"))
+        self.summary = QLabel()
+        self.summary.setTextFormat(Qt.PlainText)
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.toggle = QToolButton()
+        self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.toggle.setText("table")
+        self.toggle.setCheckable(True)
+        self.toggle.setAutoRaise(True)
+        layout.addWidget(self.toggle, alignment=Qt.AlignLeft)
+
+        self.details = QWidget()
+        detail = QVBoxLayout(self.details)
+        detail.setContentsMargins(0, 0, 0, 0)
+        axes = QLabel("µm · in each scan's own axes (as exported)")
+        axes.setWordWrap(True)
+        detail.addWidget(axes)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["position", "shift µm", "x", "y", "z", "±1σ µm", ""])
+        self.table.horizontalHeaderItem(6).setToolTip("Test against zero shift. Hover a row for p.")
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setMinimumSectionSize(22)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(1, Qt.DescendingOrder)
+        detail.addWidget(self.table)
+        layout.addWidget(self.details)
+        self.toggle.toggled.connect(self._show_table)
+        self._show_table(False)
+        self._estimates = None
+
+    def _show_table(self, expanded):
+        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.details.setVisible(expanded)
+
+    def fill(self, doc, rules):
+        estimates = doc.get("cone_shifts") or {}
+        self.setVisible(bool(estimates))
+        if not estimates:
+            self.toggle.setChecked(False)
+            self._estimates = None
+            return
+        if estimates is not self._estimates:
+            self.toggle.setChecked(False)
+        self._estimates = estimates
+        bindings = doc.get("device_positions") or {}
+        scans = (doc.get("scans") or {}).keys() | bindings.keys() | estimates.keys()
+        positions = {bindings.get(scan, scan) for scan in scans}
+        largest = max(estimates.values(), key=lambda b: b["magnitude_mm"])
+        self.summary.setText(f"Cones shifted at {len(estimates)} of {len(positions)} positions — "
+                             f"up to {largest['magnitude_mm'] * 1000:.0f} µm ({largest['position']})")
+
+        table = self.table
+        table.setSortingEnabled(False)
+        table.setRowCount(len(estimates))
+        for row, estimate in enumerate(estimates.values()):
+            p = estimate["p"]
+            sigma = estimate["direction_sigma_mm"]
+            status = _Number(p, dot=True)
+            status.setForeground(QBrush(test_colour(rules.test_level(p))))
+            cells = [QTableWidgetItem(estimate["position"]), _Number(estimate["magnitude_mm"] * 1000),
+                     *(_Number(v * 1000, signed=True) for v in estimate["b_mm"]),
+                     _Number(None if sigma is None else sigma * 1000), status]
+            for column, item in enumerate(cells):
+                item.setToolTip(f"p = {p:g}")
+                table.setItem(row, column, item)
+        table.setSortingEnabled(True)
+        header = table.horizontalHeader()
+        table.setFixedHeight(header.sizeHint().height() + min(4, len(estimates)) *
+                             table.verticalHeader().defaultSectionSize() + table.frameWidth() * 2 +
+                             self.style().pixelMetric(QStyle.PM_ScrollBarExtent))

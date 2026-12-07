@@ -291,13 +291,15 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert [cv.weights.horizontalHeaderItem(j).text() for j in range(3)] == ["type", "σ · base", "σ · no a–c"]
     # the 3D view: grey scans behind, an arrow per scan and its rotation's axis and arc, the scales written
     f = w.view3d.focus
+    assert f["scan_opacity"] == 1.0 and f["scan_stride"] == 4
     assert f["scan_colour"] and f["transforms"] and f["arrows"] and f["polylines"]
     assert "arrow: translation ×" in f["label"] and "µrad = 90°" in f["label"] and "axes of base" in f["label"]
     assert {entry[2] for entry in f["arrows"]} == {entry[1] for entry in f["polylines"]} == {"#193b78"}
     assert {entry[1] for entry in f["arrowheads"]} == {"#193b78"}
     marks, _, _, _ = cv.marks()
-    for _, center, _, _, arc, _, _ in marks:
+    for _, center, _, axis, arc, _, _ in marks:
         if len(arc):
+            assert len(axis) == 4
             assert any(np.array_equal(path, [center, arc[0]]) for path, _, _ in f["polylines"])
     # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
     t.selectRow(0)
@@ -319,6 +321,14 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
             cv.picked(other_sid)
             render.assert_called_once()
         assert plotter.actors[actor_name] is actor
+        assert actor.GetProperty().GetOpacity() == 1.0
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == (len(w.view3d.points[other_sid]) + 3) // 4
+        from pyvista import Color
+
+        index = w.view3d.scans_shown.index(other_sid)
+        label = w.view3d._front_actors[f"n2_pt{index}-label"].GetTextProperty()
+        assert label.GetBackgroundOpacity() == 0.0 and not label.GetFrame()
+        assert label.GetColor() == pytest.approx(Color("#c45a12").float_rgb)
         assert w.view3d._foreground.GetLayer() > plotter.renderer.GetLayer()
         assert w.view3d._foreground.GetActiveCamera() == plotter.renderer.GetActiveCamera()
         assert not w.view3d._foreground.GetPreserveDepthBuffer()

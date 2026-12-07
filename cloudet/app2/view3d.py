@@ -162,7 +162,7 @@ class View3D(QWidget):
         put(shape, name, rgb, width)
         self._point_label(f"{name}-label", point, label, (int(radius) + 3, int(radius) // 2))
 
-    def _point_label(self, name, point, label, offset, frame=None):
+    def _point_label(self, name, point, label, offset, colour=None):
         from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
 
         text = vtkBillboardTextActor3D()
@@ -172,13 +172,10 @@ class View3D(QWidget):
         style = text.GetTextProperty()
         style.SetFontSize(13)
         style.SetBold(True)
-        style.SetColor(0., 0., 0.)
-        style.SetBackgroundColor(1., 1., 1.)
-        style.SetBackgroundOpacity(0.95)
-        if frame is not None:
-            style.FrameOn()
-            style.SetFrameColor(*frame)
-            style.SetFrameWidth(1)
+        style.SetColor(*(colour if colour is not None else (0., 0., 0.)))
+        if colour is None:
+            style.SetBackgroundColor(1., 1., 1.)
+            style.SetBackgroundOpacity(0.95)
         text.PickableOff()
         self._put_in_front(name, text)
 
@@ -352,6 +349,7 @@ class View3D(QWidget):
         T = (spec or {}).get("transforms") or self.registered()
         own = bool((spec or {}).get("own"))
         grey, chosen = (spec or {}).get("scan_colour"), (spec or {}).get("highlight")
+        stride = (spec or {}).get("scan_stride", 1)
         for sid in self.scans_shown:
             P = self.points.get(sid)
             if P is None or not len(P) or (not own and sid not in T):
@@ -362,7 +360,7 @@ class View3D(QWidget):
             name, size = f"{PREFIX}scan_{sid}", 3 if sid == chosen else 2
             opacity = float((spec or {}).get("scan_opacity", 0.5))
             if not restyle(name, colour, size, opacity):
-                p.add_points(P @ M[:3, :3].T + M[:3, 3], name=name, color=colour, point_size=size,
+                p.add_points(P[::stride] @ M[:3, :3].T + M[:3, 3], name=name, color=colour, point_size=size,
                              opacity=opacity, reset_camera=False, pickable=False, render=False)
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):
             name = f"{PREFIX}cloud{k}"
@@ -399,11 +397,11 @@ class View3D(QWidget):
                             self._put_in_front(name, actor)
                     if options.get("comparison"):
                         label_name = f"{name}-label"
-                        frame = Color(colour).float_rgb
+                        rgb = Color(colour).float_rgb
                         if label_name in self._front_actors:
-                            self._front_actors[label_name].GetTextProperty().SetFrameColor(*frame)
+                            self._front_actors[label_name].GetTextProperty().SetColor(*rgb)
                         else:
-                            self._point_label(label_name, x, label, (6, 5), frame=frame)
+                            self._point_label(label_name, x, label, (6, 5), colour=rgb)
                 if pts and not reuse_clouds and not options.get("comparison"):
                     actor = p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
                                                name=f"{PREFIX}labels", font_size=11, shape_opacity=0.6,

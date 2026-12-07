@@ -11,7 +11,9 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QFrame,
     QGridLayout,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -23,8 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.app2.cone_shifts import ConeShiftCard
 from cloudet.app2.panels import test_colour, summary_lines
-from cloudet.app2.cone_shifts import cone_shift_summary
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
@@ -128,35 +130,35 @@ class SummaryPanel:
         self.convergence = QLabel("Converged: NO")
         self.convergence.setStyleSheet("color: #b00020")
         lay.addWidget(self.convergence)
-        self.cards = {}
-        for key in ("overall_fit", "findings", "cone_shifts"):
-            c = QLabel("")
-            c.setObjectName("card")
-            c.setWordWrap(True)
-            c.setTextFormat(Qt.RichText)
-            c.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            lay.addWidget(c)
-            self.cards[key] = c
-            if key == "findings":
-                self.findings = QTableWidget(0, 3)
-                self.findings.setHorizontalHeaderLabels(["type", "what", "p"])
-                self.findings.verticalHeader().hide()
-                self.findings.setSelectionMode(QAbstractItemView.SingleSelection)
-                self.findings.setSelectionBehavior(QAbstractItemView.SelectRows)
-                self.findings.setEditTriggers(QAbstractItemView.NoEditTriggers)
-                self.findings.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-                self.findings.setMinimumHeight(85)
-                self.findings.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-                from PySide6.QtWidgets import QHeaderView
-
-                header = self.findings.horizontalHeader()
-                header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-                header.setSectionResizeMode(1, QHeaderView.Stretch)
-                header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-                header.setResizeContentsPrecision(-1)
-                self.findings.itemClicked.connect(lambda item: win.guard(lambda: self._go_to_finding(item)))
-                lay.addWidget(self.findings, 1)
+        fit = QLabel(objectName="card", wordWrap=True, textFormat=Qt.RichText,
+                     textInteractionFlags=Qt.TextSelectableByMouse)
+        lay.addWidget(fit)
+        self.findings_card = QFrame(objectName="card")
+        findings_layout = QVBoxLayout(self.findings_card)
+        findings_layout.setContentsMargins(6, 6, 6, 6)
+        heading = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextSelectableByMouse)
+        findings_layout.addWidget(heading)
+        self.cards = {"overall_fit": fit, "findings": heading}
+        self.findings = QTableWidget(0, 3)
+        self.findings.setHorizontalHeaderLabels(["type", "what", "p"])
+        self.findings.verticalHeader().hide()
+        self.findings.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.findings.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.findings.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.findings.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.findings.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        header = self.findings.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        header.setResizeContentsPrecision(-1)
+        self.findings.itemClicked.connect(lambda item: win.guard(lambda: self._go_to_finding(item)))
+        findings_layout.addWidget(self.findings, 1)
+        lay.addWidget(self.findings_card)
+        self.cone_shifts = ConeShiftCard()
+        lay.addWidget(self.cone_shifts)
         lay.addStretch()
+        self._layout = lay
 
     def set_blocker(self, reason=""):
         self.precheck_line.setText(f"Adjust stopped: {reason}" if reason else "")
@@ -260,26 +262,31 @@ class SummaryPanel:
         fit.setText(text)
         fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(w) if w else ""))
         fit.setVisible(doc is not None)
+        self.cone_shifts.fill(doc or {}, win.settings.rules)
         self._fill_findings(doc, win.settings.rules)
-        rows, tip = cone_shift_summary(doc)
-        shift_card = self.cards["cone_shifts"]
-        shift_card.setVisible(bool(rows))
-        shift_card.setText("<br>".join(map(escape, rows)))
-        shift_card.setToolTip(tip)
         self.sync_buttons()
 
     def _fill_findings(self, doc, rules):
         tests = single_tests(doc or {})
         rows = [row for row in tests if row[2] < rules.suspect_p]
-        strong = sum(p < rules.strong_p for _, _, p, _ in rows)
-        text = f"{len(rows)} of {len(tests)} below p {rules.suspect_p:g} · {strong} below p {rules.strong_p:g}"
-        expected = floor(len(tests) * rules.suspect_p + 0.5)
-        chance = f"about {expected} expected by chance at p {rules.suspect_p:g}"
-        self.cards["findings"].setText(f'<b>OBSERVATIONS THAT DISAGREE</b><br>{text}<br>'
-                                       f'<span style="color:#666666">{chance}</span>')
-        self.cards["findings"].setVisible(doc is not None)
+        if tests:
+            strong = sum(p < rules.strong_p for _, _, p, _ in rows)
+            text = f"{len(rows)} of {len(tests)} below p {rules.suspect_p:g} · {strong} below p {rules.strong_p:g}"
+            expected = floor(len(tests) * rules.suspect_p + 0.5)
+            chance = f"about {expected} expected by chance at p {rules.suspect_p:g}"
+            text += f'<br><span style="color:#666666">{chance}</span>'
+        else:
+            text = "No test values in this solution (an Adjust makes them)."
+        self.cards["findings"].setText(f"<b>OBSERVATIONS THAT DISAGREE</b><br>{text}")
+        self.findings_card.setVisible(doc is not None)
+        table = self.findings
+        one_row = (table.horizontalHeader().sizeHint().height() + table.verticalHeader().defaultSectionSize()
+                   + table.frameWidth() * 2)
+        table.setMinimumHeight(85 if self.cone_shifts.isHidden() else one_row)
         self.findings.setRowCount(len(rows))
         self.findings.setVisible(bool(rows))
+        self._layout.setStretchFactor(self.findings_card, int(bool(rows)))
+        self._layout.setStretch(self._layout.count() - 1, int(not rows))
         for i, (kind, what, p, key) in enumerate(rows):
             label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(kind, kind)
             for j, value in enumerate((label, what, f"● {p:.2g}")):
