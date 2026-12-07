@@ -168,6 +168,7 @@ class RegisterSettings:
     def apply(self):
         if self.before is None:
             return
+        self.win.status_now("Applying Register settings …")
         changed = self._changes()
         current = load_settings(self.win.project_root, warn=self.win.status)
         # Keep drafts scoped to the fields edited in this tab.

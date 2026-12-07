@@ -691,10 +691,10 @@ class NewWindow(QMainWindow):
             self._precheck_again = True
             return
         self._precheck_again = False
+        self.status_now("Pre-check: running …")
         self.refresh_from_disk(precheck=False)
         root, params, key = self.project_root, self.settings.registration, self._precheck_key()
         self.summary.set_blocker()
-        self.status("Pre-check: running …")
         if self.precheck_result is not None:  # the table shown is of the settings or inputs before
             self.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.face_cache
@@ -731,6 +731,7 @@ class NewWindow(QMainWindow):
 
         if message := pending_export_message(self.project_root):
             raise UserError(message)
+        self.status_now("Adjusting …")
         self.refresh_from_disk()
         if self.precheck_stale() or not self.precheck_result.ok:
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if self.precheck_stale()
@@ -770,6 +771,7 @@ class NewWindow(QMainWindow):
         name = self.check_target()
         if name is None:
             raise UserError("Check checks a saved solution: save the adjustment first (Save solution…)")
+        self.status_now("Checking the solution …")
         self.refresh_from_disk()
         root, params = self.project_root, self.settings.registration
 
@@ -822,23 +824,25 @@ class NewWindow(QMainWindow):
     def compare(self) -> None:
         """Compare solutions… (R8) in the middle (a re-adjustment of each solution leaving something out: off the UI
         thread)."""
-        from cloudet.app2.solutions_tab import CompareView
         from cloudet.objects.solution_store import compare_solutions, solution_label, solution_names
 
         pair = self.compare_pair()
         if pair is None:
             raise UserError("choose two solutions in the Solutions tab (one: it is compared with the one in use)")
-        self.refresh_from_disk()
-        root, params = self.project_root, self.settings.registration
-        names = solution_names(root)
+        names = solution_names(self.project_root)
         labels = tuple(solution_label(x, names) for x in pair)
+        self.status_now(f"Comparing {labels[0]} and {labels[1]} …")
+        self.refresh_from_disk(precheck=False)
+        root, params = self.project_root, self.settings.registration
 
         def done(res):
+            self.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …")
             self.compare_view.show_result(res, *labels)
             self.compare_view.pair = tuple(pair)
             self.sync_compare()  # current or not: the one judge
             self.show_centre(self.compare_view)
-            self.status(f"comparing {labels[0]} and {labels[1]}")
+            if self.view3d.worker is None:
+                self.status(f"Compared {labels[0]} and {labels[1]}")
 
         self._start("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
                                                                    cancelled=cancelled), done)
@@ -910,6 +914,11 @@ class NewWindow(QMainWindow):
         if self.workspace == "register":
             self.statusBar().setToolTip(msg if "\n" in msg else "")
             self.statusBar().showMessage(msg.replace("\n", " · "), timeout)
+
+    def status_now(self, msg: str) -> None:
+        self.status(msg)
+        if self.workspace == "register":
+            self.statusBar().repaint()
 
     def guard(self, fn, *, busy: bool = False) -> bool:
         """Run a user action: a UserError is said (a box that does not block, and the status line); anything

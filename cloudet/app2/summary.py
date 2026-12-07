@@ -242,29 +242,14 @@ class SummaryPanel:
     # ------------------------------------------------------------------ the summary
 
     def fill(self) -> None:
-        from cloudet.objects.solutions import load_solutions
-        from cloudet.registration.edge_exclusions import load_edge_exclusions
-
         win = self.win
         if win.settings is not None and win.scans is not None:
             self.fill_settings()
         doc, label = win.shown_doc()
-        try:
-            n = len(load_edge_exclusions(win.project_root))
-        except (OSError, ValueError):
-            n = 0
-        record = None
-        if adjustment_id := (doc or {}).get("adjustment_id"):
-            try:
-                record = next((s for s in load_solutions(win.project_root)
-                               if s.extra.get("adjustment_id") == adjustment_id), None)
-            except (OSError, ValueError, KeyError):
-                pass
-        sol, w = summary_lines(doc, n, solution=record)
-        sol_lines, sol_tip = sol
+        sol_lines, w = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>")
-        self.solution.setToolTip("<br>".join([*sol_lines, escape(sol_tip)]))
+        self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
         net, net_tip = network_lines(doc, scans=win.scans), network_tip(doc)
         self.cards["network"].setText("<b>NETWORK</b><br>" + "<br>".join(net))

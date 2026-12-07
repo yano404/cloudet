@@ -102,6 +102,10 @@ class _MarkFrame(FramePanel):
 class _MarkGroups(GroupsPanel):
     use_wait_cursor = False
 
+    def _grid_from_cache(self, job):
+        self.win.status_now("Checking for a cached spatial index …")
+        return super()._grid_from_cache(job)
+
     def _save_all(self):
         scans = self.win.scans_panel
         if scans.export_pending and not scans.ms_dirty():
@@ -151,6 +155,7 @@ class _MarkScans(MultiScanPanel):
 
     def _ms_switch_now(self, sid, *, load_cloud):
         host = self.win
+        host.status_now(f"Opening {sid} …")
         previous = host.open_scan
         if previous is not None and previous != sid:
             camera = self._ms_camera()

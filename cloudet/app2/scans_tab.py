@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -35,6 +35,20 @@ from cloudet.ui.workers import ComputeWorker
 __all__ = ["ScansTab"]
 
 ORANGE, GREY, RED = QColor("#b45309"), QColor(140, 140, 140), QColor("#b00020")
+
+
+def _position_history_text(entry):
+    stamp = QDateTime.fromString(entry.get("at", ""), Qt.ISODate)
+    local = stamp.toLocalTime().toString("yyyy-MM-dd HH:mm") if stamp.isValid() else "Date unknown"
+    event = entry.get("event", "")
+    actor = entry.get("decided_by", "")
+    if event == "migrated named position":
+        return f"{local} · made from the old position file"
+    if event.startswith("name changed from "):
+        event = "renamed from " + event.removeprefix("name changed from ")
+    actor_label = {"edited": "by hand", "changed by hand": "by hand",
+                   "default accepted": "default accepted"}.get(actor)
+    return f"{local} · {event}" + (f" ({actor_label})" if actor_label else "")
 
 
 class ScansTab:
@@ -103,13 +117,9 @@ class ScansTab:
         self.history = QLabel()
         self.pose_label = QLabel()
         for title, detail in (("HOW IT WAS MADE", self.history), ("POSE", self.pose_label)):
-            section = QPushButton(title)
-            section.setCheckable(True)
-            section.setFlat(True)
-            section.toggled.connect(detail.setVisible)
-            card.addWidget(section)
+            card.addWidget(QLabel(title))
+            detail.setTextFormat(Qt.PlainText)
             detail.setWordWrap(True)
-            detail.hide()
             card.addWidget(detail)
         card.addStretch()
         self.card_pid = ""
@@ -357,8 +367,7 @@ class ScansTab:
             "cones: " + (", ".join(f"{f} · {len(rows)}" for f, rows in files.items()) or "—"),
             f"stickers: {len(stickers)} · {sum(n in self.pairs for n in stickers)} with a photogrammetry point",
         ]))
-        self.history.setText("\n".join(f"{entry['at']} · {entry['event']} · {entry['decided_by']}"
-                                        for entry in (pos.history[-3:] if pos else ())) or "—")
+        self.history.setText("\n".join(map(_position_history_text, pos.history[-3:])) if pos and pos.history else "—")
         self.update_pose(members)
         self.win.set_card("")
         self.win.register_right.setCurrentWidget(self.position_card)
@@ -390,8 +399,6 @@ class ScansTab:
                          "scan_colour": view.colour(rep) if rep else None})
 
     def update_pose(self, members=None):
-        from html import escape
-
         if members is None:
             members = self.win.scans.members(self.card_pid)
         ids = {s.id for s in members}
@@ -400,7 +407,7 @@ class ScansTab:
         if pose is None:
             text = "—"
         elif pose.t_std_um is None:
-            text = f"1σ at the centre: — ({escape(pose.scan)} is the fixed frame)"
+            text = f"1σ at the centre: — ({pose.scan} is the fixed frame)"
         else:
             text = f"1σ at the centre: {pose.t_std_um:.0f} µm (Pre-check)"
         self.pose_label.setText(text)
@@ -547,10 +554,10 @@ class ScansTab:
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
-        self.win.refresh_from_disk()  # the settings as they are now (the old window may have changed them)
+        self.win.status_now("Computing the overlaps (ICP) …")
+        self.win.refresh_from_disk(precheck=False)  # the settings as they are now
         root, params = Path(self.win.project_root), self.win.settings.registration
         self.compute_btn.setEnabled(False)
-        self.win.status("computing the overlaps (ICP) …")
         w = ComputeWorker(lambda: compute_edges(root, params, cancelled=lambda: self.win.closed), self.page)
         w.finished.connect(lambda: self.win.finish_job(w, lambda: self._computed(w, root)))
         self.worker = w
@@ -564,7 +571,8 @@ class ScansTab:
         if w.error is not None:
             raise UserError(f"overlaps not computed: {w.error}")
         self.refresh()
-        self.win.status(f"overlaps computed: {len(w.result.records)} pairs — Pre-check runs again")
+        self.win.status_now(f"Overlaps computed: {len(w.result.records)} pairs — Pre-check runs again")
+        self.win.run_precheck()
 
     # ---------------------------------------------------------------- R3
 
@@ -583,7 +591,7 @@ class ScansTab:
                 return  # another row chosen meanwhile
             self.show_look(lk)  # the same overlap looked at again (a use switched): its d come from the cache
 
-        self.win.status(f"finding the points the ICP of {pair[0]} → {pair[1]} used …")
+        self.win.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
         self.win.start_job("look", lambda _c: look_at_overlap(root, params, scans, rec, cache), done)
 
     def show_look(self, lk) -> None:
@@ -624,6 +632,7 @@ class ScansTab:
             self.look_points = None
         r = self.row((lk.source, lk.target))
         self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [], "on_pick": self.picked_in_3d,
+                          "front_marks": True, "front_clouds": range(len(clouds) - len(click_marks), len(clouds)),
                           "clouds": clouds, "click_marks": click_marks, "scan_opacity": 0.15, "fit": "points" if labels else None,
                           "label": f"overlap {r.label() if r else ''} · the ICP's points by face (grey: no face)"}
         self.win.view3d.show_focus(self.look_spec)
@@ -657,6 +666,8 @@ class ScansTab:
         root, T, voxel = Path(self.win.project_root), dict(self.win.transforms), float(self.win.settings.registration.voxel_mm)
         cache = self.win.face_d_cache
         clouds = self._d_clouds
+        if k == 0:
+            self.win.status_now("Measuring the faces over the ICP points …")
 
         def done(res):
             if not self.is_current(lk):
@@ -733,6 +744,7 @@ class ScansTab:
         lk = look if look is not None else getattr(self, "look_result", None)
         if lk is None or k >= len(named_faces(lk.found)):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
+        self.win.status_now(f"Reviewing face {LABELS[k]} ({placement}) …")
         if self.same_look(lk):
             self.highlight(k)
         if named_faces(lk.found)[k].kind == "curved":
@@ -755,5 +767,4 @@ class ScansTab:
             self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 
         rules = self.win.settings.rules
-        self.win.status(f"reviewing face {LABELS[k]} ({placement}): reading the clouds around it …")
         self.win.start_job("review", lambda _c: face_review(root, lk, k, placement, T, values=rules), done)

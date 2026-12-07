@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "aligned_moves", "direction_words", "kabsch", "scan_box_points"]
+__all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "aligned_moves", "kabsch", "scan_box_points"]
 
 ALIGN_ALL = "all scans"
 ALIGN_FIXED = "the fixed scan"
@@ -79,7 +79,7 @@ class Aligned:
         um, ur = self.shift_um, self.turn_urad
         shift = f"{um:.0f} µm" if um < 10_000 else (f"{um / 1e3:.1f} mm" if um < 1e6 else f"{um / 1e6:.3f} m")
         turn = f"{ur:.0f} µrad" if ur < 10_000 else f"{np.degrees(ur * 1e-6):.2f}°"
-        return f"common shift (removed): {shift}, {turn} · aligned by {self.mode}" + (f" ({self.note})" if self.note else "")
+        return f"common shift (removed): {shift}, {turn}" + (f" ({self.note})" if self.note else "")
 
 
 def _rotvec(R: np.ndarray) -> np.ndarray:
@@ -134,25 +134,3 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
     shift = float(np.linalg.norm(G[:3, :3] @ ctr + G[:3, 3] - ctr)) * 1e3
     turn = float(np.linalg.norm(_rotvec(G[:3, :3]))) * 1e6
     return Aligned(mode, G, moves, ctr, shift, turn, note)
-
-
-def direction_words(v, tiny: float = 0.5) -> str:
-    """A vector's direction in words by its largest components (Compare's direction and axis columns): the largest
-    one's axis with its sign; the second added in brackets when its size is over half the first's, joined with
-    "and" when over 0.8 of it ("+y", "−x (and +z)", "+x and +z"); "—" for a size under ``tiny`` (it rounds to 0
-    µm / µrad: no direction to tell)."""
-    v = np.asarray(v, float)
-    order = np.argsort(-np.abs(v))
-    if float(np.linalg.norm(v)) < tiny:
-        return "—"
-
-    def word(i):
-        return ("+" if v[i] >= 0 else "\u2212") + "xyz"[i]
-
-    first, second = order[0], order[1]
-    ratio = abs(v[second]) / abs(v[first])
-    if ratio > 0.8:
-        return f"{word(first)} and {word(second)}"
-    if ratio > 0.5:
-        return f"{word(first)} (and {word(second)})"
-    return word(first)

@@ -33,6 +33,7 @@ _RADII = 4
 _SECTOR_DEGREES = 360 // _ANGLES
 _NAME_COLUMN = 1
 _DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
+_READING_VIEWS = "Calculating marker views …"
 _VIEW_EXPLANATION = (
     "Inner ring: sticker edge (0.6–1.0 × radius).\n"
     "Outer ring: surrounding face (1.3–2.1 × radius).\n"
@@ -414,6 +415,7 @@ class FaceMarkers(QTableWidget):
         return _ViewRequest(key, points, indices, frame, params, markers)
 
     def _start_views(self, request):
+        self.host.status(_READING_VIEWS)
         worker = Job(lambda cancelled: _compute_views(request, cancelled), self.host)
         worker.finished.connect(self._views_finished)
         worker.start()
@@ -423,6 +425,8 @@ class FaceMarkers(QTableWidget):
         try:
             request = self._view_jobs.running
             if not self._view_jobs.done(request) or self.host.closed or request.key != self._view_inputs:
+                if self._view_jobs.running is None and self.host.statusBar().currentMessage() == _READING_VIEWS:
+                    self.host.status("Marker views cancelled")
                 return
             if worker.error is not None:
                 self.host.status(f"error: marker view could not be calculated: {worker.error}")
@@ -431,6 +435,8 @@ class FaceMarkers(QTableWidget):
             if len(self._view_cache) > 32:
                 self._view_cache.popitem(last=False)
             self._apply_views(worker.result)
+            if self.host.statusBar().currentMessage() == _READING_VIEWS:
+                self.host.status("Marker views ready")
         finally:
             worker.deleteLater()
 

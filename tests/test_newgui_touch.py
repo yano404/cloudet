@@ -113,6 +113,8 @@ def _press_card(qapp, w, reselect):
 
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
                                                                      monkeypatch):
+    import re
+
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar, QToolTip
@@ -128,6 +130,8 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     root = tmp_path / "p"
     shutil.copytree(walls_with_inputs, root)
     w = NewWindow(root)
+    statuses = []
+    w.statusBar().messageChanged.connect(statuses.append)
     w.show()  # use the dock tabs created by Qt on the offscreen platform
     w.raise_errors = False  # errors are collected (the box the user would see), not raised
     opened = []
@@ -212,11 +216,13 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
                 text = w.card.text()
                 assert all(part not in text for part in ("uses:", "frame:", "left out:", "Cone shift"))
                 assert all(part not in text for part in ("created:", "used by Measure"))
-                assert "uses:" in w.summary.solution.toolTip()
+                assert "uses:" not in w.summary.solution.toolTip()
             _press_card(qapp, w, reselect)
 
     scans = w.scans_tab
     w.tabs.setCurrentWidget(scans.page)
+    _settle(qapp, w)
+    scans.compute_btn.click()
     _settle(qapp, w)
     pid = w.scans.get("a").position_key
     for key in (("position", pid), ("stickers", pid), ("sticker", pid, "S001")):
@@ -237,6 +243,10 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     scans.name_editor.setText("Position renamed on the card")
     scans.name_editor.editingFinished.emit()
     _settle(qapp, w)
+    assert scans.history.isVisibleTo(scans.position_card) and scans.pose_label.isVisibleTo(scans.position_card)
+    assert "renamed from 位置 1 (by hand)" in scans.history.text()
+    assert all(re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · ", line) for line in scans.history.text().splitlines())
+    assert "+00:00" not in scans.history.text() and "migration" not in scans.history.text()
     scans.nodes["position", pid].setText(0, "Position renamed in the tree")
     _settle(qapp, w)
     assert w.scans.position_name(pid) == "Position renamed in the tree"
@@ -372,6 +382,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     press_summary(skip=("Adjust",))
     w.close()
     assert w.errors == [], w.errors
+    for start in ("Pre-check: running", "Adjusting", "Checking the solution", "Computing the overlaps",
+                  "Finding the points the ICP", "Reviewing face", "Applying Register settings",
+                  "Applying Mark settings", "Opening "):
+        assert any(message.startswith(start) for message in statuses), start
+    assert any("spatial index" in message.lower() for message in statuses)
     for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "face row", "use check", "card use", "measure radio",
                  "name edit", "view menu", "reset layout"):
         assert must in PRESSED, must

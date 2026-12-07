@@ -28,6 +28,8 @@ class View3D(QWidget):
         self.caption.setObjectName("muted")
         lay.addWidget(self.caption)
         self.plotter = None
+        self._foreground = None
+        self._front_actors = {}
         try:
             from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 
@@ -87,7 +89,31 @@ class View3D(QWidget):
         for k, P in enumerate(self.overlay_lines):
             if len(P) >= 2:
                 p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}ovl{k}", color=("#111111", "#7c3aed")[k % 2],
-                           line_width=4, reset_camera=False, pickable=False)
+                           line_width=4, reset_camera=False, pickable=False, render=False)
+
+    def _put_in_front(self, name, actor):
+        """Render selection marks after the clouds, using the same camera and a clean depth buffer."""
+        if self._foreground is None:
+            from vtkmodules.vtkRenderingCore import vtkRenderer
+
+            self._foreground = vtkRenderer()
+            self._foreground.SetLayer(1)
+            self._foreground.InteractiveOff()
+            self._foreground.SetPreserveDepthBuffer(False)
+            window = self.plotter.ren_win
+            window.SetNumberOfLayers(max(2, window.GetNumberOfLayers()))
+            window.AddRenderer(self._foreground)
+        self._foreground.SetActiveCamera(self.plotter.renderer.GetActiveCamera())
+        self.plotter.renderer.RemoveViewProp(actor)
+        self._foreground.AddViewProp(actor)
+        self._front_actors[name] = actor
+
+    def _remove_actor(self, name):
+        actor = self._front_actors.pop(name, None)
+        if actor is not None:
+            self._foreground.RemoveViewProp(actor)
+        else:
+            self.plotter.remove_actor(name, render=False)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if watched is self.plotter:
@@ -151,9 +177,9 @@ class View3D(QWidget):
     def restyle(self, spec):
         """Restyle marks and existing point actors without uploading a cloud or resetting the camera."""
         self._press = None
-        self.focus = spec
+        previous, self.focus = self.focus, spec
         self.on_pick = spec.get("on_pick")
-        self.redraw(reuse_clouds=True)
+        self.redraw(reuse_clouds=True, previous=previous)
 
     # ---------------------------------------------------------------- drawing
 
@@ -186,7 +212,7 @@ class View3D(QWidget):
                 out[sid] = xyz
             return out
 
-        self.win.status(f"reading the display points of {', '.join(ids)} …")
+        self.win.status(f"Reading display points for {len(ids)} scans …")
         w = ComputeWorker(read, self)
         w.finished.connect(lambda: self._read_done(w, job))
         w.finished.connect(w.deleteLater)
@@ -203,8 +229,10 @@ class View3D(QWidget):
             return
         self.points.update(w.result)
         if wanted:
-            self.win.status("")
+            self.win.status_now("Drawing the display points …")
         self.redraw()
+        if wanted:
+            self.win.status((self.focus or {}).get("display_result", f"Display points ready · {len(self.scans_shown)} scans"))
 
     def clear_project(self) -> None:
         self._jobs.cancel()
@@ -212,7 +240,7 @@ class View3D(QWidget):
         self.on_pick = self._press = None
         self.redraw()
 
-    def redraw(self, *, reuse_clouds=False) -> None:
+    def redraw(self, *, reuse_clouds=False, previous=None) -> None:
         spec = self.focus
         label = spec.get("label", "") if spec else ", ".join(self.scans_shown) or "select a row to see it here"
         self.caption.setText(label if (spec or {}).get("comparison") else f"registered · {label}")
@@ -221,15 +249,27 @@ class View3D(QWidget):
             return
         from pyvista import Color
 
+        options = spec or {}
+        front = options.get("front_marks", False)
+        front_clouds = options.get("front_clouds", ())
+        same_moves = (previous is not None and options.get("comparison_moves") is not None
+                      and options["comparison_moves"] is previous.get("comparison_moves"))
         keep = (PREFIX + "scan_", PREFIX + "cloud", PREFIX + "pt", PREFIX + "labels")
-        for name in list(p.actors):
+        if same_moves:
+            keep += (PREFIX + "arrow", PREFIX + "poly")
+        for name in [*p.actors, *self._front_actors]:
             if str(name).startswith(PREFIX) and not (reuse_clouds and str(name).startswith(keep)):
-                p.remove_actor(name, render=False)
+                self._remove_actor(name)
 
         def restyle(name, colour, size, opacity=None):
-            if not reuse_clouds or name not in p.actors:
+            if not reuse_clouds:
                 return False
-            prop = p.actors[name].GetProperty()
+            actor = self._front_actors.get(name)
+            if actor is None:
+                actor = p.actors.get(name)
+            if actor is None:
+                return False
+            prop = actor.GetProperty()
             prop.SetColor(*Color(colour).float_rgb)
             prop.SetPointSize(size)
             if opacity is not None:
@@ -248,12 +288,14 @@ class View3D(QWidget):
             opacity = float((spec or {}).get("scan_opacity", 0.5))
             if not restyle(name, colour, size, opacity):
                 p.add_points(P @ M[:3, :3].T + M[:3, 3], name=name, color=colour, point_size=size,
-                             opacity=opacity, reset_camera=False, pickable=False)
+                             opacity=opacity, reset_camera=False, pickable=False, render=False)
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):
             name = f"{PREFIX}cloud{k}"
             if not restyle(name, colour, size):
-                p.add_points(np.asarray(xyz, float), name=name, color=colour, point_size=size,
-                             reset_camera=False, pickable=False)
+                actor = p.add_points(np.asarray(xyz, float), name=name, color=colour, point_size=size,
+                                     reset_camera=False, pickable=False, render=False)
+                if k in front_clouds:
+                    self._put_in_front(name, actor)
 
         if spec:
             pts = spec.get("points", [])
@@ -276,41 +318,64 @@ class View3D(QWidget):
                     name = f"{PREFIX}pt{k}"
                     size = spec.get("point_sizes", {}).get(k, 22)
                     if not restyle(name, colour, size):
-                        p.add_points(np.asarray(x, float)[None], name=name, color=colour, point_size=size,
-                                     render_points_as_spheres=True, reset_camera=False, pickable=False)
+                        actor = p.add_points(np.asarray(x, float)[None], name=name, color=colour, point_size=size,
+                                             render_points_as_spheres=True, reset_camera=False, pickable=False,
+                                             render=False)
+                        if front:
+                            self._put_in_front(name, actor)
                 if pts and not reuse_clouds:
-                    p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
-                                       name=f"{PREFIX}labels", font_size=11, point_size=1, shape_opacity=0.6,
-                                       always_visible=True, reset_camera=False)
+                    actor = p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
+                                               name=f"{PREFIX}labels", font_size=11, shape_opacity=0.6,
+                                               always_visible=True, show_points=False, reset_camera=False,
+                                               render=False)
+                    if front:
+                        self._put_in_front(f"{PREFIX}labels-labels", actor)
             import pyvista as pv
 
             for k, arrow in enumerate(spec.get("arrows", [])):  # Compare: each scan's difference, enlarged
                 a, b, colour = arrow[:3]
                 width = float(arrow[3]) if len(arrow) > 3 else 1.0  # thicker for the scan chosen
+                name = f"{PREFIX}arrow{k}"
+                if same_moves:
+                    if arrow[2:] == previous["arrows"][k][2:]:
+                        continue
+                    self._remove_actor(name)
                 v = np.asarray(b, float) - np.asarray(a, float)
                 if np.linalg.norm(v) > 0:
-                    p.add_mesh(pv.Arrow(start=np.asarray(a, float), direction=v, scale=float(np.linalg.norm(v)),
-                                        tip_length=0.2, shaft_radius=0.02 * width, tip_radius=0.06 * width),
-                               name=f"{PREFIX}arrow{k}", color=colour, reset_camera=False, pickable=False)
+                    actor = p.add_mesh(pv.Arrow(start=np.asarray(a, float), direction=v, scale=float(np.linalg.norm(v)),
+                                                tip_length=0.2, shaft_radius=0.02 * width, tip_radius=0.06 * width),
+                                       name=name, color=colour, reset_camera=False, pickable=False, render=False)
+                    self._put_in_front(name, actor)
             for k, (P, colour, width) in enumerate(spec.get("polylines", [])):  # Compare: rotation axes and arcs
+                name = f"{PREFIX}poly{k}"
+                if same_moves and name in self._front_actors:
+                    self._front_actors[name].GetProperty().SetLineWidth(width)
+                    continue
                 P = np.asarray(P, float)
                 if len(P) >= 2:
-                    p.add_mesh(pv.lines_from_points(P), name=f"{PREFIX}poly{k}", color=colour, line_width=width,
-                               reset_camera=False, pickable=False)
+                    actor = p.add_mesh(pv.lines_from_points(P), name=name, color=colour, line_width=width,
+                                       reset_camera=False, pickable=False, render=False)
+                    self._put_in_front(name, actor)
             for k, (a, b) in enumerate(spec.get("lines", [])):
                 p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
-                           line_width=3, reset_camera=False, pickable=False)
+                           line_width=3, reset_camera=False, pickable=False, render=False)
             if reuse_clouds:
                 pass
             elif spec.get("focus_point") is not None:  # Mark: a sticker chosen, the camera to it
                 c = np.asarray(spec["focus_point"], float)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
-                p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+                p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]), render=False)
             elif pts and spec.get("fit") == "points" and not spec.get("keep_camera"):
                 c = np.mean([np.asarray(x, float) for x, _c, _l in pts], axis=0)
                 lo, hi = c - FOCUS_HALF_MM, c + FOCUS_HALF_MM
-                p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+                p.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]), render=False)
             elif (self.scans_shown or spec.get("fit") == "all") and not spec.get("keep_camera"):
-                p.reset_camera()
+                p.reset_camera(render=False)
+        if not reuse_clouds and self._front_actors:
+            bounds = np.asarray([p.renderer.ComputeVisiblePropBounds(), self._foreground.ComputeVisiblePropBounds()])
+            bounds = bounds[np.all(bounds[:, ::2] <= bounds[:, 1::2], axis=1)]
+            if len(bounds):
+                limits = np.column_stack((bounds[:, ::2].min(axis=0), bounds[:, 1::2].max(axis=0)))
+                p.renderer.ResetCameraClippingRange(*limits.ravel())
         self._draw_overlay(p)  # the section lines, kept over every redraw
         p.render()

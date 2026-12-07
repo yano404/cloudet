@@ -89,6 +89,7 @@ class MarkDisplay(SettingsPanel):
         return super()._read_form_view() if self.applying is None else self.applying.view
 
     def apply(self):
+        self.win.status_now("Applying Mark settings …")
         detection, view = self.changed_fields()
         root = self.win.project_root or self.win.project_dir
         current = load_settings(root, warn=self.win.status)

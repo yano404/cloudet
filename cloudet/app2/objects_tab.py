@@ -178,9 +178,12 @@ class ObjectsTab:
             return
         if w.error is not None:
             self.summary.setText(f"the objects cannot be read: {w.error}")
+            self.win.status(f"Objects not read: {w.error}")
             return
         top, summary = w.result
         self.fill(top, summary)
+        if self.win.statusBar().currentMessage() == "Reading the objects …":
+            self.win.status("Objects ready")
 
     def fill(self, top, summary) -> None:
         t = self.tree
@@ -584,9 +587,11 @@ class ObjectsTab:
         from cloudet.objects.project import mark_faces
 
         root = Path(self.win.project_root)
+        self.win.status_now("Reading the Mark planes …")
         objs = load_objects(root) or Objects()
         marks = mark_faces(root, values=self.win.settings.rules)
         before = assign_mark_faces(objs, marks).given
+        self.win.status(f"Read {len(marks)} Mark planes")
         dlg = MarkFacesDialog(self.win, marks, objs.faces(), before)
         if self.win.run_dialog(dlg) != QDialog.Accepted:
             return
@@ -598,15 +603,16 @@ class ObjectsTab:
     def match(self) -> None:
         from cloudet.registration.photogrammetry import match_project
 
-        self.win.refresh_from_disk()  # the tolerance as set now
+        self.win.status_now("Matching photogrammetry points to stickers …")
+        self.win.refresh_from_disk(precheck=False)
         try:
             res = match_project(self.win.project_root, self.win.settings.registration,
                                 near_mm=self.win.settings.rules.photo_near_mm)
         except (OSError, ValueError) as e:
             raise UserError(f"not matched: {e}") from e
+        self.refresh()
         self.win.status(f"photogrammetry: {len(res.used_pairs())} matched, RMS {res.rms_mm * 1e3:.0f} µm, "
                         f"{len(res.unmatched_photo)} without a counterpart; pairs by hand kept")
-        self.refresh()
 
     def ask_change(self, photo: str) -> None:
         from cloudet.objects.matching import candidates

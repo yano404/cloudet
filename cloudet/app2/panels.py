@@ -3,8 +3,6 @@ and test are of) and the solution's state and weights lines the right-hand summa
 
 from __future__ import annotations
 
-from html import escape
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from cloudet.ui.errors import UserError
@@ -34,25 +32,15 @@ def test_colour(level):
     return RED if level == "strong" else QColor("#b45309") if level == "suspect" else QColor("#555555")
 
 
-def summary_lines(doc: dict | None, n_excluded_recorded: int = 0, *, solution=None) -> tuple[list[str], list[str]]:
-    """(① solution, ④ weights) lines of the registration in use."""
-    from cloudet.objects.solution_store import left_out_text, uses_text
-    from cloudet.registration.inputs import reference_text
-
+def summary_lines(doc: dict | None) -> tuple[list[str], list[str]]:
+    """Convergence and weight details for the Registration tooltips."""
     if not doc:
-        return (["not adjusted yet"], ""), []
+        return ["not adjusted yet"], []
     vce = (doc.get("params") or {}).get("variance_components")
-    left = doc.get("excluded_edges") or []
     out = [f"converged: {'yes' if doc.get('converged') else 'NO'} · weights: {'estimated (VCE)' if vce else 'as given'}",
-           f"uses: {escape(uses_text(doc))} · frame: {escape(reference_text(doc))}"]
-    gone = left_out_text(doc, solution)
-    if gone != "—":
-        out.append("left out: " + escape(gone))
-    tip = (f"{doc.get('iterations', '?')} iterations"
-           + (f"\noverlaps left out recorded now: {n_excluded_recorded} (Adjust again to use them)"
-              if n_excluded_recorded != len(left) else ""))
+           f"{doc.get('iterations', '?')} iterations"]
     w = [f"{CLASS_WORDS.get(k, k)} {c['weight_scale']:.3f}" for k, c in (doc.get("classes") or {}).items()]
-    return (out, tip), w
+    return out, w
 
 
 class ObservationsTable:

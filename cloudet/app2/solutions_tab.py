@@ -33,8 +33,9 @@ from cloudet.ui.errors import UserError
 __all__ = ["CompareView", "SolutionsTab"]
 
 ORANGE, GREY, RED = QColor("#b45309"), QColor(130, 130, 130), QColor("#b00020")
-HEADERS = ("Measure", "solution", "inputs")
+HEADERS = ("Measure", "solution", "cones", "stickers", "ICP", "photo", "cone shift", "frame", "inputs")
 NAME = 1  # the name's column
+INPUTS = len(HEADERS) - 1
 
 
 class SolutionsTab:
@@ -47,8 +48,12 @@ class SolutionsTab:
         self.tree.setHeaderLabels(list(HEADERS))
         for col, tip in enumerate(("Choose which solution Measure uses.", "Double-click to rename. Select two to "
                                    "compare them, or one to compare it with the solution Measure uses.",
+                                   "Uses cone observations.", "Uses sticker observations.", "Uses ICP overlaps.",
+                                   "Uses photogrammetry observations.", "Allows cones to shift per device position.",
+                                   "Reference frame of the solution: photogrammetry or the fixed scan.",
                                    "Shows a warning when inputs changed. Unknown means inputs were not recorded.")):
             self.tree.headerItem().setToolTip(col, tip)
+        self.tree.header().setStretchLastSection(False)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click
@@ -79,13 +84,16 @@ class SolutionsTab:
     def refresh(self, *, select: str | None = None) -> None:
         from cloudet.objects.solution_store import (
             IN_USE,
+            left_out_text,
             measure_solution,
             solution_doc,
             solution_label,
             solution_names,
             solution_stale,
+            uses_text,
         )
         from cloudet.objects.solutions import load_solutions
+        from cloudet.registration.inputs import PHOTO_REFERENCE
 
         root = self.win.project_root
         try:
@@ -112,7 +120,9 @@ class SolutionsTab:
             try:
                 doc = solution_doc(root, sid)
             except (OSError, ValueError) as e:
-                it = QTreeWidgetItem(["", solution_label(sid, self.names), f"cannot be read: {e}"])
+                it = QTreeWidgetItem(["", solution_label(sid, self.names)])
+                it.setText(INPUTS, "cannot be read")
+                it.setToolTip(INPUTS, str(e))
                 it.setData(0, Qt.UserRole, sid)
                 t.addTopLevelItem(it)
                 self.items[sid] = it
@@ -122,18 +132,41 @@ class SolutionsTab:
             stale, changed = self._position_staleness(doc, stale, changed)
             unknown = sol is None or sol.extra.get("inputs_unknown")
             inputs = "⚠ changed" if stale else "unknown" if unknown else ""
-            it = QTreeWidgetItem(["", solution_label(sid, self.names), inputs])
+            params = doc.get("params") or {}
+            used_kinds = doc.get("used_observations")
+            if used_kinds is None:
+                marks = {o.get("kind", "cone") for o in doc.get("observations", ())}
+                fitted = {"cones": bool(marks - {"sticker"}), "stickers": "sticker" in marks,
+                          "edges": any(e.get("used") for e in doc.get("edges", ())),
+                          "photogrammetry": bool((doc.get("photogrammetry") or {}).get("points"))}
+                used_kinds = {key: params.get(f"use_{key}", present) for key, present in fitted.items()}
+            checks = ["✓" if used_kinds.get(k) else "" for k in ("cones", "stickers", "edges", "photogrammetry")]
+            checks.append("✓" if params.get("cone_position_shifts") else "")
+            ref = doc.get("reference") or {}
+            frame = ("photo" if ref.get("kind") == PHOTO_REFERENCE else ref.get("scan") or
+                     next((s for s, pose in (doc.get("scans") or {}).items() if pose.get("fixed")), "—"))
+            it = QTreeWidgetItem(["", solution_label(sid, self.names), *checks, frame, inputs])
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
             it.setFlags(it.flags() | Qt.ItemIsEditable)
+            holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
+                    ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
+                     if params.get("variance_components") and params.get(key)]
+            details = (f"Uses: {uses_text(doc)}\nLeft out: {left_out_text(doc, sol)}"
+                       f"\nHeld σ: {', '.join(holds) or '—'}")
             it.setToolTip(NAME, f"{sid or 'transforms.json'} · made "
-                                f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it")
+                                f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it"
+                                f"\n{details}")
+            for col in range(2, len(HEADERS)):
+                it.setToolTip(col, details)
+                if col < 7:
+                    it.setTextAlignment(col, Qt.AlignCenter)
             if sid == used:
                 f = QFont()
                 f.setBold(True)
                 it.setFont(NAME, f)
             if stale or unknown:
-                it.setForeground(2, QBrush(ORANGE if stale else GREY))
+                it.setForeground(INPUTS, QBrush(ORANGE if stale else GREY))
             t.addTopLevelItem(it)
             self.items[sid] = it
         for b in self.measure_group.buttons():
@@ -310,10 +343,13 @@ class CompareView(QWidget):
         self.align.setToolTip(self.align_tip)
         self.align.currentTextChanged.connect(lambda _t: self.win.guard(self.realign))
         row.addWidget(self.align)
-        row.addStretch()
+        self.common = QLabel("")
+        self.common.setWordWrap(True)
+        row.addWidget(self.common, 1)
         lay.addLayout(row)
         self.tabs = QTabWidget()
-        self.moved = self._table(("scan", "translation µm", "direction", "rotation µrad", "axis"), sortable=True)
+        self.moved = self._table(("scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"),
+                                 sortable=True)
         self.moved.horizontalHeader().setStretchLastSection(False)
         self.moved.itemSelectionChanged.connect(lambda: self.win.guard(self._row_chosen))
         self.moved_head = QLabel("")
@@ -357,8 +393,6 @@ class CompareView(QWidget):
     def show_result(self, res: dict, la: str, lb: str, keep_tab: bool = False) -> None:
         """The two solutions' comparison shown; the scan chosen before chosen again by its name (its row moves),
         none when it is not in the result. A new comparison opens Scans moved; another alignment keeps the tab."""
-        from cloudet.objects.solution_align import direction_words
-
         chosen = self.chosen()
         self.res, self.labels = res, (la, lb)
         what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"
@@ -367,8 +401,8 @@ class CompareView(QWidget):
         self.head.setToolTip(f"what differs: {lb} against {la}\nNot yet: the comparison with one solution's weights "
                              "held, and the final quantities")
         mv = res["moves"]
-        self.align.setToolTip(self.align_tip + "\n" + mv.common_text().split(" · aligned by", 1)[0])
-        self.moved_head.setText(f"{lb} − {la} · axes of {la}")
+        self.common.setText(mv.common_text())
+        self.moved_head.setText(f"{lb} − {la} · axes of {la} · translation µm, rotation µrad (right-handed)")
         t = self.moved
         t.blockSignals(True)
         t.clearSelection()
@@ -376,19 +410,19 @@ class CompareView(QWidget):
         rows = [(s_, d, r) for s_, d, r in mv.moves]
         t.setRowCount(len(rows))
         for i, (sid, d, r) in enumerate(rows):
+            vals = [(sid.replace("scan_", ""), _natural(sid))]
             if d is None:
-                vals = [(sid.replace("scan_", ""), _natural(sid)), ("not in both", -1.0), ("", ""), ("", -1.0),
-                        ("", "")]
-                tip = "in one solution only"
+                vals.append(("not in both", float("-inf")))
+                vals.extend([("", float("-inf"))] * (t.columnCount() - 2))
             else:
-                tn, rn = float(np.linalg.norm(d)), float(np.linalg.norm(r))
-                vals = [(sid.replace("scan_", ""), _natural(sid)), (f"{tn:.0f}", tn), (direction_words(d), ""),
-                        (f"{rn:.0f}", rn), (direction_words(r), "")]
-                tip = (f"Δx, Δy, Δz: {d[0]:+.0f}, {d[1]:+.0f}, {d[2]:+.0f} µm · rotation about x, y, z: "
-                       f"{r[0]:+.0f}, {r[1]:+.0f}, {r[2]:+.0f} µrad (right-handed: turned about the axis shown)")
+                for vector in (d, r):
+                    size = float(np.linalg.norm(vector))
+                    vals.append((f"{size:.0f}", size))
+                    vals.extend((f"{value:+.0f}".replace("-", "−"), float(value)) for value in vector)
             for j, (text, key) in enumerate(vals):
                 it = _SortItem(text, key)
-                it.setToolTip(tip)
+                if j:
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 it.setData(Qt.UserRole, sid)
                 t.setItem(i, j, it)
         t.setSortingEnabled(True)
@@ -478,7 +512,7 @@ class CompareView(QWidget):
         """Each scan's marks: [(scan, centre, translation end, axis points, arc points, sizes)], the arrows' scale and
         the arcs' µrad per 90°."""
         mv, al = self.res["moves"], self.res["align"]
-        rows = [(s_, d, r) for s_, d, r in mv.moves if d is not None]
+        rows = sorted((s_, d, r) for s_, d, r in mv.moves if d is not None)
         if not rows:
             return [], 1.0, 1.0, 1.0
         starts = {}
@@ -528,25 +562,30 @@ class CompareView(QWidget):
         def colour(f):
             return "#2563eb" if f < 0.34 else ("#d97706" if f < 0.67 else "#dc2626")
 
-        arrows, polylines, pts, click_marks = [], [], [], []
+        arrows, polylines, pts, click_marks, point_sizes = [], [], [], [], {}
         for sid, c, end, axis_pts, arc, tn, rn in marks:
             bold = sid == chosen
             ct, cr = colour(tn / t_top), colour(rn / r_top)
             arrows.append((c, end, ct, 2.2 if bold else 1.0))
             click_marks.append((sid, np.array([c, end]), True))
             for a_, b_ in axis_pts:
-                polylines.append((np.array([a_, b_]), cr, 4 if bold else 2))
+                dash = np.array([a_, b_])
+                polylines.append((dash, cr, 4 if bold else 2))
+                click_marks.append((sid, dash, True))
             if len(arc) >= 2:
                 polylines.append((arc, cr, 5 if bold else 3))
                 click_marks.append((sid, arc, True))
                 tip_dir = arc[-1] - arc[-2]
                 arrows.append((arc[-1] - tip_dir * 3, arc[-1] + tip_dir * 3, cr, 2.2 if bold else 1.0))
+            point_sizes[len(pts)] = 9 if bold else 6
             pts.append((c, "#111111", sid.replace("scan_", "")))
         al = self.res["align"]
         spec = {
             "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": chosen,
             "on_pick": self.picked,
-            "scan_opacity": 0.35, "comparison": self.res, "click_marks": click_marks, "points": pts, "lines": [], "arrows": arrows,
+            "scan_opacity": 0.35, "comparison": self.res, "comparison_moves": self.res["moves"],
+            "display_result": f"Compared {self.labels[0]} and {self.labels[1]}",
+            "click_marks": click_marks, "points": pts, "point_sizes": point_sizes, "front_marks": True, "arrows": arrows,
             "polylines": polylines, "fit": None if keep_camera else "all", "keep_camera": keep_camera,
             "label": f"{self.labels[1]} − {self.labels[0]} · arrows ×{k:g} · arcs: {per90:g} µrad = 90° · "
                      "colour = size"}

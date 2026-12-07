@@ -18,6 +18,8 @@ from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["MarkFace", "MarkFeatures"]
 
+_READING_MAP = "Building the residual map …"
+
 
 @dataclass(frozen=True)
 class _MapRequest:
@@ -77,12 +79,15 @@ class MarkFace(UvPanel):
         self._map_jobs.request(_MapRequest(key, compute))
 
     def _start_map(self, request):
+        self.win.status(_READING_MAP)
         worker = ComputeWorker(request.compute, self.win)
         worker.finished.connect(lambda: self.win.outer.finish_job(worker, lambda: self._map_finished(request, worker)))
         worker.start()
 
     def _map_finished(self, request, worker):
         if not self._map_jobs.done(request):
+            if self._map_jobs.running is None and self.win.statusBar().currentMessage() == _READING_MAP:
+                self.win.status("Residual map cancelled")
             return
         target = self._uv_target()
         if isinstance(target, str):
@@ -95,9 +100,13 @@ class MarkFace(UvPanel):
         error = worker.error
         if error is None:
             self._store_uv(plane, request.key[-1], worker.result)
+            message = "Residual map ready"
         else:
             reason = _PLANE_NO_MAP if isinstance(error, ValueError) else f"Residual map failed: {error}"
             self._store_uv(plane, request.key[-1], None, reason)
+            message = reason
+        if self.win.statusBar().currentMessage() == _READING_MAP:
+            self.win.status(message)
         self.show_uv_for_selection()
 
     def stop_background(self):

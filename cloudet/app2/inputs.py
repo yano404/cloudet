@@ -208,9 +208,10 @@ class Inputs:
         from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
         from cloudet.ui.long_message import LongMessage
 
-        self.win.refresh_from_disk()
-        params = self.params()
         path = Path(path)
+        self.win.status_now(f"Reading photogrammetry from {path.name} …")
+        self.win.refresh_from_disk(precheck=False)
+        params = self.params()
         try:
             points = read_points_text(path.read_text(encoding="utf-8-sig"), units=params.photogrammetry_units)
         except (OSError, ValueError) as e:
@@ -228,6 +229,7 @@ class Inputs:
                 + (f"; its {len(edits)} hand edit(s) recorded go with it" if edits else "") + ".")
         if self.win.run_dialog(LongMessage(self.win, "Read photogrammetry", head, "\n".join(lines[1:]),
                                            ok="Save")) != QDialog.Accepted:
+            self.win.status(f"Read {len(points)} photogrammetry points · import cancelled")
             return
         if file_digest(self.root) != based_on:  # saved meanwhile (the other window, the CLI): not overwritten
             raise UserError("registration/photogrammetry.json changed while this was asked: nothing was written; "

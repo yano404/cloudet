@@ -303,6 +303,8 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
     host = mark_window.mark_host
     table = host.uv_panel.face_markers
     first, second = fitted_face(host), fitted_face(host)
+    messages = []
+    host.statusBar().messageChanged.connect(messages.append)
     started = [Event(), Event()]
     release = [Event(), Event()]
     calls = []
@@ -326,6 +328,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
         host.model.select(first, "plane", 0)
         put_marker(first, "FIRST")
         _wait(qapp, started[0].is_set, timeout=2)
+        assert "Calculating marker views …" in messages
         host.model.select(second, "plane", 0)
         put_marker(second, "SECOND")
         assert table.item(0, 1).text() == "SECOND"
@@ -335,6 +338,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
         assert table.item(0, 0).data(Qt.UserRole) is None
         release[1].set()
         _wait(qapp, lambda: table.item(0, 0).data(Qt.UserRole) is not None, timeout=2)
+        assert "Marker views ready" in messages
         assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
         # A new basis dictionary with equal contents and a new name reuse the same calculation.
         slot = host.aux(host.uv_panel.active_plane_entry())

@@ -167,6 +167,25 @@ class EmbeddedReview(ReviewPanel):
         if self.pick_label is not None:
             self.pick_label.setText(self.title)
 
+    def _draw_zoom(self) -> None:
+        zoom = self.zoom
+        if zoom is None:
+            return
+        render = zoom.render
+        requested = False
+
+        def defer():
+            nonlocal requested
+            requested = True
+
+        zoom.render = defer
+        try:
+            super()._draw_zoom()
+        finally:
+            zoom.render = render
+        if requested:
+            render()
+
     def show(self, face, gaps: dict, *, scans, transforms, to_world, title: str) -> None:
         """Show ``face`` and the scans' ``gaps`` ({scan: Gap}); ``to_world(u, v)``: a point of the face in the
         registered frame (for the section lines on the new window's 3D view)."""

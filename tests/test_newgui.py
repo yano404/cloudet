@@ -238,7 +238,7 @@ def _answer(**values):
 def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w = window
     assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.run_label.toolTip() and w.frame_label.isHidden()
-    assert w.summary.convergence.isHidden() and "uses:" in w.summary.solution.toolTip()
+    assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
     assert w.summary.solution.text().startswith("Solution shown:")
     assert len(w.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
     assert "cones 1.030" in w.summary.cards["network"].toolTip() and "ICP overlaps 0.890" in w.summary.cards["network"].toolTip()
@@ -417,7 +417,7 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     st.tree.setCurrentItem(item)
     assert "left out · the solution used it" in w.card.text()  # in words
     assert "Adjust now: left out (use unticked" in w.card.toolTip()
-    assert "left out" not in w.summary.solution.text() and "recorded now: 1" in w.summary.solution.toolTip()
+    assert "left out" not in w.summary.solution.toolTip()
     st.include(("scan_1", "scan_2"))
     assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
 
@@ -888,7 +888,7 @@ def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     w.summary.fill()
     table = w.summary.findings
     assert "Compare solutions…" not in w.summary.buttons
-    assert w.summary.convergence.isHidden() and "uses:" in w.summary.solution.toolTip()
+    assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
     assert "test" not in w.table.HEADERS
     keys = {table.item(i, 0).data(Qt.UserRole)[0]: table.item(i, 0) for i in range(table.rowCount())}
     table.itemClicked.emit(keys["cone"])

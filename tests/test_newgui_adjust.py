@@ -116,6 +116,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
     assert not transforms_path(w.project_root).exists()
     w.summary.buttons["Adjust"].click()
     assert w.busy()  # off the UI thread
+    assert w.statusBar().currentMessage() == "Adjusting …"
     _wait(qapp, lambda: not w.jobs)
     res, doc, versions = w.pending
     ref = adjust_project(w.project_root, load_settings(w.project_root).registration, save=False)
@@ -135,6 +136,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
 def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     w = window
     w.summary.buttons["Pre-check"].click()
+    assert w.statusBar().currentMessage() == "Pre-check: running …"
     _wait(qapp, lambda: not w.jobs)
     assert w.precheck_dock.isVisibleTo(w) and not w.precheck_dock.property("stale")
     t = w.precheck_view.table
@@ -231,7 +233,11 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
     w.solutions_tab.refresh()
     it = w.solutions_tab.items[other]
-    assert it.parent() is None and it.text(2) == ""  # the columns
+    assert it.parent() is None and it.text(8) == ""
+    assert [w.solutions_tab.tree.headerItem().text(i) for i in range(9)] == [
+        "Measure", "solution", "cones", "stickers", "ICP", "photo", "cone shift", "frame", "inputs"]
+    assert it.text(4) == "✓" and it.text(5) == "" and it.text(7) == "a"
+    assert "Left out: overlap a–c" in it.toolTip(4) and "Held σ: " in it.toolTip(7)
     assert w.solutions_tab.tree.headerItem().text(0) == "Measure" and w.solutions_tab.radios[""].isChecked()
     # two chosen: compared
     w.tabs.setCurrentWidget(w.solutions_tab.page)
@@ -240,32 +246,34 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     w.solutions_tab.items[other].setSelected(True)
     assert w.compare_pair() == (base, other)
     w.compare()
+    assert w.statusBar().currentMessage() == "Comparing base and no a–c …"
     _wait(qapp, lambda: not w.jobs)
     cv = w.compare_view
     from PySide6.QtCore import Qt
 
-    from cloudet.objects.solution_align import direction_words
-
     # above the tabs: what differs, align by, the common shift; three tabs, Scans moved first
     assert "no a–c: " in cv.head.text() and "left out overlap a–c" in cv.head.text()
-    assert "common shift (removed):" in cv.align.toolTip() and "aligned by" not in cv.align.toolTip()
+    assert cv.common.text().startswith("common shift (removed):")
+    assert "common shift" not in cv.align.toolTip() and "aligned by" not in cv.common.text()
     assert not cv.moved.horizontalHeader().stretchLastSection()
     assert [cv.tabs.tabText(i) for i in range(cv.tabs.count())] == ["Scans moved", "Left out", "Weights"]
     assert cv.tabs.currentIndex() == 0
     t = cv.moved
     heads = [t.horizontalHeaderItem(j).text() for j in range(t.columnCount())]
-    assert heads == ["scan", "translation µm", "direction", "rotation µrad", "axis"]
-    assert "no a–c − base · axes of base" == cv.moved_head.text()
+    assert heads == ["scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"]
+    assert cv.moved_head.text() == "no a–c − base · axes of base · translation µm, rotation µrad (right-handed)"
     sizes = {t.item(i, 0).data(Qt.UserRole): float(t.item(i, 1).text()) for i in range(t.rowCount())}
-    for sid, d, r in cv.res["moves"].moves:  # the table's numbers and words are the alignment's
+    for sid, d, r in cv.res["moves"].moves:
         assert sizes[sid] == pytest.approx(round(float(np.linalg.norm(d))), abs=0.5)
         row = next(i for i in range(t.rowCount()) if t.item(i, 0).data(Qt.UserRole) == sid)
-        assert t.item(row, 2).text() == direction_words(d) and t.item(row, 4).text() == direction_words(r)
-        assert "Δx, Δy, Δz" in t.item(row, 1).toolTip()
+        for col, value in zip((2, 3, 4, 6, 7, 8), (*d, *r)):
+            assert t.item(row, col).text() == f"{value:+.0f}".replace("-", "−")
+            assert t.item(row, col).textAlignment() & Qt.AlignRight
+            assert not t.item(row, col).toolTip()
     vals = [float(t.item(i, 1).text()) for i in range(t.rowCount())]
     assert vals == sorted(vals, reverse=True)  # largest translation first
-    t.sortItems(3, Qt.DescendingOrder)  # any column sorts
-    rot = [float(t.item(i, 3).text()) for i in range(t.rowCount())]
+    t.sortItems(5, Qt.DescendingOrder)
+    rot = [float(t.item(i, 5).text()) for i in range(t.rowCount())]
     assert rot == sorted(rot, reverse=True)
     lo = [[cv.left.item(i, j).text() for j in range(3)] for i in range(cv.left.rowCount())]
     i = next(k for k, c in enumerate(lo) if c[0] == "overlap a ↔ c")
@@ -287,16 +295,21 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
         actor_name = "n2_scan_" + other_sid
         _wait(qapp, lambda: w.view3d.worker is None and actor_name in plotter.actors)
         actor = plotter.actors[actor_name]
-        with patch.object(plotter, "add_points", side_effect=AssertionError("selection uploaded points")):
+        with (patch.object(plotter, "add_points", side_effect=AssertionError("selection uploaded points")),
+              patch.object(plotter, "render", wraps=plotter.render) as render):
             cv.picked(other_sid)
+            render.assert_called_once()
         assert plotter.actors[actor_name] is actor
+        assert w.view3d._foreground.GetLayer() > plotter.renderer.GetLayer()
+        assert w.view3d._foreground.GetActiveCamera() == plotter.renderer.GetActiveCamera()
+        assert not w.view3d._foreground.GetPreserveDepthBuffer()
     else:
         cv.picked(other_sid)
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
     # another alignment: the same scan stays chosen (its row moves), the 3D view colours that one; the tab kept
     cv.tabs.setCurrentIndex(2)
     cv.align.setCurrentText("the fixed scan")
-    assert cv.align.currentText() == "the fixed scan" and cv.moved_head.text().endswith("axes of base")
+    assert cv.align.currentText() == "the fixed scan" and "axes of base" in cv.moved_head.text()
     assert cv.tabs.currentIndex() == 2
     assert cv.chosen() == other_sid and w.view3d.focus["highlight"] == other_sid
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
@@ -387,6 +400,7 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
     kept = transforms_path(w.project_root, rid).read_bytes()
     assert w.check_target() == rid and w.summary.buttons["Check"].isEnabled()
     w.check()
+    assert w.statusBar().currentMessage() == "Checking the solution …"
     _wait(qapp, lambda: not w.jobs, timeout=120)
     doc = json.loads(leave_one_out_path(w.project_root, rid).read_text())
     assert doc["adjustment_id"] == json.loads(kept)["adjustment_id"] and doc["edges"]
@@ -403,10 +417,10 @@ def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
     w.tabs.setCurrentWidget(w.solutions_tab.page)
-    assert "⚠" not in w.solutions_tab.items[rid].text(2)
+    assert "⚠" not in w.solutions_tab.items[rid].text(8)
     save_markers(w.project_root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
     w.solutions_tab.refresh()
-    assert w.solutions_tab.items[rid].text(2) == "⚠ changed"  # an input it read and does not record
+    assert w.solutions_tab.items[rid].text(8) == "⚠ changed"  # an input it read and does not record
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
@@ -728,7 +742,7 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
     kept = [r for r in load_solutions(w.project_root) if r.extra.get("adjustment_id") == first]
     assert len(kept) == 1 and kept[0].extra["inputs_unknown"]  # the first one is still a solution
     w.solutions_tab.refresh()
-    assert w.solutions_tab.items[kept[0].id].text(2) == "unknown"
+    assert w.solutions_tab.items[kept[0].id].text(8) == "unknown"
     assert solution_doc(w.project_root, kept[0].id)["adjustment_id"] == first
     assert measure_solution(w.project_root) == s2
     use_in_measure(w.project_root, kept[0].id)  # and it can be used again
@@ -1254,20 +1268,6 @@ def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
     T = w.transforms
     joint = np.linalg.inv(T[lk.target]) @ T[lk.source]
     assert st.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
-
-
-
-def test_direction_words_follow_the_components():
-    from cloudet.objects.solution_align import direction_words
-
-    assert direction_words([45, 228, -52]) == "+y"  # scan_7's translation (newgui_6)
-    assert direction_words([-227, 121, 174]) == "\u2212x (and +z)"  # its rotation
-    assert direction_words([200, 10, 190]) == "+x and +z"
-    assert direction_words([10, 4.9, 0]) == "+x" and direction_words([10, 5.1, 0]) == "+x (and +y)"  # 0.5
-    assert direction_words([10, 5.0, 0]) == "+x"  # over half, not half
-    assert direction_words([10, 7.9, 0]) == "+x (and +y)" and direction_words([10, 8.1, 0]) == "+x and +y"  # 0.8
-    assert direction_words([10, 8.0, 0]) == "+x (and +y)"
-    assert direction_words([0, 0, 0]) == "—" and direction_words([1e-9, 0, -2e-9]) == "—"  # rounds to 0
 
 
 
