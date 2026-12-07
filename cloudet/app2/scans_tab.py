@@ -15,13 +15,14 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QDialogButtonBox,
+    QGridLayout,
     QInputDialog,
     QListWidget,
     QListWidgetItem,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -54,23 +55,22 @@ class ScansTab:
         t.currentItemChanged.connect(lambda cur, _p: self.win.guard(lambda: self.selected(cur)))
         lay.addWidget(t, 1)
         self.tree = t
-        row = QHBoxLayout()
         self.compute_btn = QPushButton("Compute overlaps")
         self.compute_btn.setToolTip("ICP between every overlapping pair of enabled scans (pairs computed before and "
                                     "unchanged are reused); the overlaps left out stay out")
         self.compute_btn.clicked.connect(lambda: self.win.guard(self.compute))
-        row.addWidget(self.compute_btn)
-        row.addStretch()
-        lay.addLayout(row)
-        positions = QHBoxLayout()
-        for text, action in (("New position…", self.new_position), ("Move to position…", self.move_selected)):
+        lay.addWidget(self.compute_btn)
+        positions = QGridLayout()
+        for col, (text, action) in enumerate((("New position…", self.new_position),
+                                              ("Move to position…", self.move_selected))):
             button = QPushButton(text)
             button.clicked.connect(lambda _=False, fn=action: self.win.guard(fn))
-            positions.addWidget(button)
+            button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
+            positions.addWidget(button, 0, col)
+            positions.setColumnStretch(col, 1)
             if action == self.move_selected:
                 self.move_button = button
                 button.setEnabled(False)
-        positions.addStretch()
         lay.addLayout(positions)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)

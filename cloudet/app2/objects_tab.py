@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -119,8 +120,12 @@ class ObjectsTab:
             button = QPushButton(text)
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, f=fn: self.win.guard(f))
-            actions.addWidget(button, i // 2, i % 2)
-        actions.setColumnStretch(2, 1)
+            actions.addWidget(button, i // 2, i % 2, 1, 2 if i == len(buttons) + 1 else 1)
+        for i in range(actions.count()):
+            button = actions.itemAt(i).widget()
+            button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
+        actions.setColumnStretch(0, 1)
+        actions.setColumnStretch(1, 1)
         lay.addLayout(actions)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
