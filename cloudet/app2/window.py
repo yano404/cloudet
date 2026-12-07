@@ -176,7 +176,6 @@ class NewWindow(QMainWindow):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
-        self.tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 5px 7px; }")
         self.inputs = Inputs(self)
         self.objects_tab = ObjectsTab(self)
         self.scans_tab = ScansTab(self)

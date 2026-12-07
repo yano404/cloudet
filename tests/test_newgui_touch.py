@@ -149,6 +149,10 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert not load_settings(root).name_rules.configured
     assert not w.objects_tab.create_btn.isEnabled()
     assert w.table.rows
+    browser_tabs = w.tabs.tabBar()
+    assert [browser_tabs.tabText(i) for i in range(browser_tabs.count())] == [
+        "Objects", "Positions", "Solutions", "Settings"]
+    assert not browser_tabs.styleSheet()
     titles = {"Review", "Observations", "Pre-check", "Compare"}
     assert {w.dockset.docks[key].windowTitle() for key in ("review", "observations", "precheck", "compare")} == titles
     tabs = [bar for bar in w.findChildren(QTabBar)
