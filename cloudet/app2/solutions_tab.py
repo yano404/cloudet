@@ -41,7 +41,7 @@ NAME = 1  # the name's column
 NAME_WIDTH = 100
 INPUTS_MARK = Qt.UserRole + 1
 _INPUT_TIPS = {"⚠": "Inputs changed since this solution was made.", "?": "Inputs were not recorded for this solution."}
-_COMPARE_GREY = "#414141"
+_COMPARE_BLUE = "#193b78"
 _COMPARE_ORANGE = "#c45a12"
 
 
@@ -576,7 +576,7 @@ class CompareView(QWidget):
         k = self._scale(0.15 * extent / t_big)
         r_big = max(float(np.linalg.norm(r)) for _s, _d, r in rows) or 1e-6
         per90 = self._scale_up(r_big * 0.3)  # µrad drawn as 90°: the largest arc ≤ 300°
-        radius = 0.05 * extent
+        radius = 0.025 * extent
         out = []
         for s_, d, r in rows:
             c = starts[s_]
@@ -585,8 +585,8 @@ class CompareView(QWidget):
             axis_pts, arc = [], np.zeros((0, 3))
             if rn > 0:
                 a = r / rn
-                axis_pts = [(c + (-0.8 + 0.4 * i) * radius * a,
-                             c + (-0.6 + 0.4 * i) * radius * a) for i in range(4)]
+                axis_pts = [(c + f * radius * a, c + (f + 0.04) * radius * a)
+                            for f in np.linspace(-0.8, 0.75, 7)]
                 u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
                 u /= np.linalg.norm(u)
                 v = np.cross(a, u)
@@ -597,8 +597,7 @@ class CompareView(QWidget):
         return out, k, per90, radius
 
     def show_arrows(self, keep_camera: bool = False) -> None:
-        """The 3D view: the scans grey (the first solution's placement), each scan's translation arrow and rotation
-        axis and arc; the chosen scan orange, its marks thicker. Drawn only while the
+        """The 3D view: light grey scans, dark blue movement marks and the chosen scan in orange. Drawn while the
         Solutions tab is shown (the 3D view is another tab's otherwise)."""
         if self.res is None or self.win.tabs.currentWidget() is not self.win.solutions_tab.page:
             return
@@ -609,15 +608,18 @@ class CompareView(QWidget):
         arrows, polylines, tips, pts, click_marks, point_sizes = [], [], [], [], [], {}
         for sid, c, end, axis_pts, arc, _, _ in marks:
             bold = sid == chosen
-            colour = _COMPARE_ORANGE if bold else _COMPARE_GREY
+            colour = _COMPARE_ORANGE if bold else _COMPARE_BLUE
             arrows.append((c, end, colour, 2.2 if bold else 1.0))
             click_marks.append((sid, np.array([c, end]), True))
             for a_, b_ in axis_pts:
                 dash = np.array([a_, b_])
-                polylines.append((dash, colour, 2.5 if bold else 1.25))
+                polylines.append((dash, colour, 3.0 if bold else 2.0))
                 click_marks.append((sid, dash, True))
             if len(arc) >= 2:
-                polylines.append((arc, colour, 2.5 if bold else 1.25))
+                needle = np.array([c, arc[0]])
+                polylines.append((needle, colour, 1.75 if bold else 1.0))
+                click_marks.append((sid, needle, True))
+                polylines.append((arc, colour, 3.25 if bold else 2.0))
                 click_marks.append((sid, arc, True))
                 tangent = arc[-1] - arc[-2]
                 if (segment := np.linalg.norm(tangent)) > 0:
@@ -630,7 +632,7 @@ class CompareView(QWidget):
             pts.append((c, colour, sid.replace("scan_", "")))
         al = self.res["align"]
         spec = {
-            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": chosen,
+            "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#dddddd", "highlight": chosen,
             "selected_scan_colour": "#f2caa6",
             "on_pick": self.picked,
             "scan_opacity": 0.35, "comparison": self.res, "comparison_moves": self.res["moves"],

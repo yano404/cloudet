@@ -391,12 +391,12 @@ class ScansTab:
             for obs in observations:
                 T = matrices.get(obs.scan)
                 if T is not None:
-                    points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], "#2866d8" if pair else GREY.name(),
+                    points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], "#193b78" if pair else GREY.name(),
                                    f"{name} · {pair.photo}" if pair else name))
-                    symbols.append("circle")
+                    symbols.append("filled_circle" if pair else "circle")
         view.show_focus({"scans": [s.id for s in members], "points": points, "point_symbols": symbols, "lines": [],
-                         "point_sizes": {i: 7 for i, symbol in enumerate(symbols) if sticker and symbol == "circle"},
-                         "label": f"{label} · cones × · stickers ○ (blue: paired, grey: not paired)",
+                         "point_sizes": {i: 7 for i, symbol in enumerate(symbols) if sticker and symbol != "cross"},
+                         "label": f"{label} · cones × · stickers ● paired, ○ unpaired",
                          "scan_colour": view.colour(rep) if rep else None})
 
     def update_pose(self, members=None):
@@ -491,15 +491,15 @@ class ScansTab:
 
         level = self.win.settings.rules.test_level(r.test_p) if r.test_p is not None else None
         mark = f"<span style='color:{test_colour(level).name()}'>● {level}</span>" if level else "—"
+        test = f"χ²/dof {chi:.2f}, p {r.test_p:.2g}" if chi is not None else f"p {r.test_p:.2g}" if level else ""
         parts = [f"<b>OVERLAP {r.label()}</b> · {state}",
                  (f"ICP: {r.inliers:,} inliers · RMS {r.rms_um:.0f} µm" if r.inliers is not None and r.rms_um is not None
                   else f"ICP: {r.status} {r.why}"),
-                 f"test: {mark}"]
+                 f"test: {mark}" + (f" · {test}" if test else "")]
         self.card_tip = "\n".join(x for x in (
             f"{r.source} → {r.target}",
             f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.settings.registration.voxel_mm:g} mm voxels, "
             f"{r.blocks if r.blocks is not None else '—'} blocks of 100 mm",
-            (f"test: χ²/dof {chi:.2f}, p {r.test_p:.2g}" if chi is not None else ""),
             (f"weakest direction: 1σ {hold.weakest[1]:.0f} µm (Pre-check)" if hold is not None
              and hold.weakest[1] != float("inf") else
              "weakest direction: not held (Pre-check)" if hold is not None else ""),

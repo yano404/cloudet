@@ -16,6 +16,7 @@ __all__ = ["View3D"]
 
 PREFIX = "n2_"
 FOCUS_HALF_MM = 80.0
+AXES_SIZE = 120
 
 
 class View3D(QWidget):
@@ -39,7 +40,8 @@ class View3D(QWidget):
             render_while_visible(self.plotter)
             lay.addWidget(self.plotter, 1)
             self.plotter.set_background("white")
-            self.axes = self.plotter.add_axes(interactive=False)
+            self.axes = self.plotter.add_axes(interactive=False, label_size=(0.32, 0.14))
+            self._size_axes(self.plotter.size())
             window = self.plotter.ren_win
             for renderer in window.GetRenderers():
                 if renderer.HasViewProp(self.axes):
@@ -128,44 +130,69 @@ class View3D(QWidget):
     def _labelled_mark(self, name, point, colour, label, symbol, radius):
         """Anchor a screen-sized glyph and an offset label at one world position."""
         from pyvista import Color, PolyData, lines_from_points
-        from vtkmodules.vtkRenderingCore import vtkActor2D, vtkBillboardTextActor3D, vtkPolyDataMapper2D
+        from vtkmodules.vtkRenderingCore import vtkActor2D, vtkPolyDataMapper2D
 
+        def put(shape, actor_name, rgb, width):
+            mapper = vtkPolyDataMapper2D()
+            mapper.SetInputData(shape)
+            glyph = vtkActor2D()
+            glyph.SetMapper(mapper)
+            anchor = glyph.GetPositionCoordinate()
+            anchor.SetCoordinateSystemToWorld()
+            anchor.SetValue(*point)
+            glyph.GetProperty().SetColor(*rgb)
+            glyph.GetProperty().SetLineWidth(width)
+            glyph.PickableOff()
+            self._put_in_front(actor_name, glyph)
+
+        white = (1., 1., 1.)
+        rgb = Color(colour).float_rgb
+        width = 3 if radius >= 7 else 2
         if symbol == "cross":
             path = radius * np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.], [1., -1., 0.]])
             shape = PolyData(path, lines=[2, 0, 1, 2, 2, 3])
+            put(shape, f"{name}-outline", white, width + 3)
         else:
             angle = np.linspace(0, 2 * np.pi, 24, endpoint=False)
-            path = radius * np.column_stack((np.cos(angle), np.sin(angle), np.zeros_like(angle)))
-            shape = lines_from_points(path, close=True)
+            unit = np.column_stack((np.cos(angle), np.sin(angle), np.zeros_like(angle)))
+            face = [len(unit), *range(len(unit))]
+            put(PolyData((radius + width / 2 + 1) * unit, faces=face), f"{name}-outline", white, 1)
+            shape = (PolyData(radius * unit, faces=face) if symbol == "filled_circle"
+                     else lines_from_points(radius * unit, close=True))
+        put(shape, name, rgb, width)
+        self._point_label(f"{name}-label", point, label, (int(radius) + 3, int(radius) // 2))
 
-        mapper = vtkPolyDataMapper2D()
-        mapper.SetInputData(shape)
-        glyph = vtkActor2D()
-        glyph.SetMapper(mapper)
-        anchor = glyph.GetPositionCoordinate()
-        anchor.SetCoordinateSystemToWorld()
-        anchor.SetValue(*point)
-        rgb = Color(colour).float_rgb
-        glyph.GetProperty().SetColor(*rgb)
-        glyph.GetProperty().SetLineWidth(3 if radius >= 7 else 2)
-        glyph.PickableOff()
-        self._put_in_front(name, glyph)
+    def _point_label(self, name, point, label, offset, frame=None):
+        from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
 
         text = vtkBillboardTextActor3D()
         text.SetPosition(*point)
-        text.SetDisplayOffset(int(radius) + 3, int(radius) // 2)
+        text.SetDisplayOffset(*offset)
         text.SetInput(label)
         style = text.GetTextProperty()
         style.SetFontSize(13)
         style.SetBold(True)
-        style.SetColor(*rgb)
+        style.SetColor(0., 0., 0.)
+        style.SetBackgroundColor(1., 1., 1.)
+        style.SetBackgroundOpacity(0.95)
+        if frame is not None:
+            style.FrameOn()
+            style.SetFrameColor(*frame)
+            style.SetFrameWidth(1)
         text.PickableOff()
-        self._put_in_front(f"{name}-label", text)
+        self._put_in_front(name, text)
+
+    def _size_axes(self, size):
+        if self.axes is not None and size.width() > 0 and size.height() > 0:
+            side = min(AXES_SIZE, size.width(), size.height())
+            self.plotter.renderer.axes_widget.SetViewport(0, 0, side / size.width(), side / size.height())
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if watched is self.plotter:
             kind = event.type()
-            if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            if kind == QEvent.Resize:
+                self._size_axes(event.size())
+            elif kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
                 self._press = (event.position(), self.focus) if event.button() == Qt.LeftButton and self.on_pick else None
             elif kind == QEvent.MouseMove and self._press is not None:
                 if (event.position() - self._press[0]).manhattanLength() > 4:
@@ -357,10 +384,11 @@ class View3D(QWidget):
                                 and previous.get("point_sizes", {}).get(k, 4) == radius):
                             continue
                         self._remove_actor(name)
+                        self._remove_actor(f"{name}-outline")
                         self._remove_actor(f"{name}-label")
                     self._labelled_mark(name, x, colour, label, symbol, radius)
             else:
-                for k, (x, colour, _label) in enumerate(pts):
+                for k, (x, colour, label) in enumerate(pts):
                     name = f"{PREFIX}pt{k}"
                     size = spec.get("point_sizes", {}).get(k, 22)
                     if not restyle(name, colour, size):
@@ -369,7 +397,14 @@ class View3D(QWidget):
                                              render=False)
                         if front:
                             self._put_in_front(name, actor)
-                if pts and not reuse_clouds:
+                    if options.get("comparison"):
+                        label_name = f"{name}-label"
+                        frame = Color(colour).float_rgb
+                        if label_name in self._front_actors:
+                            self._front_actors[label_name].GetTextProperty().SetFrameColor(*frame)
+                        else:
+                            self._point_label(label_name, x, label, (6, 5), frame=frame)
+                if pts and not reuse_clouds and not options.get("comparison"):
                     actor = p.add_point_labels(np.array([x for x, _c, _l in pts], float), [l for _x, _c, l in pts],
                                                name=f"{PREFIX}labels", font_size=11, shape_opacity=0.6,
                                                always_visible=True, show_points=False, reset_camera=False,

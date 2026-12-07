@@ -126,7 +126,9 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
         {k: c.weight_scale for k, c in ref.adjustment.classes.items()}
     assert not transforms_path(w.project_root).exists()  # nothing saved by Adjust
     assert "adjusted, not saved" in w.summary.solution.text()
-    assert "global test: χ²/dof" in w.summary.cards["network"].text()
+    overall = w.summary.cards["overall_fit"].text()
+    assert "OVERALL FIT" in overall and "χ²/dof" in overall
+    assert "largest error (1σ)" in overall and "µm</td></tr>" in overall
     assert ("below p 0.01" in w.summary.cards["findings"].text()
             or "No solution yet" in w.summary.cards["findings"].text())
     assert "adjusted, not saved · residuals of the fit" in w.table.table.horizontalHeader().toolTip()
@@ -162,7 +164,7 @@ def test_closing_during_adjust_waits_for_it(qapp, project):
 
 
 def test_findings_list_the_single_tests_by_p():
-    from cloudet.app2.summary import network_lines, single_tests
+    from cloudet.app2.summary import _overall_fit, single_tests
     from cloudet.registration.scans import DevicePosition, ScanSet
 
     doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
@@ -173,11 +175,11 @@ def test_findings_list_the_single_tests_by_p():
            "scans": {"scan_4": {"translation_std_max_mm": 0.214}, "scan_2": {"translation_std_max_mm": 0.04}},
            "params": {"variance_components": True}}
     assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "ZPN1L17", "S1 in scan_8"]
-    n = network_lines(doc)
-    assert n[0].startswith("global test: χ²/dof 1.111") and n[1] == "largest 1σ: scan_4: 214 · scan_2: 40 µm"
+    fit, errors = _overall_fit(doc)
+    assert fit.startswith("χ²/dof 1.111, p ") and errors == [("scan_4", 214), ("scan_2", 40)]
     doc["device_positions"] = {"scan_4": "pos-4", "scan_2": "pos-2"}
     scans = ScanSet(positions=(DevicePosition("pos-4", "位置 4"), DevicePosition("pos-2", "2")))
-    assert network_lines(doc, scans=scans)[1] == "largest 1σ: 位置 4: 214 · 2: 40 µm"
+    assert _overall_fit(doc, scans=scans)[1] == [("位置 4", 214), ("2", 40)]
 
 
 # ---------------------------------------------------------------------- runs (R8, R9)
@@ -256,7 +258,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert w.statusBar().currentMessage() == "Comparing base and no a–c …"
     _wait(qapp, lambda: not w.jobs)
     cv = w.compare_view
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QSize, Qt
 
     # above the tabs: what differs, align by, the common shift; three tabs, Scans moved first
     assert "no a–c: " in cv.head.text() and "left out overlap a–c" in cv.head.text()
@@ -291,14 +293,18 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     f = w.view3d.focus
     assert f["scan_colour"] and f["transforms"] and f["arrows"] and f["polylines"]
     assert "arrow: translation ×" in f["label"] and "µrad = 90°" in f["label"] and "axes of base" in f["label"]
-    assert {entry[2] for entry in f["arrows"]} == {entry[1] for entry in f["polylines"]} == {"#414141"}
-    assert {entry[1] for entry in f["arrowheads"]} == {"#414141"}
+    assert {entry[2] for entry in f["arrows"]} == {entry[1] for entry in f["polylines"]} == {"#193b78"}
+    assert {entry[1] for entry in f["arrowheads"]} == {"#193b78"}
+    marks, _, _, _ = cv.marks()
+    for _, center, _, _, arc, _, _ in marks:
+        if len(arc):
+            assert any(np.array_equal(path, [center, arc[0]]) for path, _, _ in f["polylines"])
     # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
     t.selectRow(0)
     sid0 = t.item(0, 0).data(Qt.UserRole)
     assert w.view3d.focus["highlight"] == sid0 and any(a[3] > 1.5 for a in w.view3d.focus["arrows"])
     focus = w.view3d.focus
-    assert {entry[1] for entry in focus["polylines"]} == {"#414141", "#c45a12"}
+    assert {entry[1] for entry in focus["polylines"]} == {"#193b78", "#c45a12"}
     assert [p[1] for p in focus["points"]].count("#c45a12") == 1
     other_sid = t.item(1, 0).data(Qt.UserRole)
     plotter = w.view3d.plotter
@@ -318,6 +324,14 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
         assert not w.view3d._foreground.GetPreserveDepthBuffer()
         assert plotter.renderer.axes_widget.GetEnabled()
         assert w.view3d.axes.GetXAxisLabelText() == "X"
+        extents = []
+        for size in (QSize(640, 250), QSize(260, 500)):
+            w.view3d._size_axes(size)
+            _, _, x, y = plotter.renderer.axes_widget.GetViewport()
+            extents.append((x * size.width(), y * size.height()))
+        assert extents[0] == pytest.approx(extents[1])
+        assert extents[0][0] == pytest.approx(extents[0][1])
+        w.view3d._size_axes(plotter.size())
     else:
         cv.picked(other_sid)
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
@@ -1316,6 +1330,5 @@ def test_an_overlap_card_s_test_line_is_the_test_s_own_chi2(adjusted, qapp):
     st.tree.clearSelection()
     st.tree.setCurrentItem(item)
     st.selected(item)
-    assert "test:" in w.card.text() and "χ²/dof" not in w.card.text()
-    assert "χ²/dof 5.00, p" in w.card.toolTip()
+    assert "test:" in w.card.text() and "χ²/dof 5.00, p" in w.card.text()
     assert "residuals in the solution's fit: χ²/dof 0.90" in w.card.toolTip()

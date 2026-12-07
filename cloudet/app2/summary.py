@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html import escape
+from math import floor
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -24,7 +26,7 @@ from PySide6.QtWidgets import (
 from cloudet.app2.panels import test_colour, summary_lines
 from cloudet.app2.cone_shifts import cone_shift_summary
 
-__all__ = ["SETTING_BOXES", "SummaryPanel", "network_lines", "single_tests"]
+__all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
 # the settings row: (field, label) per group; the values are the project's settings (settings.json)
 SETTING_BOXES = {
@@ -56,19 +58,16 @@ def single_tests(doc: dict) -> list[tuple[str, str, float, tuple]]:
     return sorted(out, key=lambda r: r[2])
 
 
-def network_lines(doc: dict | None, pc=None, *, scans=None) -> list[str]:
-    """② the network: the global test of the solution and its three largest 1σ (scan centres; no mark of "weak":
-    the goal is judged on the measured quantities in Measure)."""
+def _overall_fit(doc: dict | None, *, scans=None) -> tuple[str, list[tuple[str, float]]]:
+    """Global test and the three largest centre uncertainties, grouped by position."""
     from scipy.stats import chi2
 
     if not doc:
-        return ["no solution yet"]
+        return "", []
     cls = doc.get("classes") or {}
     total = sum(float(c.get("chi2", 0.0)) for c in cls.values())
     red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
-    lines = []
-    if red > 0:
-        lines.append(f"global test: χ²/dof {total / red:.3f}, p {chi2.sf(total, red):.2g}")
+    test = f"χ²/dof {total / red:.3f}, p {chi2.sf(total, red):.2g}" if red > 0 else ""
     positions = doc.get("device_positions") or {}
     ordered = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
                       if not d.get("fixed")), key=lambda x: -x[1])
@@ -76,14 +75,11 @@ def network_lines(doc: dict | None, pc=None, *, scans=None) -> list[str]:
     for scan, sigma in ordered:
         key = positions.get(scan, scan)
         top.setdefault(key, sigma)
-    if top:
-        lines.append("largest 1σ: " + " · ".join(f"{escape(scans.position_name(s) if scans is not None else s)}: {v:.0f}"
-                                                  for s, v in list(top.items())[:3]) + " µm")
-    return lines
+    return test, [(scans.position_name(s) if scans is not None else s, v) for s, v in list(top.items())[:3]]
 
 
-def network_tip(doc: dict | None) -> str:
-    """② on hovering: the χ² and its dof, whether the weights are estimated."""
+def _overall_fit_tip(doc: dict | None) -> str:
+    """On hovering: the χ² and its dof, whether the weights are estimated."""
     if not doc:
         return ""
     cls = doc.get("classes") or {}
@@ -91,7 +87,7 @@ def network_tip(doc: dict | None) -> str:
     red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
     vce = (doc.get("params") or {}).get("variance_components")
     return (f"χ² {total:.1f} / dof {red:.1f}" + (" · weights estimated (VCE): ≈ 1 by construction" if vce else "")
-            + "\nlargest 1σ: translation at the scan's centre")
+            + "\nlargest error (1σ): translation at the scan's centre")
 
 
 class SummaryPanel:
@@ -133,7 +129,7 @@ class SummaryPanel:
         self.convergence.setStyleSheet("color: #b00020")
         lay.addWidget(self.convergence)
         self.cards = {}
-        for key in ("network", "findings", "cone_shifts"):
+        for key in ("overall_fit", "findings", "cone_shifts"):
             c = QLabel("")
             c.setObjectName("card")
             c.setWordWrap(True)
@@ -148,8 +144,9 @@ class SummaryPanel:
                 self.findings.setSelectionMode(QAbstractItemView.SingleSelection)
                 self.findings.setSelectionBehavior(QAbstractItemView.SelectRows)
                 self.findings.setEditTriggers(QAbstractItemView.NoEditTriggers)
+                self.findings.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
                 self.findings.setMinimumHeight(85)
-                self.findings.setMaximumHeight(165)
+                self.findings.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
                 from PySide6.QtWidgets import QHeaderView
 
                 header = self.findings.horizontalHeader()
@@ -158,7 +155,7 @@ class SummaryPanel:
                 header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
                 header.setResizeContentsPrecision(-1)
                 self.findings.itemClicked.connect(lambda item: win.guard(lambda: self._go_to_finding(item)))
-                lay.addWidget(self.findings)
+                lay.addWidget(self.findings, 1)
         lay.addStretch()
 
     def set_blocker(self, reason=""):
@@ -253,10 +250,16 @@ class SummaryPanel:
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
-        net, net_tip = network_lines(doc, scans=win.scans), network_tip(doc)
-        self.cards["network"].setText("<b>NETWORK</b><br>" + "<br>".join(net))
-        self.cards["network"].setToolTip(net_tip + ("\nWeight scales: " + " · ".join(w) if w else ""))
-        self.cards["network"].setVisible(doc is not None)
+        test, errors = _overall_fit(doc, scans=win.scans)
+        fit = self.cards["overall_fit"]
+        text = "<b>OVERALL FIT</b>" + (f"<br>{test}" if test else "")
+        if errors:
+            rows = "".join(f'<tr><td>{escape(position)}</td><td align="right">{sigma:.0f}&nbsp;µm</td></tr>'
+                           for position, sigma in errors)
+            text += f'<br>largest error (1σ)<table width="100%" cellspacing="2">{rows}</table>'
+        fit.setText(text)
+        fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(w) if w else ""))
+        fit.setVisible(doc is not None)
         self._fill_findings(doc, win.settings.rules)
         rows, tip = cone_shift_summary(doc)
         shift_card = self.cards["cone_shifts"]
@@ -268,12 +271,12 @@ class SummaryPanel:
     def _fill_findings(self, doc, rules):
         tests = single_tests(doc or {})
         rows = [row for row in tests if row[2] < rules.suspect_p]
-        if rows:
-            strong = sum(p < rules.strong_p for _, _, p, _ in rows)
-            text = f"{len(rows)} of {len(tests)} observations below p {rules.suspect_p:g} · {strong} below {rules.strong_p:g}"
-        else:
-            text = f"No observation below p {rules.suspect_p:g}."
-        self.cards["findings"].setText(f"<b>FINDINGS</b><br>{text}")
+        strong = sum(p < rules.strong_p for _, _, p, _ in rows)
+        text = f"{len(rows)} of {len(tests)} below p {rules.suspect_p:g} · {strong} below p {rules.strong_p:g}"
+        expected = floor(len(tests) * rules.suspect_p + 0.5)
+        chance = f"about {expected} expected by chance at p {rules.suspect_p:g}"
+        self.cards["findings"].setText(f'<b>OBSERVATIONS THAT DISAGREE</b><br>{text}<br>'
+                                       f'<span style="color:#666666">{chance}</span>')
         self.cards["findings"].setVisible(doc is not None)
         self.findings.setRowCount(len(rows))
         self.findings.setVisible(bool(rows))

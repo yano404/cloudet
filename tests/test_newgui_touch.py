@@ -114,6 +114,7 @@ def _press_card(qapp, w, reselect):
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
                                                                      monkeypatch):
     import re
+    from types import SimpleNamespace
 
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QHelpEvent
@@ -241,6 +242,20 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             label = w.view3d._front_actors[f"n2_pt{index}-label"]
             assert glyph.GetPositionCoordinate().GetValue() == tuple(spec["points"][index][0])
             assert label.GetInput() == "S001" and all(label.GetDisplayOffset())
+            assert label.GetTextProperty().GetColor() == (0., 0., 0.)
+            assert label.GetTextProperty().GetBackgroundColor() == (1., 1., 1.)
+            assert label.GetTextProperty().GetBackgroundOpacity() > 0
+            assert glyph.GetMapper().GetInput().GetNumberOfPolys() == 0
+            outline = w.view3d._front_actors[f"n2_pt{index}-outline"]
+            assert outline.GetProperty().GetColor() == (1., 1., 1.)
+    if w.view3d.plotter is not None:
+        scans.pairs["S001"] = SimpleNamespace(photo="ZBOXL11")
+        scans.show_position(pid, sticker="S001")
+        spec = w.view3d.focus
+        index = spec["point_symbols"].index("filled_circle")
+        glyph = w.view3d._front_actors[f"n2_pt{index}"]
+        assert glyph.GetMapper().GetInput().GetNumberOfPolys() == 1
+        scans.pairs.pop("S001")
     cone = next(key for key in scans.nodes if key[:2] == ("cone", pid))
     scans.tree.setCurrentItem(scans.nodes[cone])
     _settle(qapp, w)

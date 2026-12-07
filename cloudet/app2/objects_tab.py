@@ -313,23 +313,25 @@ class ObjectsTab:
         self._focus_cone(p, scan)
 
     def _focus_cone(self, p, scan) -> None:
-        """Every scan's observation of the cone, registered, in the scan's colour (``scan``'s in orange)."""
+        """Every scan's observation of the cone, registered, with an orange cross."""
         import numpy as np
 
         v = self.win.view3d
         T = v.registered()
-        pts, scans, missing = [], [], []
+        pts, scans, missing, sizes = [], [], [], {}
         for o in p.observations:
             M = T.get(o.scan)
             if M is None:
                 missing.append(o.scan)
                 continue
             x = M[:3, :3] @ np.asarray(o.xyz, float) + M[:3, 3]
-            pts.append((x, (1.0, 0.55, 0.0) if o.scan == scan else v.colour(o.scan), f"{p.name} · {o.scan}"))
+            if o.scan == scan:
+                sizes[len(pts)] = 7
+            pts.append((x, ORANGE.name(), f"{p.name} · {o.scan}"))
             scans.append(o.scan)
         lines = [(pts[0][0], q[0]) for q in pts[1:]] if len(pts) >= 2 else []
         v.show_focus({"scans": scans, "points": pts, "lines": lines, "fit": "points",
-                      "point_symbols": ["cross"] * len(pts),
+                      "point_symbols": ["cross"] * len(pts), "point_sizes": sizes,
                       "label": f"reference point {p.name}" + (f" (not registered: {', '.join(missing)})" if missing else "")})
 
     # ---------------------------------------------------------------- the card
@@ -441,11 +443,11 @@ class ObjectsTab:
                 M = T[ob.scan]
                 import numpy as np
 
-                pts.append((M[:3, :3] @ np.asarray(ob.xyz, float) + M[:3, 3], self.win.view3d.colour(ob.scan),
+                pts.append((M[:3, :3] @ np.asarray(ob.xyz, float) + M[:3, 3], "#193b78",
                             f"{pair.marker} · {ob.scan}"))
                 scans.append(ob.scan)
         self.win.view3d.show_focus({"scans": scans, "points": pts, "lines": [], "fit": "points",
-                                    "point_symbols": ["circle"] * len(pts),
+                                    "point_symbols": ["filled_circle"] * len(pts),
                                     "label": f"{name} ↔ {pair.marker}"})
 
     # ---------------------------------------------------------------- changes
@@ -517,7 +519,7 @@ class ObjectsTab:
         coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
 
         def points():
-            return [(x, "#b45309" if p.name in self.photo_pick else "#2563eb", p.name)
+            return [(x, "#b45309" if p.name in self.photo_pick else "#193b78", p.name)
                     for x, p in zip(coordinates, photo.points)]
 
         def picked(name):
@@ -526,7 +528,7 @@ class ObjectsTab:
                 i: 7 for i, p in enumerate(photo.points) if p.name in self.photo_pick}))
 
         spec = {"points": points(), "scans": [], "label": "Photogrammetry points", "on_pick": picked,
-                "point_symbols": ["circle"] * len(photo.points),
+                "point_symbols": ["filled_circle"] * len(photo.points),
                 "click_marks": [(p.name, x[None], False) for x, p in zip(coordinates, photo.points)],
                 "fit": "points"}
         self.win.view3d.show_focus(spec)

@@ -241,7 +241,9 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
     assert w.summary.solution.text().startswith("Solution shown:")
     assert len(w.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
-    assert "cones 1.030" in w.summary.cards["network"].toolTip() and "ICP overlaps 0.890" in w.summary.cards["network"].toolTip()
+    fit = w.summary.cards["overall_fit"]
+    assert "OVERALL FIT" in fit.text()
+    assert "cones 1.030" in fit.toolTip() and "ICP overlaps 0.890" in fit.toolTip()
     kinds = [w.table.table.item(i, 1).text() for i in range(w.table.table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
     w.table.set_kind("ICP overlap")
@@ -408,7 +410,7 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     st.tree.setCurrentItem(item)
     assert "OVERLAP 1 ↔ 2" in w.card.text() and "20 blocks" in w.card.toolTip()  # the ICP's settings: on hovering
     assert len(w.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
-    assert "χ²/dof" in w.card.toolTip() and "χ²/dof" not in w.card.text()
+    assert "χ²/dof" in w.card.text() and ", p " in w.card.text()
     assert w.card_check is not None and w.card_check.isChecked()  # the card's use: the table's check box
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces only"]
@@ -886,12 +888,17 @@ def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     doc = w.registration_doc
     doc["observations"][0]["test"] = {"p": 3e-10, "chi2": .3, "dof": 3}
     doc["edges"][0]["test"] = {"p": .0001, "chi2": .3, "dof": 6}
-    doc["photogrammetry"] = {"points": [{"name": "ZBOXL11", "test": {"p": .006, "chi2": .3, "dof": 3}}]}
+    doc["photogrammetry"] = {"points": [{"name": "ZBOXL11", "test": {"p": .006, "chi2": .3, "dof": 3}},
+                                       *({"name": f"P{i}", "test": {"p": .4}} for i in range(47))]}
     w.summary.fill()
     table = w.summary.findings
     assert "Compare solutions…" not in w.summary.buttons
     assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
     assert "test" not in w.table.HEADERS
+    findings = w.summary.cards["findings"].text()
+    assert "OBSERVATIONS THAT DISAGREE" in findings
+    assert "3 of 50 below p 0.01 · 2 below p 0.001" in findings
+    assert "about 1 expected by chance at p 0.01" in findings
     assert [table.item(i, 0).text() for i in range(table.rowCount())] == ["cone", "ICP", "photo"]
     assert [table.item(i, 2).text() for i in range(table.rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
     assert table.horizontalHeader().sectionResizeMode(2) == QHeaderView.ResizeToContents
