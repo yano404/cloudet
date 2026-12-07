@@ -26,8 +26,10 @@ class View3D(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.caption = QLabel("")
         self.caption.setObjectName("muted")
+        self.caption.setWordWrap(True)
         lay.addWidget(self.caption)
         self.plotter = None
+        self.axes = None
         self._foreground = None
         self._front_actors = {}
         try:
@@ -37,6 +39,14 @@ class View3D(QWidget):
             render_while_visible(self.plotter)
             lay.addWidget(self.plotter, 1)
             self.plotter.set_background("white")
+            self.axes = self.plotter.add_axes(interactive=False)
+            window = self.plotter.ren_win
+            for renderer in window.GetRenderers():
+                if renderer.HasViewProp(self.axes):
+                    # Keep the orientation widget above the screen-space and 3D marks.
+                    window.SetNumberOfLayers(max(3, window.GetNumberOfLayers()))
+                    renderer.SetLayer(2)
+                    break
             self.plotter.installEventFilter(self)
         except Exception as e:  # noqa: BLE001 - a window without 3D still works (said)
             lay.addWidget(QLabel(f"3D view not available: {e}"), 1)
@@ -114,6 +124,43 @@ class View3D(QWidget):
             self._foreground.RemoveViewProp(actor)
         else:
             self.plotter.remove_actor(name, render=False)
+
+    def _labelled_mark(self, name, point, colour, label, symbol, radius):
+        """Anchor a screen-sized glyph and an offset label at one world position."""
+        from pyvista import Color, PolyData, lines_from_points
+        from vtkmodules.vtkRenderingCore import vtkActor2D, vtkBillboardTextActor3D, vtkPolyDataMapper2D
+
+        if symbol == "cross":
+            path = radius * np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.], [1., -1., 0.]])
+            shape = PolyData(path, lines=[2, 0, 1, 2, 2, 3])
+        else:
+            angle = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+            path = radius * np.column_stack((np.cos(angle), np.sin(angle), np.zeros_like(angle)))
+            shape = lines_from_points(path, close=True)
+
+        mapper = vtkPolyDataMapper2D()
+        mapper.SetInputData(shape)
+        glyph = vtkActor2D()
+        glyph.SetMapper(mapper)
+        anchor = glyph.GetPositionCoordinate()
+        anchor.SetCoordinateSystemToWorld()
+        anchor.SetValue(*point)
+        rgb = Color(colour).float_rgb
+        glyph.GetProperty().SetColor(*rgb)
+        glyph.GetProperty().SetLineWidth(3 if radius >= 7 else 2)
+        glyph.PickableOff()
+        self._put_in_front(name, glyph)
+
+        text = vtkBillboardTextActor3D()
+        text.SetPosition(*point)
+        text.SetDisplayOffset(int(radius) + 3, int(radius) // 2)
+        text.SetInput(label)
+        style = text.GetTextProperty()
+        style.SetFontSize(13)
+        style.SetBold(True)
+        style.SetColor(*rgb)
+        text.PickableOff()
+        self._put_in_front(f"{name}-label", text)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if watched is self.plotter:
@@ -256,7 +303,7 @@ class View3D(QWidget):
                       and options["comparison_moves"] is previous.get("comparison_moves"))
         keep = (PREFIX + "scan_", PREFIX + "cloud", PREFIX + "pt", PREFIX + "labels")
         if same_moves:
-            keep += (PREFIX + "arrow", PREFIX + "poly")
+            keep += (PREFIX + "arrow", PREFIX + "poly", PREFIX + "tip")
         for name in [*p.actors, *self._front_actors]:
             if str(name).startswith(PREFIX) and not (reuse_clouds and str(name).startswith(keep)):
                 self._remove_actor(name)
@@ -283,7 +330,8 @@ class View3D(QWidget):
             if P is None or not len(P) or (not own and sid not in T):
                 continue
             M = np.eye(4) if own else np.asarray(T[sid], float)
-            colour = self.colour(sid) if grey is None or sid == chosen else grey
+            colour = (options.get("selected_scan_colour") or self.colour(sid)) if sid == chosen else (
+                self.colour(sid) if grey is None else grey)
             name, size = f"{PREFIX}scan_{sid}", 3 if sid == chosen else 2
             opacity = float((spec or {}).get("scan_opacity", 0.5))
             if not restyle(name, colour, size, opacity):
@@ -301,18 +349,16 @@ class View3D(QWidget):
             pts = spec.get("points", [])
             symbols = spec.get("point_symbols")
             if symbols:
-                from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
-                from pyvista import Color
-
                 for k, ((x, colour, label), symbol) in enumerate(zip(pts, symbols)):
-                    actor = vtkBillboardTextActor3D()
-                    actor.SetPosition(*x)
-                    actor.SetInput(("×" if symbol == "cross" else "○") + " " + label)
-                    style = actor.GetTextProperty()
-                    style.SetFontSize(15)
-                    style.SetBold(True)
-                    style.SetColor(*Color(colour).float_rgb)
-                    p.add_actor(actor, name=f"{PREFIX}pt{k}", pickable=False, reset_camera=False, render=False)
+                    name = f"{PREFIX}pt{k}"
+                    radius = spec.get("point_sizes", {}).get(k, 4)
+                    if previous is not None and name in self._front_actors:
+                        if (previous["points"][k][1:] == (colour, label)
+                                and previous.get("point_sizes", {}).get(k, 4) == radius):
+                            continue
+                        self._remove_actor(name)
+                        self._remove_actor(f"{name}-label")
+                    self._labelled_mark(name, x, colour, label, symbol, radius)
             else:
                 for k, (x, colour, _label) in enumerate(pts):
                     name = f"{PREFIX}pt{k}"
@@ -349,13 +395,25 @@ class View3D(QWidget):
             for k, (P, colour, width) in enumerate(spec.get("polylines", [])):  # Compare: rotation axes and arcs
                 name = f"{PREFIX}poly{k}"
                 if same_moves and name in self._front_actors:
-                    self._front_actors[name].GetProperty().SetLineWidth(width)
+                    prop = self._front_actors[name].GetProperty()
+                    prop.SetLineWidth(width)
+                    prop.SetColor(*Color(colour).float_rgb)
                     continue
                 P = np.asarray(P, float)
                 if len(P) >= 2:
                     actor = p.add_mesh(pv.lines_from_points(P), name=name, color=colour, line_width=width,
                                        reset_camera=False, pickable=False, render=False)
                     self._put_in_front(name, actor)
+            for k, (vertices, colour, selected) in enumerate(spec.get("arrowheads", [])):
+                name = f"{PREFIX}tip{k}"
+                if same_moves and previous["arrowheads"][k][1:] == (colour, selected):
+                    continue
+                self._remove_actor(name)
+                # Draw the planar outline rather than a second 3D arrow.
+                actor = p.add_mesh(pv.lines_from_points(vertices, close=True), name=name, color=colour,
+                                   line_width=2.5 if selected else 1.25, lighting=False,
+                                   reset_camera=False, pickable=False, render=False)
+                self._put_in_front(name, actor)
             for k, (a, b) in enumerate(spec.get("lines", [])):
                 p.add_mesh(pv.Line(np.asarray(a, float), np.asarray(b, float)), name=f"{PREFIX}line{k}", color="black",
                            line_width=3, reset_camera=False, pickable=False, render=False)

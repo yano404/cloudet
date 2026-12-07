@@ -77,7 +77,7 @@ def network_lines(doc: dict | None, pc=None, *, scans=None) -> list[str]:
         key = positions.get(scan, scan)
         top.setdefault(key, sigma)
     if top:
-        lines.append("largest 1σ: " + " · ".join(f"{escape((scans.position_name(s) if scans is not None else s).removeprefix('scan_'))} {v:.0f}"
+        lines.append("largest 1σ: " + " · ".join(f"{escape(scans.position_name(s) if scans is not None else s)}: {v:.0f}"
                                                   for s, v in list(top.items())[:3]) + " µm")
     return lines
 
@@ -152,9 +152,11 @@ class SummaryPanel:
                 self.findings.setMaximumHeight(165)
                 from PySide6.QtWidgets import QHeaderView
 
-                self.findings.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-                self.findings.setColumnWidth(0, 95)
-                self.findings.setColumnWidth(2, 63)
+                header = self.findings.horizontalHeader()
+                header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+                header.setSectionResizeMode(1, QHeaderView.Stretch)
+                header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+                header.setResizeContentsPrecision(-1)
                 self.findings.itemClicked.connect(lambda item: win.guard(lambda: self._go_to_finding(item)))
                 lay.addWidget(self.findings)
         lay.addStretch()
@@ -276,12 +278,14 @@ class SummaryPanel:
         self.findings.setRowCount(len(rows))
         self.findings.setVisible(bool(rows))
         for i, (kind, what, p, key) in enumerate(rows):
-            for j, value in enumerate((kind, what, f"● {p:.2g}")):
+            label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(kind, kind)
+            for j, value in enumerate((label, what, f"● {p:.2g}")):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.UserRole, (kind, key))
                 item.setToolTip(f"p = {p:g}" if j == 2 else value)
                 if j == 2:
                     item.setForeground(QBrush(test_colour(rules.test_level(p))))
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.findings.setItem(i, j, item)
 
     def _go_to_finding(self, item):

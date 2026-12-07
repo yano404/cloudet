@@ -163,6 +163,7 @@ def test_closing_during_adjust_waits_for_it(qapp, project):
 
 def test_findings_list_the_single_tests_by_p():
     from cloudet.app2.summary import network_lines, single_tests
+    from cloudet.registration.scans import DevicePosition, ScanSet
 
     doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
                             {"scan": "scan_8", "marker": "S1", "kind": "sticker", "test": {"p": 0.5, "dof": 3}}],
@@ -173,7 +174,10 @@ def test_findings_list_the_single_tests_by_p():
            "params": {"variance_components": True}}
     assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "ZPN1L17", "S1 in scan_8"]
     n = network_lines(doc)
-    assert n[0].startswith("global test: χ²/dof 1.111") and n[1] == "largest 1σ: 4 214 · 2 40 µm"
+    assert n[0].startswith("global test: χ²/dof 1.111") and n[1] == "largest 1σ: scan_4: 214 · scan_2: 40 µm"
+    doc["device_positions"] = {"scan_4": "pos-4", "scan_2": "pos-2"}
+    scans = ScanSet(positions=(DevicePosition("pos-4", "位置 4"), DevicePosition("pos-2", "2")))
+    assert network_lines(doc, scans=scans)[1] == "largest 1σ: 位置 4: 214 · 2: 40 µm"
 
 
 # ---------------------------------------------------------------------- runs (R8, R9)
@@ -233,12 +237,15 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
     w.solutions_tab.refresh()
     it = w.solutions_tab.items[other]
-    assert it.parent() is None and it.text(8) == ""
-    assert [w.solutions_tab.tree.headerItem().text(i) for i in range(9)] == [
-        "Measure", "solution", "cones", "stickers", "ICP", "photo", "cone shift", "frame", "inputs"]
+    from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
+
+    assert it.parent() is None and it.data(NAME, INPUTS_MARK) == ""
+    header = w.solutions_tab.tree.headerItem()
+    assert [header.text(i) for i in range(w.solutions_tab.tree.columnCount())] == [
+        "", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame"]
     assert it.text(4) == "✓" and it.text(5) == "" and it.text(7) == "a"
     assert "Left out: overlap a–c" in it.toolTip(4) and "Held σ: " in it.toolTip(7)
-    assert w.solutions_tab.tree.headerItem().text(0) == "Measure" and w.solutions_tab.radios[""].isChecked()
+    assert "Measure uses" in header.toolTip(0) and w.solutions_tab.radios[""].isChecked()
     # two chosen: compared
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     w.solutions_tab.tree.clearSelection()
@@ -253,7 +260,8 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
 
     # above the tabs: what differs, align by, the common shift; three tabs, Scans moved first
     assert "no a–c: " in cv.head.text() and "left out overlap a–c" in cv.head.text()
-    assert cv.common.text().startswith("common shift (removed):")
+    assert cv.common.text().startswith("common shift:") and "(removed)" not in cv.common.text()
+    assert "removed before" in cv.common.toolTip()
     assert "common shift" not in cv.align.toolTip() and "aligned by" not in cv.common.text()
     assert not cv.moved.horizontalHeader().stretchLastSection()
     assert [cv.tabs.tabText(i) for i in range(cv.tabs.count())] == ["Scans moved", "Left out", "Weights"]
@@ -282,11 +290,16 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     # the 3D view: grey scans behind, an arrow per scan and its rotation's axis and arc, the scales written
     f = w.view3d.focus
     assert f["scan_colour"] and f["transforms"] and f["arrows"] and f["polylines"]
-    assert "arrows ×" in f["label"] and "µrad = 90°" in f["label"]
+    assert "arrow: translation ×" in f["label"] and "µrad = 90°" in f["label"] and "axes of base" in f["label"]
+    assert {entry[2] for entry in f["arrows"]} == {entry[1] for entry in f["polylines"]} == {"#414141"}
+    assert {entry[1] for entry in f["arrowheads"]} == {"#414141"}
     # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
     t.selectRow(0)
     sid0 = t.item(0, 0).data(Qt.UserRole)
     assert w.view3d.focus["highlight"] == sid0 and any(a[3] > 1.5 for a in w.view3d.focus["arrows"])
+    focus = w.view3d.focus
+    assert {entry[1] for entry in focus["polylines"]} == {"#414141", "#c45a12"}
+    assert [p[1] for p in focus["points"]].count("#c45a12") == 1
     other_sid = t.item(1, 0).data(Qt.UserRole)
     plotter = w.view3d.plotter
     if plotter is not None:
@@ -303,6 +316,8 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
         assert w.view3d._foreground.GetLayer() > plotter.renderer.GetLayer()
         assert w.view3d._foreground.GetActiveCamera() == plotter.renderer.GetActiveCamera()
         assert not w.view3d._foreground.GetPreserveDepthBuffer()
+        assert plotter.renderer.axes_widget.GetEnabled()
+        assert w.view3d.axes.GetXAxisLabelText() == "X"
     else:
         cv.picked(other_sid)
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
@@ -411,16 +426,18 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
 
 def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     w = adjusted
+    from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
     from cloudet.registration.markers import MarkerSet, Observation, save_markers
 
     rid = _adjust_and_save(w, qapp, "base")
     w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
     w.tabs.setCurrentWidget(w.solutions_tab.page)
-    assert "⚠" not in w.solutions_tab.items[rid].text(8)
+    assert w.solutions_tab.items[rid].data(NAME, INPUTS_MARK) == ""
     save_markers(w.project_root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
     w.solutions_tab.refresh()
-    assert w.solutions_tab.items[rid].text(8) == "⚠ changed"  # an input it read and does not record
+    assert w.solutions_tab.items[rid].data(NAME, INPUTS_MARK) == "⚠"
+    assert "Inputs changed" in w.solutions_tab.items[rid].toolTip(NAME)
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
@@ -727,6 +744,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     assert fr.face_index == 0 and fr.placement == "joint"
 
 def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(adjusted, qapp):
+    from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
     from cloudet.objects.solution_store import measure_solution, solution_doc, use_in_measure
     from cloudet.objects.solutions import load_solutions
     from cloudet.registration.files import load_registration
@@ -742,7 +760,7 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
     kept = [r for r in load_solutions(w.project_root) if r.extra.get("adjustment_id") == first]
     assert len(kept) == 1 and kept[0].extra["inputs_unknown"]  # the first one is still a solution
     w.solutions_tab.refresh()
-    assert w.solutions_tab.items[kept[0].id].text(8) == "unknown"
+    assert w.solutions_tab.items[kept[0].id].data(NAME, INPUTS_MARK) == "?"
     assert solution_doc(w.project_root, kept[0].id)["adjustment_id"] == first
     assert measure_solution(w.project_root) == s2
     use_in_measure(w.project_root, kept[0].id)  # and it can be used again

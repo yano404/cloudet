@@ -79,7 +79,7 @@ class Aligned:
         um, ur = self.shift_um, self.turn_urad
         shift = f"{um:.0f} µm" if um < 10_000 else (f"{um / 1e3:.1f} mm" if um < 1e6 else f"{um / 1e6:.3f} m")
         turn = f"{ur:.0f} µrad" if ur < 10_000 else f"{np.degrees(ur * 1e-6):.2f}°"
-        return f"common shift (removed): {shift}, {turn}" + (f" ({self.note})" if self.note else "")
+        return f"common shift: {shift}, {turn}" + (f" ({self.note})" if self.note else "")
 
 
 def _rotvec(R: np.ndarray) -> np.ndarray:

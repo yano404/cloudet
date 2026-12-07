@@ -329,6 +329,7 @@ class ObjectsTab:
             scans.append(o.scan)
         lines = [(pts[0][0], q[0]) for q in pts[1:]] if len(pts) >= 2 else []
         v.show_focus({"scans": scans, "points": pts, "lines": lines, "fit": "points",
+                      "point_symbols": ["cross"] * len(pts),
                       "label": f"reference point {p.name}" + (f" (not registered: {', '.join(missing)})" if missing else "")})
 
     # ---------------------------------------------------------------- the card
@@ -444,6 +445,7 @@ class ObjectsTab:
                             f"{pair.marker} · {ob.scan}"))
                 scans.append(ob.scan)
         self.win.view3d.show_focus({"scans": scans, "points": pts, "lines": [], "fit": "points",
+                                    "point_symbols": ["circle"] * len(pts),
                                     "label": f"{name} ↔ {pair.marker}"})
 
     # ---------------------------------------------------------------- changes
@@ -521,9 +523,10 @@ class ObjectsTab:
         def picked(name):
             self.photo_pick.symmetric_difference_update({name})
             self.win.view3d.restyle(dict(spec, points=points(), point_sizes={
-                i: 28 for i, p in enumerate(photo.points) if p.name in self.photo_pick}))
+                i: 7 for i, p in enumerate(photo.points) if p.name in self.photo_pick}))
 
         spec = {"points": points(), "scans": [], "label": "Photogrammetry points", "on_pick": picked,
+                "point_symbols": ["circle"] * len(photo.points),
                 "click_marks": [(p.name, x[None], False) for x, p in zip(coordinates, photo.points)],
                 "fit": "points"}
         self.win.view3d.show_focus(spec)

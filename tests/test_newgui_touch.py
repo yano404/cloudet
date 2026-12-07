@@ -231,6 +231,16 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         assert "fixed frame" in scans.pose_label.text()
         assert not scans.move_button.isEnabled()
         assert w.table.position_filter == pid
+        if w.view3d.plotter is not None:
+            spec = w.view3d.focus
+            index = spec["point_symbols"].index("circle")
+            assert spec["point_sizes"].get(index) == (7 if key[0] == "sticker" else None)
+            if key[0] == "position":
+                assert "cross" in spec["point_symbols"]
+            glyph = w.view3d._front_actors[f"n2_pt{index}"]
+            label = w.view3d._front_actors[f"n2_pt{index}-label"]
+            assert glyph.GetPositionCoordinate().GetValue() == tuple(spec["points"][index][0])
+            assert label.GetInput() == "S001" and all(label.GetDisplayOffset())
     cone = next(key for key in scans.nodes if key[:2] == ("cone", pid))
     scans.tree.setCurrentItem(scans.nodes[cone])
     _settle(qapp, w)

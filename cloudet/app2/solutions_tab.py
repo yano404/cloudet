@@ -11,8 +11,8 @@ from html import escape
 
 import numpy as np
 
-from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QPalette, QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -20,6 +20,9 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QRadioButton,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -33,9 +36,51 @@ from cloudet.ui.errors import UserError
 __all__ = ["CompareView", "SolutionsTab"]
 
 ORANGE, GREY, RED = QColor("#b45309"), QColor(130, 130, 130), QColor("#b00020")
-HEADERS = ("Measure", "solution", "cones", "stickers", "ICP", "photo", "cone shift", "frame", "inputs")
+HEADERS = ("", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame")
 NAME = 1  # the name's column
-INPUTS = len(HEADERS) - 1
+NAME_WIDTH = 100
+INPUTS_MARK = Qt.UserRole + 1
+_INPUT_TIPS = {"⚠": "Inputs changed since this solution was made.", "?": "Inputs were not recorded for this solution."}
+_COMPARE_GREY = "#414141"
+_COMPARE_ORANGE = "#c45a12"
+
+
+class _SolutionName(QStyledItemDelegate):
+    """Wrap the plain editable name and draw its optional input mark with its own colour."""
+
+    def _document(self, option, index):
+        mark = index.data(INPUTS_MARK) or ""
+        selected = bool(option.state & QStyle.State_Selected)
+        text_colour = option.palette.color(QPalette.HighlightedText if selected else QPalette.Text).name()
+        mark_colour = (ORANGE if mark == "⚠" else GREY).name()
+        prefix = f'<span style="color:{mark_colour}">{mark}</span> ' if mark else ""
+        doc = QTextDocument()
+        doc.setDocumentMargin(0)
+        doc.setDefaultFont(option.font)
+        wrap = QTextOption()
+        wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        doc.setDefaultTextOption(wrap)
+        doc.setHtml(f'<span style="color:{text_colour}">{prefix}{escape(option.text)}</span>')
+        doc.setTextWidth(self.parent().columnWidth(NAME) - 6)
+        return doc
+
+    def paint(self, painter, option, index):
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        doc = self._document(item, index)
+        item.text = ""
+        item.widget.style().drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)
+        painter.save()
+        painter.setClipRect(item.rect)
+        painter.translate(item.rect.left() + 3, item.rect.top() + (item.rect.height() - doc.size().height()) / 2)
+        doc.drawContents(painter)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        doc = self._document(item, index)
+        return QSize(self.parent().columnWidth(NAME), int(np.ceil(doc.size().height())) + 4)
 
 
 class SolutionsTab:
@@ -46,14 +91,17 @@ class SolutionsTab:
         lay.setContentsMargins(0, 4, 0, 0)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(list(HEADERS))
-        for col, tip in enumerate(("Choose which solution Measure uses.", "Double-click to rename. Select two to "
+        for col, tip in enumerate(("Measure uses this solution (choose another to switch).", "Double-click to rename. Select two to "
                                    "compare them, or one to compare it with the solution Measure uses.",
                                    "Uses cone observations.", "Uses sticker observations.", "Uses ICP overlaps.",
                                    "Uses photogrammetry observations.", "Allows cones to shift per device position.",
-                                   "Reference frame of the solution: photogrammetry or the fixed scan.",
-                                   "Shows a warning when inputs changed. Unknown means inputs were not recorded.")):
+                                   "Reference frame of the solution: photogrammetry or the fixed scan.")):
             self.tree.headerItem().setToolTip(col, tip)
         self.tree.header().setStretchLastSection(False)
+        self.tree.header().setMinimumSectionSize(0)
+        self.tree.header().setSectionResizeMode(QHeaderView.Fixed)
+        self.tree.setColumnWidth(NAME, NAME_WIDTH)
+        self.tree.setItemDelegateForColumn(NAME, _SolutionName(self.tree))
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click
@@ -121,8 +169,8 @@ class SolutionsTab:
                 doc = solution_doc(root, sid)
             except (OSError, ValueError) as e:
                 it = QTreeWidgetItem(["", solution_label(sid, self.names)])
-                it.setText(INPUTS, "cannot be read")
-                it.setToolTip(INPUTS, str(e))
+                it.setData(NAME, INPUTS_MARK, "⚠")
+                it.setToolTip(NAME, f"Solution cannot be read: {e}")
                 it.setData(0, Qt.UserRole, sid)
                 t.addTopLevelItem(it)
                 self.items[sid] = it
@@ -131,7 +179,7 @@ class SolutionsTab:
             stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
             stale, changed = self._position_staleness(doc, stale, changed)
             unknown = sol is None or sol.extra.get("inputs_unknown")
-            inputs = "⚠ changed" if stale else "unknown" if unknown else ""
+            mark = "⚠" if stale else "?" if unknown else ""
             params = doc.get("params") or {}
             used_kinds = doc.get("used_observations")
             if used_kinds is None:
@@ -145,16 +193,18 @@ class SolutionsTab:
             ref = doc.get("reference") or {}
             frame = ("photo" if ref.get("kind") == PHOTO_REFERENCE else ref.get("scan") or
                      next((s for s, pose in (doc.get("scans") or {}).items() if pose.get("fixed")), "—"))
-            it = QTreeWidgetItem(["", solution_label(sid, self.names), *checks, frame, inputs])
+            it = QTreeWidgetItem(["", solution_label(sid, self.names), *checks, frame])
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
+            it.setData(NAME, INPUTS_MARK, mark)
             it.setFlags(it.flags() | Qt.ItemIsEditable)
             holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
                     ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
                      if params.get("variance_components") and params.get(key)]
             details = (f"Uses: {uses_text(doc)}\nLeft out: {left_out_text(doc, sol)}"
                        f"\nHeld σ: {', '.join(holds) or '—'}")
-            it.setToolTip(NAME, f"{sid or 'transforms.json'} · made "
+            mark_tip = _INPUT_TIPS[mark] + "\n" if mark else ""
+            it.setToolTip(NAME, f"{mark_tip}{sid or 'transforms.json'} · made "
                                 f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it"
                                 f"\n{details}")
             for col in range(2, len(HEADERS)):
@@ -165,8 +215,6 @@ class SolutionsTab:
                 f = QFont()
                 f.setBold(True)
                 it.setFont(NAME, f)
-            if stale or unknown:
-                it.setForeground(INPUTS, QBrush(ORANGE if stale else GREY))
             t.addTopLevelItem(it)
             self.items[sid] = it
         for b in self.measure_group.buttons():
@@ -182,7 +230,8 @@ class SolutionsTab:
             t.setItemWidget(it, 0, rb)
             self.radios[sid] = rb
         self.used = used
-        for c in range(len(HEADERS)):
+        t.setColumnWidth(0, max((rb.sizeHint().width() for rb in self.radios.values()), default=18))
+        for c in range(2, len(HEADERS)):
             t.resizeColumnToContents(c)
         current = self.items.get(current_id)
         if current is not None:
@@ -345,6 +394,7 @@ class CompareView(QWidget):
         row.addWidget(self.align)
         self.common = QLabel("")
         self.common.setWordWrap(True)
+        self.common.setToolTip("The overall translation and rotation removed before comparing individual scans.")
         row.addWidget(self.common, 1)
         lay.addLayout(row)
         self.tabs = QTabWidget()
@@ -535,8 +585,8 @@ class CompareView(QWidget):
             axis_pts, arc = [], np.zeros((0, 3))
             if rn > 0:
                 a = r / rn
-                axis_pts = [(c - (1.6 * radius) * a + (2 * i) * (3.2 * radius / 16) * a,
-                             c - (1.6 * radius) * a + (2 * i + 1) * (3.2 * radius / 16) * a) for i in range(8)]
+                axis_pts = [(c + (-0.8 + 0.4 * i) * radius * a,
+                             c + (-0.6 + 0.4 * i) * radius * a) for i in range(4)]
                 u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
                 u /= np.linalg.norm(u)
                 v = np.cross(a, u)
@@ -548,7 +598,7 @@ class CompareView(QWidget):
 
     def show_arrows(self, keep_camera: bool = False) -> None:
         """The 3D view: the scans grey (the first solution's placement), each scan's translation arrow and rotation
-        axis and arc, coloured by size; the chosen scan in its colour, its marks thicker. Drawn only while the
+        axis and arc; the chosen scan orange, its marks thicker. Drawn only while the
         Solutions tab is shown (the 3D view is another tab's otherwise)."""
         if self.res is None or self.win.tabs.currentWidget() is not self.win.solutions_tab.page:
             return
@@ -556,39 +606,39 @@ class CompareView(QWidget):
         if not marks:
             return
         chosen = self.chosen()
-        t_top = max(m[5] for m in marks) or 1.0
-        r_top = max(m[6] for m in marks) or 1.0
-
-        def colour(f):
-            return "#2563eb" if f < 0.34 else ("#d97706" if f < 0.67 else "#dc2626")
-
-        arrows, polylines, pts, click_marks, point_sizes = [], [], [], [], {}
-        for sid, c, end, axis_pts, arc, tn, rn in marks:
+        arrows, polylines, tips, pts, click_marks, point_sizes = [], [], [], [], [], {}
+        for sid, c, end, axis_pts, arc, _, _ in marks:
             bold = sid == chosen
-            ct, cr = colour(tn / t_top), colour(rn / r_top)
-            arrows.append((c, end, ct, 2.2 if bold else 1.0))
+            colour = _COMPARE_ORANGE if bold else _COMPARE_GREY
+            arrows.append((c, end, colour, 2.2 if bold else 1.0))
             click_marks.append((sid, np.array([c, end]), True))
             for a_, b_ in axis_pts:
                 dash = np.array([a_, b_])
-                polylines.append((dash, cr, 4 if bold else 2))
+                polylines.append((dash, colour, 2.5 if bold else 1.25))
                 click_marks.append((sid, dash, True))
             if len(arc) >= 2:
-                polylines.append((arc, cr, 5 if bold else 3))
+                polylines.append((arc, colour, 2.5 if bold else 1.25))
                 click_marks.append((sid, arc, True))
-                tip_dir = arc[-1] - arc[-2]
-                arrows.append((arc[-1] - tip_dir * 3, arc[-1] + tip_dir * 3, cr, 2.2 if bold else 1.0))
+                tangent = arc[-1] - arc[-2]
+                if (segment := np.linalg.norm(tangent)) > 0:
+                    radial = (arc[-1] - c) / radius
+                    tip_length = min(radius * (0.23 if bold else 0.17), 2 * np.linalg.norm(arc[-1] - arc[0]))
+                    base = arc[-1] - tangent * (tip_length / segment)
+                    wing = radial * tip_length * 0.32
+                    tips.append((np.array([arc[-1], base + wing, base - wing]), colour, bold))
             point_sizes[len(pts)] = 9 if bold else 6
-            pts.append((c, "#111111", sid.replace("scan_", "")))
+            pts.append((c, colour, sid.replace("scan_", "")))
         al = self.res["align"]
         spec = {
             "scans": list(al["Ta"]), "transforms": al["Ta"], "scan_colour": "#b8b8b8", "highlight": chosen,
+            "selected_scan_colour": "#f2caa6",
             "on_pick": self.picked,
             "scan_opacity": 0.35, "comparison": self.res, "comparison_moves": self.res["moves"],
             "display_result": f"Compared {self.labels[0]} and {self.labels[1]}",
             "click_marks": click_marks, "points": pts, "point_sizes": point_sizes, "front_marks": True, "arrows": arrows,
-            "polylines": polylines, "fit": None if keep_camera else "all", "keep_camera": keep_camera,
-            "label": f"{self.labels[1]} − {self.labels[0]} · arrows ×{k:g} · arcs: {per90:g} µrad = 90° · "
-                     "colour = size"}
+            "polylines": polylines, "arrowheads": tips, "fit": None if keep_camera else "all", "keep_camera": keep_camera,
+            "label": f"arrow: translation ×{k:g} · arc: rotation, {per90:g} µrad = 90° · "
+                     f"orange: the scan chosen · axes of {self.labels[0]}"}
         view = self.win.view3d
         if (view.focus or {}).get("comparison") is self.res:
             view.restyle(spec)

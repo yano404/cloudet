@@ -880,16 +880,22 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(window, qa
 
 def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QHeaderView
 
     w = window
     doc = w.registration_doc
-    doc["observations"][0]["test"] = {"p": .001, "chi2": .3, "dof": 3}
+    doc["observations"][0]["test"] = {"p": 3e-10, "chi2": .3, "dof": 3}
     doc["edges"][0]["test"] = {"p": .0001, "chi2": .3, "dof": 6}
+    doc["photogrammetry"] = {"points": [{"name": "ZBOXL11", "test": {"p": .006, "chi2": .3, "dof": 3}}]}
     w.summary.fill()
     table = w.summary.findings
     assert "Compare solutions…" not in w.summary.buttons
     assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
     assert "test" not in w.table.HEADERS
+    assert [table.item(i, 0).text() for i in range(table.rowCount())] == ["cone", "ICP", "photo"]
+    assert [table.item(i, 2).text() for i in range(table.rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
+    assert table.horizontalHeader().sectionResizeMode(2) == QHeaderView.ResizeToContents
+    assert table.horizontalHeader().sectionResizeMode(1) == QHeaderView.Stretch
     keys = {table.item(i, 0).data(Qt.UserRole)[0]: table.item(i, 0) for i in range(table.rowCount())}
     table.itemClicked.emit(keys["cone"])
     assert w.table.kind == "cone" and w.table.selected_keys() == [("cone", "scan_1", "T1")]

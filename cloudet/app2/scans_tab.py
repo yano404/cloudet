@@ -395,6 +395,7 @@ class ScansTab:
                                    f"{name} · {pair.photo}" if pair else name))
                     symbols.append("circle")
         view.show_focus({"scans": [s.id for s in members], "points": points, "point_symbols": symbols, "lines": [],
+                         "point_sizes": {i: 7 for i, symbol in enumerate(symbols) if sticker and symbol == "circle"},
                          "label": f"{label} · cones × · stickers ○ (blue: paired, grey: not paired)",
                          "scan_colour": view.colour(rep) if rep else None})
 
@@ -633,6 +634,7 @@ class ScansTab:
         r = self.row((lk.source, lk.target))
         self.look_spec = {"scans": [lk.source, lk.target], "points": labels, "lines": [], "on_pick": self.picked_in_3d,
                           "front_marks": True, "front_clouds": range(len(clouds) - len(click_marks), len(clouds)),
+                          "point_symbols": ["circle"] * len(labels),
                           "clouds": clouds, "click_marks": click_marks, "scan_opacity": 0.15, "fit": "points" if labels else None,
                           "label": f"overlap {r.label() if r else ''} · the ICP's points by face (grey: no face)"}
         self.win.view3d.show_focus(self.look_spec)
