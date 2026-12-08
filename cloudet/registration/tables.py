@@ -16,18 +16,12 @@ import numpy as np
 
 __all__ = [
     "LEVEL_WORDS",
-    "ConeRow",
     "ObsRow",
     "PhotoCell",
     "ScanRow",
     "StickerRow",
-    "UnmatchedPoint",
-    "cone_rows",
     "judgement",
-    "marker_positions",
-    "photo_positions",
     "scan_rows",
-    "sticker_rows",
     "test_counts",
     "with_exact",
     "worst",
@@ -175,16 +169,6 @@ class ObsRow:
     used: bool = True  # in the adjustment in use
 
 
-@dataclass
-class ConeRow:
-    name: str
-    obs: list[ObsRow] = field(default_factory=list)
-
-    @property
-    def test(self) -> dict | None:
-        return worst(o.test for o in self.obs)
-
-
 def _obs_rows(doc: dict, kind_is_sticker: bool) -> dict[str, list[ObsRow]]:
     out: dict[str, list[ObsRow]] = {}
     for o in (doc or {}).get("observations", []):
@@ -196,17 +180,6 @@ def _obs_rows(doc: dict, kind_is_sticker: bool) -> dict[str, list[ObsRow]]:
             o["scan"], float(np.linalg.norm(r)) * 1e3, None if n is None else n * 1e3,
             None if t is None else t * 1e3, o.get("normalized"), o.get("test")))
     return out
-
-
-def cone_rows(doc: dict | None, markers=None) -> list[ConeRow]:
-    """One row per cone (every marker that is not a sticker) of the adjustment in use; with
-    ``markers`` (markers.json) also the cones it did not use (their observations marked unused)."""
-    by = _obs_rows(doc or {}, False)
-    if markers is not None:
-        for o in markers.observations:
-            if o.kind != STICKER and not any(r.scan == o.scan for r in by.get(o.marker, [])):
-                by.setdefault(o.marker, []).append(ObsRow(o.scan, used=False))
-    return [ConeRow(m, sorted(rows, key=lambda r: r.scan)) for m, rows in sorted(by.items())]
 
 
 @dataclass
@@ -232,87 +205,7 @@ class StickerRow:
         return worst(o.test for o in self.obs)
 
 
-@dataclass
-class UnmatchedPoint:
-    name: str
-    nearest: str | None = None
-    distance_mm: float | None = None
-
-
 STATE_WORDS = {"auto": "auto", "fixed": "by hand", "excluded": "excluded"}
 
 
-def sticker_rows(doc: dict | None, markers=None, points=None, matches=None,
-                 positions: dict | None = None) -> tuple[list[StickerRow], list[UnmatchedPoint]]:
-    """One row per sticker (markers.json's used stickers, and any the adjustment used) with its
-    observations by scan and its photogrammetry point; and the used photogrammetry points matched
-    to no sticker, with the nearest sticker (``positions``: :func:`marker_positions`)."""
-    doc = doc or {}
-    by = _obs_rows(doc, True)
-    if markers is not None:
-        for o in markers.used():
-            if o.kind == STICKER and not any(r.scan == o.scan for r in by.get(o.marker, [])):
-                by.setdefault(o.marker, []).append(ObsRow(o.scan, used=False))
-    resid = {p["name"]: p for p in (doc.get("photogrammetry") or {}).get("points", [])}
-    pairs = {} if matches is None else {p.marker: p for p in matches.pairs}
-    rows = []
-    for m in sorted(set(by) | set(pairs)):
-        row = StickerRow(m, sorted(by.get(m, []), key=lambda r: r.scan))
-        p = pairs.get(m)
-        if p is not None:
-            d = resid.get(p.photo) if not p.excluded else None
-            n, t = (None, None) if d is None else (d.get("residual_normal_mm"), d.get("residual_tangent_mm"))
-            row.photo = PhotoCell(p.photo, STATE_WORDS.get(p.state, p.state),
-                                  None if p.distance_mm is None else p.distance_mm * 1e3,
-                                  None if n is None else n * 1e3, None if t is None else t * 1e3,
-                                  None if d is None else d.get("test"))
-        rows.append(row)
-    unmatched = []
-    if points is not None:
-        paired = {p.photo for p in pairs.values()}
-        xyz = photo_positions(doc, points, matches)
-        stick = {k: v for k, v in (positions or {}).items() if k in by}
-        names = list(stick)
-        P = np.array([stick[k] for k in names]) if names else np.zeros((0, 3))
-        for pt in points.used():
-            if pt.name in paired:
-                continue
-            u = UnmatchedPoint(pt.name)
-            if pt.name in xyz and len(P):
-                d = np.linalg.norm(P - xyz[pt.name], axis=1)
-                k = int(np.argmin(d))
-                u.nearest, u.distance_mm = names[k], float(d[k])
-            unmatched.append(u)
-    return rows, unmatched
-
-
 # ----------------------------------------------------------------------------- where things are
-
-
-def marker_positions(doc: dict | None, markers=None) -> dict[str, np.ndarray]:
-    """Each marker's position in the common frame: the adjustment's estimate (saved since v2.3),
-    else its used observations moved by their scans' transforms, averaged."""
-    doc = doc or {}
-    if doc.get("markers"):
-        return {m: np.asarray(x, dtype=float) for m, x in doc["markers"].items()}
-    T = {s: np.asarray(v, dtype=float) for s, v in (doc.get("transforms") or {}).items()}
-    acc: dict[str, list] = {}
-    for o in ([] if markers is None else markers.used()):
-        if o.scan in T:
-            acc.setdefault(o.marker, []).append(T[o.scan][:3, :3] @ np.asarray(o.xyz, float) + T[o.scan][:3, 3])
-    return {m: np.mean(v, axis=0) for m, v in acc.items()}
-
-
-def photo_positions(doc: dict | None, points, matches=None) -> dict[str, np.ndarray]:
-    """The photogrammetry points moved into the common frame by the adjustment's similarity (the
-    matching's when the adjustment has none)."""
-    from cloudet.registration.photogrammetry import Similarity
-
-    sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
-    if sim:
-        S = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float), float(sim["scale"]))
-    elif matches is not None:
-        S = matches.similarity
-    else:
-        return {}
-    return {p.name: S.apply(np.asarray(p.xyz, float)) for p in points.used()} if points is not None else {}

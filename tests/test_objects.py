@@ -8,10 +8,9 @@ import numpy as np
 import pytest
 
 from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, face_geom, route_pick)
-from cloudet.ui.legacy_objects.view import assign_mark_faces_from_stickers
-from cloudet.objects.model import Objects, load_objects, save_objects
-from cloudet.ui.legacy_objects.names import parse_photo_name
-from cloudet.ui.legacy_objects.photo import objects_from_photo
+from cloudet.objects.model import Face, Obj, Objects, load_objects, save_objects
+from cloudet.objects.plane_levels import level_proposals
+from cloudet.project.rules import RuleValues
 from cloudet.objects.references import (References, World, import_table, load_references, save_references)
 from cloudet.objects.model import to_json
 from cloudet.objects.solutions import check_solution, input_versions, load_solutions, migrate_runs, record_solution, save_solution
@@ -36,44 +35,22 @@ def _points():
     return p
 
 
-# ---------------------------------------------------------------------- names, objects from names
-
-
-def test_names_follow_the_rule_and_sq_is_the_frame():
-    a = parse_photo_name("ZFRD18")
-    assert (a.symbol, a.written, a.direction, a.detector, a.known) == ("FRAME", "SQ", "D", "FRAME", True)
-    b = parse_photo_name("ZBOXU20")
-    assert (b.symbol, b.direction, b.face_number, b.marker_number) == ("BOX", "U", 2, 0)
-    assert parse_photo_name("ZBL1D11").detector == "Block One"
-    c = parse_photo_name("ZDBD21")  # DB: the table's BD, misprinted (decision 2026-12-01)
-    assert (c.symbol, c.written, c.detector, c.known) == ("BD", "DB", "Duct between blocks", True)
-    d = parse_photo_name("ZQQD21")  # not in the table: kept as written, said
-    assert (d.symbol, d.known) == ("QQ", False)
-    assert parse_photo_name("S012") is None and parse_photo_name("ZBOX") is None
-
-
-def test_objects_are_made_from_the_names_and_a_stepped_face_is_only_proposed():
-    objs, notes = objects_from_photo(_points())
-    assert [o.id for o in objs.objects] == ["B1", "BOX", "FRAME"]
-    assert objs.object("FRAME").name == "FRAME" and [f.id for f in objs.object("FRAME").faces] == ["FRAME_D"]
-    assert objs.face("FRAME_D").photo == ("ZFRD11", "ZFRD12", "ZFRD13", "ZFRD14")
-    b1d = objs.face("B1_D")  # one face until a person splits it
-    assert len(b1d.photo) == 9
-    (pr,) = objs.proposals
-    assert pr["face"] == "B1_D" and pr["status"] == "proposed" and pr["parallel"]
-    assert sorted(map(sorted, pr["parts"])) == [[f"ZBL1D1{k}" for k in range(1, 6)], [f"ZBL1D2{k}" for k in range(1, 5)]]
-    assert abs(abs(pr["distance_mm"]["ZBL1D21"]) - 24.0) < 1e-6 and abs(pr["distance_mm"]["ZBL1D11"]) < 1e-6
-    objs2, notes2 = objects_from_photo({**_points(), **_square("ZQQD1", (0, 900, 0), (1, 0, 0), (0, 0, 1))})
-    assert any("'QQ'" in n and "not in the table" in n for n in notes2)
-    # the person applies it: two faces, the edit kept
-    objs.split_face("B1_D", pr["parts"], names=["B1_D_lower", "B1_D_upper"], at="2026-12-01T00:00:00+00:00")
-    assert [f.id for f in objs.object("B1").faces] == ["B1_D_lower", "B1_D_upper"]
-    assert objs.proposals[0]["status"] == "applied"
-    assert objs.edits[-1]["op"] == "split face" and objs.edits[-1]["before"]["photo"] == list(b1d.photo)
+def _sample_objects(points):
+    layouts = (
+        ("B1", "Block", (("D", "end", "ZBL1D"),)),
+        ("BOX", "Tracker", (("L", "left", "ZBOXL"), ("U", "upstream", "ZBOXU"))),
+        ("FRAME", "Frame", (("D", "end", "ZFRD"),)),
+    )
+    objects = Objects(objects=[Obj(oid, label, faces=[
+        Face(f"{oid}_{fid}", name, direction=fid, photo=tuple(p for p in points if p.startswith(prefix)))
+        for fid, name, prefix in faces
+    ]) for oid, label, faces in layouts])
+    objects.proposals = list(level_proposals(objects, points, RuleValues()).values())
+    return objects
 
 
 def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
-    objs, _ = objects_from_photo(_points())
+    objs = _sample_objects(_points())
     objs.rename_object("BOX", "BOX (beam tracker)", at="t1")
     objs.rename_face("BOX_L", "BOX left", at="t2")
     other = objs.add_object("chamber", at="t3")
@@ -83,7 +60,7 @@ def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
                            PickInfo("s1", np.arange(10)))
     assert added == 10
     assert [(e["op"], e["before"], e["after"]) for e in objs.edits] == [
-        ("rename object", "BOX", "BOX (beam tracker)"), ("rename face", "BOX_L", "BOX left"),
+        ("rename object", "Tracker", "BOX (beam tracker)"), ("rename face", "left", "BOX left"),
         ("add object", None, "chamber"), ("move face", "FRAME", "chamber"), ("move face", "BOX", None)]
     save_objects(tmp_path, objs)
     back = load_objects(tmp_path)
@@ -94,21 +71,6 @@ def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
 
 
 # ---------------------------------------------------------------------- Mark faces
-
-
-def test_a_mark_face_is_given_by_its_stickers_and_not_when_they_point_to_two_faces():
-    objs, _ = objects_from_photo(_points())
-    marks = [MarkFace("s1", 0, 0, "G0", 2, ("S1", "S2"), ("ZBOXL11", "ZBOXL12")),
-             MarkFace("s1", 1, 0, "G1", 2, ("S3", "S4"), ("ZBOXL13", "ZBOXU11")),  # an edge: two faces
-             MarkFace("s1", 2, 0, "G2"),  # no stickers
-             MarkFace("s1", 3, 0, "G3", 3),  # circles not exported
-             MarkFace("s1", 4, 0, "G4", 1, ("S9",))]  # a sticker matched to nothing
-    a = assign_mark_faces_from_stickers(objs, marks)
-    assert a.given == {("s1", 0, 0): "BOX_L"}
-    why = {m.group_id: w for m, w in a.not_given}
-    assert "BOX_L" in why[1] and "BOX_U" in why[1] and "not used" in why[1]
-    assert len(a.warnings) == 1 and "G1" in a.warnings[0]
-    assert why[2] == "no stickers found on it" and "markers.json" in why[3] and "S9" in why[4]
 
 
 # ---------------------------------------------------------------------- Measure's P
@@ -127,7 +89,7 @@ def _plane_pick(scan, idx, centre, u, v, normal, size=100.0, photo=()):
 
 def test_where_a_p_goes_rules_1_to_4_and_the_notices():
     pts = _points()
-    objs, _ = objects_from_photo(pts)
+    objs = _sample_objects(pts)
     geoms = _geoms(objs, pts)
     on_left = _plane_pick("s6", range(100), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0))
     # 2: the stickers in the range
@@ -174,7 +136,7 @@ def test_where_a_p_goes_rules_1_to_4_and_the_notices():
 
 
 def test_the_same_place_picked_again_is_a_union_no_point_counted_twice():
-    objs, _ = objects_from_photo(_points())
+    objs = _sample_objects(_points())
     r = route_pick(objs, PickInfo("s6", np.arange(0, 100)), {}, add_to="BOX_L")
     f, n1 = add_pick(objs, r, PickInfo("s6", np.arange(0, 100)))
     _, n2 = add_pick(objs, r, PickInfo("s6", np.arange(50, 150)))  # half again
@@ -341,7 +303,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
 
 
 def _with_regions():
-    objs, _ = objects_from_photo(_points())
+    objs = _sample_objects(_points())
     for fid, r in (("BOX_L", np.arange(0, 10)), ("BOX_U", np.arange(500, 503))):
         add_pick(objs, route_pick(objs, PickInfo("s1", r), {}, add_to=fid), PickInfo("s1", r))
     return objs
@@ -398,7 +360,7 @@ def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_pa
 def test_a_split_with_wrong_arguments_changes_nothing():
     from cloudet.objects.model import Face
 
-    objs, _ = objects_from_photo(_points())
+    objs = _sample_objects(_points())
     objs.add_face(Face("B1_existing", "existing"), "B1")
     add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="B1_D"), PickInfo("s1", np.arange(5)))
     parts = objs.proposals[0]["parts"]

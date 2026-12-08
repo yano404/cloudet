@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.ui.legacy_objects.photo import objects_from_photo
+from test_objects import _sample_objects
 from cloudet.objects.reference_points import (apply_rows, check_rows, edit_note, import_world, load_reference_points,
                                               observation_rows, parse_rows, save_reference_points, world_rows)
 from cloudet.objects.references import RefObservation, RefPoint, References, World, import_table, load_references
@@ -177,8 +177,9 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
            "ZBL1D11": (200, -50, 1000), "ZBL1D12": (400, -50, 1000), "ZBL1D13": (400, 50, 1000),
            "ZBL1D14": (200, 50, 1000), "ZBL1D21": (260, 0, 1024), "ZBL1D22": (340, 0, 1024)}
     pts = {k: np.asarray(v, float) for k, v in pts.items()}
-    objs, notes = objects_from_photo(pts)
-    view = SimpleNamespace(objects=objs, photo=pts, notes=notes, mark_sources={})
+    objs = _sample_objects(pts)
+    objs.objects = objs.objects[:2]
+    view = SimpleNamespace(objects=objs, photo=pts, notes=[], mark_sources={})
     I = Similarity(np.eye(3), np.zeros(3))
     pairs = [MatchPair("ZBOXL11", "S1", tuple(pts["ZBOXL11"]), 0.3), MatchPair("ZBOXL12", "S2", tuple(pts["ZBOXL12"]), 1.6),
              MatchPair("ZBL1D11", "S3", tuple(pts["ZBL1D11"]), 0.5, excluded=True)]
@@ -187,7 +188,7 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
                        offset_mm=0.1)
            for sid, m, p in (("scan_5", "S1", "ZBOXL11"), ("scan_6", "S1", "ZBOXL11"), ("scan_5", "S2", "ZBOXL12"))]
     top, s = objects_tree(view, matches=matches, markers=MarkerSet(obs), transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
-    assert [n.label for n in top] == ["Block One", "BOX"]
+    assert [n.label for n in top] == ["Block", "Tracker"]
     box = top[1].children[0]
     labels = {c.label: c for c in box.children}
     assert labels["ZBOXL11 ↔ S1"].info == "scan_5, scan_6" and [c.label for c in labels["ZBOXL11 ↔ S1"].children] == [
@@ -195,7 +196,7 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
     assert labels["ZBOXL12 ↔ S2"].flag == "near limit" and labels["ZBOXL12 ↔ S2"].info.startswith("⚠ 1.60 mm")
     assert labels["ZBOXL13 — no marked sticker"].info == "nearest 200 mm (S2)"  # the registration's sticker S2
     b1d = top[0].children[0]
-    assert b1d.flag == "proposed" and b1d.info.startswith("2 levels proposed (24.0 mm)")  # the old window's words
+    assert b1d.flag == "proposed" and b1d.info.startswith("2 levels proposed (24.0 mm)")
     assert "ZBL1D11 — excluded" in [c.label for c in b1d.children]
     assert (s.points, s.matched, s.unmatched, s.near_limit, s.excluded, s.proposed) == (10, 2, 7, 1, 1, 1)
 

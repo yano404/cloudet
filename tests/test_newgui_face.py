@@ -36,11 +36,9 @@ def fitted_face(host, circles=()):
     return gid
 
 
-def test_display_gear_commits_bin_once_and_matches_legacy_map(mark_window, qapp, tmp_path, monkeypatch):
+def test_display_gear_commits_bin_once(mark_window, qapp, monkeypatch):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
-
-    from cloudet.ui.main_window import CloudetAppWindow
 
     host = mark_window.mark_host
     fitted_face(host)
@@ -74,22 +72,6 @@ def test_display_gear_commits_bin_once_and_matches_legacy_map(mark_window, qapp,
     gear.click()
     qapp.processEvents()
     assert not gear.popup.isVisible() and len(sizes) == 3
-
-    old = CloudetAppWindow(_photo_project(tmp_path / "old"))
-    try:
-        fitted_face(old)
-        old.uv_panel.uv_bin_mm_spin.setValue(3.0)
-        old.uv_panel.uv_range_spin.setValue(800)
-        old.uv_panel.uv_apply_display_btn.click()
-        new_view, old_view = host._uv_view, old._uv_view
-        for key in ("mean", "counts", "u_edges", "v_edges", "vlim_mm", "map_band_mm", "bin_mm"):
-            np.testing.assert_array_equal(new_view["uv"][key], old_view["uv"][key])
-        for key in ("counts", "edges_mm"):
-            np.testing.assert_array_equal(new_view["hist"][key], old_view["hist"][key])
-    finally:
-        old.model.discard_all()
-        old.close()
-        qapp.processEvents()
 
 
 def map_pos(panel, u, v):

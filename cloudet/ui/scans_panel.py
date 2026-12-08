@@ -816,6 +816,17 @@ class MultiScanPanel:
         self._markers_refresh(reload_disk=True)
         self.win.status(f"imported {src} into {dest}")
 
+    def open_startup_cloud(self, path: Path) -> None:
+        """Open the given point cloud, adding it to this project when necessary."""
+        target = path.resolve()
+        for scan in self.win.scans:
+            if resolve_cloud_path(self.win.project_root, scan).resolve() == target:
+                self._ms_switch(scan.id)
+                return
+        if not target.is_file():
+            raise UserError(f"no such point cloud: {path}")
+        self._ms_add([target], confirm=False)
+
     def ms_add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self.win, "Add scans: point clouds", str(self.win.project_root), "Point clouds (*.ply);;All files (*)"

@@ -463,14 +463,14 @@ def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_windo
     import ast
     from pathlib import Path
 
-    from cloudet.ui import main_window
+    from cloudet import ui as ui_package
 
     host = mark_window.mark_host
     stubs = ("reduction_panel", "measure_panel", "review_panel", "faces_panel", "registration_panel",
              "across_scans_panel", "register_browser_panel", "residuals_panel")
     panels = ("groups_panel", "settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel",
               "scans_panel", "workspace_panel", "app_common", "edit_state")
-    ui = Path(main_window.__file__).parent
+    ui = Path(ui_package.__file__).parent
     missing = []
     for module in panels:
         source = ast.parse((ui / f"{module}.py").read_text(encoding="utf-8"))
@@ -481,72 +481,6 @@ def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_windo
             if panel.attr in stubs and not callable(getattr(getattr(host, panel.attr), node.attr, None)):
                 missing.append(f"{module}.py:{node.lineno}: {panel.attr}.{node.attr}")
     assert not missing, "The old Mark panels call methods missing on the host:\n" + "\n".join(missing)
-
-
-def test_legacy_and_embedded_mark_share_controls_shortcuts_and_3d_setup(mark_window, qapp, tmp_path):
-    from PySide6.QtGui import QShortcut
-    from PySide6.QtWidgets import QLabel, QPushButton, QTabWidget
-
-    from cloudet.ui.main_window import CloudetAppWindow
-    from cloudet.ui.scans_panel import MultiScanPanel
-
-    old = CloudetAppWindow(_photo_project(tmp_path / "old"))
-    old.show()
-    qapp.processEvents()
-    win = mark_window
-    new = win.mark_host
-    try:
-        for panel in ("groups_panel", "settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel"):
-            assert isinstance(getattr(new, panel), type(getattr(old, panel)))
-        assert isinstance(new.scans_panel, MultiScanPanel)
-        assert (new.browser_dock.windowTitle(), new.uv_dock.windowTitle()) == (
-            old.browser_dock.windowTitle(), old.uv_dock.windowTitle(),
-        )
-
-        def buttons(dock, *, visible_only):
-            return sorted(b.text() for b in dock.findChildren(QPushButton)
-                          if b.text() and (not visible_only or b.isVisibleTo(dock)))
-
-        for attr in ("browser_dock", "uv_dock", "markers_dock"):
-            visible_only = attr == "browser_dock"  # the old Browser also contains its other workspaces
-            legacy = buttons(getattr(old, attr), visible_only=visible_only)
-            if attr == "uv_dock":
-                for label in ("Apply display", "Refit selection", "Clear selection", "Clear refit"):
-                    legacy.remove(label)
-                legacy.extend(("Fit plane in region", "Clear region", "Undo plane in region", "Fit marker in region"))
-                legacy.sort()
-            actual = buttons(getattr(new, attr), visible_only=visible_only)
-            if attr == "uv_dock" and "Apply display" in actual:
-                assert new.uv_panel.uv_apply_display_btn.isHidden()  # pending Qt deletion
-                actual.remove("Apply display")
-            assert actual == legacy
-        for host in (old, new):
-            tabs = host.browser_dock.findChild(QTabWidget)
-            assert [tabs.tabText(i) for i in range(tabs.count())] == ["Groups", "Settings"]
-            assert host.workspace_panel.ws_add_btn.text() == "Add scans"
-            assert host.plotter.renderer.axes_widget.GetEnabled()
-        assert old.plotter.actors["frame_overlay"].GetInput() == "frame: survey"
-        assert "frame_overlay" not in new.plotter.actors
-        assert any(actor.GetText(2) == "P : Pick" for actor in old.plotter.actors.values()
-                   if hasattr(actor, "GetText"))
-        assert any(label.text() == "P : Pick" for label in new.centralWidget().findChildren(QLabel))
-
-        # Compare Qt keys belonging to Mark. The old window also owns the
-        # hidden Measure shortcut and the Esc shortcut for its reduction tree.
-        def keys(frame, host):
-            parents = (frame, host.uv_dock, host.rd_tree)
-            return sorted((s.key().toString(), s.context().value) for s in frame.findChildren(QShortcut)
-                          if s.parent() in parents and not (s.parent() is host.rd_tree and s.key().toString() == "Esc"))
-
-        assert keys(win, new) == keys(old, old)
-        assert set(new.plotter.iren._key_press_event_callbacks) == set(old.plotter.iren._key_press_event_callbacks)
-        actions = [a.text() for a in new.project_menu.actions() if not a.isSeparator()]
-        assert actions == ["Add scans (PLY files)…", "Add scans (all PLY files in a folder)…",
-                           "Import single-scan project into a scan…"]
-        assert new.scans_panel.ms_add_files_act.isVisible() and new.scans_panel.ms_add_folder_act.isVisible()
-    finally:
-        old.close()
-        qapp.processEvents()
 
 
 def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window, monkeypatch):

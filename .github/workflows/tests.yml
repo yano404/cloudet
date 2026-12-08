@@ -1,10 +1,7 @@
 # Tests on Windows and macOS (GitHub-hosted runners; free for public repositories).
 #
-# Everything runs with Qt's offscreen platform, the real-window scenarios
-# (tests/test_app_window_e2e.py) too: VTK draws off screen
-# (cloudet.ui.qt_helpers.make_vtk_view). The headless-display action provides
-# software OpenGL (Mesa) where the runner has no GPU. The scenarios run in a
-# step of their own so that a failure there is told apart from the unit tests'.
+# Qt and VTK run offscreen. The headless-display action supplies software OpenGL
+# where the runner has no GPU.
 name: tests
 
 on:  # once per change: pushes to main, and pull requests (their pushes run as the pull request)
@@ -40,7 +37,5 @@ jobs:
       - uses: pyvista/setup-headless-display-action@v3
       - name: Install
         run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
-      - name: Unit tests
-        run: python -m pytest -q -ra --ignore=tests/test_app_window_e2e.py
-      - name: Real-window scenarios (offscreen)
-        run: python -m pytest -q -ra tests/test_app_window_e2e.py
+      - name: Tests (offscreen)
+        run: python -m pytest -q -ra

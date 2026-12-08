@@ -38,5 +38,3 @@ include = ["cloudet*"]
 cloudet = ["ui/assets/*"]
 
 [tool.pytest.ini_options]
-addopts = "-m 'not old_window'"
-markers = ["old_window: end-to-end scenarios for the original window"]

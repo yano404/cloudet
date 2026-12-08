@@ -280,16 +280,6 @@ class ReviewPanel:
             self.colours[sid] = default_colour(sid, self.win.scans_panel.project_scan_ids())
         return self.colours[sid]
 
-    def cloud_colour(self, sid: str) -> str:
-        """The colour the scan's cloud is drawn in: its own (the list's), or grey in Measure coloured by plane
-        (the planes' colours stand out; D96)."""
-        from cloudet.ui.faces_panel import CLOUD_GREY, COLOUR_PLANES
-
-        fp = self.win.faces_panel
-        if self.win.workspace == "measure" and fp.colour_mode() == COLOUR_PLANES:
-            return CLOUD_GREY
-        return self.colour(sid)
-
     def _check_project(self) -> None:
         """Another project: nothing of the last one is kept (checks, pick, face, crops)."""
         root = self.win.project_root
@@ -546,7 +536,7 @@ class ReviewPanel:
         if self.win.faces_panel.solo():  # V in Measure: only the selected face (the faces layer)
             shown = []
         f = self.face if focus is None else None
-        cloud_colour = self.cloud_colour
+        cloud_colour = self.colour
         key = (tuple(shown), tuple(cloud_colour(s) for s in shown), id(T), float(self.win.settings.view.base_point_size),
                id(f), self.cross_u, self.cross_v, self.message, id(focus))
         if key == self._drawn:

@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 
 from cloudet.objects.model import load_objects, save_objects
-from cloudet.ui.legacy_objects.photo import objects_from_photo, step_proposal
+from cloudet.objects.plane_levels import propose_levels
 
-from test_objects import _points, _square
+from test_objects import _points, _sample_objects, _square
 
 
 # ---------------------------------------------------------------------- the objects: hand changes
@@ -22,7 +22,7 @@ def test_a_level_along_a_line_gets_no_angle_and_the_split_is_still_proposed():
     names = [f"ZTXL1{k}" for k in range(1, 7)] + [f"ZTXL2{k}" for k in range(1, 6)]
     P = [(0.0, y, z) for y, z in ((0, 0), (100, 0), (200, 0), (0, 100), (100, 100), (200, 100))]
     P += [(25.0, 50.0 * k, 50.0) for k in range(5)]  # one line, 25 mm off the plane x = 0
-    pr = step_proposal("TX_L", names, np.array(P))
+    pr = propose_levels("TX_L", names, np.array(P))
     line = next(lv for lv in pr["levels"] if lv["n"] == 5)
     assert line["line"] and line["angle_deg"] is None and line["flatness_mm"] is None
     assert [f"ZTXL2{k}" for k in range(1, 6)] in pr["levels_without_plane"]
@@ -30,7 +30,7 @@ def test_a_level_along_a_line_gets_no_angle_and_the_split_is_still_proposed():
 
 
 def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every_change(tmp_path):
-    objs, _ = objects_from_photo(_points())
+    objs = _sample_objects(_points())
     save_objects(tmp_path, objs)
     from cloudet.app2.objects_ops import edit_objects
 
@@ -57,9 +57,8 @@ def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every
 
 
 def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
-    objs, _ = objects_from_photo(_points())
-    objs.apply_proposal("B1_D")
-    part = next(f for f in objs.object("B1").faces if f.id != "B1_D" and f.id.startswith("B1_D"))
+    objs = _sample_objects(_points())
+    part, _ = objs.apply_proposal("B1_D")
     objs.move_photo(part.photo[0], "BOX_L")
     with pytest.raises(ValueError, match="changed since the split"):
         objs.undo_split("B1_D")
@@ -527,10 +526,10 @@ def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
 
 
 def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_as_they_were(tmp_path):
-    objs, _ = objects_from_photo(_points())
+    objs = _sample_objects(_points())
     objs.move_photo("ZBL1D11", "BOX_U")
     assert objs.proposals[0]["status"].startswith("stale") and objs.proposal("B1_D") is None
-    objs2, _ = objects_from_photo(_points())
+    objs2 = _sample_objects(_points())
     new = objs2.apply_proposal("B1_D", names=["lower", "upper"])
     objs2.add_object("other")
     objs2.move_face(new[1].id, "other")
@@ -757,9 +756,9 @@ def test_default_level_spacing_preserves_the_existing_split():
     names = [name for name in points if name.startswith("ZBL1D")]
     xyz = np.asarray([points[name] for name in names])
     previous = [[names[i] for i in level] for level in split_by_height(xyz, level_mm=1.0)]
-    current = step_proposal("D", names, xyz)
-    assert current["parts"] == previous and current == step_proposal("D", names, xyz, values=RuleValues())
-    assert step_proposal("D", names, xyz, values=replace(RuleValues(), step_gap_mm=1000)) is None
+    current = propose_levels("D", names, xyz)
+    assert current["parts"] == previous and current == propose_levels("D", names, xyz, values=RuleValues())
+    assert propose_levels("D", names, xyz, values=replace(RuleValues(), step_gap_mm=1000)) is None
 
 
 def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch, tmp_path):

@@ -33,7 +33,7 @@ pip install -e ".[dev,gpu]"   # optional: CuPy GPU for Fit / residual QC / displ
 pytest -n 4
 
 # Launch the app (pick / Fit / residual QC / save are all in the GUI)
-cloudet --cloud /path/to/scan.ply
+cloudet /path/to/project
 cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
 
 # Constructive geometry reduction (saved fits + recipe → analysis parameters)
@@ -45,7 +45,6 @@ cloudet convert scan_1.txt scan_2.txt -o ply/
 
 The `[gpu]` extra installs `cupy-cuda12x[ctk]` (CUDA headers for kernel compile). If CuPy is installed without headers, cloudet falls back to NumPy automatically in `auto` mode.
 
-Run the original window scenarios with `pytest -n 4 -m old_window`, or the entire suite with `pytest -n 4 -m ''`.
 
 ### GPU (optional, NVIDIA + CUDA 12.x)
 
@@ -55,7 +54,7 @@ Run the original window scenarios with `pytest -n 4 -m old_window`, or the entir
 pip install -e ".[dev,gpu]"
 pip install "cupy-cuda12x[ctk]"   # if GPU probe fails: missing CUDA headers (often on WSL)
 python -c "import cupy as cp; print(cp.cuda.runtime.getDeviceProperties(0)['name'])"
-cloudet --cloud C:\path\to\scan.ply
+cloudet C:\path\to\project
 ```
 
 In Settings → **Compute backend**: `auto` (CuPy when available), `numpy`, or `cupy`.  

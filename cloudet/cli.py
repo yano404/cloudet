@@ -435,7 +435,7 @@ def build_convert_parser() -> argparse.ArgumentParser:
 
 def _run_app(args: argparse.Namespace) -> int:
     try:
-        from cloudet.app_window import run_cloudet_qt
+        from cloudet.app2.window import run
     except ImportError as e:
         print(
             f"error: the Qt UI requires PySide6 + pyvista + pyvistaqt ({e})\n"
@@ -443,8 +443,7 @@ def _run_app(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    run_cloudet_qt(args.project_dir, cloud_path=args.cloud)
-    return 0
+    return run(args.project_dir, cloud_path=args.cloud)
 
 
 def _run_reduce(argv: list[str]) -> int:

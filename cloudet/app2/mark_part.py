@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QCoreApplication, QEvent, QLockFile, Qt
@@ -483,6 +484,9 @@ class MarkWorkspace(WorkspacePanel):
 
 
 class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
+    def add_cloud_at_startup(self, path: Path) -> None:
+        self.scans_panel.open_startup_cloud(path)
+
     """Provide the state and widgets the seven Mark panels use."""
 
     use_wait_cursor = False

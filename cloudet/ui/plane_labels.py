@@ -7,10 +7,7 @@ import re
 __all__ = [
     "plane_label",
     "plane_id_token",
-    "cylinder_label",
-    "cylinder_id_token",
     "circle_label",
-    "circle_id_token",
 ]
 
 
@@ -36,23 +33,6 @@ def plane_id_token(p: dict) -> str:
     return _id_token(plane_label(p), fallback=f"p{int(p.get('plane_index', 0))}")
 
 
-def cylinder_label(c: dict) -> str:
-    """User-facing cylinder name; defaults to cyl0, cyl1, …"""
-    return _named_or_default(c, index_key="cylinder_index", prefix="cyl")
-
-
-def cylinder_id_token(c: dict) -> str:
-    """Reduction / file-safe token for a cylinder axis."""
-    return _id_token(
-        cylinder_label(c), fallback=f"cyl{int(c.get('cylinder_index', 0))}"
-    )
-
-
 def circle_label(c: dict) -> str:
     """User-facing circle name; defaults to cir0, cir1, …"""
     return _named_or_default(c, index_key="circle_index", prefix="cir")
-
-
-def circle_id_token(c: dict) -> str:
-    """Reduction / file-safe token for a circle center."""
-    return _id_token(circle_label(c), fallback=f"cir{int(c.get('circle_index', 0))}")

@@ -42,7 +42,6 @@ __all__ = [
     "checked_pairs",
     "excluded_groups",
     "photo_group",
-    "photo_groups",
     "PHOTOGRAMMETRY_VERSION",
     "UNITS",
     "LLP_POINT_SIGMA_MM",
@@ -951,11 +950,6 @@ def photo_group(name: str) -> str:
 
     m = re.match(r"^([A-Za-z]+\d*[A-Za-z]+?)\d+$", str(name))
     return str(name) if m is None else m.group(1)[:-1]
-
-
-def photo_groups(points) -> list[str]:
-    """The detectors of the photogrammetry points (sorted)."""
-    return sorted({photo_group(p.name) for p in (points.points if points is not None else [])})
 
 
 def excluded_groups(params) -> set[str]:

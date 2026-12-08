@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["PickMember", "faces_with_pick", "fit_member_plane", "merged_member", "pick_members"]
+__all__ = ["PickMember", "fit_member_plane", "merged_member"]
 
 MIN_PICK_POINTS = 10
 
@@ -32,25 +32,6 @@ class PickMember:
         from cloudet.registration.named_faces import plane_fingerprint
 
         return plane_fingerprint(self.plane["normal"], self.plane["d"], self.plane["n_points"])
-
-
-def pick_members(face, transforms: dict) -> dict[str, PickMember]:
-    """Each scan's pick of ``face`` as a plane of the scan's own frame (``transforms``: scan → 4×4, exported
-    → registered). The normal faces the camera of the pick. Scans with fewer than ``MIN_PICK_POINTS``
-    points in their pick are left out."""
-    picks = {face.scan: (face.uvh, face.index)}
-    picks.update({s: (r.uvh, r.index) for s, r in face.regions.items()})
-    out = {}
-    for sid, (uvh, idx) in picks.items():
-        idx = np.asarray(idx, dtype=np.int64)
-        if len(idx) < MIN_PICK_POINTS or sid not in transforms:
-            continue
-        uvh = np.asarray(uvh, dtype=np.float64)
-        T = np.asarray(transforms[sid], dtype=np.float64)
-        world = face.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2])
-        local = (world - T[:3, 3]) @ T[:3, :3]
-        out[sid] = PickMember(sid, idx, fit_member_plane(local, T[:3, :3].T @ face.n), local)  # towards the camera
-    return out
 
 
 def fit_member_plane(local: np.ndarray, toward: np.ndarray, reason: str = "measure_pick") -> dict:
@@ -86,29 +67,3 @@ def merged_member(old: PickMember | None, new: PickMember | None) -> PickMember:
     pts = pts[first]
     plane = fit_member_plane(pts, np.asarray(parts[0].plane["normal"], dtype=np.float64), "measure_pick")
     return PickMember(parts[0].scan, idx, plane, pts)
-
-
-def faces_with_pick(faces, name: str, members: dict, phase: str = "measure", *, allow_empty: bool = False,
-                    keep=()):
-    """``faces`` (NamedFaces) with ``name`` mapped to exactly ``members`` (its earlier members dropped: a
-    re-pick replaces them); each member is the group named ``name`` of its scan, plane 0."""
-    from cloudet.registration.named_faces import FaceMember, NamedFaces
-
-    name = str(name).strip()
-    if not name:
-        raise ValueError("a face needs a name")
-    if not members and not allow_empty:
-        raise ValueError(f"{name}: no scan's pick to save")
-    out = dict(faces.faces)
-    out.pop(name, None)
-    new = tuple(FaceMember(m.scan, phase, name, 0, m.fingerprint) for m in members.values())
-    new = new + tuple(m for m in keep if m.key not in {x.key for x in new})  # its other planes (a join keeps them)
-    keys = {m.key for m in new}
-    for other, ms in list(out.items()):  # a group belongs to one name
-        kept = tuple(m for m in ms if m.key not in keys)
-        if kept:
-            out[other] = kept
-        else:
-            out.pop(other)
-    out[name] = new
-    return NamedFaces(out, {n: v for n, v in faces.settings.items() if n in out})

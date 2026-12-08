@@ -266,12 +266,6 @@ def combo_id(combo: QComboBox | None) -> str | None:
     return str(data)
 
 
-def reset_combo(combo: QComboBox) -> None:
-    """Clear a combo after dropping the current index (same a11y issue)."""
-    combo.setCurrentIndex(-1)
-    combo.clear()
-
-
 def line_tube_mesh(p0, p1, diameter_mm: float) -> pv.PolyData:
     """Finite tube along p0→p1. Diameter is in the same mm units as the cloud."""
     radius = max(0.5 * float(diameter_mm), 0.05)

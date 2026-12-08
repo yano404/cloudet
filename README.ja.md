@@ -33,7 +33,7 @@ pip install -e ".[dev,gpu]"   # 任意: Fit / 残差 QC / 表示 voxel を CuPy 
 pytest
 
 # アプリ起動（pick / Fit / 残差 QC / 保存はすべて GUI）
-cloudet --cloud /path/to/scan.ply
+cloudet /path/to/project
 cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
 
 # 構築型リダクション（保存済み fit + レシピ → 解析パラメータ）
@@ -53,7 +53,7 @@ cloudet convert scan_1.txt scan_2.txt -o ply/
 pip install -e ".[dev,gpu]"
 pip install "cupy-cuda12x[ctk]"   # GPU プローブ失敗時（CUDA ヘッダ不足。WSL で起きやすい）
 python -c "import cupy as cp; print(cp.cuda.runtime.getDeviceProperties(0)['name'])"
-cloudet --cloud C:\path\to\scan.ply
+cloudet C:\path\to\project
 ```
 
 Settings → **Compute backend** では、`auto`（利用可能なら CuPy）、`numpy`、`cupy` を選択できます。

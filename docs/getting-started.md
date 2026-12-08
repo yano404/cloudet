@@ -23,17 +23,13 @@ pip install -e ".[dev,gpu]"
 
 ```bash
 pytest                              # run the test suite
-cloudet --version                   # print version
-cloudet --cloud /path/to/scan.ply   # launch the GUI
+cloudet version                   # print version
+cloudet /path/to/project   # launch the GUI
 ```
 
-`pytest` includes real-window scenarios (`tests/test_app_window_e2e.py`): the whole window (every
-dock, the VTK views, the dialogs) is built and driven with Qt's `offscreen` platform, VTK drawing off
-screen (`cloudet.ui.qt_helpers.make_vtk_view`). Nothing is shown on any screen, so they run while you work
-and on machines without a display; `CLOUDET_GUI_E2E=0` skips them. A scenario is any public function of
-`tmp` in `tests/app_scenarios.py`: the suite finds and runs them all. A GitHub Actions workflow
-(`.github/workflows/tests.yml`) runs the unit tests and the scenarios on Windows and macOS for pushes to
-`main` and for pull requests.
+`pytest` includes an offscreen smoke test that drives the application's tabs, dialogs, and controls
+(`tests/test_newgui_touch.py`). It does not show a window on the display. Continuous integration runs the
+suite on macOS and Windows.
 
 A script that builds the window (a screenshot, a benchmark) runs the same way:
 `QT_QPA_PLATFORM=offscreen python script.py`; grab the window with `win.grab()` and each VTK view with

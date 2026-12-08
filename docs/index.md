@@ -22,7 +22,7 @@ pip install -e ".[dev]"
 pytest
 
 # Launch the GUI
-cloudet --cloud /path/to/scan.ply
+cloudet /path/to/project
 
 # Batch reduction
 cloudet reduce ~/surveys/proj1 --recipe recipe.json -o geometry.json

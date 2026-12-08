@@ -33,28 +33,11 @@ read.
 
 ## The window
 
-`CloudetAppWindow` is a small core (shared state and services) plus panels, one per job
-(`groups_panel`, `scans_panel`, `registration_panel`, `review_panel`, `reduction_panel`, `measure_panel`,
-`uv_panel`, …). A panel shows and collects; what it does to the project is a GUI-free function below `ui`
-where it can be (the Reduce panel's import of a group's fit is `cloudet.reduction.bind`), and drawing in
-the 3D view that is more than a few actors is a helper object of its own (`ui/reduction_overlays.py`).
+The CLI opens `cloudet.app2.window.NewWindow` for a project. Its Register workspace coordinates the
+Browser, observations, solutions, and adjustment workers. Mark uses shared controls in `cloudet.ui` through
+`MarkHost`. The project model owns the editing state, and the host follows its notifications. The
+calculation and persistence modules below the UI can be used from the CLI.
 
-- **State has one owner.** The edit state (groups, entities, the active one) is the model's
-  (`ProjectModel`); the window follows its notifications. Each window attribute is written by one module
-  (`test_each_window_attribute_has_one_writer_module`); the open cloud only through `_set_cloud` /
-  `attach_to_cloud` (`test_open_cloud_has_one_owner`).
-- **Panels do not call each other's internals.** A panel uses its own attributes, the window's public
-  names (`status`, `guard`, `pump`, `project_root`, `open_scan`, `registration_doc`, `view_frame`,
-  `get_group`, …) and other panels' public methods (`test_panels_use_only_their_own_attributes_on_self`).
-- **Changes are announced, not pushed.** `win.signals` has `project_changed`, `registration_changed`,
-  `open_scan_changed`, `reduction_changed`, `edit_state_changed`. A panel connects with
-  `win.signals.listen(signal, slot)`; the state's owner emits with `win.signals.notify(signal)`. A
-  listener's exception comes back to the notifier, so the action that changed the state fails visibly.
-- **User actions run in `win.guard(fn)`.** It shows errors, refuses an action started while another is
-  pumping, and renders the 3D view once per action. Long actions call `win.pump()` to keep the window
-  painted (the only `processEvents`, `test_event_loop_is_pumped_only_through_the_input_gate`).
-- **Background work** runs in worker threads that are children of the window and can stop; closing the
-  window stops them first (`test_every_worker_thread_is_a_worker_that_can_stop`).
 - **VTK views** are made with `cloudet.ui.qt_helpers.make_vtk_view(parent)` (never `QtInteractor`
   directly): it draws off screen under Qt's offscreen platform.
 
@@ -93,12 +76,8 @@ the frame test prove it.
 
 ## Tests
 
-- `pytest` runs everything, the real-window scenarios included, with Qt's offscreen platform: nothing
-  appears on the screen (see [Getting Started](../getting-started.md) for screenshots and what only a real
-  window checks).
-- A real-window scenario is any public function of `tmp` in `tests/app_scenarios.py`; the suite finds it.
-  Drive the window the way the user does (choose the scan with `scans_panel.ms_choose`, press buttons,
-  call the panels' public actions), then assert on the model and on disk.
+- `pytest` runs the suite offscreen, including the smoke test in `tests/test_newgui_touch.py`.
+  Drive the window through its controls and check the model and files affected by the action.
 - Test behaviour, not layout: no pixel or widget-geometry assertions (fonts and styles differ between
   offscreen and a Mac).
 - Computations get unit tests without Qt; a frame or a weight that could be taken in the wrong frame gets

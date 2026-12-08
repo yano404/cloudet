@@ -53,12 +53,12 @@ def test_the_exceptions_are_still_needed():
 
 
 def test_the_command_line_opens_the_window_only_when_asked():
-    """cloudet.cli imports the GUI lazily (cloudet.app_window, inside the command that opens it)."""
+    """cloudet.cli imports the GUI lazily (cloudet.app2, inside the command that opens it)."""
     tree = ast.parse((ROOT / "cli.py").read_text(encoding="utf-8"))
     top = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
     names = [a.name for n in top if isinstance(n, ast.Import) for a in n.names]
     names += [n.module for n in top if isinstance(n, ast.ImportFrom) and n.module]
-    assert not [m for m in names if m.startswith(("cloudet.ui", "cloudet.app_window") + GUI)], names
+    assert not [m for m in names if m.startswith(("cloudet.ui", "cloudet.app2") + GUI)], names
 
 
 # Public names cloudet itself does not use, each with its reason. Do not add to this without one.
@@ -68,6 +68,22 @@ UNUSED_PUBLIC = {
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
     ("objects/assign.py", "add_pick"),
     ("objects/assign.py", "route_pick"),
+    # Geometry, reduction and project operations covered without the window.
+    ("objects/assign.py", "face_geom"),
+    ("objects/reference_points.py", "edit_note"),
+    ("reduction/geometry.py", "axis_arrow_points"),
+    ("reduction/geometry.py", "line_segment_points"),
+    ("reduction/geometry.py", "plane_patch_corners"),
+    ("reduction/geometry.py", "project_point_to_line"),
+    ("reduction/multiscan.py", "named_face_plane"),
+    ("reduction/ops.py", "build_construct_step"),
+    ("reduction/ops.py", "form_values_from_step"),
+    ("reduction/session.py", "preview_construct_step"),
+    ("reduction/session.py", "write_recipe_json"),
+    ("registration/measure_pick.py", "merged_member"),
+    ("registration/sticker_faces.py", "extract_group"),
+    ("registration/sticker_faces.py", "sticker_groups"),
+    ("registration/tables.py", "judgement"),
 }
 
 

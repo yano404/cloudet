@@ -4,8 +4,7 @@ tabs (Objects / Scans / Solutions) with the selected thing's card below, the 3D 
 face's Review, the Pre-check's table and Compare (tabbed), on the right REGISTRATION; the status line at the bottom.
 The View menu opens a closed dock again and resets the layout; each workspace keeps its own.
 
-Register has its own docks and 3D view, and Mark embeds the old editing panels. Measure directs the user to the
-old window.
+Register has its own docks and 3D view. Mark uses the shared editing panels.
 """
 
 from __future__ import annotations
@@ -391,8 +390,7 @@ class NewWindow(QMainWindow):
         else:
             self.dockset.show_all(False)
             self.pages.setCurrentWidget(self.other_page)
-            self.other_page.setText(f"{ws.capitalize()}: in the old window for now.\n\ncloudet {self.project_root}\n\n"
-                                    "(both windows open the same project)")
+            self.other_page.setText("Measure is not available in the window yet.")
             if changed:
                 self.reload_registration()
         self.view_menu.setEnabled(ws in ("mark", "register"))
@@ -1023,12 +1021,20 @@ class NewWindow(QMainWindow):
         super().closeEvent(ev)
 
 
-def run(project_dir: str) -> int:
+def run(project_dir: str, *, cloud_path: str | None = None) -> int:
+    from cloudet.ui.icons import app_icon
     from cloudet.ui.qt_helpers import install_qt_message_filter
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_qt_message_filter()
+    Path(project_dir).mkdir(parents=True, exist_ok=True)
+    icon = app_icon()
+    app.setWindowIcon(icon)
     w = NewWindow(project_dir)
+    w.setWindowIcon(icon)
+    if cloud_path is not None:
+        w.set_workspace("mark")
+        w.guard(lambda: w.mark_host.add_cloud_at_startup(Path(cloud_path).expanduser()))
     w.show()
     try:
         return app.exec()
