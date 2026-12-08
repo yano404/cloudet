@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 import cloudet
+from cloudet.registration.files import transforms_path
 from cloudet.registration.se3 import transform_rows
 
 
@@ -795,7 +796,7 @@ def _run_check_overlap(argv: list[str]) -> int:
     pairs = [tuple(x) for x in args.pair]
     edge_info = {}
     try:
-        reg = _json.loads((root / "registration" / "transforms.json").read_text(encoding="utf-8"))
+        reg = _json.loads((transforms_path(root)).read_text(encoding="utf-8"))
         for e in reg.get("edges") or []:
             edge_info[(e["source"], e["target"])] = e
         if args.all_edges:

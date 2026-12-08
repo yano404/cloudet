@@ -40,6 +40,7 @@ class MarkFace:
     markers: tuple = ()
     photo: tuple = ()
     circle_indices: tuple[int, ...] = ()
+    fingerprint: str = ""
 
     @property
     def key(self):

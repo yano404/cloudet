@@ -72,7 +72,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 
 __all__ = [
     "ChangedMeanwhile",

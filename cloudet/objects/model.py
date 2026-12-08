@@ -22,14 +22,13 @@ photogrammetry name on one face, one pick per face and scan, a Register plane in
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+from cloudet.project.files import read_json, write_atomic, write_json_atomic
 
 __all__ = ["OBJECTS_VERSION", "Face", "Obj", "Objects", "Source", "load_objects", "now", "objects_path",
            "save_objects"]
@@ -403,12 +402,7 @@ def to_json(objs: Objects, regions: dict | None = None) -> dict:
 
 
 def _write_new(path: Path, write) -> None:
-    tmp = path.with_name(path.name + ".writing")
-    with open(tmp, "wb") as fh:
-        write(fh)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    write_atomic(path, write, sync=True)
 
 
 def save_objects(root: str | Path, objs: Objects) -> Path:
@@ -426,8 +420,7 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     for name, region in regions.items():
         if not (picks / name).is_file():
             _write_new(picks / name, lambda fh, r=region: np.save(fh, np.ascontiguousarray(r, dtype="<i8")))
-    text = (json.dumps(doc, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
-    _write_new(path, lambda fh: fh.write(text))
+    write_json_atomic(path, doc, indent=1, sync=True)
     from cloudet.project.osfiles import glob_files
 
     for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
@@ -483,4 +476,4 @@ def load_objects(root: str | Path) -> Objects | None:
     path = objects_path(root)
     if not path.is_file():
         return None
-    return from_json(json.loads(path.read_text(encoding="utf-8")), path.parent)
+    return from_json(read_json(path, encoding="utf-8"), path.parent)

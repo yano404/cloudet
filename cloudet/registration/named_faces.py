@@ -14,14 +14,13 @@ exFAT, where hard links are unavailable). GUI-independent; ``cloudet faces`` use
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 from cloudet.registration.se3 import rotate_vector
+from cloudet.project.files import read_json, write_json_atomic
 
 
 __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
@@ -160,7 +159,7 @@ def load_faces(root: str | Path) -> NamedFaces:
     path = faces_path(root)
     if not path.is_file():
         return NamedFaces()
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = read_json(path, encoding="utf-8")
     if int(doc.get("version", 1)) > FACES_VERSION:
         raise ValueError(f"{path}: unsupported version {doc.get('version')}")
     faces = {}
@@ -182,17 +181,8 @@ def load_faces(root: str | Path) -> NamedFaces:
 
 
 def save_faces(root: str | Path, faces: NamedFaces) -> Path:
-    """Write ``measure/faces.json``: to a temporary file, flushed and synced, renamed onto the old one."""
-    path = faces_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".writing")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(faces.to_json(), f, indent=2, ensure_ascii=False)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-    return path
+    """Save the chosen faces as one atomic and synced record."""
+    return write_json_atomic(faces_path(root), faces.to_json(), sync=True)
 
 
 # --------------------------------------------------------------------------- planes as they are now

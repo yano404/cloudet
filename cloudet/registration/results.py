@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.project.store import RegistrationParams
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import file_digest, project_writer, read_json, write_json_atomic
 from cloudet.registration.adjust import Adjustment
 
 from cloudet.registration.edges import EdgeSet
@@ -124,7 +124,7 @@ def held_by_another_writer(root: str | Path) -> bool:
 
 
 @contextmanager
-def registration_writer(root: str | Path):
+def _registration_writer(root: str | Path):
     """Hold registration/writing.lock while the set in use is replaced. Refused (ValueError, nothing done) when a
     live other process holds it; a lock left by a process that is gone is taken over."""
     reg = registration_dir(Path(root))
@@ -150,6 +150,12 @@ def registration_writer(root: str | Path):
         yield
     finally:
         lock.unlink(missing_ok=True)
+
+
+@contextmanager
+def registration_writer(root: str | Path):
+    with project_writer(root), _registration_writer(root):
+        yield
 
 
 def use_kept(root: str | Path, name: str) -> dict:
@@ -219,13 +225,7 @@ def previous_dir(root: str | Path) -> Path:
 
 
 def _sha256(path: Path) -> str:
-    import hashlib
-
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+    return file_digest(path)
 
 
 def _sync(path: Path) -> None:

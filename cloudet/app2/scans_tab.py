@@ -76,12 +76,14 @@ class ScansTab:
         self.compute_btn.clicked.connect(lambda: self.win.guard(self.compute))
         lay.addWidget(self.compute_btn)
         positions = QGridLayout()
+        self.position_buttons = []
         for col, (text, action) in enumerate((("New position…", self.new_position),
                                               ("Move to position…", self.move_selected))):
             button = QPushButton(text)
             button.clicked.connect(lambda _=False, fn=action: self.win.guard(fn))
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
             positions.addWidget(button, 0, col)
+            self.position_buttons.append(button)
             positions.setColumnStretch(col, 1)
             if action == self.move_selected:
                 self.move_button = button
@@ -129,6 +131,9 @@ class ScansTab:
         self.refresh()
 
     def refresh(self) -> None:
+        self.compute_btn.setEnabled(not self.win.read_only and self.worker is None)
+        for button in self.position_buttons:
+            button.setEnabled(not self.win.read_only)
         from cloudet.app2.observations import short_scan, sticker_pairs
         from cloudet.app2.overlaps import overlap_rows
         from cloudet.app2.position_ops import cone_files
@@ -172,7 +177,8 @@ class ScansTab:
             node.setText(1, flag)
             node.setData(0, Qt.UserRole, ("position", pid))
             if pid:
-                node.setFlags(node.flags() | Qt.ItemIsEditable)
+                if not self.win.read_only:
+                    node.setFlags(node.flags() | Qt.ItemIsEditable)
             if pid and not members:
                 node.setForeground(0, QBrush(ORANGE))
             t.addTopLevelItem(node)
@@ -262,6 +268,7 @@ class ScansTab:
             self.rename(self.card_pid, self.name_editor.text())
 
     def rename(self, pid, name):
+        self.win.require_editable()
         from cloudet.app2.position_ops import edit_position
 
         old = self.win.scans.position_name(pid)
@@ -275,6 +282,7 @@ class ScansTab:
             self.name_editor.setText(old)
 
     def new_position(self):
+        self.win.require_editable()
         from cloudet.app2.position_ops import edit_position
 
         dlg = QInputDialog(self.win)
@@ -297,6 +305,7 @@ class ScansTab:
         return None
 
     def move_selected(self):
+        self.win.require_editable()
         from cloudet.app2.position_ops import move_cone_file, move_scans
 
         item = self.tree.currentItem()
@@ -313,6 +322,7 @@ class ScansTab:
         self.win.inputs_changed()
 
     def change_scans(self, pid):
+        self.win.require_editable()
         from cloudet.app2.position_ops import move_scans
 
         dlg = QDialog(self.win)
@@ -333,6 +343,7 @@ class ScansTab:
             self.win.inputs_changed()
 
     def change_cones(self, pid):
+        self.win.require_editable()
         from cloudet.app2.position_ops import move_cone_file
 
         dlg = QInputDialog(self.win)
@@ -453,7 +464,7 @@ class ScansTab:
 
     def selected(self, item) -> None:
         d = None if item is None else item.data(0, Qt.UserRole)
-        self.move_button.setEnabled(bool(d and d[0] in ("scan", "cone file")))
+        self.move_button.setEnabled(not self.win.read_only and bool(d and d[0] in ("scan", "cone file")))
         if not d or d[0] not in ("position", "cone file", "cone", "stickers", "sticker"):
             self.win.register_right.setCurrentWidget(self.win.summary.widget)
             self.win.table.set_position(None)
@@ -525,6 +536,7 @@ class ScansTab:
 
     def exclude(self, pair, reason: str = "") -> None:
         """Untick an overlap's use (registration/excluded_edges.json; the reason optional)."""
+        self.win.require_editable()
         from cloudet.objects.use_switch import set_use
 
         try:
@@ -534,6 +546,7 @@ class ScansTab:
         self._changed(said + " — Pre-check runs again")
 
     def include(self, pair) -> None:
+        self.win.require_editable()
         from cloudet.objects.use_switch import set_use
 
         try:
@@ -552,6 +565,7 @@ class ScansTab:
     # ---------------------------------------------------------------- compute
 
     def compute(self) -> None:
+        self.win.require_editable()
         from cloudet.registration.edges import compute_edges
 
         if self.worker is not None:
@@ -567,7 +581,7 @@ class ScansTab:
 
     def _computed(self, w, root) -> None:
         self.worker = None
-        self.compute_btn.setEnabled(True)
+        self.compute_btn.setEnabled(not self.win.read_only)
         if self.win.closed or Path(self.win.project_root) != root:
             return
         if w.error is not None:

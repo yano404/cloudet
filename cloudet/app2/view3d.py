@@ -272,12 +272,13 @@ class View3D(QWidget):
         root, ids = Path(job[0]), job[1]
         v = self.win.settings.view
         by_id = {s.id: s for s in self.win.scans.scans}
+        cache = not getattr(self.win, 'read_only', False)
 
         def read():
             out = {}
             for sid in ids:
                 xyz = scan_display_xyz(root, by_id[sid], voxel_size=v.display_voxel_size_mm,
-                                       max_points=v.display_max_points, backend=v.display_downsample_backend)
+                                       max_points=v.display_max_points, backend=v.display_downsample_backend, cache=cache)
                 cap = int(v.overlay_max_points)
                 if len(xyz) > cap:
                     xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=cap, replace=False))]

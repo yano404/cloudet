@@ -1,0 +1,141 @@
+"""Regression checks for durable project records and window state."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Barrier, Event
+
+import numpy as np
+import pytest
+from test_newgui_adjust import project, qapp, walls, window  # noqa: F401
+from test_newgui import _wait
+
+
+def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
+    from cloudet.project.model import DiskGroupRepository, ProjectModel
+
+    points = np.eye(3)
+    repo = DiskGroupRepository(root=tmp_path, points_for=lambda _scan: points)
+    model = ProjectModel(repo)
+    model.open_scan("s")
+    first = model.add_group(np.arange(3))
+    model.save("s")
+    model.delete_groups([first])
+    model.save("s")
+
+    reopened = ProjectModel(repo)
+    reopened.open_scan("s")
+    assert reopened.add_group(np.arange(3)) > first
+
+
+def test_two_pending_group_allocations_have_different_ids(tmp_path):
+    from cloudet.project.model import DiskGroupRepository, ProjectModel
+
+    barrier = Barrier(2)
+
+    def allocate():
+        model = ProjectModel(DiskGroupRepository(root=tmp_path))
+        model.open_scan("s")
+        barrier.wait(timeout=10)
+        return model.add_group(np.arange(3))
+
+    with ThreadPoolExecutor(2) as executor:
+        ids = list(executor.map(lambda _: allocate(), range(2)))
+    assert len(set(ids)) == 2
+
+
+def test_adjust_versions_describe_the_markers_read_by_the_worker(window, qapp, monkeypatch):
+    from cloudet.objects.solutions import input_versions
+    from cloudet.registration import results
+    from cloudet.registration.markers import MarkerSet, load_markers, save_markers
+
+    real = results.adjust_project
+
+    def adjusted(root, *args, **kwargs):
+        markers = load_markers(root) or MarkerSet()
+        rows = [replace(o, note="updated") for o in markers.observations]
+        save_markers(root, replace(markers, observations=rows))
+        return real(root, *args, **kwargs)
+
+    monkeypatch.setattr(results, "adjust_project", adjusted)
+    window.adjust()
+    _wait(qapp, lambda: window.pending is not None)
+    assert window.pending[2]["markers"] == input_versions(window.project_root)["markers"]
+
+
+def test_second_open_cannot_edit_the_project(tmp_path):
+    from cloudet.project.presence import ProjectPresence
+
+    first, second = ProjectPresence(), ProjectPresence()
+    messages = []
+    try:
+        first.open(tmp_path, messages.append)
+        second.open(tmp_path, messages.append)
+        assert first.read_only is False
+        assert second.read_only is True
+        assert len(messages) == 1
+    finally:
+        second.close()
+        first.close()
+
+
+def test_completing_a_compare_enables_registration_buttons(window, qapp):
+    window._start("compare", lambda _: None, lambda _: None)
+    assert not window.summary.buttons["Adjust"].isEnabled()
+    _wait(qapp, lambda: "compare" not in window.jobs)
+    assert window.summary.buttons["Adjust"].isEnabled()
+
+
+def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeypatch):
+    from cloudet.objects import reference_points
+    from cloudet.objects.use_switch import _set_sticker
+    from cloudet.registration.markers import load_markers
+    from test_registration_run import _cones_project
+
+    root, sticker = _cones_project((project,), tmp_path)
+    state = reference_points.load_reference_points(root)
+    state.references.set_observation("NEW", "a", (10., 20., 30.))
+    entered, resume, sticker_done = Event(), Event(), Event()
+    original = reference_points.save_references
+
+    def paused(*args, **kwargs):
+        entered.set()
+        assert resume.wait(10)
+        return original(*args, **kwargs)
+
+    def use_sticker():
+        _set_sticker(root, sticker.scan, sticker.marker, use=False, note=None)
+        sticker_done.set()
+
+    monkeypatch.setattr(reference_points, "save_references", paused)
+    with ThreadPoolExecutor(2) as executor:
+        cones = executor.submit(reference_points.save_reference_points, root, state.references, based_on=state.based_on)
+        try:
+            assert entered.wait(10)
+            stickers = executor.submit(use_sticker)
+            sticker_done.wait(0.2)
+        finally:
+            resume.set()
+        cones.result(timeout=10)
+        stickers.result(timeout=10)
+    rows = {o.marker: o for o in load_markers(root).observations}
+    assert "NEW" in rows
+    assert rows[sticker.marker].use is False
+
+
+def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, monkeypatch):
+    from cloudet.app2.window import NewWindow
+    from cloudet.ui.errors import UserError
+
+    monkeypatch.setattr(NewWindow, "_warn_project_open", lambda *_: None)
+    root = window.project_root
+    settings = (root / "settings.json").read_bytes()
+    other = NewWindow(root)
+    try:
+        assert other.read_only
+        assert not other.summary.buttons["Adjust"].isEnabled()
+        assert not other.summary.boxes["use_edges"].isEnabled()
+        with pytest.raises(UserError, match="read-only"):
+            other.set_registration_settings({"use_edges": False})
+        assert (root / "settings.json").read_bytes() == settings
+    finally:
+        other.close()

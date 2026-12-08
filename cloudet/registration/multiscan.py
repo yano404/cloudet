@@ -36,6 +36,7 @@ from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
+from cloudet.project.files import project_writer
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.spatial_cache import load_display_xyz, save_display_xyz
@@ -169,6 +170,7 @@ def scan_display_xyz(
     max_points: int,
     backend: str,
     on_decimate=None,
+    cache: bool = True,
 ) -> np.ndarray:
     """Display points of ``scan`` (the cache its own folder uses when it is open).
 
@@ -179,14 +181,15 @@ def scan_display_xyz(
     d = scan_dir(root, scan.id)
     n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
     kw = dict(voxel_size=voxel_size, max_points=max_points, backend=backend)
-    xyz = load_display_xyz(d, n, cloud, **kw)
+    xyz = load_display_xyz(d, n, cloud, write_metadata=cache, **kw)
     if xyz is not None:
         return xyz
     if on_decimate is not None:
         on_decimate(n)
     full = read_ply_xyz(cloud)
     xyz = display_xyz(full, voxel_size, max_points, backend=backend)
-    save_display_xyz(d, xyz, cloud, len(full), **kw)
+    if cache:
+        save_display_xyz(d, xyz, cloud, len(full), **kw)
     return xyz
 
 
@@ -507,16 +510,17 @@ def write_markers(root: str | Path, markers: MarkerSet) -> Path:
     """Save ``registration/markers.json`` (the previous file kept as ``.bak``). Nothing is written when the file
     already holds exactly this (Mark's every save writes it: an unchanged save must not overwrite the ``.bak`` of
     the last real change)."""
-    path = markers_path(root)
-    if path.is_file():
-        try:
-            same = json.loads(path.read_text(encoding="utf-8")) == markers_doc(markers)
-        except (OSError, ValueError):
-            same = False
-        if same:
-            return path
-        shutil.copy2(path, path.with_name(path.name + ".bak"))
-    return save_markers(root, markers)
+    with project_writer(root):
+        path = markers_path(root)
+        if path.is_file():
+            try:
+                same = json.loads(path.read_text(encoding="utf-8")) == markers_doc(markers)
+            except (OSError, ValueError):
+                same = False
+            if same:
+                return path
+            shutil.copy2(path, path.with_name(path.name + ".bak"))
+        return save_markers(root, markers)
 
 
 def export_markers(root: str | Path, merged: StickerMerge, *, based_on: str | None = None) -> Path:
@@ -526,12 +530,13 @@ def export_markers(root: str | Path, merged: StickerMerge, *, based_on: str | No
     ``based_on``: the fingerprint (:func:`cloudet.registration.markers.manual_digest`) of markers.json's
     hand-entered observations those markers were made from; when the file holds others now (the reference
     points saved meanwhile, in another window), :class:`ChangedMeanwhile` and nothing is written."""
-    from cloudet.registration.markers import ChangedMeanwhile, manual_digest_now
+    with project_writer(root):
+        from cloudet.registration.markers import ChangedMeanwhile, manual_digest_now
 
-    if based_on is not None and manual_digest_now(root) != based_on:
-        raise ChangedMeanwhile("markers.json's cones changed since Mark read them (saved from another window?): "
-                               "markers.json was not written")
-    return write_markers(root, merged.markers)
+        if based_on is not None and manual_digest_now(root) != based_on:
+            raise ChangedMeanwhile("markers.json's cones changed since Mark read them (saved from another window?): "
+                                   "markers.json was not written")
+        return write_markers(root, merged.markers)
 
 
 def manual_changes(old: Sequence, new: Sequence) -> tuple[int, int, int]:

@@ -37,7 +37,7 @@ import numpy as np
 
 from cloudet.registration.se3 import transform_point, transform_similarity_rows
 from cloudet.project.rules import PHOTO_MATCH_MM
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 
 __all__ = [
     "checked_pairs",

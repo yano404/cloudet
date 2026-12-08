@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.files import transforms_path
 from cloudet.registration.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.plyio import read_ply_xyz
@@ -287,7 +288,7 @@ def evaluate_faces(
     pose = load_pose_covariance(root)
     notes = []
     perfect = None
-    reg = json.loads((root / "registration" / "transforms.json").read_text(encoding="utf-8"))
+    reg = json.loads((transforms_path(root)).read_text(encoding="utf-8"))
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
         from cloudet.registration.photo_share import load_perfect_photogrammetry_pose
 

@@ -157,7 +157,7 @@ class RegisterSettings:
         changes = self._changes()
         count = sum(map(len, changes.values()))
         self.dirty.setText(f"{count} changed, not applied" if count else "")
-        self.apply_btn.setEnabled(bool(count))
+        self.apply_btn.setEnabled(bool(count) and not self.win.read_only)
         if count:
             self.effect.clear()
 
@@ -166,6 +166,7 @@ class RegisterSettings:
             editor.setValue(getattr(self.defaults[section], key))
 
     def apply(self):
+        self.win.require_editable()
         if self.before is None:
             return
         self.win.status_now("Applying Register settings …")

@@ -198,7 +198,8 @@ class SolutionsTab:
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
             it.setData(NAME, INPUTS_MARK, mark)
-            it.setFlags(it.flags() | Qt.ItemIsEditable)
+            if not self.win.read_only:
+                it.setFlags(it.flags() | Qt.ItemIsEditable)
             holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
                     ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
                      if params.get("variance_components") and params.get(key)]
@@ -226,6 +227,7 @@ class SolutionsTab:
             rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
             rb.setChecked(sid == used)
             rb.setFocusPolicy(Qt.NoFocus)  # a key never moves the choice: only a click changes the file
+            rb.setEnabled(not self.win.read_only)
             rb.clicked.connect(lambda _c=False, x=sid: self.win.guard(lambda: self.choose_for_measure(x)))
             self.measure_group.addButton(rb)
             t.setItemWidget(it, 0, rb)
@@ -304,6 +306,7 @@ class SolutionsTab:
     def _renamed(self, item, col) -> None:
         """A name edited in its cell: saved; a name taken (or refused otherwise) is said and the cell goes back. The
         one in use without a record gets a record first (it becomes a solution, named so)."""
+        self.win.require_editable()
         from cloudet.objects.solution_store import IN_USE, keep_in_use, rename_solution, solution_label, solution_names
 
         if col != NAME:
@@ -345,6 +348,7 @@ class SolutionsTab:
     def choose_for_measure(self, sid: str) -> None:
         """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept
         in previous/ and as a solution)."""
+        self.win.require_editable()
         from cloudet.objects.solution_store import IN_USE, solution_label, use_in_measure
 
         if sid == getattr(self, "used", None):

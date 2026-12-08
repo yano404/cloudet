@@ -21,6 +21,7 @@ from cloudet.core.circle import Circle
 from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.project.osfiles import glob_files
+from cloudet.project.files import read_json, write_json_atomic
 
 __all__ = [
     "MigrationError",
@@ -353,12 +354,7 @@ def group_doc_needs_migrate(doc: dict) -> bool:
 
 
 def _atomic_write_json(path: Path, doc: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2)
-        f.write("\n")
-    tmp.replace(path)
+    write_json_atomic(path, doc, ensure_ascii=True)
 
 
 class MigrationError(ValueError):
@@ -398,8 +394,7 @@ def migrate_project(
 def _migrate_file(path: Path, migrate, dry_run: bool, changed: list[str], errors: list[str]) -> None:
     """``migrate(doc)`` -> the new document or None (current); written atomically unless ``dry_run``."""
     try:
-        with open(path, encoding="utf-8") as f:
-            new = migrate(json.load(f))
+        new = migrate(read_json(path, encoding="utf-8"))
         if new is None:
             return
         if not dry_run:

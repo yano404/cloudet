@@ -122,6 +122,7 @@ class ObjectsTab:
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, f=fn: self.win.guard(f))
             actions.addWidget(button, i // 2, i % 2, 1, 2 if i == len(buttons) + 1 else 1)
+        self.action_bar = actions
         for i in range(actions.count()):
             button = actions.itemAt(i).widget()
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
@@ -454,6 +455,7 @@ class ObjectsTab:
     # ---------------------------------------------------------------- changes
 
     def edit(self, op: str, target, value=None) -> None:
+        self.win.require_editable()
         from cloudet.app2.objects_ops import edit_objects
 
         try:
@@ -464,13 +466,17 @@ class ObjectsTab:
         self.refresh()
 
     def update_create_button(self) -> None:
+        if hasattr(self, "action_bar"):
+            for index in range(self.action_bar.count()):
+                self.action_bar.itemAt(index).widget().setEnabled(not self.win.read_only)
         settings = self.win.settings
         enabled = settings is not None and settings.name_rules.configured
-        self.create_btn.setEnabled(enabled)
+        self.create_btn.setEnabled(enabled and not self.win.read_only)
         self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
                                    "No name rules yet: Name rules… first.")
 
     def create(self) -> None:
+        self.win.require_editable()
         self.win.edit_name_rules()
 
     def _ask_text(self, title: str, label: str, value: str = "") -> str | None:
@@ -498,6 +504,7 @@ class ObjectsTab:
             self.edit(f"rename {what}", target, name)
 
     def move_selected_photo(self, fallback=None) -> None:
+        self.win.require_editable()
         names = [data[1] for item in self.tree.selectedItems()
                  if (data := item.data(0, Qt.UserRole)) and data[0] == "photo"]
         names.extend(key[1] for key in self.win.table.selected_keys() if key[0] == "photo")
@@ -563,11 +570,13 @@ class ObjectsTab:
             self.edit("move face", fid, choices[got])
 
     def new_object(self) -> None:
+        self.win.require_editable()
         name = self._ask_text("New object", "Name (e.g. chamber, floor, rail):")
         if name and name.strip():
             self.edit("new object", name.strip().replace(" ", "_"), name.strip())
 
     def new_face(self) -> str | None:
+        self.win.require_editable()
         from cloudet.objects.model import Objects, load_objects
 
         objs = load_objects(self.win.project_root) or Objects()
@@ -586,6 +595,7 @@ class ObjectsTab:
         return None
 
     def mark_faces(self) -> None:
+        self.win.require_editable()
         from cloudet.app2.mark_faces_dialog import MarkFacesDialog
         from cloudet.app2.objects_ops import save_mark_assignments
         from cloudet.objects.assign import assign_mark_faces
@@ -607,6 +617,7 @@ class ObjectsTab:
         self.refresh()
 
     def match(self) -> None:
+        self.win.require_editable()
         from cloudet.registration.photogrammetry import match_project
 
         self.win.status_now("Matching photogrammetry points to stickers …")

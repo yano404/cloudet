@@ -116,6 +116,7 @@ class ObservationsTable:
 
     def _sync_buttons(self) -> None:
         for b, kinds in self.input_buttons.values():
+            b.setEnabled(not self.win.read_only)
             b.setVisible(self.kind in kinds)
 
     def edit_table(self) -> None:
@@ -166,7 +167,7 @@ class ObservationsTable:
             use = QTableWidgetItem("")
             use.setData(Qt.UserRole + 1, r.key)
             use.setData(Qt.UserRole, 1 if r.use else 0)  # sorts by the check
-            flags = Qt.ItemIsSelectable | (Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if r.switchable else Qt.NoItemFlags)
+            flags = Qt.ItemIsSelectable | (Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if r.switchable and not self.win.read_only else Qt.NoItemFlags)
             use.setFlags(flags)
             use.setCheckState(Qt.Checked if r.use else Qt.Unchecked)
             use.setToolTip("used by the next Adjust" if r.use else "left out of the next Adjust" if r.switchable
@@ -185,7 +186,7 @@ class ObservationsTable:
                               f"{v} — * the solution shown and the next Adjust treat it differently")
                 if c == 3 and r.source:
                     it.setToolTip(f"{v}\nSource: {r.source}")
-                if c == self.NOTE and r.switchable:
+                if c == self.NOTE and r.switchable and not self.win.read_only:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
                     it.setToolTip("note (optional): why it is left out")
                 else:
@@ -206,6 +207,8 @@ class ObservationsTable:
         return next((r for r in self.rows if r.key == key), None)
 
     def _changed(self, item) -> None:
+        if self.win.read_only:
+            return
         """The use check or the note of a row changed by hand: saved where its kind keeps it (next Adjust)."""
         from cloudet.objects.use_switch import set_note, set_use
 

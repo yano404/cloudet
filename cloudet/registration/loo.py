@@ -9,7 +9,7 @@ from typing import Callable
 import numpy as np
 
 from cloudet.project.store import RegistrationParams
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 from cloudet.registration.adjust import Adjustment
 from cloudet.registration.observations import (
     EdgeObservation,

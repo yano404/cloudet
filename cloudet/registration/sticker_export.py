@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 
 
 def pending_path(root: str | Path) -> Path:

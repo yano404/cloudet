@@ -28,13 +28,14 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.files import transforms_path
+from cloudet.registration.files import covariance_path
 from cloudet.registration.plane_uncertainty import DEFAULT_MAX_TILT_REGIONS, face_axes, face_tilt_covariance
 from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.plane import Plane
@@ -47,6 +48,7 @@ from cloudet.registration.propagate import (
     lone_scan,
     register_plane,
 )
+from cloudet.project.files import file_digest, read_json
 
 __all__ = [
     "SIGN_OPS",
@@ -936,7 +938,7 @@ def _sigma_of(unc: Uncertainty, key, value: float | None = None, op: str | None 
 def source_digest(path: Path) -> str | None:
     """The content digest of a saved reduction input, if it is readable."""
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return file_digest(path)
     except OSError:
         return None
 
@@ -944,13 +946,13 @@ def source_digest(path: Path) -> str | None:
 def registration_record(root: str | Path) -> dict:
     """What registration a reduction used: transforms.json's date and both files' hashes."""
 
-    reg = Path(root) / "registration"
+    transform = transforms_path(root)
     try:
-        created = json.loads((reg / "transforms.json").read_text(encoding="utf-8")).get("created")
+        created = read_json(transform, encoding="utf-8").get("created")
     except (OSError, ValueError):
         created = None
-    return {"created": created, "transforms_sha256": source_digest(reg / "transforms.json"),
-            "covariance_sha256": source_digest(reg / "covariance.npz")}
+    return {"created": created, "transforms_sha256": source_digest(transform),
+            "covariance_sha256": source_digest(covariance_path(root))}
 
 
 def reduction_registration_stale(geometry: dict, root: str | Path) -> str | None:
@@ -998,7 +1000,6 @@ def _accepted_edge_pairs(root: Path, params) -> set[frozenset]:
 def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray | None:
     """A scan's thinned cloud from its cache when it is of the scan's cloud as it is now (its
     record matches), else None (no cache, an older cloud's, unreadable: the check is skipped)."""
-    import json
 
     from cloudet.registration.edge_cache import same_cloud, scan_cloud_identity
     from cloudet.registration.scans import load_scans
@@ -1007,7 +1008,7 @@ def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray |
     npy, meta = cache / f"register_v{voxel_mm:g}.npy", cache / f"register_v{voxel_mm:g}.json"
     try:
         s = next(x for x in load_scans(root).scans if x.id == scan)
-        if not same_cloud(json.loads(meta.read_text(encoding="utf-8")), scan_cloud_identity(root, s), root, s):
+        if not same_cloud(read_json(meta, encoding="utf-8"), scan_cloud_identity(root, s), root, s):
             return None
         return np.load(npy)
     except (OSError, ValueError, StopIteration, AttributeError):
@@ -1118,7 +1119,7 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
     M = float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], dtype=np.float64)
     t = np.asarray(sim["translation"], dtype=np.float64)
     names_used, cross, cov_used = [], None, None
-    path = root / "registration" / "covariance.npz"
+    path = covariance_path(root)
     with np.load(path, allow_pickle=False) as z:
         if "photo_cross" in z.files and z["photo_cross"].size:
             names_used = [str(x) for x in z["photo_names"]]
@@ -1168,18 +1169,18 @@ def prepare_multiscan_inputs(root: Path, recipe: dict, observations: dict[str, l
                              phase: str, params, face_sigma_mm: float, provenance: dict) -> ReductionInputs:
     """Read the registration and photo uncertainties for already resolved face observations."""
     faces = {alias: [r.face for r in records] for alias, records in observations.items()}
-    tpath = root / "registration" / "transforms.json"
+    tpath = transforms_path(root)
     lone = lone_scan(root)
     if lone is not None:  # one scan and no registration: it is the frame, held fixed, known exactly
         reg = {"scans": {lone: {"fixed": True}}}
         pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
     else:
         try:
-            reg = json.loads(tpath.read_text(encoding="utf-8"))
+            reg = read_json(tpath, encoding="utf-8")
         except (OSError, ValueError) as e:
             raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
         pose = load_pose_covariance(root)
-        with np.load(root / "registration" / "covariance.npz", allow_pickle=False) as z:
+        with np.load(covariance_path(root), allow_pickle=False) as z:
             cov_id = str(z["adjustment_id"]) if "adjustment_id" in z.files else None
         if (cov_id is not None or reg.get("adjustment_id")) and cov_id != reg.get("adjustment_id"):
             raise ValueError("transforms.json and covariance.npz are of different adjustments (a save cut short?): "

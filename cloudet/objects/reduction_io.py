@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import warnings
 
+from cloudet.project.files import capture_reads, content_digest
 from cloudet.core.plane import fit_plane_lsq
 from cloudet.core.plyio import read_ply_xyz, read_ply_xyz_rows
 from cloudet.objects.model import load_objects, objects_path
@@ -18,11 +20,16 @@ from cloudet.registration.scans import scan_cloud_path
 
 def _mark_observation(root, source, cache):
     if source.scan not in cache:
-        groups, _ = scan_group_files(scan_groups_dir(root, source.scan, "register").parent)
-        cache[source.scan] = {group.gid: group for group in groups}
-    group = cache[source.scan].get(source.group_id)
+        with capture_reads() as records:
+            groups, _ = scan_group_files(scan_groups_dir(root, source.scan, "register").parent)
+        cache[source.scan] = {group.gid: (group, content_digest(records[group.source.resolve()])) for group in groups}
+    group, fingerprint = cache[source.scan].get(source.group_id, (None, None))
     if group is None or group.ply is None or group.indices is None:
         raise ValueError(f"{source.scan}: no saved group {source.group_id} with points and indices")
+    if source.fingerprint and source.fingerprint != fingerprint:
+        warnings.warn(f"Mark face {source.scan}/{source.group_id}/{source.plane_index} changed after assignment.",
+                      stacklevel=2)
+        return None
     fits = (group.doc.get("fit") or {}).get("planes") or []
     entry = next((p for i, p in enumerate(fits) if int(p.get("plane_index", i)) == source.plane_index), None)
     indices = group.inliers.get(("planes", source.plane_index))
@@ -61,8 +68,10 @@ def load_reduction_inputs(root: str | Path, recipe: dict, *, assumed_face_sigma_
         raise FileNotFoundError("project has no saved objects")
     observations, groups = {}, {}
     group_cache = {}
-    photo = load_photogrammetry(root)
+    with capture_reads() as photo_records:
+        photo = load_photogrammetry(root)
     resolved_specs = {}
+    point_inputs = {}
     for alias, spec in (recipe.get("faces") or {}).items():
         if not isinstance(spec, dict):
             raise ValueError(f"faces.{alias}: expected a face specification")
@@ -71,10 +80,18 @@ def load_reduction_inputs(root: str | Path, recipe: dict, *, assumed_face_sigma_
         found = []
         for source in face.sources:
             if source.kind == "mark":
-                record, path = _mark_observation(root, source, group_cache)
+                resolved = _mark_observation(root, source, group_cache)
+                if resolved is None:
+                    continue
+                record, path = resolved
                 groups[record.key] = [str(path.relative_to(root)), source_digest(path)]
             else:
+                cloud = scan_cloud_path(root, source.scan)
+                before = source_digest(cloud)
                 record = _pick_observation(root, face.id, source)
+                if source_digest(cloud) != before:
+                    raise ValueError(f"{source.scan}: the point cloud changed while reading the pick")
+                point_inputs[f"Pick {source.scan}"] = [str(cloud), before]
             found.append(record)
         observations[alias] = found
         record = dict(spec)
@@ -100,7 +117,12 @@ def load_reduction_inputs(root: str | Path, recipe: dict, *, assumed_face_sigma_
         raise ValueError("the recipe names no object faces")
 
     path = objects_path(root)
-    source_files = {"Objects": [str(path.relative_to(root)), source_digest(path)]}
+    source_files = {"Objects": [str(path.relative_to(root)), source_digest(path)], **point_inputs}
+    if photo is not None and any(spec.get("photogrammetry") for spec in resolved_specs.values()):
+        from cloudet.registration.photogrammetry import photogrammetry_path
+
+        photo_path = photogrammetry_path(root)
+        source_files["Photogrammetry"] = [str(photo_path.relative_to(root)), content_digest(photo_records[photo_path.resolve()])]
     params = load_settings(root).registration
     return prepare_multiscan_inputs(root, {**recipe, "faces": resolved_specs}, observations, phase="measure",
                                     params=params, face_sigma_mm=assumed_face_sigma_mm or 0.0,

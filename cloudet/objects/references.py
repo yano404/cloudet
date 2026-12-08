@@ -15,14 +15,13 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import math
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.files import read_json, write_json_atomic
 from cloudet.objects.model import now
 
 __all__ = ["RefObservation", "RefPoint", "References", "RowCheck", "WORLD_USES", "World", "import_table",
@@ -193,23 +192,14 @@ def from_json(doc: dict) -> References:
 
 
 def save_references(root: str | Path, refs: References) -> Path:
-    path = references_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".writing")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(to_json(refs), fh, indent=1, ensure_ascii=False)
-        fh.write("\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-    return path
+    return write_json_atomic(references_path(root), to_json(refs), indent=1, sync=True)
 
 
 def load_references(root: str | Path) -> References | None:
     path = references_path(root)
     if not path.is_file():
         return None
-    return from_json(json.loads(path.read_text(encoding="utf-8")))
+    return from_json(read_json(path, encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------- tables

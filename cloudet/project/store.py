@@ -34,7 +34,6 @@ mutable settings file.
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, field
 from typing import ClassVar
 from datetime import datetime, timezone
@@ -43,6 +42,7 @@ from pathlib import Path
 import numpy as np
 
 import cloudet
+from cloudet.project.files import read_json, write_json_atomic
 from cloudet.fit.picking import PickParams
 from cloudet.core.circle import Circle
 from cloudet.core.circular_feature import CircularFeatureParams
@@ -262,21 +262,9 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
 
 
 def _write_settings_document(path, doc):
-    # Atomic: the other window never reads a half-written file.
-    import os
-    import uuid
-
     if "registration" in doc:
         doc["registration"] = registration_fields(doc["registration"])
-    tmp = path.with_name(f"settings.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return path
+    return write_json_atomic(path, doc, ensure_ascii=True, newline=False, mkdir=False)
 
 
 SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules", "rules")
@@ -293,7 +281,7 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
     path = Path(project_dir) / "settings.json"
     document = None
     if sections is not None:
-        document = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1, "units": "mm"}
+        document = read_json(path, encoding="utf-8") if path.exists() else {"version": 1, "units": "mm"}
     out = {}
     for sec in SETTINGS_SECTIONS:
         b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
@@ -328,8 +316,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
     if not path.exists():
         return CloudetSettings()
-    with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
+    doc = read_json(path, encoding="utf-8")
     if doc.get("version", 1) != 1:
         warn(f"settings version {doc.get('version')} is newer than supported (1)")
 
@@ -393,27 +380,14 @@ def save_manifest(
         "software": {"cloudet": cloudet.__version__},
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    # atomic: the other window reads it at any time (a half-written file is never read)
-    import os
-    import uuid
-
-    tmp = path.with_name(f"settings.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return path
+    return write_json_atomic(path, doc, ensure_ascii=True, newline=False, mkdir=False)
 
 
 def load_manifest(project_dir: str | Path) -> dict | None:
     path = Path(project_dir) / "manifest.json"
     if not path.exists():
         return None
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return read_json(path, encoding="utf-8")
 
 
 def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:

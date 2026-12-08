@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from cloudet.objects.references import references_path
 from cloudet.objects.references import load_references, save_references
 from cloudet.registration.markers import load_markers, manual_digest, markers_path, save_markers
 from cloudet.registration.scans import DevicePosition, load_scans, save_scans, scans_path
@@ -41,7 +42,7 @@ def migrate_positions(root):
         if before == sync.get("before") and before != sync.get("after"):
             raise ValueError("Finish the pending cone save in Edit table… before migrating positions.")
         refs = replace(refs, sync={key: after if value == before else value for key, value in sync.items()})
-    for original in (scans_path(root), markers_path(root), root / "objects" / "references.json"):
+    for original in (scans_path(root), markers_path(root), references_path(root)):
         if original.is_file():
             backup = original.with_name(original.name + ".before-positions")
             if not backup.exists():

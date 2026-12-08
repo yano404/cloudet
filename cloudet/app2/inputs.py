@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QDialog
 
+from cloudet.objects.references import references_path
 from cloudet.ui.errors import UserError
 
 __all__ = ["Inputs"]
@@ -33,6 +34,7 @@ class Inputs:
     # ------------------------------------------------------------------ the table (R1b)
 
     def edit_table(self, kind: str = "cones", key: tuple | None = None) -> None:
+        self.win.require_editable()
         from cloudet.app2.table_dialog import TableDialog
 
         self.win.refresh_from_disk()
@@ -43,6 +45,7 @@ class Inputs:
         self.win.inputs_changed()
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
+        self.win.require_editable()
         from cloudet.objects.photo_table import apply_rows, save_point_table
 
         pts, edits = apply_rows(base, rows, points)
@@ -54,6 +57,7 @@ class Inputs:
                 f"{path.name}" + self._match_note())
 
     def save_cones(self, state, world, rows, parsed) -> str:
+        self.win.require_editable()
         from cloudet.objects.reference_points import apply_rows, save_reference_points
         from cloudet.objects.references import References
 
@@ -73,6 +77,7 @@ class Inputs:
     # ------------------------------------------------------------------ Import… (cones)
 
     def import_cones(self) -> None:
+        self.win.require_editable()
         from cloudet.registration.polyworks_cones import is_polyworks_cones
 
         paths = [Path(p) for p in self.win.ask_open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
@@ -86,6 +91,7 @@ class Inputs:
             raise UserError("Choose PolyWorks position exports together, or choose one reference table.")
 
     def import_polyworks(self, paths) -> None:
+        self.win.require_editable()
         from cloudet.app2.polyworks_dialog import PolyWorksDialog
         from cloudet.objects.model import now
         from cloudet.objects.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
@@ -94,7 +100,7 @@ class Inputs:
 
         self.win.refresh_from_disk()
         scans = self.win.scans
-        record = self.root / "objects" / "references.json"
+        record = references_path(self.root)
         before = record.read_bytes() if record.is_file() else None
         state = load_reference_points(self.root)
         if state.unfinished:
@@ -143,6 +149,7 @@ class Inputs:
     def import_cones_text(self, text: str, name: str) -> None:
         """Import… of a file (R1): what it holds said first; probe values replace those of the same scan and ID (the
         others kept), world positions are set (used as none); rows with an error are not taken (said, line by line)."""
+        self.win.require_editable()
         from cloudet.objects.reference_points import (
             apply_rows,
             check_rows,
@@ -196,6 +203,7 @@ class Inputs:
     # ------------------------------------------------------------------ Read file… (photogrammetry, R1a)
 
     def read_photogrammetry(self) -> None:
+        self.win.require_editable()
         path = self.win.ask_open_file("Read photogrammetry", "Tables (*.csv *.tsv *.txt);;All (*)")
         if path:
             self.read_photogrammetry_file(path)
@@ -204,6 +212,7 @@ class Inputs:
         """The vendor's CSV read and checked as ``cloudet photogrammetry <project> import`` does (its format and a
         name twice refuse the file; the count, σ and duplicate coordinates are reported),
         then written as that command writes it: the same registration/photogrammetry.json."""
+        self.win.require_editable()
         from cloudet.objects.photo_table import file_digest, import_notes, read_points_text
         from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
         from cloudet.ui.long_message import LongMessage

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.registration._jsonio import read_json
+from cloudet.project.files import read_json
 
 __all__ = [
     "TRANSFORMS_VERSION",

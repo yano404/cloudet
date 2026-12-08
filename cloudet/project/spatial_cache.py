@@ -18,6 +18,7 @@ import numpy as np
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.project.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.project.osfiles import glob_files
+from cloudet.project.files import read_json, write_json_atomic
 
 __all__ = [
     "CACHE_VERSION",
@@ -124,18 +125,14 @@ def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
 
 
 def _atomic_write_json(path: Path, doc: dict) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.stem + ".writing.json")
-    tmp.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
-    tmp.replace(path)
+    write_json_atomic(path, doc, indent=None, ensure_ascii=True, newline=False, sort_keys=True)
 
 
 def _read_meta(directory: Path) -> dict | None:
     meta_path = directory / "meta.json"
     if not meta_path.is_file():
         return None
-    return json.loads(meta_path.read_text(encoding="utf-8"))
+    return read_json(meta_path, encoding="utf-8")
 
 
 def _remove_legacy_zips(project_dir: str | Path) -> None:
@@ -250,9 +247,11 @@ def load_display_xyz(
     max_points: int,
     backend: str,
     seed: int = 0,
+    write_metadata: bool = True,
 ) -> np.ndarray | None:
     """Return cached display XYZ if the fingerprint matches; otherwise ``None``."""
-    _remove_legacy_zips(project_dir)
+    if write_metadata:
+        _remove_legacy_zips(project_dir)
     try:
         want = _display_fingerprint(
             source_path,
@@ -261,7 +260,7 @@ def load_display_xyz(
             max_points=max_points,
             backend=backend,
             seed=seed,
-            memo_dir=_memo_dir(project_dir),
+            memo_dir=_memo_dir(project_dir) if write_metadata else None,
         )
         directory = display_cache_path(
             project_dir,

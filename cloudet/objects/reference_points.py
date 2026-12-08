@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.files import project_writer
 from cloudet.registration.markers import ChangedMeanwhile, manual_digest
 from cloudet.objects.references import (
     RefObservation,
@@ -374,31 +375,32 @@ def save_reference_points(root: str | Path, refs: References, *, based_on: str |
     of markers.json's hand-entered observations the edited state was read from (:attr:`ReferenceState.based_on`);
     when given and markers.json holds others now (another window saved meanwhile), refused with
     :class:`ChangedMeanwhile`, nothing written: what that writer added is not dropped."""
-    from cloudet.registration.markers import MarkerSet, Observation, load_markers
-    from cloudet.registration.multiscan import check_manual_markers, write_markers
+    with project_writer(root):
+        from cloudet.registration.markers import MarkerSet, Observation, load_markers
+        from cloudet.registration.multiscan import check_manual_markers, write_markers
 
-    manual, problems = [], []
-    for p in refs.points:
-        for o in p.observations:
-            try:
-                sigma = _sigma_of(o.covariance)
-            except ValueError as e:
-                problems.append(f"{p.name} in {o.scan}: {e}")
-                continue
-            manual.append(Observation(o.scan, p.name, tuple(o.xyz), use=o.use, sigma_mm=sigma, note=o.note,
-                                      kind=o.kind, position=o.position, position_id=o.position_id, source=o.source if o.position_key or (o.source and " (" in o.source) else ""))
-    errors, _warnings = check_manual_markers(root, manual)
-    problems += errors
-    if problems:
-        raise ValueError("reference points not saved: " + "; ".join(problems))
-    ms = load_markers(root) or MarkerSet()
-    stickers = [o for o in ms.observations if o.kind == STICKER]
-    before = manual_digest([o for o in ms.observations if o.kind != STICKER])
-    if based_on is not None and before != based_on:
-        raise ChangedMeanwhile("markers.json's cones changed since the reference points were read (saved from "
-                               "another window?): nothing was written; read them again and make the change again")
-    # the commit record first (references.json), then markers.json: see the module's docstring
-    rpath = save_references(root, replace(refs, sync={"before": before, "after": manual_digest(manual)}))
-    mpath = write_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))
-    return mpath, rpath
+        manual, problems = [], []
+        for p in refs.points:
+            for o in p.observations:
+                try:
+                    sigma = _sigma_of(o.covariance)
+                except ValueError as e:
+                    problems.append(f"{p.name} in {o.scan}: {e}")
+                    continue
+                manual.append(Observation(o.scan, p.name, tuple(o.xyz), use=o.use, sigma_mm=sigma, note=o.note,
+                                          kind=o.kind, position=o.position, position_id=o.position_id, source=o.source if o.position_key or (o.source and " (" in o.source) else ""))
+        errors, _warnings = check_manual_markers(root, manual)
+        problems += errors
+        if problems:
+            raise ValueError("reference points not saved: " + "; ".join(problems))
+        ms = load_markers(root) or MarkerSet()
+        stickers = [o for o in ms.observations if o.kind == STICKER]
+        before = manual_digest([o for o in ms.observations if o.kind != STICKER])
+        if based_on is not None and before != based_on:
+            raise ChangedMeanwhile("markers.json's cones changed since the reference points were read (saved from "
+                                   "another window?): nothing was written; read them again and make the change again")
+        # the commit record first (references.json), then markers.json: see the module's docstring
+        rpath = save_references(root, replace(refs, sync={"before": before, "after": manual_digest(manual)}))
+        mpath = write_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))
+        return mpath, rpath
 

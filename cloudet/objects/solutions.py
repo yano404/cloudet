@@ -20,6 +20,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cloudet.project.files import project_writer
+from cloudet.project.files import content_digest, read_json, write_json_atomic
 from cloudet.objects.model import now
 from cloudet.project.osfiles import glob_files
 
@@ -76,14 +78,19 @@ def runs_left_behind(root: str | Path) -> str:
     return ""
 
 
-def _digest(path: Path, kind: str) -> str:
+def _digest(path: Path, kind: str, recorded=None) -> str:
+    recorded = {} if recorded is None else recorded
     if path.is_dir():
         h = hashlib.sha256()
-        for f in sorted(glob_files(path, "*")):
-            if f.is_file():
-                h.update(f.name.encode("utf-8") + b"\0" + hashlib.sha256(f.read_bytes()).digest())
+        files = sorted(f for f in recorded if f.parent == path.resolve())
+        files = sorted(set(files) | {f.resolve() for f in glob_files(path, "*")})
+        for f in files:
+            if f in recorded or f.is_file():
+                data = recorded[f] if f in recorded else f.read_bytes()
+                h.update(f.name.encode("utf-8") + b"\0" + bytes.fromhex(content_digest(data)))
         return h.hexdigest()
-    data = path.read_bytes()
+    key = path.resolve()
+    data = recorded[key] if key in recorded else path.read_bytes()
     if kind == "scans":
         doc = json.loads(data)
         if "positions" in doc:
@@ -94,21 +101,21 @@ def _digest(path: Path, kind: str) -> str:
         doc = json.loads(data.decode("utf-8"))
         doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}
         data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(data).hexdigest()
+    return content_digest(data)
 
 
-def input_versions(root: str | Path) -> dict:
+def input_versions(root: str | Path, *, recorded=None) -> dict:
     """Each input's version now: {"path", "sha256"}; {"path": None} when it is not there; {"path", "error"} when
     it cannot be read (said, not taken as any version)."""
     root = Path(root)
     out = {}
     for kind, name in INPUTS.items():
         f = root / name
-        if not f.exists():
+        if not f.exists() and (recorded is None or f.resolve() not in recorded):
             out[kind] = {"path": None}
             continue
         try:
-            out[kind] = {"path": name, "sha256": _digest(f, kind)}
+            out[kind] = {"path": name, "sha256": _digest(f, kind, recorded)}
         except (OSError, ValueError) as e:
             out[kind] = {"path": name, "error": f"{type(e).__name__}: {e}"}
     return out
@@ -138,19 +145,11 @@ def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str |
 
 
 def save_solution(root: str | Path, sol: Solution) -> Path:
-    d = solutions_dir(root)
-    d.mkdir(parents=True, exist_ok=True)
-    path = d / f"{sol.id}.json"
-    if path.exists() or sol.id == Path(NAMES_FILE).stem:
-        raise FileExistsError(f"solution {sol.id} is recorded already (a solution's record is not rewritten)")
-    tmp = path.with_name(path.name + ".writing")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(sol.to_json(), fh, indent=1, ensure_ascii=False)
-        fh.write("\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
-    return path
+    with project_writer(root):
+        path = solutions_dir(root) / f"{sol.id}.json"
+        if path.exists() or sol.id == Path(NAMES_FILE).stem:
+            raise FileExistsError(f"solution {sol.id} is recorded already (a solution's record is not rewritten)")
+        return write_json_atomic(path, sol.to_json(), indent=1, sync=True)
 
 
 def load_solutions(root: str | Path) -> list[Solution]:
@@ -159,7 +158,7 @@ def load_solutions(root: str | Path) -> list[Solution]:
     for f in sorted(glob_files(d, "*.json")) if d.is_dir() else ():
         if f.name == NAMES_FILE:
             continue
-        doc = json.loads(f.read_text(encoding="utf-8"))
+        doc = read_json(f, encoding="utf-8")
         if int(doc.get("version", 1)) > SOLUTION_VERSION:
             raise ValueError(f"{f.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
         extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}  # an old record's "parent" too: not read

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.files import project_writer, reserve_number
 from cloudet.objects.model import now
 from cloudet.objects.solutions import (
     NAMES_FILE,
@@ -33,7 +34,7 @@ from cloudet.objects.solutions import (
     solutions_dir,
 )
 from cloudet.project.osfiles import glob_files
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 
 __all__ = ["IN_USE", "check_solution_name", "compare_solutions", "frame_text", "keep_in_use", "keep_solution", "left_out_text",
            "measure_solution", "next_solution_id", "rename_solution", "solution_doc", "solution_label",
@@ -86,16 +87,17 @@ def solution_stale(root: str | Path, sol: Solution) -> tuple[bool, list[str]]:
 
 def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = None) -> None:
     """Give a solution a name (the name before kept in the file's edits)."""
-    if sid not in {r.id for r in load_solutions(root)}:
-        raise ValueError(f"no solution {sid!r}")
-    name = check_solution_name(root, name, sid)
-    p = _names_path(root)
-    doc = read_json(p) if p.is_file() else {"version": 1, "names": {}, "edits": []}
-    names = doc.setdefault("names", {})
-    doc.setdefault("edits", []).append({"at": at or now(), "op": "rename solution", "target": sid,
-                                        "before": names.get(sid), "after": name})
-    names[sid] = name
-    write_json_atomic(p, doc)
+    with project_writer(root):
+        if sid not in {r.id for r in load_solutions(root)}:
+            raise ValueError(f"no solution {sid!r}")
+        name = check_solution_name(root, name, sid)
+        p = _names_path(root)
+        doc = read_json(p) if p.is_file() else {"version": 1, "names": {}, "edits": []}
+        names = doc.setdefault("names", {})
+        doc.setdefault("edits", []).append({"at": at or now(), "op": "rename solution", "target": sid,
+                                            "before": names.get(sid), "after": name})
+        names[sid] = name
+        write_json_atomic(p, doc)
 
 
 def solution_label(sid: str | None, names: dict) -> str:
@@ -113,7 +115,8 @@ def next_solution_id(root: str | Path) -> str:
     reg = registration_dir(root)
     n += [int(m.group(1)) for f in (glob_files(reg, "transforms_s*.json") if reg.is_dir() else [])
           if (m := _ID.match(f.stem[len("transforms_"):]))]
-    return f"s{max(n, default=0) + 1:04d}"
+    number = reserve_number(root, solutions_dir(root) / ".next-id", max(n, default=0) + 1)
+    return f"s{number:04d}"
 
 
 def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[Solution, str]:
@@ -121,31 +124,32 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
     (transforms_<id>.json, not the one in use), then its record — once the record is written it is saved — then its
     name. Returns (the solution, why the name was not given: "" when it was). ``versions``: the inputs' versions
     taken when the adjustment read them. The name is checked before anything is written."""
-    from cloudet.registration.edge_exclusions import exclusions_doc
-    from cloudet.registration.files import load_registration, transforms_path
-    from cloudet.registration.inputs import observation_kinds
-    from cloudet.registration.results import save_registration
+    with project_writer(root):
+        from cloudet.registration.edge_exclusions import exclusions_doc
+        from cloudet.registration.files import load_registration, transforms_path
+        from cloudet.registration.inputs import observation_kinds
+        from cloudet.registration.results import save_registration
 
-    if name:
-        name = check_solution_name(root, name)
-    sid = next_solution_id(root)
-    record_solution(sid, versions)  # its inputs readable, before anything is written
-    save_registration(root, res, name=sid)
-    doc = load_registration(root, sid)
-    markers = getattr(res, "markers", None)
-    left = sorted([o.scan, o.marker, o.kind] for o in (markers.observations if markers is not None else ())
-                  if not o.use)
-    sol = record_solution(sid, versions, note=note, adjustment_id=doc["adjustment_id"],
-                          transforms=transforms_path(root, sid).name, settings=asdict(res.params),
-                          kinds=observation_kinds(res.params), excluded_edges=exclusions_doc(res.edge_exclusions),
-                          excluded_scans=list(res.excluded), left_out_markers=left)
-    save_solution(root, sol)  # saved from here on, whatever follows
-    if name:
-        try:
-            rename_solution(root, sid, name)
-        except (OSError, ValueError) as e:
-            return sol, str(e)
-    return sol, ""
+        if name:
+            name = check_solution_name(root, name)
+        sid = next_solution_id(root)
+        record_solution(sid, versions)  # its inputs readable, before anything is written
+        save_registration(root, res, name=sid)
+        doc = load_registration(root, sid)
+        markers = getattr(res, "markers", None)
+        left = sorted([o.scan, o.marker, o.kind] for o in (markers.observations if markers is not None else ())
+                      if not o.use)
+        sol = record_solution(sid, versions, note=note, adjustment_id=doc["adjustment_id"],
+                              transforms=transforms_path(root, sid).name, settings=asdict(res.params),
+                              kinds=observation_kinds(res.params), excluded_edges=exclusions_doc(res.edge_exclusions),
+                              excluded_scans=list(res.excluded), left_out_markers=left)
+        save_solution(root, sol)  # saved from here on, whatever follows
+        if name:
+            try:
+                rename_solution(root, sid, name)
+            except (OSError, ValueError) as e:
+                return sol, str(e)
+        return sol, ""
 
 
 def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
@@ -153,29 +157,30 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
     before anything replaces it in Measure: its files copied to transforms_<id>.json and its covariance files,
     its record marked as made before (its inputs' versions are not known). None when the one in use has a record
     or there is none."""
-    import shutil
+    with project_writer(root):
+        import shutil
 
-    from cloudet.registration.files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
+        from cloudet.registration.files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
 
-    doc = load_registration(root)
-    if doc is None or measure_solution(root) != IN_USE:
-        return None
-    sid = next_solution_id(root)
-    for f in (covariance_path, perfect_photogrammetry_path, transforms_path):  # the transforms last: it commits them
-        if f(root).is_file():
-            tmp = f(root, sid).with_name(f(root, sid).name + ".tmp")
-            shutil.copy2(f(root), tmp)
-            tmp.replace(f(root, sid))
-    sol = record_solution(sid, {}, at=at, adjustment_id=doc.get("adjustment_id"), transforms=transforms_path(root, sid).name,
-                          settings=doc.get("params") or {}, excluded_edges=doc.get("excluded_edges") or [],
-                          excluded_scans=doc.get("excluded_scans") or [], inputs_unknown=True,
-                          made=str(doc.get("created", "")))
-    save_solution(root, sol)
-    try:
-        rename_solution(root, sid, f"in use until {str(doc.get('created', ''))[:10] or 'replaced'}")
-    except (OSError, ValueError):
-        pass  # kept all the same; a name can be given in the tab
-    return sol
+        doc = load_registration(root)
+        if doc is None or measure_solution(root) != IN_USE:
+            return None
+        sid = next_solution_id(root)
+        for f in (covariance_path, perfect_photogrammetry_path, transforms_path):  # the transforms last: it commits them
+            if f(root).is_file():
+                tmp = f(root, sid).with_name(f(root, sid).name + ".tmp")
+                shutil.copy2(f(root), tmp)
+                tmp.replace(f(root, sid))
+        sol = record_solution(sid, {}, at=at, adjustment_id=doc.get("adjustment_id"), transforms=transforms_path(root, sid).name,
+                              settings=doc.get("params") or {}, excluded_edges=doc.get("excluded_edges") or [],
+                              excluded_scans=doc.get("excluded_scans") or [], inputs_unknown=True,
+                              made=str(doc.get("created", "")))
+        save_solution(root, sol)
+        try:
+            rename_solution(root, sid, f"in use until {str(doc.get('created', ''))[:10] or 'replaced'}")
+        except (OSError, ValueError):
+            pass  # kept all the same; a name can be given in the tab
+        return sol
 
 
 def solution_doc(root: str | Path, sid: str) -> dict:
@@ -217,13 +222,14 @@ def measure_solution(root: str | Path, sols=None) -> str | None:
 def use_in_measure(root: str | Path, sid: str) -> dict:
     """Make a solution the one Measure uses (transforms.json): the one before kept in previous/. Refused when its
     adjustment is not whole."""
-    from cloudet.registration.results import use_kept
+    with project_writer(root):
+        from cloudet.registration.results import use_kept
 
-    if sid == IN_USE:
-        raise ValueError("the solution in use is in use already")
-    solution_doc(root, sid)
-    keep_in_use(root)  # the one in use without a record is kept as a solution before it leaves Measure
-    return use_kept(root, sid)
+        if sid == IN_USE:
+            raise ValueError("the solution in use is in use already")
+        solution_doc(root, sid)
+        keep_in_use(root)  # the one in use without a record is kept as a solution before it leaves Measure
+        return use_kept(root, sid)
 
 
 # ---------------------------------------------------------------------- what a solution uses, in words

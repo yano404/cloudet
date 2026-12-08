@@ -320,12 +320,15 @@ class SummaryPanel:
     def sync_buttons(self) -> None:
         win = self.win
         busy = win.busy()
+        writable = not win.read_only
+        for checkbox in self.boxes.values():
+            checkbox.setEnabled(writable)
         pc = win.precheck_result
         self.buttons["Pre-check"].setEnabled(not busy)
         ok = pc is not None and pc.ok and not win.precheck_stale()
-        self.buttons["Adjust"].setEnabled(not busy and ok)
+        self.buttons["Adjust"].setEnabled(writable and not busy and ok)
         self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or win.precheck_stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
-        self.buttons["Check"].setEnabled(not busy and win.check_target() is not None)
+        self.buttons["Check"].setEnabled(writable and not busy and win.check_target() is not None)
         self.buttons["Save solution…"].setVisible(win.pending is not None)
-        self.buttons["Save solution…"].setEnabled(not busy)
+        self.buttons["Save solution…"].setEnabled(writable and not busy)

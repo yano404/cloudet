@@ -144,7 +144,7 @@ def save_mark_assignments(root, marks, before, assignments, *, at=None):
             source_face.sources = [s for s in source_face.sources if s.mark_key != key]
         if fid is not None:
             objs.face(fid).sources.append(Source("mark", mark.scan, mark.group_id, mark.plane_index,
-                                                group=mark.group or None))
+                                                group=mark.group or None, fingerprint=mark.fingerprint))
         objs.edits.append({"at": at or now(), "op": "assign Mark face", "target": list(key),
                            "before": before.get(key), "after": fid})
     if changes:

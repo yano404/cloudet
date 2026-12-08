@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.files import transforms_path
+from cloudet.registration.files import covariance_path
 from cloudet.registration.plane_uncertainty import DEFAULT_SURFACE_SIGMA_MM, plane_fit_variance
 from cloudet.registration.se3 import apply, skew
 from cloudet.registration.se3 import rotate_vector
@@ -125,7 +127,7 @@ def load_pose_covariance(
     :func:`cloudet.registration.run.load_transforms`.
     """
     root = Path(root)
-    path = root / "registration" / "covariance.npz"
+    path = covariance_path(root)
     if not path.is_file():
         raise FileNotFoundError(path)
     with np.load(path, allow_pickle=False) as z:
@@ -139,7 +141,7 @@ def load_pose_covariance(
 
         transforms = load_transforms(root)
         if transforms is None:
-            raise FileNotFoundError(root / "registration" / "transforms.json")
+            raise FileNotFoundError(transforms_path(root))
     return PoseCovariance(
         covariance=cov,
         origin=origin,
@@ -154,7 +156,7 @@ def lone_scan(root: str | Path) -> str | None:
     from cloudet.registration.scans import load_scans
 
     root = Path(root)
-    if (root / "registration" / "transforms.json").exists():
+    if (transforms_path(root)).exists():
         return None
     scans = load_scans(root)
     enabled = [] if scans is None else [s.id for s in scans.enabled()]

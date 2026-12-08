@@ -7,12 +7,13 @@ from pathlib import Path
 from socket import gethostname
 from uuid import uuid4
 
+from cloudet.project.files import FileLock
 from cloudet.project.osfiles import glob_files
 
 __all__ = ["PROJECT_ALREADY_OPEN", "ProjectPresence"]
 
 PROJECT_ALREADY_OPEN = (
-    "このプロジェクトは別の窓でも開かれています。両方で保存すると、先に保存した変更が消えることがあります。"
+    "このプロジェクトは別の窓で編集中です。読み取り専用で開きました。"
 )
 
 
@@ -20,6 +21,8 @@ class ProjectPresence:
     def __init__(self):
         self.root = None
         self._record = None
+        self._editor = None
+        self.read_only = False
 
     def open(self, project, warn):
         root = Path(project).resolve()
@@ -28,6 +31,16 @@ class ProjectPresence:
         self.close()
         self.root = root
         machine, pid = gethostname(), os.getpid()
+        editor = FileLock(root / ".cloudet-editor.lock")
+        try:
+            locked = root.is_dir() and editor.acquire(wait=False)
+        except OSError:
+            locked = False
+        if not locked:
+            self.read_only = True
+            warn(PROJECT_ALREADY_OPEN)
+            return
+        self._editor = editor
         record = root / f".cloudet-open-{uuid4().hex}.json"
         temporary = record.with_suffix(".tmp")
         try:
@@ -59,12 +72,19 @@ class ProjectPresence:
                 else:
                     other = True
         if other:
+            self._editor.release()
+            self._editor = None
+            self.read_only = True
             warn(PROJECT_ALREADY_OPEN)
 
     def close(self):
         if self._record is not None:
             _remove(self._record)
             self._record = None
+        if self._editor is not None:
+            self._editor.release()
+            self._editor = None
+        self.read_only = False
         self.root = None
 
 

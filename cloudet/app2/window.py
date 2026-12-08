@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.project.files import capture_reads, project_writer
 from cloudet.project.presence import ProjectPresence
 from cloudet.registration.sticker_export import pending_export_message
 from cloudet.ui.errors import UserError
@@ -335,6 +336,7 @@ class NewWindow(QMainWindow):
         if check is not None:
             cb = QCheckBox("use")
             cb.setChecked(bool(check[0]))
+            cb.setEnabled(not self.read_only)
             cb.setToolTip("The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the optional "
                           "reason, is written in the table's note column)")
             cb.toggled.connect(lambda on, f=check[1]: self.guard(lambda: f(on)))
@@ -357,6 +359,8 @@ class NewWindow(QMainWindow):
         ready = getattr(self, "_layout_ready", False)
         changed = ws != self.workspace
         self.ws_buttons[self.workspace].setChecked(True)  # a refused switch leaves the former button checked
+        if ws == "mark" and self.read_only:
+            return
         if changed and self.workspace == "mark" and self.mark_host is not None:
             if not self.mark_host.confirm_leave():
                 return
@@ -487,15 +491,30 @@ class NewWindow(QMainWindow):
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
         self.project_root = Path(project_dir)
-        migrate_positions(self.project_root)
-        moved = migrate_runs(self.project_root)  # once: objects/runs/ of a project opened before
+        self._project_presence.open(self.project_root, self._warn_project_open)
+        self.ws_buttons["mark"].setEnabled(not self.read_only)
+        self.rules_action.setEnabled(not self.read_only)
+        if self.workspace == "mark" and self.read_only:
+            self.workspace = "register"
+        moved = ""
+        if not self.read_only:
+            with project_writer(self.project_root):
+                migrate_positions(self.project_root)
+                moved = migrate_runs(self.project_root)
         self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
         self.view3d.clear_project()
         self.set_workspace(self.workspace)
         self.on_tab()
         if moved:
             self.status(moved)
-        self._project_presence.open(self.project_root, self._warn_project_open)
+
+    @property
+    def read_only(self) -> bool:
+        return self._project_presence.read_only
+
+    def require_editable(self) -> None:
+        if self.read_only:
+            raise UserError("This project is open read-only.")
 
     def _warn_project_open(self, text):
         box = QMessageBox(QMessageBox.Warning, "cloudet", text, QMessageBox.Ok, self)
@@ -567,6 +586,7 @@ class NewWindow(QMainWindow):
     def save_solution(self) -> None:
         """The adjustment made here saved as a solution: kept apart (not the one in use), its record with its
         inputs' versions; only its name is asked. Measure is unchanged."""
+        self.require_editable()
         from cloudet.objects.solution_store import keep_solution, solution_label, solution_names
 
         if self.pending is None:
@@ -609,6 +629,7 @@ class NewWindow(QMainWindow):
             self.name_rules_dialog.refresh_context(names, objects)
 
     def edit_name_rules(self) -> None:
+        self.require_editable()
         from cloudet.app2.name_rules_dialog import NameRulesDialog
         from cloudet.project.store import load_settings
 
@@ -650,6 +671,7 @@ class NewWindow(QMainWindow):
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
         now (read again just before: the old window may have changed others, which are kept), then the
         Pre-check runs again."""
+        self.require_editable()
         from dataclasses import replace
 
         from cloudet.project.store import load_settings, save_settings_changes, with_registration_changes
@@ -674,7 +696,7 @@ class NewWindow(QMainWindow):
                 repr(sorted((k, d.get("sha256")) for k, d in v.items() if k != "settings")))
 
     def precheck_stale(self) -> bool:
-        return self.precheck_result is None or self.precheck_key != self._precheck_key()
+        return "precheck" in self.jobs or self.precheck_result is None or self.precheck_key != self._precheck_key()
 
     def run_precheck(self) -> None:
         """Pre-check off the UI thread (about the time of an Adjust): one at a time; asked again while it runs, it
@@ -709,10 +731,12 @@ class NewWindow(QMainWindow):
         self.scans_tab.update_pose()
         self.status(result.summary(), 10000)
         self.summary.set_blocker("" if result.ok else result.reason)
-        if getattr(self, "_precheck_again", False):
-            self.run_precheck()
         self.precheck_view.show_result(result, self.settings.registration)
-        self.dockset.mark("precheck", "before adjusting")
+        stale = key != self._precheck_key()
+        again = getattr(self, "_precheck_again", False) or stale
+        self.dockset.mark("precheck", "before adjusting" if not again else "computing again", current=not again)
+        if again:
+            self.run_precheck()
         self.summary.fill()
 
     def show_precheck(self) -> None:
@@ -727,6 +751,7 @@ class NewWindow(QMainWindow):
     def adjust(self) -> None:
         """The joint adjustment with the settings row's settings: the current computation as it is
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
+        self.require_editable()
         from cloudet.objects.solutions import input_versions
         from cloudet.registration.results import adjust_project
 
@@ -738,9 +763,17 @@ class NewWindow(QMainWindow):
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if self.precheck_stale()
                                                    else self.precheck_result.reason))
         root, params = self.project_root, self.settings.registration
-        versions = input_versions(root)  # taken when the inputs are read: a change meanwhile is seen later
+        def calculate(_cancelled):
+            from cloudet.project.store import load_settings
 
-        def done(res):
+            with project_writer(root), capture_reads() as records:
+                if load_settings(root).registration != params:
+                    raise UserError("Registration settings changed. Run Pre-check again.")
+                res = adjust_project(root, params, save=False)
+                return res, input_versions(root, recorded=records)
+
+        def done(result):
+            res, versions = result
             from datetime import datetime, timezone
 
             from cloudet.registration.results import registration_doc
@@ -753,7 +786,7 @@ class NewWindow(QMainWindow):
             self.summary.fill()
             self.table.fill()
 
-        self._start("adjust", lambda _c: adjust_project(root, params, save=False), done)
+        self._start("adjust", calculate, done)
 
     def check_target(self):
         """What Check checks: the run shown (its id), or the registration in use (""); None for an adjustment not
@@ -767,6 +800,7 @@ class NewWindow(QMainWindow):
     def check(self) -> None:
         """The exact leave-one-out diagnosis (each observation left out, adjusted again, VCE again) of the solution
         shown; the solution is unchanged; saved with its id (leave_one_out.json). Cancelled by closing."""
+        self.require_editable()
         from cloudet.registration.loo import leave_one_out
 
         name = self.check_target()
@@ -887,7 +921,10 @@ class NewWindow(QMainWindow):
                         self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now",
                                           current=False)
                 raise UserError(f"{name}: {job.error}") from job.error
-            done(job.result)
+            try:
+                done(job.result)
+            finally:
+                self.summary.sync_buttons()
 
         job.finished.connect(lambda: self.finish_job(job, finished))
         job.start()
@@ -1032,7 +1069,7 @@ def run(project_dir: str, *, cloud_path: str | None = None) -> int:
     app.setWindowIcon(icon)
     w = NewWindow(project_dir)
     w.setWindowIcon(icon)
-    if cloud_path is not None:
+    if cloud_path is not None and not w.read_only:
         w.set_workspace("mark")
         w.guard(lambda: w.mark_host.add_cloud_at_startup(Path(cloud_path).expanduser()))
     w.show()

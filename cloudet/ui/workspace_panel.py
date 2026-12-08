@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.registration.markers import markers_path
+from cloudet.registration.files import transforms_path
 from cloudet.ui.workspace import (
     WORKSPACE_INFO,
     WORKSPACES,
@@ -547,8 +549,8 @@ class WorkspacePanel:
         if root is None:
             label.setVisible(False)
             return
-        markers = root / "registration" / "markers.json"
-        transforms = root / "registration" / "transforms.json"
+        markers = markers_path(root)
+        transforms = transforms_path(root)
         stale = False
         if markers.is_file() and self.win.workspace in (WS_MEASURE, WS_REGISTER):
             if not transforms.is_file():

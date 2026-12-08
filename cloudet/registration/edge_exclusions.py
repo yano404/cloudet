@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import date as _date
 from pathlib import Path
 
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 from cloudet.registration.files import registration_dir
 
 __all__ = ["EXCLUSIONS_VERSION", "EdgeExclusion", "add_edge_exclusion", "exclusions_doc", "exclusions_from_doc",

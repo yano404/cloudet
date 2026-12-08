@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QCoreApplication, QEvent, QLockFile, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
     QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
 )
 
+from cloudet.project.files import project_writer
 from cloudet.app2 import docks
 from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.mark_display import MarkDisplay
@@ -25,7 +25,7 @@ from cloudet.project.layout import scan_dir
 from cloudet.registration.files import load_registration
 from cloudet.registration.markers import markers_path
 from cloudet.registration.multiscan import sticker_table
-from cloudet.registration.sticker_export import pending_export_message, pending_path, pending_scans, save_pending_scans
+from cloudet.registration.sticker_export import pending_export_message, pending_scans, save_pending_scans
 from cloudet.registration.scans import ScanSet, load_scans
 from cloudet.ui.app_common import AppCommonMixin, InputGate
 from cloudet.ui.edit_state import EditStateMixin
@@ -119,18 +119,8 @@ class _MarkScans(MultiScanPanel):
         self.export_pending = bool(pending_export_message(path))
         super().ms_setup(path)
 
-    @contextmanager
     def _sticker_export_lock(self):
-        path = pending_path(self.win.project_root).with_suffix(".lock")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        lock = QLockFile(str(path))
-        lock.setStaleLockTime(0)  # a long-running save in another live process is still active
-        if not lock.tryLock(0):
-            raise UserError("Another Mark save or sticker export is in progress, or the project is not writable.")
-        try:
-            yield
-        finally:
-            lock.unlock()
+        return project_writer(self.win.project_root)
 
     def _ms_switch_now(self, sid, *, load_cloud):
         host = self.win

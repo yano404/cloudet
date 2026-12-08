@@ -78,6 +78,7 @@ import numpy as np
 
 from cloudet.project.osfiles import list_dir
 from cloudet.project.schema import circle_from_json, cylinder_from_json, migrate_group_doc, plane_from_json
+from cloudet.project.files import read_json
 
 __all__ = [
     "FILES_VERSION",
@@ -268,8 +269,7 @@ def read_group(gdir: Path, gid: int, source: Path | None = None, *, editable: bo
 
 def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool) -> GroupFiles:
     source = Path(source) if source is not None else gdir / _json_name(gid)
-    with open(source, encoding="utf-8") as f:
-        raw = json.load(f)
+    raw = read_json(source, encoding="utf-8")
     if not isinstance(raw, dict):
         raise ValueError("not a JSON object")
     doc = migrate_group_doc(raw)

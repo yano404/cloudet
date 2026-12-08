@@ -72,7 +72,7 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
     """(the ICP's thinned cloud of ``scan``, why not): the cloud only when its cache is there and is of the scan's
     cloud file now. Nothing is written (the cloud's identity is read without remembering it)."""
     from cloudet.project.cloud_identity import cloud_identity
-    from cloudet.registration._jsonio import read_json
+    from cloudet.project.files import read_json
     from cloudet.registration.edge_cache import same_cloud
     from cloudet.registration.scans import resolve_cloud_path
 

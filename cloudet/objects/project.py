@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.files import transforms_path
+from cloudet.project.files import capture_reads, content_digest
 from cloudet.objects.assign import MarkFace, assign_mark_faces, mark_sources
 from cloudet.objects.model import Objects, load_objects
 from cloudet.objects.references import import_table, load_references
@@ -82,7 +84,9 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
     matches = load_matches(root)
     photo_of = {} if matches is None else {p.marker: p.photo for p in matches.used_pairs()}
     out = []
-    for sid, g in register_groups(root):
+    with capture_reads() as group_records:
+        groups = list(register_groups(root))
+    for sid, g in groups:
         doc = g.doc
         gname = str(doc.get("name", f"G{doc.get('group_id')}"))
         planes = (doc.get("fit") or {}).get("planes") or []
@@ -103,15 +107,16 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
                     best = (d, int(p.get("plane_index", i)))
             if best is not None:
                 on[best[1]].append(int(c.get("circle_index", 0)))
+        fingerprint = content_digest(group_records[g.source.resolve()]) if on else ""
         for k, cis in sorted(on.items()):
             mk = tuple(sorted({marker_of[(sid, gname, ci)] for ci in cis if (sid, gname, ci) in marker_of}))
             ph = tuple(sorted({photo_of[m] for m in mk if m in photo_of}))
-            out.append(MarkFace(sid, int(doc.get("group_id")), k, gname, len(cis), mk, ph, tuple(sorted(cis))))
+            out.append(MarkFace(sid, int(doc.get("group_id")), k, gname, len(cis), mk, ph, tuple(sorted(cis)), fingerprint))
     return out
 
 
 def _similarity(root: Path):
-    p = root / "registration" / "transforms.json"
+    p = transforms_path(root)
     if not p.is_file():
         return None
     sim = (json.loads(p.read_text(encoding="utf-8")).get("photogrammetry") or {}).get("similarity")
@@ -186,7 +191,7 @@ def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> Pr
 def _estimate(root: Path) -> dict | None:
     """No run record: the registration's transforms.json against its inputs' times — an estimate only (it holds
     no input versions)."""
-    p = root / "registration" / "transforms.json"
+    p = transforms_path(root)
     if not p.is_file():
         return None
     created = json.loads(p.read_text(encoding="utf-8")).get("created")

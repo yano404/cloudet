@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.objects.model import now
-from cloudet.registration._jsonio import read_json
+from cloudet.project.files import read_json
 from cloudet.registration.photogrammetry import (
     PhotoPoint,
     PhotoSet,

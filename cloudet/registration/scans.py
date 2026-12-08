@@ -48,7 +48,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from pathlib import Path, PurePath
 from typing import Iterable, Sequence
 
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_json, write_json_atomic
 
 __all__ = [
     "SCANS_FILE",

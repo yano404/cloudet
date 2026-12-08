@@ -11,11 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from io import BytesIO
+
 import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.project.store import RegistrationParams
-from cloudet.registration._jsonio import read_json, write_json_atomic
+from cloudet.project.files import read_bytes, read_json, write_json_atomic
 from cloudet.registration.icp import IcpResult, pair_icp
 from cloudet.registration.edge_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.registration.scans import Scan, ScanSet, load_scans, resolve_cloud_path
@@ -171,7 +173,7 @@ def _save_result(path: Path, r: IcpResult) -> None:
 
 
 def _load_result(path: Path) -> IcpResult:
-    with np.load(path) as z:
+    with np.load(BytesIO(read_bytes(path))) as z:
         nc, ni, nn, nb = (int(v) for v in z["stats"])
         rmse, sigma, fitness = (float(v) for v in z["noise"])
         return IcpResult(

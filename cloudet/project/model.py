@@ -29,6 +29,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from cloudet.project.files import reserve_number
 from cloudet.project.group_files import PartialCommit, commit_groups, scan_group_files, warn_unreadable
 from cloudet.project.store import (
     SourceInfo,
@@ -496,6 +497,11 @@ class DiskGroupRepository:
             raise ValueError("DiskGroupRepository needs root or dir_for")
         return phase_dir(self.root, sid, phase)
 
+    def reserve_group_id(self, phase: str, sid: str, minimum: int) -> int:
+        folder = self.folder(phase, sid)
+        project = self.root if self.root is not None else folder
+        return reserve_number(project, folder / ".next-group-id", minimum)
+
     def load(self, phase: str, sid: str) -> LoadedScan:
         d = self.folder(phase, sid)
         found, bad = scan_group_files(d, editable=True)
@@ -732,6 +738,8 @@ class ProjectModel:
         with self._command():
             sid, d = self._target(sid)
             gid = d.next_group_id
+            if isinstance(self._repo, DiskGroupRepository):
+                gid = self._repo.reserve_group_id(self._phase, sid, gid)
             g = Group(
                 id=gid,
                 name=f"G{gid}" if name is None else name,
