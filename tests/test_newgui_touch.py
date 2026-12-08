@@ -22,11 +22,11 @@ from support import read_project_json
 @pytest.fixture(scope="module")
 def walls_with_inputs(tmp_path_factory):
     from cloudet.app2.position_ops import edit_position, move_scans
-    from cloudet.project.store import CloudetSettings, save_settings
-    from cloudet.registration.edges import compute_edges
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
-    from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-    from cloudet.registration.results import adjust_project
+    from cloudet.data.store import CloudetSettings, save_settings
+    from cloudet.register.overlaps import compute_edges
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+    from cloudet.register.results import adjust_project
 
     root = _project(tmp_path_factory.mktemp("touch"))
     params = replace(PARAMS, use_photogrammetry=False)
@@ -122,7 +122,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar, QToolTip
 
     from cloudet.app2.window import NewWindow
-    from cloudet.project.store import load_settings
+    from cloudet.data.store import load_settings
 
     def unexpected_cursor(*_):
         pytest.fail("the new window requested a native override cursor")

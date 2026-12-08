@@ -7,13 +7,13 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.objects.assign import (MarkFace, PickInfo, add_pick, face_geom, route_pick)
-from cloudet.objects.model import Face, Obj, Objects, load_objects, save_objects
-from cloudet.objects.plane_levels import level_proposals
-from cloudet.project.rules import RuleValues
-from cloudet.objects.references import (References, World, import_table, load_references, save_references)
-from cloudet.objects.model import to_json
-from cloudet.objects.solutions import check_solution, input_versions, load_solutions, record_solution, save_solution
+from cloudet.measure.assign import MarkFace, PickInfo, add_pick, face_geom, route_pick
+from cloudet.data.objects import Face, Obj, Objects, load_objects, save_objects
+from cloudet.measure.plane_levels import level_proposals
+from cloudet.data.rules import RuleValues
+from cloudet.data.references import References, World, import_table, load_references, save_references
+from cloudet.data.objects import to_json
+from cloudet.data.solutions import check_solution, input_versions, load_solutions, record_solution, save_solution
 from support import read_project_json
 
 
@@ -100,7 +100,7 @@ def test_where_a_p_goes_rules_1_to_4_and_the_notices():
     # 3: no sticker inside, but it lies on BOX_L within 3 mm and 2 mrad.
     r = route_pick(objs, _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, np.tan(.0019))), geoms)
     assert (r.face, r.rule) == ("BOX_L", 3)
-    from cloudet.project.rules import RuleValues
+    from cloudet.data.rules import RuleValues
 
     just_outside = _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, np.tan(.0021)))
     assert route_pick(objs, just_outside, geoms).rule == 4
@@ -233,7 +233,7 @@ def test_a_solution_knows_when_its_inputs_changed(tmp_path):
         (tmp_path / path).write_text(text)
         stale, checks = check_solution(tmp_path, back)
         assert stale and [c.input for c in checks if c.status != "same"] == \
-            [next(k for k, v in __import__("cloudet.objects.solutions", fromlist=["INPUTS"]).INPUTS.items()
+            [next(k for k, v in __import__("cloudet.data.solutions", fromlist=["INPUTS"]).INPUTS.items()
                   if path.startswith(v))], path
         (tmp_path / path).write_bytes(old)
     assert not check_solution(tmp_path, back)[0]
@@ -260,7 +260,7 @@ def test_legacy_solutions_are_loaded_without_moving_the_originals(tmp_path):
     record = b'{"version": 1, "id": "r0001", "created": "2026-12-01T00:00:00+00:00", "inputs": {}}'
     old.write_bytes(record)
     names.write_text('{"names": {"r0001": "base"}}')
-    from cloudet.objects.solution_store import solution_names
+    from cloudet.register.solution_store import solution_names
 
     assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]
     assert solution_names(tmp_path) == {"r0001": "base"}
@@ -315,8 +315,8 @@ def _with_regions():
 
 def test_ids_are_unique_ignoring_case_and_regions_never_share_a_file(tmp_path):
     objs = _with_regions()
-    a = objs.add_face(__import__("cloudet.objects.model", fromlist=["Face"]).Face("fj_U", "U"))
-    b = objs.add_face(__import__("cloudet.objects.model", fromlist=["Face"]).Face("fj_u", "u"))
+    a = objs.add_face(__import__("cloudet.data.objects", fromlist=["Face"]).Face("fj_U", "U"))
+    b = objs.add_face(__import__("cloudet.data.objects", fromlist=["Face"]).Face("fj_u", "u"))
     assert (a.id, b.id) == ("fj_U", "fj_u_2")  # exFAT / APFS: one file name for both otherwise
     for f, r in ((a, np.arange(7)), (b, np.arange(100, 104))):
         add_pick(objs, route_pick(objs, PickInfo("s__1", r), {}, add_to=f.id), PickInfo("s__1", r))
@@ -362,7 +362,7 @@ def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_pa
 
 
 def test_a_split_with_wrong_arguments_changes_nothing():
-    from cloudet.objects.model import Face
+    from cloudet.data.objects import Face
 
     objs = _sample_objects(_points())
     objs.add_face(Face("B1_existing", "existing"), "B1")
@@ -377,7 +377,7 @@ def test_a_split_with_wrong_arguments_changes_nothing():
 
 
 def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path):
-    from cloudet.objects.model import Face
+    from cloudet.data.objects import Face
 
     objs = Objects()
     objs.add_object("Block One", oid="B1")

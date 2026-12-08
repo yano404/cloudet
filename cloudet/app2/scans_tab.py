@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.se3 import transform_point, transform_rows
+from cloudet.core.se3 import transform_point, transform_rows
 from cloudet.ui.errors import UserError
 from cloudet.ui.workers import ComputeWorker
 
@@ -137,9 +137,9 @@ class ScansTab:
         from cloudet.app2.observations import short_scan, sticker_pairs
         from cloudet.app2.overlaps import overlap_rows
         from cloudet.app2.position_ops import cone_files
-        from cloudet.registration.markers import load_markers
-        from cloudet.registration.edge_exclusions import load_edge_exclusions
-        from cloudet.registration.edges import load_edges
+        from cloudet.data.markers import load_markers
+        from cloudet.data.overlap_exclusions import load_edge_exclusions
+        from cloudet.register.overlaps import load_edges
 
         root = self.win.project_root
         self.edges = load_edges(root, self.win.scans)
@@ -537,7 +537,7 @@ class ScansTab:
     def exclude(self, pair, reason: str = "") -> None:
         """Untick an overlap's use (registration/excluded_edges.json; the reason optional)."""
         self.win.require_editable()
-        from cloudet.objects.use_switch import set_use
+        from cloudet.register.use_switch import set_use
 
         try:
             said = set_use(self.win.project_root, ("overlap", *pair), False, reason)
@@ -547,7 +547,7 @@ class ScansTab:
 
     def include(self, pair) -> None:
         self.win.require_editable()
-        from cloudet.objects.use_switch import set_use
+        from cloudet.register.use_switch import set_use
 
         try:
             said = set_use(self.win.project_root, ("overlap", *pair), True)
@@ -566,7 +566,7 @@ class ScansTab:
 
     def compute(self) -> None:
         self.win.require_editable()
-        from cloudet.registration.edges import compute_edges
+        from cloudet.register.overlaps import compute_edges
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
@@ -615,7 +615,7 @@ class ScansTab:
         one of its points; the other points grey. The card: the ICP's numbers, the faces' table (a row chosen, or
         a coloured face clicked in 3D: its Review)."""
         from cloudet.app2.overlap_review import UNFACED, face_colour
-        from cloudet.registration.overlap_faces import LABELS, face_hint, named_faces
+        from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
         import numpy as np
 
@@ -673,7 +673,7 @@ class ScansTab:
         import time
 
         from cloudet.app2.overlap_review import faces_d
-        from cloudet.registration.overlap_faces import named_faces
+        from cloudet.register.overlap_faces import named_faces
 
         if not self.is_current(lk) or k >= len(named_faces(lk.found)):
             if self.is_current(lk) and k:
@@ -697,7 +697,7 @@ class ScansTab:
 
     def _fill_card(self) -> None:
         from cloudet.app2.overlap_review import face_colour
-        from cloudet.registration.overlap_faces import LABELS, face_hint, named_faces
+        from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
         lk = self.look_result
         f = lk.found
@@ -735,7 +735,7 @@ class ScansTab:
             self.win.view3d.restyle({**spec, "fit": None, "keep_camera": True})
             return
         from cloudet.app2.overlap_review import face_colour
-        from cloudet.registration.overlap_faces import LABELS
+        from cloudet.register.overlap_faces import LABELS
 
         chosen = face_colour(k)
 
@@ -756,7 +756,7 @@ class ScansTab:
         the joint solution ("joint") or by this overlap alone ("alone"); reads the clouds around the face (off the
         UI thread). A curved face: not reviewed (said)."""
         from cloudet.app2.overlap_review import face_review
-        from cloudet.registration.overlap_faces import LABELS, named_faces
+        from cloudet.register.overlap_faces import LABELS, named_faces
 
         lk = look if look is not None else getattr(self, "look_result", None)
         if lk is None or k >= len(named_faces(lk.found)):

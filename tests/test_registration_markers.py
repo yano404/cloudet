@@ -7,7 +7,7 @@ import math
 
 import pytest
 
-from cloudet.registration import (
+from cloudet.data.markers import (
     MarkerSet,
     Observation,
     load_markers,
@@ -16,7 +16,7 @@ from cloudet.registration import (
     read_markers_csv,
     save_markers,
 )
-from cloudet.registration.markers import MARKERS_VERSION
+from cloudet.data.markers import MARKERS_VERSION
 from support import read_project_json
 
 

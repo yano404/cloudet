@@ -5,7 +5,7 @@ from dataclasses import fields, replace
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton
 
 from cloudet.app2.plot_settings import PlotSettings
-from cloudet.project.store import CloudetSettings, load_settings, save_settings_changes
+from cloudet.data.store import CloudetSettings, load_settings, save_settings_changes
 from cloudet.ui.settings_panel import SettingsPanel, _dspin
 
 MARK_SETTINGS_HELP = """

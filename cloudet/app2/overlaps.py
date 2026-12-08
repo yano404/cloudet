@@ -71,7 +71,7 @@ def _short(sid: str) -> str:
 
 def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None) -> list[OverlapRow]:
     """One row per computed pair that overlaps (``edges``: the EdgeSet; ``doc``: the adjustment in use)."""
-    from cloudet.registration.inputs import edge_acceptance
+    from cloudet.register.adjustment_inputs import edge_acceptance
 
     in_use = {(e["source"], e["target"]): e for e in (doc or {}).get("edges", [])}
     excluded = {e.pair for e in exclusions}

@@ -9,7 +9,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from cloudet.registration.se3 import transform_rows
+from cloudet.core.se3 import transform_rows
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
 
@@ -69,7 +69,7 @@ class View3D(QWidget):
         return dict(self.win.transforms or {})
 
     def colour(self, sid: str) -> str:
-        from cloudet.registration.face_gap import default_colour
+        from cloudet.register.face_gap import default_colour
 
         if sid not in self.colours:
             self.colours[sid] = default_colour(sid, [s.id for s in self.win.scans.scans])
@@ -267,7 +267,7 @@ class View3D(QWidget):
     def _start_read(self, job) -> None:
         from pathlib import Path
 
-        from cloudet.registration.multiscan import scan_display_xyz
+        from cloudet.mark.scan_projects import scan_display_xyz
 
         root, ids = Path(job[0]), job[1]
         v = self.win.settings.view

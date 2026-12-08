@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from cloudet.reduction.session import check_recipe, load_recipe
+from cloudet.measure.reduction_session import check_recipe, load_recipe
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "recipes"
 

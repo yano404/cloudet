@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.markers import markers_path
-from cloudet.registration.files import transforms_path
+from cloudet.data.markers import markers_path
+from cloudet.data.registration_files import transforms_path
 from cloudet.ui.workspace import (
     WORKSPACE_INFO,
     WORKSPACES,

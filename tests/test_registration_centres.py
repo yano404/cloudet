@@ -8,12 +8,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.project.store import RegistrationParams
-from cloudet.registration.centres import compare_centres, format_comparison
-from cloudet.registration.markers import MarkerSet, load_markers, save_markers
-from cloudet.registration.photogrammetry import match_project
-from cloudet.registration.report import centre_differences
-from cloudet.registration.run import EdgeSet, adjust_project
+from cloudet.data.store import RegistrationParams
+from cloudet.register.centres import compare_centres, format_comparison
+from cloudet.data.markers import MarkerSet, load_markers, save_markers
+from cloudet.register.photo_matching import match_project
+from cloudet.register.report import centre_differences
+from cloudet.register.run import EdgeSet, adjust_project
 
 import test_registration_photogrammetry as tp
 
@@ -116,7 +116,7 @@ def test_cli_compares_the_centres(tmp_path, capsys):
 
 def test_matches_that_no_longer_fit_the_points_stop_the_comparison(tmp_path):
     """As Adjust: renumbered points make it refuse (Match again), not compare other points."""
-    from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
+    from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 
     root = _matched(tmp_path)
     _with_detect(root, lambda o, rng: np.zeros(3))
@@ -140,7 +140,7 @@ def test_without_a_cones_and_edges_registration_the_per_scan_part_stays(tmp_path
 
 
 def test_the_per_scan_fit_uses_the_photogrammetry_scale(tmp_path):
-    from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
+    from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 
     root = _matched(tmp_path)
     _with_detect(root, lambda o, rng: np.zeros(3))

@@ -41,8 +41,8 @@ from cloudet.core.circular_feature import (
     FeatureFrame,
     detect_circular_features,
 )
-from cloudet.project.schema import plane_from_json
-from cloudet.registration.stickers import is_marker_circle, rim_fit_from_detect
+from cloudet.data.schema import plane_from_json
+from cloudet.mark.stickers import is_marker_circle, rim_fit_from_detect
 from cloudet.ui.errors import UserError
 from cloudet.ui.plane_labels import circle_label, plane_label
 _FEATURE_NAME = re.compile(r"^S(\d+)$")

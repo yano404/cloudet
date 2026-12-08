@@ -3,7 +3,7 @@ import json
 import os
 from socket import gethostname
 
-from cloudet.project.presence import PROJECT_ALREADY_OPEN, ProjectPresence
+from cloudet.data.presence import PROJECT_ALREADY_OPEN, ProjectPresence
 from support import read_project_json
 
 

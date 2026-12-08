@@ -25,9 +25,9 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.array_backend import set_default_backend
 from cloudet.core.neighbors import resolve_display_backend
-from cloudet.fit.picking import PickParams
-from cloudet.project import ViewSettings
-from cloudet.project.settings_apply import classify_settings_apply
+from cloudet.core.picking import PickParams
+from cloudet.data.store import ViewSettings
+from cloudet.mark.settings_apply import classify_settings_apply
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.widgets import make_collapsible_card
 
@@ -756,7 +756,7 @@ class SettingsPanel:
         summary = self.apply()
         # every section but the registration's (the Registration form saves that one, field by field): the new
         # window saves only the registration's, which stays as settings.json has it now
-        from cloudet.project.store import SETTINGS_SECTIONS, save_settings_sections
+        from cloudet.data.store import SETTINGS_SECTIONS, save_settings_sections
 
         path = save_settings_sections(self.win.project_root or self.win.project_dir, self.win.settings,
                                       [s for s in SETTINGS_SECTIONS if s != "registration"], warn=self.win.status)

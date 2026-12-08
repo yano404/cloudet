@@ -1,1 +1,1 @@
-::: cloudet.fit.pipeline
+::: cloudet.core.pipeline

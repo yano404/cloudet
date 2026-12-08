@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from cloudet.fit.multiplane import MultiPlaneParams, extract_planes
+from cloudet.core.multiplane import MultiPlaneParams, extract_planes
 from cloudet.core.plane import Plane
 
 SIGMA = 0.03

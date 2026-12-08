@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from cloudet.registration import (
+from cloudet.data.scans import (
     Scan,
     ScanSet,
     is_valid_scan_id,
@@ -161,7 +161,7 @@ import ntpath  # noqa: E402
 import shutil  # noqa: E402
 from pathlib import PureWindowsPath  # noqa: E402
 
-from cloudet.registration.scans import _relative_cloud_path  # noqa: E402
+from cloudet.data.scans import _relative_cloud_path  # noqa: E402
 from support import read_project_json
 
 

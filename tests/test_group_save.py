@@ -16,9 +16,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cloudet.project import group_files
-from cloudet.project.model import DiskGroupRepository, ProjectModel
-from cloudet.project.store import load_group_fit, load_group_indices
+from cloudet.data import group_files
+from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
+from cloudet.data.store import load_group_fit, load_group_indices
 from support import save_group
 from support import read_project_json
 
@@ -218,7 +218,7 @@ def test_disk_file_names_do_not_enter_the_model(tmp_path):
 
 
 def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
-    import cloudet.project.store as store
+    import cloudet.data.store as store
 
     gdir = _saved_scan(tmp_path)
     before = _snapshot(gdir)
@@ -313,7 +313,7 @@ class Crash(BaseException):
 
 
 def test_a_crash_while_writing_reads_as_before_and_the_next_save_clears_it(tmp_path, monkeypatch):
-    import cloudet.project.store as store
+    import cloudet.data.store as store
 
     gdir = _saved_scan(tmp_path)
     before = _snapshot(gdir)
@@ -574,7 +574,7 @@ def test_save_group_alone_is_one_group_saved_the_same_way(tmp_path):
 
 def test_a_new_groups_tmp_left_by_a_failed_save_never_becomes_the_group(tmp_path, monkeypatch):
     """A: a new group's whole tmp is written, a later group fails, the tmp cannot be removed (Windows)."""
-    from cloudet.project.store import stage_group
+    from cloudet.data.store import stage_group
 
     gdir = _saved_scan(tmp_path, n_groups=2)
     real = Path.unlink

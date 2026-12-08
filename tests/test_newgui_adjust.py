@@ -20,8 +20,8 @@ from support import read_project_json
 
 @pytest.fixture(scope="module")
 def walls(tmp_path_factory):
-    from cloudet.project.store import CloudetSettings, save_settings
-    from cloudet.registration.edges import compute_edges
+    from cloudet.data.store import CloudetSettings, save_settings
+    from cloudet.register.overlaps import compute_edges
 
     root = _project(tmp_path_factory.mktemp("walls"))
     params = replace(PARAMS, use_photogrammetry=False)
@@ -64,8 +64,8 @@ def window(qapp, project):
 
 
 def test_precheck_says_how_each_scan_is_tied_and_stops_on_an_undetermined_one(project):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.precheck import precheck
+    from cloudet.data.store import load_settings
+    from cloudet.register.precheck import precheck
 
     params = load_settings(project).registration
     pc = precheck(project, params)
@@ -80,7 +80,7 @@ def test_precheck_says_how_each_scan_is_tied_and_stops_on_an_undetermined_one(pr
 
 
 def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(window, qapp):
-    from cloudet.project.store import load_settings
+    from cloudet.data.store import load_settings
 
     w = window
     assert w.precheck_result.ok and w.summary.buttons["Adjust"].isEnabled()
@@ -109,9 +109,9 @@ def test_leaving_overlaps_out_runs_the_precheck_again(window, qapp):
 
 
 def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(window, qapp):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.files import transforms_path
-    from cloudet.registration.results import adjust_project
+    from cloudet.data.store import load_settings
+    from cloudet.data.registration_files import transforms_path
+    from cloudet.register.results import adjust_project
 
     w = window
     assert not transforms_path(w.project_root).exists()
@@ -166,7 +166,7 @@ def test_closing_during_adjust_waits_for_it(qapp, project):
 
 def test_findings_list_the_single_tests_by_p():
     from cloudet.app2.summary import _overall_fit, single_tests
-    from cloudet.registration.scans import DevicePosition, ScanSet
+    from cloudet.data.scans import DevicePosition, ScanSet
 
     doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
                             {"scan": "scan_8", "marker": "S1", "kind": "sticker", "test": {"p": 0.5, "dof": 3}}],
@@ -190,8 +190,8 @@ def test_findings_list_the_single_tests_by_p():
 def adjusted(qapp, project):
     """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
     from cloudet.app2.window import NewWindow
-    from cloudet.project.store import load_settings, save_settings
-    from cloudet.registration.results import adjust_project
+    from cloudet.data.store import load_settings, save_settings
+    from cloudet.register.results import adjust_project
 
     adjust_project(project, load_settings(project).registration)
     s = load_settings(project)  # the walls are sparse (0.24 points/mm²): R3's pick of a face takes a wider round
@@ -220,9 +220,9 @@ def _adjust_and_save(w, qapp, name):
 
 
 def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted, qapp):
-    from cloudet.objects.solution_store import measure_solution, solution_names
-    from cloudet.objects.solutions import load_solutions
-    from cloudet.registration.files import load_registration, load_transforms, transforms_path
+    from cloudet.register.solution_store import measure_solution, solution_names
+    from cloudet.data.solutions import load_solutions
+    from cloudet.data.registration_files import load_registration, load_transforms, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
@@ -402,7 +402,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
 
 
 def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(adjusted, qapp):
-    from cloudet.objects.solution_store import IN_USE, measure_solution, solution_names
+    from cloudet.register.solution_store import IN_USE, measure_solution, solution_names
 
     w = adjusted
     base = _adjust_and_save(w, qapp, "base")
@@ -431,8 +431,8 @@ def QDialogAccepted():
 
 
 def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp):
-    from cloudet.registration.files import transforms_path
-    from cloudet.registration.loo import leave_one_out_path
+    from cloudet.data.registration_files import transforms_path
+    from cloudet.register.loo import leave_one_out_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
@@ -452,7 +452,7 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
 def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     w = adjusted
     from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     rid = _adjust_and_save(w, qapp, "base")
     w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
@@ -466,8 +466,8 @@ def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
 
 
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
-    from cloudet.objects.solution_store import use_in_measure
-    from cloudet.registration.files import covariance_path, transforms_path
+    from cloudet.register.solution_store import use_in_measure
+    from cloudet.data.registration_files import covariance_path, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
@@ -479,9 +479,9 @@ def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qa
 
 
 def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(adjusted, qapp, monkeypatch):
-    from cloudet.objects.solution_store import use_in_measure
-    from cloudet.registration import results
-    from cloudet.registration.files import covariance_path, load_registration, transforms_path
+    from cloudet.register.solution_store import use_in_measure
+    from cloudet.register import results
+    from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
@@ -513,7 +513,7 @@ def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(adjusted, qap
 def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     from dataclasses import replace as dc_replace
 
-    from cloudet.project.store import load_settings, save_settings
+    from cloudet.data.store import load_settings, save_settings
 
     w = window
     s = load_settings(w.project_root)  # the old window saves another setting; this window has not read it
@@ -525,7 +525,7 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
 
 
 def test_a_name_taken_is_refused_before_the_solution_is_written(adjusted, qapp):
-    from cloudet.objects.solutions import load_solutions
+    from cloudet.data.solutions import load_solutions
     from cloudet.ui.errors import UserError
 
     w = adjusted
@@ -552,7 +552,7 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(adjusted
     trial = _adjust_and_save(w, qapp, "no a–c")
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
     _wait(qapp, lambda: not w.jobs)
-    from cloudet.objects.solution_store import compare_solutions
+    from cloudet.register.solution_store import compare_solutions
 
     res = compare_solutions(w.project_root, w.settings.registration, base, trial)
     assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
@@ -562,9 +562,9 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted
     import subprocess
     import sys
 
-    from cloudet.objects.solution_store import use_in_measure
-    from cloudet.registration import results
-    from cloudet.registration.files import covariance_path, load_registration, transforms_path
+    from cloudet.register.solution_store import use_in_measure
+    from cloudet.register import results
+    from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
     rid = _adjust_and_save(w, qapp, "base")
@@ -575,7 +575,7 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted
     def interleaved(src, dst):  # the old window reloads (recover_previous) between two steps of this one
         if dst.parent == transforms_path(w.project_root).parent and dst.name.endswith(".tmp") and not seen:
             seen.append(1)
-            code = ("import sys; from cloudet.registration.results import recover_previous; "
+            code = ("import sys; from cloudet.register.results import recover_previous; "
                     f"recover_previous({str(w.project_root)!r})")
             subprocess.run([sys.executable, "-c", code], check=True, env={**os.environ})
         return real(src, dst)
@@ -593,8 +593,8 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted
 
 
 def test_precheck_lists_the_scans_largest_first_with_their_ties_and_no_mark(project):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.precheck import precheck
+    from cloudet.data.store import load_settings
+    from cloudet.register.precheck import precheck
 
     pc = precheck(project, load_settings(project).registration, face_cache={})
     free = [r.t_std_um for r in pc.scans if r.t_std_um is not None]
@@ -606,8 +606,8 @@ def test_precheck_lists_the_scans_largest_first_with_their_ties_and_no_mark(proj
 
 
 def test_an_overlap_is_written_by_the_faces_it_rests_on(project):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.precheck import precheck
+    from cloudet.data.store import load_settings
+    from cloudet.register.precheck import precheck
 
     cache = {}
     pc = precheck(project, load_settings(project).registration, face_cache=cache)
@@ -622,7 +622,7 @@ def test_an_overlap_is_written_by_the_faces_it_rests_on(project):
 
 
 def test_cones_are_written_as_runs_of_ids_with_the_scans_they_tie():
-    from cloudet.registration.precheck import cone_text
+    from cloudet.register.precheck import cone_text
 
     cones = [("T16", ["scan_3"]), ("T18", ["scan_3"]), ("T17", ["scan_3"]), ("T19", ["scan_5", "scan_6"]),
              ("T25", ["scan_8"])]
@@ -630,7 +630,7 @@ def test_cones_are_written_as_runs_of_ids_with_the_scans_they_tie():
 
 
 def test_the_weakest_direction_is_named_by_the_faces():
-    from cloudet.registration.overlap_faces import OverlapFace, directions
+    from cloudet.register.overlap_faces import OverlapFace, directions
 
     H = np.zeros((6, 6))
     H[:3, :3] = np.eye(3) * 1e6  # rotation well held
@@ -647,8 +647,8 @@ def test_the_weakest_direction_is_named_by_the_faces():
 
 
 def test_a_direction_no_face_holds_is_the_weakest_and_not_held():
-    from cloudet.registration.adjust import point_to_plane_information
-    from cloudet.registration.overlap_faces import OverlapFace, directions
+    from cloudet.register.adjust import point_to_plane_information
+    from cloudet.register.overlap_faces import OverlapFace, directions
 
     rng = np.random.default_rng(0)
     p = np.c_[rng.uniform(0, 500, 400), rng.uniform(0, 500, 400), np.zeros(400)]  # one plane z = 0
@@ -659,7 +659,7 @@ def test_a_direction_no_face_holds_is_the_weakest_and_not_held():
 
 
 def test_parallel_faces_hold_one_direction_and_shares_are_of_the_whole_overlap():
-    from cloudet.registration.overlap_faces import FacesFound, OverlapFace, directions
+    from cloudet.register.overlap_faces import FacesFound, OverlapFace, directions
 
     H = np.zeros((6, 6))
     H[:3, :3] = np.eye(3) * 1e6
@@ -673,8 +673,8 @@ def test_parallel_faces_hold_one_direction_and_shares_are_of_the_whole_overlap()
 
 
 def test_a_broken_cloud_cache_never_stops_the_precheck(project):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.precheck import precheck
+    from cloudet.data.store import load_settings
+    from cloudet.register.precheck import precheck
 
     for npy in (project / "scans").glob("*/cache/register_v*.npy"):
         npy.write_bytes(b"")  # a cache cut short
@@ -684,7 +684,7 @@ def test_a_broken_cloud_cache_never_stops_the_precheck(project):
 
 
 def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_given():
-    from cloudet.registration.precheck import OverlapHold, PreCheck, ScanTies, changes
+    from cloudet.register.precheck import OverlapHold, PreCheck, ScanTies, changes
 
     one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "plane n ≈ +x", 0.25),
                                                                   ("face B", "plane n ≈ +x", 0.06)],
@@ -700,10 +700,10 @@ def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_giv
 
 
 def test_the_icp_points_found_again_are_the_icp_s_own(project):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.edges import load_edges
-    from cloudet.registration.overlap_faces import cached_thinned_cloud, icp_points, overlap_faces
-    from cloudet.registration.scans import load_scans
+    from cloudet.data.store import load_settings
+    from cloudet.register.overlaps import load_edges
+    from cloudet.register.overlap_faces import cached_thinned_cloud, icp_points, overlap_faces
+    from cloudet.data.scans import load_scans
 
     params = load_settings(project).registration
     scans = load_scans(project)
@@ -720,7 +720,7 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
 
 
 def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp):
-    from cloudet.registration.overlap_faces import named_faces
+    from cloudet.register.overlap_faces import named_faces
 
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -770,9 +770,9 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
 
 def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(adjusted, qapp):
     from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
-    from cloudet.objects.solution_store import measure_solution, solution_doc, use_in_measure
-    from cloudet.objects.solutions import load_solutions
-    from cloudet.registration.files import load_registration
+    from cloudet.register.solution_store import measure_solution, solution_doc, use_in_measure
+    from cloudet.data.solutions import load_solutions
+    from cloudet.data.registration_files import load_registration
 
     w = adjusted
     first = load_registration(w.project_root)["adjustment_id"]  # in use, no record
@@ -793,8 +793,8 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
 
 
 def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(adjusted, qapp, monkeypatch):
-    from cloudet.objects import solution_store
-    from cloudet.objects.solutions import load_solutions
+    from cloudet.register import solution_store
+    from cloudet.data.solutions import load_solutions
     from cloudet.ui.errors import UserError
 
     w = adjusted
@@ -813,9 +813,9 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(adju
 
 
 def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(adjusted, qapp):
-    from cloudet.objects.solution_store import compare_solutions
-    from cloudet.objects.use_switch import set_use
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+    from cloudet.register.solution_store import compare_solutions
+    from cloudet.register.use_switch import set_use
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     w = adjusted
     save_markers(w.project_root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0)),
@@ -847,7 +847,7 @@ def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeyp
     import numpy as np
 
     from cloudet.app2 import overlap_review
-    from cloudet.registration import face_gap
+    from cloudet.register import face_gap
 
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -890,7 +890,7 @@ def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(adjuste
 def test_a_second_compare_while_one_runs_is_refused(adjusted, qapp, monkeypatch):
     import time as _time
 
-    from cloudet.objects import solution_store
+    from cloudet.register import solution_store
     from cloudet.ui.errors import UserError
 
     real = solution_store.compare_solutions
@@ -927,9 +927,9 @@ def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(adjusted, 
 
 
 def test_leaving_an_overlap_out_never_makes_a_precheck_sigma_smaller(project):
-    from cloudet.project.store import load_settings
-    from cloudet.registration.edge_exclusions import add_edge_exclusion
-    from cloudet.registration.precheck import precheck
+    from cloudet.data.store import load_settings
+    from cloudet.data.overlap_exclusions import add_edge_exclusion
+    from cloudet.register.precheck import precheck
 
     params = load_settings(project).registration
     pc = precheck(project, params, face_cache={})
@@ -944,8 +944,8 @@ def test_leaving_an_overlap_out_never_makes_a_precheck_sigma_smaller(project):
 
 
 def test_a_cylinder_grows_as_one_face_and_is_told_from_a_plane():
-    from cloudet.registration.overlap_faces import directions, overlap_faces
-    from cloudet.registration.precheck import OverlapHold
+    from cloudet.register.overlap_faces import directions, overlap_faces
+    from cloudet.register.precheck import OverlapHold
 
     rng = np.random.default_rng(3)
     t = rng.uniform(0, np.pi, 40000)
@@ -973,8 +973,8 @@ def test_a_cylinder_grows_as_one_face_and_is_told_from_a_plane():
 def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(adjusted, qapp, tmp_path):
     from cloudet.app2.overlap_review import OverlapLook, cylinder_review
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration import Scan, ScanSet, save_scans
-    from cloudet.registration.overlap_faces import overlap_faces
+    from cloudet.data.scans import Scan, ScanSet, save_scans
+    from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(5)
     t = rng.uniform(0, np.pi, 60000)
@@ -998,7 +998,7 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     assert np.ptp(face.uvh[:, 0]) > 300  # u: along the circumference (unrolled), not a plane's
     p = to_world(0.0, 0.0)
     assert abs(np.hypot(p[0] - 1000.0, p[2]) - f.radius_mm) < 0.5  # (u, v) put back on the cylinder
-    from cloudet.registration.face_gap import datum_words, legend_entries
+    from cloudet.register.face_gap import datum_words, legend_entries
 
     assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
     rows, _u = legend_entries(face, list(gaps.values()))
@@ -1019,7 +1019,7 @@ def _noisy(A, seed=1):
 @pytest.mark.parametrize("shape", ["fillet", "tangent", "crease"])
 def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shape):
     """One face, one shape: a part grown over smooth turns is split into its planes (and cylinder)."""
-    from cloudet.registration.overlap_faces import overlap_faces
+    from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(1)
     N = 60000
@@ -1050,7 +1050,7 @@ def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shap
 
 def test_each_icp_point_s_label_is_its_own_face():
     """The labels and the faces agree: a cylinder's label is on the cylinder's points, a plane's on the plane's."""
-    from cloudet.registration.overlap_faces import overlap_faces
+    from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(3)
     t = rng.uniform(0, np.pi, 40000)
@@ -1075,8 +1075,8 @@ def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
 
     from cloudet.app2.overlap_review import OverlapLook, cylinder_review
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration import Scan, ScanSet, save_scans
-    from cloudet.registration.overlap_faces import overlap_faces
+    from cloudet.data.scans import Scan, ScanSet, save_scans
+    from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(5)
     t = rng.uniform(0, np.pi, 60000)
@@ -1144,7 +1144,7 @@ def test_a_review_asked_for_just_before_a_use_switch_still_comes(adjusted, qapp)
 def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
     from scipy.spatial.transform import Rotation
 
-    from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
+    from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
     rng = np.random.default_rng(2)
     Ta, pts, centres = {}, {}, {}
@@ -1181,7 +1181,7 @@ def test_a_key_on_the_measure_radios_changes_nothing(adjusted, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    from cloudet.objects.solution_store import measure_solution
+    from cloudet.register.solution_store import measure_solution
 
     w = adjusted
     _adjust_and_save(w, qapp, "base")
@@ -1197,8 +1197,8 @@ def test_a_key_on_the_measure_radios_changes_nothing(adjusted, qapp):
 
 
 def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(adjusted, qapp, monkeypatch):
-    from cloudet.objects import solution_store
-    from cloudet.objects.solution_store import IN_USE, measure_solution
+    from cloudet.register import solution_store
+    from cloudet.register.solution_store import IN_USE, measure_solution
 
     w = adjusted
     _adjust_and_save(w, qapp, "base")
@@ -1270,7 +1270,7 @@ def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its
 def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and_never_a_mirror():
     from scipy.spatial.transform import Rotation
 
-    from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves, kabsch
+    from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves, kabsch
 
     rng = np.random.default_rng(4)
     Ta, pts, centres = {}, {}, {}
@@ -1294,7 +1294,7 @@ def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and
 
 def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
     from cloudet.app2.overlap_review import FaceD
-    from cloudet.registration.overlap_faces import cached_thinned_cloud, named_faces
+    from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
 
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)

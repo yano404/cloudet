@@ -1,4 +1,4 @@
-# cloudet.project
+# cloudet.data
 
 On-disk project layout: manifest, settings, groups, and spatial caches.
 

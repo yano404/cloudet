@@ -210,7 +210,7 @@ class ObservationsTable:
         if self.win.read_only:
             return
         """The use check or the note of a row changed by hand: saved where its kind keeps it (next Adjust)."""
-        from cloudet.objects.use_switch import set_note, set_use
+        from cloudet.register.use_switch import set_note, set_use
 
         key = item.data(Qt.UserRole + 1)
         r = self.row_of(key)

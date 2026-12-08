@@ -162,7 +162,7 @@ Meaning by key:
 | `distance_mm` | Signed offset along the Hesse normal (mm) |
 | `angle_deg` | Rotation angle, right-hand rule (degrees) |
 
-The same glossary lives in code as `cloudet.reduction.ops.RECIPE_OPERAND_KEYS`.
+The same glossary lives in code as `cloudet.measure.ops.RECIPE_OPERAND_KEYS`.
 
 ## Supported construct operations
 

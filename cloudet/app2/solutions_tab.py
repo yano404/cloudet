@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.se3 import transform_point
+from cloudet.core.se3 import transform_point
 from cloudet.ui.errors import UserError
 
 __all__ = ["CompareView", "SolutionsTab"]
@@ -131,7 +131,7 @@ class SolutionsTab:
             self.win.compare_view.show_arrows()
 
     def refresh(self, *, select: str | None = None) -> None:
-        from cloudet.objects.solution_store import (
+        from cloudet.register.solution_store import (
             IN_USE,
             left_out_text,
             measure_solution,
@@ -141,8 +141,8 @@ class SolutionsTab:
             solution_stale,
             uses_text,
         )
-        from cloudet.objects.solutions import load_solutions
-        from cloudet.registration.inputs import PHOTO_REFERENCE
+        from cloudet.data.solutions import load_solutions
+        from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
 
         root = self.win.project_root
         try:
@@ -266,11 +266,7 @@ class SolutionsTab:
         self.card(sid)
 
     def card(self, sid) -> None:
-        from cloudet.objects.solution_store import (
-            solution_doc,
-            solution_label,
-            solution_stale,
-        )
+        from cloudet.register.solution_store import solution_doc, solution_label, solution_stale
 
         win = self.win
         root = win.project_root
@@ -307,7 +303,13 @@ class SolutionsTab:
         """A name edited in its cell: saved; a name taken (or refused otherwise) is said and the cell goes back. The
         one in use without a record gets a record first (it becomes a solution, named so)."""
         self.win.require_editable()
-        from cloudet.objects.solution_store import IN_USE, keep_in_use, rename_solution, solution_label, solution_names
+        from cloudet.register.solution_store import (
+            IN_USE,
+            keep_in_use,
+            rename_solution,
+            solution_label,
+            solution_names,
+        )
 
         if col != NAME:
             return
@@ -327,7 +329,7 @@ class SolutionsTab:
             back()
             raise UserError("a solution's name cannot be empty (its id is shown when it has none)")
         try:
-            from cloudet.objects.solution_store import check_solution_name
+            from cloudet.register.solution_store import check_solution_name
 
             check_solution_name(root, new, None if sid == IN_USE else sid)
             if sid == IN_USE:  # named: kept as a solution now
@@ -349,7 +351,7 @@ class SolutionsTab:
         """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept
         in previous/ and as a solution)."""
         self.win.require_editable()
-        from cloudet.objects.solution_store import IN_USE, solution_label, use_in_measure
+        from cloudet.register.solution_store import IN_USE, solution_label, use_in_measure
 
         if sid == getattr(self, "used", None):
             return
@@ -381,7 +383,7 @@ class CompareView(QWidget):
         super().__init__()
         from PySide6.QtWidgets import QComboBox, QHBoxLayout, QTabWidget
 
-        from cloudet.objects.solution_align import ALIGN_ALL, ALIGN_FIXED
+        from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED
 
         self.win = win
         lay = QVBoxLayout(self)
@@ -438,7 +440,7 @@ class CompareView(QWidget):
 
     def realign(self) -> None:
         if self.res is not None:
-            from cloudet.objects.solution_align import aligned_moves
+            from cloudet.register.solution_align import aligned_moves
 
             self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentText()})
             self.show_result(self.res, *self.labels, keep_tab=True)

@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.se3 import transform_point
+from cloudet.core.se3 import transform_point
 from cloudet.ui.errors import UserError
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
@@ -148,7 +148,7 @@ class ObjectsTab:
         self.refresh()
 
     def refresh(self) -> None:
-        from cloudet.objects.model import Objects, load_objects
+        from cloudet.data.objects import Objects, load_objects
 
         root = self.win.project_root
         try:
@@ -165,7 +165,7 @@ class ObjectsTab:
         self._jobs.request((str(root), self._serial))
 
     def _start(self, job) -> None:
-        from cloudet.objects.tree import load_objects_tree
+        from cloudet.measure.object_tree import load_objects_tree
 
         root = Path(job[0])
         w = ComputeWorker(lambda: load_objects_tree(root), self.page)
@@ -199,7 +199,7 @@ class ObjectsTab:
             info = node.info
             if node.proposal is not None:  # the old window's words for a split proposed → the new window's
                 from cloudet.app2.objects_ops import proposal_flag
-                from cloudet.objects.tree import proposal_words
+                from cloudet.measure.object_tree import proposal_words
 
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
@@ -237,7 +237,7 @@ class ObjectsTab:
     def add_references(self) -> str:
         """The tree's last section (layout design 12-01 evening): REFERENCE POINTS › Cones › each cone › each scan's
         observation (that scan's frame). Read each time (cheap; either window may have saved cones)."""
-        from cloudet.objects.reference_points import load_reference_points, sigma_text
+        from cloudet.register.reference_points import load_reference_points, sigma_text
 
         t = self.tree
         try:
@@ -277,7 +277,7 @@ class ObjectsTab:
         return "\n".join(self.refs.notes)
 
     def _cone_card(self, data) -> None:
-        from cloudet.objects.reference_points import sigma_text
+        from cloudet.register.reference_points import sigma_text
 
         st = self.refs
         dflt = st.default_sigma_mm
@@ -412,7 +412,7 @@ class ObjectsTab:
     def _photo_values(self, name: str) -> str:
         """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""
         from cloudet.app2.observations import _photo_sigma
-        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.data.photogrammetry import load_photogrammetry
 
         try:
             pts = load_photogrammetry(self.win.project_root)
@@ -425,7 +425,7 @@ class ObjectsTab:
                 f"{_photo_sigma(p, pts.sigma_mm, self.win.settings.registration)}<br>")
 
     def _pair(self, name):
-        from cloudet.registration.photogrammetry import load_matches
+        from cloudet.data.photogrammetry import load_matches
 
         res = load_matches(self.win.project_root)
         return None if res is None else next((p for p in res.pairs if p.photo == name), None)
@@ -435,7 +435,7 @@ class ObjectsTab:
         if pair is None:
             self.win.view3d.show_focus(None)
             return
-        from cloudet.registration.markers import load_markers
+        from cloudet.data.markers import load_markers
 
         T = self.win.view3d.registered()
         ms = load_markers(self.win.project_root)
@@ -516,8 +516,8 @@ class ObjectsTab:
     def pick_photo_in_3d(self):
         import numpy as np
 
-        from cloudet.objects.project import _similarity
-        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.measure.object_view import _similarity
+        from cloudet.data.photogrammetry import load_photogrammetry
 
         photo = load_photogrammetry(self.win.project_root)
         if not photo or not photo.points:
@@ -543,8 +543,8 @@ class ObjectsTab:
 
     def ask_move_photo(self, names) -> None:
         from cloudet.app2.move_photo_dialog import MovePhotoDialog
-        from cloudet.objects.model import Objects, load_objects
-        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.data.objects import Objects, load_objects
+        from cloudet.data.photogrammetry import load_photogrammetry
 
         root = self.win.project_root
         photo = load_photogrammetry(root)
@@ -577,7 +577,7 @@ class ObjectsTab:
 
     def new_face(self) -> str | None:
         self.win.require_editable()
-        from cloudet.objects.model import Objects, load_objects
+        from cloudet.data.objects import Objects, load_objects
 
         objs = load_objects(self.win.project_root) or Objects()
         choices = {f"{obj.name} ({obj.id})": obj.id for obj in objs.objects}
@@ -598,9 +598,9 @@ class ObjectsTab:
         self.win.require_editable()
         from cloudet.app2.mark_faces_dialog import MarkFacesDialog
         from cloudet.app2.objects_ops import save_mark_assignments
-        from cloudet.objects.assign import assign_mark_faces
-        from cloudet.objects.model import Objects, load_objects
-        from cloudet.objects.project import mark_faces
+        from cloudet.measure.assign import assign_mark_faces
+        from cloudet.data.objects import Objects, load_objects
+        from cloudet.measure.object_view import mark_faces
 
         root = Path(self.win.project_root)
         self.win.status_now("Reading the Mark planes …")
@@ -618,7 +618,7 @@ class ObjectsTab:
 
     def match(self) -> None:
         self.win.require_editable()
-        from cloudet.registration.photogrammetry import match_project
+        from cloudet.register.photo_matching import match_project
 
         self.win.status_now("Matching photogrammetry points to stickers …")
         self.win.refresh_from_disk(precheck=False)
@@ -632,7 +632,7 @@ class ObjectsTab:
                         f"{len(res.unmatched_photo)} without a counterpart; pairs by hand kept")
 
     def ask_change(self, photo: str) -> None:
-        from cloudet.objects.matching import candidates
+        from cloudet.register.matching import candidates
 
         dlg = ChangeMatchDialog(self.win, photo, self._pair(photo), candidates(self.win.project_root, photo))
         if self.win.run_dialog(dlg) != QDialog.Accepted:
@@ -641,7 +641,7 @@ class ObjectsTab:
         self.change(op, photo, marker, reason)
 
     def change(self, op: str, photo: str, marker: str | None, reason: str) -> None:
-        from cloudet.objects.matching import change_project_match
+        from cloudet.register.matching import change_project_match
 
         try:
             change_project_match(self.win.project_root, op, photo, reason=reason, marker=marker)

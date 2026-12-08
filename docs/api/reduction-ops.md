@@ -1,1 +1,1 @@
-::: cloudet.reduction.ops
+::: cloudet.measure.ops

@@ -51,7 +51,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.se3 import transform_rows
+from cloudet.core.se3 import transform_rows
 from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workers import Worker
@@ -81,7 +81,7 @@ class _BlocksWorker(Worker):
         self._stop = True
 
     def run(self) -> None:
-        from cloudet.registration.block_cache import build_blocks
+        from cloudet.data.block_cache import build_blocks
 
         root, scan, path = self.job
         try:
@@ -262,7 +262,7 @@ class ReviewPanel:
         """The scans' poses (exported → common frame); a lone scan without a registration: its own frame."""
         T = self.win.scans_panel.ms_transforms or {}
         if not T and self.win.project_root is not None:
-            from cloudet.registration.propagate import lone_scan
+            from cloudet.data.pose_files import lone_scan
 
             lone = lone_scan(self.win.project_root)
             if lone is not None:
@@ -274,7 +274,7 @@ class ReviewPanel:
         return set((self.win.registration_doc or {}).get("excluded_scans") or [])
 
     def colour(self, sid: str) -> str:
-        from cloudet.registration.face_gap import default_colour
+        from cloudet.register.face_gap import default_colour
 
         if sid not in self.colours:
             self.colours[sid] = default_colour(sid, self.win.scans_panel.project_scan_ids())
@@ -597,7 +597,7 @@ class ReviewPanel:
 
     def _line_ends(self, along: str):
         """The ends (u, v) of the cross's line along u (the horizontal one, at v = cross_v) or along v."""
-        from cloudet.registration.face_gap import line_extent
+        from cloudet.register.face_gap import line_extent
 
         c = self.cross_v if along == "u" else self.cross_u
         e0, e1 = line_extent(self.face, along, c)
@@ -722,7 +722,7 @@ class ReviewPanel:
 
     def compute(self) -> None:
         """The face (when not yet made) and the gaps of the shown scans missing (off the UI thread)."""
-        from cloudet.registration.face_gap import CropCache, face_gap_project
+        from cloudet.register.face_gap import CropCache, face_gap_project
 
         if self.pick is None or not self.candidates:
             return
@@ -793,7 +793,7 @@ class ReviewPanel:
     def _queue_blocks(self, root: Path, scans) -> None:
         """Scans read through their whole cloud: build their block caches in the background, one at
         a time, so the next pick reads only the blocks it needs."""
-        from cloudet.registration.scans import scan_cloud_path
+        from cloudet.data.scans import scan_cloud_path
 
         for s in scans:
             try:
@@ -916,7 +916,7 @@ class ReviewPanel:
 
     def _build_zoom_column(self) -> QVBoxLayout:
         """The zoomed view and its controls (right-aligned above it, in the smaller text)."""
-        from cloudet.registration.face_gap import PLANE_STEPS_UM, ZOOMS
+        from cloudet.register.face_gap import PLANE_STEPS_UM, ZOOMS
         from cloudet.ui.qt_helpers import make_vtk_view
 
         left = QVBoxLayout()
@@ -1161,7 +1161,7 @@ class ReviewPanel:
 
     def step(self, axis: str, delta: int) -> None:
         """▲ ▼ move the horizontal line (axis "v"), ◀ ▶ the vertical one (axis "u"), 5 mm (a bin) a press."""
-        from cloudet.registration.face_gap import step_line
+        from cloudet.register.face_gap import step_line
 
         if self.face is None:
             return
@@ -1210,7 +1210,7 @@ class ReviewPanel:
         if f is not None:
             warn = f.mad_um > self.win.settings.rules.review_suspect_mad_um
             mad = f"mad {f.mad_um:.0f} µm" + (" (suspect)" if warn else "")
-            from cloudet.registration.face_gap import datum_words
+            from cloudet.register.face_gap import datum_words
 
             parts.append(f"Face: {len(f.bins_i):,} bins, the picks of {len(f.owners)} scan{'s' if len(f.owners) > 1 else ''}"
                          f" · <b>{datum_words(f, short=True).replace('P: ', 'P = ')}</b> · seed: {f.scan}'s pick, "
@@ -1243,7 +1243,7 @@ class ReviewPanel:
 
     def current_section(self, along: str = "u"):
         """The section along u (the horizontal one, at v = cross_v) or along v (at u = cross_u)."""
-        from cloudet.registration.face_gap import point_section
+        from cloudet.register.face_gap import point_section
 
         if self.face is None:
             return None
@@ -1318,7 +1318,7 @@ class ReviewPanel:
         middle), with a colour scale."""
         import pyqtgraph as pg
 
-        from cloudet.registration.face_gap import spread_per_bin
+        from cloudet.register.face_gap import spread_per_bin
 
         f = self.face
         i, j = f.bins_i, f.bins_j
@@ -1366,10 +1366,10 @@ class ReviewPanel:
     def _draw_one_section(self, plot, along: str) -> None:
         import pyqtgraph as pg
 
-        from cloudet.registration.face_gap import height_range, thin
+        from cloudet.register.face_gap import height_range, thin
 
         plot.clear()
-        from cloudet.registration.face_gap import height_words
+        from cloudet.register.face_gap import height_words
 
         sec = self.current_section(along)
         if sec is None:
@@ -1409,7 +1409,7 @@ class ReviewPanel:
     def _fill_legend(self) -> None:
         """One row per scan that sees the face (click: draw it strong and its gaps on the 2D map, again:
         every scan alike; hover: the details and its one-to-one gaps); the others counted in one line."""
-        from cloudet.registration.face_gap import legend_entries
+        from cloudet.register.face_gap import legend_entries
 
         lst = self.legend_list
         if lst is None:
@@ -1418,7 +1418,7 @@ class ReviewPanel:
         f = self.face
         if f is None:
             return
-        from cloudet.registration.face_gap import datum_words
+        from cloudet.register.face_gap import datum_words
 
         rows, unseen = legend_entries(f, self.drawn_gaps())
         bold = QFont(lst.font())
@@ -1456,7 +1456,7 @@ class ReviewPanel:
     def plane_step(self) -> float:
         """The reference planes' spacing (µm): the one chosen, else a round value that puts about six
         planes over the heights drawn and keeps them apart on the screen."""
-        from cloudet.registration.face_gap import plane_step_um, shown_points
+        from cloudet.register.face_gap import plane_step_um, shown_points
 
         if self.plane_step_um:
             return float(self.plane_step_um)
@@ -1475,7 +1475,7 @@ class ReviewPanel:
         parallel to P at round heights, labelled; the cross at height 0; optionally each bin's median."""
         import pyvista as pv
 
-        from cloudet.registration.face_gap import SHOWN_POINTS, shown_points, thin
+        from cloudet.register.face_gap import SHOWN_POINTS, shown_points, thin
 
         z = self.zoom
         if z is None:

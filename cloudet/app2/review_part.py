@@ -200,7 +200,7 @@ class EmbeddedReview(ReviewPanel):
     def section_lines(self) -> list:
         """The two sections' lines on the face, in the registered frame: [(points along u at v = cross_v),
         (points along v at u = cross_u)]."""
-        from cloudet.registration.face_gap import line_extent
+        from cloudet.register.face_gap import line_extent
 
         f = self.face
         if f is None or self.to_world is None:

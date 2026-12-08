@@ -7,8 +7,8 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.registration.overlap import check_overlap_points, section, write_overlap
-from cloudet.registration.propagate import PoseCovariance
+from cloudet.register.overlap import check_overlap_points, section, write_overlap
+from cloudet.core.pose_uncertainty import PoseCovariance
 
 
 def _plane_points(rng, n, size=(2000.0, 1000.0), noise=0.01):
@@ -99,8 +99,8 @@ def test_cli_checks_pairs_and_all_edges(tmp_path, capsys):
     transform): their overlap differs by ~0; --all-edges takes every saved ICP edge."""
     from cloudet.cli import main
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration.propagate import load_pose_covariance
-    from cloudet.registration.scans import load_scans, resolve_cloud_path
+    from cloudet.data.pose_files import load_pose_covariance
+    from cloudet.data.scans import load_scans, resolve_cloud_path
 
     import test_registration_faces as tf
 

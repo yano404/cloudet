@@ -1,1 +1,1 @@
-::: cloudet.fit.picking
+::: cloudet.core.picking

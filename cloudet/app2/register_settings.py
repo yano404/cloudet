@@ -7,8 +7,8 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from cloudet.project.rules import RuleValues
-from cloudet.project.store import RegistrationParams, load_settings, save_settings_changes
+from cloudet.data.rules import RuleValues
+from cloudet.data.store import RegistrationParams, load_settings, save_settings_changes
 from cloudet.ui.errors import UserError
 
 
@@ -226,12 +226,13 @@ def settings_effects(root, scans, doc, before, after):
     """Count effects in field order, changing one value at a time to attribute related threshold edits."""
     from cloudet.app2.observations import observation_rows
     from cloudet.app2.overlaps import overlap_rows
-    from cloudet.objects.model import load_objects
-    from cloudet.objects.plane_levels import level_proposals
-    from cloudet.objects.project import mark_faces
-    from cloudet.registration.edge_exclusions import load_edge_exclusions
-    from cloudet.registration.edges import load_edges
-    from cloudet.registration.photogrammetry import load_matches, load_photogrammetry, match_project
+    from cloudet.data.objects import load_objects
+    from cloudet.measure.plane_levels import level_proposals
+    from cloudet.measure.object_view import mark_faces
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
+    from cloudet.register.overlaps import load_edges
+    from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+    from cloudet.register.photo_matching import match_project
 
     def pairings(reg, rules):
         matched = match_project(root, reg, near_mm=rules.photo_near_mm, save=False)

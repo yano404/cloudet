@@ -12,7 +12,7 @@ from cloudet.core.plane import (
     residual_stats,
     mad_sigma,
 )
-from cloudet.core.convert import text_xyz_to_ply
+from cloudet.data.cloud_conversion import text_xyz_to_ply
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 
 __all__ = [

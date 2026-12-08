@@ -9,17 +9,9 @@ import pytest
 
 from cloudet.core.circle import Circle, robust_fit_circle
 from cloudet.core.cylinder import Cylinder, robust_fit_cylinder
-from cloudet.fit.picking import PickParams
-from cloudet.project import (
-    SourceInfo,
-    circle_from_json,
-    circle_to_json,
-    cylinder_from_json,
-    cylinder_to_json,
-    load_fitted_circle,
-    load_fitted_cylinder,
-    save_manifest,
-)
+from cloudet.core.picking import PickParams
+from cloudet.data.store import SourceInfo, load_fitted_circle, load_fitted_cylinder, save_manifest
+from cloudet.data.schema import circle_from_json, circle_to_json, cylinder_from_json, cylinder_to_json
 from support import save_group
 from support import read_project_json
 
@@ -165,7 +157,7 @@ def test_robust_fit_cylinder_tilted_axis_sampling():
 
 def test_pick_cylinder_region_shell_filters_interior():
     from cloudet.core.cylinder import distances_to_axis
-    from cloudet.fit.picking import pick_cylinder_region
+    from cloudet.core.picking import pick_cylinder_region
 
     true_d = 80.0
     pts = _cylinder_cloud(n=500, seed=3, diameter_mm=true_d)
@@ -190,7 +182,7 @@ def test_pick_cylinder_region_shell_filters_interior():
 
 def test_pick_cylinder_region_keeps_float32_cloud():
     """Regression: must not promote the full survey cloud to float64."""
-    from cloudet.fit.picking import pick_cylinder_region
+    from cloudet.core.picking import pick_cylinder_region
 
     true_d = 80.0
     pts = _cylinder_cloud(n=400, seed=4, diameter_mm=true_d).astype(np.float32)
@@ -331,7 +323,7 @@ def test_robust_fit_with_init_locks_direction_on_rim():
 
 def test_pick_cylinder_region_from_cylinder_uses_seed_axis():
     from cloudet.core.cylinder import Cylinder, distances_to_axis
-    from cloudet.fit.picking import pick_cylinder_region_from_cylinder
+    from cloudet.core.picking import pick_cylinder_region_from_cylinder
 
     true_d = 80.0
     pts = _cylinder_cloud(n=600, seed=5, diameter_mm=true_d)
@@ -352,7 +344,7 @@ def test_pick_cylinder_region_from_cylinder_uses_seed_axis():
 
 
 def test_resolve_cylinder_shell_mm_auto_and_override():
-    from cloudet.fit.picking import resolve_cylinder_shell_mm
+    from cloudet.core.picking import resolve_cylinder_shell_mm
 
     hw, hl = resolve_cylinder_shell_mm(40.0)
     assert hw == pytest.approx(max(6.0, 0.15 * 40.0))
@@ -369,7 +361,7 @@ def test_resolve_cylinder_shell_mm_auto_and_override():
 
 def test_residual_cylinder_map_bins_radial():
     from cloudet.core.cylinder import Cylinder
-    from cloudet.fit.pipeline import residual_cylinder_map
+    from cloudet.core.pipeline import residual_cylinder_map
 
     true_d = 80.0
     pts = _cylinder_cloud(n=800, seed=6, diameter_mm=true_d, length=100.0)
@@ -447,7 +439,7 @@ def test_robust_fit_circle_locks_provided_plane():
 
 
 def test_recipe_binds_cylinder_and_circle(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     params = PickParams()
     cyl_pts = _cylinder_cloud(n=200, seed=0)
@@ -599,7 +591,7 @@ def test_cylinder_circle_json_roundtrip_and_group_save(tmp_path):
     assert "cylinders" in doc["fit"]
     assert "circles" in doc["fit"]
 
-    from cloudet.project.store import load_group_fit
+    from cloudet.data.store import load_group_fit
 
     restored = load_group_fit(tmp_path, 0)
     assert restored is not None
@@ -611,7 +603,7 @@ def test_cylinder_circle_json_roundtrip_and_group_save(tmp_path):
 
 def test_load_group_fit_cylinder_only_without_planes(tmp_path):
     """Cylinder-only groups must reload even when fit.planes is empty."""
-    from cloudet.project.store import load_group_fit
+    from cloudet.data.store import load_group_fit
 
     pts = _cylinder_cloud(n=80, seed=3)
     params = PickParams()
@@ -651,11 +643,11 @@ def test_load_group_fit_cylinder_only_without_planes(tmp_path):
 
 def test_load_fitted_circle_by_index(tmp_path):
     from cloudet.core.circle import Circle
-    from cloudet.project.schema import circle_to_json
-    from cloudet.project.store import load_fitted_circle, save_manifest
+    from cloudet.data.schema import circle_to_json
+    from cloudet.data.store import load_fitted_circle, save_manifest
     from support import save_group
-    from cloudet.project import SourceInfo
-    from cloudet.fit.picking import PickParams
+    from cloudet.data.store import SourceInfo
+    from cloudet.core.picking import PickParams
 
     pts = np.zeros((30, 3), dtype=np.float64)
     pts[:, 0] = np.linspace(-10, 10, 30)
@@ -682,7 +674,7 @@ def test_load_fitted_circle_by_index(tmp_path):
 
 def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
     """Cylinder / circle inliers persist like plane ``*_p*_indices.npy``."""
-    from cloudet.project.store import load_group_fit
+    from cloudet.data.store import load_group_fit
     from support import load_inlier_indices
 
     pts = _cylinder_cloud(n=120, seed=9)

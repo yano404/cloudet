@@ -16,10 +16,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QTableWidget
 
 from cloudet.core.plane import Plane
-from cloudet.project.model import Group
+from cloudet.mark.group_model import Group
 from support import InMemoryRepository
-from cloudet.project.schema import plane_to_json
-from cloudet.project.store import CloudetSettings, load_settings, save_settings
+from cloudet.data.schema import plane_to_json
+from cloudet.data.store import CloudetSettings, load_settings, save_settings
 from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.feature_panel import CircularFeaturePanel
@@ -315,7 +315,7 @@ def test_rim_fits_measure_the_silver_dot_on_the_local_face(qapp):
     """The face around the sticker is 0.25 mm above the fitted plane: the
     marker point is on the local face plus the dot height, the circle stays
     where it was fitted."""
-    from cloudet.registration.stickers import marker_point
+    from cloudet.mark.stickers import marker_point
 
     w = _rim_window(qapp, [(0.0, 0.0)], face_lift=0.25)
     assert _arm_and_click(w, [1.0, 0.0, 0.0])
@@ -333,7 +333,7 @@ def test_rim_fits_measure_the_silver_dot_on_the_local_face(qapp):
 
 
 def test_a_rim_fit_without_face_or_dot_points_has_no_marker_point(qapp):
-    from cloudet.registration.stickers import marker_point
+    from cloudet.mark.stickers import marker_point
 
     w = _rim_window(qapp, [(0.0, 0.0)], ring_hole=True)
     assert _arm_and_click(w, [1.0, 0.0, 0.0])
@@ -508,7 +508,7 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
     """Detect finds the stickers; their centres come from the same rim fit as
     Fit marker, started at Detect's centre. One that moves more than the
     limit (it landed on another edge) is not stored: fit it by hand."""
-    from cloudet.registration import stickers
+    from cloudet.mark import stickers
 
     w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
     w.feature_panel._detect_features()

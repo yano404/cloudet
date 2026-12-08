@@ -9,21 +9,14 @@ import numpy as np
 import pytest
 
 from cloudet.core.circle import Circle, marker_circle_stats
-from cloudet.registration import (
-    MarkerSet,
-    Observation,
-    Scan,
-    ScanSet,
-    adjust,
-    load_markers,
-    merge_stickers,
-    save_markers,
-    select_features,
-)
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.register.adjust import adjust
+from cloudet.mark.stickers import merge_stickers, select_features
 from support import sticker_observations
 from support import read_project_json
-from cloudet.registration.markers import parse_markers_text
-from cloudet.registration.se3 import apply, make_transform, so3_exp
+from cloudet.data.markers import parse_markers_text
+from cloudet.core.se3 import apply, make_transform, so3_exp
 
 R = 10.16
 
@@ -105,7 +98,7 @@ def test_a_sticker_xyz_must_be_its_face_point_plus_the_dot_height(tmp_path):
     """face_xyz, normal and offset_mm rebuild xyz. Writing a sticker where they
     disagree is refused; reading one keeps the rest of the file usable and
     reads that sticker as not used, with a note."""
-    from cloudet.registration import markers_path
+    from cloudet.data.markers import markers_path
 
     bad = Observation("scan_1", "S001", (4.0, 5.0, 6.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.2,
                       face_xyz=(4.0, 5.0, 6.0))
@@ -388,7 +381,7 @@ def test_marker_point_is_the_top_of_the_silver_dot():
     """face_xyz + h_dot · normal (either sign of the normal); the black-print
     height (normal_offset_mm) is not used. No dot record, no face or no dot
     height: no marker point."""
-    from cloudet.registration.stickers import marker_point
+    from cloudet.mark.stickers import marker_point
 
     up = _cir(0, (1.0, 2.0, 0.0), dot=_dot((1.0, 2.0, 0.25), 0.2), normal_offset_mm=0.3)
     down = _cir(0, (1.0, 2.0, 0.0), dot=_dot((1.0, 2.0, 0.25), -0.2, normal=(0, 0, -1)))
@@ -401,9 +394,16 @@ def test_marker_point_is_the_top_of_the_silver_dot():
 
 
 def test_dot_warnings_say_why_a_sticker_is_not_exported_or_less_certain():
-    from cloudet.registration.stickers import (
-        FEW_DOT_POINTS, dot_warnings, FEW_DOT_WARNING, NO_DOT_WARNING, NO_FACE_WARNING,
-        NOT_MEASURED_WARNING, PARTIAL_RING_WARNING, ROUGH_FACE_WARNING, TILTED_FACE_WARNING,
+    from cloudet.mark.stickers import (
+        FEW_DOT_POINTS,
+        dot_warnings,
+        FEW_DOT_WARNING,
+        NO_DOT_WARNING,
+        NO_FACE_WARNING,
+        NOT_MEASURED_WARNING,
+        PARTIAL_RING_WARNING,
+        ROUGH_FACE_WARNING,
+        TILTED_FACE_WARNING,
     )
 
     assert dot_warnings(_cir(0, (0, 0, 0))) == []
@@ -435,8 +435,8 @@ def test_older_markers_are_read_in_memory_and_migrate_preserves_the_original(tmp
     """Versions 1 and 2 stored a sticker at the black print's height (or at the
     face): there is no silver-dot point to convert to. Both kinds of
     migration retain those stickers as unused and keep the cones as they are."""
-    from cloudet.project.schema import migrate_project
-    from cloudet.registration import markers_path
+    from cloudet.data.schema import migrate_project
+    from cloudet.data.markers import markers_path
 
     path = markers_path(tmp_path)
     path.parent.mkdir(parents=True)
@@ -473,7 +473,7 @@ def test_older_markers_are_read_in_memory_and_migrate_preserves_the_original(tmp
 
 
 def test_cloudet_migrate_converts_the_groups_of_every_scan_of_a_multi_scan_project(tmp_path):
-    from cloudet.project.schema import migrate_project
+    from cloudet.data.schema import migrate_project
 
     (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]}))
@@ -645,8 +645,12 @@ def test_scan_line_coverage_measures_the_line_spacing():
 
 
 def test_rim_check_compares_the_rim_centre_with_an_independent_one():
-    from cloudet.registration.stickers import (
-        DETECT_DISAGREE_MM, DETECT_DISAGREE_WARNING, SPARSE_LINES_WARNING, rim_check, rim_check_warnings,
+    from cloudet.mark.stickers import (
+        DETECT_DISAGREE_MM,
+        DETECT_DISAGREE_WARNING,
+        SPARSE_LINES_WARNING,
+        rim_check,
+        rim_check_warnings,
     )
 
     assert DETECT_DISAGREE_MM == 0.3
@@ -672,7 +676,7 @@ def test_detects_centre_is_kept_and_exported_as_a_second_marker_point(tmp_path):
     """The independent centre is saved (rim_check.detect_center); its marker
     point is the rim fit's moved in the face, and the export carries it as
     xyz_detect (through markers.json) without using it."""
-    from cloudet.registration.stickers import detect_marker_point, rim_check
+    from cloudet.mark.stickers import detect_marker_point, rim_check
 
     pts, order = _lined_sticker(spacing=0.2, h=0.2)
     off = _cir(0, (0.4, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * R,
@@ -695,7 +699,7 @@ def test_detects_centre_is_kept_and_exported_as_a_second_marker_point(tmp_path):
 
 def test_marker_dot_reports_the_ring_outlier_share():
     from cloudet.core.circle import marker_dot
-    from cloudet.registration.stickers import RING_OUTLIERS_WARNING, dot_warnings
+    from cloudet.mark.stickers import RING_OUTLIERS_WARNING, dot_warnings
 
     pts, _, _ = _dot_cloud(np.random.default_rng(0), tilt_deg=0.0)
     c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * R, True)
@@ -710,7 +714,7 @@ def test_marker_dot_reports_the_ring_outlier_share():
 
 
 def _rim_fit_without_an_independent_centre():
-    from cloudet.registration.stickers import rim_check, with_rim_quality
+    from cloudet.mark.stickers import rim_check, with_rim_quality
 
     pts, order = _lined_sticker(spacing=0.2, h=0.0)                            # nothing raised
     rim = _cir(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * R)
@@ -721,7 +725,7 @@ def _rim_fit_without_an_independent_centre():
 def test_a_rim_fit_without_an_independent_centre_is_said():
     """Detect finds no raised disc (a flat face): the rim check says so and
     the quality values are None (not 0)."""
-    from cloudet.registration.stickers import NO_DETECT_WARNING, rim_check_warnings
+    from cloudet.mark.stickers import NO_DETECT_WARNING, rim_check_warnings
 
     c = _rim_fit_without_an_independent_centre()
     assert c["rim_check"]["detect"] is None and c["rim_check"]["detect_offset_mm"] is None
@@ -797,7 +801,7 @@ def test_a_rim_fit_from_detect_starts_narrow_and_does_not_slide_to_another_edge(
     with the narrow band and stays on the sticker."""
     from cloudet.core.circle import rim_fit_from_seed
     from cloudet.core.plane import Plane
-    from cloudet.registration.stickers import rim_fit_from_detect
+    from cloudet.mark.stickers import rim_fit_from_detect
 
     rng = np.random.default_rng(5)
     pts = _rim_scene(rng, decoy=(5.0, 0.0))
@@ -812,8 +816,8 @@ def test_a_rim_fit_from_detect_starts_narrow_and_does_not_slide_to_another_edge(
 
 def test_cloudet_migrate_goes_on_past_a_file_it_cannot_read_and_names_it(tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.project.schema import MigrationError, migrate_project
-    from cloudet.registration import markers_path
+    from cloudet.data.schema import MigrationError, migrate_project
+    from cloudet.data.markers import markers_path
 
     (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}, {"id": "b", "cloud": "b.ply"}]}))
@@ -839,8 +843,8 @@ def test_cloudet_migrate_goes_on_past_a_file_it_cannot_read_and_names_it(tmp_pat
 
 
 def test_cloudet_migrate_leaves_a_markers_file_of_the_wrong_shape_as_it_is(tmp_path):
-    from cloudet.project.schema import MigrationError, migrate_project
-    from cloudet.registration import markers_path
+    from cloudet.data.schema import MigrationError, migrate_project
+    from cloudet.data.markers import markers_path
 
     (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]}))

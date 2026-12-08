@@ -3,7 +3,7 @@
 
 import pytest
 
-from cloudet.project.records import RecordFormat, UnsupportedRecord, read_record, record_input, write_record
+from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, record_input, write_record
 
 
 KIND = RecordFormat("cloudet.example", 1, {1: lambda old: {"point_mm": old["point"]}})
@@ -67,7 +67,7 @@ def test_backup_conflict_keeps_both_files(tmp_path):
 
 
 def _persistent_formats():
-    from cloudet.project import formats
+    from cloudet.data import formats
 
     return tuple(value for value in vars(formats).values() if isinstance(value, RecordFormat))
 
@@ -76,7 +76,7 @@ def _persistent_formats():
 def test_each_persistent_record_opens_legacy_bytes_and_backs_them_up_on_save(tmp_path, kind):
     import json
 
-    from cloudet.project.formats import load_payload, store_payload
+    from cloudet.data.formats import load_payload, store_payload
 
     path = tmp_path / "record.json"
     version = min(kind.legacy)
@@ -107,7 +107,7 @@ def test_each_persistent_record_opens_legacy_bytes_and_backs_them_up_on_save(tmp
 def test_cache_accepts_legacy_conditions_and_rejects_unknown_version(tmp_path, name):
     import json
 
-    from cloudet.project.formats import cache_document, load_cache
+    from cloudet.data.formats import cache_document, load_cache
 
     path = tmp_path / "cache.json"
     payload = {"content_sha1": "hash", "voxel_mm": 0.5}
@@ -125,8 +125,8 @@ def test_cache_accepts_legacy_conditions_and_rejects_unknown_version(tmp_path, n
 def test_group_references_use_an_id_only_when_the_name_is_unambiguous(tmp_path):
     import numpy as np
 
-    from cloudet.project.group_refs import group_reference
-    from cloudet.project.layout import phase_dir
+    from cloudet.data.group_refs import group_reference
+    from cloudet.data.layout import phase_dir
     from support import save_group
 
     scan = phase_dir(tmp_path, "a", "register")

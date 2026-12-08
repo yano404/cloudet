@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from cloudet.reduction.geometry import (
+from cloudet.measure.geometry import (
     Line,
     angle_line_plane_deg,
     angle_lines_deg,
@@ -173,7 +173,7 @@ def test_line_from_two_points():
 
 
 def test_plane_patch_and_line_segment_helpers():
-    from cloudet.reduction.geometry import line_segment_points, plane_patch_corners
+    from cloudet.measure.geometry import line_segment_points, plane_patch_corners
 
     p = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     corners = plane_patch_corners(p, center=np.array([10.0, 20.0, 5.0]), size_mm=100.0)

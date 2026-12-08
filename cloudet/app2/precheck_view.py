@@ -31,9 +31,9 @@ class PrecheckView(QWidget):
         lay.addWidget(self.foot)
 
     def show_result(self, pc, params) -> None:
-        from cloudet.registration.inputs import kinds_text, observation_kinds
+        from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
 
-        from cloudet.registration.precheck import changes
+        from cloudet.register.precheck import changes
 
         t = self.table
         moved = changes(self.win.precheck_before, pc)

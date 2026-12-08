@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cloudet.reduction.ops import (
+from cloudet.measure.ops import (
     GUI_BIND_PAGE_INDEX,
     GUI_PAGE_INDEX,
     REDUCTION_OP_BY_GUI,
@@ -110,7 +110,7 @@ def test_operand_widget_keys_are_unique():
 
 
 def test_recipe_operand_glossary_covers_all_step_keys():
-    from cloudet.reduction.ops import RECIPE_OPERAND_KEYS, RECIPE_SCALAR_KEYS
+    from cloudet.measure.ops import RECIPE_OPERAND_KEYS, RECIPE_SCALAR_KEYS
 
     keys = {field.step_key for op in REDUCTION_OPS for field in op.operands}
     scalars = {field.step_key for op in REDUCTION_OPS for field in op.scalars}

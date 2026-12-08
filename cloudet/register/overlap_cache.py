@@ -1,0 +1,110 @@
+"""Which saved ICP edges and thinned clouds are still valid.
+
+Kept out of the computation (:mod:`cloudet.register.run`): ``run`` asks
+this module which pairs it may reuse, and :func:`edge_freshness` answers from
+the same rule whether ``compute_edges`` would compute anything, so the two
+cannot disagree (a cancelled run leaves pairs to compute: not fresh).
+
+A scan's cloud is known by its content (:mod:`cloudet.data.cloud_identity`),
+its hash remembered in ``scans/<id>/cache``. Records written before
+(absolute path, size, mtime) still match a cloud that has not moved or
+changed since.
+"""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
+from cloudet.data.store import RegistrationParams
+from cloudet.data.scans import Scan, load_scans, resolve_cloud_path
+
+__all__ = ["EdgeFreshness", "ReusableEdges", "edge_freshness", "reusable_edges", "same_cloud", "scan_cloud_identity"]
+
+
+def scan_cloud_identity(root: Path, scan: Scan) -> dict:
+    """The scan's cloud by content, the hash remembered in the scan's cache directory."""
+    return cloud_identity(resolve_cloud_path(root, scan), memo_dir=Path(root) / "scans" / scan.id / "cache")
+
+
+def same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
+    """``recorded`` (an index's or a thinned cloud's fingerprint) is the cloud ``fp`` describes."""
+    if not isinstance(recorded, dict):
+        return False
+    if "cloud" in recorded and "mtime_ns" in recorded:  # written before the identity was by content
+        return legacy_record_matches(recorded, resolve_cloud_path(root, scan), path_key="cloud", size_key="size")
+    return recorded == fp
+
+
+@dataclass
+class ReusableEdges:
+    """What a saved edge index still gives for the clouds and settings now."""
+
+    fresh: set[str]  # scans whose cloud is the one the index was computed with
+    pairs: dict[tuple[str, str], dict]  # saved pairs between fresh scans
+    centers: dict[str, list]  # saved centres of fresh scans
+    todo: list[tuple[str, str]]  # pairs (scans.json order) compute_edges has to compute
+
+
+def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Path,
+                   scans_by_id: dict[str, Scan]) -> ReusableEdges:
+    """The rule of reuse: a pair is reused when the index was computed with the settings ``key``
+    and both its scans' clouds are unchanged; every other pair is to compute."""
+    fresh: set[str] = set()
+    pairs: dict[tuple[str, str], dict] = {}
+    centers: dict[str, list] = {}
+    if index is not None and index.get("params") == key:
+        recorded = index.get("scans", {})
+        fresh = {sid for sid, fp in fps.items() if same_cloud(recorded.get(sid), fp, root, scans_by_id[sid])}
+        pairs = {(p["source"], p["target"]): p for p in index.get("pairs", [])
+                 if p["source"] in fresh and p["target"] in fresh}
+        centers = {k: v for k, v in index.get("centers", {}).items() if k in fresh}
+    todo = [p for p in itertools.combinations(list(fps), 2) if p not in pairs]
+    return ReusableEdges(fresh, pairs, centers, todo)
+
+
+@dataclass
+class EdgeFreshness:
+    """How the saved ICP edges stand against the clouds and the ICP settings now (read only)."""
+
+    computed: bool  # an edge index exists
+    stale_scans: list[str] = field(default_factory=list)  # enabled scans whose cloud is not the one used
+    params_changed: bool = False  # the ICP settings differ from the ones the edges were computed with
+    legacy_unverified: bool = False  # recorded in the older form, by a path that is not the cloud's now
+    missing_pairs: list[tuple[str, str]] = field(default_factory=list)  # to compute although nothing changed
+    todo: list[tuple[str, str]] = field(default_factory=list)  # every pair compute_edges would compute
+
+    @property
+    def stale(self) -> bool:
+        return not self.computed or bool(self.todo)
+
+
+def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
+    """Whether :func:`~cloudet.register.run.compute_edges` would compute anything, by its own rule
+    (:func:`reusable_edges`); nothing is computed or written but the clouds' remembered hashes."""
+    from cloudet.register.overlaps import edge_key, read_index
+
+    root = Path(root)
+    params = params or RegistrationParams()
+    scans = load_scans(root)
+    index = None if scans is None else read_index(root)
+    if scans is None or index is None:
+        return EdgeFreshness(computed=False)
+    enabled = scans.enabled()
+    by_id = {s.id: s for s in enabled}
+    fps: dict[str, dict] = {}
+    for s in enabled:
+        try:
+            fps[s.id] = scan_cloud_identity(root, s)
+        except OSError:  # the cloud is missing: it cannot match
+            fps[s.id] = {"missing": str(resolve_cloud_path(root, s))}
+    key = edge_key(params)
+    r = reusable_edges(index, fps, key, root, by_id)
+    params_changed = index.get("params") != key
+    stale = [] if params_changed else [sid for sid in fps if sid not in r.fresh]
+    recorded = index.get("scans", {})
+    legacy = any(isinstance(recorded.get(sid), dict) and "mtime_ns" in recorded[sid] for sid in stale)
+    missing = [] if params_changed else [p for p in r.todo if p[0] in r.fresh and p[1] in r.fresh]
+    return EdgeFreshness(True, stale, params_changed, legacy, missing, r.todo)

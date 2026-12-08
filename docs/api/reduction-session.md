@@ -1,1 +1,1 @@
-::: cloudet.reduction.session
+::: cloudet.measure.reduction_session

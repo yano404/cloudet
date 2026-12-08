@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.ui.errors import UserError, report_exception
-from cloudet.registration.markers import COLUMN_ORDER, DEFAULT_CLASS, Observation, parse_markers_text, read_markers_csv
+from cloudet.data.markers import COLUMN_ORDER, DEFAULT_CLASS, Observation, parse_markers_text, read_markers_csv
 
 COLUMNS = ("Use", "Scan", "Marker", "x", "y", "z", "σ mm", "Class", "Note")
 _USE, _SCAN, _MARKER, _X, _Y, _Z, _SIGMA, _CLASS, _NOTE = range(len(COLUMNS))

@@ -7,11 +7,11 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from cloudet.registration import Scan, ScanSet  # noqa: E402
-from cloudet.registration.adjust import adjust  # noqa: E402
-from cloudet.registration.se3 import information_rank as _rank  # noqa: E402
-from cloudet.registration.icp import pair_icp  # noqa: E402
-from cloudet.registration.se3 import apply, make_transform, so3_exp, so3_log  # noqa: E402
+from cloudet.data.scans import Scan, ScanSet  # noqa: E402
+from cloudet.register.adjust import adjust  # noqa: E402
+from cloudet.core.se3 import information_rank as _rank  # noqa: E402
+from cloudet.register.icp import pair_icp  # noqa: E402
+from cloudet.core.se3 import apply, make_transform, so3_exp, so3_log  # noqa: E402
 
 BASE = np.array([2500.0, -800.0, 3200.0])
 

@@ -24,14 +24,11 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.core.circle import rim_fit_finish, rim_fit_from_seed, robust_fit_circle
-from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
-from cloudet.fit.multiplane import bimodality_flag
-from cloudet.fit.pipeline import residual_uv_map
-from cloudet.project.schema import (
-    plane_from_json,
-    plane_to_json,
-)
-from cloudet.registration.stickers import MATCH_MM, rim_circle_entry
+from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
+from cloudet.core.multiplane import bimodality_flag
+from cloudet.core.pipeline import residual_uv_map
+from cloudet.data.schema import plane_from_json, plane_to_json
+from cloudet.mark.stickers import MATCH_MM, rim_circle_entry
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature

@@ -13,15 +13,15 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
-from cloudet.fit.picking import PickParams
-from cloudet.project.group_files import commit_groups, scan_group_files
-from cloudet.project.model import Group, GroupSummary, LoadedScan
-from cloudet.project.store import load_group_docs, stage_group
-from cloudet.registration.adjust import Adjustment, PairEdge
-from cloudet.project.layout import PHASE_REGISTER, phase_dir
-from cloudet.registration.observations import EdgeObservation
-from cloudet.registration.stickers import StickerCircle, circles_from_docs
-from cloudet.registration.propagate import (
+from cloudet.core.picking import PickParams
+from cloudet.data.group_files import commit_groups, scan_group_files
+from cloudet.mark.group_model import Group, GroupSummary, LoadedScan
+from cloudet.data.store import load_group_docs, stage_group
+from cloudet.register.adjust import Adjustment, PairEdge
+from cloudet.data.layout import PHASE_REGISTER, phase_dir
+from cloudet.register.adjustment_observations import EdgeObservation
+from cloudet.mark.stickers import StickerCircle, circles_from_docs
+from cloudet.core.pose_uncertainty import (
     PlaneObservation,
     PoseCovariance,
     RegisteredPlane,
@@ -32,8 +32,8 @@ from cloudet.registration.propagate import (
 
 def read_project_json(path: Path) -> dict:
     """Read the domain payload for assertions about a project record."""
-    from cloudet.project import formats
-    from cloudet.project.records import RecordFormat
+    from cloudet.data import formats
+    from cloudet.data.records import RecordFormat
 
     document = json.loads(path.read_bytes())
     if not isinstance(document, dict) or "format" not in document:
@@ -211,7 +211,7 @@ def merge_planes(
 
 def instrument_name_rules():
     """Fixture for the instrument names used by the synthetic photogrammetry data."""
-    from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
+    from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
     faces = tuple(FaceRule(name, letter) for letter, name in (
         ("L", "left"), ("R", "right"), ("T", "top"), ("U", "upstream"), ("D", "downstream"), ("B", "bottom"),
     ))

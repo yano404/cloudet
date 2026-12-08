@@ -1,13 +1,13 @@
-::: cloudet.registration.scans
+::: cloudet.data.scans
 
-::: cloudet.registration.markers
+::: cloudet.data.markers
 
-::: cloudet.registration.checks
+::: cloudet.data.marker_checks
 
-::: cloudet.registration.adjust
+::: cloudet.register.adjust
 
-::: cloudet.registration.observations
+::: cloudet.register.adjustment_observations
 
-::: cloudet.registration.icp
+::: cloudet.register.icp
 
-::: cloudet.registration.se3
+::: cloudet.core.se3

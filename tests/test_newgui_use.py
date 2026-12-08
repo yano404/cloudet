@@ -17,9 +17,16 @@ from test_newgui_adjust import _wait, qapp, walls  # noqa: E402,F401 - fixtures
 @pytest.fixture
 def window(qapp, walls, tmp_path):  # noqa: F811
     from cloudet.app2.window import NewWindow
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
-    from cloudet.registration.photogrammetry import (MatchPair, MatchResult, PhotoPoint, PhotoSet, Similarity,
-                                                     save_matches, save_photogrammetry)
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photogrammetry import (
+        MatchPair,
+        MatchResult,
+        PhotoPoint,
+        PhotoSet,
+        Similarity,
+        save_matches,
+        save_photogrammetry,
+    )
 
     root = tmp_path / "p"
     shutil.copytree(walls, root)
@@ -56,7 +63,7 @@ def _tick(w, key, on: bool):
 
 
 def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_again(window, qapp):
-    from cloudet.registration.edge_exclusions import load_edge_exclusions
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     w = window
     w.table.set_kind("ICP overlap")
@@ -67,7 +74,7 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
     assert w.precheck_stale() or "precheck" in w.jobs  # runs again
     _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
     assert all((o.source, o.target) != ("a", "b") for o in w.precheck_result.overlaps)  # left out of the next
-    from cloudet.registration.precheck import changes
+    from cloudet.register.precheck import changes
 
     moved = changes(w.precheck_before, w.precheck_result)
     assert moved and all("→" in v for v in moved.values())  # what unticking did, per scan
@@ -81,7 +88,7 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
 
 
 def test_a_note_typed_first_is_the_reason_when_unticked(window):
-    from cloudet.registration.edge_exclusions import load_edge_exclusions
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     w = window
     w.table.set_kind("ICP overlap")
@@ -92,8 +99,8 @@ def test_a_note_typed_first_is_the_reason_when_unticked(window):
 
 
 def test_a_cone_and_a_sticker_are_switched_in_markers_json(window):
-    from cloudet.objects.references import load_references
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.references import load_references
+    from cloudet.data.markers import load_markers
 
     w = window
     w.table.set_kind("cone")
@@ -117,8 +124,8 @@ def test_a_cone_and_a_sticker_are_switched_in_markers_json(window):
 
 
 def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
-    from cloudet.objects.use_switch import set_note, set_use
-    from cloudet.registration.markers import load_markers
+    from cloudet.register.use_switch import set_note, set_use
+    from cloudet.data.markers import load_markers
 
     w = window
     with pytest.raises(ValueError, match="untick it"):
@@ -133,7 +140,7 @@ def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
 def test_a_photogrammetry_point_is_switched_through_its_pair(window):
     from PySide6.QtCore import Qt
 
-    from cloudet.registration.photogrammetry import load_matches
+    from cloudet.data.photogrammetry import load_matches
 
     w = window
     w.table.set_kind("photogrammetry")
@@ -151,7 +158,7 @@ def test_an_overlap_left_out_by_the_rule_cannot_be_switched(window):
 
     from PySide6.QtCore import Qt
 
-    from cloudet.project.store import load_settings, save_settings
+    from cloudet.data.store import load_settings, save_settings
 
     w = window
     s = load_settings(w.project_root)

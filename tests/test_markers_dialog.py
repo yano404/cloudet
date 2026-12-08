@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QDialog  # noqa: E402
 
-from cloudet.registration.markers import Observation  # noqa: E402
+from cloudet.data.markers import Observation  # noqa: E402
 from cloudet.ui.markers_dialog import (  # noqa: E402
     _CLASS, _MARKER, _SCAN, _USE, _X, _Y, _Z, COLUMNS, ManualMarkersDialog,
 )

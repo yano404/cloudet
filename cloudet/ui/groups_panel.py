@@ -37,30 +37,26 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.array_backend import resolve_compute_backend, set_default_backend
-from cloudet.fit.mainplane import MainPlaneParams, extract_main_plane
-from cloudet.fit.multiplane import MultiPlaneParams, bimodality_flag, extract_planes
+from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
+from cloudet.core.multiplane import MultiPlaneParams, bimodality_flag, extract_planes
 from cloudet.core.neighbors import (
     VoxelHashGrid,
     depth_layers_along_ray,
     display_xyz,
     resolve_display_backend,
 )
-from cloudet.fit.picking import (
+from cloudet.core.picking import (
     pick_cylinder_region,
     pick_cylinder_region_from_cylinder,
     pick_plane_region,
     resolve_cylinder_shell_mm,
 )
 from cloudet.core.plane import Plane, mad_sigma
-from cloudet.project.schema import (
-    cylinder_to_json,
-    plane_from_json,
-    plane_to_json,
-)
+from cloudet.data.schema import cylinder_to_json, plane_from_json, plane_to_json
 from cloudet.core.cylinder import cylinder_from_three_points, robust_fit_cylinder
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.project import load_settings, load_manifest
-from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
+from cloudet.data.store import load_settings, load_manifest
+from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import CYLINDER_RANSAC_THRESHOLD_MM, DEPTH_TIP, FIT_MAX_THRESHOLD_MM
 from cloudet.ui.feature_panel import feature_quality_text

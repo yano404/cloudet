@@ -7,10 +7,10 @@ import random
 import numpy as np
 import pytest
 
-from cloudet.project.model import DiskGroupRepository, Group, ProjectModel, ScanDoc, fingerprint
+from cloudet.mark.group_model import DiskGroupRepository, Group, ProjectModel, ScanDoc, fingerprint
 from support import InMemoryRepository
 from support import read_project_json
-from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
+from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER
 
 
 def _g(gid: int, name: str | None = None, n: int = 3, fit=None) -> Group:
@@ -106,7 +106,7 @@ def test_digest_sees_saved_content():
 
 
 def test_scandoc_normalizes_view():
-    from cloudet.project.model import ScanView
+    from cloudet.mark.group_model import ScanView
 
     d = ScanDoc.make(
         [_g(2), _g(5, fit=_fit(1))],
@@ -576,7 +576,7 @@ def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
         m.update_group(gid, indices=np.arange(gid, gid + 20))
     m.delete_groups([2])
 
-    import cloudet.project.store as store
+    import cloudet.data.store as store
 
     real = store.write_ply_xyz
     n = {"calls": 0}
@@ -752,7 +752,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     """
     import json
 
-    from cloudet.project.store import load_group_docs
+    from cloudet.data.store import load_group_docs
     from support import load_phase_docs
 
     points, gdir = _saved_scan(tmp_path)
@@ -775,7 +775,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
 
 def test_inlier_positions_match_the_reference_lookup(tmp_path):
     """load_group_fit maps saved inliers to group positions exactly as the dict lookup did."""
-    from cloudet.project.store import load_group_fit
+    from cloudet.data.store import load_group_fit
     from support import save_group
 
     rng = np.random.default_rng(4)
@@ -883,9 +883,9 @@ def test_save_reads_the_source_before_touching_groups(tmp_path):
 
 
 def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkeypatch, caplog):
-    import cloudet.project.model as model_mod
-    from cloudet.fit.picking import PickParams
-    from cloudet.project.store import SourceInfo
+    import cloudet.mark.group_model as model_mod
+    from cloudet.core.picking import PickParams
+    from cloudet.data.store import SourceInfo
 
     points, gdir = _saved_scan(tmp_path)
     repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points,
@@ -905,7 +905,7 @@ def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkey
 
 
 def test_marker_table_reports_groups_it_cannot_read(tmp_path):
-    from cloudet.registration.multiscan import sticker_table
+    from cloudet.mark.scan_projects import sticker_table
 
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_001.json").write_text("[]", encoding="utf-8")

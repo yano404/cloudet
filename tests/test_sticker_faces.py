@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from cloudet.project.store import CloudetSettings
-from cloudet.registration.face_gap import Crop
-from cloudet.registration.sticker_faces import extract_group, face_name, split_by_height, sticker_groups
+from cloudet.data.store import CloudetSettings
+from cloudet.register.face_gap import Crop
+from cloudet.measure.sticker_faces import extract_group, face_name, split_by_height, sticker_groups
 
 
 def test_groups_and_names():
@@ -71,9 +71,9 @@ def test_a_face_cut_by_a_blind_spot_is_one_face_from_its_stickers_and_a_level_ab
 def test_the_side_stickers_stand_out_to_comes_from_their_observations(tmp_path):
     """D77: the dot top is the face point plus its offset along the normal (xyz − face_xyz), turned by the
     scan's transform; unmatched stickers give no side."""
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
-    from cloudet.registration.photogrammetry import MatchPair, MatchResult, Similarity, save_matches
-    from cloudet.registration.sticker_faces import outward_normal
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity, save_matches
+    from cloudet.measure.sticker_faces import outward_normal
 
     (tmp_path / "registration").mkdir()
     obs = [Observation("a", "S1", (0.0, 0.0, -0.3), kind="sticker", normal=(0.0, 0.0, -1.0), offset_mm=0.3,
@@ -91,7 +91,7 @@ def test_the_side_from_the_detector_shape_away_from_its_stickers_centroid():
     """D86: a box detector ZBX with stickers on its L (x = 0), R (x = 100) and U (z = 50) faces: each face's
     stickers stand out away from the centroid of all of the detector's stickers; a face of a detector with no
     other face's stickers has no side."""
-    from cloudet.registration.sticker_faces import shape_outward
+    from cloudet.measure.sticker_faces import shape_outward
 
     pts = {}
     for i, (y, z) in enumerate([(0, 0), (80, 10), (40, 40)]):

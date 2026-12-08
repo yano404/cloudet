@@ -12,14 +12,15 @@ import pytest
 
 from support import save_group
 from support import read_project_json
-from cloudet.reduction.multiscan import (
+from cloudet.measure.multiscan import (
     reduction_registration_stale,
     run_multiscan_reduction,
     scan_face_specs,
     suggest_face_merges,
 )
-from cloudet.registration.multiscan import measure_dir
-from cloudet.registration.propagate import PlaneObservation, load_pose_covariance
+from cloudet.data.layout import measure_dir
+from cloudet.core.pose_uncertainty import PlaneObservation
+from cloudet.data.pose_files import load_pose_covariance
 from support import merge_planes
 
 import test_registration_faces as tf
@@ -114,7 +115,7 @@ def test_a_merged_face_has_the_offset_variance_of_the_gls_merge(tmp_path):
     root = _project(tmp_path)
     res = run_multiscan_reduction(root, _recipe())
     sig = res.planes["Z"]["sigma"]
-    from cloudet.registration.faces import load_face_planes
+    from cloudet.measure.saved_faces import load_face_planes
 
     planes = {p.label: p for p in load_face_planes(root)}
     obs = [PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, face_sigma_mm=0.05,
@@ -134,7 +135,7 @@ def test_the_parts_add_up_and_linearisation_matches_monte_carlo(tmp_path):
         s = _measure(res, key)["sigma"]
         assert s[f"total_{unit}"] ** 2 == pytest.approx(s[f"connection_{unit}"] ** 2 + s[f"fit_{unit}"] ** 2, rel=1e-9)
     model = models[0]
-    from cloudet.reduction.multiscan import _layout, _outputs, _session_for
+    from cloudet.measure.multiscan import _layout, _outputs, _session_for
 
     records = {a: {"group_name": a, "group_id": -1, "plane_index": 0, "quality": {}} for a in model.faces}
     nominal = _session_for(_recipe(), model.planes(), records)
@@ -182,11 +183,11 @@ def test_the_photogrammetry_share_of_the_connection(tmp_path, monkeypatch):
     """From the perfect-photogrammetry covariance saved with the adjustment: Reduce adjusts nothing."""
     import importlib
 
-    import cloudet.registration.faces as faces_mod
-    import cloudet.registration.inputs as inputs_mod
-    import cloudet.registration.results as run_mod
+    import cloudet.measure.saved_faces as faces_mod
+    import cloudet.register.adjustment_inputs as inputs_mod
+    import cloudet.register.results as run_mod
 
-    adjust_mod = importlib.import_module("cloudet.registration.adjust")  # the package exports a function of that name
+    adjust_mod = importlib.import_module("cloudet.register.adjust")  # the package exports a function of that name
 
     root = _project(tmp_path, photo=True)
     no_photo = _project(tmp_path / "np")
@@ -209,7 +210,7 @@ def test_the_photogrammetry_share_of_the_connection(tmp_path, monkeypatch):
 
 
 def test_geometry_json_keeps_its_keys_and_adds_the_1sigma_and_the_registration(tmp_path):
-    from cloudet.reduction import write_geometry_json
+    from cloudet.measure.reduction_session import write_geometry_json
 
     root = _project(tmp_path)
     res = run_multiscan_reduction(root, _recipe())
@@ -255,7 +256,7 @@ def test_observations_that_are_not_one_face_are_not_merged(tmp_path):
 
 def test_old_entry_points_refuse_a_face_that_names_a_scan(tmp_path):
     """run_reduction (a scan's folder) would bind another scan's group of that name: refused."""
-    from cloudet.reduction import run_reduction
+    from cloudet.measure.reduction_session import run_reduction
 
     root = _project(tmp_path)
     with pytest.raises(ValueError, match="names a scan"):
@@ -274,7 +275,7 @@ def test_a_scan_without_pose_covariance_that_is_not_fixed_is_refused(tmp_path):
 
 
 def test_a_refit_group_makes_the_result_stale(tmp_path):
-    from cloudet.reduction import write_geometry_json
+    from cloudet.measure.reduction_session import write_geometry_json
 
     root = _project(tmp_path)
     doc = read_project_json(write_geometry_json(tmp_path / "g.json", run_multiscan_reduction(root, _recipe())))
@@ -347,7 +348,7 @@ def test_cli_needs_a_recipe_unless_it_checks_or_suggests(tmp_path, capsys):
 def test_face_tilt_covariance_from_regions_of_block_size_or_delta():
     """The tilt of a face fitted to its regions' offsets: a 200 × 100 face cut into 100 mm regions
     (2 × 2: too few to measure their scatter) gets surface error per region; σ²(tilt about a1) = var / Σ v²."""
-    from cloudet.reduction.multiscan import face_tilt_covariance
+    from cloudet.measure.multiscan import face_tilt_covariance
 
     rng = np.random.default_rng(2)
     pts = tf._bumpy_face(rng, 0.0, n=20000, noise=0.01)
@@ -398,8 +399,8 @@ def test_the_angle_of_faces_in_two_scans_has_the_tilt_1sigma_of_their_size_and_d
 def test_a_recipe_naming_scans_is_version_3_and_older_recipes_keep_theirs(tmp_path):
     """Version 3 = faces may name scans (older cloudet refuses it: "unsupported recipe version");
     single-scan recipes stay version 2 when written, and older ones read as before."""
-    from cloudet.project.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, migrate_recipe
-    from cloudet.reduction import ReductionSession, load_recipe
+    from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, migrate_recipe
+    from cloudet.measure.reduction_session import ReductionSession, load_recipe
 
     assert (RECIPE_VERSION, MULTISCAN_RECIPE_VERSION) == (2, 3)
     old = {**_recipe(), "version": 2}
@@ -422,7 +423,7 @@ def test_a_recipe_naming_scans_is_version_3_and_older_recipes_keep_theirs(tmp_pa
 def test_line_and_point_fit_parts_match_monte_carlo_of_offset_and_tilt_errors(tmp_path):
     """Only the faces' offset and tilt errors drawn at random (poses held): the spread of the corner
     P and of the line L = X ∩ Z is their plane-fit 1σ."""
-    from cloudet.reduction.multiscan import _layout, _outputs, _session_for
+    from cloudet.measure.multiscan import _layout, _outputs, _session_for
 
     root = _project(tmp_path)
     r = _recipe()
@@ -467,7 +468,7 @@ def test_without_a_saved_perfect_photogrammetry_covariance_the_share_is_not_give
 
 
 def test_an_adjustment_without_photogrammetry_leaves_no_perfect_covariance(tmp_path):
-    from cloudet.registration.run import EdgeSet, adjust_project
+    from cloudet.register.run import EdgeSet, adjust_project
 
     root = _project(tmp_path, photo=True)
     perfect = root / "registration" / "covariance_perfect_photogrammetry.npz"
@@ -483,16 +484,16 @@ def test_an_adjustment_without_photogrammetry_leaves_no_perfect_covariance(tmp_p
 def test_faces_in_an_accepted_icp_overlap_are_warned_about(tmp_path, monkeypatch, capsys):
     """A face merged over two scans whose ICP edge is accepted, or a face where another scan's thinned
     cloud of an accepted edge lies: its surface error is in the edge too (warned; the 1σ is unchanged)."""
-    import cloudet.reduction.multiscan as ms
+    import cloudet.measure.multiscan as ms
     from cloudet.cli import main
-    from cloudet.reduction import write_geometry_json
+    from cloudet.measure.reduction_session import write_geometry_json
 
     root = _project(tmp_path)
     assert run_multiscan_reduction(root, _recipe()).uncertainty["warnings"] == []
     monkeypatch.setattr(ms, "_accepted_edge_pairs", lambda _root, _params: {frozenset(("a", "b")), frozenset(("b", "c"))})
     T = load_pose_covariance(root).transforms
     # c's thinned cloud covers X_b's face (b's frame → registered → c's frame)
-    from cloudet.registration.faces import load_face_planes
+    from cloudet.measure.saved_faces import load_face_planes
 
     xb = next(p for p in load_face_planes(root) if p.label == "b/X_b/p0")
     grid = np.array([[0.0, u, v] for u in np.linspace(-90, 90, 19) for v in np.linspace(-45, 45, 10)])
@@ -502,8 +503,8 @@ def test_faces_in_an_accepted_icp_overlap_are_warned_about(tmp_path, monkeypatch
     pts_w = pts_b @ T["b"][:3, :3].T + T["b"][:3, 3]
     pts_c = (pts_w - T["c"][:3, 3]) @ T["c"][:3, :3]
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration.edge_cache import scan_cloud_identity
-    from cloudet.registration.scans import load_scans, resolve_cloud_path
+    from cloudet.register.overlap_cache import scan_cloud_identity
+    from cloudet.data.scans import load_scans, resolve_cloud_path
 
     sc = next(x for x in load_scans(root).scans if x.id == "c")
     ply = resolve_cloud_path(root, sc)
@@ -534,7 +535,7 @@ def test_faces_in_an_accepted_icp_overlap_are_warned_about(tmp_path, monkeypatch
 def test_aligned_1sigma_of_points_planes_and_lines_moves_with_the_frame(tmp_path):
     """Frame: axis L = X ∩ Z, origin P (all from the faces). In it, P is the origin (no 1σ left) while
     its survey 1σ is that of the scans; planes and lines get an aligned 1σ too."""
-    from cloudet.reduction.session import build_frame_spec
+    from cloudet.measure.reduction_session import build_frame_spec
 
     root = _project(tmp_path)
     r = _recipe()
@@ -559,8 +560,8 @@ def test_aligned_1sigma_of_points_planes_and_lines_moves_with_the_frame(tmp_path
 def test_the_saved_perfect_photogrammetry_covariance_matches_a_perfect_adjustment(tmp_path):
     """Conditioning the posterior on the photogrammetry's marker layout (up to its similarity) is the
     limit of an adjustment with a perfect photogrammetry: the photogrammetry share agrees with it."""
-    import cloudet.registration.faces as faces_mod
-    from cloudet.registration.propagate import PoseCovariance
+    import cloudet.measure.saved_faces as faces_mod
+    from cloudet.core.pose_uncertainty import PoseCovariance
 
     root = _project(tmp_path, photo=True)
     res = run_multiscan_reduction(root, _recipe())
@@ -568,7 +569,7 @@ def test_the_saved_perfect_photogrammetry_covariance_matches_a_perfect_adjustmen
     assert s["photogrammetry_mm"] > 1e-4
     readj = faces_mod._perfect_photogrammetry_pose(root, tf.PARAMS)
     assert isinstance(readj, PoseCovariance)
-    import cloudet.reduction.multiscan as ms
+    import cloudet.measure.multiscan as ms
 
     real = ms._saved_perfect_photogrammetry
     ms._saved_perfect_photogrammetry = lambda root, reg, pose: (PoseCovariance(readj.covariance, readj.origin,
@@ -595,14 +596,14 @@ def test_registration_files_of_different_adjustments_are_refused(tmp_path):
 
 
 def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_path, monkeypatch):
-    import cloudet.registration.inputs as inputs_mod
-    import cloudet.registration.results as run_mod
-    from cloudet.registration.run import EdgeSet, adjust_project
+    import cloudet.register.adjustment_inputs as inputs_mod
+    import cloudet.register.results as run_mod
+    from cloudet.register.run import EdgeSet, adjust_project
 
     root = _project(tmp_path, photo=True)
     before = (root / "registration" / "transforms.json").read_text()
 
-    from cloudet.project import records
+    from cloudet.data import records
 
     real = records.write_json_atomic
 
@@ -621,7 +622,7 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
     assert not (root / "registration" / "previous.new").exists()
 
     # without that undo (a crash), the mix is refused, and the next recovery makes the set whole
-    from cloudet.registration.run import save_registration
+    from cloudet.register.run import save_registration
 
     monkeypatch.setattr(records, "write_json_atomic", cut)
     monkeypatch.setattr(run_mod, "_undo", lambda root: None)
@@ -637,7 +638,7 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
 
 
 def test_the_summary_has_each_entitys_1sigma():
-    from cloudet.reduction.session import ReductionResult, geometry_summary_dict
+    from cloudet.measure.reduction_session import ReductionResult, geometry_summary_dict
 
     r = ReductionResult(points={"P": {"xyz": [1.0, 2.0, 3.0], "sigma": {"total_mm": 0.25}}},
                         planes={"A": {"normal": [0, 0, 1.0], "d": 0.0}})
@@ -648,7 +649,7 @@ def test_the_summary_has_each_entitys_1sigma():
 def test_a_large_face_counts_at_most_max_tilt_regions_regions():
     """Regions are not independent over a whole face (warps): a face cut into more regions than the
     cap (default 9, as 3 × 3) has the tilt error of the cap's count, not smaller."""
-    from cloudet.reduction.multiscan import DEFAULT_MAX_TILT_REGIONS, face_tilt_covariance
+    from cloudet.measure.multiscan import DEFAULT_MAX_TILT_REGIONS, face_tilt_covariance
 
     rng = np.random.default_rng(6)
     pts = tf._bumpy_face(rng, 0.05, grid=8, n=60000, noise=0.01, size=(400.0, 200.0))
@@ -677,7 +678,7 @@ def test_cli_sets_the_cap_of_tilt_regions(tmp_path):
 def test_a_project_of_one_scan_reduces_across_scans_without_a_registration(tmp_path):
     """One scan, never registered (Mark and Register skipped): Reduce across scans holds it fixed — the
     identity, no pose uncertainty — and the results are the faces' own, with only the fit's 1σ."""
-    from cloudet.registration.scans import Scan, ScanSet, save_scans
+    from cloudet.data.scans import Scan, ScanSet, save_scans
 
     root = tmp_path / "proj"
     root.mkdir()
@@ -717,7 +718,7 @@ def test_a_project_of_one_scan_reduces_across_scans_without_a_registration(tmp_p
 
 def test_only_offsets_rotations_and_the_frame_depend_on_a_faces_sign():
     """§4 (D63): the faces an offset, a rotation or the frame is built from (directly or through steps)."""
-    from cloudet.reduction.multiscan import sign_dependent_faces
+    from cloudet.measure.multiscan import sign_dependent_faces
 
     faces = {k: {"from": "group", "kind": "plane", "scan": "a", "name": k} for k in "ABCDE"}
     recipe = {"version": 3, "faces": faces, "construct": [
@@ -735,9 +736,9 @@ def test_only_offsets_rotations_and_the_frame_depend_on_a_faces_sign():
 def test_a_face_whose_sign_convention_flips_is_refused_only_where_it_matters():
     """A scan turned 180° about z: its +x face is −x registered (another sign by Plane's rule). Its centre or
     an intersection does not depend on that; an offset of it does (refused, as before)."""
-    from cloudet.reduction.multiscan import MultiScanModel
-    from cloudet.registration.faces import FacePlane
-    from cloudet.registration.propagate import PoseCovariance
+    from cloudet.measure.multiscan import MultiScanModel
+    from cloudet.measure.saved_faces import FacePlane
+    from cloudet.core.pose_uncertainty import PoseCovariance
 
     T = np.eye(4)
     T[:3, :3] = np.diag([-1.0, -1.0, 1.0])
@@ -755,9 +756,15 @@ def test_a_face_saved_by_name_follows_the_name_and_old_recipes_still_run(tmp_pat
     """§3: a recipe face {"face": name, "scans": [...]} takes the name's members as faces.json has them now
     (a re-pick is followed); a name no longer there keeps the saved members; version 2 / 3 recipes without
     names are unchanged. named_face_plane is the GLS merge of the name's members."""
-    from cloudet.reduction.multiscan import named_face_plane
-    from cloudet.registration.named_faces import (FaceMember, NamedFaces, face_spec, follow_names, load_faces,
-                                                  save_faces)
+    from cloudet.measure.multiscan import named_face_plane
+    from cloudet.measure.named_faces import (
+        FaceMember,
+        NamedFaces,
+        face_spec,
+        follow_names,
+        load_faces,
+        save_faces,
+    )
 
     root = _project(tmp_path)
     save_faces(root, NamedFaces({"Top": tuple(FaceMember(s, "measure", f"M_{s}") for s in "abc")}))
@@ -784,9 +791,9 @@ def test_merged_observations_are_compared_at_one_common_point_with_their_tilts()
     tilt 1σ of 1 mrad). Compared at their own centres (as before) the offsets would differ by 0.5 mm against
     a 50 µm surface error; at the common point (the centre of both extents) the difference is b's tilt over its 500 mm
     lever arm, which its tilt covariance holds: accepted. Without the tilt error it is refused."""
-    from cloudet.reduction.multiscan import MultiScanModel
-    from cloudet.registration.faces import FacePlane
-    from cloudet.registration.propagate import PoseCovariance
+    from cloudet.measure.multiscan import MultiScanModel
+    from cloudet.measure.saved_faces import FacePlane
+    from cloudet.core.pose_uncertainty import PoseCovariance
 
     pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {"a": np.eye(4), "b": np.eye(4)})
     sq = np.array([[-50, -50, 0], [50, -50, 0], [50, 50, 0], [-50, 50, 0]], float)
@@ -807,11 +814,11 @@ def test_saved_face_and_explicit_face_id_reduce_to_the_same_plane(tmp_path):
     from shutil import copytree
 
     from cloudet.cli import main
-    from cloudet.objects.model import Face, Objects, Source, save_objects
-    from cloudet.objects.reduction_io import load_reduction_inputs
-    from cloudet.reduction.multiscan import reduce_observations
-    from cloudet.registration.faces import scan_groups_dir
-    from cloudet.registration.named_faces import FaceMember, NamedFaces, recipe_from_faces, save_faces
+    from cloudet.data.objects import Face, Objects, Source, save_objects
+    from cloudet.measure.object_inputs import load_reduction_inputs
+    from cloudet.measure.multiscan import reduce_observations
+    from cloudet.measure.saved_faces import scan_groups_dir
+    from cloudet.measure.named_faces import FaceMember, NamedFaces, recipe_from_faces, save_faces
 
     root = _project(tmp_path)
     copytree(scan_groups_dir(root, "a", "measure"), scan_groups_dir(root, "a", "register"), dirs_exist_ok=True)
@@ -838,12 +845,12 @@ def test_saved_face_and_explicit_face_id_reduce_to_the_same_plane(tmp_path):
 
 def test_object_reduction_accepts_picked_vertices_and_a_photo_only_face(tmp_path):
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.objects.model import Face, Objects, Source, save_objects
-    from cloudet.objects.reduction_io import load_reduction_inputs
-    from cloudet.reduction.multiscan import reduce_observations
-    from cloudet.registration.files import transforms_path
-    from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-    from cloudet.registration.scans import scan_cloud_path
+    from cloudet.data.objects import Face, Objects, Source, save_objects
+    from cloudet.measure.object_inputs import load_reduction_inputs
+    from cloudet.measure.multiscan import reduce_observations
+    from cloudet.data.registration_files import transforms_path
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+    from cloudet.data.scans import scan_cloud_path
 
     root = _project(tmp_path)
     x, y = np.meshgrid(np.linspace(800, 1100, 42), np.linspace(850, 1150, 42))
@@ -871,8 +878,8 @@ def test_object_reduction_accepts_picked_vertices_and_a_photo_only_face(tmp_path
     assert result.planes["pick-a"]["d"] == pytest.approx(-800.)
     assert result.planes["photo-a"]["d"] == pytest.approx(-600.)
 
-    from cloudet.reduction.multiscan import source_digest
-    from cloudet.registration.photogrammetry import photogrammetry_path
+    from cloudet.measure.multiscan import source_digest
+    from cloudet.data.photogrammetry import photogrammetry_path
 
     sources = result.uncertainty["face_sources"]
     assert sources["Pick a"][1] == source_digest(scan_cloud_path(root, "a"))

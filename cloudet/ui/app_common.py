@@ -14,7 +14,7 @@ from cloudet.core.array_backend import (
     device_name,
     resolve_compute_backend,
 )
-from cloudet.project.model import Change
+from cloudet.mark.group_model import Change
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
 from cloudet.ui.window_state import WindowState

@@ -9,8 +9,8 @@ import os
 import numpy as np
 import pytest
 
-from cloudet.objects.model import load_objects, save_objects
-from cloudet.objects.plane_levels import propose_levels
+from cloudet.data.objects import load_objects, save_objects
+from cloudet.measure.plane_levels import propose_levels
 
 from test_objects import _points, _sample_objects, _square
 from support import read_project_json
@@ -69,7 +69,7 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
 
 
 def _match_result():
-    from cloudet.registration.photogrammetry import MatchPair, MatchResult, Similarity
+    from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity
 
     S = Similarity(np.eye(3), np.zeros(3), 1.0)
     return MatchResult(S, [MatchPair("P1", "S1", (0, 0, 0), 0.1), MatchPair("P2", "S2", (1, 0, 0), 0.2),
@@ -78,7 +78,7 @@ def _match_result():
 
 
 def test_hand_changes_to_the_matches_need_a_reason_and_keep_one_point_one_sticker():
-    from cloudet.objects.matching import change_match
+    from cloudet.register.matching import change_match
 
     res = _match_result()
     with pytest.raises(ValueError, match="reason"):
@@ -100,8 +100,9 @@ def test_hand_changes_to_the_matches_need_a_reason_and_keep_one_point_one_sticke
 
 
 def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
-    from cloudet.objects.matching import change_match
-    from cloudet.registration.photogrammetry import load_matches, match_auto, save_matches
+    from cloudet.register.matching import change_match
+    from cloudet.data.photogrammetry import load_matches, save_matches
+    from cloudet.register.photo_matching import match_auto
 
     rng = np.random.default_rng(3)
     llp = {f"S{k}": rng.uniform(0, 1000, 3) for k in range(12)}
@@ -123,8 +124,8 @@ def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
 
 
 def _fake_edges(pairs):
-    from cloudet.registration.edges import EdgeRecord, EdgeSet
-    from cloudet.registration.icp import IcpResult
+    from cloudet.register.overlaps import EdgeRecord, EdgeSet
+    from cloudet.register.icp import IcpResult
 
     es = EdgeSet()
     for (a, b), (blocks, inliers) in pairs.items():
@@ -138,8 +139,8 @@ def _fake_edges(pairs):
 
 def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_use_differs():
     from cloudet.app2.overlaps import overlap_rows
-    from cloudet.project.store import RegistrationParams
-    from cloudet.registration.edge_exclusions import EdgeExclusion
+    from cloudet.data.store import RegistrationParams
+    from cloudet.data.overlap_exclusions import EdgeExclusion
 
     edges = _fake_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
                          ("scan_5", "scan_13"): (2, 1300)})
@@ -181,9 +182,9 @@ def qapp():
 
 def _photo_project(root):
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.registration import Scan, ScanSet, save_scans
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
-    from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+    from cloudet.data.scans import Scan, ScanSet, save_scans
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 
     (root / "ply").mkdir(parents=True, exist_ok=True)
     W = _walls(40, 5.0)
@@ -212,7 +213,7 @@ def _photo_project(root):
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
     from cloudet.app2.window import NewWindow
-    from cloudet.registration import edges as edges_mod
+    from cloudet.register import overlaps as edges_mod
 
     _photo_project(tmp_path)
     monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
@@ -299,7 +300,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     from PySide6.QtWidgets import QInputDialog
 
     from cloudet.app2.name_rules_dialog import NameRulesDialog
-    from cloudet.project import load_settings
+    from cloudet.data.store import load_settings
 
     w = window
     tab = w.objects_tab
@@ -362,9 +363,9 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
 
 def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     from cloudet.app2.objects_ops import edit_objects
-    from cloudet.objects import project as project_module
-    from cloudet.objects.assign import MarkFace, assign_mark_faces
-    from cloudet.objects.model import Objects
+    from cloudet.measure import object_view as project_module
+    from cloudet.measure.assign import MarkFace, assign_mark_faces
+    from cloudet.data.objects import Objects
 
     root = window.project_root
     edit_objects(root, "new object", "rail", "Rail")
@@ -400,7 +401,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
 
 
 def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
-    from cloudet.registration.edge_exclusions import load_edge_exclusions
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     w = window
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -426,8 +427,8 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
 
 
 def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_meanwhile(tmp_path):
-    from cloudet.objects.reference_points import ChangedMeanwhile, load_reference_points, save_reference_points
-    from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.register.reference_points import ChangedMeanwhile, load_reference_points, save_reference_points
+    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
     _photo_project(tmp_path)
     st = load_reference_points(tmp_path)  # this window reads
@@ -444,7 +445,7 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
 
 def test_the_window_saves_reference_points_only_over_what_it_read(window):
     from cloudet.app2.table_dialog import TableDialog
-    from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
     from cloudet.ui.errors import UserError
 
     w = window
@@ -461,8 +462,8 @@ def test_the_window_saves_reference_points_only_over_what_it_read(window):
 
 
 def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(window, qapp, monkeypatch):
-    from cloudet.project.store import load_settings, save_settings
-    from cloudet.registration import edges as edges_mod
+    from cloudet.data.store import load_settings, save_settings
+    from cloudet.register import overlaps as edges_mod
 
     w = window
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -504,8 +505,9 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path):
 
 
 def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
-    from cloudet.objects.matching import change_match
-    from cloudet.registration.photogrammetry import load_matches, match_from_pairs, save_matches
+    from cloudet.register.matching import change_match
+    from cloudet.data.photogrammetry import load_matches, save_matches
+    from cloudet.register.photo_matching import match_from_pairs
 
     res = change_match(_match_result(), "exclude", "P3", reason="mirror face")
     res = change_match(res, "include", "P3", reason="checked again")
@@ -693,7 +695,7 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
 
     from cloudet.app2.name_rules_dialog import NameRulesDialog
     from support import instrument_name_rules
-    from cloudet.project.store import CloudetSettings
+    from cloudet.data.store import CloudetSettings
 
     dlg = NameRulesDialog(None, CloudetSettings(name_rules=instrument_name_rules()),
                           ["ZBL1D21", "ZBL1-D21"])
@@ -750,8 +752,8 @@ def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(windo
 def test_default_level_spacing_preserves_the_existing_split():
     from dataclasses import replace
 
-    from cloudet.project.rules import RuleValues
-    from cloudet.registration.sticker_faces import split_by_height
+    from cloudet.data.rules import RuleValues
+    from cloudet.measure.sticker_faces import split_by_height
 
     points = _points()
     names = [name for name in points if name.startswith("ZBL1D")]
@@ -768,13 +770,14 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
 
     import cloudet.app2.observations as observations
     import cloudet.app2.overlaps as overlaps
-    import cloudet.objects.plane_levels as levels
-    import cloudet.objects.project as project
-    import cloudet.objects.model as objects
-    import cloudet.registration.photogrammetry as photo
+    import cloudet.measure.plane_levels as levels
+    import cloudet.measure.object_view as project
+    import cloudet.data.objects as objects
+    from cloudet.data import photogrammetry
+    from cloudet.register import photo_matching as photo
     from cloudet.app2.register_settings import settings_effects
-    from cloudet.project.store import CloudetSettings
-    from cloudet.registration.scans import ScanSet
+    from cloudet.data.store import CloudetSettings
+    from cloudet.data.scans import ScanSet
 
     before = CloudetSettings()
     r, v = before.registration, before.rules
@@ -784,7 +787,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
                       step_plane_mm=2., step_parallel_deg=2., step_line_mm=3., suspect_p=.02, strong_p=.002,
                       same_plane_mm=4., same_plane_deg=11.))
     pairs = [SimpleNamespace(photo="P", marker="S", distance_mm=1.6)]
-    monkeypatch.setattr(photo, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
+    monkeypatch.setattr(photogrammetry, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
     monkeypatch.setattr(photo, "match_project", lambda root, params, *, near_mm, save: (
         SimpleNamespace(used_pairs=lambda: [SimpleNamespace(photo="P", marker=str(params.photogrammetry_match_mm))])
         if not save else pytest.fail("a count must not save matches")))
@@ -820,10 +823,10 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
 
 
 def test_level_names_use_only_the_projects_rules():
-    from cloudet.objects.model import Face, Objects
-    from cloudet.objects.plane_levels import level_proposals
-    from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
-    from cloudet.project.rules import RuleValues
+    from cloudet.data.objects import Face, Objects
+    from cloudet.measure.plane_levels import level_proposals
+    from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
+    from cloudet.data.rules import RuleValues
 
     sample = {name.replace("ZBL1", "ZAA"): xyz for name, xyz in _points().items() if name.startswith("ZBL1D")}
     face = Face("D", "end", photo=tuple(sample))
@@ -1040,7 +1043,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
 def test_review_spread_setting_updates_the_current_face(window, qapp):
     from types import SimpleNamespace
 
-    from cloudet.project.store import load_settings
+    from cloudet.data.store import load_settings
 
     w = window
     view = w.face_review

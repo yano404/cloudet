@@ -31,9 +31,9 @@ import sys
 from pathlib import Path
 
 import cloudet
-from cloudet.registration.files import transforms_path
-from cloudet.registration.se3 import transform_rows
-from cloudet.project.formats import TRANSFORMS, load_payload
+from cloudet.data.registration_files import transforms_path
+from cloudet.core.se3 import transform_rows
+from cloudet.data.formats import TRANSFORMS, load_payload
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -174,17 +174,17 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 
 def _run_photogrammetry(argv: list[str]) -> int:
-    from cloudet.project.files import capture_reads
-    from cloudet.project.records import record_inputs
-    from cloudet.project.store import load_settings
-    from cloudet.registration.photogrammetry import (
+    from cloudet.data.files import capture_reads
+    from cloudet.data.records import record_inputs
+    from cloudet.data.store import load_settings
+    from cloudet.data.photogrammetry import (
         PhotoSet,
         load_photogrammetry,
-        match_project,
         photogrammetry_path,
         read_photogrammetry_csv,
         save_photogrammetry,
     )
+    from cloudet.register.photo_matching import match_project
 
     args = build_photogrammetry_parser().parse_args(argv)
     project = Path(args.project_dir)
@@ -196,7 +196,7 @@ def _run_photogrammetry(argv: list[str]) -> int:
                 points = read_photogrammetry_csv(args.file, units=units)
             old = load_photogrammetry(project)
             path = save_photogrammetry(project, PhotoSet(points), inputs=record_inputs(project, records))
-            from cloudet.objects.photo_table import import_notes
+            from cloudet.data.photo_table import import_notes
 
             lines = import_notes(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
             print(f"read {lines[0]} into {path}" + (f" (replaced {len(old.points)})" if old is not None else ""))
@@ -206,7 +206,7 @@ def _run_photogrammetry(argv: list[str]) -> int:
                 print("note: match again: pairs of points that changed stop the adjustment until then")
             return 0
         if args.action == "compare-centres":
-            from cloudet.registration.centres import compare_centres, format_comparison
+            from cloudet.register.centres import compare_centres, format_comparison
 
             res = compare_centres(project, params)
             print(format_comparison(res), end="")
@@ -263,7 +263,7 @@ def build_evaluate_faces_parser() -> argparse.ArgumentParser:
 
 
 def _run_estimate_delta(args) -> int:
-    from cloudet.registration.faces import estimate_delta
+    from cloudet.measure.saved_faces import estimate_delta
 
     try:
         est = estimate_delta(args.project_dir, phase=args.phase, max_angle_deg=args.max_angle_deg,
@@ -294,7 +294,7 @@ def _run_estimate_delta(args) -> int:
 
 
 def _run_evaluate_faces(argv: list[str]) -> int:
-    from cloudet.registration.faces import evaluate_faces
+    from cloudet.measure.saved_faces import evaluate_faces
 
     args = build_evaluate_faces_parser().parse_args(argv)
     if args.estimate_delta:
@@ -453,7 +453,7 @@ def _run_app(args: argparse.Namespace) -> int:
 
 
 def _run_reduce(argv: list[str]) -> int:
-    from cloudet.reduction import (
+    from cloudet.measure.reduction_session import (
         geometry_summary_path,
         load_recipe,
         run_reduction,
@@ -472,11 +472,11 @@ def _run_reduce(argv: list[str]) -> int:
         return 2
     try:
         recipe = load_recipe(args.recipe)
-        from cloudet.reduction.multiscan import run_multiscan_reduction, scan_face_specs
+        from cloudet.measure.multiscan import run_multiscan_reduction, scan_face_specs
 
         if args.objects:
-            from cloudet.objects.reduction_io import load_reduction_inputs
-            from cloudet.reduction.multiscan import reduce_observations
+            from cloudet.measure.object_inputs import load_reduction_inputs
+            from cloudet.measure.multiscan import reduce_observations
 
             inputs = load_reduction_inputs(project, recipe)
             result = reduce_observations(recipe, inputs, max_tilt_regions=args.max_tilt_regions)
@@ -533,8 +533,8 @@ def _print_reduce_sigma(result) -> None:
 def _run_reduce_multiscan_info(project: Path, args) -> int:
     import json as _json
 
-    from cloudet.project.formats import GEOMETRY, load_payload
-    from cloudet.reduction.multiscan import reduction_registration_stale, suggest_face_merges
+    from cloudet.data.formats import GEOMETRY, load_payload
+    from cloudet.measure.multiscan import reduction_registration_stale, suggest_face_merges
 
     try:
         if args.check:
@@ -565,10 +565,10 @@ def _display_points(root: Path, scans) -> dict:
     """The scans' display points as the GUI holds them (registered; capped as overlays), from their caches."""
     import numpy as np
 
-    from cloudet.project.store import load_settings
-    from cloudet.registration.multiscan import scan_display_xyz
-    from cloudet.registration.propagate import load_pose_covariance
-    from cloudet.registration.scans import load_scans
+    from cloudet.data.store import load_settings
+    from cloudet.mark.scan_projects import scan_display_xyz
+    from cloudet.data.pose_files import load_pose_covariance
+    from cloudet.data.scans import load_scans
 
     v = load_settings(root).view
     T = load_pose_covariance(root).transforms
@@ -591,7 +591,7 @@ def _run_face_gap(argv: list[str]) -> int:
 
     import numpy as np
 
-    from cloudet.registration.face_gap import (
+    from cloudet.register.face_gap import (
         CUBE_MM,
         MAX_CUBE_MM,
         SECTION_BAND_MM,
@@ -634,7 +634,7 @@ def _run_face_gap(argv: list[str]) -> int:
     args = p.parse_args(argv)
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
     try:
-        from cloudet.registration.scans import load_scans
+        from cloudet.data.scans import load_scans
 
         ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
         cache = CropCache(use_blocks=not args.no_blocks, read_only=True)  # reads only: not even a hash memo
@@ -695,7 +695,7 @@ def _run_faces(argv: list[str]) -> int:
     """Named faces of a multi-scan project (measure/faces.json): Mark's (or Measure's) planes by name."""
     import json as _json
 
-    from cloudet.registration import named_faces as nf
+    from cloudet.measure import named_faces as nf
 
     p = argparse.ArgumentParser(prog="cloudet faces",
                                 description="Name the planes that are one face (measure/faces.json), list and check "
@@ -756,7 +756,7 @@ def _run_faces(argv: list[str]) -> int:
                     print(f"    {r['a']} → {r['b']}: {r['diff_um']:+.0f} µm, {r['angle_deg']:.3f}°, σ {r['sigma_um']:.0f} µm, "
                           f"ratio {r['ratio']:+.2f}{flag}")
         elif args.cmd == "relation":
-            from cloudet.reduction.multiscan import face_relation
+            from cloudet.measure.multiscan import face_relation
 
             r = face_relation(root, nf.recipe_from_faces(faces, [args.a, args.b]), args.a, args.b)
             def fmt(v, unit):
@@ -768,7 +768,7 @@ def _run_faces(argv: list[str]) -> int:
             for w in r["warnings"]:
                 print(f"  warning: {w}")
         elif args.cmd == "suggest":
-            from cloudet.reduction.multiscan import suggest_face_merges
+            from cloudet.measure.multiscan import suggest_face_merges
 
             phases = nf.PHASES if args.phase == "both" else (args.phase,)
             kw = dict(require_overlap=False, max_angle_deg=0.5, max_gap_mm=1.0) if args.no_overlap else {}
@@ -787,7 +787,7 @@ def _run_check_overlap(argv: list[str]) -> int:
     """Surface differences where two registered scans overlap (read only)."""
     import json as _json
 
-    from cloudet.registration.overlap import check_overlap, write_overlap
+    from cloudet.register.overlap import check_overlap, write_overlap
 
     p = argparse.ArgumentParser(
         prog="cloudet check-overlap",
@@ -807,8 +807,8 @@ def _run_check_overlap(argv: list[str]) -> int:
         for e in reg.get("edges") or []:
             edge_info[(e["source"], e["target"])] = e
         if args.all_edges:
-            from cloudet.registration.run import load_edges
-            from cloudet.registration.scans import load_scans
+            from cloudet.register.run import load_edges
+            from cloudet.data.scans import load_scans
 
             edges = load_edges(root, load_scans(root))
             if edges is None or not edges.records:
@@ -839,17 +839,22 @@ def _run_check_overlap(argv: list[str]) -> int:
 def _run_register(argv: list[str]) -> int:
     import numpy as np
 
-    from cloudet.project.store import load_settings
-    from cloudet.registration.run import (
-        UndeterminedScans, adjust_project, compute_edges, kinds_text, observation_kinds, transforms_path,
+    from cloudet.data.store import load_settings
+    from cloudet.register.run import (
+        UndeterminedScans,
+        adjust_project,
+        compute_edges,
+        kinds_text,
+        observation_kinds,
     )
+    from cloudet.data.registration_files import transforms_path
 
     from dataclasses import replace
 
     args = build_register_parser().parse_args(argv)
     project = Path(args.project_dir)
     if args.restore_previous:
-        from cloudet.registration.run import restore_previous
+        from cloudet.register.run import restore_previous
 
         others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
                                  ("--leave-out-undetermined", args.leave_out_undetermined),
@@ -931,7 +936,7 @@ def _run_register(argv: list[str]) -> int:
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    from cloudet.registration.run import load_registration, reference_text
+    from cloudet.register.run import load_registration, reference_text
 
     print(f"  reference: {reference_text(params.reference)}")
     print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
@@ -968,8 +973,8 @@ def _run_register(argv: list[str]) -> int:
 def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
     """The project's recorded overlaps left out, and those of ``--exclude-edge`` for this run (pairs of scans of
     scans.json; one recorded already is not repeated)."""
-    from cloudet.registration.edge_exclusions import load_edge_exclusions, parse_pair, temporary_exclusions
-    from cloudet.registration.scans import load_scans
+    from cloudet.data.overlap_exclusions import load_edge_exclusions, parse_pair, temporary_exclusions
+    from cloudet.data.scans import load_scans
 
     recorded = load_edge_exclusions(project)
     if not pairs:
@@ -984,8 +989,8 @@ def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
 
 def _warn_no_edge(project: Path, scans, pairs) -> None:
     """Say on stderr when a pair to leave out has no ICP edge in the cache (it then changes nothing)."""
-    from cloudet.registration.edge_exclusions import pair_text
-    from cloudet.registration.edges import load_edges
+    from cloudet.data.overlap_exclusions import pair_text
+    from cloudet.register.overlaps import load_edges
 
     edges = load_edges(project, scans)
     there = {frozenset(p) for p in (edges.records if edges else {})}
@@ -1017,11 +1022,16 @@ def build_edge_exclusions_parser() -> argparse.ArgumentParser:
 def _run_edge_exclusions(argv: list[str]) -> int:
     from datetime import date as _date
 
-    from cloudet.registration.edge_exclusions import (
-        add_edge_exclusion, exclusions_path, load_edge_exclusions, pair_text, parse_pair, remove_edge_exclusion,
+    from cloudet.data.overlap_exclusions import (
+        add_edge_exclusion,
+        exclusions_path,
+        load_edge_exclusions,
+        pair_text,
+        parse_pair,
+        remove_edge_exclusion,
     )
-    from cloudet.registration.run import edge_exclusions_in_use
-    from cloudet.registration.scans import load_scans
+    from cloudet.register.run import edge_exclusions_in_use
+    from cloudet.data.scans import load_scans
 
     args = build_edge_exclusions_parser().parse_args(argv)
     project = Path(args.project_dir)
@@ -1063,9 +1073,9 @@ def _run_edge_exclusions(argv: list[str]) -> int:
 
 def _run_check(project: Path) -> int:
     """The exact leave-one-out check of the registration in use, saved and listed."""
-    from cloudet.project.store import load_settings
-    from cloudet.registration.run import leave_one_out, leave_one_out_path, load_registration
-    from cloudet.registration.tables import with_exact
+    from cloudet.data.store import load_settings
+    from cloudet.register.run import leave_one_out, leave_one_out_path, load_registration
+    from cloudet.register.tables import with_exact
 
     try:
         doc = load_registration(project)
@@ -1093,7 +1103,7 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
     """The leave-one-out test of the registration ``doc``: a summary per kind and the suspect
     observations, most suspect first (photogrammetry points and ICP edges; with ``all_kinds`` also cones
     and stickers)."""
-    from cloudet.registration.tables import LEVEL_WORDS, test_counts
+    from cloudet.register.tables import LEVEL_WORDS, test_counts
 
     counts = test_counts(doc)
     kinds = ("photogrammetry", "cones", "stickers", "edges") if all_kinds else ("photogrammetry", "edges")
@@ -1123,7 +1133,7 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
 def _warn_stale_edges(project: Path, params) -> None:
     """Say on stderr when the saved ICP edges no longer match the clouds or the ICP settings, or
     pairs are left to compute (a cancelled run): when ``compute_edges`` would compute anything."""
-    from cloudet.registration.edge_cache import edge_freshness
+    from cloudet.register.overlap_cache import edge_freshness
 
     try:
         f = edge_freshness(project, params)
@@ -1150,7 +1160,7 @@ def _warn_stale_edges(project: Path, params) -> None:
 
 
 def _write_register_report(project: Path, params, path: str, *, computed: bool = True) -> int:
-    from cloudet.registration.report import format_report, registration_report
+    from cloudet.register.report import format_report, registration_report
 
     try:
         rep = registration_report(project, params)
@@ -1168,7 +1178,7 @@ def _write_register_report(project: Path, params, path: str, *, computed: bool =
 
 
 def _run_migrate(argv: list[str]) -> int:
-    from cloudet.project.schema import MigrationError, migrate_project
+    from cloudet.data.schema import MigrationError, migrate_project
 
     args = build_migrate_parser().parse_args(argv)
     project = Path(args.project_dir)
@@ -1218,8 +1228,8 @@ def build_cache_parser() -> argparse.ArgumentParser:
 def _run_cache(argv: list[str]) -> int:
     import time
 
-    from cloudet.registration.multiscan import build_scan_caches
-    from cloudet.registration.scans import load_scans
+    from cloudet.mark.scan_projects import build_scan_caches
+    from cloudet.data.scans import load_scans
 
     args = build_cache_parser().parse_args(argv)
     root = Path(args.project)
@@ -1265,7 +1275,7 @@ def _convert_output_paths(inputs: list[Path], output: str | None) -> list[Path]:
 
 
 def _run_convert(argv: list[str]) -> int:
-    from cloudet.core.convert import text_xyz_to_ply
+    from cloudet.data.cloud_conversion import text_xyz_to_ply
 
     args = build_convert_parser().parse_args(argv)
     inputs = [Path(p) for p in args.inputs]
@@ -1302,8 +1312,8 @@ def _run_objects(argv) -> int:
     reference points, the Mark faces not given to a face, and whether the runs are stale (read only)."""
     import argparse
 
-    from cloudet.objects.project import project_view
-    from cloudet.objects.show import format_view
+    from cloudet.measure.object_view import project_view
+    from cloudet.measure.object_report import format_view
 
     ap = argparse.ArgumentParser(prog="cloudet objects", description=_run_objects.__doc__)
     ap.add_argument("project")

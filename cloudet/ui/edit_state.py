@@ -22,7 +22,7 @@ import numpy as np
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
-from cloudet.project.model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
+from cloudet.mark.group_model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
 from cloudet.ui.widgets import group_color
 from cloudet.ui.window_state import WindowState
 

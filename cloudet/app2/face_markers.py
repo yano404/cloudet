@@ -18,8 +18,8 @@ from PySide6.QtWidgets import (
 from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.jobs import Job
 from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
-from cloudet.project.schema import plane_from_json
-from cloudet.registration.stickers import is_marker_circle
+from cloudet.data.schema import plane_from_json
+from cloudet.mark.stickers import is_marker_circle
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.plane_labels import circle_label

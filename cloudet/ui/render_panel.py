@@ -9,7 +9,7 @@ import pyvista as pv
 from PySide6.QtCore import Signal
 
 from cloudet.core.neighbors import display_xyz
-from cloudet.project.schema import plane_from_json
+from cloudet.data.schema import plane_from_json
 from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
@@ -213,7 +213,7 @@ class RenderPanel:
 
     def _draw_cylinder_overlay(self, g, entry) -> bool:
         """The cylinder as a wire tube over its points' extent along the axis; False if it cannot be read."""
-        from cloudet.project.schema import cylinder_from_json
+        from cloudet.data.schema import cylinder_from_json
 
         try:
             cyl = cylinder_from_json(entry)
@@ -231,7 +231,7 @@ class RenderPanel:
 
     def _draw_circle_overlay(self, entry, *, active: bool) -> None:
         """A circle as a ring: the active one a tube (VTK ignores line_width on polylines), others thin."""
-        from cloudet.project.schema import circle_from_json
+        from cloudet.data.schema import circle_from_json
 
         try:
             cir = circle_from_json(entry)

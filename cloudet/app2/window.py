@@ -32,9 +32,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.project.files import capture_reads, project_writer
-from cloudet.project.presence import ProjectPresence
-from cloudet.registration.sticker_export import pending_export_message
+from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.presence import ProjectPresence
+from cloudet.mark.sticker_export import pending_export_message
 from cloudet.ui.errors import UserError
 
 __all__ = ["NewWindow", "run"]
@@ -515,10 +515,10 @@ class NewWindow(QMainWindow):
         """scans.json, the settings and the registration in use read again: the old window may have changed
         them (both windows open one project). Called when a tab is shown and before each action that uses them;
         nothing of them is kept between actions otherwise."""
-        from cloudet.project import load_settings
-        from cloudet.registration.scans import ScanSet, load_scans
+        from cloudet.data.store import load_settings
+        from cloudet.data.scans import ScanSet, load_scans
 
-        from cloudet.objects.position_migration import read_position_catalog
+        from cloudet.data.position_migration import read_position_catalog
 
         scans = read_position_catalog(self.project_root, load_scans(self.project_root))
         self.scans = scans if scans is not None else ScanSet()
@@ -529,8 +529,8 @@ class NewWindow(QMainWindow):
 
     def reload_registration(self) -> None:
         """The registration in use read again (after Adjust in either window, a change of the overlaps)."""
-        from cloudet.registration.files import load_registration
-        from cloudet.registration.inputs import reference_text
+        from cloudet.data.registration_files import load_registration
+        from cloudet.register.adjustment_inputs import reference_text
 
         try:
             self.registration_doc = load_registration(self.project_root)
@@ -554,7 +554,7 @@ class NewWindow(QMainWindow):
     def shown_doc(self) -> tuple[dict | None, str]:
         """The solution the summary and the table show, and what to call it: an adjustment made here and not
         saved, else the solution chosen in the Solutions tab, else the one in use."""
-        from cloudet.objects.solution_store import solution_doc, solution_label, solution_names
+        from cloudet.register.solution_store import solution_doc, solution_label, solution_names
 
         if self.pending is not None:
             return self.pending[1], "adjusted, not saved"
@@ -579,7 +579,7 @@ class NewWindow(QMainWindow):
         """The adjustment made here saved as a solution: kept apart (not the one in use), its record with its
         inputs' versions; only its name is asked. Measure is unchanged."""
         self.require_editable()
-        from cloudet.objects.solution_store import keep_solution, solution_label, solution_names
+        from cloudet.register.solution_store import keep_solution, solution_label, solution_names
 
         if self.pending is None:
             raise UserError("Adjust first: there is no adjustment to save")
@@ -609,8 +609,8 @@ class NewWindow(QMainWindow):
     # ---------------------------------------------------------------- settings, Pre-check (R4, R5)
 
     def _name_rules_context(self):
-        from cloudet.objects.model import load_objects
-        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.data.objects import load_objects
+        from cloudet.data.photogrammetry import load_photogrammetry
 
         photo = load_photogrammetry(self.project_root)
         return [p.name for p in photo.points] if photo else [], load_objects(self.project_root)
@@ -623,7 +623,7 @@ class NewWindow(QMainWindow):
     def edit_name_rules(self) -> None:
         self.require_editable()
         from cloudet.app2.name_rules_dialog import NameRulesDialog
-        from cloudet.project.store import load_settings
+        from cloudet.data.store import load_settings
 
         if self.project_root is None:
             raise UserError("Open a project to edit its rules.")
@@ -644,8 +644,8 @@ class NewWindow(QMainWindow):
 
     def _apply_name_rules(self, before, after):
         from cloudet.app2.objects_ops import apply_marker_rows, marker_rows
-        from cloudet.objects.model import Objects
-        from cloudet.project.store import load_settings, save_settings_changes
+        from cloudet.data.objects import Objects
+        from cloudet.data.store import load_settings, save_settings_changes
 
         names, objects = self._name_rules_context()
         current = load_settings(self.project_root, warn=self.status)
@@ -666,7 +666,7 @@ class NewWindow(QMainWindow):
         self.require_editable()
         from dataclasses import replace
 
-        from cloudet.project.store import load_settings, save_settings_changes, with_registration_changes
+        from cloudet.data.store import load_settings, save_settings_changes, with_registration_changes
 
         settings = load_settings(self.project_root, warn=self.status)
         params = with_registration_changes(settings.registration, changes)
@@ -681,7 +681,7 @@ class NewWindow(QMainWindow):
     def _precheck_key(self):
         from dataclasses import asdict
 
-        from cloudet.objects.solutions import input_versions
+        from cloudet.data.solutions import input_versions
 
         v = input_versions(self.project_root)
         return (repr(sorted(asdict(self.settings.registration).items())),
@@ -693,7 +693,7 @@ class NewWindow(QMainWindow):
     def run_precheck(self) -> None:
         """Pre-check off the UI thread (about the time of an Adjust): one at a time; asked again while it runs, it
         runs again after with what is then on the disk."""
-        from cloudet.registration.precheck import precheck
+        from cloudet.register.precheck import precheck
 
         if self.project_root is None:
             return
@@ -744,8 +744,8 @@ class NewWindow(QMainWindow):
         """The joint adjustment with the settings row's settings: the current computation as it is
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
         self.require_editable()
-        from cloudet.objects.solutions import input_versions
-        from cloudet.registration.results import adjust_project
+        from cloudet.data.solutions import input_versions
+        from cloudet.register.results import adjust_project
 
         if message := pending_export_message(self.project_root):
             raise UserError(message)
@@ -756,7 +756,7 @@ class NewWindow(QMainWindow):
                                                    else self.precheck_result.reason))
         root, params = self.project_root, self.settings.registration
         def calculate(_cancelled):
-            from cloudet.project.store import load_settings
+            from cloudet.data.store import load_settings
 
             with project_writer(root), capture_reads() as records:
                 if load_settings(root).registration != params:
@@ -768,7 +768,7 @@ class NewWindow(QMainWindow):
             res, versions = result
             from datetime import datetime, timezone
 
-            from cloudet.registration.results import registration_doc
+            from cloudet.register.results import registration_doc
 
             doc = registration_doc(res)
             self.pending = (res, doc, versions)
@@ -793,7 +793,7 @@ class NewWindow(QMainWindow):
         """The exact leave-one-out diagnosis (each observation left out, adjusted again, VCE again) of the solution
         shown; the solution is unchanged; saved with its id (leave_one_out.json). Cancelled by closing."""
         self.require_editable()
-        from cloudet.registration.loo import leave_one_out
+        from cloudet.register.loo import leave_one_out
 
         name = self.check_target()
         if name is None:
@@ -809,7 +809,7 @@ class NewWindow(QMainWindow):
             threshold = self.settings.rules.suspect_p
             n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values()
                     if t["p"] < threshold)
-            from cloudet.registration.loo import leave_one_out_path
+            from cloudet.register.loo import leave_one_out_path
 
             self.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < {threshold:g} · saved "
                         f"in {leave_one_out_path(root, name).name} with the solution's id; the solution unchanged")
@@ -821,7 +821,7 @@ class NewWindow(QMainWindow):
     def compare_pair(self):
         """The two solutions Compare solutions compares: the two chosen in the Solutions tab, or the one chosen and
         the one Measure uses; None when there are not two."""
-        from cloudet.objects.solution_store import measure_solution
+        from cloudet.register.solution_store import measure_solution
 
         if self.pending is not None:
             return None
@@ -851,7 +851,7 @@ class NewWindow(QMainWindow):
     def compare(self) -> None:
         """Compare solutions… (R8) in the middle (a re-adjustment of each solution leaving something out: off the UI
         thread)."""
-        from cloudet.objects.solution_store import compare_solutions, solution_label, solution_names
+        from cloudet.register.solution_store import compare_solutions, solution_label, solution_names
 
         pair = self.compare_pair()
         if pair is None:
@@ -924,7 +924,7 @@ class NewWindow(QMainWindow):
 
     def run_name(self) -> str:
         """The name of the solution Measure uses (the top row)."""
-        from cloudet.objects.solution_store import IN_USE, measure_solution, solution_label, solution_names
+        from cloudet.register.solution_store import IN_USE, measure_solution, solution_label, solution_names
 
         doc = self.registration_doc
         if doc is None:

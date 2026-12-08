@@ -8,19 +8,19 @@ import pytest
 
 from cloudet.app2.objects_ops import apply_marker_rows, edit_objects, marker_rows
 from cloudet.app2.position_ops import edit_position
-from cloudet.objects.model import Objects, load_objects
+from cloudet.data.objects import Objects, load_objects
 from support import instrument_name_rules
 from support import read_project_json
-from cloudet.objects.position_migration import migrate_positions
-from cloudet.objects.solutions import input_versions
-from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
-from cloudet.project.rules import RuleValues
-from cloudet.project.store import CloudetSettings, RegistrationParams, load_settings, save_settings
-from cloudet.registration.adjust import PairEdge, adjust
-from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.registration.polyworks_cones import resolve_position_cones
-from cloudet.registration.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.data.position_migration import migrate_positions
+from cloudet.data.solutions import input_versions
+from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
+from cloudet.data.rules import RuleValues
+from cloudet.data.store import CloudetSettings, RegistrationParams, load_settings, save_settings
+from cloudet.register.adjust import PairEdge, adjust
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.register.polyworks_cones import resolve_position_cones
+from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 
 
 def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):

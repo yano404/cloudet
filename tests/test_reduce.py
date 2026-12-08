@@ -7,12 +7,12 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.fit.picking import PickParams
+from cloudet.core.picking import PickParams
 from cloudet.core.plane import Plane
-from cloudet.project import SourceInfo, load_fitted_plane, load_group_docs, save_manifest
+from cloudet.data.store import SourceInfo, load_fitted_plane, load_group_docs, save_manifest
 from support import save_group
 from support import read_project_json
-from cloudet.reduction import load_recipe, run_reduction, write_geometry_json
+from cloudet.measure.reduction_session import load_recipe, run_reduction, write_geometry_json
 
 
 def _fit_planes(*abcd_list, statuses=None):
@@ -147,7 +147,7 @@ def test_reduction_beam_on_target(tmp_path):
     assert doc["export"] == ["beam_axis", "beam_on_target"]
     assert "sha256" in doc["recipe"]
 
-    from cloudet.reduction import (
+    from cloudet.measure.reduction_session import (
         geometry_summary_dict,
         geometry_summary_path,
         write_geometry_summary_json,
@@ -209,7 +209,7 @@ def test_multiplane_index(tmp_path):
 
 
 def test_reduction_session_records_recipe():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -234,7 +234,7 @@ def test_reduction_session_records_recipe():
 
 
 def test_reduction_session_line_from_point_normal():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     wall = Plane(np.array([1.0, 0.0, 0.0]), 50.0)   # x = -50
@@ -256,7 +256,7 @@ def test_reduction_session_line_from_point_normal():
 
 
 def test_reduction_session_line_from_two_points():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     wall = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -286,7 +286,7 @@ def test_reduction_session_line_from_two_points():
 
 
 def test_reduction_session_intersect_normal_plane():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     src = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
@@ -305,7 +305,7 @@ def test_reduction_session_intersect_normal_plane():
 
 
 def test_intersect_normal_plane_uses_src_overlay_anchor():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     src = Plane(np.array([1.0, 0.0, 0.0]), -1000.0)  # x = 1000
@@ -323,7 +323,7 @@ def test_intersect_normal_plane_uses_src_overlay_anchor():
 
 
 def test_reduction_session_midpoint_line_planes():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -353,7 +353,7 @@ def test_reduction_session_midpoint_line_planes():
 
 
 def test_reduction_session_rename_and_remove():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -389,7 +389,7 @@ def test_reduction_session_rename_and_remove():
 
 
 def test_overlay_mm_survives_rename_and_drops_on_remove():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -422,7 +422,7 @@ def test_overlay_mm_survives_rename_and_drops_on_remove():
 
 
 def test_bind_scanned_replay_updates_downstream():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     wall = Plane(np.array([1.0, 0.0, 0.0]), 0.0)
@@ -436,7 +436,7 @@ def test_bind_scanned_replay_updates_downstream():
 
 
 def test_preview_construct_step_does_not_mutate_session():
-    from cloudet.reduction import ReductionSession, preview_construct_step
+    from cloudet.measure.reduction_session import ReductionSession, preview_construct_step
 
     sess = ReductionSession()
     wall = Plane(np.array([1.0, 0.0, 0.0]), 0.0)
@@ -452,7 +452,7 @@ def test_preview_construct_step_does_not_mutate_session():
 
 
 def test_preview_construct_step_midpoint_segment_ends():
-    from cloudet.reduction import ReductionSession, preview_construct_step
+    from cloudet.measure.reduction_session import ReductionSession, preview_construct_step
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -507,7 +507,7 @@ def _beam_recipe():
 
 
 def test_session_apply_recipe_roundtrip(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     recipe = _beam_recipe()
@@ -528,7 +528,7 @@ def test_session_apply_recipe_roundtrip(tmp_path):
 
 
 def test_session_apply_recipe_keeps_existing_on_failure(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -545,7 +545,7 @@ def test_session_apply_recipe_keeps_existing_on_failure(tmp_path):
 
 
 def test_replace_construct_step_rebuilds_dependents(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -586,7 +586,7 @@ def test_replace_construct_step_rebuilds_dependents(tmp_path):
 
 
 def test_replace_construct_step_rejects_later_operand(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(
         _beam_recipe(), project_dir=_make_project(tmp_path)
@@ -612,7 +612,7 @@ def test_replace_construct_step_rejects_later_operand(tmp_path):
 
 
 def test_replace_construct_step_rejects_op_change(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(
         _beam_recipe(), project_dir=_make_project(tmp_path)
@@ -631,7 +631,7 @@ def test_replace_construct_step_rejects_op_change(tmp_path):
 
 
 def test_replace_construct_step_rollback_on_failure(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(
         _beam_recipe(), project_dir=_make_project(tmp_path)
@@ -659,7 +659,7 @@ def test_replace_construct_step_rollback_on_failure(tmp_path):
 
 
 def test_session_apply_recipe_missing_face(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     recipe = {
@@ -672,7 +672,7 @@ def test_session_apply_recipe_missing_face(tmp_path):
 
 
 def test_apply_recipe_rejects_geometry_json():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     with pytest.raises(ValueError, match="geometry.json"):
@@ -683,7 +683,7 @@ def test_apply_recipe_rejects_geometry_json():
 
 
 def test_apply_recipe_bind_face_fallback(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     seen: list[str] = []
@@ -700,7 +700,7 @@ def test_apply_recipe_bind_face_fallback(tmp_path):
 
 
 def test_recipe_frame_roundtrip(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -725,7 +725,7 @@ def test_recipe_frame_roundtrip(tmp_path):
     survey = sess.to_result()
     assert survey.aligned is None
     assert sess.rigid_frame() is not None
-    from cloudet.reduction import export_reduction_result
+    from cloudet.measure.reduction_session import export_reduction_result
 
     aligned = export_reduction_result(
         sess, source_project=str(tmp_path), aligned_frame=sess.rigid_frame()
@@ -734,7 +734,7 @@ def test_recipe_frame_roundtrip(tmp_path):
     assert aligned.frame is not None
     assert "beam_on_target" in aligned.aligned["points"]
 
-    from cloudet.reduction import geometry_summary_dict
+    from cloudet.measure.reduction_session import geometry_summary_dict
 
     summary = geometry_summary_dict(aligned)
     assert summary["frame"] == "aligned"
@@ -747,7 +747,7 @@ def test_recipe_frame_roundtrip(tmp_path):
 
 
 def test_recipe_frame_yaw_roundtrip(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["construct"].append(
@@ -785,7 +785,7 @@ def test_recipe_frame_yaw_roundtrip(tmp_path):
 
 
 def test_recipe_frame_yaw_plane_roundtrip(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -807,7 +807,7 @@ def test_recipe_frame_yaw_plane_roundtrip(tmp_path):
 
 
 def test_recipe_frame_yaw_line_and_plane_exclusive(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -822,7 +822,7 @@ def test_recipe_frame_yaw_line_and_plane_exclusive(tmp_path):
 
 
 def test_recipe_frame_yaw_to_needs_reference(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -835,7 +835,7 @@ def test_recipe_frame_yaw_to_needs_reference(tmp_path):
 
 
 def test_recipe_frame_yaw_wrong_kind(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -849,7 +849,7 @@ def test_recipe_frame_yaw_wrong_kind(tmp_path):
 
 
 def test_recipe_frame_optional(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(
         _beam_recipe(), project_dir=_make_project(tmp_path)
@@ -859,7 +859,7 @@ def test_recipe_frame_optional(tmp_path):
 
 
 def test_recipe_frame_invalid_object():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = "beam_axis"
@@ -868,7 +868,7 @@ def test_recipe_frame_invalid_object():
 
 
 def test_recipe_frame_incomplete():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {"axis": "beam_axis"}
@@ -877,7 +877,7 @@ def test_recipe_frame_incomplete():
 
 
 def test_recipe_frame_unknown_id(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {"axis": "nope", "origin": "beam_on_target"}
@@ -886,7 +886,7 @@ def test_recipe_frame_unknown_id(tmp_path):
 
 
 def test_recipe_frame_wrong_kind(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {"axis": "target", "origin": "beam_on_target"}
@@ -895,7 +895,7 @@ def test_recipe_frame_wrong_kind(tmp_path):
 
 
 def test_recipe_frame_rename_and_remove():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -978,7 +978,7 @@ def test_reduce_cli_writes_aligned(tmp_path):
 
 
 def test_session_measures_roundtrip(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["measures"] = [
@@ -1015,7 +1015,7 @@ def test_session_measures_roundtrip(tmp_path):
 
 
 def test_add_measure_and_cli_export(tmp_path):
-    from cloudet.reduction import ReductionSession, run_reduction
+    from cloudet.measure.reduction_session import ReductionSession, run_reduction
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -1039,7 +1039,7 @@ def test_add_measure_and_cli_export(tmp_path):
 
 
 def test_construct_plane_from_plane_point(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -1051,7 +1051,7 @@ def test_construct_plane_from_plane_point(tmp_path):
 
 
 def test_construct_plane_from_line_point(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -1062,7 +1062,7 @@ def test_construct_plane_from_line_point(tmp_path):
 
 
 def test_construct_plane_from_two_lines(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     recipe = _beam_recipe()
@@ -1079,7 +1079,7 @@ def test_construct_plane_from_two_lines(tmp_path):
 
 
 def test_construct_rotate_plane_about_line(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -1094,7 +1094,7 @@ def test_construct_rotate_plane_about_line(tmp_path):
 
 
 def test_construct_rotate_about_aligned_axis(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -1115,7 +1115,7 @@ def test_construct_rotate_about_aligned_axis(tmp_path):
 
 
 def test_apply_recipe_construct_can_use_aligned_axis(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -1137,7 +1137,7 @@ def test_apply_recipe_construct_can_use_aligned_axis(tmp_path):
 
 
 def test_reserved_aligned_ids_rejected(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=_make_project(tmp_path))
     for eid in ("aligned.x", "aligned.origin", "aligned.xy"):
@@ -1146,7 +1146,7 @@ def test_reserved_aligned_ids_rejected(tmp_path):
 
 
 def test_construct_uses_aligned_origin_and_planes(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     project = _make_project(tmp_path)
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=project)
@@ -1175,7 +1175,7 @@ def test_construct_uses_aligned_origin_and_planes(tmp_path):
 
 
 def test_apply_recipe_construct_can_use_aligned_plane(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["frame"] = {
@@ -1199,7 +1199,7 @@ def test_apply_recipe_construct_can_use_aligned_plane(tmp_path):
 
 
 def test_remove_frame_axis_drops_aligned_plane_dependents(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=_make_project(tmp_path))
     sess.frame_spec = {
@@ -1215,7 +1215,7 @@ def test_remove_frame_axis_drops_aligned_plane_dependents(tmp_path):
 
 
 def test_remove_frame_axis_drops_aligned_axis_dependents(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=_make_project(tmp_path))
     sess.frame_spec = {
@@ -1231,7 +1231,7 @@ def test_remove_frame_axis_drops_aligned_axis_dependents(tmp_path):
 
 
 def test_replay_keeps_aligned_axis_visibility(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(
         _beam_recipe(), project_dir=_make_project(tmp_path)
@@ -1255,7 +1255,7 @@ def test_replay_keeps_aligned_axis_visibility(tmp_path):
 
 
 def test_replay_warns_when_frame_becomes_invalid():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
@@ -1271,7 +1271,7 @@ def test_replay_warns_when_frame_becomes_invalid():
 
 
 def test_replay_warns_when_measure_becomes_invalid(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession.from_recipe(_beam_recipe(), project_dir=_make_project(tmp_path))
     sess.measures.append(
@@ -1289,7 +1289,7 @@ def test_replay_warns_when_measure_becomes_invalid(tmp_path):
 
 
 def test_check_recipe_rejects_unknown_construct_op():
-    from cloudet.reduction.session import check_recipe
+    from cloudet.measure.reduction_session import check_recipe
 
     recipe = {
         "version": 1,
@@ -1302,7 +1302,7 @@ def test_check_recipe_rejects_unknown_construct_op():
 
 
 def test_check_recipe_rejects_duplicate_construct_id():
-    from cloudet.reduction.session import check_recipe
+    from cloudet.measure.reduction_session import check_recipe
 
     recipe = {
         "version": 1,
@@ -1318,7 +1318,7 @@ def test_check_recipe_rejects_duplicate_construct_id():
 
 
 def test_apply_recipe_validates_construct_operand_kind(tmp_path):
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     recipe = _beam_recipe()
     recipe["construct"].append(
@@ -1329,7 +1329,7 @@ def test_apply_recipe_validates_construct_operand_kind(tmp_path):
 
 
 def test_build_frame_spec_yaw_exclusive():
-    from cloudet.reduction import build_frame_spec, normalize_frame_spec
+    from cloudet.measure.reduction_session import build_frame_spec, normalize_frame_spec
 
     spec = build_frame_spec(
         axis="axis",
@@ -1361,7 +1361,7 @@ def test_build_frame_spec_yaw_exclusive():
 
 
 def test_session_rotate_point_about_line():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     top = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
@@ -1381,7 +1381,7 @@ def test_session_rotate_point_about_line():
 
 
 def test_session_rotate_line_about_line():
-    from cloudet.reduction import ReductionSession
+    from cloudet.measure.reduction_session import ReductionSession
 
     sess = ReductionSession()
     top = Plane(np.array([0.0, 0.0, 1.0]), 0.0)

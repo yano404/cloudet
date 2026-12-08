@@ -10,15 +10,10 @@ ROOT = Path(__file__).resolve().parents[1] / "cloudet"
 
 ALLOWED = {
     "core": {"core"},
-    "fit": {"core", "fit"},
-    "project": {"core", "fit", "project"},
-    "registration": {"core", "fit", "project", "registration"},
-    "reduction": {"core", "fit", "project", "registration", "reduction"},
-}
-# Known exceptions, each with its reason. Do not add to this without one.
-EXCEPTIONS = {
-    # migrating an old project's markers file when the project is opened (lazy: no import cycle)
-    ("project/schema.py", "registration"),
+    "data": {"core", "data"},
+    "mark": {"core", "data", "mark"},
+    "register": {"core", "data", "mark", "register"},
+    "measure": {"core", "data", "mark", "register", "measure"},
 }
 GUI = ("PySide6", "pyvistaqt", "pyqtgraph", "shiboken6")
 
@@ -28,7 +23,10 @@ def _imports(path: Path):
         if isinstance(node, ast.Import):
             yield from (a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            yield node.module
+            if node.module == "cloudet":
+                yield from (f"cloudet.{alias.name}" for alias in node.names)
+            else:
+                yield node.module
 
 
 def test_each_layer_imports_only_the_layers_below():
@@ -42,14 +40,14 @@ def test_each_layer_imports_only_the_layers_below():
                     bad.append(f"{rel}: {mod} (Qt below cloudet.ui)")
                 elif parts[0] == "cloudet" and len(parts) > 1:
                     target = parts[1]
-                    if target not in allowed and (rel, target) not in EXCEPTIONS:
+                    if target not in allowed:
                         bad.append(f"{rel}: {mod}")
     assert not bad, "imports across layers:\n" + "\n".join(bad)
 
 
-def test_the_exceptions_are_still_needed():
-    for rel, target in EXCEPTIONS:
-        assert any(m.startswith(f"cloudet.{target}") for m in _imports(ROOT / rel)), (rel, target)
+def test_calculation_modules_have_distinct_names():
+    modules = [p.stem for layer in ALLOWED for p in (ROOT / layer).glob("*.py") if p.stem != "__init__"]
+    assert len(modules) == len(set(modules))
 
 
 def test_the_command_line_opens_the_window_only_when_asked():
@@ -66,24 +64,24 @@ UNUSED_PUBLIC = {
     # the hook tests/ui_test_hooks.py uses to fail a test on any exception the window reports
     ("ui/errors.py", "add_listener"),
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
-    ("objects/assign.py", "add_pick"),
-    ("objects/assign.py", "route_pick"),
+    ("measure/assign.py", "add_pick"),
+    ("measure/assign.py", "route_pick"),
     # Geometry, reduction and project operations covered without the window.
-    ("objects/assign.py", "face_geom"),
-    ("objects/reference_points.py", "edit_note"),
-    ("reduction/geometry.py", "axis_arrow_points"),
-    ("reduction/geometry.py", "line_segment_points"),
-    ("reduction/geometry.py", "plane_patch_corners"),
-    ("reduction/geometry.py", "project_point_to_line"),
-    ("reduction/multiscan.py", "named_face_plane"),
-    ("reduction/ops.py", "build_construct_step"),
-    ("reduction/ops.py", "form_values_from_step"),
-    ("reduction/session.py", "preview_construct_step"),
-    ("reduction/session.py", "write_recipe_json"),
-    ("registration/measure_pick.py", "merged_member"),
-    ("registration/sticker_faces.py", "extract_group"),
-    ("registration/sticker_faces.py", "sticker_groups"),
-    ("registration/tables.py", "judgement"),
+    ("measure/assign.py", "face_geom"),
+    ("register/reference_points.py", "edit_note"),
+    ("measure/geometry.py", "axis_arrow_points"),
+    ("measure/geometry.py", "line_segment_points"),
+    ("measure/geometry.py", "plane_patch_corners"),
+    ("measure/geometry.py", "project_point_to_line"),
+    ("measure/multiscan.py", "named_face_plane"),
+    ("measure/ops.py", "build_construct_step"),
+    ("measure/ops.py", "form_values_from_step"),
+    ("measure/reduction_session.py", "preview_construct_step"),
+    ("measure/reduction_session.py", "write_recipe_json"),
+    ("measure/pick.py", "merged_member"),
+    ("measure/sticker_faces.py", "extract_group"),
+    ("measure/sticker_faces.py", "sticker_groups"),
+    ("register/tables.py", "judgement"),
 }
 
 

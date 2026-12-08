@@ -9,9 +9,9 @@ import pytest
 
 import cloudet
 from cloudet.cli import build_app_parser, build_reduce_parser, main
-from cloudet.fit.picking import PickParams
+from cloudet.core.picking import PickParams
 from cloudet.core.plane import Plane
-from cloudet.project import SourceInfo, save_manifest
+from cloudet.data.store import SourceInfo, save_manifest
 from support import save_group
 
 
@@ -120,11 +120,12 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     """cloudet cache writes display points and the pick index where a scan switch looks."""
     from cloudet.core.neighbors import VoxelHashGrid
     from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
-    from cloudet.project.spatial_cache import load_display_xyz, load_voxel_grid
-    from cloudet.project.store import load_settings
-    from cloudet.registration import Scan, ScanSet
-    from cloudet.registration.multiscan import resolve_cloud_path, scan_dir
-    from cloudet.registration.scans import save_scans
+    from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
+    from cloudet.data.store import load_settings
+    from cloudet.data.scans import Scan, ScanSet
+    from cloudet.mark.scan_projects import resolve_cloud_path
+    from cloudet.data.layout import scan_dir
+    from cloudet.data.scans import save_scans
 
     rng = np.random.default_rng(0)
     (tmp_path / "ply").mkdir()
@@ -144,7 +145,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
                                 max_points=int(v.display_max_points),
                                 backend=v.display_downsample_backend) is not None
         assert load_voxel_grid(d, pts, cloud, cell) is not None
-    import cloudet.registration.multiscan as multiscan
+    import cloudet.mark.scan_projects as multiscan
 
     real_read = multiscan.read_ply_xyz
     multiscan.read_ply_xyz = lambda *a, **k: (_ for _ in ()).throw(AssertionError("read the PLY"))

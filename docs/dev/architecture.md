@@ -7,17 +7,16 @@ are conventions the code follows.
 
 | Package | Holds | Depends on |
 |---|---|---|
-| `cloudet.core` | geometry and point-cloud primitives (planes, circles, cylinders, PLY I/O, neighbours) | numpy (optional GPU backend) |
-| `cloudet.fit` | picking and fitting a face on a cloud | core |
-| `cloudet.project` | the project on disk: groups, manifests, caches, `layout.py` (where each scan's phases live), the edit model (`model.py`) | core, fit |
-| `cloudet.registration` | scans, markers, ICP edges, the adjustment, its checks and results | core, project |
-| `cloudet.reduction` | recipes and their evaluation (per scan and across scans) | core, project, registration |
-| `cloudet.ui` | the Qt window | everything above |
-| `cloudet.cli` | the command line | everything; the window (`cloudet.app_window`) only inside the command that opens it |
+| `cloudet.core` | geometry, point-cloud primitives, picking, fitting and uncertainty | NumPy (optional GPU backend) |
+| `cloudet.data` | project layout, file I/O, records, settings and caches | core |
+| `cloudet.mark` | group editing, sticker and plane extraction, sticker export | core, data |
+| `cloudet.register` | overlap computation, observation matching, adjustments, checks and solutions | core, data, mark |
+| `cloudet.measure` | measured faces, recipes and their evaluation per scan and across scans | core, data, mark, register |
+| `cloudet.app2`, `cloudet.ui` | the Qt windows | the calculation and data packages |
+| `cloudet.cli` | the command line | the calculation and data packages, plus the window from the command that opens it |
 
-Nothing below `ui` imports Qt. A computation the GUI shows has a CLI or library entry point and is tested
-without Qt. `tests/test_layers.py` checks the table (lazy imports included); its one exception, with the
-reason, is `project/schema.py` reading `registration.markers` to migrate an old markers file.
+The calculation and data packages do not import Qt. A computation the GUI shows has a CLI or library
+entry point and is tested without Qt. `tests/test_layers.py` checks the dependency direction, including lazy imports.
 
 Every public function and class is used by cloudet itself (`tests/test_layers.py`). A helper only the
 tests need (a fixture writer, a short reader, a test double, a reference implementation the code is
@@ -28,7 +27,7 @@ checked against) lives in `tests/support.py`; a feature nothing uses any more is
 Every project is a multi-scan project (a project of one scan too). `scans.json` lists the scans;
 `scans/<scan>/` holds Mark's groups (the Register phase), `measure/<scan>/` the Measure phase,
 `registration/` the markers, edges and adjustments, `reduction/` the recipes and results. Folder names come
-from `cloudet.project.layout`; do not build them by hand. A folder of the older single-scan layout is not
+from `cloudet.data.layout`; do not build them by hand. A folder of the older single-scan layout is not
 read.
 
 ## The window

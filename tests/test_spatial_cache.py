@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.project.spatial_cache import (
+from cloudet.data.spatial_cache import (
     display_cache_path,
     grid_cache_path,
     load_display_xyz,
@@ -81,7 +81,7 @@ def test_caches_stay_fresh_when_the_project_and_its_clouds_move(tmp_path):
     """Another folder, another disk or machine: the copied cloud (new path, new mtime) is the same cloud."""
     import shutil
 
-    from cloudet.project.spatial_cache import voxel_grid_cache_fresh
+    from cloudet.data.spatial_cache import voxel_grid_cache_fresh
 
     rng = np.random.default_rng(7)
     pts = rng.uniform(-10, 10, size=(2_000, 3))
@@ -141,7 +141,7 @@ def test_missing_cache_returns_none(tmp_path):
 
 
 def test_source_fingerprint_tracks_file(tmp_path):
-    from cloudet.project.cloud_identity import cloud_identity
+    from cloudet.data.cloud_identity import cloud_identity
 
     pts = np.zeros((10, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -211,7 +211,7 @@ def test_legacy_npz_is_not_loaded(tmp_path):
 def test_a_change_anywhere_in_a_large_cloud_changes_its_identity(tmp_path):
     """Not a sample: a cloud of several MiB with points moved in its middle is another cloud."""
     from cloudet.core.plyio import read_ply_xyz
-    from cloudet.project.cloud_identity import cloud_identity
+    from cloudet.data.cloud_identity import cloud_identity
 
     rng = np.random.default_rng(9)
     pts = rng.uniform(-100, 100, size=(400_000, 3))  # 9.6 MB
@@ -229,7 +229,7 @@ def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch
     again only when one of them changes (a move: once)."""
     import shutil
 
-    import cloudet.project.cloud_identity as ci
+    import cloudet.data.cloud_identity as ci
 
     pts = np.random.default_rng(10).uniform(-10, 10, size=(5_000, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -250,7 +250,7 @@ def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch
 def test_a_record_made_within_the_time_resolution_of_the_files_mtime_is_not_trusted(tmp_path):
     """racy-git: a cloud hashed within RACY_NS of its mtime may be rewritten with the same size and
     mtime; its record is not trusted until it is older than that, so the rewrite is seen."""
-    import cloudet.project.cloud_identity as ci
+    import cloudet.data.cloud_identity as ci
 
     pts = np.random.default_rng(12).uniform(-10, 10, size=(3_000, 3))
     ply = _write_cloud(tmp_path, pts)

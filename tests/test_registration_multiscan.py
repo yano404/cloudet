@@ -9,32 +9,29 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.project.store import SourceInfo, save_manifest
+from cloudet.data.store import SourceInfo, save_manifest
 from support import save_group
 from support import read_project_json
-from cloudet.fit.picking import PickParams
-from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
-from cloudet.registration.markers import markers_path
-from cloudet.registration.multiscan import (
-    PHASE_MEASURE,
-    PHASE_REGISTER,
+from cloudet.core.picking import PickParams
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.data.markers import markers_path
+from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER, measure_dir, phase_dir, scan_dir
+from cloudet.mark.scan_projects import (
     add_scans,
     import_single_project,
     is_multiscan,
     is_new_project,
     marker_rows,
-    measure_dir,
-    phase_dir,
     ply_files_in,
     propose_scans,
-    scan_dir,
     scan_display_xyz,
     sticker_table,
     export_markers,
 )
 from support import load_phase_docs, load_scan_docs
-from cloudet.registration.scans import load_scans, save_scans
-from cloudet.registration.stickers import merge_stickers, StickerCircle
+from cloudet.data.scans import load_scans, save_scans
+from cloudet.mark.stickers import merge_stickers, StickerCircle
 
 
 def _feature(i, center, *, name=None, status="ok", diameter=20.32):
@@ -231,7 +228,7 @@ def test_a_rim_fit_whose_finish_failed_is_not_exported(tmp_path):
 
 
 def test_two_circles_of_one_scan_at_one_place_are_reported():
-    from cloudet.registration.stickers import merge_stickers, StickerCircle
+    from cloudet.mark.stickers import merge_stickers, StickerCircle
 
     def circ(scan, x, src):
         return StickerCircle(scan, None, (x, 0.0, 0.0), (0.0, 0.0, 1.0), None, None, src)
@@ -241,7 +238,7 @@ def test_two_circles_of_one_scan_at_one_place_are_reported():
 
 
 def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
-    from cloudet.registration.stickers import FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING
+    from cloudet.mark.stickers import FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING
 
     root = _root(tmp_path)
     ok = dict(_feature(0, (100.0, 0.0, 0.0)), dot=_dot((100.0, 0.0, 0.25), 0.2, n_dot=640))
@@ -267,7 +264,7 @@ def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
 
 
 def test_exported_circles_with_quality_warnings_are_listed_before_export(tmp_path):
-    from cloudet.registration.stickers import DETECT_DISAGREE_WARNING
+    from cloudet.mark.stickers import DETECT_DISAGREE_WARNING
 
     root = _root(tmp_path)
     rim = dict(_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
@@ -393,7 +390,7 @@ def _with_stickers(root):
 
 def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
     """Export markers… with hand-entered markers (as the Markers dock does)."""
-    from cloudet.registration.multiscan import manual_observations
+    from cloudet.mark.scan_projects import manual_observations
 
     def export(manual):
         export_markers(root, sticker_table(root, [], manual=manual)[1])
@@ -410,7 +407,7 @@ def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
 
 
 def test_hand_entered_markers_are_checked(tmp_path):
-    from cloudet.registration.multiscan import check_manual_markers
+    from cloudet.mark.scan_projects import check_manual_markers
 
     root = _root(tmp_path)
     _with_stickers(root)
@@ -439,7 +436,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
 
 from cloudet.core.plyio import read_ply_xyz  # noqa: E402
-from cloudet.project.store import CloudetSettings  # noqa: E402
+from cloudet.data.store import CloudetSettings  # noqa: E402
 from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
 from cloudet.ui.edit_state import EditStateMixin  # noqa: E402
 from cloudet.ui.scans_panel import MultiScanPanel  # noqa: E402
@@ -651,7 +648,7 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
 
 def test_writing_the_same_markers_again_leaves_markers_json_and_its_bak_alone(tmp_path):
     """Mark's every save writes markers.json: an unchanged one is not written, so its .bak keeps the last change."""
-    from cloudet.registration.multiscan import write_markers
+    from cloudet.mark.scan_projects import write_markers
 
     root = _root(tmp_path)
     old = MarkerSet([Observation("scan_5", "T1", (1, 2, 3))])
@@ -873,8 +870,8 @@ def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
 def test_the_report_says_which_circles_fitting_by_hand_can_fix(tmp_path):
     """A rim fit whose finish failed: fit it by hand; one without silver-dot
     points: fitting does not help."""
-    from cloudet.registration import Scan, ScanSet
-    from cloudet.registration.report import _not_exported
+    from cloudet.data.scans import Scan, ScanSet
+    from cloudet.register.report import _not_exported
 
     root = _root(tmp_path)
     finish = dict(_feature(0, (100.0, 0.0, 0.0)), rim_finish={"failed": "the narrow-band rim fit moved 1.04 mm",

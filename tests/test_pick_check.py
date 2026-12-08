@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from cloudet.registration.pick_check import pick_check
+from cloudet.measure.pick_check import pick_check
 
 
 def _face(rng, edge_mm=0.0, edge_rows=1):

@@ -69,7 +69,7 @@ def _photo_sigma(p, file_sigma, params) -> str:
 
 
 def sticker_pairs(root):
-    from cloudet.registration.photogrammetry import load_matches
+    from cloudet.data.photogrammetry import load_matches
 
     try:
         matches = load_matches(root)
@@ -81,12 +81,13 @@ def sticker_pairs(root):
 def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) -> list[ObsRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
-    from cloudet.registration.edge_exclusions import load_edge_exclusions
-    from cloudet.registration import edges as edges_mod
-    from cloudet.registration.markers import load_markers
-    from cloudet.registration.polyworks_cones import is_polyworks_cones, source_file
-    from cloudet.registration.photogrammetry import excluded_groups, load_matches, load_photogrammetry, photo_group
-    from cloudet.registration.scans import load_scans
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
+    from cloudet.register import overlaps as edges_mod
+    from cloudet.data.markers import load_markers
+    from cloudet.data.cone_sources import is_polyworks_cones, source_file
+    from cloudet.register.photo_matching import excluded_groups, photo_group
+    from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+    from cloudet.data.scans import load_scans
 
     root = Path(root)
     doc = doc or {}
@@ -101,7 +102,7 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         return tuple(dict.fromkeys(scans.get(s).position_key for s in ids if scans is not None and s in scans))
 
     seen: dict[str, list[str]] = {}
-    from cloudet.objects.position_migration import resolve_position
+    from cloudet.data.position_migration import resolve_position
 
     for o in ms.observations if ms is not None else ():
         if scans is not None:
@@ -198,7 +199,7 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
                            differs=bool(doc) and (pt.name in fitted_photo) != (status == "use"),
                            position_ids=position_ids(*scans_of)))
 
-    from cloudet.registration.inputs import edge_acceptance
+    from cloudet.register.adjustment_inputs import edge_acceptance
 
     in_doc = {(e["source"], e["target"]): e for e in doc.get("edges", [])}
     try:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from cloudet.registration.measure_pick import PickMember, fit_member_plane, merged_member
+from cloudet.measure.pick import PickMember, fit_member_plane, merged_member
 
 
 def test_two_picks_of_one_scan_join_their_points_and_fit_again():

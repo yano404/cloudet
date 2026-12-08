@@ -1,4 +1,4 @@
-# cloudet.reduction
+# cloudet.measure
 
 Constructive geometry: bind fitted planes, cylinders (axis lines), and
 circles (centers), apply recipe steps, export `geometry.json` and a slim
@@ -14,7 +14,7 @@ sibling `geometry_summary.json`.
 ```python
 import numpy as np
 from cloudet.core import Plane
-from cloudet.reduction import ReductionSession
+from cloudet.measure import ReductionSession
 
 sess = ReductionSession()
 sess.bind_scanned("left", Plane(np.array([1.0, 0.0, 0.0]), 50.0), group_name="G0", group_id=0)

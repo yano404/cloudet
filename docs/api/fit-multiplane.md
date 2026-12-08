@@ -1,1 +1,1 @@
-::: cloudet.fit.multiplane
+::: cloudet.core.multiplane

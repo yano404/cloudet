@@ -6,8 +6,8 @@ from typing import Any
 
 from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from cloudet.reduction.frame import RigidFrame
-from cloudet.reduction import build_frame_spec
+from cloudet.measure.frame import RigidFrame
+from cloudet.measure.reduction_session import build_frame_spec
 from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import make_collapsible_card, combo_id
 

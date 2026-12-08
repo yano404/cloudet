@@ -9,9 +9,9 @@ import pytest
 
 from support import save_group
 from support import read_project_json
-from cloudet.reduction.multiscan import face_relation, run_multiscan_reduction, suggest_face_merges
-from cloudet.registration.multiscan import scan_dir
-from cloudet.registration.named_faces import (
+from cloudet.measure.multiscan import face_relation, run_multiscan_reduction, suggest_face_merges
+from cloudet.data.layout import scan_dir
+from cloudet.measure.named_faces import (
     FaceMember,
     NamedFaces,
     check_faces,
@@ -23,7 +23,7 @@ from cloudet.registration.named_faces import (
     recipe_from_faces,
     save_faces,
 )
-from cloudet.registration.propagate import load_pose_covariance
+from cloudet.data.pose_files import load_pose_covariance
 
 import test_reduction_multiscan as trm
 import test_registration_faces as tf
@@ -188,7 +188,7 @@ def test_cli_names_faces_lists_them_and_makes_the_recipe(tmp_path, capsys):
 def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
     """Stage 2: faces.json version 2 keeps settings per name (stickers, surface error, llp, thickness); a version 1 file
     (names only) still reads, with the defaults; settings follow a rename and go with the name."""
-    from cloudet.registration.named_faces import face_spec
+    from cloudet.measure.named_faces import face_spec
 
     root = tmp_path
     (root / "measure").mkdir()
@@ -233,7 +233,7 @@ def test_scans_left_out_and_the_planes_p1_of_a_name(tmp_path):
     its "planes" give its planes p1… — plane k of each listed scan's Measure group of the name, with the
     stickers listed (none: no photogrammetry plane) — recorded as "plane": k and followed by name; a file
     without these settings reads as before (p0, every scan)."""
-    from cloudet.registration.named_faces import face_planes, face_spec, follow_names
+    from cloudet.measure.named_faces import face_planes, face_spec, follow_names
 
     ms = (FaceMember("a", "measure", "Top", 0), FaceMember("b", "measure", "Top", 0),
           FaceMember("c", "measure", "Top", 0), FaceMember("a", "register", "G0", 0))

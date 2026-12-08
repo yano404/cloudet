@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-import cloudet.fit.picking as picking
+import cloudet.core.picking as picking
 from cloudet.core.neighbors import VoxelHashGrid
-from cloudet.fit.picking import PickParams, pick_plane_region
+from cloudet.core.picking import PickParams, pick_plane_region
 
 
 def _scene(seed: int, tilt: float, extent: float):

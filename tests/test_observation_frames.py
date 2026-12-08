@@ -13,11 +13,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.registration import adjust
+from cloudet.register.adjust import adjust
 from support import edge_prediction_test
-from cloudet.registration.observations import MarkerObservation, PhotogrammetryObservations
-from cloudet.registration.scans import ScanSet
-from cloudet.registration.se3 import adjoint_of, translate
+from cloudet.register.adjustment_observations import MarkerObservation, PhotogrammetryObservations
+from cloudet.data.scans import ScanSet
+from cloudet.core.se3 import adjoint_of, translate
 from test_registration_photogrammetry import _photo
 from test_registration_reference import _case
 
@@ -154,7 +154,7 @@ def _move_scans(case, D: dict):
     """The same survey with scan s's exported frame moved by D[s] (x' = D x): its points and normals,
     the edges' transforms and information (target frame about its origin). Scan a (fixed) is not moved,
     so the common frame and the photogrammetry's start stay."""
-    from cloudet.registration.adjust import PairEdge
+    from cloudet.register.adjust import PairEdge
 
     def moved_obs(o):
         M = D.get(o.scan, np.eye(4))
@@ -185,7 +185,7 @@ def test_moving_one_scans_own_frame_changes_nothing(kind):
     stays. A Jacobian taken in the wrong scan's frame or a normal not turned with its scan shows."""
     from test_registration_photogrammetry import TRUE_POSES
 
-    from cloudet.registration.se3 import make_transform, so3_exp
+    from cloudet.core.se3 import make_transform, so3_exp
 
     case = _kinds()[kind]
     D = {"b": make_transform(so3_exp([0.6, -0.9, 0.4]), [3000.0, -1200.0, 800.0]),

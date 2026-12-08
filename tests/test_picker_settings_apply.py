@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
-from cloudet.fit.picking import PickParams
-from cloudet.project import ViewSettings
-from cloudet.project.settings_apply import classify_settings_apply
+from cloudet.core.picking import PickParams
+from cloudet.data.store import ViewSettings
+from cloudet.mark.settings_apply import classify_settings_apply
 
 
 def test_float_noise_does_not_count_as_view_change():

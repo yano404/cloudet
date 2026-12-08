@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
+from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER
 
 WS_MARK = "mark"
 WS_REGISTER = "register"

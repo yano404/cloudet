@@ -5,14 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.registration import (
-    MarkerSet,
-    Observation,
-    Scan,
-    ScanSet,
-    check_markers,
-    marker_links,
-)
+from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.data.marker_checks import check_markers, marker_links
 
 
 def codes(issues):

@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2.objects_ops import marker_rows
-from cloudet.objects.model import Objects
-from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, example_name_rules, pattern_parts
+from cloudet.data.objects import Objects
+from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, example_name_rules, pattern_parts
 PART_COLOURS = {"{sym}": "#d8eeeb", "{face}": "#ebe0f5", "{num}": "#f9e5d0"}
 
 

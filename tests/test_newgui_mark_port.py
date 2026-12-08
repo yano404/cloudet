@@ -160,7 +160,7 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
 
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
     win = mark_window
     host = win.mark_host
@@ -208,7 +208,7 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
 
 
 def _saved_sticker(win):
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.markers import load_markers
 
     host = win.mark_host
     circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
@@ -224,8 +224,8 @@ def _saved_sticker(win):
 def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_from):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.project import load_group_doc
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.store import load_group_doc
+    from cloudet.data.markers import load_markers
     from cloudet.ui import scans_panel
 
     win = mark_window
@@ -283,7 +283,7 @@ def mark_export_window(mark_window):
 
 
 def _assert_deleted_sticker_is_out_of_register(win):
-    from cloudet.registration.inputs import adjustment_inputs
+    from cloudet.register.adjustment_inputs import adjustment_inputs
 
     assert win.settings.registration.use_stickers
     inputs = adjustment_inputs(win.project_root, win.settings.registration)
@@ -295,8 +295,8 @@ def _assert_deleted_sticker_is_out_of_register(win):
 def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.project import load_group_doc
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.store import load_group_doc
+    from cloudet.data.markers import load_markers
 
     win = mark_export_window
     host = win.mark_host
@@ -339,8 +339,8 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     from PySide6.QtWidgets import QMessageBox
 
     from cloudet.app2.window import NewWindow
-    from cloudet.project import load_group_doc
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.store import load_group_doc
+    from cloudet.data.markers import load_markers
     from cloudet.ui import scans_panel
     from cloudet.ui.errors import UserError
 
@@ -389,8 +389,8 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
 
 def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
-    from cloudet.project import load_group_doc
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.store import load_group_doc
+    from cloudet.data.markers import load_markers
     from cloudet.ui import scans_panel
     from cloudet.ui.errors import UserError
 
@@ -421,8 +421,8 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
 def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.project import load_group_doc
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.store import load_group_doc
+    from cloudet.data.markers import load_markers
 
     win = mark_window
     host = win.mark_host

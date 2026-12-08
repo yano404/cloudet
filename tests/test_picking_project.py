@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.fit.picking import PickParams, pick_plane_region
-from cloudet.project.group_files import scan_group_files
-from cloudet.project import (
+from cloudet.core.picking import PickParams, pick_plane_region
+from cloudet.data.group_files import scan_group_files
+from cloudet.data.store import (
     CloudetSettings,
     SourceInfo,
     load_group_indices,
@@ -107,7 +107,7 @@ def test_max_inplane_radius_limits_extent():
 
 def test_progressive_refine_recovers_from_tilted_seed():
     """A mildly tilted local neighbourhood should not diagonal-cut a large face."""
-    from cloudet.fit.picking import _progressive_refine_plane
+    from cloudet.core.picking import _progressive_refine_plane
     from cloudet.core.plane import Plane
 
     rng = np.random.default_rng(5)
@@ -200,7 +200,7 @@ def test_corner_click_covers_whole_face_without_diagonal_cut():
 @pytest.mark.parametrize("tilt_deg", [2.0, 10.0, 20.0])
 def test_accumulate_refit_recovers_whole_face_from_tilted_seed(tilt_deg):
     """One pass with a tilted seed yields a band; refitting recovers the face."""
-    from cloudet.fit.picking import _accumulate_with_refit, _select_candidates
+    from cloudet.core.picking import _accumulate_with_refit, _select_candidates
     from cloudet.core.plane import Plane
 
     rng = np.random.default_rng(7)
@@ -412,7 +412,7 @@ def test_settings_missing_file_defaults(tmp_path):
 
 def test_legacy_view_compute_backend_migrates_to_detection(tmp_path):
     """Old settings stored compute_backend under view; load into detection."""
-    from cloudet.project import ViewSettings
+    from cloudet.data.store import ViewSettings
 
     doc = {
         "version": 1,

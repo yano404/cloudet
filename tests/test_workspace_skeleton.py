@@ -14,9 +14,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QVBoxLayout, QWidget
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.registration import Scan, ScanSet
-from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
-from cloudet.registration.scans import save_scans
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER
+from cloudet.data.scans import save_scans
 from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.scans_panel import MultiScanPanel

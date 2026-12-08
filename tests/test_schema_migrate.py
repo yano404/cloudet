@@ -8,11 +8,11 @@ import numpy as np
 
 from cloudet.cli import build_migrate_parser, main
 from cloudet.core.plane import Plane
-from cloudet.fit.picking import PickParams
-from cloudet.project import SourceInfo, save_manifest
+from cloudet.core.picking import PickParams
+from cloudet.data.store import SourceInfo, save_manifest
 from support import save_group
 from support import read_project_json
-from cloudet.project.schema import (
+from cloudet.data.schema import (
     RECIPE_VERSION,
     migrate_geometry,
     migrate_group_doc,
@@ -21,7 +21,7 @@ from cloudet.project.schema import (
     plane_from_json,
     plane_to_json,
 )
-from cloudet.reduction import load_recipe, run_reduction, write_geometry_json, write_recipe_json
+from cloudet.measure.reduction_session import load_recipe, run_reduction, write_geometry_json, write_recipe_json
 
 
 def test_plane_json_roundtrip():

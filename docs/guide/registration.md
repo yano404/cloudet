@@ -292,7 +292,7 @@ findings (`error`, `warning`, `info`) for the app to show:
 | `single_scan_markers` | info | Markers measured by one scan only add no constraint. |
 
 ```python
-from cloudet.registration import load_markers, load_scans, check_markers
+from cloudet.register import load_markers, load_scans, check_markers
 
 scans, markers = load_scans("proj"), load_markers("proj")
 issues = check_markers(markers, scans)

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from cloudet.fit.mainplane import MainPlaneParams, label_components, extract_main_plane
+from cloudet.core.mainplane import MainPlaneParams, label_components, extract_main_plane
 from cloudet.core.plane import Plane
 
 

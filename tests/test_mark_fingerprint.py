@@ -10,7 +10,7 @@ from test_newgui import qapp  # noqa: F401 - fixtures
 
 
 def _other_window_saves_a_cone(root):
-    from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
     ms = load_markers(root)
     save_markers(root, MarkerSet(ms.observations + [Observation("b", "T7", (7.0, 7.0, 7.0))], sigma_mm=ms.sigma_mm))
@@ -18,7 +18,7 @@ def _other_window_saves_a_cone(root):
 
 def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_meanwhile(qapp, project, tmp_path,  # noqa: F811
                                                                                      monkeypatch):
-    from cloudet.registration import load_markers
+    from cloudet.data.markers import load_markers
     from cloudet.ui.errors import UserError
 
     root, _ = _cones_project(project, tmp_path)

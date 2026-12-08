@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
+from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 
 __all__ = ["FACE_COLOURS", "FaceD", "OverlapLook", "cylinder_review", "face_colour", "face_d_key", "face_key",
            "face_review", "look_at_overlap"]
@@ -49,7 +49,7 @@ def face_key(rec, params) -> tuple:
 
 def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = None) -> OverlapLook:
     """The ICP's points of the overlap ``rec`` (an EdgeRecord with its result) and their faces."""
-    from cloudet.registration.overlap_faces import FacesFound, cached_thinned_cloud, overlap_faces
+    from cloudet.register.overlap_faces import FacesFound, cached_thinned_cloud, overlap_faces
 
     T = np.asarray(rec.result.transform, float)
     key = face_key(rec, params)
@@ -83,8 +83,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     differences on the cylinder unrolled (:func:`cylinder_review`). ``placement``: "joint" (both scans as the
     solution ``T_reg`` places them) or "alone" (the source placed by this overlap's ICP onto the target as the
     solution places it). A curved face is not reviewed (ValueError)."""
-    from cloudet.registration.face_gap import CropCache, face_gap_project
-    from cloudet.registration.overlap_faces import named_faces
+    from cloudet.register.face_gap import CropCache, face_gap_project
+    from cloudet.register.overlap_faces import named_faces
 
     f = named_faces(look.found)[face_index]
     Tt, transforms = _placements(look, placement, T_reg)
@@ -109,8 +109,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
 def _radial_surface(X, p, a, *, cell_mm: float = 10.0, max_deg: float = 10.0, max_rms_mm: float = 0.3):
     """Whether each point's 10 mm cell is planar and faces out from the axis (p, a) within ``max_deg``: the
     cylinder's own points, not a wall or flange it meets (a plane's band keeps its points the same way)."""
-    from cloudet.registration.overlap import voxel_key
-    from cloudet.registration.overlap_faces import cell_planes
+    from cloudet.register.overlap import voxel_key
+    from cloudet.register.overlap_faces import cell_planes
 
     if not len(X):
         return np.zeros(0, bool)
@@ -129,8 +129,8 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: 
     radial difference ρ − r (the cylinder fitted to the ICP's points); the two scans compared as the old window
     compares scans on a face (:func:`cloudet.registration.face_gap.compare_scans`: d per 5 mm bin). The predicted
     1σ of a plane's Review is not given for a cylinder (its geometry is a plane's)."""
-    from cloudet.registration.face_gap import MIN_POINTS, Face, compare_scans, read_crop
-    from cloudet.registration.scans import scan_cloud_path
+    from cloudet.register.face_gap import MIN_POINTS, Face, compare_scans, read_crop
+    from cloudet.data.scans import scan_cloud_path
 
     Tt = transforms[look.target]
     R, t = Tt[:3, :3], Tt[:3, 3]
@@ -210,7 +210,7 @@ class FaceD:
     the face's normal as found (a cylinder: + outside) — the source's side, as the Review's d of the source."""
 
     def __init__(self, src, tgt, icp, found, k_all):
-        from cloudet.registration.overlap import voxel_key
+        from cloudet.register.overlap import voxel_key
 
         f = found.faces[k_all]
         on = found.points[found.labels == k_all]
@@ -275,8 +275,8 @@ def face_d_key(look, k_all: int, placement_M, voxel_mm: float) -> tuple:
 def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
     """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
     thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_d_key`)."""
-    from cloudet.registration.overlap_faces import cached_thinned_cloud, named_faces
-    from cloudet.registration.scans import load_scans
+    from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
+    from cloudet.data.scans import load_scans
 
     found = look.found
     shown = named_faces(found)

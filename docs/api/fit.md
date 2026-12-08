@@ -1,4 +1,4 @@
-# cloudet.fit
+# cloudet.core
 
 Click-to-fit plane extraction. All of these modules are GUI-independent.
 
@@ -12,7 +12,7 @@ Click-to-fit plane extraction. All of these modules are GUI-independent.
 ```python
 import numpy as np
 from cloudet.core import VoxelHashGrid, read_ply_xyz
-from cloudet.fit import MainPlaneParams, PickParams, extract_main_plane, pick_plane_region
+from cloudet.core import MainPlaneParams, PickParams, extract_main_plane, pick_plane_region
 
 points = read_ply_xyz("scan.ply")
 grid = VoxelHashGrid(points, cell_size=5.0)

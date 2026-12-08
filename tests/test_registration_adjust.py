@@ -5,17 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.registration import MarkerSet, Observation, Scan, ScanSet
-from cloudet.registration.adjust import PairEdge, adjust, point_to_plane_information
-from cloudet.registration.se3 import (
-    apply,
-    make_transform,
-    shift_information,
-    so3_exp,
-    so3_log,
-    translate,
-    twist_retract,
-)
+from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.register.adjust import PairEdge, adjust, point_to_plane_information
+from cloudet.core.se3 import apply, make_transform, shift_information, so3_exp, so3_log, translate, twist_retract
 
 # Survey-like magnitudes: thousands of mm from the origin.
 BASE = np.array([2500.0, -800.0, 3200.0])
@@ -428,7 +421,7 @@ def test_an_anisotropic_residual_reports_the_sigma_it_was_weighted_with():
 def test_scans_the_data_do_not_determine_are_named():
     """Not linked, or linked by collinear markers only (a rotation about their line is free): both raise
     UndeterminedScans naming the scans, which the caller may leave out."""
-    from cloudet.registration.adjust import UndeterminedScans
+    from cloudet.register.adjust import UndeterminedScans
 
     line = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (250.0, 0.0, 0.0)]
     square = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 100.0, 0.0), (0.0, 0.0, 100.0)]

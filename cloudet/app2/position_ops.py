@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from cloudet.objects.position_migration import migrate_positions, resolve_position
-from cloudet.objects.reference_points import load_reference_points, save_reference_points
-from cloudet.registration.polyworks_cones import source_file
-from cloudet.registration.scans import DevicePosition, ScanSet, load_scans, position_event, save_scans
+from cloudet.data.position_migration import migrate_positions, resolve_position
+from cloudet.register.reference_points import load_reference_points, save_reference_points
+from cloudet.data.cone_sources import source_file
+from cloudet.data.scans import DevicePosition, ScanSet, load_scans, position_event, save_scans
 
 
 def _file_name(observation):

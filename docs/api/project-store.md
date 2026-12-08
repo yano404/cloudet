@@ -1,1 +1,1 @@
-::: cloudet.project.store
+::: cloudet.data.store

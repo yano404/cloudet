@@ -5,17 +5,17 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.registration.propagate import (
+from cloudet.core.pose_uncertainty import (
     PlaneObservation,
     PoseCovariance,
     gap_pose_variance,
-    plane_fit_variance,
     plane_pair_gap,
     register_plane,
     scan_block,
 )
+from cloudet.core.plane_uncertainty import plane_fit_variance
 from support import merge_planes
-from cloudet.registration.se3 import apply, make_transform, so3_exp, twist_retract
+from cloudet.core.se3 import apply, make_transform, so3_exp, twist_retract
 
 
 def _spd(dim: int, scale: float, rng: np.random.Generator) -> np.ndarray:
@@ -253,10 +253,7 @@ def test_merge_monte_carlo_offset():
         offsets[i] = 0.5 * (o1 + o2)
     # Analytic merge is GLS not necessarily 0.5*(o1+o2) when pose vars differ.
     # Compare sigma of equal-weight mean against a equal-weight prediction.
-    from cloudet.registration.propagate import (
-        observation_offset_covariance,
-        register_plane as _rp,
-    )
+    from cloudet.core.pose_uncertainty import observation_offset_covariance, register_plane as _rp
 
     reg = [_rp(o, pose) for o in obs]
     Cobs = observation_offset_covariance(reg, pose, n_ref, include_cross=True)

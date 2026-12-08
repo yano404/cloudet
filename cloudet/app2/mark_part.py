@@ -12,21 +12,21 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
 )
 
-from cloudet.project.files import project_writer
+from cloudet.data.files import project_writer
 from cloudet.app2 import docks
 from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.mark_display import MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
-from cloudet.project import load_manifest, load_settings
-from cloudet.project.group_files import scan_group_docs
-from cloudet.project.layout import scan_dir
-from cloudet.registration.files import load_registration
-from cloudet.registration.markers import markers_path
-from cloudet.registration.multiscan import sticker_table
-from cloudet.registration.sticker_export import pending_export_message, pending_scans, save_pending_scans
-from cloudet.registration.scans import ScanSet, load_scans
+from cloudet.data.store import load_manifest, load_settings
+from cloudet.data.group_files import scan_group_docs
+from cloudet.data.layout import scan_dir
+from cloudet.data.registration_files import load_registration
+from cloudet.data.markers import markers_path
+from cloudet.mark.scan_projects import sticker_table
+from cloudet.mark.sticker_export import pending_export_message, pending_scans, save_pending_scans
+from cloudet.data.scans import ScanSet, load_scans
 from cloudet.ui.app_common import AppCommonMixin, InputGate
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.errors import UserError

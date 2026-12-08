@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from cloudet.reduction.frame import (
+from cloudet.measure.frame import (
     RigidFrame,
     aligned_axis_line,
     aligned_origin_point,
@@ -13,9 +13,9 @@ from cloudet.reduction.frame import (
     transform_record,
     with_aligned_copy,
 )
-from cloudet.reduction.geometry import Line
+from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
-from cloudet.reduction import ReductionSession
+from cloudet.measure.reduction_session import ReductionSession
 
 
 def test_rotation_x_axis_to_z():

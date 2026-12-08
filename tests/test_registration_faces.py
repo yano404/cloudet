@@ -8,13 +8,13 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.project.store import RegistrationParams
+from cloudet.data.store import RegistrationParams
 from support import save_group
 from support import read_project_json
-from cloudet.registration.faces import evaluate_faces, load_face_planes
-from cloudet.registration.multiscan import measure_dir
-from cloudet.registration.photogrammetry import match_project
-from cloudet.registration.run import EdgeSet, adjust_project
+from cloudet.measure.saved_faces import evaluate_faces, load_face_planes
+from cloudet.data.layout import measure_dir
+from cloudet.register.photo_matching import match_project
+from cloudet.register.run import EdgeSet, adjust_project
 
 import test_registration_photogrammetry as tp
 
@@ -127,7 +127,7 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
 
 
 def test_delta_from_gaps_recovers_delta_beside_known_variances():
-    from cloudet.registration.faces import delta_from_gaps
+    from cloudet.measure.saved_faces import delta_from_gaps
 
     rng = np.random.default_rng(0)
     v0 = rng.uniform(0.02, 0.08, 2000) ** 2                    # pose + noise, 20-80 um, known per pair
@@ -154,7 +154,7 @@ def _bumpy_face(rng, delta, *, grid=3, n=9000, noise=0.03, tilt=(0.0, 0.0), size
 
 
 def _face_plane_of(pts, noise=0.03):
-    from cloudet.registration.faces import FacePlane
+    from cloudet.measure.saved_faces import FacePlane
 
     c = pts.mean(axis=0)
     _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
@@ -168,7 +168,7 @@ def _face_plane_of(pts, noise=0.03):
 
 
 def test_region_offsets_measure_the_surface_error_at_the_region_scale():
-    from cloudet.registration.faces import region_offsets
+    from cloudet.measure.saved_faces import region_offsets
 
     rng = np.random.default_rng(1)
     scat, noise = [], []
@@ -190,7 +190,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     scans a, b and c (each scan's fit of a face off by N(0, delta_faces)
     along the normal), and 20 faces seen by scan a only whose regions are
     off by N(0, delta_regions)."""
-    from cloudet.registration.se3 import apply
+    from cloudet.core.se3 import apply
 
     root, _truth = tp._project(tmp_path)
     adjust_project(root, PARAMS, EdgeSet())
@@ -211,7 +211,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
         gid[sid] += 1
 
     def frame(rng):
-        from cloudet.registration.se3 import so3_exp
+        from cloudet.core.se3 import so3_exp
 
         R = so3_exp(rng.normal(size=3))
         return R, rng.uniform(200, 1800, 3)
@@ -229,7 +229,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
 
 
 def test_delta_is_measured_from_faces_in_several_scans_and_from_regions(tmp_path):
-    from cloudet.registration.faces import estimate_delta
+    from cloudet.measure.saved_faces import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08)
     est = estimate_delta(root, max_gap_mm=3.0)
@@ -258,13 +258,14 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     """An ICP edge between a and b aligns their overlapping faces, so in the
     registration their gaps are residuals; surface error comes from the adjustment
     without the a–b edge (with it, surface error is too small)."""
-    import cloudet.registration.faces as faces_mod
-    import cloudet.registration.inputs as inputs_mod
-    import cloudet.registration.run as run_mod
-    from cloudet.registration.faces import estimate_delta
-    from cloudet.registration.icp import IcpResult
-    from cloudet.registration.run import EdgeRecord, load_transforms
-    from cloudet.registration.se3 import make_transform, so3_exp
+    import cloudet.measure.saved_faces as faces_mod
+    import cloudet.register.adjustment_inputs as inputs_mod
+    import cloudet.register.run as run_mod
+    from cloudet.measure.saved_faces import estimate_delta
+    from cloudet.register.icp import IcpResult
+    from cloudet.register.run import EdgeRecord
+    from cloudet.data.registration_files import load_transforms
+    from cloudet.core.se3 import make_transform, so3_exp
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
     params = replace(PARAMS, icp_shared_sigma_mm=0.0)
@@ -302,7 +303,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
 
 
 def test_regions_need_the_faces_own_inliers_and_the_delta_sigma_is_continuous(tmp_path):
-    from cloudet.registration.faces import estimate_delta
+    from cloudet.measure.saved_faces import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
     f = next((root / "measure" / "a" / "groups").glob("group_*.json"), None) or next(
@@ -322,11 +323,11 @@ def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjus
     share is not given and the report says why."""
     import importlib
 
-    import cloudet.registration.inputs as inputs_mod
-    import cloudet.registration.run as run_mod
+    import cloudet.register.adjustment_inputs as inputs_mod
+    import cloudet.register.run as run_mod
 
     root = _project(tmp_path, photo=True)
-    adjust_mod = importlib.import_module("cloudet.registration.adjust")
+    adjust_mod = importlib.import_module("cloudet.register.adjust")
 
     def no_adjust(*a, **k):
         raise AssertionError("evaluate-faces must not adjust")

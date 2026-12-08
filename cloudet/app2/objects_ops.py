@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.objects.model import Face, Obj, Objects, Source, load_objects, now, save_objects
-from cloudet.project.name_rules import NameMatch
+from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, now, save_objects
+from cloudet.data.name_rules import NameMatch
 
 __all__ = ["OPS", "apply_marker_rows", "edit_objects", "marker_rows", "proposal_flag", "proposal_text"]
 
@@ -82,7 +82,7 @@ def marker_rows(rules, names, objects):
 
 def apply_marker_rows(root, rows, *, at=None):
     """Fill only still-empty rows with the destinations accepted in the preview."""
-    from cloudet.registration.photogrammetry import load_photogrammetry
+    from cloudet.data.photogrammetry import load_photogrammetry
 
     photo = load_photogrammetry(root)
     known = {p.name for p in photo.points} if photo else set()
@@ -130,7 +130,7 @@ def apply_marker_rows(root, rows, *, at=None):
 
 def save_mark_assignments(root, marks, before, assignments, *, at=None):
     """Save changes to the Mark sources of these planes, preserving all other sources."""
-    from cloudet.objects.assign import assign_mark_faces
+    from cloudet.measure.assign import assign_mark_faces
 
     objs = load_objects(root) or Objects()
     if assign_mark_faces(objs, marks).given != before:
@@ -161,7 +161,7 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
     elif op == "rename face":
         objs.rename_face(target, value, at=at)
     elif op == "move photo":
-        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.data.photogrammetry import load_photogrammetry
 
         names = (target,) if isinstance(target, str) else target
         photo = load_photogrammetry(root)
@@ -171,9 +171,9 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
     elif op == "move face":
         objs.move_face(target, value, at=at)
     elif op in ("apply split", "reject split"):
-        from cloudet.objects.plane_levels import level_proposals
-        from cloudet.project.store import load_settings
-        from cloudet.registration.photogrammetry import load_photogrammetry
+        from cloudet.measure.plane_levels import level_proposals
+        from cloudet.data.store import load_settings
+        from cloudet.data.photogrammetry import load_photogrammetry
 
         points = load_photogrammetry(root)
         photo = {p.name: p.xyz for p in points.points} if points is not None else {}

@@ -5,14 +5,18 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.objects.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
-from cloudet.project.store import PositionRegistrationParams, RegistrationParams
-from cloudet.registration.adjust import PairEdge, adjust
-from cloudet.registration.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.registration.polyworks_cones import (apply_mappings, propose_polyworks_mappings, read_polyworks_cones,
-                                                 resolve_position_cones)
-from cloudet.registration.results import RegistrationResult, registration_doc, save_registration
-from cloudet.registration.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
+from cloudet.data.store import PositionRegistrationParams, RegistrationParams
+from cloudet.register.adjust import PairEdge, adjust
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.register.polyworks_cones import (
+    apply_mappings,
+    propose_polyworks_mappings,
+    read_polyworks_cones,
+    resolve_position_cones,
+)
+from cloudet.register.results import RegistrationResult, registration_doc, save_registration
+from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 
 
 def test_two_scans_share_one_free_pose_and_its_covariance(tmp_path):
@@ -90,7 +94,7 @@ def test_m1_estimates_only_eligible_cone_shift_and_marginalises_it(tmp_path):
     p = PositionRegistrationParams(cone_position_shifts=True, variance_components=False)
     (tmp_path / "registration").mkdir()
     save_registration(tmp_path, RegistrationResult(m1, p, {}))
-    from cloudet.registration.files import load_registration
+    from cloudet.data.registration_files import load_registration
 
     doc = load_registration(tmp_path)
     assert doc["params"]["cone_position_shifts"]

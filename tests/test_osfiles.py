@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.project.osfiles import glob_files, is_os_junk, list_dir
+from cloudet.data.osfiles import glob_files, is_os_junk, list_dir
 
 APPLEDOUBLE = b"\x00\x05\x16\x07" + b"\x00" * 4092  # what macOS writes as ._<name> on exFAT
 
@@ -52,7 +52,7 @@ def test_list_dir_and_glob_skip_junk(tmp_path):
 
 
 def test_adding_scans_from_a_folder_skips_appledouble_clouds(tmp_path):
-    from cloudet.registration.multiscan import ply_files_in
+    from cloudet.mark.scan_projects import ply_files_in
 
     xyz = np.zeros((3, 3), dtype=np.float32)
     for k in (1, 2, 10):
@@ -66,7 +66,7 @@ def _group_doc(gid: int) -> dict:
 
 
 def test_group_readers_ignore_junk(tmp_path):
-    from cloudet.project.group_files import scan_group_docs
+    from cloudet.data.group_files import scan_group_docs
 
     g = tmp_path / "groups"
     g.mkdir()
@@ -78,8 +78,8 @@ def test_group_readers_ignore_junk(tmp_path):
 
 
 def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
-    from cloudet.project.group_files import parse_name
-    from cloudet.project.store import load_group_indices
+    from cloudet.data.group_files import parse_name
+    from cloudet.data.store import load_group_indices
     from support import save_group
 
     pts = np.zeros((4, 3))
@@ -96,7 +96,7 @@ def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
 
 
 def test_store_listings_ignore_junk(tmp_path):
-    from cloudet.project.group_files import scan_group_files
+    from cloudet.data.group_files import scan_group_files
 
     g = tmp_path / "groups"
     g.mkdir()
@@ -108,7 +108,7 @@ def test_store_listings_ignore_junk(tmp_path):
 
 
 def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
-    from cloudet.registration.multiscan import import_single_project
+    from cloudet.mark.scan_projects import import_single_project
 
     src = tmp_path / "single"
     (src / "groups").mkdir(parents=True)
@@ -125,7 +125,7 @@ def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
 
 
 def test_legacy_cache_cleanup_leaves_junk_alone(tmp_path):
-    from cloudet.project.spatial_cache import _remove_legacy_zips
+    from cloudet.data.spatial_cache import _remove_legacy_zips
 
     c = tmp_path / "cache"
     c.mkdir()

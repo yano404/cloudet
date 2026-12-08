@@ -6,10 +6,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.registration import adjust
-from cloudet.registration.adjust import PairEdge
+from cloudet.register.adjust import adjust
+from cloudet.register.adjust import PairEdge
 from support import edge_prediction_test
-from cloudet.registration.se3 import translate
+from cloudet.core.se3 import translate
 from test_registration_photogrammetry import _photo
 from test_registration_reference import _case
 

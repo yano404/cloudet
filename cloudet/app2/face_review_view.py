@@ -89,7 +89,7 @@ class FaceReviewView(QWidget):
 
     def what(self) -> str:
         """What the Review shows, for its dock's title: "face A of 8–11"."""
-        from cloudet.registration.overlap_faces import LABELS
+        from cloudet.register.overlap_faces import LABELS
 
         if self.look is None:
             return ""
@@ -97,8 +97,8 @@ class FaceReviewView(QWidget):
                 f"{self.look.target.replace('scan_', '')}")
 
     def show_review(self, look, face_index: int, placement: str, face, gaps, solution: str, to_world) -> None:
-        from cloudet.registration.face_gap import legend_entries
-        from cloudet.registration.overlap_faces import LABELS, face_hint, named_faces
+        from cloudet.register.face_gap import legend_entries
+        from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
         self.face_index, self.placement, self.look = face_index, placement, look
         self.current = True

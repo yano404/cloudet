@@ -1,1 +1,1 @@
-::: cloudet.project.schema
+::: cloudet.data.schema

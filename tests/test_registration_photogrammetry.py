@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cloudet.registration.photogrammetry import (
+from cloudet.data.photogrammetry import (
     PhotoPoint,
     PhotoSet,
     describe_photogrammetry,
@@ -188,15 +188,9 @@ def test_the_delivered_file_reads_as_it_is():
 
 # ---------------------------------------------------------------- matching to the LLP stickers
 
-from cloudet.registration.photogrammetry import (  # noqa: E402
-    Similarity,
-    llp_sticker_points,
-    load_matches,
-    match_auto,
-    match_from_pairs,
-    save_matches,
-)
-from cloudet.registration.se3 import so3_exp  # noqa: E402
+from cloudet.data.photogrammetry import Similarity, load_matches, save_matches
+from cloudet.register.photo_matching import llp_sticker_points, match_auto, match_from_pairs
+from cloudet.core.se3 import so3_exp  # noqa: E402
 
 
 def _layout(rng, n=150):
@@ -340,8 +334,8 @@ def test_near_limit_pairs_and_points_are_warned():
 
 
 def test_llp_points_are_the_stickers_in_the_common_frame_one_per_name():
-    from cloudet.registration.markers import MarkerSet, Observation
-    from cloudet.registration.se3 import make_transform
+    from cloudet.data.markers import MarkerSet, Observation
+    from cloudet.core.se3 import make_transform
 
     T = {"a": np.eye(4), "b": make_transform(so3_exp([0.0, 0.0, 0.1]), [10.0, 0.0, 0.0])}
     xb = np.linalg.inv(T["b"]) @ np.array([1.0, 2.0, 3.0, 1.0])
@@ -359,10 +353,11 @@ def test_llp_points_are_the_stickers_in_the_common_frame_one_per_name():
 
 # ---------------------------------------------------------------- the joint adjustment
 
-from cloudet.registration import Scan, ScanSet, adjust  # noqa: E402
-from cloudet.registration.adjust import PhotoObservations  # noqa: E402
-from cloudet.registration.markers import MarkerSet, Observation  # noqa: E402
-from cloudet.registration.se3 import apply, make_transform  # noqa: E402
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.register.adjust import adjust  # noqa: E402
+from cloudet.register.adjust import PhotoObservations  # noqa: E402
+from cloudet.data.markers import MarkerSet, Observation  # noqa: E402
+from cloudet.core.se3 import apply, make_transform  # noqa: E402
 
 TRUE_POSES = {
     "a": np.eye(4),
@@ -429,7 +424,7 @@ def test_photogrammetry_ties_scans_whose_stickers_no_other_scan_sees():
         assert np.all(err < 3.5 * np.asarray(sd)), (s, err, sd)
     ph = with_p.photogrammetry
     assert abs(ph.similarity.scale - TRUE_PHOTO.scale) < 3.5 * TRUE_PHOTO.scale * ph.scale_std
-    from cloudet.registration.se3 import so3_log
+    from cloudet.core.se3 import so3_log
 
     angle = np.linalg.norm(so3_log(ph.similarity.rotation @ TRUE_PHOTO.rotation.T))
     assert angle < 3.5 * ph.rotation_std_rad
@@ -501,11 +496,11 @@ def test_photogrammetry_points_of_unknown_stickers_are_left_out():
 
 from dataclasses import replace  # noqa: E402
 
-from cloudet.project.store import RegistrationParams  # noqa: E402
-from cloudet.registration import save_markers  # noqa: E402
-from cloudet.registration.photogrammetry import match_project  # noqa: E402
-from cloudet.registration.run import EdgeSet, adjust_project, load_registration  # noqa: E402
-from cloudet.registration.scans import save_scans  # noqa: E402
+from cloudet.data.store import RegistrationParams  # noqa: E402
+from cloudet.data.markers import save_markers  # noqa: E402
+from cloudet.register.photo_matching import match_project  # noqa: E402
+from cloudet.register.run import EdgeSet, adjust_project, load_registration  # noqa: E402
+from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 
 PARAMS = RegistrationParams(variance_components=False)
@@ -617,7 +612,7 @@ def test_photogrammetry_with_no_point_on_an_observed_sticker_is_said(tmp_path):
 
 
 def load_markers_(root):
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.markers import load_markers
 
     return load_markers(root)
 
@@ -685,7 +680,7 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
     """D71: Cov(pose, photogrammetry point) from the solution equals (dx/dy) · C, here checked against the
     adjustment solved again with one coordinate moved (finite differences), in the frame of the result
     (the photogrammetry frame, or a fixed scan's)."""
-    from cloudet.registration.se3 import skew
+    from cloudet.core.se3 import skew
 
     scans, markers, names, xyz = _network()
     sigma = 0.1
@@ -714,8 +709,8 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
 def test_a_detectors_photogrammetry_points_can_be_left_out_of_adjust(tmp_path):
     """D88: photogrammetry_exclude ("ZBOX,ZFR") leaves those detectors' points out of the adjustment's
     observations; empty: all used. The group of a point is its name's head less its face letter."""
-    from cloudet.project.store import RegistrationParams
-    from cloudet.registration.photogrammetry import excluded_groups, photo_group
+    from cloudet.data.store import RegistrationParams
+    from cloudet.register.photo_matching import excluded_groups, photo_group
 
     assert photo_group("ZBOXU11") == "ZBOX" and photo_group("ZBL1D21") == "ZBL1" and photo_group("ZFRD18") == "ZFR"
     assert photo_group("odd") == "odd"
@@ -724,10 +719,18 @@ def test_a_detectors_photogrammetry_points_can_be_left_out_of_adjust(tmp_path):
 
 
 def test_photogrammetry_observations_leave_out_the_excluded_detectors(tmp_path):
-    from cloudet.project.store import RegistrationParams
-    from cloudet.registration.markers import MarkerSet, Observation
-    from cloudet.registration.photogrammetry import (MatchPair, MatchResult, PhotoPoint, PhotoSet, Similarity,
-                                                     photogrammetry_observations, save_matches, save_photogrammetry)
+    from cloudet.data.store import RegistrationParams
+    from cloudet.data.markers import MarkerSet, Observation
+    from cloudet.data.photogrammetry import (
+        MatchPair,
+        MatchResult,
+        PhotoPoint,
+        PhotoSet,
+        Similarity,
+        save_matches,
+        save_photogrammetry,
+    )
+    from cloudet.register.photo_matching import photogrammetry_observations
 
     names = ["ZAAL11", "ZAAL12", "ZBBU11", "ZBBU12"]
     pts = [PhotoPoint(n, (float(i), 0.0, 0.0), sigma_mm=0.1) for i, n in enumerate(names)]

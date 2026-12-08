@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHeaderView, QLabel, QListWidget,
                                QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
-from cloudet.registration.polyworks_cones import apply_mappings, read_polyworks_cones
+from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
 
 
 class PolyWorksDialog(QDialog):

@@ -6,9 +6,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.reduction.multiscan import MultiScanModel, PhotoFace
-from cloudet.registration.faces import FacePlane
-from cloudet.registration.propagate import PoseCovariance
+from cloudet.measure.multiscan import MultiScanModel, PhotoFace
+from cloudet.measure.saved_faces import FacePlane
+from cloudet.core.pose_uncertainty import PoseCovariance
 
 
 def _spd(rng, n, scale):

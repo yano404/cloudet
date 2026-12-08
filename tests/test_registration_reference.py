@@ -8,10 +8,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.registration import adjust
-from cloudet.registration.adjust import PairEdge
-from cloudet.registration.markers import MarkerSet
-from cloudet.registration.se3 import skew
+from cloudet.register.adjust import adjust
+from cloudet.register.adjust import PairEdge
+from cloudet.data.markers import MarkerSet
+from cloudet.core.se3 import skew
 from test_registration_photogrammetry import TRUE_PHOTO, TRUE_POSES, _network, _photo
 
 
@@ -173,13 +173,18 @@ def test_an_observation_nothing_else_checks_is_not_tested():
 # ---------------------------------------------------------------- in a project
 
 
-from cloudet.project.store import RegistrationParams  # noqa: E402
-from cloudet.registration import save_markers  # noqa: E402
-from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, match_project, save_photogrammetry  # noqa: E402
-from cloudet.registration.run import (  # noqa: E402
-    EdgeSet, adjust_project, in_use, load_registration, photogrammetry_reference_problem,
+from cloudet.data.store import RegistrationParams  # noqa: E402
+from cloudet.data.markers import save_markers  # noqa: E402
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.register.photo_matching import match_project  # noqa: E402
+from cloudet.register.run import (
+    EdgeSet,
+    adjust_project,
+    in_use,
+    load_registration,
+    photogrammetry_reference_problem,
 )
-from cloudet.registration.scans import save_scans  # noqa: E402
+from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 
 HELD = RegistrationParams(variance_components=False, photogrammetry_fixed_scale=True)
@@ -213,8 +218,9 @@ def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_resul
         rel = [np.linalg.inv(a.transforms[s1]) @ a.transforms[s2] for a in (by_scan, by_photo)]
         np.testing.assert_allclose(rel[1], rel[0], atol=1e-4)
     # the stickers now sit on the photogrammetry's coordinates
-    pts = {p.name: np.asarray(p.xyz) for p in __import__("cloudet.registration.photogrammetry", fromlist=["x"])
-           .load_photogrammetry(root).points}
+    from cloudet.data.photogrammetry import load_photogrammetry
+
+    pts = {p.name: np.asarray(p.xyz) for p in load_photogrammetry(root).points}
     for p in doc["photogrammetry"]["points"][:5]:
         assert np.linalg.norm(np.asarray(doc["markers"][p["marker"]]) - pts[p["name"]]) < 1.0
     assert in_use(root, RegistrationParams())[0].reference == "photogrammetry"
@@ -252,8 +258,8 @@ def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_
 
 def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.project.store import load_settings, save_settings
-    from cloudet.registration.photogrammetry import load_photogrammetry
+    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.photogrammetry import load_photogrammetry
 
     root = _project(tmp_path)
     pts = load_photogrammetry(root)
@@ -288,7 +294,7 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     """Without variance components the exact check is the update formula Adjust saved; with them it
     re-estimates the factors without the observation. Saved with the adjustment's id: another
     adjustment does not read it."""
-    from cloudet.registration.run import leave_one_out, load_leave_one_out
+    from cloudet.register.run import leave_one_out, load_leave_one_out
 
     root = _project(tmp_path)
     adjust_project(root, HELD, EdgeSet())
@@ -308,7 +314,7 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     new = load_registration(root)
     assert load_leave_one_out(root, new) is None  # it was the other adjustment's
     # shown as old (v2.3 E): its judgements marked stale, the adjustment's own quick test beside
-    from cloudet.registration import tables
+    from cloudet.register import tables
 
     old = load_leave_one_out(root, new, old=True)
     assert old["stale"] and old["adjustment_id"] == doc["adjustment_id"] != new["adjustment_id"]
@@ -332,7 +338,7 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
 def test_an_anisotropic_photogrammetry_weighs_along_its_own_axes_whatever_its_frame():
     """The photogrammetry frame turned (points and covariance alike) changes nothing: the weight is
     turned into the common frame with the points (before, the relative positions moved by 56 µm)."""
-    from cloudet.registration.se3 import so3_exp
+    from cloudet.core.se3 import so3_exp
 
     scans, markers, names, xyz, edges = _case()
     k = len(names)
@@ -390,8 +396,8 @@ def test_marker_residuals_are_given_in_the_photogrammetry_frame_there():
 def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
     """Check adjusts the adjustment in use again: markers or matches changed since (a pair excluded,
     a marker moved) would judge other data under its id. Nothing is saved; Adjust again."""
-    from cloudet.registration import load_markers
-    from cloudet.registration.run import leave_one_out, leave_one_out_path
+    from cloudet.data.markers import load_markers
+    from cloudet.register.run import leave_one_out, leave_one_out_path
 
     root = _project(tmp_path)
     adjust_project(root, HELD, EdgeSet())
@@ -406,7 +412,7 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
 
 
 def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_path):
-    from cloudet.registration.run import leave_one_out, leave_one_out_path
+    from cloudet.register.run import leave_one_out, leave_one_out_path
 
     root = _project(tmp_path)
     adjust_project(root, HELD, EdgeSet())
@@ -440,8 +446,8 @@ def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):
 def test_a_photogrammetry_matched_again_in_another_frame_starts_from_the_new_matching(tmp_path):
     """Re-imported in another frame and matched again: the photogrammetry frame starts from the new
     matching (not the old adjustment's similarity), so the scans are solved near their exported frames."""
-    from cloudet.registration.photogrammetry import load_photogrammetry
-    from cloudet.registration.se3 import so3_exp
+    from cloudet.data.photogrammetry import load_photogrammetry
+    from cloudet.core.se3 import so3_exp
 
     root = _project(tmp_path)
     photo = replace(HELD, reference="photogrammetry")
@@ -459,7 +465,7 @@ def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
     cones each weighed ≠ 1): the photogrammetry points, the stickers no other scan sees (predicted by
     their point, its weight scaled) and the cones. Pinned at the refactor of the observations
     (decisions D56): a weight scale left out or a point's covariance not turned changes them."""
-    from cloudet.registration.run import leave_one_out
+    from cloudet.register.run import leave_one_out
 
     root = _project(tmp_path)
     vc = replace(HELD, variance_components=True)
@@ -479,7 +485,7 @@ def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
 def test_the_exact_check_turns_an_anisotropic_point_into_the_common_frame(tmp_path):
     """The same with each photogrammetry point's σ different along its axes (as the delivered CSV): its
     covariance must be turned into the common frame where it is compared (pinned, D56)."""
-    from cloudet.registration.run import leave_one_out
+    from cloudet.register.run import leave_one_out
 
     root = _project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     vc = replace(HELD, variance_components=True)

@@ -13,8 +13,8 @@ from typing import Mapping
 import numpy as np
 
 from cloudet.core.plane import mad_sigma
-from cloudet.fit.pipeline import residual_cylinder_map, residual_uv_map
-from cloudet.project.schema import cylinder_from_json, plane_from_json
+from cloudet.core.pipeline import residual_cylinder_map, residual_uv_map
+from cloudet.data.schema import cylinder_from_json, plane_from_json
 
 __all__ = ["cylinder_uv_data", "plane_uv_data", "residual_hist_from_r"]
 

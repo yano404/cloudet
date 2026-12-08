@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.project.store import RegistrationParams, load_settings, save_settings
-from cloudet.registration import Scan, ScanSet, save_scans
-from cloudet.registration.run import estimate_overlap, voxel_downsample
-from cloudet.registration.se3 import apply, make_transform, so3_exp
+from cloudet.data.store import RegistrationParams, load_settings, save_settings
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.register.run import estimate_overlap, voxel_downsample
+from cloudet.core.se3 import apply, make_transform, so3_exp
 
 
 def test_voxel_downsample_averages_each_cube():
@@ -79,16 +79,10 @@ def test_the_old_hold_sticker_sigma_setting_holds_both_parts(tmp_path, held):
 
 pytest.importorskip("open3d")
 
-from cloudet.registration import edges as edges_mod  # noqa: E402
-from cloudet.registration import run as run_mod  # noqa: E402
-from cloudet.registration.run import (  # noqa: E402
-    adjust_project,
-    compute_edges,
-    load_edges,
-    load_registration,
-    load_transforms,
-    transforms_path,
-)
+from cloudet.register import overlaps as edges_mod  # noqa: E402
+from cloudet.register import run as run_mod  # noqa: E402
+from cloudet.register.run import adjust_project, compute_edges, load_edges, load_registration
+from cloudet.data.registration_files import load_transforms, transforms_path
 from support import read_project_json
 
 TRUE = {
@@ -204,7 +198,7 @@ def test_os_files_in_the_registration_folders_change_nothing(project, tmp_path):
     """exFAT on macOS: ._<name> beside every file, .DS_Store in every folder."""
     import shutil
 
-    from cloudet.registration.scans import load_scans
+    from cloudet.data.scans import load_scans
 
     root, _ = project
     copy = tmp_path / "copy"
@@ -254,7 +248,7 @@ def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project,
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
     index.write_text(json.dumps(doc))
-    from cloudet.registration.edge_cache import edge_freshness
+    from cloudet.register.overlap_cache import edge_freshness
 
     assert not edge_freshness(copy, PARAMS).stale
     moved = tmp_path / "moved"
@@ -292,7 +286,7 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
     from dataclasses import replace
 
     from cloudet.cli import main
-    from cloudet.project.store import CloudetSettings
+    from cloudet.data.store import CloudetSettings
 
     root, _ = project
     save_settings(root, CloudetSettings(registration=PARAMS))
@@ -308,7 +302,7 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
 
 def test_cli_leaves_kinds_and_undetermined_scans_out_and_restores_the_previous(project, tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.project.store import CloudetSettings
+    from cloudet.data.store import CloudetSettings
 
     root = _with_stickers(project, tmp_path)
     _stickers_of(root, lambda o: o.scan != "c")
@@ -338,7 +332,7 @@ def test_edges_left_after_a_cancelled_run_are_stale(project, tmp_path):
     import shutil
 
     from cloudet.core.plyio import read_ply_xyz
-    from cloudet.registration.edge_cache import edge_freshness
+    from cloudet.register.overlap_cache import edge_freshness
 
     root = tmp_path / "copy"
     shutil.copytree(project[0], root)
@@ -360,7 +354,7 @@ def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(pr
 
     from cloudet.cli import main
     from cloudet.core.plyio import read_ply_xyz
-    from cloudet.project.store import CloudetSettings
+    from cloudet.data.store import CloudetSettings
 
     root = tmp_path / "copy"
     shutil.copytree(project[0], root)
@@ -396,7 +390,7 @@ def _with_stickers(project, tmp_path):
     along each sticker's normal and 0.4 mm in its face."""
     import shutil
 
-    from cloudet.registration.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     root = tmp_path / "proj"
     shutil.copytree(project[0], root)
@@ -436,7 +430,7 @@ def test_sticker_sigmas_written_by_an_older_export_do_not_override_the_settings(
     source of their noise: those values are dropped on reading."""
     from dataclasses import replace
 
-    from cloudet.registration.markers import load_markers
+    from cloudet.data.markers import load_markers
 
     root = _with_stickers(project, tmp_path)
     path = root / "registration" / "markers.json"
@@ -469,7 +463,7 @@ def test_each_part_of_the_sticker_noise_is_held_or_estimated(project, tmp_path, 
 
 def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.project.store import CloudetSettings
+    from cloudet.data.store import CloudetSettings
 
     root = _with_stickers(project, tmp_path)
     save_settings(root, CloudetSettings(registration=PARAMS))
@@ -504,7 +498,7 @@ def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path)
 
 
 def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
-    from cloudet.registration.run import load_registration, save_registration
+    from cloudet.register.run import load_registration, save_registration
 
     root = _with_stickers(project, tmp_path)
     main_res = adjust_project(root, PARAMS, project[1])
@@ -535,7 +529,7 @@ def _stickers_of(root, keep):
     """Keep only the sticker observations ``keep(obs)`` says to."""
     from dataclasses import replace
 
-    from cloudet.registration.markers import load_markers, save_markers
+    from cloudet.data.markers import load_markers, save_markers
 
     ms = load_markers(root)
     save_markers(root, replace(ms, observations=[o for o in ms.observations if keep(o)]))
@@ -561,7 +555,7 @@ def test_kinds_of_observation_left_out_are_not_used_nor_reported(project, tmp_pa
 def test_scans_the_kinds_used_leave_undetermined_are_named_and_can_be_left_out(project, tmp_path):
     from dataclasses import replace
 
-    from cloudet.registration.run import UndeterminedScans
+    from cloudet.register.run import UndeterminedScans
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     _stickers_of(root, lambda o: o.scan != "c")  # c is linked by its edges only
@@ -594,7 +588,7 @@ def _unadjusted(root):
 
 
 def _ids(root):
-    from cloudet.registration.run import load_previous
+    from cloudet.register.run import load_previous
 
     cur, prev = load_registration(root), load_previous(root)
     return (cur or {}).get("adjustment_id"), (prev or {}).get("adjustment_id")
@@ -603,7 +597,7 @@ def _ids(root):
 def test_adjust_keeps_the_one_before_and_restore_swaps_them(project, tmp_path):
     from dataclasses import replace
 
-    from cloudet.registration.run import has_previous, previous_dir, restore_previous
+    from cloudet.register.run import has_previous, previous_dir, restore_previous
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -629,7 +623,7 @@ def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     import shutil
     from dataclasses import replace
 
-    from cloudet.registration import results as r
+    from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -679,8 +673,8 @@ class _Faults:
     def __init__(self, monkeypatch, at=0):
         import types
 
-        from cloudet.project import records
-        from cloudet.registration import results as r
+        from cloudet.data import records
+        from cloudet.register import results as r
 
         self.n, self.at = 0, at
         for mod_name, names in (("os", ("replace", "rename")), ("shutil", ("copy2", "rmtree")), ("np", ("savez",))):
@@ -708,7 +702,7 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
     import shutil
     from dataclasses import replace
 
-    from cloudet.registration import results as r
+    from cloudet.register import results as r
 
     base = _unadjusted(_with_stickers(project, tmp_path / "base"))
     adjust_project(base, PARAMS, project[1])
@@ -756,7 +750,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
     staged copy, told by transforms.json's content."""
     import json as _json
 
-    from cloudet.registration import results as r
+    from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -766,7 +760,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
     (reg / "transforms.json").write_text(_json.dumps(doc))
     cov_before = (reg / "covariance.npz").read_bytes()
     t_before = (reg / "transforms.json").read_bytes()
-    from cloudet.project import records
+    from cloudet.data import records
 
     real = records.write_json_atomic
     monkeypatch.setattr(records, "write_json_atomic",
@@ -784,7 +778,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
 def test_a_damaged_copy_is_never_installed(project, tmp_path):
     """A staged copy whose files do not match its record (a power cut on exFAT) is dropped, the set in use
     untouched; a damaged previous one is not restored."""
-    from cloudet.registration import results as r
+    from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -810,7 +804,7 @@ def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     import time as _time
     from dataclasses import replace
 
-    from cloudet.registration import results as r
+    from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
@@ -826,7 +820,7 @@ def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, 
     settings of now: with the edges off there, dropping one changes nothing."""
     from dataclasses import replace
 
-    from cloudet.registration.faces import _edge_pairs, _pose_without
+    from cloudet.measure.saved_faces import _edge_pairs, _pose_without
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     used = adjust_project(root, replace(PARAMS, use_edges=False), project[1]).adjustment
@@ -844,9 +838,14 @@ def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, 
 
 
 def test_the_record_of_overlaps_left_out_is_read_back_and_refuses_what_it_cannot_keep(tmp_path):
-    from cloudet.registration.edge_exclusions import (
-        add_edge_exclusion, exclusions_path, load_edge_exclusions, parse_pair, remove_edge_exclusion,
-        save_edge_exclusions, temporary_exclusions,
+    from cloudet.data.overlap_exclusions import (
+        add_edge_exclusion,
+        exclusions_path,
+        load_edge_exclusions,
+        parse_pair,
+        remove_edge_exclusion,
+        save_edge_exclusions,
+        temporary_exclusions,
     )
 
     assert load_edge_exclusions(tmp_path) == []
@@ -881,10 +880,10 @@ def test_the_record_of_overlaps_left_out_is_read_back_and_refuses_what_it_cannot
 
 
 def test_adjust_and_check_leave_a_recorded_overlap_out_and_computing_the_icp_again_keeps_it_out(project, tmp_path):
-    from cloudet.project.store import CloudetSettings
-    from cloudet.registration.edge_exclusions import add_edge_exclusion, exclusions_path
-    from cloudet.registration.files import edges_dir
-    from cloudet.registration.run import leave_one_out
+    from cloudet.data.store import CloudetSettings
+    from cloudet.data.overlap_exclusions import add_edge_exclusion, exclusions_path
+    from cloudet.data.registration_files import edges_dir
+    from cloudet.register.run import leave_one_out
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     save_settings(root, CloudetSettings(registration=PARAMS))
@@ -910,8 +909,8 @@ def test_adjust_and_check_leave_a_recorded_overlap_out_and_computing_the_icp_aga
 
 
 def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_record_of_now(project, tmp_path):
-    from cloudet.registration.edge_exclusions import add_edge_exclusion, temporary_exclusions
-    from cloudet.registration.run import edge_exclusions_in_use, leave_one_out
+    from cloudet.data.overlap_exclusions import add_edge_exclusion, temporary_exclusions
+    from cloudet.register.run import edge_exclusions_in_use, leave_one_out
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     once = adjust_project(root, PARAMS, exclude_edges=temporary_exclusions([("b", "c")]))  # this run only
@@ -924,8 +923,8 @@ def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_recor
 
 def test_cli_records_lists_and_removes_overlaps_left_out_and_leaves_one_out_for_a_run(project, tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.project.store import CloudetSettings
-    from cloudet.registration.edge_exclusions import load_edge_exclusions
+    from cloudet.data.store import CloudetSettings
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     save_settings(root, CloudetSettings(registration=PARAMS))
@@ -954,8 +953,8 @@ def test_cli_records_lists_and_removes_overlaps_left_out_and_leaves_one_out_for_
 
 
 def test_a_run_record_sees_the_overlaps_left_out_as_an_input(project, tmp_path):
-    from cloudet.objects.solutions import check_solution as check_run, input_versions, record_solution as record_run
-    from cloudet.registration.edge_exclusions import add_edge_exclusion, remove_edge_exclusion
+    from cloudet.data.solutions import check_solution as check_run, input_versions, record_solution as record_run
+    from cloudet.data.overlap_exclusions import add_edge_exclusion, remove_edge_exclusion
 
     root = _with_stickers(project, tmp_path)
     before = input_versions(root)
@@ -973,8 +972,11 @@ def test_a_run_record_sees_the_overlaps_left_out_as_an_input(project, tmp_path):
 
 
 def test_the_record_keeps_keys_it_does_not_know_and_the_decisions_taken_back(tmp_path):
-    from cloudet.registration.edge_exclusions import (
-        add_edge_exclusion, exclusions_path, load_edge_exclusions, remove_edge_exclusion,
+    from cloudet.data.overlap_exclusions import (
+        add_edge_exclusion,
+        exclusions_path,
+        load_edge_exclusions,
+        remove_edge_exclusion,
     )
 
     exclusions_path(tmp_path).parent.mkdir(parents=True)
@@ -996,11 +998,11 @@ def test_every_re_adjustment_leaves_out_what_the_adjustment_in_use_left_out(proj
     adjustment take the overlaps the adjustment in use left out (here one left out for that run only)."""
     import importlib
 
-    from cloudet.registration.centres import _cones_edges
-    from cloudet.registration.edge_exclusions import temporary_exclusions
-    from cloudet.registration.faces import _pose_without
-    from cloudet.registration.markers import load_markers
-    from cloudet.registration.report import registration_report
+    from cloudet.register.centres import _cones_edges
+    from cloudet.data.overlap_exclusions import temporary_exclusions
+    from cloudet.measure.saved_faces import _pose_without
+    from cloudet.data.markers import load_markers
+    from cloudet.register.report import registration_report
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, exclude_edges=temporary_exclusions([("b", "c")]))
@@ -1008,7 +1010,7 @@ def test_every_re_adjustment_leaves_out_what_the_adjustment_in_use_left_out(proj
     neither = adjust_project(root, PARAMS, save=False, exclude_edges=temporary_exclusions([("b", "c"), ("a", "b")]))
     np.testing.assert_allclose(pose.covariance, neither.adjustment.covariance, rtol=1e-6, atol=1e-15)
 
-    adjust_mod = importlib.import_module("cloudet.registration.adjust")  # the package re-exports the function
+    adjust_mod = importlib.import_module("cloudet.register.adjust")  # the package re-exports the function
     seen = []
     real = adjust_mod.adjust
 
@@ -1023,7 +1025,7 @@ def test_every_re_adjustment_leaves_out_what_the_adjustment_in_use_left_out(proj
 
 
 def test_a_transforms_json_that_cannot_be_read_is_not_taken_as_no_adjustment(project, tmp_path):
-    from cloudet.registration.run import edge_exclusions_in_use
+    from cloudet.register.run import edge_exclusions_in_use
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     assert edge_exclusions_in_use(root) is None  # no adjustment: the record applies
@@ -1036,7 +1038,7 @@ def test_a_transforms_json_that_cannot_be_read_is_not_taken_as_no_adjustment(pro
 def _cones_project(project, tmp_path):
     import shutil
 
-    from cloudet.registration import MarkerSet, Observation, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     root = tmp_path / "proj"
     shutil.copytree(project[0], root)

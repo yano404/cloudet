@@ -11,7 +11,7 @@ from test_newgui import _wait
 
 
 def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
-    from cloudet.project.model import DiskGroupRepository, ProjectModel
+    from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
 
     points = np.eye(3)
     repo = DiskGroupRepository(root=tmp_path, points_for=lambda _scan: points)
@@ -28,7 +28,7 @@ def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
 
 
 def test_two_pending_group_allocations_have_different_ids(tmp_path):
-    from cloudet.project.model import DiskGroupRepository, ProjectModel
+    from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
 
     barrier = Barrier(2)
 
@@ -44,9 +44,9 @@ def test_two_pending_group_allocations_have_different_ids(tmp_path):
 
 
 def test_adjust_versions_describe_the_markers_read_by_the_worker(window, qapp, monkeypatch):
-    from cloudet.objects.solutions import input_versions
-    from cloudet.registration import results
-    from cloudet.registration.markers import MarkerSet, load_markers, save_markers
+    from cloudet.data.solutions import input_versions
+    from cloudet.register import results
+    from cloudet.data.markers import MarkerSet, load_markers, save_markers
 
     real = results.adjust_project
 
@@ -63,7 +63,7 @@ def test_adjust_versions_describe_the_markers_read_by_the_worker(window, qapp, m
 
 
 def test_second_open_cannot_edit_the_project(tmp_path):
-    from cloudet.project.presence import ProjectPresence
+    from cloudet.data.presence import ProjectPresence
 
     first, second = ProjectPresence(), ProjectPresence()
     messages = []
@@ -86,9 +86,9 @@ def test_completing_a_compare_enables_registration_buttons(window, qapp):
 
 
 def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeypatch):
-    from cloudet.objects import reference_points
-    from cloudet.objects.use_switch import _set_sticker
-    from cloudet.registration.markers import load_markers
+    from cloudet.register import reference_points
+    from cloudet.register.use_switch import _set_sticker
+    from cloudet.data.markers import load_markers
     from test_registration_run import _cones_project
 
     root, sticker = _cones_project((project,), tmp_path)

@@ -31,7 +31,7 @@ def qapp():
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
     from cloudet.app2.window import NewWindow
-    from cloudet.registration import edges as edges_mod
+    from cloudet.register import overlaps as edges_mod
 
     _photo_project(tmp_path)
     monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
@@ -52,9 +52,9 @@ def _accept(seen=None):
 
 
 def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window, tmp_path):
-    from cloudet.objects.references import load_references
-    from cloudet.registration.markers import load_markers
-    from cloudet.registration.scans import load_scans
+    from cloudet.data.references import load_references
+    from cloudet.data.markers import load_markers
+    from cloudet.data.scans import load_scans
 
     files = [tmp_path / name for name in ("markers_位置1.txt", "markers_位置 2 (3).txt", "markers_位置 15.txt")]
     for i, file in enumerate(files, 1):
@@ -105,7 +105,7 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
 
 def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_the_cli(window, tmp_path_factory):
     from cloudet.cli import main
-    from cloudet.registration.photogrammetry import photogrammetry_path
+    from cloudet.data.photogrammetry import photogrammetry_path
 
     w = window
     csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
@@ -137,7 +137,7 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
 
 
 def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_path_factory):
-    from cloudet.registration.photogrammetry import photogrammetry_path
+    from cloudet.data.photogrammetry import photogrammetry_path
     from cloudet.ui.errors import UserError
 
     w = window
@@ -151,7 +151,7 @@ def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_pa
 
 
 def test_a_probe_value_with_sigma_per_axis_is_an_error_on_its_row_only(window):
-    from cloudet.objects.reference_points import load_reference_points
+    from cloudet.register.reference_points import load_reference_points
 
     w = window
     text = ("scan,marker,x,y,z,sx,sy,sz\n"
@@ -180,7 +180,7 @@ def _text(dlg) -> str:
 
 
 def test_a_probe_value_without_sigma_is_told_not_counted_as_a_notice(tmp_path):
-    from cloudet.objects.reference_points import check_rows
+    from cloudet.register.reference_points import check_rows
 
     rows = [{"scan": s, "id": "T1", "x": "1", "y": "2", "z": "3", "sigma": "", "use": "true", "class": "cone",
              "note": "", "source": "typed"} for s in ("scan_1", "scan_2")]
@@ -206,8 +206,8 @@ def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
 
 def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_was(window):
     from cloudet.app2.table_dialog import TableDialog
-    from cloudet.objects.photo_table import load_point_edits
-    from cloudet.registration.photogrammetry import load_photogrammetry
+    from cloudet.data.photo_table import load_point_edits
+    from cloudet.data.photogrammetry import load_photogrammetry
 
     w = window
     before = load_photogrammetry(w.project_root)
@@ -228,7 +228,7 @@ def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_wa
 
 def test_the_photogrammetry_table_does_not_overwrite_a_file_saved_meanwhile(window):
     from cloudet.app2.table_dialog import TableDialog
-    from cloudet.registration.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
     from cloudet.ui.errors import UserError
 
     w = window
@@ -260,9 +260,9 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
 
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.app2.name_rules_dialog import NameRulesDialog
-    from cloudet.objects.model import load_objects
+    from cloudet.data.objects import load_objects
     from support import instrument_name_rules
-    from cloudet.project.store import CloudetSettings, save_settings
+    from cloudet.data.store import CloudetSettings, save_settings
 
     w = window
     csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
@@ -285,7 +285,7 @@ def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_
     from PySide6.QtCore import Qt
 
     from cloudet.app2.table_dialog import TableDialog
-    from cloudet.objects.reference_points import parse_rows
+    from cloudet.register.reference_points import parse_rows
 
     w = window
     dlg = TableDialog(w, w.inputs, "cones")

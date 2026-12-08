@@ -39,8 +39,8 @@ def _wait(qapp, panel, timeout=20.0):
 
 
 def test_a_failed_build_is_not_started_again_until_the_cloud_changes(qapp, tmp_path, monkeypatch):
-    import cloudet.registration.block_cache as bc
-    import cloudet.registration.scans as scans_mod
+    import cloudet.data.block_cache as bc
+    import cloudet.data.scans as scans_mod
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.ui.review_panel import ReviewPanel
 
@@ -70,8 +70,8 @@ def test_a_failed_build_is_not_started_again_until_the_cloud_changes(qapp, tmp_p
 
 
 def test_another_project_stops_the_running_build(qapp, tmp_path, monkeypatch):
-    import cloudet.registration.block_cache as bc
-    import cloudet.registration.scans as scans_mod
+    import cloudet.data.block_cache as bc
+    import cloudet.data.scans as scans_mod
     from cloudet.ui.review_panel import ReviewPanel
 
     monkeypatch.setattr(scans_mod, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")

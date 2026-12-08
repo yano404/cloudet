@@ -53,16 +53,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.registration.se3 import transform_rows
+from cloudet.core.se3 import transform_rows
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
-from cloudet.project.model import PHASES, DiskGroupRepository
-from cloudet.registration.stickers import measure_scan_markers
-from cloudet.project.session import CloudRamCache, cloud_cache_key
-from cloudet.project.store import SourceInfo
-from cloudet.registration.markers import load_markers
-from cloudet.registration.multiscan import (
-    PHASE_MEASURE,
-    PHASE_REGISTER,
+from cloudet.mark.group_model import PHASES, DiskGroupRepository
+from cloudet.mark.stickers import measure_scan_markers
+from cloudet.data.cloud_ram import CloudRamCache, cloud_cache_key
+from cloudet.data.store import SourceInfo
+from cloudet.data.markers import load_markers
+from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER, phase_dir, scan_dir
+from cloudet.mark.scan_projects import (
     add_scans,
     check_manual_markers,
     import_single_project,
@@ -70,18 +69,16 @@ from cloudet.registration.multiscan import (
     is_new_project,
     manual_observations,
     marker_rows,
-    phase_dir,
     ply_files_in,
     propose_scans,
-    scan_dir,
     scan_display_xyz,
     sticker_table,
     export_markers,
     manual_changes,
 )
-from cloudet.project.schema import circle_from_json
-from cloudet.registration.scans import ScanSet, load_scans, resolve_cloud_path
-from cloudet.registration.stickers import STICKER_CLASS
+from cloudet.data.schema import circle_from_json
+from cloudet.data.scans import ScanSet, load_scans, resolve_cloud_path
+from cloudet.data.markers import STICKER_CLASS
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.long_message import LongMessage
@@ -1723,7 +1720,7 @@ class MultiScanPanel:
         """Write markers.json only over the cones Mark's table was made from (the new window may have saved
         reference points meanwhile: they are not overwritten). Refused: nothing written, the table read again,
         the hand-entered markers not written yet dropped and said (enter them again)."""
-        from cloudet.registration.markers import ChangedMeanwhile, manual_digest
+        from cloudet.data.markers import ChangedMeanwhile, manual_digest
 
         if self._mk_manual_pending is not None:
             based_on = self._mk_manual_based_on
@@ -1745,7 +1742,7 @@ class MultiScanPanel:
     def _markers_edit_manual(self, select: tuple[str, str, str] | None = None) -> None:
         """Open the dialog for hand-entered markers (cones, …) of this project
         (``select``: the (scan, marker, class) row to select)."""
-        from cloudet.registration.markers import manual_digest
+        from cloudet.data.markers import manual_digest
 
         if self._mk_manual_pending is None:  # read from markers.json now: its fingerprint goes with them
             self._mk_manual_based_on = manual_digest(manual_observations(self.win.project_root))
