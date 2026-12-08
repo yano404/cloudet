@@ -15,16 +15,16 @@ Every change applies at the next Adjust.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import replace
 from pathlib import Path
-from cloudet.data.files import project_writer
+
+from cloudet.data.files import file_digest, project_writer
 
 __all__ = ["set_note", "set_use"]
 
 
 def _file_digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+    return file_digest(path) if path.is_file() else ""
 
 
 def set_use(root: str | Path, key: tuple, use: bool, note: str = "") -> str:

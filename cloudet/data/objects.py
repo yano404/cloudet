@@ -21,14 +21,13 @@ photogrammetry name on one face, one pick per face and scan, a Register plane in
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from cloudet.data.files import project_writer, write_atomic
+from cloudet.data.files import content_digest, project_writer, write_atomic
 from cloudet.data.records import preserve_legacy_record
 from cloudet.data.formats import OBJECTS, load_payload, store_payload
 
@@ -359,7 +358,7 @@ class Objects:
 
 def _region_name(region: np.ndarray) -> tuple[str, str]:
     data = np.ascontiguousarray(region, dtype="<i8").tobytes()
-    h = hashlib.sha256(data).hexdigest()
+    h = content_digest(data)
     return f"{h}.npy", h
 
 

@@ -7,7 +7,6 @@ build offset planes, intersection lines, and points for analysis export.
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,7 +69,7 @@ from cloudet.data.store import (
 )
 from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, REDUCTION_OP_BY_RECIPE
 from cloudet.data.group_refs import bind_recipe_groups
-from cloudet.data.files import capture_reads
+from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.records import record_inputs
 from cloudet.data.formats import GEOMETRY, GEOMETRY_SUMMARY, RECIPE, load_payload, store_payload
 
@@ -243,8 +242,7 @@ def load_recipe(path: str | Path) -> dict:
 
 
 def _recipe_fingerprint(recipe: dict) -> dict:
-    raw = json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {"sha256": hashlib.sha256(raw).hexdigest(), "echo": recipe}
+    return {"sha256": json_digest(recipe, separators=(",", ":")), "echo": recipe}
 
 
 def _bind_face(project_dir: Path, alias: str, spec: dict) -> tuple[str, Any, dict]:

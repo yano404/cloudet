@@ -7,13 +7,14 @@ from pathlib import Path
 import numpy as np
 import warnings
 
+from cloudet.data.files import file_digest_if_readable as source_digest
 from cloudet.data.files import capture_reads, content_digest
 from cloudet.core.plane import fit_plane_lsq
 from cloudet.core.plyio import read_ply_xyz, read_ply_xyz_rows
 from cloudet.data.objects import load_objects, objects_path
 from cloudet.data.group_files import scan_group_files
 from cloudet.data.store import load_settings
-from cloudet.measure.multiscan import FaceObservation, prepare_multiscan_inputs, source_digest
+from cloudet.measure.multiscan import FaceObservation, prepare_multiscan_inputs
 from cloudet.measure.saved_faces import entry_face_plane, scan_groups_dir
 from cloudet.data.scans import scan_cloud_path
 

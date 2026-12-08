@@ -6,7 +6,6 @@ and the ICP settings are unchanged; the shared overlap error and the acceptance 
 from __future__ import annotations
 
 import itertools
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -17,7 +16,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.store import RegistrationParams
-from cloudet.data.files import read_bytes, write_json_atomic
+from cloudet.data.files import read_bytes, write_atomic, write_json_atomic
 from cloudet.register.icp import IcpResult, pair_icp
 from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path
@@ -149,9 +148,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
             pass
     xyz = voxel_downsample(read_ply_xyz(resolve_cloud_path(root, scan)), voxel_mm)
     cache.mkdir(parents=True, exist_ok=True)
-    tmp = npy.with_name(npy.name + ".tmp.npy")
-    np.save(tmp, xyz)
-    os.replace(tmp, npy)
+    write_atomic(npy, lambda handle: np.save(handle, xyz))
     write_json_atomic(meta, cache_document("register_points", 1, fp))
     return xyz
 
@@ -161,17 +158,17 @@ def _pair_file(source: str, target: str) -> str:
 
 
 def _save_result(path: Path, r: IcpResult) -> None:
-    tmp = path.with_name(path.name + ".tmp.npz")
-    np.savez(
-        tmp,
-        transform=r.transform,
-        information=r.information,
-        information_origin=np.asarray(r.information_origin),
-        shape_information=np.zeros((6, 6)) if r.shape_information is None else r.shape_information,
-        stats=np.array([r.n_correspondences, r.n_inliers, r.n_information, r.n_blocks]),
-        noise=np.array([r.rmse_mm, r.sigma_mm, r.fitness]),
-    )
-    os.replace(tmp, path)
+    def save(handle):
+        np.savez(
+            handle,
+            transform=r.transform,
+            information=r.information,
+            information_origin=np.asarray(r.information_origin),
+            shape_information=np.zeros((6, 6)) if r.shape_information is None else r.shape_information,
+            stats=np.array([r.n_correspondences, r.n_inliers, r.n_information, r.n_blocks]),
+            noise=np.array([r.rmse_mm, r.sigma_mm, r.fitness]),
+        )
+    write_atomic(path, save)
 
 
 def _load_result(path: Path) -> IcpResult:

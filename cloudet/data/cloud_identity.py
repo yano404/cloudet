@@ -23,12 +23,12 @@ are not rebuilt.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import threading
 import time
 from pathlib import Path
+from cloudet.data.files import file_digest
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches"]
@@ -36,16 +36,6 @@ __all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches"]
 MEMO_FILE = "cloud_identity.json"
 RACY_NS = 2 * 10**9  # mtime resolution to allow for (exFAT: 2 s)
 _CHUNK = 8 << 20
-
-
-def _content_sha1(path: Path, should_stop=None) -> str:
-    h = hashlib.sha1()
-    with open(path, "rb") as f:
-        while chunk := f.read(_CHUNK):
-            if should_stop is not None and should_stop():
-                raise InterruptedError(f"hashing {path} was stopped")
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _read_memo(memo: Path) -> dict:
@@ -72,7 +62,7 @@ def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, writ
                 and int(entry.get("hashed_ns", 0)) - state["mtime_ns"] >= RACY_NS):
             return {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
     hashed_ns = time.time_ns()  # before reading: a rewrite during the read leaves the record racy
-    sha1 = _content_sha1(resolved, should_stop)
+    sha1 = file_digest(resolved, algorithm="sha1", chunk_bytes=_CHUNK, should_stop=should_stop)
     if memo is not None and write_memo:  # a cache of the hash: failing to write it changes nothing but speed
         try:
             doc = _read_memo(memo)

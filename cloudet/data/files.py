@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
@@ -17,17 +18,38 @@ _reads = ContextVar("project_reads", default=None)
 _held = local()
 
 
-def file_digest(path: str | Path) -> str:
-    """Hash an input without loading the whole file into memory."""
+def file_digest(path: str | Path, *, algorithm: str = "sha256", chunk_bytes: int = 1024 * 1024,
+                should_stop: Callable[[], bool] | None = None) -> str:
+    """Hash an input in chunks, with optional cancellation between reads."""
+    digest = hashlib.new(algorithm)
     with Path(path).open("rb") as handle:
-        digest = hashlib.sha256()
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
+        for block in iter(lambda: handle.read(chunk_bytes), b""):
+            if should_stop is not None and should_stop():
+                raise InterruptedError(f"hashing {path} was stopped")
             digest.update(block)
     return digest.hexdigest()
 
 
-def content_digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def file_digest_if_readable(path: str | Path) -> str | None:
+    """Return the SHA-256 when the input is available."""
+    try:
+        return file_digest(path)
+    except OSError:
+        return None
+
+
+def content_digest(data: bytes, *, algorithm: str = "sha256") -> str:
+    return hashlib.new(algorithm, data).hexdigest()
+
+
+def json_bytes(value: Any, *, separators=None, ensure_ascii: bool = True, default=None) -> bytes:
+    """Serialize with sorted keys, retaining a record's existing JSON encoding options."""
+    return json.dumps(value, sort_keys=True, separators=separators, ensure_ascii=ensure_ascii,
+                      default=default).encode("utf-8")
+
+
+def json_digest(value: Any, *, algorithm: str = "sha256", separators=None, ensure_ascii: bool = True) -> str:
+    return content_digest(json_bytes(value, separators=separators, ensure_ascii=ensure_ascii), algorithm=algorithm)
 
 
 @contextmanager
@@ -63,6 +85,18 @@ def read_json(path: str | Path, *, encoding: str = "utf-8-sig") -> Any:
     return json.loads(read_bytes(path).decode(encoding))
 
 
+def publish_generation(staged: Iterable[tuple[Path, Path]], *, index: tuple[Path, Path] | None = None) -> None:
+    """Publish staged siblings in order, replacing the generation's index last.
+
+    The caller holds the writer lock if required and handles recovery if publication
+    stops partway through. The index refers only to payloads already published.
+    """
+    for source, target in staged:
+        os.replace(source, target)
+    if index is not None:
+        os.replace(*index)
+
+
 def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = True) -> Path:
     """Replace one file with the result of writing to a private sibling."""
     path = Path(path)
@@ -75,7 +109,7 @@ def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = T
             if sync:
                 handle.flush()
                 os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        publish_generation(((tmp, path),))
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

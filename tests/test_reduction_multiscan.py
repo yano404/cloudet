@@ -878,7 +878,7 @@ def test_object_reduction_accepts_picked_vertices_and_a_photo_only_face(tmp_path
     assert result.planes["pick-a"]["d"] == pytest.approx(-800.)
     assert result.planes["photo-a"]["d"] == pytest.approx(-600.)
 
-    from cloudet.measure.multiscan import source_digest
+    from cloudet.data.files import file_digest_if_readable as source_digest
     from cloudet.data.photogrammetry import photogrammetry_path
 
     sources = result.uncertainty["face_sources"]

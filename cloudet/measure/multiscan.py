@@ -46,7 +46,7 @@ from cloudet.core.pose_uncertainty import (
     register_plane,
 )
 from cloudet.data.pose_files import load_pose_covariance, lone_scan
-from cloudet.data.files import file_digest
+from cloudet.data.files import file_digest_if_readable as source_digest
 from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.formats import load_cache
 from cloudet.data.files import capture_reads
@@ -941,14 +941,6 @@ def _sigma_of(unc: Uncertainty, key, value: float | None = None, op: str | None 
 
 
 # --------------------------------------------------------------------------- registration record
-
-
-def source_digest(path: Path) -> str | None:
-    """The content digest of a saved reduction input, if it is readable."""
-    try:
-        return file_digest(path)
-    except OSError:
-        return None
 
 
 def registration_record(root: str | Path) -> dict:

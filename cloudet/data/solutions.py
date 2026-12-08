@@ -19,8 +19,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cloudet.data.files import project_writer
-from cloudet.data.files import content_digest
+from cloudet.data.files import content_digest, json_bytes, project_writer
 from cloudet.data.objects import now
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
@@ -83,11 +82,11 @@ def _digest(path: Path, kind: str, recorded=None) -> str:
         if "positions" in doc:
             doc["positions"] = sorted(p["id"] for p in doc["positions"]
                                       if any(s.get("position_id") == p["id"] for s in doc["scans"]))
-            data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
     if kind == "settings":
         doc = _semantic_payload(json.loads(data.decode("utf-8")))
         doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}
-        data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
     return content_digest(data)
 
 

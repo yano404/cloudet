@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.store import RegistrationParams
-from cloudet.data.files import capture_reads, file_digest, project_writer, read_json
+from cloudet.data.files import capture_reads, file_digest, project_writer, publish_generation, read_json
 from cloudet.register.adjust import Adjustment
 
 from cloudet.register.overlaps import EdgeSet
@@ -205,7 +205,7 @@ def _use_kept(root: str | Path, name: str) -> dict:
             elif src[f].is_file():
                 tmp = target.with_name(target.name + ".tmp")
                 _copy_synced(src[f], tmp)
-                os.replace(tmp, target)
+                publish_generation(((tmp, target),))
             else:
                 target.unlink(missing_ok=True)  # it would belong to the adjustment replaced
         if staged:
@@ -239,10 +239,6 @@ def previous_dir(root: str | Path) -> Path:
     return registration_dir(root) / "previous"
 
 
-def _sha256(path: Path) -> str:
-    return file_digest(path)
-
-
 def _sync(path: Path) -> None:
     with open(path, "rb+") as f:
         os.fsync(f.fileno())
@@ -258,7 +254,7 @@ def _install_record(root, src, target, kind, payload):
     if "format" in read_json(src):
         tmp = target.with_name(target.name + ".tmp")
         _copy_synced(src, tmp)
-        os.replace(tmp, target)
+        publish_generation(((tmp, target),))
     else:
         store_payload(target, kind, payload, root=root)
 
@@ -271,7 +267,7 @@ def _verified(d: Path) -> dict | None:
         if "transforms.json" not in files:
             return None
         for name, digest in files.items():
-            if name not in _SET or _sha256(d / name) != digest:
+            if name not in _SET or file_digest(d / name) != digest:
                 return None
         return files
     except (OSError, ValueError, KeyError, TypeError):
@@ -290,7 +286,7 @@ def _stage_current(root: Path) -> bool:
     for name in _SET:
         if (reg / name).is_file():
             _copy_synced(reg / name, new / name)
-            files[name] = _sha256(new / name)
+            files[name] = file_digest(new / name)
     store_payload(new / _COMPLETE, COMPLETE, {"files": files}, root=root)
     _sync(new / _COMPLETE)
     return True
@@ -320,7 +316,7 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
         elif name in files:
             tmp = target.with_name(target.name + ".tmp")
             _copy_synced(src / name, tmp)
-            os.replace(tmp, target)
+            publish_generation(((tmp, target),))
         else:
             target.unlink(missing_ok=True)
 
@@ -350,7 +346,7 @@ def recover_previous(root: str | Path) -> None:
         shutil.rmtree(new, ignore_errors=True)  # staging cut short: nothing after it ran; the set in use stands
         return
     cur = reg / "transforms.json"
-    if cur.is_file() and _sha256(cur) == files["transforms.json"]:
+    if cur.is_file() and file_digest(cur) == files["transforms.json"]:
         _install(new, reg, files)  # its replacement was cut short: put back the files it may have mixed
         shutil.rmtree(new, ignore_errors=True)
     else:
@@ -511,7 +507,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         photo_names=np.array(list(a.photo_names), dtype=str),
         photo_covariance=a.photo_covariance,
     )
-    os.replace(tmp, cov)
+    publish_generation(((tmp, cov),))
     perfect_path = perfect_photogrammetry_path(root, name)
     perfect = perfect_photogrammetry_covariance(a)
     if perfect is None:
@@ -522,6 +518,6 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
                  scan_ids=np.array(list(a.scan_columns), dtype=str),
                  scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
                  adjustment_id=np.array(doc["adjustment_id"]))
-        os.replace(tmp, perfect_path)
+        publish_generation(((tmp, perfect_path),))
     path = store_payload(transforms_path(root, name), TRANSFORMS, doc, root=root, inputs=getattr(res, 'inputs', ()))
     return path

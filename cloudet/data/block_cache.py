@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from cloudet.data.files import publish_generation
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "load_blocks"]
@@ -231,15 +232,13 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
         del xyz_out, idx_out
         if not np.array_equal(cursor, starts + counts):
             raise ValueError(f"{path}: the second pass did not place every point (the file changed?)")
-        for k, v in names.items():
-            os.replace(tmp[k], d / v)
         doc = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n,
                "source": identity, "files": names, "keys": keys.tolist(), "starts": starts.tolist(),
                "counts": counts.tolist()}
         head_tmp = d / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
         tmp["header"] = head_tmp
         head_tmp.write_text(json.dumps(cache_document("scan_blocks", VERSION, doc)), encoding="utf-8")
-        os.replace(head_tmp, d / HEADER)
+        publish_generation(((tmp[k], d / v) for k, v in names.items()), index=(head_tmp, d / HEADER))
     except Stopped:
         _sweep(d)
         return None

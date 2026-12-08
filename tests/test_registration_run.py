@@ -677,12 +677,13 @@ class _Faults:
         from cloudet.register import results as r
 
         self.n, self.at = 0, at
-        for mod_name, names in (("os", ("replace", "rename")), ("shutil", ("copy2", "rmtree")), ("np", ("savez",))):
+        for mod_name, names in (("os", ("rename",)), ("shutil", ("copy2", "rmtree")), ("np", ("savez",))):
             real = getattr(r, mod_name)
             proxy = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
             for k in names:
                 setattr(proxy, k, self._wrap(getattr(real, k)))
             monkeypatch.setattr(r, mod_name, proxy)
+        monkeypatch.setattr(r, "publish_generation", self._wrap(r.publish_generation))
         monkeypatch.setattr(records, "write_json_atomic", self._wrap(records.write_json_atomic))
 
     def _wrap(self, fn):

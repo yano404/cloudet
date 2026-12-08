@@ -235,15 +235,14 @@ def _cones_of(inp) -> dict:
 def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
     """pair -> (FacesFound | None, why none) for each overlap used: its faces from the ICP's thinned clouds
     (cached ones only). An explanation only: nothing here stops the Pre-check (a failure is said)."""
-    import hashlib
-
-    from cloudet.register.overlap_faces import FacesFound, cached_thinned_cloud, overlap_faces
+    from cloudet.data.files import content_digest
+    from cloudet.register.overlap_faces import cached_thinned_cloud, overlap_faces
 
     by_id = {s.id: s for s in inp.scans.scans}
     out = {}
     for e in inp.edges:
         key = (e.source, e.target, float(params.voxel_mm), float(params.overlap_mm),
-               hashlib.sha256(np.asarray(e.transform, float).tobytes()).hexdigest())
+               content_digest(np.asarray(e.transform, float).tobytes()))
         if face_cache is not None and key in face_cache:
             out[(e.source, e.target)] = face_cache[key]
             continue

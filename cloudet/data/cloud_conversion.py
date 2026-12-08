@@ -14,7 +14,6 @@ file that looks valid.
 from __future__ import annotations
 
 import itertools
-import os
 import shutil
 import warnings
 from dataclasses import dataclass
@@ -22,6 +21,8 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+
+from cloudet.data.files import publish_generation
 
 __all__ = ["ConvertResult", "text_xyz_to_ply"]
 
@@ -204,7 +205,7 @@ def text_xyz_to_ply(
                 raise ValueError(f"{src}: no points parsed")
             fout.seek(count_pos)
             fout.write(f"{n:<{_COUNT_WIDTH}d}".encode("ascii"))
-        os.replace(tmp, dst)
+        publish_generation(((tmp, dst),))
     except BaseException:
         try:
             tmp.unlink()

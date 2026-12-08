@@ -362,11 +362,10 @@ class ChangedMeanwhile(ValueError):
 def manual_digest(observations) -> str:
     """The digest of hand-entered (non-sticker) observations as markers.json holds them (order kept: the file's):
     the fingerprint a save compares with the file before writing (both windows use it)."""
-    import hashlib
-    import json
+    from cloudet.data.files import json_digest
 
     doc = markers_doc(MarkerSet(list(observations)))["observations"]
-    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+    return json_digest(doc)
 
 
 def manual_digest_now(project_dir: str | Path) -> str:

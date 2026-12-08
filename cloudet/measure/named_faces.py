@@ -13,7 +13,6 @@ exFAT, where hard links are unavailable). GUI-independent; ``cloudet faces`` use
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
@@ -21,6 +20,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import numpy as np
 from cloudet.core.se3 import rotate_vector
+from cloudet.data.files import content_digest
 from cloudet.data.group_refs import group_reference
 from cloudet.data.formats import FACES, load_payload, store_payload
 
@@ -55,7 +55,7 @@ def plane_fingerprint(normal, d: float, n_points: int) -> str:
     if n[k] < 0:
         n, d = -n, -float(d)
     text = ",".join(f"{x:.6f}" for x in n) + f",{float(d):.4f},{int(n_points)}"
-    return hashlib.sha1(text.encode("ascii")).hexdigest()[:12]
+    return content_digest(text.encode("ascii"), algorithm="sha1")[:12]
 
 
 @dataclass(frozen=True)

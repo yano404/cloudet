@@ -237,7 +237,7 @@ class ObjectsTab:
     def add_references(self) -> str:
         """The tree's last section (layout design 12-01 evening): REFERENCE POINTS › Cones › each cone › each scan's
         observation (that scan's frame). Read each time (cheap; either window may have saved cones)."""
-        from cloudet.register.reference_points import load_reference_points, sigma_text
+        from cloudet.register.reference_points import load_reference_points, point_sigma_text as sigma_text
 
         t = self.tree
         try:
@@ -277,7 +277,7 @@ class ObjectsTab:
         return "\n".join(self.refs.notes)
 
     def _cone_card(self, data) -> None:
-        from cloudet.register.reference_points import sigma_text
+        from cloudet.register.reference_points import point_sigma_text as sigma_text
 
         st = self.refs
         dflt = st.default_sigma_mm

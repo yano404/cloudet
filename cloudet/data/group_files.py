@@ -76,6 +76,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import publish_generation
 from cloudet.data.osfiles import list_dir
 from cloudet.data.schema import circle_from_json, cylinder_from_json, migrate_group_doc, plane_from_json
 from cloudet.data.formats import GROUP, load_payload
@@ -602,7 +603,7 @@ def _resume(gdir: Path) -> None:
         else:
             state, g = folder.without_json(gid)
             if state == "pending":
-                os.replace(g.source, gdir / _json_name(gid))
+                publish_generation(((g.source, gdir / _json_name(gid)),))
                 moved = True
     if moved:
         _sync_dir(gdir)
@@ -723,10 +724,9 @@ def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     try:
         for gid in writers:
             preserve_legacy_record(gdir / _json_name(gid), GROUP)
-        for gid, w in writers.items():
-            os.replace(w.tmp_json, gdir / _json_name(gid))
-        for gid in sorted(deleting):
-            os.replace(gdir / _json_name(gid), gdir / file_name(gid, folder.next_gen(gid), "deleted"))
+        publish_generation((w.tmp_json, gdir / _json_name(gid)) for gid, w in writers.items())
+        publish_generation((gdir / _json_name(gid), gdir / file_name(gid, folder.next_gen(gid), "deleted"))
+                           for gid in sorted(deleting))
         synced = _sync_dir(gdir)
     except Exception as e:
         st = _on_disk(gdir, writers, deleting)

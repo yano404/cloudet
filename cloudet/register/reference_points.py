@@ -44,7 +44,7 @@ from cloudet.data.references import (
 )
 
 __all__ = ["ChangedMeanwhile", "OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
-           "load_reference_points", "manual_digest", "observation_rows", "parse_rows", "save_reference_points", "sigma_text",
+           "load_reference_points", "manual_digest", "observation_rows", "parse_rows", "save_reference_points", "point_sigma_text",
            "world_rows"]
 
 OBS_COLUMNS = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
@@ -133,7 +133,7 @@ def _sigma_of(cov, *, strict: bool = True) -> float | None:
     return float("nan")
 
 
-def sigma_text(cov) -> str:
+def point_sigma_text(cov) -> str:
     """A covariance as the table shows it: empty when not given (≠ "0")."""
     if cov is None:
         return ""

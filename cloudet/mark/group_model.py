@@ -18,7 +18,6 @@ State ownership and update contract:
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -29,7 +28,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from cloudet.data.files import reserve_number
+from cloudet.data.files import json_bytes, reserve_number
 from cloudet.data.group_files import PartialCommit, commit_groups, scan_group_files, warn_unreadable
 from cloudet.data.store import (
     SourceInfo,
@@ -247,12 +246,12 @@ class Group:
     def digest(self) -> str:
         """Digest of the saved content (not ``extras``)."""
         h = hashlib.sha1()
-        h.update(json.dumps([self.id, self.name]).encode())
+        h.update(json_bytes([self.id, self.name]))
         h.update(self.indices.tobytes())
         for a in (self.clicked, self.coarse_plane):
             h.update(b"-" if a is None else a.tobytes())
         fit = None if self.fit is None else jsonable_fit_summary(thaw(self.fit))
-        h.update(json.dumps(fit, sort_keys=True, default=_json_default).encode())
+        h.update(json_bytes(fit, default=_json_default))
         return h.hexdigest()
 
 

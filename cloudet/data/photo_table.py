@@ -14,13 +14,13 @@ row per point (name · X · Y · Z · σX · σY · σZ · use · note), checked
 
 from __future__ import annotations
 
-import hashlib
 import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import file_digest as digest_file
 from cloudet.data.objects import now
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photogrammetry import (
@@ -53,7 +53,7 @@ class TableChangedMeanwhile(ValueError):
 def file_digest(root: str | Path) -> str:
     """The SHA-256 of photogrammetry.json as it is now ("" without one)."""
     p = photogrammetry_path(root)
-    return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ""
+    return digest_file(p) if p.is_file() else ""
 
 
 def load_point_edits(root: str | Path) -> list:
