@@ -46,7 +46,9 @@ def test_each_layer_imports_only_the_layers_below():
 
 
 def test_calculation_modules_have_distinct_names():
-    modules = [p.stem for layer in ALLOWED for p in (ROOT / layer).glob("*.py") if p.stem != "__init__"]
+    # Package-level entry points and constants have conventional names.
+    modules = [p.stem for layer in ALLOWED for p in (ROOT / layer).glob("*.py")
+               if p.stem not in {"__init__", "constants"}]
     assert len(modules) == len(set(modules))
 
 

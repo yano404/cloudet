@@ -719,7 +719,9 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
         assert (found.labels >= 0).sum() == sum(f.n_points for f in found.faces)
 
 
-def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp):
+def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp, monkeypatch):
+    from cloudet.data.store import load_settings
+    from cloudet.register import face_gap
     from cloudet.register.overlap_faces import named_faces
 
     w = adjusted
@@ -767,6 +769,32 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     st.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
     _wait(qapp, lambda: not w.jobs)
     assert fr.face_index == 0 and fr.placement == "joint"
+
+    before, reviewed_look = fr.review.face, fr.look
+    reviewed_bands = []
+    real = face_gap.face_gap_project
+
+    def record_band(*args, **kwargs):
+        reviewed_bands.append(kwargs["band_mm"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(face_gap, "face_gap_project", record_band)
+    w.tabs.setCurrentWidget(w.register_settings.page)
+    settings = w.register_settings
+    editor = settings.editors["v", "review_band_mm"]
+    assert editor.value() == 3.0
+    editor.setValue(2.0)
+    assert load_settings(w.project_root).rules.review_band_mm == 3.0
+    messages = []
+    w.statusBar().messageChanged.connect(messages.append)
+    settings.apply_btn.click()
+    _wait(qapp, lambda: not w.jobs)
+    assert load_settings(w.project_root).rules.review_band_mm == 2.0
+    assert reviewed_bands == [2.0]
+    assert fr.review.face is not before and fr.look is reviewed_look and fr.face_index == 0
+    assert w.tabs.currentWidget() is settings.page
+    assert any("Review updated with points within 2 mm" in message for message in messages)
+
 
 def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(adjusted, qapp):
     from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
@@ -1010,6 +1038,39 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     assert "cylinder" in w.face_review.review.legend_list.item(0).text()
     assert w.face_review.review.current_section("u") is not None and len(w.face_review.review.section_lines()) == 2
 
+
+
+def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(adjusted, qapp, monkeypatch):
+    from cloudet.app2 import overlap_review
+    from cloudet.data.store import load_settings
+    from cloudet.register.overlap_faces import FacesFound, OverlapFace
+
+    w = adjusted
+    view = w.face_review
+    cylinder = OverlapFace((0, 1, 0), 100, (0, 0, 0), kind="cylinder", radius_mm=120)
+    look = overlap_review.OverlapLook("a", "b", np.eye(4), FacesFound([cylinder], 100))
+    view.look = look
+    view.placement = "alone"
+    seen_bands, completed = [], []
+    result = object()
+
+    def review_cylinder(_root, _look, face, _transforms, *, band_mm, **_kwargs):
+        assert face is cylinder
+        seen_bands.append(band_mm)
+        return result, {}, None
+
+    def show_review(look_now, index, placement, face, *_args, **_kwargs):
+        completed.append((look_now is look, index, placement, face))
+
+    monkeypatch.setattr(overlap_review, "cylinder_review", review_cylinder)
+    monkeypatch.setattr(view, "show_review", show_review)
+    w.tabs.setCurrentWidget(w.register_settings.page)
+    w.register_settings.editors["v", "review_band_mm"].setValue(1.0)
+    w.register_settings.apply_btn.click()
+    _wait(qapp, lambda: not w.jobs)
+    assert load_settings(w.project_root).rules.review_band_mm == 1.0
+    assert seen_bands == [1.0]
+    assert completed == [(True, 0, "alone", result)]
 
 
 def _noisy(A, seed=1):

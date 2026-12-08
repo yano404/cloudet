@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.measure.constants import MAX_MERGE_ANGLE_DEG
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.registration_files import covariance_path
 from cloudet.core.plane_uncertainty import DEFAULT_MAX_TILT_REGIONS, face_axes, face_tilt_covariance
@@ -240,7 +241,6 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
 
 
 
-MAX_MERGE_ANGLE_DEG = 2.0
 CHI2_PROBABILITY = 0.999
 
 

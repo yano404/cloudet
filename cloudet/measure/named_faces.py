@@ -19,6 +19,11 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import numpy as np
+from cloudet.measure.constants import (
+    DEFAULT_FACE_SIGMA_MM,
+    DEFAULT_THICKNESS_MM,
+    DEFAULT_THICKNESS_SIGMA_MM,
+)
 from cloudet.core.se3 import rotate_vector
 from cloudet.data.files import content_digest
 from cloudet.data.group_refs import group_reference
@@ -31,10 +36,7 @@ __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "
 
 FACES_VERSION = 2  # 2: "settings" per name (stage 2); version 1 files are read as names without settings
 PHASES = ("register", "measure")
-DEFAULT_FACE_SIGMA_MM = 0.085  # a named face's surface error unless set (D73)
 DEFAULT_LLP = "position"  # how its LLP planes are used unless set: their position only (D74, report_stage2 §4)
-DEFAULT_THICKNESS_MM = 0.285  # the stickers' thickness (D75)
-DEFAULT_THICKNESS_SIGMA_MM = 0.02
 SETTING_KEYS = ("stickers", "face_sigma_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group",
                 "excluded_scans", "planes")
 # stage 4 (D91): "excluded_scans" — scans whose pick is left out of the face (their groups kept);

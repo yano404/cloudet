@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.plane_uncertainty import correlated_information, psd_pinv
-from cloudet.data.rules import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
+from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
 from cloudet.register.adjust import PairEdge, point_to_plane_information
 from cloudet.core.se3 import apply, pose_from_shifted_frames, pose_in_shifted_frames
 

@@ -5,6 +5,11 @@ from __future__ import annotations
 from typing import Protocol
 
 import numpy as np
+from cloudet.core.constants import (
+    DEFAULT_MAX_TILT_REGIONS,
+    DEFAULT_SURFACE_SIGMA_MM,
+    MIN_REGIONS_MEASURED,
+)
 
 class _FaceGeometry(Protocol):
     corners: np.ndarray
@@ -14,9 +19,6 @@ class _FaceGeometry(Protocol):
     label: str
 
 
-DEFAULT_SURFACE_SIGMA_MM = 0.05
-DEFAULT_MAX_TILT_REGIONS = 9
-MIN_REGIONS_MEASURED = 6
 
 
 def psd_pinv(M) -> np.ndarray:

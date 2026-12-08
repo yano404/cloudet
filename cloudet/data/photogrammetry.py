@@ -10,12 +10,15 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.constants import (
+    PHOTO_SAME_POINT_MM as SAME_POINT_MM,
+    TWO_NAMES_MM,
+)
 from cloudet.core.se3 import transform_similarity_rows
 from cloudet.data.files import read_bytes
 from cloudet.data.formats import MATCHES, PHOTOGRAMMETRY, load_payload, store_payload
 
 
-SAME_POINT_MM = 1e-6
 
 PHOTOGRAMMETRY_VERSION = 1
 
@@ -195,9 +198,6 @@ _COLUMNS = {
 
 
 _NO = {"0", "no", "n", "false", "f", "off"}
-
-
-TWO_NAMES_MM = 1.0
 
 
 def _norm_header(h: str) -> str:

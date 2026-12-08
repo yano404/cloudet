@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cloudet.core.constants import CYLINDER_RANSAC_THRESHOLD_MM, FIT_MAX_THRESHOLD_MM
 from cloudet.measure.ops import GUI_TO_RECIPE_OP, RECIPE_TO_GUI_OP
 
 GROUP_COLORS = [
@@ -55,10 +56,3 @@ SETTINGS_HELP_DEFAULT = """
 <span style='color: #777;'>Hover a setting name or value to see what it controls.</span>
 </div>
 """
-
-# GUI fit ceiling (mm). Adaptive robust fit never exceeds this.
-# Residual plot half-range (±) is controlled separately in the DISPLAY card.
-FIT_MAX_THRESHOLD_MM = 0.5
-# Cylinder surfaces (ducts, pipes) need a looser radial tolerance than planes.
-# None → adaptive MAD inside robust_fit_cylinder; RANSAC boot uses the value below.
-CYLINDER_RANSAC_THRESHOLD_MM = 3.0

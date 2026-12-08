@@ -10,13 +10,13 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import transform_rows
+from cloudet.register.constants import FOCUS_HALF_MM
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["View3D"]
 
 PREFIX = "n2_"
-FOCUS_HALF_MM = 80.0
 AXES_SIZE = 120
 
 

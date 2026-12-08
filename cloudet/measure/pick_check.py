@@ -13,12 +13,14 @@ A share above ``WARN_SHARE`` warns. GUI-independent.
 from __future__ import annotations
 
 import numpy as np
+from cloudet.measure.constants import (
+    PICK_CELL_MM as CELL_MM,
+    PICK_CELL_OFF_MM as CELL_OFF_MM,
+    PICK_OFF_MM as OFF_MM,
+)
 
 __all__ = ["CELL_MM", "CELL_OFF_MM", "OFF_MM", "WARN_SHARE", "pick_check"]
 
-OFF_MM = 1.0
-CELL_MM = 20.0
-CELL_OFF_MM = 0.5
 WARN_SHARE = 0.05
 
 

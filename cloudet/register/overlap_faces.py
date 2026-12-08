@@ -22,7 +22,19 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.rules import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
+from cloudet.register.constants import (
+    OVERLAP_CELL_MM as CELL_MM,
+    OVERLAP_CYLINDER_DEG as CYLINDER_DEG,
+    OVERLAP_FACE_DEG as FACE_DEG,
+    OVERLAP_FACE_MM as FACE_MM,
+    OVERLAP_GROW_DEG as GROW_DEG,
+    OVERLAP_MIN_CELL_POINTS as MIN_CELL_POINTS,
+    OVERLAP_MIN_SHARE as MIN_SHARE,
+    OVERLAP_PLANAR_RMS_MM as PLANAR_RMS_MM,
+    OVERLAP_PLANE_DEG as PLANE_DEG,
+    OVERLAP_SPLIT_SPAN_MM as SPLIT_SPAN_MM,
+)
+from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
 from cloudet.core.se3 import transform_rows
 from cloudet.register.overlap import voxel_key
 from cloudet.data.formats import load_cache
@@ -30,16 +42,6 @@ from cloudet.data.formats import load_cache
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "face_hint",
            "icp_points", "named_faces", "overlap_faces"]
 
-FACE_DEG = 10.0  # the two scans' planes of one cell face the same way within this
-FACE_MM = 20.0
-CELL_MM = 10.0
-GROW_DEG = 10.0  # neighbouring cells join when their normals differ by no more: a cylinder of r ≥ ~80 mm grows whole (newgui_5)
-PLANE_DEG = 3.0  # a face whose cells' normals spread by no more about their mean is a plane
-CYLINDER_DEG = 3.0  # one whose normals leave a plane by no more (they all ⟂ one axis) is a cylinder
-SPLIT_SPAN_MM = 30.0  # a plane part taken out of a curved one is at least this wide both ways (not a strip)
-PLANAR_RMS_MM = 0.3
-MIN_CELL_POINTS = 10
-MIN_SHARE = 0.02  # a face holding less of the ICP's points than this is not named
 NULL_REL = 1e-12  # information below this share of the largest: a direction not held at all (1σ ∞)
 
 
@@ -97,7 +99,7 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
         return None, f"{scan.id}'s thinned cloud cannot be read ({type(e).__name__}: {e})"
 
 
-def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, robust_k_mm: float = ICP_ROBUST_K_MM,
+def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_RADIUS_MM, robust_k_mm: float = ICP_ROBUST_K_MM,
                normal_radius_mm: float = ICP_NORMAL_RADIUS_MM):
     """The ICP's last step again: (inliers' source points placed in the target's frame, their target normals,
     their point-to-plane residuals, how many correspondences)."""
@@ -136,7 +138,7 @@ def cell_planes(pts, cell_mm: float = CELL_MM):
     return keys, c, v[:, :, 0], np.sqrt(np.clip(w[:, 0], 0, None)), cnt
 
 
-def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, cell_mm: float = CELL_MM,
+def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_RADIUS_MM, cell_mm: float = CELL_MM,
                   max_deg: float = FACE_DEG, grow_deg: float = GROW_DEG, plane_deg: float = PLANE_DEG,
                   cylinder_deg: float = CYLINDER_DEG) -> FacesFound:
     """The ICP's points of the overlap (the target's frame) and their faces, most points first.

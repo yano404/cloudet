@@ -12,6 +12,18 @@ from pathlib import Path
 
 import numpy as np
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
+from cloudet.data.constants import REVIEW_BAND_MM
+from cloudet.register.constants import (
+    CYLINDER_CROP_PADDING_MM,
+    CYLINDER_NORMAL_CELL_MM,
+    CYLINDER_NORMAL_MIN_POINTS,
+    CYLINDER_NORMAL_RMS_MM,
+    CYLINDER_NORMAL_TOLERANCE_DEG,
+    CYLINDER_REVIEW_MARGIN_MM,
+    GAP_BIN_MM,
+    GAP_CUBE_MM,
+    OVERLAP_CELL_MM as CELL_MM,
+)
 
 __all__ = ["FACE_COLOURS", "FaceD", "OverlapLook", "cylinder_review", "face_colour", "face_d_key", "face_key",
            "face_review", "look_at_overlap"]
@@ -88,8 +100,9 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
 
     f = named_faces(look.found)[face_index]
     Tt, transforms = _placements(look, placement, T_reg)
+    band_mm = REVIEW_BAND_MM if values is None else values.review_band_mm
     if f.kind == "cylinder":
-        return cylinder_review(root, look, f, transforms, progress=progress)
+        return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress)
     if f.kind != "plane":
         raise ValueError("not for this surface: its shape is not told (a plane or a cylinder is reviewed)")
     k = look.found.faces.index(f)
@@ -100,13 +113,14 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     n = rotate_vector(Tt, np.asarray(f.normal, float))
     up = np.cross(n, [1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.cross(n, [0.0, 1.0, 0.0])
     up /= np.linalg.norm(up)
-    options = {} if values is None else {"same_face": (values.same_plane_mm, values.same_plane_deg)}
+    same_face = None if values is None else (values.same_plane_mm, values.same_plane_deg)
     face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=CropCache(read_only=True),
-                                         transforms=transforms, progress=progress, **options)
+                                         transforms=transforms, progress=progress, same_face=same_face, band_mm=band_mm)
     return face, gaps, lambda u, v: face.to_world(u, v)
 
 
-def _radial_surface(X, p, a, *, cell_mm: float = 10.0, max_deg: float = 10.0, max_rms_mm: float = 0.3):
+def _radial_surface(X, p, a, *, cell_mm: float = CYLINDER_NORMAL_CELL_MM,
+                    max_deg: float = CYLINDER_NORMAL_TOLERANCE_DEG, max_rms_mm: float = CYLINDER_NORMAL_RMS_MM):
     """Whether each point's 10 mm cell is planar and faces out from the axis (p, a) within ``max_deg``: the
     cylinder's own points, not a wall or flange it meets (a plane's band keeps its points the same way)."""
     from cloudet.register.overlap import voxel_key
@@ -118,12 +132,14 @@ def _radial_surface(X, p, a, *, cell_mm: float = 10.0, max_deg: float = 10.0, ma
     d = c - p
     radial = d - np.outer(d @ a, a)
     radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-12)
-    ok = (rms <= max_rms_mm) & (cnt >= 5) & (np.abs(np.einsum("ij,ij->i", n, radial)) >= np.cos(np.radians(max_deg)))
+    ok = ((rms <= max_rms_mm) & (cnt >= CYLINDER_NORMAL_MIN_POINTS)
+          & (np.abs(np.einsum("ij,ij->i", n, radial)) >= np.cos(np.radians(max_deg))))
     pos = np.searchsorted(keys, voxel_key(np.floor(X / cell_mm).astype(np.int64)))
     return ok[pos]
 
 
-def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: float = 5.0, progress=None):
+def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_MM, bin_mm: float = GAP_BIN_MM,
+                    progress=None):
     """A cylinder face's Review: each scan's source points near the cylinder (within ``band_mm`` of it, over the
     face's arc and length) as u = the length along its circumference, v = the position along its axis, h = the
     radial difference ρ − r (the cylinder fitted to the ICP's points); the two scans compared as the old window
@@ -155,9 +171,10 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: 
         return np.c_[r * th, v, rho - r]
 
     U = uvh(own)
-    lo, hi = U[:, :2].min(axis=0) - 10.0, U[:, :2].max(axis=0) + 10.0
+    lo = U[:, :2].min(axis=0) - CYLINDER_REVIEW_MARGIN_MM
+    hi = U[:, :2].max(axis=0) + CYLINDER_REVIEW_MARGIN_MM
     centre = own.mean(axis=0)
-    cube = float(min(1500.0, 2.0 * np.max(np.ptp(own, axis=0)) + 100.0))
+    cube = float(min(GAP_CUBE_MM, 2.0 * np.max(np.ptp(own, axis=0)) + CYLINDER_CROP_PADDING_MM))
     seen = {}
     for s in (look.target, look.source):
         if progress is not None:
@@ -188,7 +205,6 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = 3.0, bin_mm: 
 
 # --------------------------------------------------------------------------- the faces' d from the ICP's 2 mm points
 
-CELL_MM = 10.0
 
 
 def _normal_at(f, x):

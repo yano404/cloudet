@@ -19,21 +19,22 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.measure.constants import (
+    MARGIN_MM,
+    MIN_RING_POINTS,
+    SAME_FACE_DEG,
+    SCREEN_MIN,
+    SEED_BAND_MM,
+    SLAB_MM,
+)
 from cloudet.core.se3 import rotate_vector
-from cloudet.data.rules import STEP_GAP_MM as SPLIT_GAP_MM
+from cloudet.data.constants import STEP_GAP_MM as SPLIT_GAP_MM, STEP_PLANE_MM
 
 __all__ = ["GroupResult", "StickerPart", "extract_group", "face_name", "outward_normal", "photo_points",
            "shape_outward", "split_by_height", "sticker_groups"]
 
 STICKER_RE = re.compile(r"^(?P<head>[A-Za-z]+\d*[A-Za-z]+?)(?P<num>\d+)$")
 RING_MM = (12.0, 40.0)  # the seeds' ring about a sticker's centre (off the sticker and its rim)
-SEED_BAND_MM = 3.0  # a seed lies this close to the stickers' plane
-
-SLAB_MM = 10.0  # each scan is read within this of the stickers' plane …
-MARGIN_MM = 300.0  # … over the stickers' extent widened by this
-SAME_FACE_DEG = 10.0
-MIN_RING_POINTS = 20
-SCREEN_MIN = 20
 
 
 def sticker_groups(names) -> dict[str, list[str]]:
@@ -137,7 +138,7 @@ def _levels(h: np.ndarray, gap_mm: float) -> list[np.ndarray]:
     return np.split(order, np.flatnonzero(np.diff(h[order]) > gap_mm) + 1)
 
 
-def split_by_height(P: np.ndarray, gap_mm: float = SPLIT_GAP_MM, level_mm: float = 1.0) -> list[np.ndarray]:
+def split_by_height(P: np.ndarray, gap_mm: float = SPLIT_GAP_MM, level_mm: float = STEP_PLANE_MM) -> list[np.ndarray]:
     """The stickers (points P) as faces: one when they lie within ``gap_mm`` / 2 of their plane; otherwise
     the normal (of their plane or of a plane through three of them) along which their heights fall into the
     fewest levels — neighbours more than ``gap_mm`` apart, each level within ``level_mm`` — and the levels.

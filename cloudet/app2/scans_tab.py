@@ -751,7 +751,7 @@ class ScansTab:
     def picked_in_3d(self, face_index) -> None:
         self.review_face(face_index, "joint")
 
-    def review_face(self, k: int, placement: str, look=None) -> None:
+    def review_face(self, k: int, placement: str, look=None, *, refresh_displayed: bool = False) -> None:
         """The old window's Review of face ``k`` (of the faces shown) of the overlap looked at, the scans placed by
         the joint solution ("joint") or by this overlap alone ("alone"); reads the clouds around the face (off the
         UI thread). A curved face: not reviewed (said)."""
@@ -759,12 +759,13 @@ class ScansTab:
         from cloudet.register.overlap_faces import LABELS, named_faces
 
         lk = look if look is not None else getattr(self, "look_result", None)
-        if lk is None or k >= len(named_faces(lk.found)):
+        faces = named_faces(lk.found) if lk is not None else ()
+        if k >= len(faces):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
         self.win.status_now(f"Reviewing face {LABELS[k]} ({placement}) …")
-        if self.same_look(lk):
+        if not refresh_displayed and self.same_look(lk):
             self.highlight(k)
-        if named_faces(lk.found)[k].kind == "curved":
+        if faces[k].kind == "curved":
             self.win.status(f"face {LABELS[k]}: not for this surface (its shape is not told: a plane or a cylinder is "
                             "reviewed)")
             return
@@ -773,15 +774,27 @@ class ScansTab:
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         label = self.win.run_name()
+        rules = self.win.settings.rules
 
         def done(res):
-            if not self.is_current(lk):
+            view = self.win.face_review
+            current = self.is_current(lk)
+            if refresh_displayed:
+                if (view.look is not lk or (view.face_index, view.placement) != (k, placement)
+                        or Path(self.win.project_root) != root or self.win.run_name() != label
+                        or self.win.settings.rules != rules):
+                    return
+            elif not current:
                 return  # another row or tab chosen meanwhile: not shown under it
-            lk_now = self.look_result
+            lk_now = self.look_result if current else lk
             face, gaps, to_world = res
-            self.win.face_review.show_review(lk_now, k, placement, face, gaps, label, to_world)
-            self.win.face_review.review.draw_in_3d()
-            self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
+            view.show_review(lk_now, k, placement, face, gaps, label, to_world,
+                             current=current, raise_dock=not refresh_displayed)
+            if current:
+                view.review.draw_in_3d()
+            if refresh_displayed:
+                self.win.status(f"Review updated with points within {rules.review_band_mm:g} mm of the face.")
+            else:
+                self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 
-        rules = self.win.settings.rules
         self.win.start_job("review", lambda _c: face_review(root, lk, k, placement, T, values=rules), done)

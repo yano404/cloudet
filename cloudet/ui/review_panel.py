@@ -52,13 +52,13 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.se3 import transform_rows
+from cloudet.register.constants import FOCUS_HALF_MM
 from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workers import Worker
 
 WS = ("register", "measure")  # the workspaces that show every checked scan registered and pick faces on them
 PREFIX = "rv_"
-FOCUS_HALF_MM = 80.0  # a Registration row's marker: the camera takes in this much around it
 _COLOUR_WORDS = {"#ea580c": "orange", "#c026d3": "purple", "#0f766e": "green"}
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)
 ZOOM_ELEVATION = (0.0, 30.0)  # the zoomed view looks down on the face within these angles (degrees)

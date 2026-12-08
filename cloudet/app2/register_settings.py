@@ -38,6 +38,7 @@ GROUPS = (
     ("REVIEW: SAME FACE IN TWO SCANS WHEN", (
         ("Distance within", "v.same_plane_mm", "mm"),
         ("Angle within", "v.same_plane_deg", "°"),
+        ("Take points within this distance of the face", "v.review_band_mm", "mm"),
         ("Mark a face suspect when its points spread more than", "v.review_suspect_mad_um", "µm"),
     )),
 )
@@ -109,7 +110,7 @@ class RegisterSettings:
         probability = key.endswith("_p")
         editor = _ProbabilityEditor() if probability else QDoubleSpinBox()
         editor.setDecimals(6 if probability else 1 if unit == "mm" else 0)
-        editor.setRange(0, 1 if probability else 180 if unit == "°" else 10**8)
+        editor.setRange(0.1 if key == "review_band_mm" else 0, 1 if probability else 180 if unit == "°" else 10**8)
         editor.setSingleStep(0.001 if probability else 0.1 if unit == "mm" else 1)
         editor.setGroupSeparatorShown(False)
         editor.setAlignment(Qt.AlignRight)
@@ -196,6 +197,9 @@ class RegisterSettings:
             return settings_effects(root, scans, doc, current, saved)
 
         self.win.start_job("Register settings effects", describe, lambda result: self._show_effect(saved, result))
+        if saved.rules.review_band_mm != current.rules.review_band_mm and self.win.face_review.look is not None:
+            review = self.win.face_review
+            self.win.scans_tab.review_face(review.face_index, review.placement, review.look, refresh_displayed=True)
 
     def _show_effect(self, settings, result):
         if self.before == settings and not any(self._changes().values()):
@@ -206,6 +210,7 @@ class RegisterSettings:
 _LABELS = {
     "photogrammetry_match_mm": "pair within",
     "review_suspect_mad_um": "face spread warning",
+    "review_band_mm": "Review face point distance",
     "photo_near_mm": "pair warning distance",
     "circle_plane_mm": "sticker on plane distance",
     "circle_plane_deg": "sticker on plane angle",
@@ -286,6 +291,7 @@ def settings_effects(root, scans, doc, before, after):
         "suspect_p": lambda: count(tests, "{n} observation rows change their test mark (Observations)"),
         "same_plane_mm": lambda: "the next Review compares planes with the new same-face values",
         "review_suspect_mad_um": lambda: "Review uses the new spread threshold to flag suspect faces",
+        "review_band_mm": lambda: "Review uses the new distance to take points near the face",
     }
     descriptions.update(circle_plane_deg=descriptions["circle_plane_mm"], min_inliers=descriptions["min_blocks"],
                         strong_p=descriptions["suspect_p"], same_plane_deg=descriptions["same_plane_mm"])

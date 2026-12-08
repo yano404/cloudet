@@ -10,16 +10,13 @@ from PySide6.QtCore import Signal
 
 from cloudet.core.neighbors import display_xyz
 from cloudet.data.schema import plane_from_json
+from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
 from cloudet.ui.widgets import line_tube_mesh
 from cloudet.ui.view_coords import to_view_points
 from cloudet.ui.window_state import frame_key
-
-# Groups up to this many points are decimated on the UI thread (~15 ms);
-# larger ones in the background, so a switch or a pick never waits for them.
-SYNC_GROUP_DISPLAY_POINTS = 250_000
 
 
 class _GroupDisplayJob:

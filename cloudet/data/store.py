@@ -42,6 +42,19 @@ from pathlib import Path
 import numpy as np
 
 import cloudet
+from cloudet.data.constants import (
+    FACE_GAP_BLOCK_MM,
+    FACE_GAP_SURFACE_SIGMA_MM,
+    FACE_SIGMA_MM,
+    ICP_BLOCK_MM,
+    ICP_MIN_BLOCKS,
+    ICP_MIN_INLIERS,
+    ICP_SHARED_SIGMA_MM,
+    MIN_OVERLAP_POINTS,
+    OVERLAP_RADIUS_MM,
+    PHOTO_MATCH_MM,
+    STICKER_CENTRE_WARNING_MM,
+)
 from cloudet.core.picking import PickParams
 from cloudet.core.circle import Circle
 from cloudet.core.circular_feature import CircularFeatureParams
@@ -49,13 +62,7 @@ from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.name_rules import NameRules
-from cloudet.data.rules import (
-    ICP_MIN_BLOCKS,
-    ICP_MIN_INLIERS,
-    PHOTO_MATCH_MM,
-    STICKER_CENTRE_WARNING_MM,
-    RuleValues,
-)
+from cloudet.data.rules import RuleValues
 from cloudet.data.schema import (
     circle_from_json,
     circle_to_json,
@@ -153,14 +160,14 @@ class RegistrationParams:
     """
 
     voxel_mm: float = 2.0
-    overlap_mm: float = 3.0
-    min_overlap_points: int = 3000
-    icp_block_mm: float = 100.0
+    overlap_mm: float = OVERLAP_RADIUS_MM
+    min_overlap_points: int = MIN_OVERLAP_POINTS
+    icp_block_mm: float = ICP_BLOCK_MM
     max_iterations: int = 60
-    icp_shared_sigma_mm: float = 0.05
-    face_gap_surface_sigma_mm: float = 0.05
-    face_gap_block_mm: float = 100.0
-    face_sigma_mm: float = 0.05  # default for unnamed faces in the original Measure
+    icp_shared_sigma_mm: float = ICP_SHARED_SIGMA_MM
+    face_gap_surface_sigma_mm: float = FACE_GAP_SURFACE_SIGMA_MM
+    face_gap_block_mm: float = FACE_GAP_BLOCK_MM
+    face_sigma_mm: float = FACE_SIGMA_MM  # default for unnamed faces in the original Measure
     min_blocks: int = ICP_MIN_BLOCKS
     min_inliers: int = ICP_MIN_INLIERS
     variance_components: bool = True

@@ -16,7 +16,7 @@ import numpy as np
 
 __all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree", "proposal_words", "tree_with_observations"]
 
-from cloudet.data.rules import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
+from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 
 
 @dataclass

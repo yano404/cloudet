@@ -14,10 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from cloudet.measure.constants import MIN_PICK_POINTS
 
 __all__ = ["PickMember", "fit_member_plane", "merged_member"]
-
-MIN_PICK_POINTS = 10
 
 
 @dataclass(frozen=True)

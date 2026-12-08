@@ -21,7 +21,7 @@ from cloudet.data.objects import Face, Objects, Source, now
 __all__ = ["FaceGeom", "MarkFace", "MarkAssignment", "PickInfo", "Routing", "add_pick", "assign_mark_faces",
            "face_geom", "route_pick", "OVERLAP_MM", "OVERLAP_DEG"]
 
-from cloudet.data.rules import PICK_ANGLE_MRAD, SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
+from cloudet.data.constants import PICK_ANGLE_MRAD, SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
 
 
 # ---------------------------------------------------------------------- Mark faces

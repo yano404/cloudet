@@ -20,9 +20,10 @@ import numpy as np
 from cloudet.data.store import RegistrationParams
 from cloudet.register.adjust import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
+from cloudet.register.constants import OVERLAP_MIN_SHARE
 from cloudet.data.markers import STICKER_CLASS
 
-MIN_SHARE_TEXT = "2 %"
+MIN_SHARE_TEXT = f"{100 * OVERLAP_MIN_SHARE:g} %"
 
 __all__ = ["OverlapHold", "PreCheck", "ScanTies", "axis_text", "changes", "cone_text", "precheck"]
 

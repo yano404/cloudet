@@ -26,7 +26,7 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
-from cloudet.data.rules import STICKER_CENTRE_WARNING_MM
+from cloudet.data.constants import STICKER_CENTRE_WARNING_MM
 from cloudet.core.se3 import rotate_vector
 
 __all__ = ["centre_differences", "format_report", "registration_report"]

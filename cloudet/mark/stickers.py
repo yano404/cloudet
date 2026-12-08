@@ -25,17 +25,24 @@ different scans closer than ``match_mm`` are the same sticker.
 
 from __future__ import annotations
 
-from cloudet.data.markers import STICKER_CLASS
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
-from cloudet.data.rules import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
+from cloudet.mark.constants import (
+    FEW_DOT_POINTS,
+    MATCH_MM,
+    RIM_MAX_MOVE_MM,
+    SAME_POINT_MM,
+    SPARSE_LINES_MM,
+)
+from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
 from cloudet.core.circle import plane_uv_basis, marker_circle_stats, marker_dot, rim_fit_finish, scan_line_coverage
 from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
+from cloudet.core.constants import FIT_MAX_THRESHOLD_MM as RIM_THRESHOLD_MM
 from cloudet.data.schema import circle_from_json, circle_to_json, plane_from_json
-from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.markers import STICKER_CLASS, MarkerSet, Observation
 
 __all__ = [
     "RIM_MAX_MOVE_MM",
@@ -75,19 +82,8 @@ __all__ = [
     "select_features",
 ]
 
-# Circles of different scans closer than this are one sticker (merge_stickers);
-# within one scan, a rim fit ending this close to a stored circle is that circle (Fit marker).
-MATCH_MM = 3.0
 RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
-# A rim fit started at Detect's centre that moves farther than this (mm, in
-# the face) has landed on another edge (a step, another part): not used.
-RIM_MAX_MOVE_MM = 1.0
-# The rim fit's threshold (as Fit marker: cloudet.ui.constants.FIT_MAX_THRESHOLD_MM).
-RIM_THRESHOLD_MM = 0.5
 
-
-# Fewer silver-dot points than this: the dot height is less certain (warned).
-FEW_DOT_POINTS = 30
 NOT_MEASURED_WARNING = (
     "marker point not measured on the local face (made before that): Measure marker points "
     "in the open scan; not exported"
@@ -114,7 +110,6 @@ DETECT_DISAGREE_WARNING = "rim centre {d:.2f} mm from the step-classification ce
 NO_DETECT_WARNING = "no step-classification centre for this rim fit (no clear raised disc): check the fit"
 # A gap between scan lines wider than this within R of the centre: the
 # position across the lines is poorly measured.
-SPARSE_LINES_MM = 0.8
 SPARSE_LINES_WARNING = "scan lines up to {gap:.1f} mm apart over the sticker: centre across them less certain"
 
 
@@ -441,11 +436,6 @@ class StickerMerge:
     # what each row's Status says too (quality warnings): counted, not asked about
     notes: list[str] = field(default_factory=list)
     replaced_scans: frozenset[str] = frozenset()  # scans whose stickers this export replaces
-
-
-# A sticker observation set not used is kept so by a re-export while its
-# circle gives the same point (to this distance, mm; markers.json keeps 1e-9).
-SAME_POINT_MM = 1e-6
 
 
 def _kept_unused(o: Observation) -> bool:

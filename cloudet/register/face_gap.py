@@ -30,37 +30,42 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.rules import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_MM as SAME_FACE_MM
+from cloudet.register.constants import (
+    DENSE_NORMAL_MAX_CELLS,
+    FEW_BINS,
+    GAP_BIN_MM as BIN_MM,
+    GAP_CUBE_MM as CUBE_MM,
+    GAP_EDGE_MM as EDGE_MM,
+    GAP_MAX_ANGLE_DEG as MAX_ANGLE_DEG,
+    GAP_MAX_CUBE_MM as MAX_CUBE_MM,
+    GAP_MIN_POINTS as MIN_POINTS,
+    GAP_SCREEN_MARGIN_MM as SCREEN_MARGIN_MM,
+    GAP_SCREEN_MIN as SCREEN_MIN,
+    GAP_SHOWN_POINTS as SHOWN_POINTS,
+    MAX_BLOCK_CROP_POINTS,
+    MAX_CACHED_POINTS,
+    MEAN_PLANE_MIN_POINTS,
+    PICK_SLAB_MM,
+    PLANE_NORMAL_CELL_MM,
+    PLANE_NORMAL_MIN_POINTS,
+    PLANE_NORMAL_RMS_MM,
+    PLANE_STEPS_UM,
+    SECTION_BAND_MM,
+    SECTION_SMOOTH_MM as SMOOTH_MM,
+    ZOOMS,
+)
+from cloudet.data.constants import REVIEW_BAND_MM as BAND_MM
+from cloudet.data.constants import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_MM as SAME_FACE_MM
 from cloudet.core.plane_uncertainty import gap_fit_uncertainty
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.data.scans import scan_cloud_path
 from cloudet.core.se3 import untransform_rows
-
-BIN_MM = 5.0  # the bins over the face (mm)
-BAND_MM = 3.0  # a scan's points within this distance of the plane
-MAX_ANGLE_DEG = 10.0  # their local surface within this angle of the face's normal
-MIN_POINTS = 10  # a bin's median with fewer points: none
-FEW_BINS = 20  # a gap over fewer bins: "few bins"
 
 __all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "common_face", "compare_scans", "scan_heights", "scan_region", "spread_per_bin", "PointSection", "band_points", "datum_words",
            "face_gap_project", "gap_summary", "local_normals_exact",
            "line_extent", "scan_plane",
            "height_range", "moving_median", "pick_face", "shown_points", "point_section", "seen_count", "step_line", "thin", "words",
            "ZOOMS"]
-
-CUBE_MM = 1500.0  # the cube read around a pick (a side)
-MAX_CUBE_MM = 3000.0  # a face reaching the cube's faces is read again in a cube twice as large, up to this (D84)
-MAX_CACHED_POINTS = 60_000_000  # all crops held together
-MAX_BLOCK_CROP_POINTS = 25_000_000  # crops read from block caches (cheap to read again) held beyond those in use
-EDGE_MM = 10.0  # F within this of the cube's faces: "the face goes beyond the range read"
-ZOOMS = (10, 30, 100, 300, 1000)
-SECTION_BAND_MM = 1.0  # the section's points: within this of its line
-SMOOTH_MM = 5.0  # the section's moving median: window along the line
-SHOWN_POINTS = 300_000  # the zoomed view draws at most this many points per scan
-PLANE_STEPS_UM = (10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0)  # the zoomed view's planes: spacings
-SCREEN_MIN = 20  # a scan with fewer display points on the face is taken not to see it (its cloud is not read)
-SCREEN_MARGIN_MM = 10.0  # the range's box is widened by this for that count
-
 
 def words(d_um: float | None, surface: str = "plane") -> str:
     """A gap's sign in words: behind (farther from you) or in front (nearer); on a cylinder: inside or outside."""
@@ -212,9 +217,6 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
     return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, us, vs, band_mm + 0.5, blocks)
 
 
-PICK_SLAB_MM = 10.0  # another scan is read for its own pick within this of S's plane (over the cube's u, v)
-
-
 def read_pick_slab(root: str | Path, scan: str, T: np.ndarray, face, x, *, cube_mm: float = CUBE_MM,
                    band_mm: float = PICK_SLAB_MM, use_blocks: bool = True, read_only: bool = False) -> Crop:
     """Another scan's points for its own pick of the face: within ±``band_mm`` of P over the cube's width
@@ -293,7 +295,8 @@ class CropCache:
                 break
             del self._crops[old]
 
-    def get_face(self, root: str | Path, scan: str, T: np.ndarray, face, cube_mm: float = CUBE_MM) -> Crop:
+    def get_face(self, root: str | Path, scan: str, T: np.ndarray, face, cube_mm: float = CUBE_MM, *,
+                 band_mm: float = BAND_MM) -> Crop:
         """Another scan's points for a face: from its block cache, the face's slab only (read each
         time: cheap, and not held); without one, the crop holding the face's whole box (:meth:`get`)."""
         from cloudet.data.block_cache import load_blocks
@@ -301,8 +304,8 @@ class CropCache:
         path = scan_cloud_path(Path(root), scan)
         blocks = load_blocks(root, scan, path, write_memo=not self.read_only) if self.use_blocks else None
         if blocks is None:
-            return self.get(root, scan, T, cube_mm=cube_mm, need=face.box())
-        return read_face_slab(path, scan, T, face, blocks)
+            return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))
+        return read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)
 
     def sizes(self) -> dict:
         return {f"{c.scan}@{np.round(c.centre).astype(int).tolist()}": int(len(c.points)) for c in self._crops.values()}
@@ -381,8 +384,8 @@ def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) ->
 
     if not len(pts):
         return np.zeros(0, dtype=bool)
-    keys, _c, normal, planar = local_planes(pts, 10.0, 20, 0.3)
-    k = voxel_key(np.floor(pts / 10.0).astype(np.int64))
+    keys, _c, normal, planar = local_planes(pts, PLANE_NORMAL_CELL_MM, PLANE_NORMAL_MIN_POINTS, PLANE_NORMAL_RMS_MM)
+    k = voxel_key(np.floor(pts / PLANE_NORMAL_CELL_MM).astype(np.int64))
     pos = np.searchsorted(keys, k)
     return planar[pos] & (np.abs(normal[pos] @ n) >= np.cos(np.radians(max_angle_deg)))
 
@@ -391,11 +394,9 @@ def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) ->
 # (a face is a small box of bins and voxels: indexing it beats sorting millions of keys; the normals are
 # those of local_normals_exact, which they fall back to when the box is large)
 
-_DENSE_MAX = 40_000_000
-
-
-def _local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float, *, local_mm: float = 10.0,
-                            min_points: int = 20, max_rms_mm: float = 0.3) -> np.ndarray:
+def _local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float, *,
+                            local_mm: float = PLANE_NORMAL_CELL_MM, min_points: int = PLANE_NORMAL_MIN_POINTS,
+                            max_rms_mm: float = PLANE_NORMAL_RMS_MM) -> np.ndarray:
     """:func:`local_normals_exact` (overlap's local planes: per 10 mm voxel the plane of it and its
     26 neighbours, planar when ≥ 20 points and rms ≤ 0.3 mm) with the voxels indexed in their box."""
     if not len(pts):
@@ -405,7 +406,7 @@ def _local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float
     ijk -= lo
     dims = ijk.max(axis=0) + 2
     size = int(np.prod(dims))
-    if size > _DENSE_MAX:
+    if size > DENSE_NORMAL_MAX_CELLS:
         return local_normals_exact(pts, n, max_angle_deg)
     flat = (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
     n0 = np.bincount(flat, minlength=size).astype(np.float64)
@@ -593,7 +594,6 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
 
 
 # --------------------------------------------------------------------------- every seeing scan's pick (v2.5, plan B)
-
 
 
 @dataclass(frozen=True)
@@ -869,7 +869,6 @@ class Gap:
         return np.isfinite(self.d)
 
 
-
 def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
                 max_angle_deg: float = MAX_ANGLE_DEG, with_bins: bool = False):
     """A scan's points on the face (§3): in the range's bins, within ±band of P, local surface within
@@ -908,8 +907,6 @@ def _bins_of(face: Face, uvh: np.ndarray, min_points: int, pos: np.ndarray | Non
 
 
 # --------------------------------------------------------------------------- P from every scan (v2.3 D)
-
-MEAN_PLANE_MIN_POINTS = 200  # a scan with fewer points on the face has no plane of its own in the mean
 
 
 def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
@@ -1081,7 +1078,8 @@ def seen_count(face: Face, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
 def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                      display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
-                     max_cube_mm: float = MAX_CUBE_MM, transforms: dict | None = None, same_face=None):
+                     max_cube_mm: float = MAX_CUBE_MM, transforms: dict | None = None, same_face=None,
+                     band_mm: float = BAND_MM):
     """:func:`_face_gap_once`; a new face whose pick reaches the cube's faces (``beyond``) is read again in a
     cube twice as large (up to ``max_cube_mm``; D84): a face over 1.5 m is taken whole up to that size.
     ``info["cube_mm"]``: the cube used. ``transforms``: scans placed otherwise than the registration in use
@@ -1091,7 +1089,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     while True:
         out = _face_gap_once(root, scan, x_reg, view_dir, view_up, scans, cache=cache, cube_mm=cube_mm, face=face,
                              gaps=gaps, display=display, screen_min=screen_min, progress=progress,
-                             transforms=transforms, same_face=same_face)
+                             transforms=transforms, same_face=same_face, band_mm=band_mm)
         new, _gaps, info = out
         info["cube_mm"] = cube_mm
         if face is not None or not new.beyond or cube_mm * 2 > max_cube_mm + 1e-9:
@@ -1104,7 +1102,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
 def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                    cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                    display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
-                   transforms: dict | None = None, same_face=None):
+                   transforms: dict | None = None, same_face=None, band_mm: float = BAND_MM):
     """The face at x and every shown scan alike on it (read only; v2.6).
 
     The scan the pick landed on (``scan``) gives only the seed: Mark's pick on its points (P, u, v
@@ -1191,7 +1189,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
                 if s not in T or s in regions or tried.get(s, -1) >= len(regions):
                     continue
                 if display is not None and s in display:
-                    screen[s] = seen_count(cur, display[s])
+                    screen[s] = seen_count(cur, display[s], band_mm=band_mm)
                     if screen[s] < screen_min:
                         continue  # not read (yet): its shown points miss the range so far
                 if s not in todo:
@@ -1236,10 +1234,11 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
                 seen[s] = (r.uvh, np.asarray(r.index), "pick", r.mad_um)
             elif s in todo:  # read, without its own pick: its points in the band over the range
                 t = time.perf_counter()
-                crop = cache.get_face(root, s, T[s], new, cube_mm)
+                crop = cache.get_face(root, s, T[s], new, cube_mm, band_mm=band_mm)
                 read.setdefault(s, crop.via)
                 secs[f"read {s} (face)"] = time.perf_counter() - t
-                bands[s] = timed(f"points {s}", lambda c, Ts: band_points(new, c.registered(Ts), c.index), crop, T[s])
+                bands[s] = timed(f"points {s}", lambda c, Ts: band_points(new, c.registered(Ts), c.index, band_mm=band_mm),
+                                 crop, T[s])
         for s, fut in bands.items():
             uvh, idx = fut.result()
             seen[s] = (uvh, idx, "band", None)

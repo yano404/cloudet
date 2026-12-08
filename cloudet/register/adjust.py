@@ -44,7 +44,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from cloudet.data.rules import STRONG_P, SUSPECT_P
+from cloudet.data.constants import STRONG_P, SUSPECT_P
 from cloudet.data.markers import DEFAULT_CLASS, MarkerSet
 from cloudet.data.markers import STICKER_CLASS
 from cloudet.data.photogrammetry import Similarity

@@ -28,12 +28,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from cloudet.data.constants import BLOCK_MM
 from cloudet.data.files import publish_generation
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "load_blocks"]
 
-BLOCK_MM = 250.0
 VERSION = 1
 HEADER = "blocks.json"
 _OFF = 1 << 20  # block indices are offset by this (21 bits each in a key)

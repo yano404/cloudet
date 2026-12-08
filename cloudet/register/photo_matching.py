@@ -30,13 +30,17 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.register.constants import (
+    LLP_POINT_SIGMA_MM,
+    SYMMETRY_SHARE,
+)
 from cloudet.core.se3 import transform_point
 from cloudet.data.files import capture_reads
 from cloudet.data.photogrammetry import (
     SAME_POINT_MM, MatchPair, MatchResult, PhotoPoint, PhotoSet, Similarity,
     _xyz, checked_pairs, load_matches, load_photogrammetry, save_matches,
 )
-from cloudet.data.rules import PHOTO_MATCH_MM
+from cloudet.data.constants import PHOTO_MATCH_MM
 from cloudet.data.records import record_inputs
 
 __all__ = [
@@ -103,7 +107,6 @@ def fit_similarity(src: np.ndarray, dst: np.ndarray, *, fixed_scale: bool = Fals
 # a pair this close to the limit (share of it), or a point left out this close, is warned
 NEAR_LIMIT = 0.7
 # a second overlay with this share of the best one's matches: the layout may be symmetric
-SYMMETRY_SHARE = 0.8
 # a point whose coordinates moved by more than this (mm) is not the point a pair was made for
 
 
@@ -413,7 +416,6 @@ def _notes(previous: MatchResult | None) -> dict:
 
 
 # Noise of a registered sticker position (one point per sticker), for the matching's triangles.
-LLP_POINT_SIGMA_MM = 0.2
 
 
 def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=True) -> MatchResult:
