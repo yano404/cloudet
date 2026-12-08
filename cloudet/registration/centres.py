@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from cloudet.registration.se3 import rotate_vector, transform_point
 
 __all__ = ["METHODS", "CentreComparison", "compare_centres", "format_comparison"]
 
@@ -165,9 +166,9 @@ def _common_frame(out, oo, T, pose_sigma, photo_of, pts, params) -> None:
 
     if len({o.marker for o in oo}) >= 3:
         P = np.array([photo_of[o.marker] for o in oo])
-        nrm = np.array([T[o.scan][:3, :3] @ np.asarray(o.normal) for o in oo])
+        nrm = np.array([rotate_vector(T[o.scan], np.asarray(o.normal)) for o in oo])
         for m in METHODS:
-            X = np.array([T[o.scan][:3, :3] @ x + T[o.scan][:3, 3] for o, x in zip(oo, pts(oo, m))])
+            X = np.array([transform_point(T[o.scan], x) for o, x in zip(oo, pts(oo, m))])
             S = fit_similarity(P, X, fixed_scale=bool(params.photogrammetry_fixed_scale))
             r = X - S.apply(P)
             sp = [_split(r[k], nrm[k]) for k in range(len(oo))]

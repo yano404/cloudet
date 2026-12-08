@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
 
 __all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "aligned_moves", "kabsch", "scan_box_points"]
 
@@ -109,8 +110,8 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
             if X is None:
                 continue
             A, B = np.asarray(Ta[s], float), np.asarray(Tb[s], float)
-            Q.append(X @ A[:3, :3].T + A[:3, 3])
-            P.append(X @ B[:3, :3].T + B[:3, 3])
+            Q.append(transform_rows(A, X))
+            P.append(transform_rows(B, X))
         if sum(len(x) for x in P) < 3:
             G = np.eye(4)
             note = "too few points to align"
@@ -124,13 +125,13 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
             continue
         A, B = np.asarray(Ta[s], float), G @ np.asarray(Tb[s], float)
         c = np.asarray(centres.get(s) if centres.get(s) is not None else np.zeros(3), float)
-        d = (B[:3, :3] @ c + B[:3, 3]) - (A[:3, :3] @ c + A[:3, 3])
-        r = _rotvec(B[:3, :3] @ A[:3, :3].T)
+        d = (transform_point(B, c)) - (transform_point(A, c))
+        r = _rotvec(rotate_vector(B, A[:3, :3].T))
         moves.append((s, d * 1e3, r * 1e6))
     moves += [(s, None, None) for s in Tb if s not in Ta]  # in the second solution only
     moves.sort(key=lambda m: -(float(np.linalg.norm(m[1])) if m[1] is not None else -1.0))
     allp = np.vstack([np.asarray(x, float) for x in pts])
     ctr = allp.mean(axis=0)  # in b's frame (the points as b places them) — G's motion there
-    shift = float(np.linalg.norm(G[:3, :3] @ ctr + G[:3, 3] - ctr)) * 1e3
+    shift = float(np.linalg.norm(transform_point(G, ctr) - ctr)) * 1e3
     turn = float(np.linalg.norm(_rotvec(G[:3, :3]))) * 1e6
     return Aligned(mode, G, moves, ctr, shift, turn, note)

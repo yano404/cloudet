@@ -17,6 +17,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.registration.plane_uncertainty import correlated_information, psd_pinv
+from cloudet.project.rules import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
 from cloudet.registration.adjust import PairEdge, point_to_plane_information
 from cloudet.registration.se3 import apply, pose_from_shifted_frames, pose_in_shifted_frames
 
@@ -59,8 +61,8 @@ class IcpResult:
         """
         if self.shape_information is None:
             raise ValueError("no shape_information on this result")
-        cov = _psd_pinv(self.information) + float(icp_shared_sigma_mm) ** 2 * _psd_pinv(self.shape_information)
-        return _psd_pinv(cov)
+        cov = psd_pinv(self.information) + float(icp_shared_sigma_mm) ** 2 * psd_pinv(self.shape_information)
+        return psd_pinv(cov)
 
     def to_edge(self, source: str, target: str, information=None) -> PairEdge:
         return PairEdge(
@@ -92,10 +94,10 @@ def pair_icp(
     target_xyz,
     *,
     max_distance_mm: float = 3.0,
-    normal_radius_mm: float = 5.0,
+    normal_radius_mm: float = ICP_NORMAL_RADIUS_MM,
     info_voxel_mm: float = 5.0,
     sensor_sigma_mm: float = 0.01,
-    robust_k_mm: float | None = 0.2,
+    robust_k_mm: float | None = ICP_ROBUST_K_MM,
     init=None,
     max_iterations: int = 100,
     min_correspondences: int = 100,
@@ -201,7 +203,7 @@ def pair_icp(
     H = point_to_plane_information(p[keep], n[keep], sigma)
     n_blocks = 0
     if icp_block_mm is not None or icp_shared_sigma_mm is not None:
-        H, n_blocks = _correlated_information(p, n, r, H, icp_block_mm, icp_shared_sigma_mm)
+        H, n_blocks = correlated_information(p, n, r, H, icp_block_mm, icp_shared_sigma_mm)
 
     return IcpResult(
         transform=pose_from_shifted_frames(Tc, c),
@@ -216,43 +218,3 @@ def pair_icp(
         n_blocks=n_blocks,
         shape_information=point_to_plane_information(p, n, 1.0) / len(p),
     )
-
-
-def _psd_pinv(M) -> np.ndarray:
-    M = 0.5 * (M + M.T)
-    return np.linalg.pinv(M, rcond=1e-12, hermitian=True)
-
-
-def _correlated_information(p, n, r, H_iid, icp_block_mm, icp_shared_sigma_mm) -> tuple[np.ndarray, int]:
-    """Information with spatially correlated surface errors; see :func:`pair_icp`.
-
-    Covariance terms (``Jᵢ = [(pᵢ × nᵢ)ᵀ, nᵢᵀ]``, ``A = Σ JᵢᵀJᵢ``):
-
-    * ``inv(H_iid)``: independent per-point noise (thinned), the floor.
-    * block (``icp_block_mm``): cluster-robust ``A⁻¹ B A⁻¹``,
-      ``B = Σ_b g_b g_bᵀ``, ``g_b = Σ_{i∈b} Jᵢ rᵢ`` over ``icp_block_mm`` cubes.
-      Seen in the residuals: errors that vary within the overlap.
-    * shared (``icp_shared_sigma_mm``): ``σ_shared² (A / N)⁻¹``, one error of size σ_shared
-      shared by the whole overlap (a tilt / offset of the patch). ICP absorbs
-      such an error into the transform, so the residuals cannot show it;
-      it has to be given. Rotation std ≈ σ_shared / (radius of gyration).
-
-    Directions the geometry does not constrain keep zero information.
-    """
-    J = np.hstack([np.cross(p, n), n])
-    A = J.T @ J
-    A_inv = _psd_pinv(A)
-    cov = _psd_pinv(H_iid)
-    G = 0
-    if icp_block_mm is not None:
-        keys = np.floor(p / icp_block_mm).astype(np.int64)
-        _, block = np.unique(keys, axis=0, return_inverse=True)
-        block = block.reshape(-1)
-        G = int(block.max()) + 1
-        g = np.zeros((G, 6))
-        np.add.at(g, block, J * r[:, None])
-        B = g.T @ g * (G / (G - 1) if G > 1 else 1.0)
-        cov = cov + A_inv @ B @ A_inv
-    if icp_shared_sigma_mm is not None:
-        cov = cov + float(icp_shared_sigma_mm) ** 2 * len(p) * A_inv
-    return _psd_pinv(cov), G

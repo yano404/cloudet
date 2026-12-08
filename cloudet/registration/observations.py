@@ -29,6 +29,9 @@ import numpy as np
 
 from cloudet.registration.markers import DEFAULT_CLASS
 from cloudet.registration.se3 import (
+    rotate_scaled_covariance,
+    rotate_vector,
+    transform_point,
     adjoint_of,
     information_rank,
     pose_in_shifted_frames,
@@ -39,6 +42,7 @@ from cloudet.registration.se3 import (
     so3_exp,
     translate,
 )
+
 
 __all__ = [
     "EDGES",
@@ -266,7 +270,7 @@ class MarkerObservation(_Kind):
 
     def registered(self, sol: Solution) -> np.ndarray:
         T = sol.T[self.scan]
-        return T[:3, :3] @ self._corrected(sol, self.xs) + T[:3, 3]
+        return transform_point(T, self._corrected(sol, self.xs))
 
     def _shift_position(self, sol: Solution) -> str | None:
         position = sol.position_of.get(self.scan, self.scan)
@@ -292,7 +296,7 @@ class MarkerObservation(_Kind):
         return Linear(r, cols, J, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
 
     def normals(self, sol: Solution) -> list:
-        return [] if self.direction is None else [(self.marker, sol.T[self.scan][:3, :3] @ self.direction[0])]
+        return [] if self.direction is None else [(self.marker, rotate_vector(sol.T[self.scan], self.direction[0]))]
 
     def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         from cloudet.registration.adjust import ObservationResidual
@@ -318,7 +322,7 @@ class MarkerObservation(_Kind):
         if self.scan not in b.T:
             return None
         T = b.T[self.scan]
-        y = T[:3, :3] @ self._corrected(b, self.x - b.o) + T[:3, 3]
+        y = transform_point(T, self._corrected(b, self.x - b.o))
         blocks = []
         if self.scan in b.scan_col:
             blocks.append((b.scan_col[self.scan], np.hstack([-skew(y), np.eye(3)])))
@@ -330,7 +334,7 @@ class MarkerObservation(_Kind):
             p, C_point = photo_point
             Y = photo.s * photo.R @ (np.asarray(p, dtype=np.float64) - photo.centroid)
             pred = Y + photo.t
-            C_pred = photo.s ** 2 * photo.R @ C_point @ photo.R.T / scales.get(PHOTO, 1.0)
+            C_pred = rotate_scaled_covariance(photo.R, C_point, photo.s) / scales.get(PHOTO, 1.0)
             if photo.width:
                 blk = np.hstack([-skew(Y), np.eye(3)] + ([Y[:, None]] if photo.width == 7 else []))
                 blocks.append((photo.col, -blk))
@@ -589,7 +593,7 @@ class PhotogrammetryObservations(_Kind):
         if self.width:
             blocks.append((self.col, np.hstack([-skew(Y), np.eye(3)] + ([Y[:, None]] if self.width == 7 else []))))
         cols, J = _dense(blocks)
-        C = self.s ** 2 * self.R @ C_point @ self.R.T / weight_scale
+        C = rotate_scaled_covariance(self.R, C_point, self.s) / weight_scale
         return prediction_test(Y + self.t - b.X[marker], J, cols, C, b.Ninv)
 
 

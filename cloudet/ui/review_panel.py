@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.registration.se3 import transform_rows
 from cloudet.ui.errors import UserError
 from cloudet.ui.widgets import UI_STYLE
 from cloudet.ui.workers import Worker
@@ -422,7 +423,7 @@ class ReviewPanel:
         """A scan's display points, registered frame (as exported before an adjustment)."""
         pts = self.win.scans_panel.display_points(sid)
         T = self.registered().get(sid)
-        return pts if T is None else pts @ T[:3, :3].T + T[:3, 3]
+        return pts if T is None else transform_rows(T, pts)
 
     def shown(self) -> list[str]:
         """The checked scans drawn (registered ones once an adjustment exists)."""

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.app2.panels import test_colour
+from cloudet.app2.panels import test_colour, test_probability_text
 
 __all__ = ["ConeShiftCard"]
 
@@ -108,7 +108,7 @@ class ConeShiftCard(QFrame):
         for row, estimate in enumerate(estimates.values()):
             p = estimate["p"]
             sigma = estimate["direction_sigma_mm"]
-            status = _Number(p, text=f"● {p:.2g}")
+            status = _Number(p, text=test_probability_text(p))
             status.setForeground(QBrush(test_colour(rules.test_level(p))))
             cells = [QTableWidgetItem(estimate["position"]), _Number(estimate["magnitude_mm"] * 1000),
                      *(_Number(v * 1000, signed=True) for v in estimate["b_mm"]),

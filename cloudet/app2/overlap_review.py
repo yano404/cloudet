@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
 
 __all__ = ["FACE_COLOURS", "FaceD", "OverlapLook", "cylinder_review", "face_colour", "face_d_key", "face_key",
            "face_review", "look_at_overlap"]
@@ -95,8 +96,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     on = look.found.points[look.found.labels == k]  # the pick: the face's ICP point nearest its middle
     c = np.asarray(f.centroid, float)
     c = on[int(np.argmin(np.sum((on - c) ** 2, axis=1)))] if len(on) else c
-    x = Tt[:3, :3] @ c + Tt[:3, 3]
-    n = Tt[:3, :3] @ np.asarray(f.normal, float)
+    x = transform_point(Tt, c)
+    n = rotate_vector(Tt, np.asarray(f.normal, float))
     up = np.cross(n, [1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.cross(n, [0.0, 1.0, 0.0])
     up /= np.linalg.norm(up)
     options = {} if values is None else {"same_face": (values.same_plane_mm, values.same_plane_deg)}
@@ -236,7 +237,7 @@ class FaceD:
                 nn = -nn
             cent[i], nrm[i], ok[i] = m, nn, np.sqrt(max(w[0], 0.0) / len(Q)) <= 0.3
         M = np.asarray(icp, float)
-        S = src @ M[:3, :3].T + M[:3, 3]
+        S = transform_rows(M, src)
         sidx = np.flatnonzero(np.all((S >= lo) & (S <= hi), axis=1))
         ks = voxel_key(np.floor(S[sidx] / CELL_MM).astype(np.int64))
         ci = np.clip(np.searchsorted(ckeys, ks), 0, max(n - 1, 0))
@@ -252,7 +253,7 @@ class FaceD:
         if not len(self.src):
             return None
         M = np.asarray(M, float)
-        S = self.src @ M[:3, :3].T + M[:3, 3]
+        S = transform_rows(M, self.src)
         dist = np.einsum("ij,ij->i", S - self.cent[self.ci], self.nrm[self.ci])
         keep = np.abs(dist) <= 2.0
         return float(np.median(dist[keep]) * 1e3) if keep.sum() >= 20 else None

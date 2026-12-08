@@ -83,7 +83,43 @@ def apply(T, points) -> np.ndarray:
     """Apply 4×4 ``T`` to ``(..., 3)`` points."""
     P = np.asarray(points, dtype=np.float64)
     T = np.asarray(T, dtype=np.float64)
-    return P @ T[:3, :3].T + T[:3, 3]
+    return transform_rows(T, P)
+
+
+def transform_rows(source_to_target, points):
+    """Map point rows from the source frame to the target frame."""
+    return points @ source_to_target[:3, :3].T + source_to_target[:3, 3]
+
+
+def transform_point(source_to_target, point):
+    """Map one column point from the source frame to the target frame."""
+    return source_to_target[:3, :3] @ point + source_to_target[:3, 3]
+
+
+def rotate_vector(source_to_target, vector):
+    """Map a direction or column vectors between frames, without translation."""
+    return source_to_target[:3, :3] @ vector
+
+
+def untransform_rows(source_to_target, points):
+    """Map point rows in the target frame back to the source frame."""
+    return (points - source_to_target[:3, 3]) @ source_to_target[:3, :3]
+
+
+def inverse_transform(source_to_target):
+    """Invert a homogeneous transform with the same general inverse as its callers."""
+    return np.linalg.inv(source_to_target)
+
+
+def transform_similarity_rows(photo_to_target, points):
+    """Apply a photogrammetry similarity to point rows, scaling before rotating."""
+    x = np.asarray(points, dtype=np.float64)
+    return photo_to_target.scale * x @ photo_to_target.rotation.T + photo_to_target.translation
+
+
+def rotate_scaled_covariance(rotation, covariance, scale):
+    """Carry a point covariance through a scaled rotation between frames."""
+    return scale ** 2 * rotation @ covariance @ rotation.T
 
 
 def twist_retract(xi, origin=(0.0, 0.0, 0.0)) -> np.ndarray:

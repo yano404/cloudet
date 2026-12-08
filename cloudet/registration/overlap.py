@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.se3 import transform_rows
 from cloudet.registration.propagate import PoseCovariance, gap_pose_variance
 
 __all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes", "section",
@@ -264,7 +265,7 @@ def _registered_cloud(root: Path, scan_id: str, pose: PoseCovariance) -> np.ndar
     scan = next(s for s in load_scans(root).scans if s.id == scan_id)
     pts = read_ply_xyz(resolve_cloud_path(root, scan))
     T = pose.transforms[scan_id]
-    return pts @ T[:3, :3].T + T[:3, 3]
+    return transform_rows(T, pts)
 
 
 def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict | None = None, **kw) -> OverlapResult:

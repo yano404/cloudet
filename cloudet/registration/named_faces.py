@@ -21,6 +21,7 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+from cloudet.registration.se3 import rotate_vector
 
 
 __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
@@ -304,8 +305,8 @@ def compare_members(root: str | Path, faces: NamedFaces, name: str, planes: dict
                               sigma_point_mm=pb.sigma_point_mm)
         # B's centre from A's plane along A's normal: n_A · (c_B − c_A), with its 1σ (B as the point side)
         g = plane_pair_gap(ob, oa, pose)
-        na = pose.transforms[pa.scan][:3, :3] @ pa.normal
-        nb = pose.transforms[pb.scan][:3, :3] @ pb.normal
+        na = rotate_vector(pose.transforms[pa.scan], pa.normal)
+        nb = rotate_vector(pose.transforms[pb.scan], pb.normal)
         angle = float(np.degrees(np.arccos(min(1.0, abs(float(na @ nb))))))
         out.append({"a": ma.label, "b": mb.label, "diff_um": g.gap_mm * 1e3, "angle_deg": angle,
                     "sigma_um": g.sigma_mm * 1e3, "sigma_connection_um": g.sigma_pose_mm * 1e3,

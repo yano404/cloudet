@@ -32,6 +32,11 @@ def test_colour(level):
     return RED if level == "strong" else QColor("#b45309") if level == "suspect" else QColor("#555555")
 
 
+def test_probability_text(p: float) -> str:
+    """Show a test probability beside its coloured marker."""
+    return f"● {p:.2g}"
+
+
 def summary_lines(doc: dict | None) -> tuple[list[str], list[str]]:
     """Convergence and weight details for the Registration tooltips."""
     if not doc:

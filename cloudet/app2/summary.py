@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2.cone_shifts import ConeShiftCard
-from cloudet.app2.panels import test_colour, summary_lines
+from cloudet.app2.panels import test_colour, test_probability_text, summary_lines
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
@@ -289,7 +289,7 @@ class SummaryPanel:
         self._layout.setStretch(self._layout.count() - 1, int(not rows))
         for i, (kind, what, p, key) in enumerate(rows):
             label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(kind, kind)
-            for j, value in enumerate((label, what, f"● {p:.2g}")):
+            for j, value in enumerate((label, what, test_probability_text(p))):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.UserRole, (kind, key))
                 item.setToolTip(f"p = {p:g}" if j == 2 else value)

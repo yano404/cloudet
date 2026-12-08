@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.se3 import rotate_vector, transform_point
 from cloudet.project.store import PositionRegistrationParams, RegistrationParams, with_registration_changes
 from cloudet.registration.adjust import Adjustment, adjust
 from cloudet.registration.markers import MarkerSet, load_markers
@@ -181,7 +182,7 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
     T = ((doc or {}).get("transforms") or {}).get(anchor)
     if T is not None:
         K = np.linalg.inv(np.asarray(T, dtype=np.float64))
-        S = Similarity(K[:3, :3] @ S.rotation, K[:3, :3] @ S.translation + K[:3, 3], S.scale)
+        S = Similarity(rotate_vector(K, S.rotation), transform_point(K, S.translation), S.scale)
     return replace(photo, initial=S)
 
 

@@ -22,7 +22,9 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.plane_uncertainty import DEFAULT_SURFACE_SIGMA_MM, plane_fit_variance
 from cloudet.registration.se3 import apply, skew
+from cloudet.registration.se3 import rotate_vector
 
 __all__ = [
     "DEFAULT_SURFACE_SIGMA_MM",
@@ -41,7 +43,6 @@ __all__ = [
     "twist_jacobian_point",
 ]
 
-DEFAULT_SURFACE_SIGMA_MM = 0.05
 
 
 # ---------------------------------------------------------------------------
@@ -111,26 +112,6 @@ class PoseCovariance:
         self.transforms = {
             str(k): np.asarray(T, dtype=np.float64) for k, T in self.transforms.items()
         }
-
-
-def plane_fit_variance(
-    n_points: int,
-    *,
-    face_sigma_mm: float = DEFAULT_SURFACE_SIGMA_MM,
-    sigma_point_mm: float = 0.05,
-) -> float:
-    """Variance (mm²) of the plane offset along its normal.
-
-    ``face_sigma_mm`` is a surface-correlated error that does **not** shrink with
-    the number of points; ``sigma_point_mm`` is independent per-point noise
-    whose contribution scales as ``1/N``.
-    """
-    n = max(int(n_points), 1)
-    d = float(face_sigma_mm)
-    s = float(sigma_point_mm)
-    if d < 0.0 or s < 0.0:
-        raise ValueError("face_sigma_mm and sigma_point_mm must be non-negative")
-    return d * d + (s * s) / n
 
 
 def load_pose_covariance(
@@ -256,7 +237,7 @@ def register_plane(
     if T is None:
         raise KeyError(f"no transform for scan {obs.scan!r}")
     T = np.asarray(T, dtype=np.float64)
-    n_w = T[:3, :3] @ obs.normal
+    n_w = rotate_vector(T, obs.normal)
     n_w = n_w / np.linalg.norm(n_w)
     c_w = apply(T, obs.center)
     return RegisteredPlane(

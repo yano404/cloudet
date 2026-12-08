@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.registration.se3 import transform_point
 from cloudet.ui.errors import UserError
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
@@ -324,7 +325,7 @@ class ObjectsTab:
             if M is None:
                 missing.append(o.scan)
                 continue
-            x = M[:3, :3] @ np.asarray(o.xyz, float) + M[:3, 3]
+            x = transform_point(M, np.asarray(o.xyz, float))
             if o.scan == scan:
                 sizes[len(pts)] = 7
             pts.append((x, ORANGE.name(), f"{p.name} · {o.scan}"))
@@ -443,7 +444,7 @@ class ObjectsTab:
                 M = T[ob.scan]
                 import numpy as np
 
-                pts.append((M[:3, :3] @ np.asarray(ob.xyz, float) + M[:3, 3], "#193b78",
+                pts.append((transform_point(M, np.asarray(ob.xyz, float)), "#193b78",
                             f"{pair.marker} · {ob.scan}"))
                 scans.append(ob.scan)
         self.win.view3d.show_focus({"scans": scans, "points": pts, "lines": [], "fit": "points",

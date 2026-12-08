@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 import cloudet
+from cloudet.registration.se3 import transform_rows
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -572,7 +573,7 @@ def _display_points(root: Path, scans) -> dict:
                                backend=v.display_downsample_backend)
         if len(xyz) > v.overlay_max_points:
             xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=v.overlay_max_points, replace=False))]
-        out[sid] = xyz @ T[sid][:3, :3].T + T[sid][:3, 3]
+        out[sid] = transform_rows(T[sid], xyz)
     return out
 
 

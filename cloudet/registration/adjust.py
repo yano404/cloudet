@@ -52,6 +52,8 @@ from cloudet.registration.scans import ScanSet
 from cloudet.registration import observations as obs_mod
 from cloudet.registration.observations import marker_class_key
 from cloudet.registration.se3 import (
+    inverse_transform,
+    transform_point,
     pose_from_shifted_frames,
     pose_in_shifted_frames,
     skew,
@@ -411,7 +413,7 @@ class Adjustment:
         if scan not in self.scan_columns:
             return np.zeros((3, 3))
         T = self.transforms[scan]
-        y = T[:3, :3] @ np.asarray(xyz, dtype=np.float64) + T[:3, 3]
+        y = transform_point(T, np.asarray(xyz, dtype=np.float64))
         J = np.hstack([-skew(y - self.origin), np.eye(3)])
         return J @ self.scan_covariance(scan) @ J.T
 
@@ -552,7 +554,7 @@ def adjust(
     G = next((g for g in (getattr(ob, "datum_motion", lambda _o: None)(o) for ob in observations) if g is not None),
              None)
     Rg = np.eye(3) if G is None else G[:3, :3]
-    G_inv = np.eye(4) if G is None else np.linalg.inv(G)
+    G_inv = np.eye(4) if G is None else inverse_transform(G)
     ctx = {"observations": [], "edges": [], "photogrammetry": None,
            "normals": [nm for ob in observations for nm in ob.normals(sol)]}
     for ob in observations:
@@ -568,7 +570,7 @@ def adjust(
         if photo_cross.size:
             photo_cross = _turned_rows(photo_cross, Rg, scan_col, marker_col)
         transforms = {s: G_inv @ Ts for s, Ts in transforms.items()}
-        marker_xyz = {m: G_inv[:3, :3] @ xm + G_inv[:3, 3] for m, xm in marker_xyz.items()}
+        marker_xyz = {m: transform_point(G_inv, xm) for m, xm in marker_xyz.items()}
         scan_diag = {s: replace(d, translation_weak_direction=Rg.T @ d.translation_weak_direction)
                      for s, d in scan_diag.items()}
         Ninv = _turned_covariance(Ninv, Rg, scan_col, marker_col)
@@ -576,7 +578,7 @@ def adjust(
     return Adjustment(
         transforms=transforms,
         markers=marker_xyz,
-        origin=G_inv[:3, :3] @ o + G_inv[:3, 3],
+        origin=transform_point(G_inv, o),
         iterations=iterations,
         converged=converged,
         sigma0_sq=sigma0_sq,
@@ -711,7 +713,7 @@ def _start(enabled, free, marker_names, sighted, o, initial_transforms, position
         if s in initial_transforms:
             T[s] = pose_in_shifted_frames(np.asarray(initial_transforms[s], dtype=np.float64), o)
     T.update({s: T[p] for s, p in position_of.items() if s != p})
-    X = {m: np.mean([T[ss][:3, :3] @ (x - o) + T[ss][:3, 3] for ss, mm, x in sighted if mm == m], axis=0)
+    X = {m: np.mean([transform_point(T[ss], x - o) for ss, mm, x in sighted if mm == m], axis=0)
          for m in marker_names}
     return T, X
 
@@ -782,7 +784,7 @@ def _solve(observations, sol, class_keys, held, *, variance_components, max_iter
 def _scan_diagnostics(s, Ts, centre, o, scan_col, Ninv, fixed: bool, hops: int) -> ScanDiagnostics:
     """How far scan ``s`` moved at its centre, and its weakest translation and rotation (1σ)."""
     c = o if centre is None else centre
-    disp = Ts[:3, :3] @ c + Ts[:3, 3] - c  # the photogrammetry frame: in the solving frame (without the move)
+    disp = transform_point(Ts, c) - c  # the photogrammetry frame: in the solving frame (without the move)
     rot = float(np.linalg.norm(so3_log(Ts[:3, :3])))
     t_std, t_dir, r_std = 0.0, np.zeros(3), 0.0
     if s in scan_col:

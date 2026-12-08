@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.registration.se3 import transform_rows
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.project.model import PHASES, DiskGroupRepository
 from cloudet.registration.stickers import measure_scan_markers
@@ -1266,7 +1267,7 @@ class MultiScanPanel:
 
             def place(xyz, M=M):
                 return to_view_points(self.win.view_frame, 
-                    xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3]
+                    xyz if M is None else transform_rows(M, xyz)
                 )
 
             name = f"ms_overlay_{sid}"
@@ -1298,7 +1299,7 @@ class MultiScanPanel:
         v = self.win.settings.view
 
         def place(xyz):
-            return to_view_points(self.win.view_frame, xyz if M is None else xyz @ M[:3, :3].T + M[:3, 3])
+            return to_view_points(self.win.view_frame, xyz if M is None else transform_rows(M, xyz))
 
         def add(kind, mesh, **kw):
             name = f"ms_overlay_{kind}_{sid}"

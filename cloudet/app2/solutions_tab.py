@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.registration.se3 import transform_point
 from cloudet.ui.errors import UserError
 
 __all__ = ["CompareView", "SolutionsTab"]
@@ -569,7 +570,7 @@ class CompareView(QWidget):
         for s_, _d, _r in rows:
             T = al["Ta"][s_]
             c = np.asarray(al["centres"].get(s_) if al["centres"].get(s_) is not None else np.zeros(3), float)
-            starts[s_] = T[:3, :3] @ c + T[:3, 3]
+            starts[s_] = transform_point(T, c)
         P = np.array(list(starts.values()))
         extent = max(float(np.max(np.ptp(P, axis=0))) if len(P) > 1 else 1000.0, 100.0)
         t_big = max(float(np.linalg.norm(d)) * 1e-3 for _s, d, _r in rows) or 1e-6

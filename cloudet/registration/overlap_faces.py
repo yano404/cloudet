@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.project.rules import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
+from cloudet.registration.se3 import transform_rows
 from cloudet.registration.overlap import voxel_key
 
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "face_hint",
@@ -36,8 +38,6 @@ CYLINDER_DEG = 3.0  # one whose normals leave a plane by no more (they all ⟂ o
 SPLIT_SPAN_MM = 30.0  # a plane part taken out of a curved one is at least this wide both ways (not a strip)
 PLANAR_RMS_MM = 0.3
 MIN_CELL_POINTS = 10
-TUKEY_MM = 0.2  # pair_icp's robust_k_mm
-NORMAL_RADIUS_MM = 5.0  # pair_icp's normal_radius_mm
 MIN_SHARE = 0.02  # a face holding less of the ICP's points than this is not named
 NULL_REL = 1e-12  # information below this share of the largest: a direction not held at all (1σ ∞)
 
@@ -96,8 +96,8 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
         return None, f"{scan.id}'s thinned cloud cannot be read ({type(e).__name__}: {e})"
 
 
-def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, robust_k_mm: float = TUKEY_MM,
-               normal_radius_mm: float = NORMAL_RADIUS_MM):
+def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, robust_k_mm: float = ICP_ROBUST_K_MM,
+               normal_radius_mm: float = ICP_NORMAL_RADIUS_MM):
     """The ICP's last step again: (inliers' source points placed in the target's frame, their target normals,
     their point-to-plane residuals, how many correspondences)."""
     import open3d as o3d
@@ -105,7 +105,7 @@ def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, robu
 
     A = np.asarray(tgt_xyz, float)
     T = np.asarray(icp_transform, float)
-    B = np.asarray(src_xyz, float) @ T[:3, :3].T + T[:3, 3]
+    B = transform_rows(T, np.asarray(src_xyz, float))
     if len(A) == 0 or len(B) == 0:
         return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0), 0
     d, j = cKDTree(A).query(B, distance_upper_bound=overlap_mm)
@@ -153,7 +153,7 @@ def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = 3.0, c
         return FacesFound([], 0, pts, labels, n_corr, rms)
     T = np.asarray(icp_transform, float)
     A = np.asarray(tgt_xyz, float)
-    B = np.asarray(src_xyz, float) @ T[:3, :3].T + T[:3, 3]
+    B = transform_rows(T, np.asarray(src_xyz, float))
     ijk_p = np.floor(pts / cell_mm).astype(np.int64)
     kp = voxel_key(ijk_p)
     cells, first, inv, cnt = np.unique(kp, return_index=True, return_inverse=True, return_counts=True)

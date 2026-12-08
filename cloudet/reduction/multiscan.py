@@ -35,6 +35,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.plane_uncertainty import DEFAULT_MAX_TILT_REGIONS, face_axes, face_tilt_covariance
+from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.plane import Plane
 from cloudet.registration.faces import FacePlane, load_face_planes
 from cloudet.registration.propagate import (
@@ -100,7 +102,7 @@ def _pick_checks(model: "MultiScanModel", alias: str, resolved: list, pose: Pose
         T = pose.transforms.get(r.face.scan)
         if T is None or r.points is None:
             continue
-        X = np.asarray(r.points, dtype=np.float64) @ T[:3, :3].T + T[:3, 3]
+        X = transform_rows(T, np.asarray(r.points, dtype=np.float64))
         out[r.face.scan] = pick_check(X, plane=plane)
     return out
 
@@ -226,73 +228,6 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
 # --------------------------------------------------------------------------- model
 
 
-DEFAULT_MAX_TILT_REGIONS = 9  # as 3 × 3: more regions are not counted as independent (a face warps as a whole)
-MIN_REGIONS_MEASURED = 6  # regions needed to measure their scatter (K − 3 ≥ 3 degrees of freedom)
-
-
-def _face_axes(plane: FacePlane) -> tuple[np.ndarray, np.ndarray, float, float]:
-    a1 = plane.corners[1] - plane.corners[0]
-    a2 = plane.corners[3] - plane.corners[0]
-    L1, L2 = float(np.linalg.norm(a1)), float(np.linalg.norm(a2))
-    return a1 / L1, a2 / L2, L1, L2
-
-
-def face_tilt_covariance(points: np.ndarray, plane: FacePlane, *, region_mm: float, face_sigma_mm: float,
-                         min_points: int = 50,
-                         max_regions: int | None = DEFAULT_MAX_TILT_REGIONS) -> tuple[np.ndarray, dict]:
-    """The 2 × 2 covariance (rad²) of a face's tilt about its in-plane axes ``a1``, ``a2`` (the long
-    and short sides of its inlier extent), as ``evaluate-faces --estimate-delta`` sees a face: cut
-    into regions of ``region_mm`` (at least 2 along each side), each region's mean offset has an
-    error of variance v + σ²/N_k independent between regions; the tilt is that of a plane fitted
-    to the regions' offsets (GLS; its covariance (AᵀWA)⁻¹, A = [1, u_k, v_k] about the centroid).
-    v is the regions' measured scatter about the face's own plane (K − 3 degrees of freedom, less
-    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else σ_surface².
-    At most ``max_regions`` regions count as independent: with K above it the covariance is scaled
-    by K / max_regions (as many regions' worth; None: no cap). Until detector faces show how their
-    errors correlate, this keeps large faces from a tilt error that shrinks with their size."""
-    pts = np.asarray(points, dtype=np.float64)
-    n, c = plane.normal, plane.center
-    a1, a2, L1, L2 = _face_axes(plane)
-    n1 = max(2, int(round(L1 / float(region_mm))))
-    n2 = max(2, int(round(L2 / float(region_mm))))
-    q = pts - plane.corners[0]
-    s1, s2 = q @ a1, q @ a2
-    h = (pts - c) @ n
-    A_pts = np.c_[np.ones(len(pts)), s1, s2]
-    coef, *_ = np.linalg.lstsq(A_pts, h, rcond=None)
-    r = h - A_pts @ coef
-    cell = np.clip((s1 / L1 * n1).astype(int), 0, n1 - 1) * n2 + np.clip((s2 / L2 * n2).astype(int), 0, n2 - 1)
-    u0, v0 = float((c - plane.corners[0]) @ a1), float((c - plane.corners[0]) @ a2)
-    rows, offs, counts = [], [], []
-    for k in range(n1 * n2):
-        m = cell == k
-        if int(m.sum()) >= min_points:
-            rows.append([1.0, float(s1[m].mean()) - u0, float(s2[m].mean()) - v0])
-            offs.append(float(r[m].mean()))
-            counts.append(int(m.sum()))
-    K = len(rows)
-    sigma_point = float(plane.sigma_point_mm)
-    info = {"n_regions": K, "region_mm": float(region_mm)}
-    if K < 3:
-        raise ValueError(f"{plane.label}: {K} region(s) of {region_mm:g} mm with {min_points}+ points: its tilt "
-                         "cannot be estimated")
-    noise = sigma_point ** 2 / np.asarray(counts, dtype=np.float64)
-    if K >= MIN_REGIONS_MEASURED:
-        v = max(float(np.sum(np.square(offs))) / (K - 3) - float(noise.mean()), 0.0)
-        info.update(source="regions", region_sigma_mm=float(np.sqrt(v)))
-    else:
-        v = float(face_sigma_mm) ** 2
-        info.update(source="delta", region_sigma_mm=float(face_sigma_mm))
-    A = np.asarray(rows)
-    W = np.diag(1.0 / (v + noise))
-    cov = np.linalg.inv(A.T @ W @ A)[1:, 1:]
-    cov = 0.5 * (cov + cov.T)
-    counted = K if max_regions is None else min(K, int(max_regions))
-    if counted < K:
-        cov = cov * (K / counted)
-    info["counted_regions"] = counted
-    info["tilt_urad"] = [float(np.sqrt(max(x, 0.0))) * 1e6 for x in np.diag(cov)]
-    return cov, info
 
 
 MAX_MERGE_ANGLE_DEG = 2.0
@@ -422,7 +357,7 @@ class MultiScanModel:
                     raise ValueError(f"faces.{alias}: {p.label}'s normal changes sign convention in the registered "
                                      "frame; offsets and rotations of the recipe would reverse (not supported yet)")
                 R = self.pose.transforms[p.scan][:3, :3]
-                a1, a2, _L1, _L2 = _face_axes(p)
+                a1, a2, _L1, _L2 = face_axes(p)
                 tilt = np.asarray(self.tilts.get(id(p), self.tilts.get(p.label, np.zeros((2, 2)))), dtype=np.float64)
                 self.obs.append(_Obs(alias, p, p.scan, r.normal, r.center, r.fit_var_mm2, R @ a1, R @ a2, tilt))
         self.scans = sorted({o.scan for o in self.obs if o.scan in self.pose.scan_columns}
@@ -486,7 +421,7 @@ class MultiScanModel:
         pts = []
         for o in mine:
             T = self.pose.transforms[o.scan]
-            pts.append(np.asarray(o.face.corners, dtype=np.float64) @ T[:3, :3].T + T[:3, 3])
+            pts.append(transform_rows(T, np.asarray(o.face.corners, dtype=np.float64)))
         return np.vstack(pts).mean(axis=0)
 
     def _heights_at(self, alias: str, n: np.ndarray, at: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -614,7 +549,7 @@ class MultiScanModel:
         pts = [np.asarray(ph.points)] if ph is not None else []
         for o in mine:
             T = self.pose.transforms[o.scan]
-            pts.append(np.asarray(o.face.corners, dtype=np.float64) @ T[:3, :3].T + T[:3, 3])
+            pts.append(transform_rows(T, np.asarray(o.face.corners, dtype=np.float64)))
         a = np.vstack(pts).mean(axis=0)
         if ph is not None:  # the stickers' plane's normal (their scatter's least direction)
             Q = ph.points - ph.points.mean(axis=0)
@@ -1097,7 +1032,7 @@ def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovarian
         if scan not in thinned:
             pts = _fresh_thinned_cloud(root, scan, params.voxel_mm)
             T = pose.transforms.get(scan)
-            thinned[scan] = None if pts is None or T is None else pts @ T[:3, :3].T + T[:3, 3]
+            thinned[scan] = None if pts is None or T is None else transform_rows(T, pts)
         return thinned[scan]
 
     for alias, rs in resolved.items():
@@ -1110,7 +1045,7 @@ def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovarian
             T = pose.transforms.get(r.face.scan)
             if T is None:
                 continue
-            pts = r.points[:: max(1, len(r.points) // 500)] @ T[:3, :3].T + T[:3, 3]
+            pts = transform_rows(T, r.points[:: max(1, len(r.points) // 500)])
             for pair in sorted(pairs, key=sorted):
                 if r.face.scan not in pair:
                     continue
@@ -1432,7 +1367,7 @@ def suggest_face_merges(root: str | Path, phase: str = "measure", *, phases: tup
     reg = {}
     for p, ph in planes:
         T = pose.transforms[p.scan]
-        reg[id(p)] = (T[:3, :3] @ p.normal, T[:3, :3] @ p.center + T[:3, 3], p.corners @ T[:3, :3].T + T[:3, 3])
+        reg[id(p)] = (rotate_vector(T, p.normal), transform_point(T, p.center), transform_rows(T, p.corners))
 
     def uv(c, k):
         e1, e2 = k[1] - k[0], k[3] - k[0]

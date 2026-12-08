@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.se3 import transform_point, transform_similarity_rows
 from cloudet.project.rules import PHOTO_MATCH_MM
 from cloudet.registration._jsonio import read_json, write_json_atomic
 
@@ -375,7 +376,7 @@ def llp_sticker_points(markers, transforms: dict) -> dict[str, np.ndarray]:
         if o.kind != "sticker" or not o.use or o.scan not in transforms:
             continue
         T = np.asarray(transforms[o.scan], dtype=np.float64)
-        acc.setdefault(o.marker, []).append(T[:3, :3] @ np.asarray(o.xyz, dtype=np.float64) + T[:3, 3])
+        acc.setdefault(o.marker, []).append(transform_point(T, np.asarray(o.xyz, dtype=np.float64)))
     return {m: np.mean(v, axis=0) for m, v in acc.items()}
 
 
@@ -391,8 +392,7 @@ class Similarity:
     scale: float = 1.0
 
     def apply(self, x) -> np.ndarray:
-        x = np.asarray(x, dtype=np.float64)
-        return self.scale * x @ self.rotation.T + self.translation
+        return transform_similarity_rows(self, x)
 
     def inverse(self) -> "Similarity":
         Rt = self.rotation.T

@@ -31,8 +31,10 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.project.rules import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_MM as SAME_FACE_MM
+from cloudet.registration.plane_uncertainty import gap_fit_uncertainty
 from cloudet.registration.propagate import PoseCovariance, scan_block
 from cloudet.registration.scans import scan_cloud_path
+from cloudet.registration.se3 import untransform_rows
 
 BIN_MM = 5.0  # the bins over the face (mm)
 BAND_MM = 3.0  # a scan's points within this distance of the plane
@@ -181,7 +183,7 @@ def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, v
                 & (q[:, 1] >= vs[0]) & (q[:, 1] <= vs[1]))
 
     if blocks is not None:
-        ce = (corners - t) @ R  # the cloud's frame
+        ce = untransform_rows(T, corners)  # the cloud's frame
         pos = blocks.positions(ce.min(axis=0), ce.max(axis=0))
         if len(pos):  # only the blocks the plane passes through
             half = blocks.block_mm / 2.0
@@ -368,25 +370,8 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
     if pose is not None:
         jc = np.r_[np.cross(centre - pose.origin, n), n]
         Q = _combination(pose, coeffs)
-        var = max(float(jc @ Q @ jc), 0.0)
-        out["sigma_um"] = float(np.sqrt(var)) * 1e3
-        out["sigma_with_surface_um"] = float(np.sqrt(var + c2 * face_gap_surface_sigma_mm ** 2)) * 1e3
-        if "tilt_urad" in out:
-            # the fit's 3 × 3 covariance only: L (3 × N) times the bins' gap covariance, never N × N
-            L = np.linalg.pinv(X[use])
-            C = np.c_[cu, cv][use]
-            P3 = origin + C[:, :1] * u + C[:, 1:] * v
-            J = np.c_[np.cross(P3 - pose.origin, n), np.tile(n, (len(P3), 1))]  # gap per bin over the pose (6)
-            LJ = L @ J
-            Cg = LJ @ Q @ LJ.T
-            # each scan's surface error, common within a square of side face_gap_block_mm: sum L's columns per square
-            cell = np.floor(C / face_gap_block_mm).astype(np.int64)
-            _u, ids = np.unique(cell, axis=0, return_inverse=True)
-            W = np.zeros((3, len(_u)))
-            np.add.at(W.T, ids.ravel(), L.T)
-            Cgd = Cg + c2 * face_gap_surface_sigma_mm ** 2 * (W @ W.T)
-            for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_with_surface_urad", Cgd)):
-                out[name] = float(np.sqrt(max(np.linalg.eigvalsh(M[1:, 1:]).max(), 0.0))) * 1e6
+        out.update(gap_fit_uncertainty(jc, Q, c2, face_gap_surface_sigma_mm, face_gap_block_mm,
+                                      X, use, cu, cv, origin, u, v, pose.origin, n, "tilt_urad" in out))
     return out
 
 

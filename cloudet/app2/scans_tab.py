@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.registration.se3 import transform_point, transform_rows
 from cloudet.ui.errors import UserError
 from cloudet.ui.workers import ComputeWorker
 
@@ -382,7 +383,7 @@ class ScansTab:
             for obs in rows:
                 if marker and marker != obs.marker:
                     continue
-                points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], ORANGE.name(), obs.marker))
+                points.append((transform_point(T, np.asarray(obs.xyz)), ORANGE.name(), obs.marker))
                 symbols.append("cross")
         for name, observations in stickers.items():
             if sticker is not None and sticker != name:
@@ -391,7 +392,7 @@ class ScansTab:
             for obs in observations:
                 T = matrices.get(obs.scan)
                 if T is not None:
-                    points.append((T[:3, :3] @ np.asarray(obs.xyz) + T[:3, 3], "#193b78" if pair else GREY.name(),
+                    points.append((transform_point(T, np.asarray(obs.xyz)), "#193b78" if pair else GREY.name(),
                                    f"{name} · {pair.photo}" if pair else name))
                     symbols.append("filled_circle" if pair else "circle")
         view.show_focus({"scans": [s.id for s in members], "points": points, "point_symbols": symbols, "lines": [],
@@ -618,7 +619,7 @@ class ScansTab:
         clouds, labels, click_marks = [], [], []
         M = T.get(lk.target)
         if M is not None and len(f.points):
-            P = f.points @ M[:3, :3].T + M[:3, 3]
+            P = transform_rows(M, f.points)
             self.look_points = P
             grey = lab < 0
             if grey.any():
@@ -627,7 +628,7 @@ class ScansTab:
                 xyz = P[lab == k]
                 clouds.append((xyz, face_colour(k), 4))
                 click_marks.append((k, xyz, False))
-                c = M[:3, :3] @ np.asarray(face.anchor if face.anchor is not None else face.centroid) + M[:3, 3]
+                c = transform_point(M, np.asarray(face.anchor if face.anchor is not None else face.centroid))
                 labels.append((c, face_colour(k), f"face {LABELS[k]} · {face.n_points / max(f.n_overlap, 1):.0%}"))
         else:
             self.look_points = None

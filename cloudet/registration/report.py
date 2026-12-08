@@ -26,6 +26,7 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+from cloudet.registration.se3 import rotate_vector
 
 __all__ = ["centre_differences", "format_report", "registration_report"]
 
@@ -161,7 +162,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
         except ValueError as e:
             loo.append({"marker": m, "error": str(e)})
             continue
-        ys = [(o, apply(a.transforms[o.scan], np.asarray(o.xyz)), a.transforms[o.scan][:3, :3] @ np.asarray(o.normal))
+        ys = [(o, apply(a.transforms[o.scan], np.asarray(o.xyz)), rotate_vector(a.transforms[o.scan], np.asarray(o.normal)))
               for o in obs_m if o.scan in a.transforms]
         if len(ys) < 2:
             continue

@@ -9,6 +9,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from cloudet.registration.se3 import transform_rows
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import ComputeWorker
 
@@ -360,7 +361,7 @@ class View3D(QWidget):
             name, size = f"{PREFIX}scan_{sid}", 3 if sid == chosen else 2
             opacity = float((spec or {}).get("scan_opacity", 0.5))
             if not restyle(name, colour, size, opacity):
-                p.add_points(P[::stride] @ M[:3, :3].T + M[:3, 3], name=name, color=colour, point_size=size,
+                p.add_points(transform_rows(M, P[::stride]), name=name, color=colour, point_size=size,
                              opacity=opacity, reset_camera=False, pickable=False, render=False)
         for k, (xyz, colour, size) in enumerate((spec or {}).get("clouds", [])):
             name = f"{PREFIX}cloud{k}"

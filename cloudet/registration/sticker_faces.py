@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.se3 import rotate_vector
 from cloudet.project.rules import STEP_GAP_MM as SPLIT_GAP_MM
 
 __all__ = ["GroupResult", "StickerPart", "extract_group", "face_name", "outward_normal", "photo_points",
@@ -93,7 +94,7 @@ def outward_normal(root: str | Path, names, transforms: dict) -> np.ndarray | No
             continue
         if np.linalg.norm(v) == 0:
             continue
-        acc += transforms[o.scan][:3, :3] @ (v / np.linalg.norm(v))
+        acc += rotate_vector(transforms[o.scan], v / np.linalg.norm(v))
     k = float(np.linalg.norm(acc))
     return None if k == 0 else acc / k
 

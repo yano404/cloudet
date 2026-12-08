@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.registration.plane_uncertainty import delta_from_gaps, region_offsets
+from cloudet.registration.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.registration.propagate import PlaneObservation, PoseCovariance, load_pose_covariance, plane_pair_gap
 from cloudet.project.group_files import scan_group_files, warn_unreadable
@@ -303,7 +305,7 @@ def evaluate_faces(
         pts = [("centre", pa.center)] + ([(f"corner {k + 1}", c) for k, c in enumerate(pa.corners)] if corners else [])
         best = None
         for where, x in pts:
-            xw = Ta[:3, :3] @ x + Ta[:3, 3]
+            xw = transform_point(Ta, x)
             g = plane_pair_gap(obs[pa.label], obs[pb.label], pose, point_a=xw)
             if best is None or g.var_mm2 > best[1].var_mm2:
                 best = (where, g, xw)
@@ -312,7 +314,7 @@ def evaluate_faces(
         if perfect is not None:
             gp = plane_pair_gap(obs[pa.label], obs[pb.label], perfect, point_a=xw)
             photo_um = float(np.sqrt(max(g.var_pose_mm2 - gp.var_pose_mm2, 0.0))) * 1e3
-        na = Ta[:3, :3] @ pa.normal
+        na = rotate_vector(Ta, pa.normal)
         cos = abs(float(na @ g.normal_b))
         pairs.append(FacePair(
             a=pa.label, b=pb.label, same_scan=pa.scan == pb.scan, gap_mm=g.gap_mm,
@@ -379,57 +381,6 @@ class DeltaEstimate:
                 "pairs": [vars(p) for p in self.pairs], "regions": [vars(r) for r in self.regions]}
 
 
-def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float, float]:
-    """``(σ_surface², 1σ of σ_surface²)`` (mm²) from gaps ``g`` with known variances ``v0``
-    besides surface error (see above). σ_surface² is held at ≥ 0."""
-    g2 = np.asarray(g_mm, dtype=np.float64) ** 2
-    v0 = np.asarray(v0_mm2, dtype=np.float64)
-    k = np.ones_like(v0) * 2.0 if cos2 is None else 1.0 + np.asarray(cos2, dtype=np.float64)
-    d2 = 0.0
-    for _ in range(rounds):
-        w = 1.0 / (v0 + k * d2) ** 2
-        new = max(float(np.sum(w * (g2 - v0)) / np.sum(w * k)), 0.0)
-        if abs(new - d2) <= 1e-12:
-            d2 = new
-            break
-        d2 = new
-    w = 1.0 / (v0 + k * d2) ** 2
-    # Var(g²) = 2 (v0 + kσ_surface²)² for a Gaussian gap; with these weights the estimate's variance is 2 / (Σ w k)²·Σ w
-    se = float(np.sqrt(2.0 * np.sum(w)) / np.sum(w * k))
-    return d2, se
-
-
-def region_offsets(points: np.ndarray, plane: FacePlane, *, grid: int = 3, min_points: int = 50) -> tuple[np.ndarray, np.ndarray]:
-    """Offsets (mm, along the normal) of the regions of a ``grid`` × ``grid``
-    cut of the face's inlier extent from the face's own least-squares plane,
-    and each region's point count (regions with fewer than ``min_points``
-    are left out)."""
-    pts = np.asarray(points, dtype=np.float64)
-    n, c = plane.normal, plane.center
-    a1 = plane.corners[1] - plane.corners[0]
-    a2 = plane.corners[3] - plane.corners[0]
-    L1, L2 = float(np.linalg.norm(a1)), float(np.linalg.norm(a2))
-    if L1 <= 0 or L2 <= 0:
-        return np.zeros(0), np.zeros(0, dtype=int)
-    a1, a2 = a1 / L1, a2 / L2
-    q = pts - plane.corners[0]
-    s1, s2 = q @ a1, q @ a2
-    h = (pts - c) @ n
-    A = np.c_[np.ones(len(pts)), s1, s2]  # the face's own plane (offset + two tilts) about n
-    coef, *_ = np.linalg.lstsq(A, h, rcond=None)
-    r = h - A @ coef
-    i1 = np.clip((s1 / L1 * grid).astype(int), 0, grid - 1)
-    i2 = np.clip((s2 / L2 * grid).astype(int), 0, grid - 1)
-    cell = i1 * grid + i2
-    off, cnt = [], []
-    for k in range(grid * grid):
-        m = cell == k
-        if int(m.sum()) >= min_points:
-            off.append(float(r[m].mean()))
-            cnt.append(int(m.sum()))
-    return np.asarray(off), np.asarray(cnt, dtype=int)
-
-
 def _pose_without(root: Path, params, pair: frozenset) -> PoseCovariance:
     """The registration's pose covariance with the accepted edge between the two scans of ``pair``
     left out, everything else as the adjustment in use has it (its kinds of observation, its scans
@@ -484,7 +435,7 @@ def estimate_delta(
             notes.append(f"{p.label}: its scan has no registration (not compared, not counted as seen by one scan)")
             continue
         T = pose.transforms[p.scan]
-        reg[k] = (T[:3, :3] @ p.normal, T[:3, :3] @ p.center + T[:3, 3], p.corners @ T[:3, :3].T + T[:3, 3])
+        reg[k] = (rotate_vector(T, p.normal), transform_point(T, p.center), transform_rows(T, p.corners))
 
     def inside(c, corners):
         e1, e2 = corners[1] - corners[0], corners[3] - corners[0]
