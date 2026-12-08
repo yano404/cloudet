@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from support import save_group
+from support import read_project_json
 from cloudet.reduction.multiscan import face_relation, run_multiscan_reduction, suggest_face_merges
 from cloudet.registration.multiscan import scan_dir
 from cloudet.registration.named_faces import (
@@ -63,8 +64,10 @@ def test_faces_json_round_trips_and_is_written_whole(tmp_path):
     assert path == root / "measure" / "faces.json" and not path.with_name("faces.json.writing").exists()
     back = load_faces(root)
     assert back == f and back.names() == ["floor", "top", "x_b"]
-    doc = json.loads(path.read_text())
-    assert doc["version"] == 2 and "settings" not in doc and doc["faces"]["floor"][0] == {
+    doc = read_project_json(path)
+    assert doc["version"] == 2 and "settings" not in doc
+    assert isinstance(doc["faces"]["floor"][0].pop("group_id"), int)
+    assert doc["faces"]["floor"][0] == {
         "scan": "a", "phase": "register", "group": "R_a", "plane_index": 0,
         "fingerprint": f.faces["floor"][0].fingerprint}
 
@@ -76,6 +79,7 @@ def test_a_plane_belongs_to_one_name_and_names_change_by_new_values():
         f.with_member("two", m)
     g = f.renamed("one", "uno")
     assert f.names() == ["one"] and g.names() == ["uno"]  # values, not edits in place
+    assert f.ids["one"] == g.ids["uno"]
     assert g.without_member("uno", m.key).names() == []
 
 
@@ -85,12 +89,12 @@ def test_a_refitted_or_removed_plane_is_said(tmp_path):
     assert {c.status for rows in check_faces(f, planes).values() for c in rows} == {"ok"}
     # Mark refits R_b (another plane) and removes R2_a's group
     gdir = scan_dir(root, "b") / "groups"
-    doc_path = next(p for p in gdir.glob("group_*.json") if json.loads(p.read_text()).get("name") == "R_b")
-    doc = json.loads(doc_path.read_text())
+    doc_path = next(p for p in gdir.glob("group_*.json") if read_project_json(p).get("name") == "R_b")
+    doc = read_project_json(doc_path)
     doc["fit"]["planes"][0]["d"] = float(doc["fit"]["planes"][0]["d"]) + 0.05
     doc_path.write_text(json.dumps(doc))
     top = next(p for p in (scan_dir(root, "a") / "groups").glob("group_*.json")
-               if json.loads(p.read_text()).get("name") == "R2_a")
+               if read_project_json(p).get("name") == "R2_a")
     top.unlink()
     rows = check_faces(f, current_planes(root))
     assert {c.member.group: c.status for c in rows["floor"]} == {"R_a": "ok", "R_b": "changed", "R_c": "ok"}
@@ -171,7 +175,7 @@ def test_cli_names_faces_lists_them_and_makes_the_recipe(tmp_path, capsys):
     assert "floor" in out and "register:b/R_b/p0" in out and "ok" in out and "ratio" in out
     recipe = tmp_path / "r.json"
     assert main(["faces", str(root), "recipe", "-o", str(recipe)]) == 0
-    assert json.loads(recipe.read_text()) == recipe_from_faces(load_faces(root))
+    assert read_project_json(recipe) == recipe_from_faces(load_faces(root))
     assert main(["faces", str(root), "relation", "floor", "top"]) == 0
     assert "distance" in capsys.readouterr().out
     assert main(["faces", str(root), "suggest", "--phase", "register", "--no-overlap"]) == 0
@@ -196,7 +200,7 @@ def test_a_version_1_file_reads_and_settings_round_trip(tmp_path):
     f = f.with_settings("top", stickers=["ZT11", "ZT12", "ZT13"], face_sigma_mm=0.12, llp="position")
     save_faces(root, f)
     back = load_faces(root)
-    assert back == f and json.loads(faces_path(root).read_text())["version"] == 2
+    assert back == f and read_project_json(faces_path(root))["version"] == 2
     spec = face_spec(back, "top")
     assert spec["photogrammetry"] == {"points": ["ZT11", "ZT12", "ZT13"], "thickness_mm": 0.285,
                                       "thickness_sigma_mm": 0.02}

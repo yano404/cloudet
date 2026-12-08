@@ -27,7 +27,6 @@ reduction. The result records which registration it used
 from __future__ import annotations
 
 import copy
-import hashlib
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
@@ -48,7 +47,11 @@ from cloudet.registration.propagate import (
     lone_scan,
     register_plane,
 )
-from cloudet.project.files import file_digest, read_json
+from cloudet.project.files import file_digest
+from cloudet.project.formats import TRANSFORMS, load_payload
+from cloudet.project.formats import load_cache
+from cloudet.project.files import capture_reads
+from cloudet.project.records import record_inputs
 
 __all__ = [
     "SIGN_OPS",
@@ -141,14 +144,14 @@ def scan_face_specs(recipe: dict) -> dict[str, list[dict]] | None:
         for k, o in enumerate(obs):
             if not isinstance(o, dict) or not o.get("scan"):
                 raise ValueError(f"faces.{alias}: observation {k} needs a scan")
-            if o.get("name") is None:
+            if o.get("name") is None and o.get("group_id") is None:
                 raise ValueError(f"faces.{alias}: observation {k} needs the group's name")
             ph = o.get("phase")
             if ph is not None and ph not in ("register", "measure"):
                 raise ValueError(f"faces.{alias}: observation {k}: phase must be register or measure, not {ph!r}")
             parsed.append({"scan": str(o["scan"]), "name": str(o["name"]), "plane_index": int(o.get("plane_index", 0)),
-                           "phase": ph})
-        seen = [(p["scan"], p["phase"], p["name"], p["plane_index"]) for p in parsed]
+                           "phase": ph, "group_id": o.get("group_id")})
+        seen = [(p["scan"], p["phase"], p["group_id"] if p["group_id"] is not None else p["name"], p["plane_index"]) for p in parsed]
         if len(set(seen)) != len(seen):
             raise ValueError(f"faces.{alias}: an observation is listed twice")
         out[str(alias)] = parsed
@@ -184,7 +187,10 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
             if o.get("phase") is None:
                 o["phase"] = phase
     unsaved = unsaved or {}
-    wanted = {(o["scan"], o["phase"], o["name"]) for obs in specs.values() for o in obs
+    def group_key(o):
+        return o["group_id"] if o.get("group_id") is not None else o["name"]
+
+    wanted = {(o["scan"], o["phase"], group_key(o)) for obs in specs.values() for o in obs
               if (o["scan"], o["phase"], o["name"], o["plane_index"]) not in unsaved}
     sources: dict[tuple[str, str, str], list[Path]] = {}
     unreadable: dict[tuple[str, str], list] = {}
@@ -193,6 +199,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
         unreadable[(scan, ph)] = bad
         for g in found:
             sources.setdefault((scan, ph, str(g.doc.get("name", f"G{g.doc.get('group_id')}"))), []).append(g.source)
+            sources[(scan, ph, g.gid)] = [g.source]
     for key in wanted:
         if len(sources.get(key, [])) > 1:
             raise ValueError(f"{key[0]} ({key[1]}) has {len(sources[key])} groups named {key[2]!r}: rename one")
@@ -200,6 +207,8 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
     for ph in {p_ for _s, p_, _n in wanted}:
         for p, pts, known in face_planes(root, ph):
             planes[(p.scan, ph, p.group, p.plane_index)] = (p, known, pts)
+            if p.group_id is not None:
+                planes[(p.scan, ph, p.group_id, p.plane_index)] = (p, known, pts)
     out: dict[str, list[FaceObservation]] = {}
     files = {}
     for alias, obs in specs.items():
@@ -211,7 +220,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
                 got.append(observation)
                 files[observation.key] = ["(not saved)", None]
                 continue
-            hit = planes.get((o["scan"], o["phase"], o["name"], o["plane_index"]))
+            hit = planes.get((o["scan"], o["phase"], group_key(o), o["plane_index"]))
             if hit is None:
                 bad = unreadable.get((o["scan"], o["phase"]))
                 why = f"; {len(bad)} group file(s) of {o['scan']} cannot be read" if bad else ""
@@ -221,7 +230,7 @@ def _resolve(root: Path, specs: dict[str, list[dict]], phase: str, unsaved: dict
                 raise ValueError(f"faces.{alias}: {hit[0].label} has no inlier indices (fit it again)")
             observation = FaceObservation(hit[0], hit[2], o["phase"])
             got.append(observation)
-            path = sources[(o["scan"], o["phase"], o["name"])][0]
+            path = sources[(o["scan"], o["phase"], group_key(o))][0]
             files[observation.key] = [str(path.relative_to(root)), source_digest(path)]
         out[alias] = got
     return out, files
@@ -948,7 +957,7 @@ def registration_record(root: str | Path) -> dict:
 
     transform = transforms_path(root)
     try:
-        created = read_json(transform, encoding="utf-8").get("created")
+        created = load_payload(transform, TRANSFORMS).get("created")
     except (OSError, ValueError):
         created = None
     return {"created": created, "transforms_sha256": source_digest(transform),
@@ -1008,7 +1017,7 @@ def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray |
     npy, meta = cache / f"register_v{voxel_mm:g}.npy", cache / f"register_v{voxel_mm:g}.json"
     try:
         s = next(x for x in load_scans(root).scans if x.id == scan)
-        if not same_cloud(read_json(meta, encoding="utf-8"), scan_cloud_identity(root, s), root, s):
+        if not same_cloud(load_cache(meta, "register_points", 1), scan_cloud_identity(root, s), root, s):
             return None
         return np.load(npy)
     except (OSError, ValueError, StopIteration, AttributeError):
@@ -1176,7 +1185,7 @@ def prepare_multiscan_inputs(root: Path, recipe: dict, observations: dict[str, l
         pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
     else:
         try:
-            reg = read_json(tpath, encoding="utf-8")
+            reg = load_payload(tpath, TRANSFORMS)
         except (OSError, ValueError) as e:
             raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
         pose = load_pose_covariance(root)
@@ -1263,12 +1272,15 @@ def run_multiscan_reduction(root: str | Path, recipe: dict, *, phase: str = "mea
     from cloudet.registration.named_faces import follow_names
 
     root = Path(root)
-    recipe, changed = follow_names(root, recipe)
-    inputs = _legacy_inputs(root, recipe, phase, params, unsaved)
+    with capture_reads() as records:
+        recipe, changed = follow_names(root, recipe)
+        inputs = _legacy_inputs(root, recipe, phase, params, unsaved)
     if changed:
         inputs.notes.append("faces taken as named now (members or settings differ from the recipe's): " + ", ".join(changed))
-    return reduce_observations(recipe, inputs, include_cross=include_cross, model_out=model_out,
-                               max_tilt_regions=max_tilt_regions, include_photo_cross=include_photo_cross)
+    result = reduce_observations(recipe, inputs, include_cross=include_cross, model_out=model_out,
+                                 max_tilt_regions=max_tilt_regions, include_photo_cross=include_photo_cross)
+    result.inputs = record_inputs(root, records)
+    return result
 
 
 def reduce_observations(recipe: dict, inputs: ReductionInputs, *, include_cross: bool = True,

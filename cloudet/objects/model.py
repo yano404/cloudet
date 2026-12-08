@@ -28,7 +28,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from cloudet.project.files import read_json, write_atomic, write_json_atomic
+from cloudet.project.files import project_writer, write_atomic
+from cloudet.project.records import preserve_legacy_record
+from cloudet.project.formats import OBJECTS, load_payload, store_payload
 
 __all__ = ["OBJECTS_VERSION", "Face", "Obj", "Objects", "Source", "load_objects", "now", "objects_path",
            "save_objects"]
@@ -416,16 +418,18 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     picks = path.parent / "picks"
     regions: dict = {}
     doc = to_json(objs, regions)
-    picks.mkdir(parents=True, exist_ok=True)
-    for name, region in regions.items():
-        if not (picks / name).is_file():
-            _write_new(picks / name, lambda fh, r=region: np.save(fh, np.ascontiguousarray(r, dtype="<i8")))
-    write_json_atomic(path, doc, indent=1, sync=True)
-    from cloudet.project.osfiles import glob_files
+    with project_writer(root):
+        preserve_legacy_record(path, OBJECTS)
+        picks.mkdir(parents=True, exist_ok=True)
+        for name, region in regions.items():
+            if not (picks / name).is_file():
+                _write_new(picks / name, lambda fh, r=region: np.save(fh, np.ascontiguousarray(r, dtype="<i8")))
+        store_payload(path, OBJECTS, doc, root=root)
+        from cloudet.project.osfiles import glob_files
 
-    for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
-        if _PICK_FILE.match(f.name) and f.name not in regions:
-            f.unlink()
+        for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
+            if _PICK_FILE.match(f.name) and f.name not in regions:
+                f.unlink()
     return path
 
 
@@ -476,4 +480,4 @@ def load_objects(root: str | Path) -> Objects | None:
     path = objects_path(root)
     if not path.is_file():
         return None
-    return from_json(read_json(path, encoding="utf-8"), path.parent)
+    return from_json(load_payload(path, OBJECTS), path.parent)

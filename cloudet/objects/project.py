@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,6 +19,7 @@ from cloudet.objects.solutions import INPUTS, check_solution, input_versions, lo
 __all__ = ["ProjectView", "project_inputs", "project_view", "register_groups"]
 
 from cloudet.project.rules import RuleValues
+from cloudet.project.formats import TRANSFORMS, load_payload
 _NOTE = re.compile(r"^(?P<group>.+)/cir(?P<k>\d+)$")
 
 
@@ -119,7 +119,7 @@ def _similarity(root: Path):
     p = transforms_path(root)
     if not p.is_file():
         return None
-    sim = (json.loads(p.read_text(encoding="utf-8")).get("photogrammetry") or {}).get("similarity")
+    sim = (load_payload(p, TRANSFORMS).get("photogrammetry") or {}).get("similarity")
     if sim is None:
         return None
     return float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float)
@@ -164,8 +164,7 @@ def project_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> 
     from cloudet.objects.solutions import runs_left_behind
 
     left = runs_left_behind(root) or (
-        "objects/runs/ is there (made before runs were called solutions): the new window moves it to "
-        "objects/solutions/ when it opens the project" if (Path(root) / "objects" / "runs").is_dir() else "")
+        "Reading solutions from their original folder" if (Path(root) / "objects" / "runs").is_dir() else "")
     if left:
         v.solution_notes.append(left)
     for r in load_solutions(root):
@@ -194,7 +193,7 @@ def _estimate(root: Path) -> dict | None:
     p = transforms_path(root)
     if not p.is_file():
         return None
-    created = json.loads(p.read_text(encoding="utf-8")).get("created")
+    created = load_payload(p, TRANSFORMS).get("created")
     if not created:
         return None
     t = datetime.fromisoformat(created).timestamp()

@@ -78,7 +78,8 @@ import numpy as np
 
 from cloudet.project.osfiles import list_dir
 from cloudet.project.schema import circle_from_json, cylinder_from_json, migrate_group_doc, plane_from_json
-from cloudet.project.files import read_json
+from cloudet.project.formats import GROUP, load_payload
+from cloudet.project.records import preserve_legacy_record, record_document
 
 __all__ = [
     "FILES_VERSION",
@@ -269,7 +270,7 @@ def read_group(gdir: Path, gid: int, source: Path | None = None, *, editable: bo
 
 def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool) -> GroupFiles:
     source = Path(source) if source is not None else gdir / _json_name(gid)
-    raw = read_json(source, encoding="utf-8")
+    raw = load_payload(source, GROUP)
     if not isinstance(raw, dict):
         raise ValueError("not a JSON object")
     doc = migrate_group_doc(raw)
@@ -372,7 +373,7 @@ class _Folder:
         try:
             g = read_group(self.gdir, gid, self.gdir / file_name(gid, top, "tmp"))
             with open(g.source, encoding="utf-8") as f:
-                replaces = json.load(f).get("replaces")
+                replaces = load_payload(Path(f.name), GROUP).get("replaces")
         except (OSError, ValueError):
             g, replaces = None, "incomplete"
         if g is not None and replaces is None:
@@ -548,7 +549,8 @@ class GroupWriter:
     def write_json(self, doc: dict) -> None:
         path = self.create("tmp")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({**doc, "files": FILES_VERSION, "replaces": self.replaces}, f, indent=2)
+            payload = {**doc, "files": FILES_VERSION, "replaces": self.replaces}
+            json.dump(record_document(GROUP, GROUP.legacy[1](payload)), f, indent=2)
         self.done(path)
         self.tmp_json = path
 
@@ -636,8 +638,7 @@ def _remove_old_files(gdir: Path, writers: Mapping[int, GroupWriter], deleted: s
 def _json_gen(path: Path) -> int | None:
     """The generation a json names files of (by their names only), or None when that cannot be told."""
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = load_payload(path, GROUP)
         names = [doc.get("ply_file"), doc.get("indices_file")]
         gens = {parse_name(v).gen for v in names if isinstance(v, str) and parse_name(v) is not None}
         return gens.pop() if len(gens) == 1 else None
@@ -720,6 +721,8 @@ def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     if not writers and not deleting:
         return
     try:
+        for gid in writers:
+            preserve_legacy_record(gdir / _json_name(gid), GROUP)
         for gid, w in writers.items():
             os.replace(w.tmp_json, gdir / _json_name(gid))
         for gid in sorted(deleting):

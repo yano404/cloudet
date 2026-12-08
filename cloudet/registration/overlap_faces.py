@@ -25,6 +25,7 @@ import numpy as np
 from cloudet.project.rules import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
 from cloudet.registration.se3 import transform_rows
 from cloudet.registration.overlap import voxel_key
+from cloudet.project.formats import load_cache
 
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "face_hint",
            "icp_points", "named_faces", "overlap_faces"]
@@ -89,7 +90,7 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
         return None, f"{scan.id}'s cloud file cannot be found ({ply})"
     try:
         fp = cloud_identity(ply, memo_dir=cache, write_memo=False, should_stop=should_stop)
-        if not same_cloud(read_json(meta), fp, root, scan):
+        if not same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
             return None, f"{scan.id}'s thinned cloud is of another cloud (Compute overlaps makes it again)"
         return np.load(npy), ""
     except Exception as e:  # noqa: BLE001 - an explanation only: said, never stops the Pre-check

@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from cloudet.project.files import FileLock
 from cloudet.project.osfiles import glob_files
+from cloudet.project.formats import PRESENCE, load_payload
+from cloudet.project.records import record_document
 
 __all__ = ["PROJECT_ALREADY_OPEN", "ProjectPresence"]
 
@@ -31,7 +33,7 @@ class ProjectPresence:
         self.close()
         self.root = root
         machine, pid = gethostname(), os.getpid()
-        editor = FileLock(root / ".cloudet-editor.lock")
+        editor = FileLock(root if os.name != "nt" else root / ".cloudet-editor.lock", directory=os.name != "nt")
         try:
             locked = root.is_dir() and editor.acquire(wait=False)
         except OSError:
@@ -44,8 +46,8 @@ class ProjectPresence:
         record = root / f".cloudet-open-{uuid4().hex}.json"
         temporary = record.with_suffix(".tmp")
         try:
-            temporary.write_text(json.dumps({"pid": pid, "machine": machine,
-                                             "opened_at": datetime.now(timezone.utc).isoformat()}), encoding="utf-8")
+            payload = {"pid": pid, "machine": machine, "opened_at": datetime.now(timezone.utc).isoformat()}
+            temporary.write_text(json.dumps(record_document(PRESENCE, payload)), encoding="utf-8")
             temporary.replace(record)
             self._record = record
         except OSError:
@@ -54,7 +56,7 @@ class ProjectPresence:
         other = False
         for entry in glob_files(root, ".cloudet-open-*.json"):
             try:
-                doc = json.loads(entry.read_text(encoding="utf-8"))
+                doc = load_payload(entry, PRESENCE)
                 other_machine, other_pid = doc["machine"], doc["pid"]
                 if not isinstance(other_machine, str) or type(other_pid) is not int or other_pid <= 0:
                     continue

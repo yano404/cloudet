@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.project.files import read_json
+from cloudet.project.formats import TRANSFORMS, load_payload
 
 __all__ = [
     "TRANSFORMS_VERSION",
@@ -57,7 +57,7 @@ def load_registration(root: str | Path, name: str = "") -> dict | None:
     path = transforms_path(root, name)
     if not path.is_file():
         return None
-    doc = read_json(path)
+    doc = load_payload(path, TRANSFORMS)
     if doc.get("version") != TRANSFORMS_VERSION:
         raise ValueError(f"{path}: unsupported version {doc.get('version')}")
     return doc

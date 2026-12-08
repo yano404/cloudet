@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from cloudet.project.formats import cache_document, load_cache
 
 __all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "load_blocks"]
 
@@ -125,7 +126,7 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
     if not head.is_file():
         return None
     try:
-        doc = json.loads(head.read_text(encoding="utf-8"))
+        doc = load_cache(head, "scan_blocks", VERSION)
         if int(doc.get("version", 0)) != VERSION:
             return None
         if doc.get("source") != _identity(root, scan_id, Path(path), write_memo=write_memo):
@@ -149,7 +150,7 @@ def _sweep(d: Path) -> None:
 
     keep = {HEADER}
     try:
-        doc = json.loads((d / HEADER).read_text(encoding="utf-8"))
+        doc = load_cache(d / HEADER, "scan_blocks", VERSION)
         keep |= set(doc.get("files", {}).values())
     except (OSError, ValueError, AttributeError):
         pass
@@ -237,7 +238,7 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
                "counts": counts.tolist()}
         head_tmp = d / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
         tmp["header"] = head_tmp
-        head_tmp.write_text(json.dumps(doc), encoding="utf-8")
+        head_tmp.write_text(json.dumps(cache_document("scan_blocks", VERSION, doc)), encoding="utf-8")
         os.replace(head_tmp, d / HEADER)
     except Stopped:
         _sweep(d)

@@ -10,6 +10,7 @@ import pytest
 
 from cloudet.project.store import RegistrationParams
 from support import save_group
+from support import read_project_json
 from cloudet.registration.faces import evaluate_faces, load_face_planes
 from cloudet.registration.multiscan import measure_dir
 from cloudet.registration.photogrammetry import match_project
@@ -306,7 +307,7 @@ def test_regions_need_the_faces_own_inliers_and_the_delta_sigma_is_continuous(tm
     root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
     f = next((root / "measure" / "a" / "groups").glob("group_*.json"), None) or next(
         p for p in (root).rglob("group_*.json") if "/a/" in str(p))
-    doc = json.loads(f.read_text())
+    doc = read_project_json(f)
     for pl in doc["fit"]["planes"]:
         pl.pop("inlier_indices_file", None)
     f.write_text(json.dumps(doc))

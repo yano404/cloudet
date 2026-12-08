@@ -9,6 +9,7 @@ import pytest
 
 from cloudet.project.model import DiskGroupRepository, Group, ProjectModel, ScanDoc, fingerprint
 from support import InMemoryRepository
+from support import read_project_json
 from cloudet.registration.multiscan import PHASE_MEASURE, PHASE_REGISTER
 
 
@@ -511,7 +512,7 @@ def _file(gdir, gid, key="indices_file"):
     """The file group ``gid``'s json names under ``key``."""
     import json
 
-    return gdir / json.loads((gdir / f"group_{gid:03d}.json").read_text(encoding="utf-8"))[key]
+    return gdir / read_project_json(gdir / f"group_{gid:03d}.json")[key]
 
 
 def test_unreadable_group_survives_saving_the_scan(tmp_path):
@@ -649,7 +650,7 @@ def test_group_with_an_entity_that_cannot_be_read_is_kept_whole(tmp_path):
     import json
 
     points, gdir = _saved_scan(tmp_path, n_groups=2)
-    doc = json.loads((gdir / "group_000.json").read_text(encoding="utf-8"))
+    doc = read_project_json(gdir / "group_000.json")
     doc["fit"] = {"planes": [], "cylinders": [{"axis": "old format"}]}
     (gdir / "group_000.json").write_text(json.dumps(doc), encoding="utf-8")
     before = _snapshot(gdir)
@@ -756,10 +757,10 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
 
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_000.json").write_text("[]", encoding="utf-8")
-    doc = json.loads((gdir / "group_001.json").read_text(encoding="utf-8"))
+    doc = read_project_json(gdir / "group_001.json")
     doc["fit"] = {"circles": [{"broken": True}]}
     (gdir / "group_001.json").write_text(json.dumps(doc), encoding="utf-8")
-    doc2 = json.loads((gdir / "group_002.json").read_text(encoding="utf-8"))
+    doc2 = read_project_json(gdir / "group_002.json")
     (gdir / doc2["indices_file"]).unlink()  # written without point indices
     doc2["indices_file"] = None
     (gdir / "group_002.json").write_text(json.dumps(doc2), encoding="utf-8")
@@ -813,7 +814,7 @@ def _set_fit(gdir, gid, fit):
     import json
 
     p = gdir / f"group_{gid:03d}.json"
-    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc = read_project_json(p)
     doc["fit"] = fit
     p.write_text(json.dumps(doc), encoding="utf-8")
 

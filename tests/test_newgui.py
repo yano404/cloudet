@@ -13,6 +13,7 @@ from cloudet.objects.model import load_objects, save_objects
 from cloudet.objects.plane_levels import propose_levels
 
 from test_objects import _points, _sample_objects, _square
+from support import read_project_json
 
 
 # ---------------------------------------------------------------------- the objects: hand changes
@@ -467,7 +468,7 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     w.tabs.setCurrentWidget(w.scans_tab.page)
     assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
     p = w.project_root / "registration" / "transforms.json"
-    doc = json.loads(p.read_text())  # the old window adjusts without the overlap
+    doc = read_project_json(p)  # the old window adjusts without the overlap
     doc["edges"][0].update(used=False, reason="excluded: by the other window")
     doc["created"] = "2026-12-02T09:00:00+00:00"
     p.write_text(json.dumps(doc))
@@ -1005,3 +1006,31 @@ def test_only_a_click_release_picks_a_mark(window, qapp, monkeypatch):
     event(QEvent.MouseButtonPress, (20, 20), Qt.LeftButton)
     event(QEvent.MouseButtonRelease, (21, 20), Qt.LeftButton)
     assert picked == [(21., 20.)]
+
+
+def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
+    from cloudet.app2.window import NewWindow
+    from cloudet.core.plyio import write_ply_xyz
+
+    project = tmp_path / "project"
+    project.mkdir()
+    write_ply_xyz(project / "a.ply", _walls(40, 5.0))
+    (project / "scans.json").write_text(json.dumps({
+        "version": 1, "scans": [{"id": "a", "cloud": "a.ply", "fixed": True, "position": "Base"}],
+    }))
+    (project / "settings.json").write_text('{"version": 1, "rules": {}}')
+
+    def snapshot():
+        return {p.relative_to(project): (p.stat().st_mtime_ns, p.read_bytes())
+                for p in project.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    w = NewWindow(project)
+    try:
+        assert not w.read_only
+        by_id = w.scans.get("a").position_id
+        assert by_id and w.scans.position_name(by_id) == "Base"
+        assert not w.errors
+    finally:
+        w.close()
+    assert snapshot() == before

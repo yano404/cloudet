@@ -72,7 +72,8 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.records import UnsupportedRecord
+from cloudet.project.formats import MARKERS, load_payload, store_payload
 
 __all__ = [
     "ChangedMeanwhile",
@@ -350,7 +351,7 @@ def markers_doc(markers: MarkerSet) -> dict:
 
 def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
     """Write ``<project>/registration/markers.json`` (atomic); return its path."""
-    return write_json_atomic(markers_path(project_dir), markers_doc(markers))
+    return store_payload(markers_path(project_dir), MARKERS, markers_doc(markers), root=project_dir)
 
 
 class ChangedMeanwhile(ValueError):
@@ -377,13 +378,16 @@ def manual_digest_now(project_dir: str | Path) -> str:
 def load_markers(project_dir: str | Path) -> MarkerSet | None:
     """Read ``<project>/registration/markers.json``; ``None`` if absent.
 
-    Raises ``ValueError`` for a malformed file, an unsupported version, or a
-    file of version 1 or 2 with stickers (``cloudet migrate`` converts it).
+    Earlier sticker coordinates are retained but unused until a new export
+    supplies a silver-dot point. Reading never updates the file.
     """
     path = markers_path(project_dir)
     if not path.is_file():
         return None
-    doc = read_json(path)
+    try:
+        doc = load_payload(path, MARKERS)
+    except UnsupportedRecord as error:
+        raise UnsupportedRecord(f"{path}: unsupported markers version or format ({error})") from error
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level must be an object")
     version = int(doc.get("version", 1))
@@ -395,10 +399,9 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
     raw = doc.get("observations")
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'observations' must be a list")
-    if version < MARKERS_VERSION and any(isinstance(d, dict) and d.get("class") == "sticker" for d in raw):
-        # older versions differ only in where a sticker is: there is no silver-dot point to read
-        raise ValueError(f"{path}: markers version {version} stores stickers where version {MARKERS_VERSION} "
-                         f"does not; convert it with `cloudet migrate {Path(project_dir)}`")
+    if version < MARKERS_VERSION and all(isinstance(row, dict) for row in raw):
+        doc = migrate_markers_doc(doc)
+        raw = doc["observations"]
     sigma = doc.get("sigma_mm")
     obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
     return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))

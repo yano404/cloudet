@@ -69,6 +69,10 @@ from cloudet.project import (
     load_group_doc,
 )
 from cloudet.reduction.ops import MEASURE_OPERAND_FIELDS, REDUCTION_OP_BY_RECIPE
+from cloudet.project.group_refs import bind_recipe_groups
+from cloudet.project.files import capture_reads
+from cloudet.project.records import record_inputs
+from cloudet.project.formats import GEOMETRY, GEOMETRY_SUMMARY, RECIPE, load_payload, store_payload
 
 __all__ = [
     "ConstructPreview",
@@ -204,6 +208,7 @@ class ReductionResult:
     # Across scans (cloudet.reduction.multiscan): the registration used, surface error, notes. The 1σ of each
     # entity / measure is in its record (``sigma``). Absent for a single-scan reduction.
     uncertainty: dict | None = None
+    inputs: tuple = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
         out: dict[str, Any] = {
@@ -229,13 +234,12 @@ class ReductionResult:
 
 
 def load_recipe(path: str | Path) -> dict:
-    with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
+    doc = load_payload(Path(path), RECIPE)
     if int(doc.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {doc.get('version')}")
     if doc.get("units", "mm") != "mm":
         raise ValueError(f"recipe units must be mm, got {doc.get('units')!r}")
-    return migrate_recipe(doc)
+    return bind_recipe_groups(path, migrate_recipe(doc))
 
 
 def _recipe_fingerprint(recipe: dict) -> dict:
@@ -1160,14 +1164,18 @@ def run_reduction(project_dir: str | Path, recipe: dict) -> ReductionResult:
     if not project_dir.is_dir():
         raise NotADirectoryError(f"not a directory: {project_dir}")
     sess = ReductionSession()
-    sess.apply_recipe(recipe, project_dir=project_dir)
+    with capture_reads() as records:
+        sess.apply_recipe(recipe, project_dir=project_dir)
     export_ids = recipe.get("export")
-    return export_reduction_result(
+    result = export_reduction_result(
         sess,
         source_project=str(project_dir.resolve()),
         export=None if export_ids is None else [str(x) for x in export_ids],
         aligned_frame=sess.rigid_frame(),
     )
+
+    result.inputs = record_inputs(project_dir, records)
+    return result
 
 
 def export_reduction_result(
@@ -1252,9 +1260,11 @@ def preview_construct_step(session: ReductionSession, step: dict) -> ConstructPr
     raise ValueError(f"unknown preview kind {kind!r}")
 
 
-def write_geometry_json(path: str | Path, result: ReductionResult) -> Path:
+def write_geometry_json(path: str | Path, result: ReductionResult, *, project_record: bool = True) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if project_record:
+        return store_payload(path, GEOMETRY, result.to_dict(), inputs=result.inputs)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(result.to_dict(), f, indent=2)
         f.write("\n")
@@ -1347,11 +1357,13 @@ def geometry_summary_dict(result: ReductionResult) -> dict:
 
 
 def write_geometry_summary_json(
-    path: str | Path, result: ReductionResult
+    path: str | Path, result: ReductionResult, *, project_record: bool = True
 ) -> Path:
     """Write ``geometry_summary.json`` (or a custom path) for human-facing use."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if project_record:
+        return store_payload(path, GEOMETRY_SUMMARY, geometry_summary_dict(result), inputs=result.inputs)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(geometry_summary_dict(result), f, indent=2)
         f.write("\n")
@@ -1360,11 +1372,7 @@ def write_geometry_summary_json(
 
 def write_recipe_json(path: str | Path, recipe: dict) -> Path:
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(recipe, f, indent=2)
-        f.write("\n")
-    return path
+    return store_payload(path, RECIPE, bind_recipe_groups(path, recipe))
 
 
 _REF_KEYS = ( "id", "plane", "plane_a", "plane_b", "plane_c", "line", "line_a", "line_b", "point", "point_a", "point_b", "axis", "source_plane", "destination_plane", "parents",)

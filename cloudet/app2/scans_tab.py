@@ -154,7 +154,7 @@ class ScansTab:
         selected = self.tree.currentItem()
         selected_key = selected.data(0, Qt.UserRole) if selected else None
         markers = load_markers(root)
-        self.files = cone_files(markers)
+        self.files = cone_files(markers, self.win.scans)
         self.pairs = sticker_pairs(root)
         self.stickers = {}
         for obs in markers or ():

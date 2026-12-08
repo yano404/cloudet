@@ -180,6 +180,7 @@ from cloudet.registration.run import (  # noqa: E402
     EdgeSet, adjust_project, in_use, load_registration, photogrammetry_reference_problem,
 )
 from cloudet.registration.scans import save_scans  # noqa: E402
+from support import read_project_json
 
 HELD = RegistrationParams(variance_components=False, photogrammetry_fixed_scale=True)
 
@@ -242,7 +243,7 @@ def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_
     path = root / "registration" / "transforms.json"
     import json
 
-    doc = json.loads(path.read_text())
+    doc = read_project_json(path)
     doc["params"].pop("reference")
     doc.pop("reference")
     path.write_text(json.dumps(doc))
@@ -429,7 +430,7 @@ def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):
     root = _project(tmp_path)
     adjust_project(root, replace(HELD, reference="b"), EdgeSet())
     path = root / "registration" / "transforms.json"
-    doc = json.loads(path.read_text())
+    doc = read_project_json(path)
     doc["params"].pop("reference")
     doc.pop("reference")
     path.write_text(json.dumps(doc))

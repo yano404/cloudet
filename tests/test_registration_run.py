@@ -44,7 +44,7 @@ def test_registration_settings_round_trip(tmp_path):
     s.registration = replace(s.registration, icp_block_mm=50.0, icp_shared_sigma_mm=0.02)
     save_settings(tmp_path, s)
     assert load_settings(tmp_path).registration.icp_block_mm == 50.0
-    assert json.loads((tmp_path / "settings.json").read_text())["registration"]["icp_shared_sigma_mm"] == 0.02
+    assert read_project_json(tmp_path / "settings.json")["registration"]["icp_shared_sigma_mm"] == 0.02
 
 
 def test_legacy_error_settings_keep_their_numbers_by_role(tmp_path):
@@ -58,7 +58,7 @@ def test_legacy_error_settings_keep_their_numbers_by_role(tmp_path):
     assert params.icp_block_mm == 120.0
     assert params.face_gap_block_mm == 90.0
     save_settings(tmp_path, settings)
-    saved = json.loads(path.read_text())["registration"]
+    saved = read_project_json(path)["registration"]
     assert not {"long_sigma_mm", "block_mm"} & saved.keys()
     assert load_settings(tmp_path).registration == params
 
@@ -89,6 +89,7 @@ from cloudet.registration.run import (  # noqa: E402
     load_transforms,
     transforms_path,
 )
+from support import read_project_json
 
 TRUE = {
     "a": np.eye(4),
@@ -153,7 +154,7 @@ def test_edges_and_adjustment_recover_the_poses(project):
     saved = load_transforms(root)
     for sid in TRUE:
         np.testing.assert_allclose(saved[sid], res.adjustment.transforms[sid], atol=1e-8)
-    doc = json.loads(transforms_path(root).read_text())
+    doc = read_project_json(transforms_path(root))
     assert doc["params"]["icp_block_mm"] == 50.0
     assert {(e["source"], e["target"]) for e in doc["edges"] if e["used"]} == set(edges.records)
     assert doc["scans"]["a"]["fixed"] is True
@@ -248,7 +249,7 @@ def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project,
     copy = tmp_path / "legacy"
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
     index = copy / "registration" / "edges" / "index.json"
-    doc = json.loads(index.read_text())
+    doc = read_project_json(index)
     for sid, fp in doc["scans"].items():
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
@@ -439,7 +440,7 @@ def test_sticker_sigmas_written_by_an_older_export_do_not_override_the_settings(
 
     root = _with_stickers(project, tmp_path)
     path = root / "registration" / "markers.json"
-    doc = json.loads(path.read_text())
+    doc = read_project_json(path)
     for o in doc["observations"]:
         o["sigma_n_mm"], o["sigma_t_mm"] = 0.03, 0.3
     path.write_text(json.dumps(doc))
@@ -473,13 +474,13 @@ def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, ca
     root = _with_stickers(project, tmp_path)
     save_settings(root, CloudetSettings(registration=PARAMS))
     assert main(["register", str(root), "--adjust-only", "--hold-sticker-normal"]) == 0
-    doc = json.loads(transforms_path(root).read_text())
+    doc = read_project_json(transforms_path(root))
     assert doc["params"]["hold_sticker_normal"] is True and doc["params"]["hold_sticker_tangent"] is False
     assert doc["classes"]["markers:sticker:normal"]["weight_scale"] == 1.0
     assert doc["classes"]["markers:sticker:tangent"]["weight_scale"] != 1.0
     assert load_settings(root).registration == PARAMS  # the flag is for this run, not saved
     assert main(["register", str(root), "--adjust-only", "--hold-sticker-tangent", "--sticker-sigma-tangent", "0.4"]) == 0
-    doc = json.loads(transforms_path(root).read_text())
+    doc = read_project_json(transforms_path(root))
     assert doc["params"]["sticker_sigma_tangent_mm"] == 0.4
     assert doc["classes"]["markers:sticker:tangent"]["weight_scale"] == 1.0
     capsys.readouterr()
@@ -493,7 +494,7 @@ def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, ca
 def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path):
     root = _with_stickers(project, tmp_path)
     res = adjust_project(root, PARAMS, project[1])
-    doc = json.loads(transforms_path(root).read_text())
+    doc = read_project_json(transforms_path(root))
     o = next(o for o in res.adjustment.observations if (o.scan, o.marker) == ("b", "S003"))
     d = next(d for d in doc["observations"] if (d["scan"], d["marker"]) == ("b", "S003"))
     assert d["residual_normal_mm"] == pytest.approx(o.residual_normal_mm, abs=1e-5)
@@ -663,7 +664,7 @@ def _set_ids(reg):
     """(transforms id, {covariance file: id}) of the set in ``reg``."""
     import json as _json
 
-    t = _json.loads((reg / "transforms.json").read_text()).get("adjustment_id")
+    t = read_project_json(reg / "transforms.json").get("adjustment_id")
     cov = {}
     for name in ("covariance.npz", "covariance_perfect_photogrammetry.npz"):
         if (reg / name).is_file():
@@ -678,6 +679,7 @@ class _Faults:
     def __init__(self, monkeypatch, at=0):
         import types
 
+        from cloudet.project import records
         from cloudet.registration import results as r
 
         self.n, self.at = 0, at
@@ -687,7 +689,7 @@ class _Faults:
             for k in names:
                 setattr(proxy, k, self._wrap(getattr(real, k)))
             monkeypatch.setattr(r, mod_name, proxy)
-        monkeypatch.setattr(r, "write_json_atomic", self._wrap(r.write_json_atomic))
+        monkeypatch.setattr(records, "write_json_atomic", self._wrap(records.write_json_atomic))
 
     def _wrap(self, fn):
         def run(*a, **k):
@@ -759,13 +761,15 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
     reg = root / "registration"
-    doc = _json.loads((reg / "transforms.json").read_text())
+    doc = read_project_json(reg / "transforms.json")
     doc.pop("adjustment_id")
     (reg / "transforms.json").write_text(_json.dumps(doc))
     cov_before = (reg / "covariance.npz").read_bytes()
     t_before = (reg / "transforms.json").read_bytes()
-    real = r.write_json_atomic
-    monkeypatch.setattr(r, "write_json_atomic",
+    from cloudet.project import records
+
+    real = records.write_json_atomic
+    monkeypatch.setattr(records, "write_json_atomic",
                         lambda path, *a, **k: (_ for _ in ()).throw(OSError("cut")) if Path(path).name == "transforms.json"
                         else real(path, *a, **k))
     monkeypatch.setattr(r, "_undo", lambda root: None)  # a crash: nothing undone now
@@ -848,7 +852,7 @@ def test_the_record_of_overlaps_left_out_is_read_back_and_refuses_what_it_cannot
     assert load_edge_exclusions(tmp_path) == []
     e = add_edge_exclusion(tmp_path, "scan_13", "scan_12", "no surface fixes the pose", date="2026-11-28")
     assert e.scans == ("scan_12", "scan_13")  # a pair has no direction
-    doc = json.loads(exclusions_path(tmp_path).read_text())
+    doc = read_project_json(exclusions_path(tmp_path))
     assert doc == {"version": 1, "excluded_edges": [
         {"scans": ["scan_12", "scan_13"], "reason": "no surface fixes the pose", "date": "2026-11-28"}]}
     assert load_edge_exclusions(tmp_path) == [e]
@@ -902,7 +906,7 @@ def test_adjust_and_check_leave_a_recorded_overlap_out_and_computing_the_icp_aga
     assert edges.records[("a", "b")].status == "ok"
     again = adjust_project(root, PARAMS, edges)
     assert again.edge_status[("a", "b")][0] is False
-    assert json.loads(exclusions_path(root).read_text())["excluded_edges"][0]["reason"] == "flat targets only"
+    assert read_project_json(exclusions_path(root))["excluded_edges"][0]["reason"] == "flat targets only"
 
 
 def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_record_of_now(project, tmp_path):
@@ -978,7 +982,7 @@ def test_the_record_keeps_keys_it_does_not_know_and_the_decisions_taken_back(tmp
         {"scans": ["a", "b"], "reason": "flat", "date": "2026-11-28", "by": "T.Y."}]}))
     add_edge_exclusion(tmp_path, "b", "c", "also flat", date="2026-11-29")
     remove_edge_exclusion(tmp_path, "a", "b")
-    doc = json.loads(exclusions_path(tmp_path).read_text())
+    doc = read_project_json(exclusions_path(tmp_path))
     assert doc["owner"] == "survey team"
     assert [e.scans for e in load_edge_exclusions(tmp_path)] == [("b", "c")]
     gone = doc["removed"]

@@ -20,6 +20,7 @@ from cloudet.project import group_files
 from cloudet.project.model import DiskGroupRepository, ProjectModel
 from cloudet.project.store import load_group_fit, load_group_indices
 from support import save_group
+from support import read_project_json
 
 POINTS = np.random.default_rng(0).normal(size=(80, 3))
 
@@ -43,7 +44,7 @@ def _snapshot(gdir: Path) -> dict:
 
 
 def _doc(gdir: Path, gid: int) -> dict:
-    return json.loads((gdir / f"group_{gid:03d}.json").read_text(encoding="utf-8"))
+    return read_project_json(gdir / f"group_{gid:03d}.json")
 
 
 def _referenced(gdir: Path, gid: int) -> set[str]:
@@ -602,7 +603,7 @@ def test_a_new_groups_whole_tmp_without_json_is_garbage(tmp_path):
     m.add_group(np.arange(60, 70))
     m.save()
     (gdir / "group_001.json").rename(gdir / "group_001_s1.json.tmp")  # as if the commit never ran
-    d = json.loads((gdir / "group_001_s1.json.tmp").read_text())
+    d = read_project_json(gdir / "group_001_s1.json.tmp")
     assert d["replaces"] is None
     m2 = _model(tmp_path)
     assert m2.doc().ids == (0,) and not m2.doc().unreadable

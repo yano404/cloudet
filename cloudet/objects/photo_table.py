@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.objects.model import now
-from cloudet.project.files import read_json
+from cloudet.project.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.registration.photogrammetry import (
     PhotoPoint,
     PhotoSet,
@@ -61,7 +61,7 @@ def load_point_edits(root: str | Path) -> list:
     p = photogrammetry_path(root)
     if not p.is_file():
         return []
-    doc = read_json(p)
+    doc = load_payload(p, PHOTOGRAMMETRY)
     return list(doc.get("edits") or []) if isinstance(doc, dict) else []
 
 

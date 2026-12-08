@@ -15,6 +15,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from test_registration_run import PARAMS, _project  # noqa: E402
+from support import read_project_json
 
 
 @pytest.fixture(scope="module")
@@ -441,8 +442,8 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
     w.check()
     assert w.statusBar().currentMessage() == "Checking the solution …"
     _wait(qapp, lambda: not w.jobs, timeout=120)
-    doc = json.loads(leave_one_out_path(w.project_root, rid).read_text())
-    assert doc["adjustment_id"] == json.loads(kept)["adjustment_id"] and doc["edges"]
+    doc = read_project_json(leave_one_out_path(w.project_root, rid))
+    assert doc["adjustment_id"] == json.loads(kept)["body"]["adjustment_id"] and doc["edges"]
     assert transforms_path(w.project_root).read_bytes() == before
     assert transforms_path(w.project_root, rid).read_bytes() == kept
     assert not leave_one_out_path(w.project_root).exists()  # the solution in use has no check of its own

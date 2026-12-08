@@ -101,7 +101,11 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         return tuple(dict.fromkeys(scans.get(s).position_key for s in ids if scans is not None and s in scans))
 
     seen: dict[str, list[str]] = {}
+    from cloudet.objects.position_migration import resolve_position
+
     for o in ms.observations if ms is not None else ():
+        if scans is not None:
+            o = resolve_position(scans, o)
         if o.use:
             seen.setdefault(o.marker, []).append(o.scan)
         pid = o.position_key

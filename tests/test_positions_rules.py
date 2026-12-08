@@ -10,6 +10,7 @@ from cloudet.app2.objects_ops import apply_marker_rows, edit_objects, marker_row
 from cloudet.app2.position_ops import edit_position
 from cloudet.objects.model import Objects, load_objects
 from support import instrument_name_rules
+from support import read_project_json
 from cloudet.objects.position_migration import migrate_positions
 from cloudet.objects.solutions import input_versions
 from cloudet.project.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
@@ -45,7 +46,7 @@ def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
     assert migrated.get("b").position_id == pid
     assert len(migrated.positions) == 3
     assert migrated.matches_position_bindings(initial.device_positions)
-    assert not any("position" in s for s in json.loads((tmp_path / "scans.json").read_text())["scans"])
+    assert not any("position" in s for s in read_project_json(tmp_path / "scans.json")["scans"])
     keys = input_versions(tmp_path)
     edit_position(tmp_path, pid, "Left arm")
     renamed = load_scans(tmp_path)

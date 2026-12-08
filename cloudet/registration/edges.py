@@ -17,12 +17,14 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.project.store import RegistrationParams
-from cloudet.project.files import read_bytes, read_json, write_json_atomic
+from cloudet.project.files import read_bytes, write_json_atomic
 from cloudet.registration.icp import IcpResult, pair_icp
 from cloudet.registration.edge_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.registration.scans import Scan, ScanSet, load_scans, resolve_cloud_path
 
 from cloudet.registration.files import edges_dir
+from cloudet.project.formats import EDGES, load_payload, store_payload
+from cloudet.project.formats import cache_document, load_cache
 
 __all__ = [
     "EDGES_VERSION",
@@ -141,7 +143,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
     npy, meta = cache / f"{stem}.npy", cache / f"{stem}.json"
     if npy.is_file() and meta.is_file():
         try:
-            if same_cloud(read_json(meta), fp, root, scan):
+            if same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
                 return np.load(npy)
         except (OSError, ValueError):
             pass
@@ -150,7 +152,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
     tmp = npy.with_name(npy.name + ".tmp.npy")
     np.save(tmp, xyz)
     os.replace(tmp, npy)
-    write_json_atomic(meta, fp)
+    write_json_atomic(meta, cache_document("register_points", 1, fp))
     return xyz
 
 
@@ -200,7 +202,7 @@ def read_index(root: Path) -> dict | None:
     if not path.is_file():
         return None
     try:
-        doc = read_json(path)
+        doc = load_payload(path, EDGES)
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) and doc.get("version") == EDGES_VERSION else None
@@ -326,8 +328,8 @@ def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
                 fitness=round(r.fitness, 6),
             )
         pairs.append(d)
-    write_json_atomic(
-        edges_dir(root) / "index.json",
+    store_payload(
+        edges_dir(root) / "index.json", EDGES,
         {
             "version": EDGES_VERSION,
             "units": "mm",
@@ -336,4 +338,5 @@ def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
             "centers": {k: [float(x) for x in v] for k, v in edges.centers.items()},
             "pairs": pairs,
         },
+        root=root,
     )

@@ -113,15 +113,19 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     seen = []
     w.run_dialog = _accept(seen)
     w.inputs.read_photogrammetry_file(csv)
-    gui = photogrammetry_path(w.project_root).read_text(encoding="utf-8")
+    gui = json.loads(photogrammetry_path(w.project_root).read_bytes())
     assert "5 points (mm), 4 with their own sigma" in _text(seen[0])  # what was read is said first
     other = tmp_path_factory.mktemp("cli")
     _photo_project(other)
     assert main(["photogrammetry", str(other), "import", str(csv)]) == 0
-    assert photogrammetry_path(other).read_text(encoding="utf-8") == gui  # the same file
-    doc = json.loads(gui)
+    cli = json.loads(photogrammetry_path(other).read_bytes())
+    from hashlib import sha256
+    for key in ("format", "version", "units", "body"):
+        assert cli[key] == gui[key]
+    assert gui["inputs"][0]["digest"] == cli["inputs"][0]["digest"] == sha256(csv.read_bytes()).hexdigest()
+    doc = gui["body"]
     assert [p["name"] for p in doc["points"]] == ["ZBL1D11", "ZBL1D12", "ZBL1D13", "ZBOXL11", "XYZ9"]
-    assert doc["points"][0]["covariance"][0][0] == pytest.approx(0.222 ** 2)  # σ per axis kept
+    assert doc["points"][0]["covariance_mm2"][0][0] == pytest.approx(0.222 ** 2)  # σ per axis kept
     # the table shows one row a point, those tied to no sticker too
     w.table.set_kind("photogrammetry")
     status = {w.table.table.item(i, 3).text().split(" ")[0]: w.table.table.item(i, w.table.STATUS).text()

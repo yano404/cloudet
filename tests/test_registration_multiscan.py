@@ -11,6 +11,7 @@ import pytest
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.project.store import SourceInfo, save_manifest
 from support import save_group
+from support import read_project_json
 from cloudet.fit.picking import PickParams
 from cloudet.registration import MarkerSet, Observation, Scan, ScanSet, load_markers, save_markers
 from cloudet.registration.markers import markers_path
@@ -377,7 +378,7 @@ def test_export_replaces_the_stickers_of_an_older_file(tmp_path):
     migrate_project(root)
     _rows, merged = sticker_table(root, ["scan_5"])
     export_markers(root, merged)
-    assert _json.loads(path.read_text())["version"] == 3
+    assert read_project_json(path)["version"] == 3
     obs = load_markers(root).observations
     assert [(o.kind, o.marker, o.use) for o in obs] == [("cone", "T1", True), ("sticker", "S001", True)]
     assert obs[1].xyz == pytest.approx((100.0, 0.0, 0.3)) and obs[1].face_xyz == (100.0, 0.0, 0.0)

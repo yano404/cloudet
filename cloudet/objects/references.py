@@ -21,8 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.project.files import read_json, write_json_atomic
 from cloudet.objects.model import now
+from cloudet.project.formats import REFERENCES, load_payload, store_payload
 
 __all__ = ["RefObservation", "RefPoint", "References", "RowCheck", "WORLD_USES", "World", "import_table",
            "load_references", "references_path", "save_references"]
@@ -192,14 +192,14 @@ def from_json(doc: dict) -> References:
 
 
 def save_references(root: str | Path, refs: References) -> Path:
-    return write_json_atomic(references_path(root), to_json(refs), indent=1, sync=True)
+    return store_payload(references_path(root), REFERENCES, to_json(refs), root=root)
 
 
 def load_references(root: str | Path) -> References | None:
     path = references_path(root)
     if not path.is_file():
         return None
-    return from_json(read_json(path, encoding="utf-8"))
+    return from_json(load_payload(path, REFERENCES))
 
 
 # ---------------------------------------------------------------------- tables

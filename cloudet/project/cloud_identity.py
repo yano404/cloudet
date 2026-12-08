@@ -29,6 +29,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from cloudet.project.formats import cache_document, load_cache
 
 __all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches"]
 
@@ -49,7 +50,7 @@ def _content_sha1(path: Path, should_stop=None) -> str:
 
 def _read_memo(memo: Path) -> dict:
     try:
-        doc = json.loads(memo.read_text(encoding="utf-8"))
+        doc = load_cache(memo, "cloud_identity", 1)
         return doc if isinstance(doc, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -78,7 +79,7 @@ def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, writ
             doc[str(resolved)] = {**state, "content_sha1": sha1, "hashed_ns": hashed_ns}
             memo.parent.mkdir(parents=True, exist_ok=True)
             tmp = memo.with_name(f"{memo.name}.{os.getpid()}.{threading.get_ident()}.writing")
-            tmp.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
+            tmp.write_text(json.dumps(cache_document("cloud_identity", 1, doc), sort_keys=True), encoding="utf-8")
             tmp.replace(memo)
         except OSError:
             pass

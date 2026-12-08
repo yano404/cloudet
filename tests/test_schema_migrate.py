@@ -11,6 +11,7 @@ from cloudet.core.plane import Plane
 from cloudet.fit.picking import PickParams
 from cloudet.project import SourceInfo, save_manifest
 from support import save_group
+from support import read_project_json
 from cloudet.project.schema import (
     RECIPE_VERSION,
     migrate_geometry,
@@ -203,7 +204,7 @@ def test_v1_recipe_loads_and_runs(tmp_path):
 
     out = tmp_path / "geometry.json"
     write_geometry_json(out, result)
-    doc = json.loads(out.read_text())
+    doc = read_project_json(out)
     wall = doc["planes"]["tracker_left"]
     assert "normal" in wall and "d" in wall
     assert "abcd" not in wall
@@ -212,7 +213,7 @@ def test_v1_recipe_loads_and_runs(tmp_path):
 
     saved = tmp_path / "saved_recipe.json"
     write_recipe_json(saved, loaded)
-    on_disk = json.loads(saved.read_text())
+    on_disk = read_project_json(saved)
     assert on_disk["version"] == RECIPE_VERSION
     assert on_disk["construct"][2]["plane_a"] == "left_in"
 
@@ -252,19 +253,19 @@ def test_migrate_project_and_cli(tmp_path):
 
     dry = migrate_project(tmp_path, dry_run=True)
     assert len(dry) == 3
-    assert json.loads(group_path.read_text())["fit"]["planes"][0]["abcd"]
+    assert read_project_json(group_path)["fit"]["planes"][0]["abcd"]
 
     assert main(["migrate", str(tmp_path), "--dry-run"]) == 0
-    assert "abcd" in json.loads(group_path.read_text())["fit"]["planes"][0]
+    assert "abcd" in read_project_json(group_path)["fit"]["planes"][0]
 
     assert main(["migrate", str(tmp_path)]) == 0
-    g = json.loads(group_path.read_text())
+    g = read_project_json(group_path)
     assert g["fit"]["planes"][0]["normal"] == [0.0, 0.0, 1.0]
     assert "abcd" not in g["fit"]["planes"][0]
-    r = json.loads(recipe_path.read_text())
+    r = read_project_json(recipe_path)
     assert r["version"] == RECIPE_VERSION
     assert r["construct"][0]["plane"] == "wall"
-    geo = json.loads(geometry_path.read_text())
+    geo = read_project_json(geometry_path)
     assert geo["planes"]["wall"]["parents"] == ["x"]
     assert "abcd" not in geo["planes"]["wall"]
 

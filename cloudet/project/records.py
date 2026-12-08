@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.project.files import content_digest, project_writer, read_bytes, write_atomic, write_json_atomic
@@ -26,6 +27,12 @@ class RecordFormat:
 def record_input(role: str, path: str, data: bytes) -> dict:
     """Provenance of the bytes actually used in producing a record."""
     return {"role": role, "path": path, "algorithm": "sha256", "digest": content_digest(data)}
+
+
+def record_inputs(root: str | Path, reads: Mapping[Path, bytes]) -> tuple[dict, ...]:
+    """Project-relative provenance for the bytes captured during an operation."""
+    return tuple(record_input(path.stem, Path(os.path.relpath(path, root)).as_posix(), data)
+                 for path, data in sorted(reads.items()))
 
 
 def _timestamp(value: str | None) -> str:
@@ -75,14 +82,18 @@ def _validate(kind: RecordFormat, doc: dict) -> dict:
 def _decode(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
     doc = json.loads(data.decode("utf-8-sig"))
     if not isinstance(doc, dict):
-        raise ValueError(f"{kind.name}: expected a JSON object")
+        raise ValueError(f"{kind.name}: top level must be an object")
     if "format" in doc:
         return _validate(kind, doc), None
     version = doc.get("version", kind.default_legacy_version)
     if type(version) is not int or version not in kind.legacy:
         raise UnsupportedRecord(f"{kind.name}: unsupported legacy version {version!r}")
     created = doc.get("created") or doc.get("created_utc") or doc.get("opened_at")
-    if not isinstance(created, str):
+    try:
+        created = _timestamp(created) if isinstance(created, str) else None
+    except ValueError:
+        created = None
+    if created is None:
         created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
     body = kind.legacy[version](doc)
     return record_document(kind, body, created=created), version
@@ -101,17 +112,22 @@ def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str 
     path = Path(path)
     doc = record_document(kind, body, created=created, inputs=inputs)
     with project_writer(root if root is not None else path.parent):
-        try:
-            old = path.read_bytes()
-        except FileNotFoundError:
-            pass
-        else:
-            _, version = _decode(kind, old, path)
-            if version is not None:
-                backup = path.with_suffix(f".v{version}.bak.json")
-                if backup.exists():
-                    if backup.read_bytes() != old:
-                        raise ValueError(f"{path.name}: migration backup already holds different data")
-                else:
-                    write_atomic(backup, lambda handle: handle.write(old), sync=True)
+        preserve_legacy_record(path, kind)
         return write_json_atomic(path, doc, sync=True)
+
+
+def preserve_legacy_record(path: Path, kind: RecordFormat) -> None:
+    """Validate and back up the previous record while the caller holds the writer lock."""
+    try:
+        old = path.read_bytes()
+    except FileNotFoundError:
+        return
+    _, version = _decode(kind, old, path)
+    if version is None:
+        return
+    backup = path.with_suffix(f".v{version}.bak.json")
+    if backup.exists():
+        if backup.read_bytes() != old:
+            raise ValueError(f"{path.name}: migration backup already holds different data")
+    else:
+        write_atomic(backup, lambda handle: handle.write(old), sync=True)

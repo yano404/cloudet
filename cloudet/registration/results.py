@@ -14,13 +14,15 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.project.store import RegistrationParams
-from cloudet.project.files import file_digest, project_writer, read_json, write_json_atomic
+from cloudet.project.files import capture_reads, file_digest, project_writer, read_json
 from cloudet.registration.adjust import Adjustment
 
 from cloudet.registration.edges import EdgeSet
 from cloudet.registration.edge_exclusions import exclusions_doc
 from cloudet.registration.files import TRANSFORMS_VERSION, covariance_path, load_registration, perfect_photogrammetry_path, registration_dir, transforms_path
 from cloudet.registration.inputs import PHOTO_REFERENCE, adjustment_inputs, observation_kinds
+from cloudet.project.records import preserve_legacy_record, record_inputs
+from cloudet.project.formats import CHECK, COMPLETE, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
     "RegistrationResult",
@@ -50,6 +52,7 @@ class RegistrationResult:
     edge_status: dict[tuple[str, str], tuple[bool, str]]
     excluded: tuple[str, ...] = ()
     edge_exclusions: tuple = ()  # the overlaps left out by a decision (edge_exclusions.py)
+    inputs: tuple = ()
 
 
 def adjust_project(
@@ -73,8 +76,10 @@ def adjust_project(
     """
     root = Path(root)
     params = params or RegistrationParams()
-    inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges)
-    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions)
+    with capture_reads() as records:
+        inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges)
+    inputs = record_inputs(root, records)
+    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions, inputs)
     if save:
         with registration_writer(root):
             recover_previous(root)
@@ -178,16 +183,19 @@ def _use_kept(root: str | Path, name: str) -> dict:
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
     if not name or not src["transforms.json"].is_file():
         raise ValueError(f"no kept adjustment {name!r}")
-    doc = read_json(src["transforms.json"])
+    doc = load_payload(src["transforms.json"], TRANSFORMS)
     with np.load(src["covariance.npz"]) as z:
         if str(z["adjustment_id"]) != doc.get("adjustment_id"):
             raise ValueError(f"the kept adjustment {name!r}: its covariance is another adjustment's; nothing changed")
     recover_previous(root)
     try:
         staged = _stage_current(root)
+        preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
         for f in _SET[1:] + _SET[:1]:  # covariance files first, transforms.json last (it commits them)
             target = reg / f
-            if src[f].is_file():
+            if f == "transforms.json":
+                _install_record(root, src[f], target, TRANSFORMS, doc)
+            elif src[f].is_file():
                 tmp = target.with_name(target.name + ".tmp")
                 _copy_synced(src[f], tmp)
                 os.replace(tmp, target)
@@ -200,9 +208,9 @@ def _use_kept(root: str | Path, name: str) -> dict:
         raise
     loo = leave_one_out_path(root, name)
     if loo.is_file():
-        tmp = leave_one_out_path(root).with_name("leave_one_out.json.tmp")
-        _copy_synced(loo, tmp)
-        os.replace(tmp, leave_one_out_path(root))
+        target = leave_one_out_path(root)
+        preserve_legacy_record(target, CHECK)
+        _install_record(root, loo, target, CHECK, load_payload(loo, CHECK))
     return load_registration(root)
 
 
@@ -239,11 +247,20 @@ def _copy_synced(src: Path, dst: Path) -> None:
     _sync(dst)
 
 
+def _install_record(root, src, target, kind, payload):
+    if "format" in read_json(src):
+        tmp = target.with_name(target.name + ".tmp")
+        _copy_synced(src, tmp)
+        os.replace(tmp, target)
+    else:
+        store_payload(target, kind, payload, root=root)
+
+
 def _verified(d: Path) -> dict | None:
     """``{file: sha256}`` of the set in ``d`` when complete.json names a transforms.json and every
     file it names is there with that content; else None."""
     try:
-        files = read_json(d / _COMPLETE)["files"]
+        files = load_payload(d / _COMPLETE, COMPLETE)["files"]
         if "transforms.json" not in files:
             return None
         for name, digest in files.items():
@@ -267,7 +284,7 @@ def _stage_current(root: Path) -> bool:
         if (reg / name).is_file():
             _copy_synced(reg / name, new / name)
             files[name] = _sha256(new / name)
-    write_json_atomic(new / _COMPLETE, {"files": files})
+    store_payload(new / _COMPLETE, COMPLETE, {"files": files}, root=root)
     _sync(new / _COMPLETE)
     return True
 
@@ -282,12 +299,18 @@ def _commit_previous(root: Path) -> None:
     shutil.rmtree(old, ignore_errors=True)
 
 
-def _install(src: Path, reg: Path, files: dict) -> None:
+def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> None:
     """Make the verified set in ``src`` the one in use (covariance files first, transforms.json last:
     readers refuse a mix until then)."""
+    if explicit:
+        original = src / "transforms.json"
+        doc = load_payload(original, TRANSFORMS)
+        preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
     for name in _SET[1:] + _SET[:1]:
         target = reg / name
-        if name in files:
+        if explicit and name == "transforms.json":
+            _install_record(reg.parent, original, target, TRANSFORMS, doc)
+        elif name in files:
             tmp = target.with_name(target.name + ".tmp")
             _copy_synced(src / name, tmp)
             os.replace(tmp, target)
@@ -350,7 +373,7 @@ def load_previous(root: str | Path) -> dict | None:
         return None
     if _verified(d) is None:
         raise ValueError("the previous adjustment is damaged (its files do not match their record)")
-    return read_json(d / "transforms.json")
+    return load_payload(d / "transforms.json", TRANSFORMS)
 
 
 def restore_previous(root: str | Path) -> dict:
@@ -374,7 +397,7 @@ def _restore_previous(root: str | Path) -> dict:
                          "nothing was changed")
     try:
         staged = _stage_current(root)
-        _install(prev, reg, files)
+        _install(prev, reg, files, explicit=True)
         if staged:
             _commit_previous(root)
         else:
@@ -463,6 +486,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     # readers across files refuse a mix left by a save cut short).
     from cloudet.registration.photo_share import perfect_photogrammetry_covariance
 
+    preserve_legacy_record(transforms_path(root, name), TRANSFORMS)
     doc["adjustment_id"] = uuid.uuid4().hex
     cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")
@@ -492,5 +516,5 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
                  scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
                  adjustment_id=np.array(doc["adjustment_id"]))
         os.replace(tmp, perfect_path)
-    path = write_json_atomic(transforms_path(root, name), doc)
+    path = store_payload(transforms_path(root, name), TRANSFORMS, doc, root=root, inputs=getattr(res, 'inputs', ()))
     return path

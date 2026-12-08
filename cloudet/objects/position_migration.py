@@ -9,6 +9,35 @@ from cloudet.registration.markers import load_markers, manual_digest, markers_pa
 from cloudet.registration.scans import DevicePosition, load_scans, save_scans, scans_path
 
 
+def resolve_position(scans, row):
+    """Use the stable catalog ID for an older row with a named position."""
+    if row.position and not row.position_id:
+        for position in scans.positions:
+            if position.legacy_name == row.position:
+                return replace(row, position_id=position.id, position="")
+    return row
+
+
+def _position_catalog(scans, markers, refs):
+    observations = list(markers or ())
+    reference_rows = [o for p in refs.points for o in p.observations] if refs else []
+    names = dict.fromkeys(o.position for o in [*scans, *observations, *reference_rows] if o.position)
+    if not names:
+        return scans
+    existing = {p.legacy_name for p in scans.positions}
+    catalog = (*scans.positions, *(DevicePosition.create(name, "migrated named position",
+                actor="migration", legacy=True) for name in names if name not in existing))
+    scans = replace(scans, positions=catalog)
+    return replace(scans, scans=[resolve_position(scans, scan) for scan in scans])
+
+
+def read_position_catalog(root, scans):
+    """Resolve the legacy position catalog for display without writing it."""
+    if scans is None:
+        return None
+    return _position_catalog(scans, load_markers(root), load_references(root))
+
+
 def migrate_positions(root):
     root = Path(root)
     scans = load_scans(root)
@@ -17,24 +46,11 @@ def migrate_positions(root):
     markers = load_markers(root)
     refs = load_references(root)
     observations = list(markers or ())
-    reference_rows = [o for p in refs.points for o in p.observations] if refs else []
-    names = dict.fromkeys(o.position for o in [*scans, *observations, *reference_rows] if o.position)
-    if not names:
+    upgraded = _position_catalog(scans, markers, refs)
+    if upgraded is scans:
         return False
-
-    positions = {p.legacy_name: p for p in scans.positions if p.legacy_name}
-    for name in names:
-        if name not in positions:
-            positions[name] = DevicePosition.create(name, "migrated named position", actor="migration", legacy=True)
-
-    def upgraded(row):
-        if not row.position:
-            return row
-        return replace(row, position_id=positions[row.position].id, position="")
-
-    scans = replace(scans, scans=[upgraded(s) for s in scans],
-                    positions=tuple({p.id: p for p in (*scans.positions, *positions.values())}.values()))
-    rows = [upgraded(o) for o in observations]
+    scans = upgraded
+    rows = [resolve_position(scans, o) for o in observations]
     before = manual_digest([o for o in observations if o.kind != "sticker"])
     after = manual_digest([o for o in rows if o.kind != "sticker"])
     if refs and refs.sync:
@@ -53,7 +69,7 @@ def migrate_positions(root):
     save_scans(root, scans)
     if refs:
         for point in refs.points:
-            point.observations = [upgraded(o) for o in point.observations]
+            point.observations = [resolve_position(scans, o) for o in point.observations]
         save_references(root, refs)
     if markers is not None:
         save_markers(root, replace(markers, observations=rows))

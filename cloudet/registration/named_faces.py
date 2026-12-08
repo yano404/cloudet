@@ -17,10 +17,12 @@ import hashlib
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import numpy as np
 from cloudet.registration.se3 import rotate_vector
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.group_refs import group_reference
+from cloudet.project.formats import FACES, load_payload, store_payload
 
 
 __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "compare_members",
@@ -63,6 +65,7 @@ class FaceMember:
     group: str
     plane_index: int = 0
     fingerprint: str = ""
+    group_id: int | None = field(default=None, compare=False)
 
     @property
     def key(self) -> tuple[str, str, str, int]:
@@ -75,7 +78,8 @@ class FaceMember:
 
     def to_json(self) -> dict:
         return {"scan": self.scan, "phase": self.phase, "group": self.group, "plane_index": self.plane_index,
-                "fingerprint": self.fingerprint}
+                "fingerprint": self.fingerprint,
+                **({"group_id": self.group_id} if self.group_id is not None else {})}
 
 
 @dataclass(frozen=True)
@@ -84,6 +88,11 @@ class NamedFaces:
 
     faces: dict = field(default_factory=dict)  # name -> tuple[FaceMember, ...]
     settings: dict = field(default_factory=dict)  # name -> {stickers, face_sigma_mm, llp, thickness_mm, …} (stage 2)
+
+    ids: dict = field(default_factory=dict, compare=False)
+
+    def _face_id(self, name: str) -> str:
+        return self.ids.get(name) or uuid5(NAMESPACE_URL, f"cloudet:named-face:{name}").hex
 
     def setting(self, name: str, key: str, default=None):
         return (self.settings.get(name) or {}).get(key, default)
@@ -98,7 +107,7 @@ class NamedFaces:
             if v is None:
                 cur.pop(k, None)
         st[name] = cur
-        return NamedFaces(dict(self.faces), st)
+        return NamedFaces(dict(self.faces), st, dict(self.ids))
 
     def _kept_settings(self, faces: dict) -> dict:
         return {n: v for n, v in self.settings.items() if n in faces and v}
@@ -119,7 +128,8 @@ class NamedFaces:
         faces = dict(self.faces)
         kept = tuple(m for m in faces.get(name, ()) if m.key != member.key)
         faces[name] = kept + (member,)
-        return NamedFaces(faces, self._kept_settings(faces))
+        return NamedFaces(faces, self._kept_settings(faces),
+                          {n: self._face_id(n) if n in self.faces else uuid4().hex for n in faces})
 
     def without_member(self, name: str, key: tuple) -> "NamedFaces":
         faces = dict(self.faces)
@@ -128,11 +138,13 @@ class NamedFaces:
             faces[name] = kept
         else:
             faces.pop(name, None)
-        return NamedFaces(faces, self._kept_settings(faces))
+        return NamedFaces(faces, self._kept_settings(faces),
+                          {n: self._face_id(n) if n in self.faces else uuid4().hex for n in faces})
 
     def without_name(self, name: str) -> "NamedFaces":
         faces = {n: ms for n, ms in self.faces.items() if n != name}
-        return NamedFaces(faces, self._kept_settings(faces))
+        return NamedFaces(faces, self._kept_settings(faces),
+                          {n: self._face_id(n) if n in self.faces else uuid4().hex for n in faces})
 
     def renamed(self, old: str, new: str, *, groups: bool = False) -> "NamedFaces":
         """``old`` → ``new``, its settings with it; ``groups``: its Measure groups named ``old`` are renamed too
@@ -142,10 +154,11 @@ class NamedFaces:
             raise ValueError(f"cannot rename {old!r} to {new!r}")
         faces = {(new if n == old else n): ms for n, ms in self.faces.items()}
         if groups and new in faces:
-            faces[new] = tuple(FaceMember(m.scan, m.phase, new, m.plane_index, m.fingerprint)
+            faces[new] = tuple(FaceMember(m.scan, m.phase, new, m.plane_index, m.fingerprint, m.group_id)
                                if m.phase == "measure" and m.group == old else m for m in faces[new])
         st = {(new if n == old else n): v for n, v in self.settings.items()}
-        return NamedFaces(faces, st)
+        ids = {(new if n == old else n): self._face_id(n) for n in self.faces}
+        return NamedFaces(faces, st, ids)
 
     def to_json(self) -> dict:
         out = {"version": FACES_VERSION, "faces": {n: [m.to_json() for m in self.faces[n]] for n in self.names()}}
@@ -159,17 +172,19 @@ def load_faces(root: str | Path) -> NamedFaces:
     path = faces_path(root)
     if not path.is_file():
         return NamedFaces()
-    doc = read_json(path, encoding="utf-8")
+    doc = load_payload(path, FACES)
     if int(doc.get("version", 1)) > FACES_VERSION:
         raise ValueError(f"{path}: unsupported version {doc.get('version')}")
     faces = {}
+    groups = {}
     for name, members in (doc.get("faces") or {}).items():
         ms = []
         for m in members:
             if m.get("phase") not in PHASES:
                 raise ValueError(f"{path}: face {name!r}: phase must be one of {PHASES}")
-            ms.append(FaceMember(str(m["scan"]), str(m["phase"]), str(m["group"]), int(m.get("plane_index", 0)),
-                                 str(m.get("fingerprint", ""))))
+            gid, label = group_reference(root, m["scan"], m["phase"], m["group"], m.get("group_id"), cache=groups)
+            ms.append(FaceMember(str(m["scan"]), str(m["phase"]), label, int(m.get("plane_index", 0)),
+                                 str(m.get("fingerprint", "")), gid))
         if ms or (doc.get("settings") or {}).get(name, {}).get("stickers"):
             faces[str(name)] = tuple(ms)
     settings = {str(n): {k: v for k, v in (st or {}).items() if k in SETTING_KEYS}
@@ -177,12 +192,21 @@ def load_faces(root: str | Path) -> NamedFaces:
     for name, raw in (doc.get("settings") or {}).items():
         if name in settings and "delta_mm" in (raw or {}):
             settings[name].setdefault("face_sigma_mm", raw["delta_mm"])
-    return NamedFaces(faces, settings)
+    return NamedFaces(faces, settings, {name: face_id for name, face_id in doc.get("face_ids", {}).items()
+                                       if name in faces})
 
 
 def save_faces(root: str | Path, faces: NamedFaces) -> Path:
     """Save the chosen faces as one atomic and synced record."""
-    return write_json_atomic(faces_path(root), faces.to_json(), sync=True)
+    doc = faces.to_json()
+    groups = {}
+    for members in doc["faces"].values():
+        for m in members:
+            gid, name = group_reference(root, m["scan"], m["phase"], m["group"], m.get("group_id"), cache=groups)
+            if gid is not None:
+                m.update(group_id=gid, group=name)
+    doc["face_ids"] = {name: faces._face_id(name) for name in faces.faces}
+    return store_payload(faces_path(root), FACES, doc, root=root)
 
 
 # --------------------------------------------------------------------------- planes as they are now
@@ -336,6 +360,13 @@ def face_spec(faces: NamedFaces, name: str, plane: int = 0) -> dict:
             "scans": [{"scan": s, "phase": ph, "name": g, "plane_index": k} for s, ph, g, k in members],
             "face_sigma_mm": float(faces.setting(name, "face_sigma_mm", DEFAULT_FACE_SIGMA_MM)),
             "llp": str(faces.setting(name, "llp", DEFAULT_LLP))}
+    ids = {(m.scan, m.phase, m.group): m.group_id for m in faces.faces[name] if m.group_id is not None}
+    for member in spec["scans"]:
+        key = member["scan"], member["phase"], member["name"]
+        if key in ids:
+            member["group_id"] = ids[key]
+    if name in faces.ids:
+        spec["face_id"] = faces.ids[name]
     if plane:
         spec["plane"] = plane
     if stickers:  # its photogrammetry plane (stage 2)
@@ -355,16 +386,22 @@ def follow_names(root: str | Path, recipe: dict) -> tuple[dict, list[str]]:
     out = copy.deepcopy(recipe)
     faces = load_faces(root)
     changed = []
+    names = {face_id: name for name, face_id in faces.ids.items()}
     for _alias, spec in (out.get("faces") or {}).items():
-        if not isinstance(spec, dict) or not spec.get("face") or spec["face"] not in faces.faces:
+        if not isinstance(spec, dict):
+            continue
+        name = names.get(spec["face_id"]) if spec.get("face_id") else spec.get("face")
+        if name not in faces.faces:
             continue
         try:
-            fresh = face_spec(faces, spec["face"], int(spec.get("plane", 0)))
+            fresh = face_spec(faces, name, int(spec.get("plane", 0)))
         except KeyError:  # that plane of the name is gone: kept as saved in the recipe
             continue
         keys = ("scans", "photogrammetry", "face_sigma_mm", "llp")
         if any(fresh.get(k) != spec.get(k) for k in keys):
-            changed.append(str(spec["face"]))
+            changed.append(str(name))
+        spec["face"] = name
+        spec.update({key: fresh[key] for key in ("face_id",) if key in fresh})
         spec.pop("scan", None)
         spec.pop("name", None)
         for k in keys:

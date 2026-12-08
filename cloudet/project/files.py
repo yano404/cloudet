@@ -34,11 +34,16 @@ def content_digest(data: bytes) -> str:
 def capture_reads():
     """Capture the exact bytes of records read in this operation."""
     records = {}
+    parent = _reads.get()
     token = _reads.set(records)
     try:
         yield records
     finally:
         _reads.reset(token)
+        if parent is not None:
+            for path, data in records.items():
+                if parent.setdefault(path, data) != data:
+                    raise ValueError(f"project input changed while being read: {path.name}")
 
 
 def read_bytes(path: str | Path) -> bytes:
@@ -86,13 +91,17 @@ def write_json_atomic(path: str | Path, doc: Any, *, indent: int | None = 2, ens
 class FileLock:
     """An advisory lock released by the OS even when the process exits abruptly."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, directory: bool = False):
         self.path = path
+        self.directory = directory
         self.handle = None
 
     def acquire(self, *, wait: bool = True) -> bool:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = self.path.open("a+b")
+        if self.directory:
+            handle = os.open(self.path, os.O_RDONLY)
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle = self.path.open("a+b")
         try:
             if os.name == "nt":
                 import msvcrt
@@ -104,7 +113,7 @@ class FileLock:
 
                 fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except OSError as error:
-            handle.close()
+            self._close(handle)
             if isinstance(error, BlockingIOError) or os.name == "nt" and error.errno in (13, 36):
                 return False
             raise
@@ -113,8 +122,14 @@ class FileLock:
 
     def release(self) -> None:
         if self.handle is not None:
-            self.handle.close()
+            self._close(self.handle)
             self.handle = None
+
+    def _close(self, handle) -> None:
+        if self.directory:
+            os.close(handle)
+        else:
+            handle.close()
 
 
 @contextmanager

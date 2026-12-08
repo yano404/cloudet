@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from cloudet.objects.position_migration import migrate_positions, resolve_position
 from cloudet.objects.reference_points import load_reference_points, save_reference_points
 from cloudet.registration.polyworks_cones import source_file
 from cloudet.registration.scans import DevicePosition, ScanSet, load_scans, position_event, save_scans
@@ -12,19 +13,20 @@ def _file_name(observation):
     return source if source and source not in ("markers.json", "typed", "pasted") else f"Entered cones · {observation.scan}"
 
 
-def cone_files(markers):
+def cone_files(markers, scans):
     """Group current cone observations by position ID and source file."""
     files = {}
     for obs in markers or ():
         if obs.kind != "cone":
             continue
-        key = obs.position_key
+        key = resolve_position(scans, obs).position_key
         source = _file_name(obs)
         files.setdefault((key, source), []).append(obs)
     return files
 
 
 def edit_position(root, pid, name):
+    migrate_positions(root)
     loaded = load_scans(root)
     scans = loaded if loaded is not None else ScanSet()
     if pid is None:
@@ -39,6 +41,7 @@ def edit_position(root, pid, name):
 
 
 def move_scans(root, pid, ids, *, replace_members=False):
+    migrate_positions(root)
     scans = load_scans(root)
     moved = [s for s in scans if (s.id in ids and s.position_key != pid)
              or (replace_members and s.position_key == pid and s.id not in ids)]
@@ -54,6 +57,7 @@ def move_scans(root, pid, ids, *, replace_members=False):
 
 
 def move_cone_file(root, old, filename, pid):
+    migrate_positions(root)
     scans = load_scans(root)
     state = load_reference_points(root)
     if state.unfinished:

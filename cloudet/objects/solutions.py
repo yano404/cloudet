@@ -16,17 +16,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from cloudet.project.files import project_writer
-from cloudet.project.files import content_digest, read_json, write_json_atomic
+from cloudet.project.files import content_digest
 from cloudet.objects.model import now
 from cloudet.project.osfiles import glob_files
+from cloudet.project.formats import SOLUTION, load_payload, store_payload
 
 __all__ = ["INPUTS", "InputCheck", "NAMES_FILE", "Solution", "check_solution", "input_versions", "load_solutions",
-           "migrate_runs", "record_solution", "runs_left_behind", "save_solution", "solutions_dir"]
+           "record_solution", "runs_left_behind", "save_solution", "solutions_dir"]
 
 SOLUTION_VERSION = 1
 NAMES_FILE = "names.json"  # the names given to the solutions, in the same folder (not a solution's record)
@@ -49,33 +49,20 @@ def solutions_dir(root: str | Path) -> Path:
     return Path(root) / "objects" / "solutions"
 
 
-def migrate_runs(root: str | Path) -> str:
-    """objects/runs/ (and objects/run_names.json) of a project opened before solutions were named so, moved once to
-    objects/solutions/ (and its names.json). Returns what it says ("" when there was nothing to move)."""
-    root = Path(root)
-    old, new = root / "objects" / "runs", solutions_dir(root)
-    names_old = root / "objects" / "run_names.json"
-    said = []
-    if old.is_dir() and not new.exists():
-        os.rename(old, new)
-        said.append("objects/runs/ → objects/solutions/")
-    if names_old.is_file() and new.is_dir() and not (new / NAMES_FILE).exists():
-        os.rename(names_old, new / NAMES_FILE)
-        said.append(f"objects/run_names.json → objects/solutions/{NAMES_FILE}")
-    if said:
-        return "moved once (runs are called solutions now): " + "; ".join(said)
-    return runs_left_behind(root)
-
-
 def runs_left_behind(root: str | Path) -> str:
-    """What is said when objects/runs/ (or objects/run_names.json) is still there beside objects/solutions/: it is
-    not read (its records were not moved: both folders were there); "" otherwise."""
-    root = Path(root)
-    left = [n for n in ("objects/runs", "objects/run_names.json") if (root / n).exists()]
-    if left and solutions_dir(root).is_dir():
-        return (f"{' and '.join(left)} still there beside objects/solutions/: not read (both were there, nothing "
-                "was moved): move its records into objects/solutions/ by hand")
-    return ""
+    """Name old records shadowed by same-ID records in the current folder."""
+    old, new = Path(root) / "objects" / "runs", solutions_dir(root)
+    if not old.is_dir() or not new.is_dir():
+        return ""
+    labels = sorted(path.stem for path in glob_files(old, "*.json")
+                    if (new / path.name).is_file() and not path.name.endswith(".bak.json"))
+    return "Earlier copies of these solutions are kept in their original folder: " + ", ".join(labels) if labels else ""
+
+
+def _semantic_payload(doc):
+    if isinstance(doc, dict) and "format" in doc:
+        return {**doc["body"], "version": doc["version"], "units": doc["units"]}
+    return doc
 
 
 def _digest(path: Path, kind: str, recorded=None) -> str:
@@ -85,20 +72,20 @@ def _digest(path: Path, kind: str, recorded=None) -> str:
         files = sorted(f for f in recorded if f.parent == path.resolve())
         files = sorted(set(files) | {f.resolve() for f in glob_files(path, "*")})
         for f in files:
-            if f in recorded or f.is_file():
+            if not f.name.endswith('.bak.json') and (f in recorded or f.is_file()):
                 data = recorded[f] if f in recorded else f.read_bytes()
                 h.update(f.name.encode("utf-8") + b"\0" + bytes.fromhex(content_digest(data)))
         return h.hexdigest()
     key = path.resolve()
     data = recorded[key] if key in recorded else path.read_bytes()
     if kind == "scans":
-        doc = json.loads(data)
+        doc = _semantic_payload(json.loads(data))
         if "positions" in doc:
             doc["positions"] = sorted(p["id"] for p in doc["positions"]
                                       if any(s.get("position_id") == p["id"] for s in doc["scans"]))
             data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if kind == "settings":
-        doc = json.loads(data.decode("utf-8"))
+        doc = _semantic_payload(json.loads(data.decode("utf-8")))
         doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}
         data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return content_digest(data)
@@ -144,21 +131,25 @@ def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str |
     return Solution(str(solution_id), at or now(), dict(inputs), note, dict(extra))
 
 
-def save_solution(root: str | Path, sol: Solution) -> Path:
+def save_solution(root: str | Path, sol: Solution, *, inputs=()) -> Path:
     with project_writer(root):
         path = solutions_dir(root) / f"{sol.id}.json"
-        if path.exists() or sol.id == Path(NAMES_FILE).stem:
+        if path.exists() or (Path(root) / "objects" / "runs" / path.name).exists() or sol.id == Path(NAMES_FILE).stem:
             raise FileExistsError(f"solution {sol.id} is recorded already (a solution's record is not rewritten)")
-        return write_json_atomic(path, sol.to_json(), indent=1, sync=True)
+        return store_payload(path, SOLUTION, sol.to_json(), root=root, inputs=inputs)
 
 
 def load_solutions(root: str | Path) -> list[Solution]:
-    d = solutions_dir(root)
+    current = solutions_dir(root)
+    legacy = Path(root) / "objects" / "runs"
+    paths = {}
+    for directory in (legacy, current):
+        if directory.is_dir():
+            paths.update({f.name: f for f in glob_files(directory, "*.json")
+                          if f.name != NAMES_FILE and not f.name.endswith(".bak.json")})
     out = []
-    for f in sorted(glob_files(d, "*.json")) if d.is_dir() else ():
-        if f.name == NAMES_FILE:
-            continue
-        doc = read_json(f, encoding="utf-8")
+    for f in sorted(paths.values()):
+        doc = load_payload(f, SOLUTION)
         if int(doc.get("version", 1)) > SOLUTION_VERSION:
             raise ValueError(f"{f.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
         extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}  # an old record's "parent" too: not read

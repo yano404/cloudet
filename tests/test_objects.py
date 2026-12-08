@@ -13,7 +13,8 @@ from cloudet.objects.plane_levels import level_proposals
 from cloudet.project.rules import RuleValues
 from cloudet.objects.references import (References, World, import_table, load_references, save_references)
 from cloudet.objects.model import to_json
-from cloudet.objects.solutions import check_solution, input_versions, load_solutions, migrate_runs, record_solution, save_solution
+from cloudet.objects.solutions import check_solution, input_versions, load_solutions, record_solution, save_solution
+from support import read_project_json
 
 
 def _square(name0: str, centre, u, v, n=4, size=200.0):
@@ -67,7 +68,7 @@ def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
     assert back.edits == objs.edits and back.proposals == objs.proposals
     assert back.object("chamber").faces[0].id == "FRAME_D" and back.unassigned[0].id == "BOX_U"
     np.testing.assert_array_equal(back.face("BOX_L").picks("s1")[0].region, np.arange(10))
-    assert json.loads((tmp_path / "objects" / "objects.json").read_text())["version"] == 1
+    assert read_project_json(tmp_path / "objects" / "objects.json")["version"] == 1
 
 
 # ---------------------------------------------------------------------- Mark faces
@@ -167,7 +168,7 @@ def test_a_covariance_not_in_the_file_is_not_a_zero_one(tmp_path):
     assert back.point("T1").world.covariance is None
     assert np.array_equal(back.point("W1").world.covariance, np.zeros((3, 3)))
     assert all(o.covariance is None for o in back.point("T1").observations)
-    doc = json.loads((tmp_path / "objects" / "references.json").read_text())
+    doc = read_project_json(tmp_path / "objects" / "references.json")
     assert "covariance" not in doc["points"][0]["world"] and doc["points"][1]["world"]["covariance"] == [[0.0] * 3] * 3
     assert back.edits == [{"at": "t0", "op": "set world", "target": "T1", "before": None,
                            "after": {"xyz": [7.0, 8.0, 9.0], "use": "none"}}]
@@ -251,17 +252,20 @@ def test_a_solution_knows_when_its_inputs_changed(tmp_path):
     assert not check_solution(tmp_path, load_solutions(tmp_path)[1])[0]
 
 
-def test_a_project_opened_before_solutions_were_named_so_is_moved_once(tmp_path):
-    (tmp_path / "objects" / "runs").mkdir(parents=True)
-    (tmp_path / "objects" / "runs" / "r0001.json").write_text(json.dumps(
-        {"version": 1, "id": "r0001", "parent": None, "created": "2026-12-01T00:00:00+00:00", "inputs": {}}))
-    (tmp_path / "objects" / "run_names.json").write_text(json.dumps({"names": {"r0001": "base"}}))
-    said = migrate_runs(tmp_path)
-    assert "objects/runs/ → objects/solutions/" in said and "names.json" in said
-    assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]  # names.json is not a record
-    assert not (tmp_path / "objects" / "runs").exists() and migrate_runs(tmp_path) == ""  # once
-    (tmp_path / "objects" / "runs").mkdir()  # both there: not moved, and said
-    assert "still there beside objects/solutions/" in migrate_runs(tmp_path)
+def test_legacy_solutions_are_loaded_without_moving_the_originals(tmp_path):
+    folder = tmp_path / "objects"
+    old = folder / "runs" / "r0001.json"
+    old.parent.mkdir(parents=True)
+    names = folder / "run_names.json"
+    record = b'{"version": 1, "id": "r0001", "created": "2026-12-01T00:00:00+00:00", "inputs": {}}'
+    old.write_bytes(record)
+    names.write_text('{"names": {"r0001": "base"}}')
+    from cloudet.objects.solution_store import solution_names
+
+    assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]
+    assert solution_names(tmp_path) == {"r0001": "base"}
+    assert old.read_bytes() == record
+    assert not (folder / "solutions").exists()
 
 
 def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):

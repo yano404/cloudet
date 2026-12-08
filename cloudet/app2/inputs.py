@@ -214,6 +214,8 @@ class Inputs:
         then written as that command writes it: the same registration/photogrammetry.json."""
         self.win.require_editable()
         from cloudet.objects.photo_table import file_digest, import_notes, read_points_text
+        from cloudet.project.files import capture_reads, read_bytes
+        from cloudet.project.records import record_inputs
         from cloudet.registration.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
         from cloudet.ui.long_message import LongMessage
 
@@ -222,7 +224,8 @@ class Inputs:
         self.win.refresh_from_disk(precheck=False)
         params = self.params()
         try:
-            points = read_points_text(path.read_text(encoding="utf-8-sig"), units=params.photogrammetry_units)
+            with capture_reads() as records:
+                points = read_points_text(read_bytes(path).decode("utf-8-sig"), units=params.photogrammetry_units)
         except (OSError, ValueError) as e:
             raise UserError(f"{path.name} not read: {e}") from e
         lines = import_notes(points, units=params.photogrammetry_units,
@@ -243,7 +246,7 @@ class Inputs:
         if file_digest(self.root) != based_on:  # saved meanwhile (the other window, the CLI): not overwritten
             raise UserError("registration/photogrammetry.json changed while this was asked: nothing was written; "
                             "Read file… again")
-        out = save_photogrammetry(self.root, PhotoSet(points))
+        out = save_photogrammetry(self.root, PhotoSet(points), inputs=record_inputs(self.root, records))
         self.win.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note())
         self.win.inputs_changed()

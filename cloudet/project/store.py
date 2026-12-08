@@ -42,7 +42,6 @@ from pathlib import Path
 import numpy as np
 
 import cloudet
-from cloudet.project.files import read_json, write_json_atomic
 from cloudet.fit.picking import PickParams
 from cloudet.core.circle import Circle
 from cloudet.core.circular_feature import CircularFeatureParams
@@ -67,6 +66,7 @@ from cloudet.project.group_files import (
     scan_group_files,
     warn_unreadable,
 )
+from cloudet.project.formats import MANIFEST, SETTINGS, load_payload, store_payload
 
 __all__ = [
     "SourceInfo",
@@ -262,9 +262,10 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
 
 
 def _write_settings_document(path, doc):
+    kind = SETTINGS
     if "registration" in doc:
         doc["registration"] = registration_fields(doc["registration"])
-    return write_json_atomic(path, doc, ensure_ascii=True, newline=False, mkdir=False)
+    return store_payload(path, kind, doc)
 
 
 SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules", "rules")
@@ -281,7 +282,7 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
     path = Path(project_dir) / "settings.json"
     document = None
     if sections is not None:
-        document = read_json(path, encoding="utf-8") if path.exists() else {"version": 1, "units": "mm"}
+        document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
     out = {}
     for sec in SETTINGS_SECTIONS:
         b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
@@ -316,7 +317,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
     if not path.exists():
         return CloudetSettings()
-    doc = read_json(path, encoding="utf-8")
+    doc = load_payload(path, SETTINGS)
     if doc.get("version", 1) != 1:
         warn(f"settings version {doc.get('version')} is newer than supported (1)")
 
@@ -371,6 +372,7 @@ def save_manifest(
     n_groups: int,
 ) -> Path:
     path = Path(project_dir) / "manifest.json"
+    kind = MANIFEST
     doc = {
         "version": 1,
         "units": "mm",
@@ -380,14 +382,14 @@ def save_manifest(
         "software": {"cloudet": cloudet.__version__},
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    return write_json_atomic(path, doc, ensure_ascii=True, newline=False, mkdir=False)
+    return store_payload(path, kind, doc)
 
 
 def load_manifest(project_dir: str | Path) -> dict | None:
     path = Path(project_dir) / "manifest.json"
     if not path.exists():
         return None
-    return read_json(path, encoding="utf-8")
+    return load_payload(path, MANIFEST)
 
 
 def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:

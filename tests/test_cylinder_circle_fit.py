@@ -21,6 +21,7 @@ from cloudet.project import (
     save_manifest,
 )
 from support import save_group
+from support import read_project_json
 
 
 def _cylinder_cloud(
@@ -594,7 +595,7 @@ def test_cylinder_circle_json_roundtrip_and_group_save(tmp_path):
     assert loaded_c.cylinder.diameter_fixed
     loaded_r = load_fitted_circle(tmp_path, name="bore")
     assert loaded_r.circle.diameter_mm == pytest.approx(50.0)
-    doc = json.loads((tmp_path / "groups" / "group_000.json").read_text())
+    doc = read_project_json(tmp_path / "groups" / "group_000.json")
     assert "cylinders" in doc["fit"]
     assert "circles" in doc["fit"]
 
@@ -739,7 +740,7 @@ def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
     assert np.array_equal(src_cyl, group_idx[local_cyl])
     assert np.array_equal(src_cir, group_idx[local_cir])
 
-    doc = json.loads((tmp_path / "groups" / "group_003.json").read_text())
+    doc = read_project_json(tmp_path / "groups" / "group_003.json")
     assert doc["fit"]["cylinders"][0]["inlier_indices_file"] == "group_003_s1_cyl0_indices.npy"
     assert doc["fit"]["circles"][0]["inlier_indices_file"] == "group_003_s1_cir0_indices.npy"
     assert "inlier_local" not in doc["fit"]["cylinders"][0]
@@ -769,7 +770,7 @@ def test_cylinder_circle_inlier_indices_roundtrip(tmp_path):
             ],
         },
     )
-    doc2 = json.loads((tmp_path / "groups" / "group_003.json").read_text())
+    doc2 = read_project_json(tmp_path / "groups" / "group_003.json")
     assert doc2["fit"]["cylinders"][0]["inlier_indices_file"] == "group_003_s2_cyl0_indices.npy"
     assert "circles" not in doc2["fit"] or not doc2["fit"]["circles"]
     left = sorted(p.name for p in (tmp_path / "groups").glob("group_003_*_indices.npy"))

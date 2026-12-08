@@ -18,6 +18,7 @@ from cloudet.project import (
     save_manifest,
 )
 from support import load_inlier_indices, save_group
+from support import read_project_json
 
 SIGMA = 0.03
 
@@ -273,7 +274,7 @@ def test_project_roundtrip(tmp_path):
     assert m["detection"]["accumulate_threshold_mm"] == 2.5
 
     # detection params are baked into the group json too
-    doc = json.loads((tmp_path / "groups" / "group_000.json").read_text())
+    doc = read_project_json(tmp_path / "groups" / "group_000.json")
     assert doc["detection"]["accumulate_threshold_mm"] == 2.5
     assert doc["fit"]["status"] == "ok"
 
@@ -325,7 +326,7 @@ def test_plane_inlier_indices_roundtrip(tmp_path):
     assert src0 is not None and src1 is not None
     assert np.array_equal(src0, group_idx[local0])
     assert np.array_equal(src1, group_idx[local1])
-    doc = json.loads((tmp_path / "groups" / "group_002.json").read_text())
+    doc = read_project_json(tmp_path / "groups" / "group_002.json")
     p0, p1 = doc["fit"]["planes"]
     assert p0["inlier_indices_file"] == "group_002_s1_p0_indices.npy"
     assert p1["inlier_indices_file"] == "group_002_s1_p1_indices.npy"
@@ -346,7 +347,7 @@ def test_plane_inlier_indices_roundtrip(tmp_path):
         detection=params,
         fit_summary={"planes": [doc["fit"]["planes"][0] | {"inlier_source": src0}]},
     )
-    doc2 = json.loads((tmp_path / "groups" / "group_002.json").read_text())
+    doc2 = read_project_json(tmp_path / "groups" / "group_002.json")
     assert len(doc2["fit"]["planes"]) == 1
     assert doc2["fit"]["planes"][0]["inlier_indices_file"] == "group_002_s2_p0_indices.npy"
     left = sorted(p.name for p in (tmp_path / "groups").glob("group_002_*p*_indices.npy"))
@@ -380,7 +381,7 @@ def test_plane_name_roundtrip(tmp_path):
             }]
         },
     )
-    doc = json.loads((tmp_path / "groups" / "group_000.json").read_text())
+    doc = read_project_json(tmp_path / "groups" / "group_000.json")
     assert doc["fit"]["planes"][0]["name"] == "front"
     assert doc["fit"]["planes"][0]["plane_index"] == 1
 
@@ -395,7 +396,7 @@ def test_settings_roundtrip_and_unknown_keys(tmp_path):
     assert loaded.view.axis_size_mm == 100.0
 
     # unknown key -> warned, not crashed; typo does not silently apply
-    doc = json.loads((tmp_path / "settings.json").read_text())
+    doc = read_project_json(tmp_path / "settings.json")
     doc["detection"]["local_raduis_mm"] = 99.0  # typo
     (tmp_path / "settings.json").write_text(json.dumps(doc))
     warnings = []

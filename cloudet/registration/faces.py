@@ -21,7 +21,6 @@ see the section "measuring surface error" below).
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
@@ -34,6 +33,7 @@ from cloudet.registration.se3 import rotate_vector, transform_point, transform_r
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.registration.propagate import PlaneObservation, PoseCovariance, load_pose_covariance, plane_pair_gap
 from cloudet.project.group_files import scan_group_files, warn_unreadable
+from cloudet.project.formats import TRANSFORMS, load_payload
 
 __all__ = [
     "DeltaEstimate", "FacePair", "FacePlane", "FaceReport", "delta_from_gaps", "estimate_delta", "evaluate_faces",
@@ -57,6 +57,7 @@ class FacePlane:
     corners: np.ndarray
     n_points: int
     sigma_point_mm: float
+    group_id: int | None = None
 
     @property
     def label(self) -> str:
@@ -151,7 +152,7 @@ def face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[Fac
                 ifile = g.inliers.get(("planes", int(p.get("plane_index", k))))
                 mask = np.isin(gidx, np.load(ifile)) if gidx is not None and ifile is not None else None
                 face, inl, known = entry_face_plane(s.id, str(doc.get("name", f"G{doc.get('group_id')}")), p, pts, mask)
-                out.append((face, inl, known))
+                out.append((replace(face, group_id=g.gid), inl, known))
     return out
 
 
@@ -288,7 +289,7 @@ def evaluate_faces(
     pose = load_pose_covariance(root)
     notes = []
     perfect = None
-    reg = json.loads((transforms_path(root)).read_text(encoding="utf-8"))
+    reg = load_payload(transforms_path(root), TRANSFORMS)
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
         from cloudet.registration.photo_share import load_perfect_photogrammetry_pose
 

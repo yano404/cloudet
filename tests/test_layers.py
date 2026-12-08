@@ -63,10 +63,6 @@ def test_the_command_line_opens_the_window_only_when_asked():
 
 # Public names cloudet itself does not use, each with its reason. Do not add to this without one.
 UNUSED_PUBLIC = {
-    # The record API is tested independently before the project formats adopt it.
-    ("project/records.py", "read_record"),
-    ("project/records.py", "record_input"),
-    ("project/records.py", "write_record"),
     # the hook tests/ui_test_hooks.py uses to fail a test on any exception the window reports
     ("ui/errors.py", "add_listener"),
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them

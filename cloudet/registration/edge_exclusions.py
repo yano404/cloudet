@@ -27,8 +27,8 @@ from dataclasses import dataclass, field
 from datetime import date as _date
 from pathlib import Path
 
-from cloudet.project.files import read_json, write_json_atomic
 from cloudet.registration.files import registration_dir
+from cloudet.project.formats import EXCLUSIONS, load_payload, store_payload
 
 __all__ = ["EXCLUSIONS_VERSION", "EdgeExclusion", "add_edge_exclusion", "exclusions_doc", "exclusions_from_doc",
            "exclusions_path", "load_edge_exclusions", "pair_text", "parse_pair", "remove_edge_exclusion",
@@ -117,7 +117,7 @@ def _read_doc(root) -> dict:
     path = exclusions_path(root)
     if not path.exists():
         return {}
-    doc = read_json(path)
+    doc = load_payload(path, EXCLUSIONS)
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: not an excluded-edges file")
     v = doc.get("version", EXCLUSIONS_VERSION)
@@ -148,7 +148,7 @@ def save_edge_exclusions(root: str | Path, exclusions, *, removed=()) -> Path:
     doc.update({"version": EXCLUSIONS_VERSION, "excluded_edges": exclusions_doc(exclusions)})
     if removed:
         doc["removed"] = [*(doc.get("removed") or []), *removed]
-    return write_json_atomic(exclusions_path(root), doc)
+    return store_payload(exclusions_path(root), EXCLUSIONS, doc, root=root)
 
 
 def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: str | None = None,

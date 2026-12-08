@@ -11,6 +11,7 @@ from cloudet.fit.picking import PickParams
 from cloudet.core.plane import Plane
 from cloudet.project import SourceInfo, load_fitted_plane, load_group_docs, save_manifest
 from support import save_group
+from support import read_project_json
 from cloudet.reduction import load_recipe, run_reduction, write_geometry_json
 
 
@@ -140,7 +141,7 @@ def test_reduction_beam_on_target(tmp_path):
     assert result.lines["beam_axis"]["provenance"] == "intersection"
 
     out = write_geometry_json(tmp_path / "geometry.json", result)
-    doc = json.loads(out.read_text())
+    doc = read_project_json(out)
     assert doc["version"] == 2
     assert doc["units"] == "mm"
     assert doc["export"] == ["beam_axis", "beam_on_target"]
@@ -155,7 +156,7 @@ def test_reduction_beam_on_target(tmp_path):
     summary_path = write_geometry_summary_json(
         geometry_summary_path(out), result
     )
-    summary = json.loads(summary_path.read_text())
+    summary = read_project_json(summary_path)
     assert summary == geometry_summary_dict(result)
     assert summary["frame"] == "survey"
     assert set(summary["lines"]) == {"beam_axis"}
@@ -966,7 +967,7 @@ def test_reduce_cli_writes_aligned(tmp_path):
         "-o",
         str(out),
     ]) == 0
-    doc = json.loads(out.read_text())
+    doc = read_project_json(out)
     assert np.allclose(doc["points"]["beam_on_target"]["xyz"], [0.0, 0.0, 100.0])
     assert np.allclose(doc["aligned"]["points"]["beam_on_target"]["xyz"], [0.0, 0.0, 0.0])
     assert np.allclose(

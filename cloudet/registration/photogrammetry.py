@@ -37,7 +37,9 @@ import numpy as np
 
 from cloudet.registration.se3 import transform_point, transform_similarity_rows
 from cloudet.project.rules import PHOTO_MATCH_MM
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.formats import MATCHES, PHOTOGRAMMETRY, load_payload, store_payload
+from cloudet.project.files import capture_reads, read_bytes
+from cloudet.project.records import record_inputs
 
 __all__ = [
     "checked_pairs",
@@ -192,7 +194,7 @@ def _point_from_json(d: dict, index: int, unit: float) -> PhotoPoint:
         raise ValueError(f"points[{index}]: {e}") from e
 
 
-def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | None = None) -> Path:
+def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | None = None, inputs=()) -> Path:
     """Write ``registration/photogrammetry.json`` (mm, atomic); return its path. ``edits``: the hand edits of the
     points (the table's record: when, the value before; not read by the adjustment), kept in the file."""
     doc: dict = {"version": PHOTOGRAMMETRY_VERSION, "units": "mm"}
@@ -201,7 +203,7 @@ def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | Non
     doc["points"] = [_point_to_json(p) for p in points.points]
     if edits:
         doc["edits"] = list(edits)
-    return write_json_atomic(photogrammetry_path(root), doc)
+    return store_payload(photogrammetry_path(root), PHOTOGRAMMETRY, doc, root=root, inputs=inputs)
 
 
 def load_photogrammetry(root: str | Path) -> PhotoSet | None:
@@ -209,7 +211,7 @@ def load_photogrammetry(root: str | Path) -> PhotoSet | None:
     path = photogrammetry_path(root)
     if not path.is_file():
         return None
-    doc = read_json(path)
+    doc = load_payload(path, PHOTOGRAMMETRY)
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level must be an object")
     version = int(doc.get("version", 1))
@@ -329,7 +331,7 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
 def read_photogrammetry_csv(path: str | Path, *, units: str = "mm") -> list[PhotoPoint]:
     """:func:`parse_photogrammetry_text` of a CSV / TSV file (UTF-8, with or without BOM).
     The GUI's Import CSV… and ``cloudet photogrammetry import`` both read through this."""
-    return parse_photogrammetry_text(Path(path).read_text(encoding="utf-8-sig"), units=units)
+    return parse_photogrammetry_text(read_bytes(path).decode("utf-8-sig"), units=units)
 
 
 def photogrammetry_warnings(points: list[PhotoPoint], *, same_point_mm: float = TWO_NAMES_MM) -> list[str]:
@@ -813,7 +815,7 @@ def matches_path(root: str | Path) -> Path:
     return Path(root) / "registration" / MATCHES_FILE
 
 
-def save_matches(root: str | Path, res: MatchResult) -> Path:
+def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
     """Write ``registration/photogrammetry_matches.json`` (atomic). Edit a
     pair's ``state`` by hand (``fixed`` / ``excluded``); matching again keeps it."""
     S = res.similarity
@@ -838,7 +840,7 @@ def save_matches(root: str | Path, res: MatchResult) -> Path:
         "warnings": list(res.warnings),
         **({"edits": [dict(e) for e in res.edits]} if res.edits else {}),
     }
-    return write_json_atomic(matches_path(root), doc)
+    return store_payload(matches_path(root), MATCHES, doc, root=root, inputs=inputs)
 
 
 def load_matches(root: str | Path) -> MatchResult | None:
@@ -846,7 +848,7 @@ def load_matches(root: str | Path) -> MatchResult | None:
     path = matches_path(root)
     if not path.is_file():
         return None
-    doc = read_json(path)
+    doc = load_payload(path, MATCHES)
     try:
         if int(doc.get("version", 1)) > MATCHES_VERSION:
             raise ValueError(f"unsupported version {doc.get('version')}")
@@ -890,18 +892,19 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
     from cloudet.registration.markers import load_markers
     from cloudet.registration.run import load_transforms
 
-    points = load_photogrammetry(root)
-    if points is None or not points.used():
-        raise ValueError("no photogrammetry points (import them first)")
-    transforms = load_transforms(root)
-    if not transforms:
-        raise ValueError("no registration yet: Adjust first (the stickers are matched in its common frame)")
-    markers = load_markers(root)
-    llp = {} if markers is None else llp_sticker_points(markers, transforms)
-    if len(llp) < 3:
-        raise ValueError(f"only {len(llp)} registered sticker(s); at least 3 are needed")
-    photo = {p.name: np.asarray(p.xyz) for p in points.used()}
-    previous = load_matches(root)
+    with capture_reads() as records:
+        points = load_photogrammetry(root)
+        if points is None or not points.used():
+            raise ValueError("no photogrammetry points (import them first)")
+        transforms = load_transforms(root)
+        if not transforms:
+            raise ValueError("no registration yet: Adjust first (the stickers are matched in its common frame)")
+        markers = load_markers(root)
+        llp = {} if markers is None else llp_sticker_points(markers, transforms)
+        if len(llp) < 3:
+            raise ValueError(f"only {len(llp)} registered sticker(s); at least 3 are needed")
+        photo = {p.name: np.asarray(p.xyz) for p in points.used()}
+        previous = load_matches(root)
     kw = dict(tolerance_mm=float(params.photogrammetry_match_mm), fixed_scale=bool(params.photogrammetry_fixed_scale),
               previous=previous, near_mm=near_mm)
     if pairs:
@@ -909,7 +912,7 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
     else:  # triangles' sides: the photogrammetry noise and the stickers' (≈ 0.2 mm per point)
         res = match_auto(llp, photo, sigma_mm=float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM)), **kw)
     if save:
-        save_matches(root, res)
+        save_matches(root, res, inputs=record_inputs(root, records))
     return res
 
 

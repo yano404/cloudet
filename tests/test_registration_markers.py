@@ -17,6 +17,7 @@ from cloudet.registration import (
     save_markers,
 )
 from cloudet.registration.markers import MARKERS_VERSION
+from support import read_project_json
 
 
 def test_roundtrip_and_file_location(tmp_path):
@@ -30,7 +31,7 @@ def test_roundtrip_and_file_location(tmp_path):
     )
     path = save_markers(tmp_path, ms)
     assert path == markers_path(tmp_path) == tmp_path / "registration" / "markers.json"
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = read_project_json(path)
     assert doc["version"] == MARKERS_VERSION == 3 and doc["units"] == "mm" and doc["sigma_mm"] == 0.03
     assert doc["observations"][0] == {
         "scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871]
@@ -47,7 +48,7 @@ def test_roundtrip_and_file_location(tmp_path):
 
 def test_sigma_omitted_stays_none(tmp_path):
     save_markers(tmp_path, MarkerSet([Observation("s", "m", (0, 0, 0))]))
-    doc = json.loads(markers_path(tmp_path).read_text())
+    doc = read_project_json(markers_path(tmp_path))
     assert "sigma_mm" not in doc
     back = load_markers(tmp_path)
     assert back.sigma_mm is None and back.sigma_of(back.observations[0]) is None

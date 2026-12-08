@@ -485,9 +485,6 @@ class NewWindow(QMainWindow):
     # ---------------------------------------------------------------- project
 
     def open_project(self, project_dir) -> None:
-        from cloudet.objects.position_migration import migrate_positions
-        from cloudet.objects.solutions import migrate_runs
-
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
         self.project_root = Path(project_dir)
@@ -496,17 +493,10 @@ class NewWindow(QMainWindow):
         self.rules_action.setEnabled(not self.read_only)
         if self.workspace == "mark" and self.read_only:
             self.workspace = "register"
-        moved = ""
-        if not self.read_only:
-            with project_writer(self.project_root):
-                migrate_positions(self.project_root)
-                moved = migrate_runs(self.project_root)
         self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
         self.view3d.clear_project()
         self.set_workspace(self.workspace)
         self.on_tab()
-        if moved:
-            self.status(moved)
 
     @property
     def read_only(self) -> bool:
@@ -528,7 +518,9 @@ class NewWindow(QMainWindow):
         from cloudet.project import load_settings
         from cloudet.registration.scans import ScanSet, load_scans
 
-        scans = load_scans(self.project_root)
+        from cloudet.objects.position_migration import read_position_catalog
+
+        scans = read_position_catalog(self.project_root, load_scans(self.project_root))
         self.scans = scans if scans is not None else ScanSet()
         self.settings = load_settings(self.project_root, warn=self.status)
         self.reload_registration()

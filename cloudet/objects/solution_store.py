@@ -34,7 +34,7 @@ from cloudet.objects.solutions import (
     solutions_dir,
 )
 from cloudet.project.osfiles import glob_files
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.formats import SOLUTION_NAMES, load_payload, store_payload
 
 __all__ = ["IN_USE", "check_solution_name", "compare_solutions", "frame_text", "keep_in_use", "keep_solution", "left_out_text",
            "measure_solution", "next_solution_id", "rename_solution", "solution_doc", "solution_label",
@@ -55,11 +55,15 @@ def _names_path(root) -> Path:
     return solutions_dir(root) / NAMES_FILE
 
 
-def solution_names(root: str | Path) -> dict:
+def _load_names(root):
     p = _names_path(root)
     if not p.is_file():
-        return {}
-    return dict(read_json(p).get("names") or {})
+        p = Path(root) / "objects" / "run_names.json"
+    return load_payload(p, SOLUTION_NAMES) if p.is_file() else {"version": 1, "names": {}, "edits": []}
+
+
+def solution_names(root: str | Path) -> dict:
+    return dict(_load_names(root).get("names") or {})
 
 
 def check_solution_name(root: str | Path, name: str, sid: str | None = None) -> str:
@@ -92,12 +96,12 @@ def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = N
             raise ValueError(f"no solution {sid!r}")
         name = check_solution_name(root, name, sid)
         p = _names_path(root)
-        doc = read_json(p) if p.is_file() else {"version": 1, "names": {}, "edits": []}
+        doc = _load_names(root)
         names = doc.setdefault("names", {})
         doc.setdefault("edits", []).append({"at": at or now(), "op": "rename solution", "target": sid,
                                             "before": names.get(sid), "after": name})
         names[sid] = name
-        write_json_atomic(p, doc)
+        store_payload(p, SOLUTION_NAMES, doc, root=root)
 
 
 def solution_label(sid: str | None, names: dict) -> str:
@@ -143,7 +147,7 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
                               transforms=transforms_path(root, sid).name, settings=asdict(res.params),
                               kinds=observation_kinds(res.params), excluded_edges=exclusions_doc(res.edge_exclusions),
                               excluded_scans=list(res.excluded), left_out_markers=left)
-        save_solution(root, sol)  # saved from here on, whatever follows
+        save_solution(root, sol, inputs=getattr(res, "inputs", ()))  # saved from here on
         if name:
             try:
                 rename_solution(root, sid, name)

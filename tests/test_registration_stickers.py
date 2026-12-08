@@ -21,6 +21,7 @@ from cloudet.registration import (
     select_features,
 )
 from support import sticker_observations
+from support import read_project_json
 from cloudet.registration.markers import parse_markers_text
 from cloudet.registration.se3 import apply, make_transform, so3_exp
 
@@ -89,7 +90,7 @@ def test_observation_schema_roundtrip(tmp_path):
     obs = [Observation("scan_1", "T1", (1.0, 2.0, 3.0)),
            _sticker(sigma_mm=0.05, fit_sigma_mm=0.012)]
     save_markers(tmp_path, MarkerSet(obs, sigma_mm=0.02))
-    doc = json.loads((tmp_path / "registration" / "markers.json").read_text())
+    doc = read_project_json(tmp_path / "registration" / "markers.json")
     assert doc["version"] == 3 and "class" not in doc["observations"][0]
     assert doc["observations"][1] == {
         "scan": "scan_1", "marker": "S001", "xyz": [4.0, 5.0, 6.2], "sigma_mm": 0.05, "class": "sticker",
@@ -112,7 +113,7 @@ def test_a_sticker_xyz_must_be_its_face_point_plus_the_dot_height(tmp_path):
         save_markers(tmp_path, MarkerSet([bad]))
     assert not markers_path(tmp_path).exists()
     save_markers(tmp_path, MarkerSet([_sticker(), _sticker(marker="S002", face=(9.0, 9.0, 9.0))]))
-    doc = json.loads(markers_path(tmp_path).read_text())
+    doc = read_project_json(markers_path(tmp_path))
     doc["observations"][1]["xyz"][2] += 0.1                       # edited by hand
     markers_path(tmp_path).write_text(json.dumps(doc))
     ok, edited = load_markers(tmp_path).observations
@@ -430,11 +431,10 @@ def test_sticker_circles_carry_the_dot_record(tmp_path):
     assert (o.normal, o.offset_mm, o.offset_n, o.offset_sigma_mm) == ((0.0, 0.0, -1.0), -0.2, 321, 0.001)
 
 
-def test_an_older_markers_file_is_refused_until_cloudet_migrate_converts_it(tmp_path):
+def test_older_markers_are_read_in_memory_and_migrate_preserves_the_original(tmp_path):
     """Versions 1 and 2 stored a sticker at the black print's height (or at the
-    face): there is no silver-dot point to convert to. Reading such a file says
-    to run cloudet migrate; the migration keeps those stickers as not used (a
-    sticker export replaces them) and the cones as they are."""
+    face): there is no silver-dot point to convert to. Both kinds of
+    migration retain those stickers as unused and keep the cones as they are."""
     from cloudet.project.schema import migrate_project
     from cloudet.registration import markers_path
 
@@ -448,17 +448,20 @@ def test_an_older_markers_file_is_refused_until_cloudet_migrate_converts_it(tmp_
             {"scan": "a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker", "normal": [0, 0, 1],
              "offset_mm": 0.3, "note": "mine"},
         ]}))
-        with pytest.raises(ValueError, match="cloudet migrate"):
-            load_markers(tmp_path)
+        original = path.read_bytes()
+        before = load_markers(tmp_path)
+        assert path.read_bytes() == original and not before.observations[1].use
         assert migrate_project(tmp_path, dry_run=True) == [str(path)]
-        assert json.loads(path.read_text())["version"] == version  # a dry run writes nothing
+        assert read_project_json(path)["version"] == version  # a dry run writes nothing
         assert migrate_project(tmp_path) == [str(path)]
         assert migrate_project(tmp_path) == []                       # converted once
+        assert path.with_suffix(f".v{version}.bak.json").read_bytes() == original
+        assert load_markers(tmp_path) == before
         cone, st = load_markers(tmp_path).observations
         assert cone.use and cone.xyz == (1.0, 2.0, 3.0)
         assert not st.use and st.xyz == (1.0, 2.0, 3.3)
         assert st.note == f"version {version} sticker: not at its silver dot; not used, export the stickers again (mine)"
-        doc = json.loads(path.read_text())
+        doc = read_project_json(path)
         doc["observations"][1]["use"] = True                 # set to use by hand
         path.write_text(json.dumps(doc))
         again = load_markers(tmp_path).observations[1]
@@ -829,7 +832,7 @@ def test_cloudet_migrate_goes_on_past_a_file_it_cannot_read_and_names_it(tmp_pat
     assert main(["migrate", str(tmp_path)]) == 1
     out = capsys.readouterr()
     assert "updated 2 file(s)" in out.out and str(gb / "group_000.json") in out.err
-    doc = json.loads(mp.read_text())
+    doc = read_project_json(mp)
     assert doc["version"] == 3 and doc["observations"][0]["use"] is False  # written on disk, not only on reading
     assert (gb / "group_000.json").read_text() == "{\n broken"
 

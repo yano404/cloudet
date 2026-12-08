@@ -64,3 +64,76 @@ def test_backup_conflict_keeps_both_files(tmp_path):
         write_record(path, KIND, {"point_mm": [4, 5, 6]})
     assert path.read_bytes() == b'{"point":[1,2,3]}'
     assert backup.read_bytes() == b"previous migration"
+
+
+def _persistent_formats():
+    from cloudet.project import formats
+
+    return tuple(value for value in vars(formats).values() if isinstance(value, RecordFormat))
+
+
+@pytest.mark.parametrize("kind", _persistent_formats(), ids=lambda kind: kind.name)
+def test_each_persistent_record_opens_legacy_bytes_and_backs_them_up_on_save(tmp_path, kind):
+    import json
+
+    from cloudet.project.formats import load_payload, store_payload
+
+    path = tmp_path / "record.json"
+    version = min(kind.legacy)
+    original = json.dumps({"version": version, "note": "sample"}).encode("utf-8")
+    path.write_bytes(original)
+    before = path.stat().st_mtime_ns
+    payload = load_payload(path, kind)
+    assert payload["note"] == "sample"
+    assert path.read_bytes() == original and path.stat().st_mtime_ns == before
+    assert len(list(tmp_path.iterdir())) == 1
+
+    store_payload(path, kind, payload, root=tmp_path)
+    assert load_payload(path, kind) == payload
+    stored = json.loads(path.read_bytes())
+    assert (stored["format"], stored["version"], stored["units"]) == (kind.name, kind.version, "mm")
+    assert stored["body"]["note"] == "sample"
+    assert (tmp_path / f"record.v{version}.bak.json").read_bytes() == original
+
+    stored["version"] += 1
+    future = json.dumps(stored).encode("utf-8")
+    path.write_bytes(future)
+    with pytest.raises(UnsupportedRecord):
+        store_payload(path, kind, payload, root=tmp_path)
+    assert path.read_bytes() == future
+
+
+@pytest.mark.parametrize("name", ["cloud_identity", "scan_blocks", "register_points", "spatial_grid", "display_points"])
+def test_cache_accepts_legacy_conditions_and_rejects_unknown_version(tmp_path, name):
+    import json
+
+    from cloudet.project.formats import cache_document, load_cache
+
+    path = tmp_path / "cache.json"
+    payload = {"content_sha1": "hash", "voxel_mm": 0.5}
+    path.write_text(json.dumps(payload))
+    assert load_cache(path, name, 1) == payload
+    current = cache_document(name, 1, payload)
+    assert current["source"] == {"content_sha1": "hash"}
+    assert current["conditions"] == {"voxel_mm": 0.5}
+    path.write_text(json.dumps(current))
+    assert load_cache(path, name, 1) == payload
+    with pytest.raises(ValueError, match="cache version"):
+        load_cache(path, name, 2)
+
+
+def test_group_references_use_an_id_only_when_the_name_is_unambiguous(tmp_path):
+    import numpy as np
+
+    from cloudet.project.group_refs import group_reference
+    from cloudet.project.layout import phase_dir
+    from support import save_group
+
+    scan = phase_dir(tmp_path, "a", "register")
+    points = np.zeros((3, 3))
+    save_group(scan, 10, "floor", points, None, None, None)
+    assert group_reference(tmp_path, "a", "register", "floor", cache={}) == (10, "floor")
+    save_group(scan, 11, "floor", points, None, None, None)
+    with pytest.warns(UserWarning, match="candidate IDs: .*10.*11"):
+        assert group_reference(tmp_path, "a", "register", "floor", cache={}) == (None, "floor")
+    assert group_reference(tmp_path, "a", "register", "old label", 11, cache={}) == (11, "floor")

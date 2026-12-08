@@ -16,6 +16,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from test_registration_run import PARAMS, _project  # noqa: E402
+from support import read_project_json
 
 
 @pytest.fixture(scope="module")
@@ -307,11 +308,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     wanted_radius = mark.s_radius.value()
     assert host.settings_dirty_label.text() == "1 changed, not applied"
     settings_path = root / "settings.json"
-    before_mark = json.loads(settings_path.read_text())
+    before_mark = read_project_json(settings_path)
     mark.s_voxel.setValue(mark.s_voxel.value() + 0.1)
     host.apply_btn.click()
     _settle(qapp, w)
-    after_mark = json.loads(settings_path.read_text())
+    after_mark = read_project_json(settings_path)
     assert {k: v for k, v in after_mark.items() if k not in ("detection", "view")} == {
         k: v for k, v in before_mark.items() if k not in ("detection", "view")}
     assert load_settings(root).detection.local_radius_mm == wanted_radius

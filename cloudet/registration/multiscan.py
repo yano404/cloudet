@@ -27,7 +27,6 @@ clouds).
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 from dataclasses import dataclass, replace
@@ -76,6 +75,9 @@ from cloudet.project.layout import (  # noqa: F401  (re-exported for registratio
     phase_dir,
     scan_dir,
 )
+from cloudet.project.formats import MARKERS, load_payload
+from cloudet.project.files import read_json
+from cloudet.project.records import preserve_legacy_record
 
 __all__ = [
     "MEASURE_SUBDIR",
@@ -513,13 +515,12 @@ def write_markers(root: str | Path, markers: MarkerSet) -> Path:
     with project_writer(root):
         path = markers_path(root)
         if path.is_file():
-            try:
-                same = json.loads(path.read_text(encoding="utf-8")) == markers_doc(markers)
-            except (OSError, ValueError):
-                same = False
-            if same:
+            preserve_legacy_record(path, MARKERS)
+            same = load_payload(path, MARKERS) == markers_doc(markers)
+            if same and "format" in read_json(path):
                 return path
-            shutil.copy2(path, path.with_name(path.name + ".bak"))
+            if not same:
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
         return save_markers(root, markers)
 
 

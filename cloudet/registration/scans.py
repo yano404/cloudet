@@ -42,13 +42,14 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from pathlib import Path, PurePath
 from typing import Iterable, Sequence
 
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.records import UnsupportedRecord
+from cloudet.project.formats import SCANS, load_payload, store_payload
 
 __all__ = [
     "SCANS_FILE",
@@ -266,7 +267,7 @@ def save_scans(project_dir: str | Path, scans: ScanSet) -> Path:
         positions = saved.positions if saved is not None else ()
     if positions:
         doc["positions"] = [asdict(p) for p in positions]
-    return write_json_atomic(scans_path(project_dir), doc)
+    return store_payload(scans_path(project_dir), SCANS, doc, root=project_dir)
 
 
 def load_scans(project_dir: str | Path) -> ScanSet | None:
@@ -277,7 +278,10 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
     path = scans_path(project_dir)
     if not path.is_file():
         return None
-    doc = read_json(path)
+    try:
+        doc = load_payload(path, SCANS)
+    except UnsupportedRecord as error:
+        raise UnsupportedRecord(f"{path}: unsupported scans version or format ({error})") from error
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level must be an object")
     version = int(doc.get("version", 1))

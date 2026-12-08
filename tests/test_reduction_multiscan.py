@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from support import save_group
+from support import read_project_json
 from cloudet.reduction.multiscan import (
     reduction_registration_stale,
     run_multiscan_reduction,
@@ -212,7 +213,7 @@ def test_geometry_json_keeps_its_keys_and_adds_the_1sigma_and_the_registration(t
 
     root = _project(tmp_path)
     res = run_multiscan_reduction(root, _recipe())
-    doc = json.loads(write_geometry_json(tmp_path / "g.json", res).read_text())
+    doc = read_project_json(write_geometry_json(tmp_path / "g.json", res))
     for key in ("version", "units", "source_project", "recipe", "planes", "lines", "points", "measures"):
         assert key in doc
     assert {"xyz", "provenance", "sigma"} <= set(doc["points"]["P"])  # the record as before, plus sigma
@@ -276,7 +277,7 @@ def test_a_refit_group_makes_the_result_stale(tmp_path):
     from cloudet.reduction import write_geometry_json
 
     root = _project(tmp_path)
-    doc = json.loads(write_geometry_json(tmp_path / "g.json", run_multiscan_reduction(root, _recipe())).read_text())
+    doc = read_project_json(write_geometry_json(tmp_path / "g.json", run_multiscan_reduction(root, _recipe())))
     rel = doc["uncertainty"]["groups"]["b/X_b/p0"][0]
     (root / rel).write_text((root / rel).read_text() + " ")
     assert "saved again" in reduction_registration_stale(doc, root)
@@ -316,7 +317,7 @@ def test_cli_reduces_across_scans_with_the_1sigma_table(tmp_path, capsys):
     assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(out)]) == 0
     text = capsys.readouterr().out
     assert "1σ" in text and "connection" in text and " d " in text and " P " in text
-    assert json.loads(out.read_text())["measures"][0]["sigma"]["total_mm"] > 0
+    assert read_project_json(out)["measures"][0]["sigma"]["total_mm"] > 0
     assert main(["reduce", str(root), "--check", str(out)]) == 0
     assert "up to date" in capsys.readouterr().out
     t = root / "registration" / "transforms.json"
@@ -583,7 +584,7 @@ def test_registration_files_of_different_adjustments_are_refused(tmp_path):
     """transforms.json is written last, after the files it names by its adjustment id; a covariance
     left from another adjustment (a save cut short) is refused, not mixed."""
     root = _project(tmp_path, photo=True)
-    reg = json.loads((root / "registration" / "transforms.json").read_text())
+    reg = read_project_json(root / "registration" / "transforms.json")
     cov = root / "registration" / "covariance.npz"
     z = dict(np.load(cov))
     assert str(z["adjustment_id"]) == reg["adjustment_id"]
@@ -601,14 +602,16 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
     root = _project(tmp_path, photo=True)
     before = (root / "registration" / "transforms.json").read_text()
 
-    real = run_mod.write_json_atomic
+    from cloudet.project import records
+
+    real = records.write_json_atomic
 
     def cut(path, *a, **k):
         if Path(path).name == "transforms.json":
             raise OSError("disk full")
         return real(path, *a, **k)
 
-    monkeypatch.setattr(run_mod, "write_json_atomic", cut)
+    monkeypatch.setattr(records, "write_json_atomic", cut)
     with pytest.raises(OSError):
         adjust_project(root, tf.PARAMS, EdgeSet())
     monkeypatch.undo()
@@ -620,7 +623,7 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
     # without that undo (a crash), the mix is refused, and the next recovery makes the set whole
     from cloudet.registration.run import save_registration
 
-    monkeypatch.setattr(run_mod, "write_json_atomic", cut)
+    monkeypatch.setattr(records, "write_json_atomic", cut)
     monkeypatch.setattr(run_mod, "_undo", lambda root: None)
     with pytest.raises(OSError):
         adjust_project(root, tf.PARAMS, EdgeSet())
@@ -667,7 +670,7 @@ def test_cli_sets_the_cap_of_tilt_regions(tmp_path):
     recipe.write_text(json.dumps(_recipe()))
     out = tmp_path / "g.json"
     assert main(["reduce", str(root), "--recipe", str(recipe), "-o", str(out), "--max-tilt-regions", "4"]) == 0
-    doc = json.loads(out.read_text())
+    doc = read_project_json(out)
     assert doc["uncertainty"]["max_tilt_regions"] == 4
 
 
@@ -830,7 +833,7 @@ def test_saved_face_and_explicit_face_id_reduce_to_the_same_plane(tmp_path):
     file.write_text(json.dumps(recipe))
     out = tmp_path / "geometry.json"
     assert main(["reduce", str(root), "--objects", "--recipe", str(file), "-o", str(out)]) == 0
-    assert json.loads(out.read_text())["planes"]["Platform"]["d"] == actual["d"]
+    assert read_project_json(out)["planes"]["Platform"]["d"] == actual["d"]
 
 
 def test_object_reduction_accepts_picked_vertices_and_a_photo_only_face(tmp_path):
@@ -855,7 +858,7 @@ def test_object_reduction_accepts_picked_vertices_and_a_photo_only_face(tmp_path
         PhotoPoint("D", (100., 100., 800.), use=False), PhotoPoint("E", (200., 200., 800.)),
     ], sigma_mm=0.2))
     path = transforms_path(root)
-    reg = json.loads(path.read_text())
+    reg = read_project_json(path)
     reg["reference"] = {"kind": "photogrammetry"}
     reg["photogrammetry"] = {"similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.]}}
     path.write_text(json.dumps(reg))

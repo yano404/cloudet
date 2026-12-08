@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.formats import EXPORT_PENDING, load_payload, store_payload
 
 
 def pending_path(root: str | Path) -> Path:
@@ -11,7 +11,7 @@ def pending_path(root: str | Path) -> Path:
 
 def pending_scans(root: str | Path) -> dict[str, str]:
     try:
-        pending = read_json(pending_path(root))
+        pending = load_payload(pending_path(root), EXPORT_PENDING)
     except FileNotFoundError:
         return {}
     if not isinstance(pending, dict) or any(
@@ -25,7 +25,7 @@ def pending_scans(root: str | Path) -> dict[str, str]:
 def save_pending_scans(root: str | Path, pending: dict[str, str]) -> None:
     path = pending_path(root)
     if pending:
-        write_json_atomic(path, pending)
+        store_payload(path, EXPORT_PENDING, pending, root=root)
     else:
         path.unlink(missing_ok=True)
 

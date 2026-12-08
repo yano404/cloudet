@@ -10,7 +10,6 @@ OOM a 60 M-point survey on save or load.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +17,8 @@ import numpy as np
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.project.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.project.osfiles import glob_files
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.files import write_json_atomic
+from cloudet.project.formats import cache_document, load_cache
 
 __all__ = [
     "CACHE_VERSION",
@@ -125,14 +125,18 @@ def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
 
 
 def _atomic_write_json(path: Path, doc: dict) -> None:
-    write_json_atomic(path, doc, indent=None, ensure_ascii=True, newline=False, sort_keys=True)
+    write_json_atomic(path, cache_document(_kind(path.parent), CACHE_VERSION, doc), indent=None, sort_keys=True)
+
+
+def _kind(directory: Path) -> str:
+    return "display_points" if directory.name.startswith("display_") else "spatial_grid"
 
 
 def _read_meta(directory: Path) -> dict | None:
     meta_path = directory / "meta.json"
     if not meta_path.is_file():
         return None
-    return read_json(meta_path, encoding="utf-8")
+    return load_cache(meta_path, _kind(directory), CACHE_VERSION)
 
 
 def _remove_legacy_zips(project_dir: str | Path) -> None:

@@ -33,7 +33,7 @@ def test_points_file_round_trip(tmp_path):
     ], sigma_mm=0.2)
     path = save_photogrammetry(tmp_path, ps)
     assert path == photogrammetry_path(tmp_path) == tmp_path / "registration" / "photogrammetry.json"
-    doc = json.loads(path.read_text())
+    doc = read_project_json(path)
     assert (doc["version"], doc["units"], doc["sigma_mm"]) == (1, "mm", 0.2)
     back = load_photogrammetry(tmp_path)
     assert back == ps
@@ -307,7 +307,7 @@ def test_fixed_and_excluded_pairs_are_kept_when_matching_again(tmp_path):
     first, second = res.pairs[0], res.pairs[1]
     path = save_matches(tmp_path, res)
     assert path.name == "photogrammetry_matches.json"
-    doc = json.loads(path.read_text())
+    doc = read_project_json(path)
     wrong = next(m for m in stickers if m not in {first.marker, second.marker} and m in {q.marker for q in res.pairs})
     for d in doc["pairs"]:  # by hand: one excluded, one fixed to a sticker it is not
         if d["photo"] == first.photo:
@@ -506,6 +506,7 @@ from cloudet.registration import save_markers  # noqa: E402
 from cloudet.registration.photogrammetry import match_project  # noqa: E402
 from cloudet.registration.run import EdgeSet, adjust_project, load_registration  # noqa: E402
 from cloudet.registration.scans import save_scans  # noqa: E402
+from support import read_project_json
 
 PARAMS = RegistrationParams(variance_components=False)
 
@@ -672,7 +673,7 @@ def test_register_report_describes_the_saved_registration_without_changing_it(tm
     for section in ("Circles not exported", "Variance factors", "Scan pose", "Edges", "Sticker residuals",
                     "Leave one sticker out", "Sticker-only"):
         assert section in text, section
-    doc = json.loads(out.with_suffix(".json").read_text())
+    doc = read_project_json(out.with_suffix(".json"))
     assert {"not_exported", "classes", "scans", "edges", "sticker_rms_um", "loo", "sticker_only_vs_cones_edges"} <= set(doc)
     assert doc["common_stickers"] == 0  # every sticker of this network is seen by one scan only
     assert main(["register", str(tmp_path / "none"), "--report", str(out)]) == 1

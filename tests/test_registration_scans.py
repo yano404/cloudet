@@ -28,7 +28,7 @@ def test_roundtrip_and_terse_file(tmp_path):
     )
     path = save_scans(tmp_path, ss)
     assert path == scans_path(tmp_path) == tmp_path / "scans.json"
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = read_project_json(path)
     assert doc["version"] == 1 and doc["units"] == "mm"
     # defaults are not written, so the file stays easy to read by hand
     assert doc["scans"][1] == {"id": "scan_2", "cloud": "ply/b.ply"}
@@ -162,6 +162,7 @@ import shutil  # noqa: E402
 from pathlib import PureWindowsPath  # noqa: E402
 
 from cloudet.registration.scans import _relative_cloud_path  # noqa: E402
+from support import read_project_json
 
 
 def test_relative_cloud_paths_resolve_on_windows():
@@ -211,7 +212,7 @@ def test_project_and_clouds_moved_together_still_resolve(tmp_path):
     (a / "ply").mkdir(parents=True)
     (a / "ply" / "scan_5.ply").write_bytes(b"ply\n")
     save_scans(a / "survey_project", scan_set_from_files(a / "survey_project", [a / "ply" / "scan_5.ply"]))
-    assert json.loads(scans_path(a / "survey_project").read_text())["scans"][0]["cloud"] == "../ply/scan_5.ply"
+    assert read_project_json(scans_path(a / "survey_project"))["scans"][0]["cloud"] == "../ply/scan_5.ply"
     b = tmp_path / "ssd" / "20261118"
     shutil.copytree(a, b)
     shutil.rmtree(a)

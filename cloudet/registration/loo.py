@@ -9,7 +9,8 @@ from typing import Callable
 import numpy as np
 
 from cloudet.project.store import RegistrationParams
-from cloudet.project.files import read_json, write_json_atomic
+from cloudet.project.files import capture_reads
+from cloudet.project.records import record_inputs
 from cloudet.registration.adjust import Adjustment
 from cloudet.registration.observations import (
     EdgeObservation,
@@ -21,6 +22,7 @@ from cloudet.registration.stickers import STICKER_CLASS
 from cloudet.registration.files import load_registration, registration_dir
 from cloudet.registration.inputs import inputs_in_use
 from cloudet.registration.results import saved_test
+from cloudet.project.formats import CHECK, load_payload, store_payload
 
 __all__ = [
     "LEAVE_ONE_OUT_FILE",
@@ -89,10 +91,11 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     from dataclasses import replace as dc_replace
 
     root = Path(root)
-    doc = load_registration(root, name)
-    if doc is None:
-        raise ValueError("no registration to check (Adjust first)")
-    used, inp = inputs_in_use(root, params, name)
+    with capture_reads() as records:
+        doc = load_registration(root, name)
+        if doc is None:
+            raise ValueError("no registration to check (Adjust first)")
+        used, inp = inputs_in_use(root, params, name)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     full = inp.adjust(used)
@@ -174,7 +177,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if save:
         if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
             raise ValueError("the registration changed during the check: its result is not saved")
-        write_json_atomic(leave_one_out_path(root, name), out)
+        store_payload(leave_one_out_path(root, name), CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
 
@@ -186,7 +189,7 @@ def load_leave_one_out(root: str | Path, doc: dict | None, *, old: bool = False)
     if doc is None or not path.is_file():
         return None
     try:
-        res = read_json(path)
+        res = load_payload(path, CHECK)
     except (OSError, ValueError):
         return None
     if not isinstance(res, dict) or res.get("version") != LEAVE_ONE_OUT_VERSION:

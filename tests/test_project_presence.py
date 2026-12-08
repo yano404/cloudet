@@ -4,6 +4,7 @@ import os
 from socket import gethostname
 
 from cloudet.project.presence import PROJECT_ALREADY_OPEN, ProjectPresence
+from support import read_project_json
 
 
 def test_other_process_warns_once_and_close_only_removes_own_record(tmp_path):
@@ -17,7 +18,7 @@ def test_other_process_warns_once_and_close_only_removes_own_record(tmp_path):
     presence.open(tmp_path, warnings.append)
     assert warnings == [PROJECT_ALREADY_OPEN]
     own, = set(tmp_path.glob(".cloudet-open-*.json")) - {first, second}
-    doc = json.loads(own.read_text())
+    doc = read_project_json(own)
     assert doc["pid"] == os.getpid() and doc["machine"] == gethostname()
     assert datetime.fromisoformat(doc["opened_at"]).tzinfo is not None
     presence.close()

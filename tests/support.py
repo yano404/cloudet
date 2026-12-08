@@ -6,6 +6,7 @@ in-memory repository, and the GLS merge of planes the reduction is checked again
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -27,6 +28,22 @@ from cloudet.registration.propagate import (
     observation_offset_covariance,
     register_plane,
 )
+
+
+def read_project_json(path: Path) -> dict:
+    """Read the domain payload for assertions about a project record."""
+    from cloudet.project import formats
+    from cloudet.project.records import RecordFormat
+
+    document = json.loads(path.read_bytes())
+    if not isinstance(document, dict) or "format" not in document:
+        return document
+    name = document["format"]
+    if name.startswith("cloudet.cache."):
+        return formats.load_cache(path, name.removeprefix("cloudet.cache."), document["version"])
+    kind = next(value for value in vars(formats).values()
+                if isinstance(value, RecordFormat) and value.name == name)
+    return formats.load_payload(path, kind)
 
 
 # --------------------------------------------------------------------------- a group on disk

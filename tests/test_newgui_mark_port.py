@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from test_newgui import _photo_project, qapp  # noqa: F401 - fixture
+from support import read_project_json
 
 
 @pytest.fixture
@@ -197,7 +198,7 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
 
     save_markers(win.project_root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
     transform_file = win.project_root / "registration" / "transforms.json"
-    solution = json.loads(transform_file.read_text())
+    solution = read_project_json(transform_file)
     solution["created"] = "2026-12-03T03:00:00+00:00"
     transform_file.write_text(json.dumps(solution))
     win.set_workspace("mark")

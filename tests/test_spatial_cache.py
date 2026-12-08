@@ -16,6 +16,7 @@ from cloudet.project.spatial_cache import (
     source_fingerprint,
 )
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz
+from support import read_project_json
 
 
 def _write_cloud(tmp_path: Path, pts: np.ndarray) -> Path:
@@ -111,7 +112,7 @@ def test_a_cache_recorded_with_the_absolute_path_still_matches_the_cloud_in_plac
     project = tmp_path / "proj"
     save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
     meta = grid_cache_path(project, 8.0) / "meta.json"
-    doc = json.loads(meta.read_text())
+    doc = read_project_json(meta)
     doc.pop("content_sha1")
     st = ply.stat()
     doc |= {"source_path": str(ply.resolve()), "mtime_ns": st.st_mtime_ns}  # how it used to be written

@@ -33,6 +33,7 @@ from pathlib import Path
 import cloudet
 from cloudet.registration.files import transforms_path
 from cloudet.registration.se3 import transform_rows
+from cloudet.project.formats import TRANSFORMS, load_payload
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -173,6 +174,8 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 
 def _run_photogrammetry(argv: list[str]) -> int:
+    from cloudet.project.files import capture_reads
+    from cloudet.project.records import record_inputs
     from cloudet.project.store import load_settings
     from cloudet.registration.photogrammetry import (
         PhotoSet,
@@ -189,9 +192,10 @@ def _run_photogrammetry(argv: list[str]) -> int:
     try:
         if args.action == "import":
             units = args.units or params.photogrammetry_units
-            points = read_photogrammetry_csv(args.file, units=units)
+            with capture_reads() as records:
+                points = read_photogrammetry_csv(args.file, units=units)
             old = load_photogrammetry(project)
-            path = save_photogrammetry(project, PhotoSet(points))
+            path = save_photogrammetry(project, PhotoSet(points), inputs=record_inputs(project, records))
             from cloudet.objects.photo_table import import_notes
 
             lines = import_notes(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
@@ -480,9 +484,9 @@ def _run_reduce(argv: list[str]) -> int:
             result = run_multiscan_reduction(project, recipe, phase=args.phase, max_tilt_regions=args.max_tilt_regions)
         else:
             result = run_reduction(project, recipe)
-        out = write_geometry_json(args.output, result)
+        out = write_geometry_json(args.output, result, project_record=False)
         summary_out = write_geometry_summary_json(
-            geometry_summary_path(out), result
+            geometry_summary_path(out), result, project_record=False
         )
     except (OSError, ValueError, KeyError, TypeError, NotADirectoryError) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -529,11 +533,14 @@ def _print_reduce_sigma(result) -> None:
 def _run_reduce_multiscan_info(project: Path, args) -> int:
     import json as _json
 
+    from cloudet.project.formats import GEOMETRY, load_payload
     from cloudet.reduction.multiscan import reduction_registration_stale, suggest_face_merges
 
     try:
         if args.check:
             doc = _json.loads(Path(args.check).read_text(encoding="utf-8"))
+            if "format" in doc:
+                doc = load_payload(Path(args.check), GEOMETRY)
             why = reduction_registration_stale(doc, project)
             if why:
                 print(f"{args.check}: {why}")
@@ -796,7 +803,7 @@ def _run_check_overlap(argv: list[str]) -> int:
     pairs = [tuple(x) for x in args.pair]
     edge_info = {}
     try:
-        reg = _json.loads((transforms_path(root)).read_text(encoding="utf-8"))
+        reg = load_payload(transforms_path(root), TRANSFORMS)
         for e in reg.get("edges") or []:
             edge_info[(e["source"], e["target"])] = e
         if args.all_edges:
