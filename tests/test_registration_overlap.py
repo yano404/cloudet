@@ -87,7 +87,9 @@ def test_write_overlap_writes_json_csv_and_a_markdown_table(tmp_path):
     a = _plane_points(rng, 50_000, size=(500.0, 500.0))
     res = check_overlap_points("a", "b", a, a + [0, 0, 0.05], _pose())
     files = write_overlap([res], tmp_path)
-    doc = json.loads((tmp_path / "overlap_a_b.json").read_text())
+    exported = json.loads((tmp_path / "overlap_a_b.json").read_text())
+    assert exported["format"] == "cloudet.export.overlap"
+    doc = exported["body"]
     assert doc["summary"]["n_cells"] == len(doc["cells"]) > 0 and "ratio" in doc["cells"][0]
     assert (tmp_path / "overlap_a_b.csv").read_text().splitlines()[0].startswith("x_mm,")
     assert "| a–b |" in (tmp_path / "summary.md").read_text()
@@ -116,7 +118,9 @@ def test_cli_checks_pairs_and_all_edges(tmp_path, capsys):
         write_ply_xyz(path, local)
     out = tmp_path / "out"
     assert main(["check-overlap", str(root), "--pair", "a", "b", "--out", str(out)]) == 0
-    doc = json.loads((out / "overlap_a_b.json").read_text())
+    exported = json.loads((out / "overlap_a_b.json").read_text())
+    assert exported["format"] == "cloudet.export.overlap"
+    doc = exported["body"]
     assert doc["summary"]["n_cells"] >= 25 and abs(doc["summary"]["median_um"]) < 5.0
     assert "a–b" in capsys.readouterr().out
     assert main(["check-overlap", str(root), "--all-edges", "--out", str(out)]) == 0  # no edges saved: says so

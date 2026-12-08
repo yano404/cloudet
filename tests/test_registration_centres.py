@@ -108,7 +108,9 @@ def test_cli_compares_the_centres(tmp_path, capsys):
     assert main(["photogrammetry", str(root), "compare-centres", "--json", str(out)]) == 0
     text = capsys.readouterr().out
     assert "rim:" in text and "detect:" in text
-    doc = json.loads(out.read_text())
+    exported = json.loads(out.read_text())
+    assert exported["format"] == "cloudet.export.sticker_centres"
+    doc = exported["body"]
     assert {"per_scan", "common", "rows"} <= set(doc) and len(doc["rows"]) == 60 + 60
     (root / "registration" / "photogrammetry_matches.json").unlink()
     assert main(["photogrammetry", str(root), "compare-centres"]) == 1

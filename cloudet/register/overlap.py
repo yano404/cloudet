@@ -25,7 +25,8 @@ GUI-independent; ``cloudet check-overlap`` writes it as json, csv and a Markdown
 from __future__ import annotations
 
 import csv
-import json
+
+from cloudet.data.exports import write_export
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -312,14 +313,14 @@ def section(pts_a: np.ndarray, pts_b: np.ndarray, p0, direction, normal, *, leng
     return out
 
 
-def write_overlap(results: list[OverlapResult], out_dir: str | Path) -> list[Path]:
+def write_overlap(results: list[OverlapResult], out_dir: str | Path, *, inputs=()) -> list[Path]:
     """Per pair ``overlap_<a>_<b>.json`` (summary + cells) and ``.csv`` (cells), and ``summary.md``."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for r in results:
         stem = out_dir / f"overlap_{r.a}_{r.b}"
-        stem.with_suffix(".json").write_text(json.dumps(r.to_json(), indent=1), encoding="utf-8")
+        write_export(stem.with_suffix(".json"), "overlap", r.to_json(), inputs=inputs)
         with open(stem.with_suffix(".csv"), "w", newline="", encoding="utf-8") as f:
             wr = csv.writer(f)
             wr.writerow(["x_mm", "y_mm", "z_mm", "nx", "ny", "nz", "n_a", "n_b", "median_um", "spread_um",

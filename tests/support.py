@@ -31,14 +31,16 @@ from cloudet.core.pose_uncertainty import (
 
 
 def read_project_json(path: Path) -> dict:
-    """Read the domain payload for assertions about a project record."""
+    """Read the domain payload for assertions about a project record or export."""
     from cloudet.data import formats
-    from cloudet.data.records import RecordFormat
+    from cloudet.data.records import RecordFormat, read_record
 
     document = json.loads(path.read_bytes())
     if not isinstance(document, dict) or "format" not in document:
         return document
     name = document["format"]
+    if name.startswith("cloudet.export."):
+        return read_record(path, RecordFormat(name, 1))["body"]
     if name.startswith("cloudet.cache."):
         return formats.load_cache(path, name.removeprefix("cloudet.cache."), document["version"])
     kind = next(value for value in vars(formats).values()

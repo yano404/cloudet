@@ -97,10 +97,17 @@ def test_reduce_cli(tmp_path):
         "-o",
         str(out),
     ]) == 0
-    doc = json.loads(out.read_text())
+    exported = json.loads(out.read_text())
+    assert set(exported) == {"format", "version", "units", "created", "inputs", "body"}
+    assert exported["format"] == "cloudet.export.geometry"
+    assert exported["version"] == 1 and exported["units"] == "mm"
+    assert isinstance(exported["inputs"], list)
+    doc = exported["body"]
     assert "target" in doc["planes"]
     assert doc["planes"]["target"]["provenance"] == "scanned"
-    summary = json.loads((tmp_path / "out" / "geometry_summary.json").read_text())
+    summary_export = json.loads((tmp_path / "out" / "geometry_summary.json").read_text())
+    assert summary_export["format"] == "cloudet.export.geometry_summary"
+    summary = summary_export["body"]
     assert summary["frame"] == "survey"
     assert "export" not in summary
     assert "normal" in summary["planes"]["target"]

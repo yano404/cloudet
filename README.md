@@ -166,6 +166,8 @@ entity parent refs use `parents`).
 | `aligned` | optional `{ planes, lines, points }` in the aligned frame |
 | `measures` | optional pinned measurements with recomputed `value` / `unit` |
 
+CLI JSON exports use a `cloudet.export.*` header and put the previous payload under `body`.
+
 **Aligned export:** `cloudet reduce` adds `aligned` + `frame` when the recipe
 has `frame`. In the GUI, check **Also write aligned-frame coordinates** and
 set FRAME **axis** and **origin** (Align Z is not required for export).
@@ -174,7 +176,7 @@ The GUI also writes a sibling `geometry_recipe.json` for replay.
 #### `geometry_summary.json` (slim companion)
 
 Export also writes a sibling **`geometry_summary.json`** next to `geometry.json`
-(CLI and GUI). It keeps only entity **names** and coordinates — no recipe echo,
+(CLI and GUI). Its payload keeps only entity **names** and coordinates — no recipe echo,
 provenance, or parents — preferring the **aligned** frame when present,
 otherwise survey. Only ids listed in recipe `export` are included (when that
 list is non-empty). Example:
@@ -235,7 +237,7 @@ Optional top-level `frame` is Align Z metadata only (`axis` line id, `origin`
 point id, `flip_z`, and optionally `yaw_line` or `yaw_plane` with `yaw_to`
 (`x`, `-x`, `y`, or `-y`). The line direction or plane normal is projected
 into the XY plane after the axis maps to +Z. It is not a construct step and
-does not change survey coordinates. `cloudet reduce` still writes survey numbers at the top level;
+does not change survey coordinates. `cloudet reduce` writes survey numbers directly in the export body;
 when `frame` is present it also writes an `aligned` copy plus the pose.
 The GUI restores those picks when the project (and groups) open / on Load recipe; it does **not**
 apply Align Z until you press the button.

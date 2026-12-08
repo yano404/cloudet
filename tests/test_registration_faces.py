@@ -118,7 +118,9 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
     assert main(["evaluate-faces", str(root), "--limit-um", "1", "--json", str(out)]) == 0
     text = capsys.readouterr().out
     assert "4 faces" in text and "6 pairs" in text and "a/F_a1/p0" in text
-    doc = json.loads(out.read_text())
+    exported = json.loads(out.read_text())
+    assert exported["format"] == "cloudet.export.face_evaluation"
+    doc = exported["body"]
     assert len(doc["pairs"]) == 6 and {"sigma_um", "pose_um", "fit_um", "photo_um", "dominant"} <= set(doc["pairs"][0])
     assert main(["evaluate-faces", str(tmp_path / "nothing")]) == 1
 
@@ -251,7 +253,9 @@ def test_cli_estimates_delta(tmp_path, capsys):
     assert main(["evaluate-faces", str(root), "--estimate-delta", "--max-gap-mm", "3", "--json", str(out)]) == 0
     text = capsys.readouterr().out
     assert "faces in 2+ scans" in text and "faces in one scan" in text
-    assert json.loads(out.read_text())["pairs"]
+    exported = json.loads(out.read_text())
+    assert exported["format"] == "cloudet.export.face_surface_error"
+    assert exported["body"]["pairs"]
 
 
 def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypatch):

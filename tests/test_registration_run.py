@@ -364,6 +364,9 @@ def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(pr
     assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
     out = capsys.readouterr()
     assert "nothing was computed" in out.out and "transforms.json" in out.out
+    exported = json.loads((tmp_path / "r.json").read_bytes())
+    assert exported["format"] == "cloudet.export.registration_report"
+    assert "transforms_created" in exported["body"]
     assert "stale" not in out.err
     write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)  # a cloud changed
     assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0

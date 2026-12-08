@@ -1,5 +1,7 @@
 # CLI Reference
 
+Exported JSON has a `cloudet.export.*` format, a version, units, a creation time and inputs, with the previous payload under `body`.
+
 ## Commands
 
 ### Launch GUI

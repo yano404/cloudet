@@ -106,6 +106,20 @@ def test_every_picture_comes_from_the_same_points(scene):
     assert g.h[q] == pytest.approx(float(np.median(g.uvh[inb, 2])))
 
 
+def test_face_gap_picture_data_uses_the_export_header(scene, tmp_path):
+    import json
+
+    from cloudet.register.face_gap import save_pictures
+
+    S, scans, face = scene
+    step, ref = _pair(face, S, scans["step"], "step")
+    paths = save_pictures(face, [ref, step], tmp_path, colours={"S": "blue", "step": "orange"}, shown_points=400)
+    exported = json.loads(paths[-1].read_bytes())
+    assert exported["format"] == "cloudet.export.face_gap"
+    assert exported["body"]["scan"] == "S"
+    assert exported["body"]["scans"]["step"]["median_um"] == step.summary["median_um"]
+
+
 def test_a_scans_own_points_show_its_unevenness_and_the_legend_says_what_d_is():
     """A scan's points keep its own unevenness (here a 150 µm bump on a part of the face) in its
     section; the legend gives each scan's d (its height minus the other scans' median) with its bins,

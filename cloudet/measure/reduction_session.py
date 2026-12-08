@@ -7,7 +7,6 @@ build offset planes, intersection lines, and points for analysis export.
 from __future__ import annotations
 
 import copy
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -71,7 +70,8 @@ from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, REDUCTION_OP_BY_RECIPE
 from cloudet.data.group_refs import bind_recipe_groups
 from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.records import record_inputs
-from cloudet.data.formats import GEOMETRY, GEOMETRY_SUMMARY, RECIPE, load_payload, store_payload
+from cloudet.data.exports import read_export_or_record, write_export
+from cloudet.data.formats import GEOMETRY, GEOMETRY_SUMMARY, RECIPE, store_payload
 
 __all__ = [
     "ConstructPreview",
@@ -233,7 +233,7 @@ class ReductionResult:
 
 
 def load_recipe(path: str | Path) -> dict:
-    doc = load_payload(Path(path), RECIPE)
+    doc = read_export_or_record(path, "face_recipe", RECIPE)
     if int(doc.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {doc.get('version')}")
     if doc.get("units", "mm") != "mm":
@@ -1263,10 +1263,7 @@ def write_geometry_json(path: str | Path, result: ReductionResult, *, project_re
     path.parent.mkdir(parents=True, exist_ok=True)
     if project_record:
         return store_payload(path, GEOMETRY, result.to_dict(), inputs=result.inputs)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(result.to_dict(), f, indent=2)
-        f.write("\n")
-    return path
+    return write_export(path, "geometry", result.to_dict(), inputs=result.inputs)
 
 
 def geometry_summary_path(geometry_path: str | Path) -> Path:
@@ -1362,10 +1359,7 @@ def write_geometry_summary_json(
     path.parent.mkdir(parents=True, exist_ok=True)
     if project_record:
         return store_payload(path, GEOMETRY_SUMMARY, geometry_summary_dict(result), inputs=result.inputs)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(geometry_summary_dict(result), f, indent=2)
-        f.write("\n")
-    return path
+    return write_export(path, "geometry_summary", geometry_summary_dict(result), inputs=result.inputs)
 
 
 def write_recipe_json(path: str | Path, recipe: dict) -> Path:

@@ -28,12 +28,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import cloudet
 from cloudet.data.registration_files import transforms_path
 from cloudet.core.se3 import transform_rows
 from cloudet.data.formats import TRANSFORMS, load_payload
+from cloudet.data.exports import read_export_or_record, write_export
+from cloudet.data.files import capture_reads
+from cloudet.data.records import record_inputs
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -174,8 +178,6 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 
 def _run_photogrammetry(argv: list[str]) -> int:
-    from cloudet.data.files import capture_reads
-    from cloudet.data.records import record_inputs
     from cloudet.data.store import load_settings
     from cloudet.data.photogrammetry import (
         PhotoSet,
@@ -208,10 +210,11 @@ def _run_photogrammetry(argv: list[str]) -> int:
         if args.action == "compare-centres":
             from cloudet.register.centres import compare_centres, format_comparison
 
-            res = compare_centres(project, params)
+            with (capture_reads() if args.json else nullcontext()) as reads:
+                res = compare_centres(project, params)
             print(format_comparison(res), end="")
             if args.json:
-                Path(args.json).write_text(json.dumps(res.to_json(), indent=1), encoding="utf-8")
+                write_export(args.json, "sticker_centres", res.to_json(), inputs=record_inputs(project, reads))
                 print(f"wrote {args.json}")
             return 0
         pairs = None
@@ -266,8 +269,9 @@ def _run_estimate_delta(args) -> int:
     from cloudet.measure.saved_faces import estimate_delta
 
     try:
-        est = estimate_delta(args.project_dir, phase=args.phase, max_angle_deg=args.max_angle_deg,
-                             max_gap_mm=args.max_gap_mm, grid=args.grid)
+        with (capture_reads() if args.json else nullcontext()) as reads:
+            est = estimate_delta(args.project_dir, phase=args.phase, max_angle_deg=args.max_angle_deg,
+                                 max_gap_mm=args.max_gap_mm, grid=args.grid)
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -288,7 +292,7 @@ def _run_estimate_delta(args) -> int:
     for n in est.notes:
         print(f"  note: {n}")
     if args.json:
-        Path(args.json).write_text(json.dumps(est.to_json(), indent=1))
+        write_export(args.json, "face_surface_error", est.to_json(), inputs=record_inputs(args.project_dir, reads))
         print(f"wrote {args.json}")
     return 0
 
@@ -300,7 +304,9 @@ def _run_evaluate_faces(argv: list[str]) -> int:
     if args.estimate_delta:
         return _run_estimate_delta(args)
     try:
-        res = evaluate_faces(args.project_dir, phase=args.phase, limit_um=args.limit_um, face_sigma_mm=args.face_sigma_mm)
+        with (capture_reads() if args.json else nullcontext()) as reads:
+            res = evaluate_faces(args.project_dir, phase=args.phase, limit_um=args.limit_um,
+                                 face_sigma_mm=args.face_sigma_mm)
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -315,7 +321,7 @@ def _run_evaluate_faces(argv: list[str]) -> int:
     for n in res.notes:
         print(f"  note: {n}")
     if args.json:
-        Path(args.json).write_text(json.dumps(res.to_json(), indent=1))
+        write_export(args.json, "face_evaluation", res.to_json(), inputs=record_inputs(args.project_dir, reads))
         print(f"wrote {args.json}")
     return 0
 
@@ -533,14 +539,14 @@ def _print_reduce_sigma(result) -> None:
 def _run_reduce_multiscan_info(project: Path, args) -> int:
     import json as _json
 
-    from cloudet.data.formats import GEOMETRY, load_payload
+    from cloudet.data.formats import GEOMETRY
     from cloudet.measure.multiscan import reduction_registration_stale, suggest_face_merges
 
     try:
         if args.check:
             doc = _json.loads(Path(args.check).read_text(encoding="utf-8"))
             if "format" in doc:
-                doc = load_payload(Path(args.check), GEOMETRY)
+                doc = read_export_or_record(args.check, "geometry", GEOMETRY)
             why = reduction_registration_stale(doc, project)
             if why:
                 print(f"{args.check}: {why}")
@@ -636,20 +642,21 @@ def _run_face_gap(argv: list[str]) -> int:
     try:
         from cloudet.data.scans import load_scans
 
-        ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
-        cache = CropCache(use_blocks=not args.no_blocks, read_only=True)  # reads only: not even a hash memo
-        display = None
-        if args.screen:
-            display = _display_points(Path(args.project_dir), scans)
-        t0 = time.perf_counter()
-        face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
-                                            cache=cache, cube_mm=args.cube, display=display,
-                                            max_cube_mm=max(args.cube, MAX_CUBE_MM) if args.cube == CUBE_MM else args.cube)
+        with capture_reads() as reads:
+            ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
+            cache = CropCache(use_blocks=not args.no_blocks, read_only=True)  # reads only: not even a hash memo
+            display = None
+            if args.screen:
+                display = _display_points(Path(args.project_dir), scans)
+            t0 = time.perf_counter()
+            face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
+                                                cache=cache, cube_mm=args.cube, display=display,
+                                                max_cube_mm=max(args.cube, MAX_CUBE_MM) if args.cube == CUBE_MM else args.cube)
         dt = time.perf_counter() - t0
         colours = {s: default_colour(s, ids) for s in gaps}
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)
         files = save_pictures(face, gaps.values(), args.out, colours=colours, along=along, at_mm=at, band_mm=args.band,
-                              smooth_mm=args.smooth, k=args.k,
+                              smooth_mm=args.smooth, k=args.k, inputs=record_inputs(args.project_dir, reads),
                               stem=f"face_{args.scan}_{'_'.join(s for s, g in gaps.items() if s != args.scan and 'median_um' in g.summary)}")
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -693,7 +700,6 @@ def _run_face_gap(argv: list[str]) -> int:
 
 def _run_faces(argv: list[str]) -> int:
     """Named faces of a multi-scan project (measure/faces.json): Mark's (or Measure's) planes by name."""
-    import json as _json
 
     from cloudet.measure import named_faces as nf
 
@@ -726,7 +732,8 @@ def _run_faces(argv: list[str]) -> int:
     args = p.parse_args(argv)
     root = Path(args.project_dir)
     try:
-        faces = nf.load_faces(root)
+        with (capture_reads() if args.cmd == "recipe" else nullcontext()) as reads:
+            faces = nf.load_faces(root)
         if args.cmd in ("add", "remove", "list"):
             planes = nf.current_planes(root)
         if args.cmd == "add":
@@ -738,7 +745,7 @@ def _run_faces(argv: list[str]) -> int:
             nf.save_faces(root, faces.renamed(args.old, args.new))
         elif args.cmd == "recipe":
             out = Path(args.output)
-            out.write_text(_json.dumps(nf.recipe_from_faces(faces, args.names), indent=2) + "\n", encoding="utf-8")
+            write_export(out, "face_recipe", nf.recipe_from_faces(faces, args.names), inputs=record_inputs(root, reads))
             print(f"wrote {out}")
         elif args.cmd == "list":
             checks = nf.check_faces(faces, planes)
@@ -785,7 +792,6 @@ def _run_faces(argv: list[str]) -> int:
 
 def _run_check_overlap(argv: list[str]) -> int:
     """Surface differences where two registered scans overlap (read only)."""
-    import json as _json
 
     from cloudet.register.overlap import check_overlap, write_overlap
 
@@ -803,32 +809,33 @@ def _run_check_overlap(argv: list[str]) -> int:
     pairs = [tuple(x) for x in args.pair]
     edge_info = {}
     try:
-        reg = load_payload(transforms_path(root), TRANSFORMS)
-        for e in reg.get("edges") or []:
-            edge_info[(e["source"], e["target"])] = e
-        if args.all_edges:
-            from cloudet.register.run import load_edges
-            from cloudet.data.scans import load_scans
+        with capture_reads() as reads:
+            reg = load_payload(transforms_path(root), TRANSFORMS)
+            for e in reg.get("edges") or []:
+                edge_info[(e["source"], e["target"])] = e
+            if args.all_edges:
+                from cloudet.register.run import load_edges
+                from cloudet.data.scans import load_scans
 
-            edges = load_edges(root, load_scans(root))
-            if edges is None or not edges.records:
-                print("no ICP edges are saved")
-            else:
-                pairs += [p_ for p_ in edges.records if p_ not in pairs]
-        if not pairs:
-            print("nothing to check: give --pair A B or --all-edges")
-            return 0 if args.all_edges else 2
-        clouds: dict = {}
-        results = []
-        for a, b in pairs:
-            r = check_overlap(root, a, b, clouds=clouds)
-            e = edge_info.get((a, b)) or edge_info.get((b, a))
-            if e:
-                r.summary["edge"] = {k: e[k] for k in ("used", "reason", "chi2", "dof") if k in e}
-            results.append(r)
-            for s in [s for s in clouds if s not in {x for pr in pairs[len(results):] for x in pr}]:
-                del clouds[s]  # keep only the clouds still needed
-        write_overlap(results, args.out)
+                edges = load_edges(root, load_scans(root))
+                if edges is None or not edges.records:
+                    print("no ICP edges are saved")
+                else:
+                    pairs += [p_ for p_ in edges.records if p_ not in pairs]
+            if not pairs:
+                print("nothing to check: give --pair A B or --all-edges")
+                return 0 if args.all_edges else 2
+            clouds: dict = {}
+            results = []
+            for a, b in pairs:
+                r = check_overlap(root, a, b, clouds=clouds)
+                e = edge_info.get((a, b)) or edge_info.get((b, a))
+                if e:
+                    r.summary["edge"] = {k: e[k] for k in ("used", "reason", "chi2", "dof") if k in e}
+                results.append(r)
+                for s in [s for s in clouds if s not in {x for pr in pairs[len(results):] for x in pr}]:
+                    del clouds[s]  # keep only the clouds still needed
+        write_overlap(results, args.out, inputs=record_inputs(root, reads))
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -1163,13 +1170,15 @@ def _write_register_report(project: Path, params, path: str, *, computed: bool =
     from cloudet.register.report import format_report, registration_report
 
     try:
-        rep = registration_report(project, params)
+        with capture_reads() as reads:
+            rep = registration_report(project, params)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     out = Path(path)
     out.write_text(format_report(rep), encoding="utf-8")
-    out.with_suffix(".json").write_text(json.dumps(rep, indent=1, default=float), encoding="utf-8")
+    body = json.loads(json.dumps(rep, default=float))
+    write_export(out.with_suffix(".json"), "registration_report", body, inputs=record_inputs(project, reads))
     if not computed:
         print(f"nothing was computed: the report of the saved registration "
               f"(transforms.json of {rep.get('transforms_created', '?')})")

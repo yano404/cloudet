@@ -175,7 +175,10 @@ def test_cli_names_faces_lists_them_and_makes_the_recipe(tmp_path, capsys):
     assert "floor" in out and "register:b/R_b/p0" in out and "ok" in out and "ratio" in out
     recipe = tmp_path / "r.json"
     assert main(["faces", str(root), "recipe", "-o", str(recipe)]) == 0
+    from cloudet.measure.reduction_session import load_recipe
+
     assert read_project_json(recipe) == recipe_from_faces(load_faces(root))
+    assert load_recipe(recipe)["version"] == 3
     assert main(["faces", str(root), "relation", "floor", "top"]) == 0
     assert "distance" in capsys.readouterr().out
     assert main(["faces", str(root), "suggest", "--phase", "register", "--no-overlap"]) == 0

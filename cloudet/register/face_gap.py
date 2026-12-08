@@ -1377,14 +1377,14 @@ def _draw_section(ax, sec: PointSection, colours: dict, order, *, rotated: bool,
 
 def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along: str = "u", at_mm: float | None = None,
                   band_mm: float = SECTION_BAND_MM, smooth_mm: float = SMOOTH_MM, k: int = 100,
-                  stem: str | None = None, shown_points: int = 60_000) -> list[Path]:
+                  stem: str | None = None, shown_points: int = 60_000, inputs=()) -> list[Path]:
     """The pictures of the GUI's Review: the zoomed points (every scan's, S's included, heights × k), the
     projection with the section's band and the section's points along it (sharing the axis), and json.
     ``gaps``: every scan's :class:`Gap`; ``at_mm``: the line's place
     (default: through the pick)."""
-    import json
-
     import matplotlib
+
+    from cloudet.data.exports import write_export
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -1480,7 +1480,7 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     fig.savefig(files[-1], dpi=110)
     plt.close(fig)
     files.append(out / f"{stem}.json")
-    files[-1].write_text(json.dumps({
+    write_export(files[-1], "face_gap", {
         "scan": face.scan, "seed": face.seed.tolist(), "origin": face.origin.tolist(), "n": face.n.tolist(),
         "u": face.u.tolist(), "v": face.v.tolist(), "bin_mm": b, "n_points": face.n_points, "mad_um": face.mad_um,
         "beyond_the_range_read": face.beyond, "n_range_bins": int(len(face.bins_i)),
@@ -1490,5 +1490,5 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
                     "moving_median_um": {s: {"s_mm": v[0].tolist(), "h_um": [None if not np.isfinite(x) else float(x)
                                                                              for x in v[1]]}
                                          for s, v in sec.smooth.items()}},
-    }, indent=1), encoding="utf-8")
+    }, inputs=inputs)
     return files
