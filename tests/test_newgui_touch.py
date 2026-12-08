@@ -318,10 +318,17 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert load_settings(root).detection.local_radius_mm == wanted_radius
     assert load_settings(root).rules.suspect_p == 0.02
     assert load_settings(root).name_rules.configured
+    mark.sticker_centre_warning.setValue(0.45)
+    assert load_settings(root).markers.centre_warning_mm == 0.3
+    host.apply_btn.click()
+    assert load_settings(root).markers.centre_warning_mm == 0.45
+    assert "Markers updates the warnings" in w.statusBar().currentMessage()
     mark.restore_btn.click()
+    assert load_settings(root).markers.centre_warning_mm == 0.45
     assert load_settings(root).detection.local_radius_mm == wanted_radius
     host.apply_btn.click()
     assert load_settings(root).detection.local_radius_mm == mark.s_radius.value()
+    assert load_settings(root).markers.centre_warning_mm == 0.3
     assert load_settings(root).rules.suspect_p == 0.02
     w.set_workspace("register")
     settings.restore_btn.click()

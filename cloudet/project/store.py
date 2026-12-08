@@ -49,7 +49,7 @@ from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.project.name_rules import NameRules
-from cloudet.project.rules import ICP_MIN_BLOCKS, ICP_MIN_INLIERS, PHOTO_MATCH_MM, RuleValues
+from cloudet.project.rules import ICP_MIN_BLOCKS, ICP_MIN_INLIERS, PHOTO_MATCH_MM, STICKER_CENTRE_WARNING_MM, RuleValues
 from cloudet.project.schema import (
     circle_from_json,
     circle_to_json,
@@ -228,6 +228,7 @@ class MarkerSettings:
 
     duplicate_mm: float = 1.0
     rim_max_move_mm: float = 1.0
+    centre_warning_mm: float = STICKER_CENTRE_WARNING_MM
 
 
 @dataclass

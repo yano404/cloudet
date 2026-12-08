@@ -1034,3 +1034,30 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
     finally:
         w.close()
     assert snapshot() == before
+
+
+
+def test_review_spread_setting_updates_the_current_face(window, qapp):
+    from types import SimpleNamespace
+
+    from cloudet.project.store import load_settings
+
+    w = window
+    view = w.face_review
+    view.look = object()
+    view.review.face = SimpleNamespace(mad_um=52)
+    view.refresh_spread_warning()
+    assert "52 µm (suspect)" in view.head.toolTip()
+    w.tabs.setCurrentWidget(w.register_settings.page)
+    settings = w.register_settings
+    control = settings.editors["v", "review_suspect_mad_um"]
+    assert control.value() == 40
+    control.setValue(60)
+    assert load_settings(w.project_root).rules.review_suspect_mad_um == 40
+    messages = []
+    w.statusBar().messageChanged.connect(messages.append)
+    settings.apply_btn.click()
+    _wait(qapp, lambda: not w.jobs)
+    assert any("new spread threshold" in message for message in messages), messages
+    assert load_settings(w.project_root).rules.review_suspect_mad_um == 60
+    assert "suspect" not in view.head.toolTip()

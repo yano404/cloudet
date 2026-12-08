@@ -26,11 +26,11 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+from cloudet.project.rules import STICKER_CENTRE_WARNING_MM
 from cloudet.registration.se3 import rotate_vector
 
 __all__ = ["centre_differences", "format_report", "registration_report"]
 
-DETECT_FAR_MM = 0.3  # stickers.DETECT_DISAGREE_MM
 
 
 def centre_differences(markers) -> dict:
@@ -263,8 +263,8 @@ def format_report(rep: dict) -> str:
     for sid, x in ce["scans"].items():
         L.append(f"   {sid:10s} n={x['n']:3d}  median {x['median_mm'] * 1e3:4.0f} um  max {x['max_mm'] * 1e3:5.0f} um  "
                  f"mean vector {x['mean_vector_mm'] * 1e3:4.0f} um")
-    far = sorted((r for r in ce["rows"] if r["in_face_mm"] > DETECT_FAR_MM), key=lambda r: -r["in_face_mm"])
-    L.append(f"   farther apart than {DETECT_FAR_MM * 1e3:.0f} um: {len(far)}")
+    far = sorted((r for r in ce["rows"] if r["in_face_mm"] > STICKER_CENTRE_WARNING_MM), key=lambda r: -r["in_face_mm"])
+    L.append(f"   farther apart than {STICKER_CENTRE_WARNING_MM * 1e3:.0f} um: {len(far)}")
     for r in far:
         L.append(f"     {r['scan']:8s} {r['marker']:6s} {r['circle']:10s} {r['in_face_mm'] * 1e3:5.0f} um")
     for r in ce["missing"]:

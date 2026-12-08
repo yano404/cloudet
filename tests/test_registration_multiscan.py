@@ -371,13 +371,11 @@ def test_export_replaces_the_stickers_of_an_older_file(tmp_path):
          "normal": [0, 0, 1], "offset_mm": 0.3},
     ]}))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (100.0, 0.0, 0.0))])
-    with pytest.raises(ValueError, match="cloudet migrate"):
-        sticker_table(root, ["scan_5"])
-    from cloudet.project.schema import migrate_project
-
-    migrate_project(root)
+    original = path.read_bytes()
     _rows, merged = sticker_table(root, ["scan_5"])
+    assert path.read_bytes() == original
     export_markers(root, merged)
+    assert path.with_suffix(".v2.bak.json").read_bytes() == original
     assert read_project_json(path)["version"] == 3
     obs = load_markers(root).observations
     assert [(o.kind, o.marker, o.use) for o in obs] == [("cone", "T1", True), ("sticker", "S001", True)]

@@ -38,6 +38,7 @@ GROUPS = (
     ("REVIEW: SAME FACE IN TWO SCANS WHEN", (
         ("Distance within", "v.same_plane_mm", "mm"),
         ("Angle within", "v.same_plane_deg", "°"),
+        ("Mark a face suspect when its points spread more than", "v.review_suspect_mad_um", "µm"),
     )),
 )
 
@@ -184,6 +185,8 @@ class RegisterSettings:
         self.win.inputs_changed()
         if {"same_plane_mm", "same_plane_deg"} & changed["v"].keys():
             self.win.review_left_behind()
+        if "review_suspect_mad_um" in changed["v"]:
+            self.win.face_review.refresh_spread_warning()
         self.win.status("Register settings applied and saved (settings.json)")
         self.effect.clear()
         self.win.status("Applied · checking what changed…")
@@ -202,6 +205,7 @@ class RegisterSettings:
 
 _LABELS = {
     "photogrammetry_match_mm": "pair within",
+    "review_suspect_mad_um": "face spread warning",
     "photo_near_mm": "pair warning distance",
     "circle_plane_mm": "sticker on plane distance",
     "circle_plane_deg": "sticker on plane angle",
@@ -280,6 +284,7 @@ def settings_effects(root, scans, doc, before, after):
         "min_blocks": lambda: count(overlaps, "{n} overlaps change whether they are used from the start (Positions)"),
         "suspect_p": lambda: count(tests, "{n} observation rows change their test mark (Observations)"),
         "same_plane_mm": lambda: "the next Review compares planes with the new same-face values",
+        "review_suspect_mad_um": lambda: "Review uses the new spread threshold to flag suspect faces",
     }
     descriptions.update(circle_plane_deg=descriptions["circle_plane_mm"], min_inliers=descriptions["min_blocks"],
                         strong_p=descriptions["suspect_p"], same_plane_deg=descriptions["same_plane_mm"])
@@ -295,7 +300,7 @@ def settings_effects(root, scans, doc, before, after):
                 continue
             new_reg = replace(old_reg, **{key: value}) if section == "r" else old_reg
             new_rules = replace(old_rules, **{key: value}) if section == "v" else old_rules
-            unit = " mm" if key.endswith("_mm") else "°" if key.endswith("_deg") else ""
+            unit = " mm" if key.endswith("_mm") else "°" if key.endswith("_deg") else " µm" if key.endswith("_um") else ""
             messages.append(f"Applied · {_LABELS[key]} {was:g} → {value:g}{unit}: {descriptions[key]()}")
             old_reg, old_rules = new_reg, new_rules
     return "\n".join(messages)

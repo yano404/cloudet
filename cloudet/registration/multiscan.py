@@ -340,7 +340,7 @@ def _exported(c: dict, select) -> bool:
     return bool(select(c)) and finished and marker_point(c) is not None
 
 
-def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
+def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> list[StickerRow]:
     rows = []
     gid_of = {id(c): doc.get("group_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
     for source, c in _circles_of(docs):
@@ -363,7 +363,7 @@ def _rows_of(scan: str, docs: list[dict], select) -> list[StickerRow]:
             status=str(c.get("status") or ""),
             dot_height_mm=(c.get("dot") or {}).get("height_mm"),
             dot_n=(c.get("dot") or {}).get("n_dot"),
-            warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c) + (
+            warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c, centre_warning_mm=centre_warning_mm) + (
                 [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
             used=_exported(c, select),
             selected=bool(select(c)),
@@ -402,6 +402,9 @@ def sticker_table(
     circles = []
     skipped: list[str] = []
     held: list[str] = []  # scans with a group that cannot be read: their stickers in markers.json kept as they are
+    from cloudet.project.store import load_settings
+
+    centre_warning_mm = load_settings(root).markers.centre_warning_mm
     for sid in scan_ids:
         if sid in docs:
             d, bad = docs[sid], dict((unreadable or {}).get(sid) or {})
@@ -411,7 +414,7 @@ def sticker_table(
             held.append(sid)
             skipped += [f"{sid}: group {gid} cannot be read ({why}); none of {sid}'s circles are written and its "
                         "stickers in markers.json are kept as they are" for gid, why in sorted(bad.items())]
-        scan_rows = _rows_of(sid, d, select)
+        scan_rows = _rows_of(sid, d, select, centre_warning_mm)
         if sid in held:
             for r in scan_rows:
                 if r.used:

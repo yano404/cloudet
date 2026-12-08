@@ -58,7 +58,6 @@ from cloudet.ui.workers import Worker
 
 WS = ("register", "measure")  # the workspaces that show every checked scan registered and pick faces on them
 PREFIX = "rv_"
-SUSPECT_MAD_UM = 40.0  # a face with a larger spread about its plane is marked suspect
 FOCUS_HALF_MM = 80.0  # a Registration row's marker: the camera takes in this much around it
 _COLOUR_WORDS = {"#ea580c": "orange", "#c026d3": "purple", "#0f766e": "green"}
 SECTION_DRAWN = 20_000  # the section draws at most this many points per scan (its moving median uses all)
@@ -1209,7 +1208,7 @@ class ReviewPanel:
             parts.append("<span style='color:#b45309'><b>before registration</b>: Adjust first to pick and review</span>")
         f = self.face
         if f is not None:
-            warn = f.mad_um > SUSPECT_MAD_UM
+            warn = f.mad_um > self.win.settings.rules.review_suspect_mad_um
             mad = f"mad {f.mad_um:.0f} µm" + (" (suspect)" if warn else "")
             from cloudet.registration.face_gap import datum_words
 

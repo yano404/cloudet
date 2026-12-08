@@ -14,6 +14,8 @@ CIRCLE_PLANE_MM = 3.0
 CIRCLE_PLANE_DEG = 10.0
 SAME_PLANE_MM = 3.0
 SAME_PLANE_DEG = 10.0
+REVIEW_SUSPECT_MAD_UM = 40.0
+STICKER_CENTRE_WARNING_MM = 0.3
 PICK_SAME_FACE_MM = 3.0
 PICK_ANGLE_MRAD = 2.0
 STEP_GAP_MM = 3.0
@@ -31,6 +33,7 @@ class RuleValues:
     circle_plane_deg: float = CIRCLE_PLANE_DEG
     same_plane_mm: float = SAME_PLANE_MM
     same_plane_deg: float = SAME_PLANE_DEG
+    review_suspect_mad_um: float = REVIEW_SUSPECT_MAD_UM
     pick_same_face_mm: float = PICK_SAME_FACE_MM
     pick_angle_mrad: float = PICK_ANGLE_MRAD
     step_gap_mm: float = STEP_GAP_MM

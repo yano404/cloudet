@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton
 
 from cloudet.app2.plot_settings import PlotSettings
 from cloudet.project.store import CloudetSettings, load_settings, save_settings_changes
-from cloudet.ui.settings_panel import SettingsPanel
+from cloudet.ui.settings_panel import SettingsPanel, _dspin
 
 MARK_SETTINGS_HELP = """
 <div>
@@ -38,6 +38,17 @@ class MarkDisplay(SettingsPanel):
         self.applied_form = self._form()
         return tab
 
+    def _detection_form_rows(self):
+        card, form = super()._detection_form_rows()
+        tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
+        self.sticker_centre_warning = _dspin(self.win.settings.markers.centre_warning_mm, dec=2, tip_text=tip)
+        label = self._settings_label("Warn when the two sticker centres differ by more than", tip)
+        label.setWordWrap(True)
+        self.sticker_centre_warning.setSuffix(" mm")
+        self.sticker_centre_warning.valueChanged.connect(lambda *_: self.win.set_settings_dirty(True))
+        form.addRow(label, self.sticker_centre_warning)
+        return card, form
+
     def _build_settings_help(self, layout):
         super()._build_settings_help(layout)
         self.win.settings_help_label.setText(MARK_SETTINGS_HELP)
@@ -58,17 +69,19 @@ class MarkDisplay(SettingsPanel):
         layout.addLayout(row)
 
     def _form(self):
-        return super()._read_form_detection(), super()._read_form_view()
+        markers = replace(self.win.settings.markers, centre_warning_mm=self.sticker_centre_warning.value())
+        return super()._read_form_detection(), super()._read_form_view(), markers
 
     def changed_fields(self):
         if self.applied_form is None:
-            return {}, {}
+            return {}, {}, {}
         return tuple({f.name: getattr(new, f.name) for f in fields(new)
                       if getattr(old, f.name) != getattr(new, f.name)}
                      for old, new in zip(self.applied_form, self._form()))
 
     def write_form(self):
         super().write_form()
+        self.sticker_centre_warning.setValue(self.win.settings.markers.centre_warning_mm)
         self.applied_form = self._form()
         self.win.set_settings_dirty(False)
 
@@ -78,6 +91,7 @@ class MarkDisplay(SettingsPanel):
             defaults = CloudetSettings()
             self.win.settings = replace(settings, detection=defaults.detection, view=defaults.view)
             super().write_form()
+            self.sticker_centre_warning.setValue(defaults.markers.centre_warning_mm)
         finally:
             self.win.settings = settings
         self.win.set_settings_dirty(True)
@@ -90,15 +104,22 @@ class MarkDisplay(SettingsPanel):
 
     def apply(self):
         self.win.status_now("Applying Mark settings …")
-        detection, view = self.changed_fields()
+        detection, view, markers = self.changed_fields()
         root = self.win.project_root or self.win.project_dir
         current = load_settings(root, warn=self.win.status)
         after = replace(current, detection=replace(current.detection, **detection),
-                        view=replace(current.view, **view))
+                        view=replace(current.view, **view), markers=replace(current.markers, **markers))
         self.applying = save_settings_changes(root, current, after, warn=self.win.status,
-                                              sections=("detection", "view"))
+                                              sections=("detection", "view", "markers"))
         try:
             summary = super().apply()
+            self.win.settings.markers = self.applying.markers
+            if markers:
+                self.win.scans_panel.refresh_marker_rows(reload_disk=False, clouds=False)
+                old = current.markers.centre_warning_mm
+                new = self.applying.markers.centre_warning_mm
+                message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
+                summary = message if summary == "unchanged" else f"{summary} · {message}"
             self.write_form()
         finally:
             self.applying = None

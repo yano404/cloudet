@@ -661,6 +661,7 @@ def test_rim_check_compares_the_rim_centre_with_an_independent_one():
     chk = rim_check(off, pts, order)
     assert chk["detect_offset_mm"] == pytest.approx(0.4, abs=0.05)
     assert rim_check_warnings({**off, "rim_check": chk}) == [DETECT_DISAGREE_WARNING.format(d=chk["detect_offset_mm"])]
+    assert rim_check_warnings({**off, "rim_check": chk}, centre_warning_mm=0.5) == []
     sparse, so = _lined_sticker(spacing=1.2)
     w = rim_check_warnings({**rim, "rim_check": rim_check(rim, sparse, so)})
     assert SPARSE_LINES_WARNING.format(gap=1.2)[:30] in " ".join(w)

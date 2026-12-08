@@ -30,6 +30,7 @@ from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
+from cloudet.project.rules import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
 from cloudet.core.circle import plane_uv_basis, marker_circle_stats, marker_dot, rim_fit_finish, scan_line_coverage
 from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
 from cloudet.project.schema import circle_from_json, circle_to_json, plane_from_json
@@ -109,7 +110,6 @@ RING_OUTLIERS_WARNING = (
 # on the same points) further apart than this are warned. The in-face position
 # of a sticker shifts by 0.2-0.4 mm between scans (how the laser sees the step
 # edge), so less is not a sign of a bad fit.
-DETECT_DISAGREE_MM = 0.3
 DETECT_DISAGREE_WARNING = "rim centre {d:.2f} mm from the step-classification centre: check the fit"
 NO_DETECT_WARNING = "no step-classification centre for this rim fit (no clear raised disc): check the fit"
 # A gap between scan lines wider than this within R of the centre: the
@@ -372,7 +372,7 @@ def _same(a, b) -> bool:
     return a == b
 
 
-def rim_check_warnings(c: Mapping) -> list[str]:
+def rim_check_warnings(c: Mapping, *, centre_warning_mm: float = DETECT_DISAGREE_MM) -> list[str]:
     """Warnings from a rim fit's :func:`rim_check` record (none without one)."""
     chk = c.get("rim_check")
     if not chk:
@@ -380,7 +380,7 @@ def rim_check_warnings(c: Mapping) -> list[str]:
     out = []
     if chk.get("detect") is None:
         out.append(NO_DETECT_WARNING)
-    elif chk["detect_offset_mm"] >= DETECT_DISAGREE_MM:
+    elif chk["detect_offset_mm"] >= centre_warning_mm:
         out.append(DETECT_DISAGREE_WARNING.format(d=chk["detect_offset_mm"]))
     gap = chk.get("line_gap_mm")
     if gap is not None and gap > SPARSE_LINES_MM:

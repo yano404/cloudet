@@ -21,6 +21,7 @@ class FaceReviewView(QWidget):
         lay.setSpacing(1)
         row = QHBoxLayout()
         self._heading = "Choose a face of an overlap in the Positions tab."
+        self._heading_tip = ""
         self.head = QLabel(self._heading)
         self.head.setTextFormat(Qt.PlainText)
         self.head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -72,7 +73,19 @@ class FaceReviewView(QWidget):
     def _update_heading(self):
         button_width = sum(button.sizeHint().width() for button in self.place.values())
         width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
-        self.head.setText(self.head.fontMetrics().elidedText(self._heading, Qt.ElideRight, width))
+        face = self.review.face if hasattr(self, "review") else None
+        warning = ""
+        if face is not None and face.mad_um > self.win.settings.rules.review_suspect_mad_um:
+            warning = f" · spread {face.mad_um:.0f} µm (suspect)"
+        metrics = self.head.fontMetrics()
+        space = max(0, width - metrics.horizontalAdvance(warning))
+        self.head.setText(metrics.elidedText(self._heading, Qt.ElideRight, space) + warning)
+        warning_tip = f"\nFace spread {face.mad_um:.0f} µm (suspect)" if warning else ""
+        self.head.setToolTip(self._heading_tip + warning_tip)
+
+    def refresh_spread_warning(self):
+        if self.look is not None:
+            self._update_heading()
 
     def what(self) -> str:
         """What the Review shows, for its dock's title: "face A of 8–11"."""
@@ -100,8 +113,7 @@ class FaceReviewView(QWidget):
         placed = (f"Solution {solution}" if placement == "joint" else "ICP only = this overlap's ICP (all its points)")
         title = f"face {LABELS[face_index]} of {pair} · {placed} · d over the whole face"
         self._heading = title
-        self._update_heading()
-        self.head.setToolTip(f"{title}\nface {LABELS[face_index]}: {face_hint(f, Tt)}\n{what}\n"
+        self._heading_tip = (f"{title}\nface {LABELS[face_index]}: {face_hint(f, Tt)}\n{what}\n"
                              + ("both scans placed by the solution" if placement == "joint" else
                                 f"the source placed by this overlap's ICP (one transform from all the points the ICP "
                                 f"used, not fitted to this face), the target as solution {solution}")
@@ -109,6 +121,7 @@ class FaceReviewView(QWidget):
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
         self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.transforms,
                          to_world=to_world, title=title)
+        self._update_heading()
         self.rows, _unseen = legend_entries(face, list(gaps.values()))
         self.win.dockset.mark("review", self.what() + (" · Solution" if placement == "joint" else " · ICP only"))
         self.win.dockset.raise_("review")
