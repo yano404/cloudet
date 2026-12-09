@@ -253,7 +253,6 @@ def migrate_group_doc(doc: dict) -> dict:
             fit_out["planes"] = [
                 migrate_plane_record(p) if isinstance(p, dict) else p for p in planes
             ]
-        fit_out.pop("cylinders", None)
         circles = fit_out.get("circles")
         if isinstance(circles, list):
             fit_out["circles"] = [dict(circle) if isinstance(circle, dict) else circle for circle in circles]

@@ -927,4 +927,23 @@ def test_open_ignores_saved_cylinder_without_rewriting_group(tmp_path):
     model.open_scan("s1")
 
     assert model.doc().ids == (0,)
+    assert "cylinders" not in (model.doc().group(0).fit or {})
     assert _snapshot(folder) == before
+
+
+def test_saving_another_group_keeps_saved_cylinder_indices(tmp_path):
+    points, folder = _saved_scan(tmp_path, n_groups=2)
+    record_path = folder / "group_000.json"
+    record = read_project_json(record_path)
+    attachment = folder / record["indices_file"].replace("_indices.npy", "_cyl0_indices.npy")
+    np.save(attachment, np.array([0, 2, 4]))
+    record["fit"] = {"cylinders": [{"cylinder_index": 0, "inlier_indices_file": attachment.name}]}
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    original = record_path.read_bytes(), attachment.read_bytes()
+    model = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda scan: points))
+    model.open_scan("s1")
+
+    model.update_group(1, name="renamed")
+    model.save()
+
+    assert (record_path.read_bytes(), attachment.read_bytes()) == original
