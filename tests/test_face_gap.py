@@ -7,6 +7,7 @@ import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.picking import PickParams
+from cloudet.register.face_crops import read_crop
 from cloudet.register.face_gap import (
     CropCache,
     band_points,
@@ -15,7 +16,6 @@ from cloudet.register.face_gap import (
     pick_face,
     point_section,
     compare_scans,
-    read_crop,
     step_line,
     thin,
     words,
@@ -241,9 +241,9 @@ def test_the_block_cache_gives_the_same_crop_as_the_file(tmp_path):
         a, n = b.starts[q], b.counts[q]
         ix = np.asarray(b.index[a:a + n])
         assert np.all(np.diff(ix) > 0)
-        rel = np.asarray(b.xyz[a:a + n], dtype=np.float64)
+        np.testing.assert_array_equal(b.xyz[a:a + n], pts[ix])
+        rel = b.xyz[a:a + n] - b.corner(q)
         assert rel.min() >= 0 and rel.max() < 250.0
-        np.testing.assert_allclose(rel + b.corner(q), pts[ix], rtol=0, atol=2e-5)
     T = np.eye(4)
     T[:3, :3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]  # turned 90° about z
     T[:3, 3] = [50.0, -20.0, 5.0]

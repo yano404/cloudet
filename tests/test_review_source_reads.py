@@ -1,0 +1,101 @@
+"""Review block reads preserve the original file reader's points."""
+
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.se3 import so3_exp
+from cloudet.data.block_cache import build_blocks, has_source_blocks
+from cloudet.data.formats import cache_document, load_cache
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.register.face_crops import CropCache, read_crop, read_slab
+from cloudet.register.overlap_review import OverlapLook, review_start_message
+
+
+@pytest.fixture
+def cloud(tmp_path):
+    path = tmp_path / "side.ply"
+    points = np.random.default_rng(17).uniform(-300.0, 300.0, (20_000, 3))
+    write_ply_xyz(path, points)
+    save_scans(tmp_path, ScanSet([Scan("side", "side.ply", fixed=True)]))
+    return path
+
+
+@pytest.fixture
+def placement():
+    transform = np.eye(4)
+    transform[:3, :3] = so3_exp(np.array([0.2, -0.1, 0.4]))
+    transform[:3, 3] = (20.0, -5.0, 11.0)
+    return transform
+
+
+def test_cube_matches_file_at_source_precision(cloud, placement):
+    blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
+    centre = [22.0, -50.0, 1.0]
+    source = read_crop(cloud, "side", placement, centre, 175.0)
+    cached = read_crop(cloud, "side", placement, centre, 175.0, blocks=blocks, exact_blocks=True)
+    assert cached.via == "blocks"
+    assert cached.index.size > 0
+    np.testing.assert_array_equal(cached.index, source.index)
+    assert cached.points.tobytes() == source.points.tobytes()
+
+
+def test_slab_matches_file_in_acquisition_order(cloud, placement):
+    blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
+    basis = ([0., 0., 0.], [0., 0., 1.], [1., 0., 0.], [0., 1., 0.])
+    args = (cloud, "side", placement, *basis, (-130., 180.), (-80., 95.), 7.)
+    source = read_slab(*args)
+    cached = read_slab(*args, blocks=blocks, exact_blocks=True)
+    assert cached.via == "blocks"
+    assert cached.index.size > 0
+    np.testing.assert_array_equal(cached.index, source.index)
+    assert cached.points.tobytes() == source.points.tobytes()
+
+
+def test_missing_blocks_use_a_read_only_fallback(cloud, placement):
+    root = cloud.parent
+    before = {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")}
+    cache = CropCache(read_only=True, exact_blocks=True)
+    assert cache.get(root, "side", placement, [0., 0., 0.]).via == "file"
+    assert {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")} == before
+
+
+def test_large_working_crop_is_not_retained(cloud, placement):
+    build_blocks(cloud.parent, "side", cloud)
+    cache = CropCache(exact_blocks=True, max_block_points=100)
+    crop = cache.get(cloud.parent, "side", placement, [0., 0., 0.])
+    assert len(crop.points) > 100
+    assert cache.points() == 0
+
+
+def test_notice_identifies_the_scan_without_blocks(cloud):
+    root = cloud.parent
+    build_blocks(root, "side", cloud)
+    assert has_source_blocks(root, "side")
+    look = OverlapLook("other", "side", np.eye(4), None)
+    message = review_start_message(root, look, 0, "joint")
+    assert "point files for other." in message
+    assert "Compute overlaps" in message
+
+
+def test_rebuilding_rounded_blocks_preserves_plane_crop(cloud, placement):
+    root = cloud.parent
+    blocks = build_blocks(root, "side", cloud, block_mm=40.0)
+    header = blocks.directory / "blocks.json"
+    record = load_cache(header, "scan_blocks", 2)
+    positions = np.repeat(np.arange(len(blocks.keys)), blocks.counts)
+    relative = (blocks.xyz - blocks.corner(positions)).astype(np.float32)
+    np.save(blocks.directory / record["files"]["xyz"], relative)
+    record["version"] = 1
+    header.write_text(json.dumps(cache_document("scan_blocks", 1, record)))
+    centre = [22.0, -50.0, 1.0]
+    before = CropCache(exact_blocks=True).get(root, "side", placement, centre, 175.0)
+
+    upgraded = build_blocks(root, "side", cloud, block_mm=40.0)
+    assert upgraded.exact
+    after = CropCache(exact_blocks=True).get(root, "side", placement, centre, 175.0)
+
+    np.testing.assert_array_equal(before.index, after.index)
+    assert before.points.tobytes() == after.points.tobytes()

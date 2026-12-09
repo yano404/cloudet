@@ -3,13 +3,13 @@
 ``<root>/scans/<scan>/cache/blocks/``::
 
     blocks.json              the header (written last: a cache without it does not exist)
-    xyz.<token>.npy          float32 (N, 3): each point relative to its block's lower corner (mm)
+    xyz.<token>.npy          float64 (N, 3): original exported coordinates (mm)
     index.<token>.npy        int32 / int64 (N,): each point's vertex number in the source cloud
 
 Blocks are cubes of ``block_mm`` (250 mm) on a grid with its origin at 0 of the cloud's own (exported)
 frame; the header records the origin, the size and, per block, its key, first row and number of
-points. The points of a block are contiguous, in vertex order. float32 relative to the block's corner
-keeps 15 nm at 250 mm.
+points. The points of a block are contiguous, in vertex order. Earlier caches
+store float32 relative to the block corner and support the approximate reader.
 
 The cache belongs to one cloud: the header records its identity (size and SHA-1 of the whole file,
 :func:`cloudet.data.cloud_identity.cloud_identity`, with its 2 s rule); another cloud (rewritten,
@@ -35,9 +35,9 @@ from cloudet.data.constants import BLOCK_MM
 from cloudet.data.files import publish_generation
 from cloudet.data.formats import cache_document, load_cache
 
-__all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "load_blocks"]
+__all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "has_source_blocks", "load_blocks"]
 
-VERSION = 1
+VERSION = 2
 HEADER = "blocks.json"
 _OFF = 1 << 20  # block indices are offset by this (21 bits each in a key)
 
@@ -74,14 +74,17 @@ class Blocks:
     keys: np.ndarray  # sorted
     starts: np.ndarray
     counts: np.ndarray
-    xyz: np.ndarray  # memmap float32 (N, 3), relative to each block's corner
+    xyz: np.ndarray  # memmap (N, 3)
     index: np.ndarray  # memmap (N,)
+    exact: bool = False
+    source_crops: bool = False
 
     @property
     def n_points(self) -> int:
         return int(len(self.index))
 
     def corner(self, pos) -> np.ndarray:
+        """Return the lower corners of the indicated blocks."""
         return self.origin + _unkey(self.keys[pos]) * self.block_mm
 
     def positions(self, lo, hi) -> np.ndarray:
@@ -107,11 +110,48 @@ class Blocks:
         at = 0
         for p in pos:
             a, c = int(self.starts[p]), int(self.counts[p])
-            shift = (self.corner(p) - offset).astype(np.float64)
-            out[at:at + c] = np.asarray(self.xyz[a:a + c], dtype=np.float64) + shift
+            corner = self.corner(p)
+            local = self.xyz[a:a + c]
+            if self.exact:
+                local = (local - corner).astype(np.float32)
+            out[at:at + c] = np.asarray(local, dtype=np.float64) + (corner - offset)
             idx[at:at + c] = self.index[a:a + c]
             at += c
         return out, idx
+
+    def source_points(self, positions, keep, offset, *, chunk, interior=()):
+        """Filter nearby original vertices and return the selected rows in acquisition order."""
+        if not self.exact:
+            raise ValueError("exact source points need an updated block cache")
+        points, indices = [], []
+        interior = set(interior)
+        for position in positions:
+            start = int(self.starts[position])
+            stop = start + int(self.counts[position])
+            for begin in range(start, stop, chunk):
+                end = min(begin + chunk, stop)
+                vertices = self.xyz[begin:end]
+                rows = self.index[begin:end]
+                if position not in interior:
+                    selected = keep(vertices)
+                    if not selected.any():
+                        continue
+                    vertices, rows = vertices[selected], rows[selected]
+                points.append((vertices - offset).astype(np.float32))
+                indices.append(rows)
+        if not indices:
+            return np.empty((0, 3), dtype=np.float32), np.empty(0, dtype=self.index.dtype)
+        if len(indices) == 1:
+            return points[0], np.asarray(indices[0])
+        if sum(map(len, indices)) == self.n_points:
+            ordered = np.empty((self.n_points, 3), dtype=np.float32)
+            for rows, vertices in zip(indices, points):
+                ordered[rows] = vertices
+            return ordered, np.arange(self.n_points, dtype=self.index.dtype)
+        rows = np.concatenate(indices)
+        xyz = np.concatenate(points)
+        order = np.argsort(rows, kind="stable")
+        return xyz[order], rows[order]
 
     def read(self, lo, hi, offset) -> tuple[np.ndarray, np.ndarray]:
         """Every point of the blocks meeting the box [lo, hi] (the cloud's frame): (xyz float32
@@ -119,28 +159,52 @@ class Blocks:
         return self.read_positions(self.positions(lo, hi), offset)
 
 
-def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = False) -> Blocks | None:
+def _load_header(path):
+    try:
+        return load_cache(path, "scan_blocks", VERSION)
+    except ValueError:
+        return load_cache(path, "scan_blocks", 1)
+
+
+def has_source_blocks(root: str | Path, scan_id: str, *, exact: bool = True) -> bool:
+    """Look for block files without opening or hashing the point cloud."""
+    directory = blocks_dir(root, scan_id)
+    try:
+        header = _load_header(directory / HEADER)
+        versions = (VERSION,) if exact else (1, VERSION)
+        return header.get("version") in versions and all(
+            (directory / header["files"][kind]).is_file() for kind in ("xyz", "index")
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = False,
+                exact: bool = False) -> Blocks | None:
     """The scan's block cache when it exists and was made from the cloud at ``path`` as it is now;
     else None. Without a header nothing is read or hashed (no file is written); with
-    ``write_memo=False`` nothing is written at all (the hash memo is only read)."""
+    ``write_memo=False`` nothing is written at all (the hash memo is only read).
+    With ``exact=True`` only caches preserving the original coordinates are accepted."""
     d = blocks_dir(root, scan_id)
     head = d / HEADER
     if not head.is_file():
         return None
     try:
-        doc = load_cache(head, "scan_blocks", VERSION)
-        if int(doc.get("version", 0)) != VERSION:
+        doc = _load_header(head)
+        version = int(doc.get("version", 0))
+        if version not in (1, VERSION) or (exact and version != VERSION):
             return None
         if doc.get("source") != _identity(root, scan_id, Path(path), write_memo=write_memo):
             return None
         xyz = np.load(d / doc["files"]["xyz"], mmap_mode="r")
         index = np.load(d / doc["files"]["index"], mmap_mode="r")
         n = int(doc["n_points"])
-        if xyz.shape != (n, 3) or index.shape != (n,):
+        if xyz.shape != (n, 3) or index.shape != (n,) or xyz.dtype != (np.float64 if version == VERSION else np.float32):
             return None
         return Blocks(d, float(doc["block_mm"]), np.asarray(doc["origin"], dtype=np.float64),
                       np.asarray(doc["keys"], dtype=np.int64), np.asarray(doc["starts"], dtype=np.int64),
-                      np.asarray(doc["counts"], dtype=np.int64), xyz, index)
+                      np.asarray(doc["counts"], dtype=np.int64), xyz, index, exact=version == VERSION,
+                      source_crops=version == VERSION and doc.get("source_crops", True))
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -152,7 +216,7 @@ def _sweep(d: Path) -> None:
 
     keep = {HEADER}
     try:
-        doc = load_cache(d / HEADER, "scan_blocks", VERSION)
+        doc = _load_header(d / HEADER)
         keep |= set(doc.get("files", {}).values())
     except (OSError, ValueError, AttributeError):
         pass
@@ -195,6 +259,9 @@ def _build_blocks(root, scan_id, path, *, block_mm, chunk, should_stop):
         identity = _identity(root, scan_id, path, should_stop=stop)  # before reading: a change during the build makes it stale
     except InterruptedError:
         return None
+    previous = load_blocks(root, scan_id, path)
+    # Previously built caches keep the rounding their crop consumers already used.
+    source_crops = previous is None or previous.source_crops
     origin = np.zeros(3)
 
     def keys_of(xyz):
@@ -219,11 +286,10 @@ def _build_blocks(root, scan_id, path, *, block_mm, chunk, should_stop):
     names = {"xyz": f"xyz.{token}.npy", "index": f"index.{token}.npy"}
     tmp = {k: d / f"{v}.{os.getpid()}.{threading.get_ident()}.writing" for k, v in names.items()}
     try:
-        xyz_out = np.lib.format.open_memmap(tmp["xyz"], mode="w+", dtype=np.float32, shape=(n, 3))
+        xyz_out = np.lib.format.open_memmap(tmp["xyz"], mode="w+", dtype=np.float64, shape=(n, 3))
         idx_out = np.lib.format.open_memmap(tmp["index"], mode="w+", dtype=np.int32 if n < 2**31 else np.int64,
                                             shape=(n,))
         cursor = starts.copy()
-        corners = origin + _unkey(keys) * block_mm
         # pass 2: each chunk's points into their blocks (in vertex order within a block)
         for s0, xyz in iter_ply_xyz(path, chunk=chunk):
             if stop():
@@ -237,7 +303,7 @@ def _build_blocks(root, scan_id, path, *, block_mm, chunk, should_stop):
             for a, e, p in zip(cut, ends, pos):
                 rows = order[a:e]
                 at = int(cursor[p])
-                xyz_out[at:at + len(rows)] = xyz[rows] - corners[p]
+                xyz_out[at:at + len(rows)] = xyz[rows]
                 idx_out[at:at + len(rows)] = s0 + rows
                 cursor[p] += len(rows)
         xyz_out.flush()
@@ -247,7 +313,7 @@ def _build_blocks(root, scan_id, path, *, block_mm, chunk, should_stop):
             raise ValueError(f"{path}: the second pass did not place every point (the file changed?)")
         doc = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n,
                "source": identity, "files": names, "keys": keys.tolist(), "starts": starts.tolist(),
-               "counts": counts.tolist()}
+               "counts": counts.tolist(), "source_crops": source_crops}
         head_tmp = d / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
         tmp["header"] = head_tmp
         head_tmp.write_text(json.dumps(cache_document("scan_blocks", VERSION, doc)), encoding="utf-8")

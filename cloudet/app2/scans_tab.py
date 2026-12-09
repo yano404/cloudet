@@ -574,7 +574,7 @@ class ScansTab:
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
-        self.win.status_now("Computing the overlaps (ICP) …")
+        self.win.status_now("Computing the overlaps (ICP) and preparing Review reads …")
         self.win.refresh_from_disk(precheck=False)  # the settings as they are now
         root, params = Path(self.win.project_root), self.win.settings.registration
         self.compute_btn.setEnabled(False)
@@ -764,7 +764,7 @@ class ScansTab:
         """The old window's Review of face ``k`` (of the faces shown) of the overlap looked at, the scans placed by
         the joint solution ("joint") or by this overlap alone ("alone"); reads the clouds around the face (off the
         UI thread). A curved face: not reviewed (said)."""
-        from cloudet.register.overlap_review import face_review
+        from cloudet.register.overlap_review import face_review, review_start_message
         from cloudet.data.pose_files import read_pose_snapshot
         from cloudet.register.overlap_faces import LABELS, named_faces
 
@@ -772,7 +772,7 @@ class ScansTab:
         faces = named_faces(lk.found) if lk is not None else ()
         if k >= len(faces):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
-        self.win.status_now(f"Reviewing face {LABELS[k]} ({placement}) …")
+        self.win.status_now(review_start_message(self.win.project_root, lk, k, placement, surface=faces[k].kind))
         if not refresh_displayed and self.same_look(lk):
             self.highlight(k)
         if faces[k].kind == "curved":

@@ -53,6 +53,8 @@ MAX_CACHED_POINTS = 60_000_000
 
 # Maximum reusable points held from block caches.
 MAX_BLOCK_CROP_POINTS = 25_000_000
+# Maximum source vertices processed by one crop filter.
+CROP_CHUNK_POINTS = 4_000_000
 
 # Distance from the crop edge that triggers a range warning (mm).
 GAP_EDGE_MM = 10.0

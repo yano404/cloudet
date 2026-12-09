@@ -36,13 +36,13 @@ def _radial_surface(X, p, a, *, cell_mm: float = CYLINDER_NORMAL_CELL_MM,
 
 
 def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_MM, bin_mm: float = GAP_BIN_MM,
-                    progress=None):
+                    progress=None, cache=None):
     """A cylinder face's Review: each scan's source points near the cylinder (within ``band_mm`` of it, over the
     face's arc and length) as u = the length along its circumference, v = the position along its axis, h = the
     radial difference ρ − r (the cylinder fitted to the ICP's points); the two scans compared as the old window
     compares scans on a face (:func:`cloudet.registration.face_gap.compare_scans`: d per 5 mm bin). The predicted
     1σ of a plane's Review is not given for a cylinder (its geometry is a plane's)."""
-    from cloudet.register.face_crops import read_crop
+    from cloudet.register.face_crops import CropCache, read_crop
     from cloudet.register.face_gap import MIN_POINTS, Face, compare_scans
     from cloudet.data.scans import scan_cloud_path
 
@@ -75,11 +75,15 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
     hi = U[:, :2].max(axis=0) + CYLINDER_REVIEW_MARGIN_MM
     centre = own.mean(axis=0)
     cube = float(min(GAP_CUBE_MM, 2.0 * np.max(np.ptp(own, axis=0)) + CYLINDER_CROP_PADDING_MM))
+    cache = CropCache(read_only=True, exact_blocks=True) if cache is None else cache
     seen = {}
     for s in (look.target, look.source):
         if progress is not None:
             progress(f"reading {s} around the cylinder ...")
-        crop = read_crop(scan_cloud_path(root, s), s, transforms[s], centre, cube)
+        path = scan_cloud_path(root, s)
+        blocks = cache.blocks_for(root, s, path)
+        options = {"blocks": blocks, "exact_blocks": True} if blocks is not None and blocks.exact else {}
+        crop = read_crop(path, s, transforms[s], centre, cube, **options)
         X = crop.registered(transforms[s])
         Q = uvh(X)
         keep = (np.abs(Q[:, 2]) <= band_mm) & np.all(Q[:, :2] >= lo, axis=1) & np.all(Q[:, :2] <= hi, axis=1)

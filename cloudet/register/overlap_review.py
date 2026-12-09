@@ -55,6 +55,19 @@ def _placements(look, placement, T_reg):
     return Tt, transforms
 
 
+def review_start_message(root, look, face_index, placement, *, surface="plane"):
+    """Tell the operator when Review will read the source files without blocks."""
+    from cloudet.data.block_cache import has_source_blocks
+    from cloudet.register.overlap_faces import LABELS
+
+    message = f"Reviewing face {LABELS[face_index]} ({placement}) …"
+    missing = [scan for scan in (look.source, look.target)
+               if not has_source_blocks(root, scan, exact=surface == "cylinder")]
+    if missing:
+        message += f" Reading the point files for {', '.join(missing)}. Compute overlaps prepares faster reads."
+    return message
+
+
 def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, snapshot,
                 progress=None, *, values=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
@@ -69,8 +82,9 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     f = named_faces(look.found)[face_index]
     Tt, transforms = _placements(look, placement, snapshot.pose.transforms)
     band_mm = REVIEW_BAND_MM if values is None else values.review_band_mm
+    cache = CropCache(read_only=True, exact_blocks=True)
     if f.kind == "cylinder":
-        return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress)
+        return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress, cache=cache)
     if f.kind != "plane":
         raise ValueError("not for this surface: its shape is not told (a plane or a cylinder is reviewed)")
     k = look.found.faces.index(f)
@@ -82,7 +96,7 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     up = np.cross(n, [1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.cross(n, [0.0, 1.0, 0.0])
     up /= np.linalg.norm(up)
     same_face = None if values is None else (values.same_plane_mm, values.same_plane_deg)
-    face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=CropCache(read_only=True),
+    face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=cache,
                                          transforms=transforms if placement == "alone" else None, progress=progress,
                                          same_face=same_face, band_mm=band_mm, snapshot=snapshot)
     return face, gaps, lambda u, v: face.to_world(u, v)

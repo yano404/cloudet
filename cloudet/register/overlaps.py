@@ -390,9 +390,35 @@ def _compute_edges(root, params, *, force, progress, cancelled):
             out.records[(a, b)] = rec
             _write_index(root, out, fps, key)
         done += 1
+    _prepare_review_blocks(root, by_id, out, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
     return out
+
+
+def _prepare_review_blocks(root, scans, edges, progress, cancelled):
+    from cloudet.data.block_cache import build_blocks, load_blocks
+    from cloudet.data.scans import resolve_cloud_path
+
+    needed = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
+    for scan_id, scan in scans.items():
+        if cancelled is not None and cancelled():
+            return
+        if scan_id not in needed:
+            continue
+        path = resolve_cloud_path(root, scan)
+        if load_blocks(root, scan_id, path, exact=True) is not None:
+            continue
+        if progress is not None:
+            progress(f"Preparing Review blocks for {scan_id}", 1.0)
+        try:
+            blocks = build_blocks(root, scan_id, path, should_stop=cancelled)
+        except (OSError, ValueError) as error:
+            if progress is not None:
+                progress(f"Review blocks unavailable for {scan_id}: {error}", 1.0)
+        else:
+            if blocks is None and progress is not None and not (cancelled and cancelled()):
+                progress(f"Review blocks unavailable for {scan_id}", 1.0)
 
 
 def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:

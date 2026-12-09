@@ -204,8 +204,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
                 if s not in slabs:  # read once: ±10 mm of P about the pick (P moves little as scans join)
                     t = time.perf_counter()
                     say(f"reading {s} near the face (round {rounds}) ...")
-                    slabs[s] = read_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, use_blocks=cache.use_blocks,
-                                              read_only=cache.read_only)
+                    slabs[s] = read_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, cache=cache)
                     read[s] = slabs[s].via
                     secs[f"read {s}"] = time.perf_counter() - t
                 f = cur

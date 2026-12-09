@@ -133,6 +133,15 @@ def project(tmp_path_factory):
     return root, edges
 
 
+def test_computing_overlaps_prepares_review_points(project):
+    from cloudet.data.block_cache import has_source_blocks
+
+    root, edges = project
+    participating = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
+    assert participating
+    assert all(has_source_blocks(root, scan) for scan in participating)
+
+
 def test_edges_and_adjustment_recover_the_poses(project):
     root, edges = project
     assert sorted(edges.records) == [("a", "b"), ("a", "c"), ("b", "c")]
