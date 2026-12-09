@@ -1,12 +1,15 @@
 """Command-line presentation of survey measurements."""
 
 import argparse
+from pathlib import Path
 import sys
 
 import numpy as np
 
 from cloudet.measure.measure_survey import measure_survey
+from cloudet.measure.reduction_session import load_recipe
 from cloudet.measure.source_comparison import SIGNIFICANCE, compare_survey
+from cloudet.measure.survey_assembly import build_survey
 
 FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
 
@@ -71,21 +74,71 @@ def _print_comparisons(result, face_id):
             print(f"Warning ({face.face_id}): {warning}")
 
 
+def _vector(values):
+    return ", ".join(_number(value) for value in values)
+
+
+def _print_uncertainty(entry):
+    for name in FACE_COMPONENTS:
+        part = entry.get("uncertainty", {}).get(name)
+        if part is not None:
+            label = "δ assumed" if name == "assumed_error" else name
+            print(f"  {label} 1σ: {_vector(part['sigma'])}")
+
+
+def _print_entities(planes, lines, points, *, uncertainty):
+    for name, plane in planes.items():
+        print(f"Plane {name}: normal ({_vector(plane['normal'])}), offset {_number(plane['d'])} mm")
+        if uncertainty:
+            _print_uncertainty(plane)
+    for name, line in lines.items():
+        print(f"Line {name}: point ({_vector(line['point'])}) mm, direction ({_vector(line['direction'])})")
+        if uncertainty:
+            _print_uncertainty(line)
+    for name, point in points.items():
+        print(f"Point {name}: ({_vector(point['xyz'])}) mm")
+        if uncertainty:
+            _print_uncertainty(point)
+
+
+def _print_assembly(result, assembly):
+    print(f"Solution {result.solution_id} ({result.frame})")
+    _print_entities(assembly.planes, assembly.lines, assembly.points, uncertainty=True)
+    for measurement in assembly.measurements:
+        print(f"{measurement['label']}: {_number(measurement['value'])} {measurement['unit']}")
+        _print_uncertainty(measurement)
+    if assembly.aligned is not None:
+        print("Display coordinates (selected axis aligned to +Z)")
+        _print_entities(**assembly.aligned, uncertainty=False)
+    for warning in assembly.warnings:
+        print(f"Warning: {warning}")
+
+
+def _load_assembly_recipe(project, explicit):
+    path = Path(project) / "objects" / "measure_recipe.json" if explicit is None else Path(explicit)
+    return load_recipe(path) if explicit is not None or path.is_file() else None
+
+
 def run_measure(argv):
     """Read and report the measured faces and source comparisons of a project."""
     parser = argparse.ArgumentParser(prog="cloudet measure")
     commands = parser.add_subparsers(dest="command", required=True)
     faces = commands.add_parser("faces", help="report face uncertainties")
     compare = commands.add_parser("compare", help="check the agreement of face sources")
-    for command in (faces, compare):
+    build = commands.add_parser("build", help="construct and measure geometry from faces")
+    for command in (faces, compare, build):
         command.add_argument("project")
         command.add_argument("--solution", default="", help="read this saved adjustment instead of the current one")
     compare.add_argument("--face", help="restrict the report to this face ID")
+    build.add_argument("--recipe", help="geometry recipe with face IDs")
     args = parser.parse_args(argv)
     try:
         result = measure_survey(args.project, solution=args.solution)
         if args.command == "compare":
             _print_comparisons(result, args.face)
+        elif args.command == "build":
+            assembly = build_survey(result, _load_assembly_recipe(args.project, args.recipe))
+            _print_assembly(result, assembly)
         else:
             _print_faces(result)
     except (OSError, ValueError, np.linalg.LinAlgError) as error:
