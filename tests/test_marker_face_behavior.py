@@ -1,0 +1,276 @@
+"""Detection, manual fitting and editing on the Mark Face dock."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableWidget
+
+from cloudet.app2.window import NewWindow
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
+from test_mark_behavior import tree_row, wait_for_result
+from window_actions import button, drag
+
+
+MARKER_RADIUS_MM = 10.16
+MARKER_CENTRES_MM = ((-25.0, -20.0, 0.31), (25.0, 18.0, 0.30))
+
+
+def marker_cloud():
+    """A slightly tilted face with two raised stickers and well sampled rims."""
+    random = np.random.default_rng(0)
+    coordinates = random.uniform(-60.0, 60.0, (216_000, 2))
+    heights = 0.0003 * coordinates[:, 0] + random.normal(0, 0.015, len(coordinates))
+    keep = np.ones(len(coordinates), dtype=bool)
+    for center_x, center_y, height in MARKER_CENTRES_MM:
+        inside = np.hypot(coordinates[:, 0] - center_x, coordinates[:, 1] - center_y) < MARKER_RADIUS_MM
+        heights[inside] += height
+        keep &= ~inside | (random.random(len(keep)) < 0.3)
+    clouds = [np.column_stack((coordinates[keep], heights[keep]))]
+    for center_x, center_y, _height in MARKER_CENTRES_MM:
+        angles = random.uniform(0, 2 * np.pi, 1_500)
+        rim_x = center_x + MARKER_RADIUS_MM * np.cos(angles)
+        rim_y = center_y + MARKER_RADIUS_MM * np.sin(angles)
+        clouds.append(np.column_stack((rim_x, rim_y, 0.0003 * rim_x + random.normal(0, 0.015, len(angles)))))
+    return np.vstack(clouds)
+
+
+@pytest.fixture
+def face_window(tmp_path):
+    points = marker_cloud()
+    write_ply_xyz(tmp_path / "face.ply", points)
+    save_scans(tmp_path, ScanSet([Scan("face", "face.ply", fixed=True, n_points=len(points))]))
+    save_settings(tmp_path, CloudetSettings(registration=RegistrationParams(use_edges=False, use_photogrammetry=False)))
+    app = QApplication.instance() or QApplication([])
+    window = NewWindow(tmp_path)
+    window.raise_errors = True
+    window.show()
+    window.ws_buttons["mark"].click()
+    mark = window.mark_host
+    wait_for_result(lambda: mark.open_scan == "face" and mark.base_display_xyz is not None)
+    yield window
+    for dialog in window.findChildren(QDialog):
+        dialog.close()
+    mark.model.discard_all()
+    assert window.close()
+    app.processEvents()
+    assert not window.errors
+
+
+@pytest.fixture
+def face(face_window):
+    mark = face_window.mark_host
+    plane = {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0,
+             "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.full_points), "status": "ok"}
+    group = mark.model.add_group(np.arange(len(mark.full_points)), fit={"planes": [plane]})
+    mark.tree.setCurrentItem(tree_row(mark.tree, ("plane", group, 0)))
+    wait_for_result(lambda: mark.face_map_data is not None and mark.feature_panel.feat_detect_btn.isEnabled())
+    return mark
+
+
+def marker_circles(face):
+    """Read the fitted circles of the group shown on the Face dock."""
+    return face.active_group()["fit"].get("circles", ())
+
+
+def face_coordinates(face, xyz):
+    """Project a scan point onto the face's local axes."""
+    basis = face.aux(face.face_map_data["plane_entry"])["uv_basis"]
+    offset = np.asarray(xyz) - basis["center"]
+    return float(offset @ basis["u"]), float(offset @ basis["v"])
+
+
+def map_point(face, u, v):
+    """Locate a face coordinate on the plot widget."""
+    plot = face.face_map_plot.getViewBox()
+    return face.uv_panel.plot_widget.mapFromScene(plot.mapViewToScene(QPointF(u, v)))
+
+
+def screen_point(face, xyz):
+    """Locate a scan point on the face plot widget."""
+    return map_point(face, *face_coordinates(face, xyz))
+
+
+def select_region(face, center, half_width=13.0):
+    """Select a square around a marker on the map."""
+    u, v = face_coordinates(face, center)
+    start = map_point(face, u - half_width, v - half_width)
+    end = map_point(face, u + half_width, v + half_width)
+    viewport = face.uv_panel.plot_widget.viewport()
+    assert viewport.rect().contains(start) and viewport.rect().contains(end)
+    drag(viewport, start, end, Qt.ControlModifier)
+    wait_for_result(face.uv_panel.fit_region_btn.isEnabled)
+
+
+def open_candidates(face, *, timeout=15_000):
+    """Run Detect and find its visible review dialog."""
+    face.feature_panel.feat_detect_btn.click()
+
+    def candidates():
+        return [dialog for dialog in face.findChildren(QDialog)
+                if dialog.isVisible() and any(control.text() == "Accept checked"
+                                             for control in dialog.findChildren(type(face.feature_panel.feat_detect_btn)))]
+
+    wait_for_result(lambda: bool(candidates()), timeout=timeout)
+    dialog, = candidates()
+    return dialog, dialog.findChild(QTableWidget)
+
+
+def test_detect_opens_a_selectable_candidate_table(face):
+    """MK-026"""
+    dialog, table = open_candidates(face)
+    assert table.rowCount() == len(MARKER_CENTRES_MM)
+    assert not marker_circles(face)
+    table.selectRow(1)
+    assert table.currentRow() == 1
+    assert dialog.isVisible()
+
+
+def test_accept_uses_only_checked_candidates(face):
+    """MK-027"""
+    dialog, table = open_candidates(face)
+    for index in range(table.rowCount()):
+        table.item(index, 0).setCheckState(Qt.Checked if index == 0 else Qt.Unchecked)
+    button(dialog, "Accept checked").click()
+    wait_for_result(lambda: len(marker_circles(face)) == 1)
+    circle, = marker_circles(face)
+    assert circle["support_plane_index"] == 0
+    assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
+    assert min(np.linalg.norm(np.asarray(circle["center"][:2]) - np.asarray(center[:2]))
+               for center in MARKER_CENTRES_MM) < 0.05
+
+
+def test_fits_a_circle_at_the_selected_region(face):
+    """MK-028"""
+    center = MARKER_CENTRES_MM[0]
+    select_region(face, center)
+    face.uv_panel.fit_region_btn.click()
+    circle, = marker_circles(face)
+    np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
+    assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
+
+
+def test_escape_cancels_a_pending_marker_click(face):
+    """MK-029"""
+    control = face.uv_panel.uv_fit_circle_btn
+    control.click()
+    assert control.isChecked()
+    viewport = face.uv_panel.plot_widget.viewport()
+    QTest.keyClick(viewport, Qt.Key_Escape)
+    assert not control.isChecked()
+    QTest.mouseClick(viewport, Qt.LeftButton, pos=screen_point(face, MARKER_CENTRES_MM[0]))
+    assert not marker_circles(face)
+
+
+def test_fit_marker_uses_the_clicked_location(face):
+    """MK-029: Fit marker locates a sticker at the chosen map coordinate."""
+    center = MARKER_CENTRES_MM[0]
+    face.uv_panel.uv_fit_circle_btn.click()
+    QTest.mouseClick(face.uv_panel.plot_widget.viewport(), Qt.LeftButton, pos=screen_point(face, center))
+    wait_for_result(lambda: bool(marker_circles(face)))
+    circle, = marker_circles(face)
+    np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
+
+
+def test_region_fit_adds_a_second_plane(face):
+    """MK-030"""
+    select_region(face, (0.0, 30.0, 0.0))
+    face.uv_panel.uv_refit_btn.click()
+    assert [plane["plane_index"] for plane in face.active_group()["fit"]["planes"]] == [0, 1]
+
+
+def test_undo_removes_the_plane_added_from_a_region(face):
+    """MK-020"""
+    original, = face.active_group()["fit"]["planes"]
+    select_region(face, (0.0, 30.0, 0.0))
+    face.uv_panel.uv_refit_btn.click()
+    assert face.uv_panel.uv_clear_refit_btn.isEnabled()
+    face.uv_panel.uv_clear_refit_btn.click()
+    restored, = face.active_group()["fit"]["planes"]
+    assert restored == original
+
+
+def test_clear_removes_only_the_region_selection(face):
+    """MK-031"""
+    select_region(face, (0.0, 30.0, 0.0))
+    before = tuple(face.active_group()["fit"]["planes"])
+    face.uv_panel.uv_clear_rect_btn.click()
+    assert not face.uv_panel.uv_refit_btn.isEnabled()
+    assert tuple(face.active_group()["fit"]["planes"]) == before
+
+
+def test_modified_drag_enables_face_region_controls(face):
+    """MK-024"""
+    assert not face.uv_panel.fit_region_btn.isEnabled()
+    select_region(face, (0.0, 30.0, 0.0))
+    assert face.uv_panel.uv_refit_btn.isEnabled()
+    assert face.uv_panel.uv_clear_rect_btn.isEnabled()
+
+
+def test_region_excludes_the_other_sticker(face):
+    """MK-046"""
+    select_region(face, MARKER_CENTRES_MM[1])
+    face.uv_panel.fit_region_btn.click()
+    circle, = marker_circles(face)
+    assert circle["center"][0] > 0
+    assert circle["center"][1] > 0
+
+
+@pytest.fixture
+def face_with_circle(face):
+    select_region(face, MARKER_CENTRES_MM[0])
+    face.uv_panel.fit_region_btn.click()
+    wait_for_result(lambda: face.uv_panel.face_markers.rowCount() == 1)
+    return face
+
+
+def test_face_table_selects_the_same_circle_in_the_browser(face_with_circle):
+    """MK-032"""
+    face = face_with_circle
+    face.uv_panel.face_markers.selectRow(0)
+    assert face.active_circle_for_face == marker_circles(face)[0]["circle_index"]
+    assert face.tree.currentItem().data(0, Qt.UserRole)[0] == "circle"
+
+
+def test_delete_key_requests_confirmation_for_the_selected_circle(face_with_circle, monkeypatch):
+    """MK-035"""
+    face = face_with_circle
+    table = face.uv_panel.face_markers
+    selections = []
+
+    def confirm(dialog):
+        if isinstance(dialog, QMessageBox):
+            selections.append(dialog.text())
+            return QMessageBox.Yes
+        return QDialog.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", confirm)
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
+    table.selectRow(0)
+    QTest.keyClick(table, Qt.Key_Delete)
+    wait_for_result(lambda: not marker_circles(face))
+    assert selections
+
+
+def test_selecting_a_group_clears_the_face_target(face):
+    """MK-003"""
+    group_id = face.active_group_id
+    assert face.face_map_data is not None
+    face.tree.setCurrentItem(tree_row(face.tree, ("group", group_id)))
+    assert face.active_group_id == group_id
+    assert not face.uv_panel.fit_region_btn.isEnabled()
+    assert face.active_circle_for_face is None
+
+
+def test_display_gear_applies_the_new_bin_on_commit(face):
+    """MK-023"""
+    panel = face.uv_panel
+    panel.display_settings.click()
+    assert panel.display_settings.popup.isVisible()
+    before = face.face_map_data["uv"]["bin_mm"]
+    panel.uv_bin_mm_spin.setValue(1.75)
+    assert face.face_map_data["uv"]["bin_mm"] == before
+    QTest.keyClick(panel.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
+    wait_for_result(lambda: face.face_map_data["uv"]["bin_mm"] == pytest.approx(1.75))

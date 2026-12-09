@@ -21,7 +21,7 @@ SURFACE_NOISE_MM = 0.006
 CYLINDER_DIAMETER_MM = 40.0
 
 
-def wait_for_result(ready):
+def wait_for_result(ready, *, timeout=15_000):
     """Wait for the event dispatcher without using time to order operations."""
     if ready():
         return
@@ -37,7 +37,7 @@ def wait_for_result(ready):
 
     dispatcher.aboutToBlock.connect(check)
     try:
-        deadline.start(15_000)
+        deadline.start(timeout)
         loop.exec()
     finally:
         dispatcher.aboutToBlock.disconnect(check)

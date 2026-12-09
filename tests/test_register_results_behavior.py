@@ -1,0 +1,267 @@
+"""Preserve the Register solution and Review operations."""
+
+from dataclasses import replace
+import math
+
+import pytest
+from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
+from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
+
+from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.input_versions import input_versions
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.rules import RuleValues
+from cloudet.data.settings import load_settings
+from cloudet.data.solutions import load_solutions
+from cloudet.register.results import adjust_project
+from cloudet.register.solution_store import keep_solution, measure_solution, solution_names
+from register_testbed import adjusted_template, objects_root, objects_window, open_window, overlap_root, overlap_window, register, root
+from test_mark_behavior import tree_row, wait_for_result
+from window_actions import button, drag, headers, tab, table_rows
+
+
+def select_overlap(window):
+    """Select the pair in the Positions tree."""
+    tab(window.tabs, "Positions")
+    window.scans_tab.select_overlap(("a", "b"))
+    assert "OVERLAP" in window.card.text()
+
+
+def show_review(window):
+    """Select the first available face and open its Review."""
+    select_overlap(window)
+    wait_for_result(lambda: not window.jobs)
+    assert window.card_table.rowCount() > 0, window.card.toolTip()
+    window.card_table.selectRow(0)
+    wait_for_result(lambda: not window.jobs and window.face_review.review.face is not None)
+    return window.face_review.review
+
+
+def test_overlap_card_reports_its_own_test(overlap_window):
+    """RG-028: The overlap card presents the ICP fit and its observation test."""
+    select_overlap(overlap_window)
+    text = overlap_window.card.text()
+    assert "ICP:" in text
+    assert "test:" in text and "χ²/dof" in text and ", p " in text
+    assert "weakest direction" in overlap_window.card.toolTip()
+
+
+def test_move_button_stays_visible_for_an_overlap(overlap_window):
+    """WN-011: An overlap cannot be moved and its disabled action remains visible."""
+    select_overlap(overlap_window)
+    move = overlap_window.scans_tab.move_button
+    assert move.isVisible()
+    assert not move.isEnabled()
+
+
+def test_applying_band_recomputes_the_displayed_review(overlap_window):
+    """RG-032: Applying a new face band recalculates the Review already on screen."""
+    window = overlap_window
+    review = show_review(window)
+    before = review.face
+    shown = window.face_review.what()
+    tab(window.tabs, "Settings")
+    settings = window.register_settings
+    settings.editors["v", "review_band_mm"].setValue(1.5)
+    messages = []
+    window.statusBar().messageChanged.connect(messages.append)
+    settings.apply_btn.click()
+    wait_for_result(lambda: not window.jobs and review.face is not before)
+    assert window.face_review.what() == shown
+    assert load_settings(window.project_root).rules.review_band_mm == 1.5
+    assert any("Review updated with points within 1.5 mm" in message for message in messages)
+
+
+def test_review_draws_two_sections(overlap_window):
+    """RG-033: The chosen face has perpendicular local sections shown in 3D."""
+    review = show_review(overlap_window)
+    assert review.current_section("u").along == "u"
+    assert review.current_section("v").along == "v"
+    assert len(review.section_lines()) == 2
+    assert len(overlap_window.view3d.overlay_lines) == 2
+
+
+def test_review_reports_gap_uncertainty_from_the_joint_poses(overlap_window):
+    """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions."""
+    review = show_review(overlap_window)
+    assert {"a", "b"} <= set(review.gaps)
+    rows = [review.gaps[scan].summary for scan in ("a", "b")]
+    assert all(math.isfinite(result["median_um"]) and result["sigma_um"] > 0 for result in rows)
+    assert rows[0]["sigma_um"] == pytest.approx(rows[1]["sigma_um"])
+    assert rows[0]["median_um"] == pytest.approx(-rows[1]["median_um"])
+
+
+def test_saving_an_adjustment_leaves_the_measure_solution_in_use(register, monkeypatch):
+    """RG-049: Saving a named adjustment records its inputs and retains the in-use solution."""
+    window = register
+    used = measure_solution(window.project_root)
+    window.summary.buttons["Adjust"].click()
+    wait_for_result(lambda: not window.jobs and window.pending is not None)
+
+    def name_solution(dialog):
+        assert isinstance(dialog, QInputDialog)
+        assert dialog.windowTitle() == "Save solution"
+        dialog.setTextValue("Trial layout")
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", name_solution)
+    window.summary.buttons["Save solution…"].click()
+    saved, = load_solutions(window.project_root)
+    assert solution_names(window.project_root)[saved.id] == "Trial layout"
+    assert load_registration(window.project_root, saved.id)["adjustment_id"]
+    assert measure_solution(window.project_root) == used
+
+
+def test_saved_fit_shows_global_test_and_largest_error(overlap_window):
+    """RG-050: Overall fit reports the saved solution's network test and error."""
+    summary = overlap_window.summary
+    assert "Solution shown:" in summary.solution.text()
+    overall = summary.cards["overall_fit"].text()
+    assert "OVERALL FIT" in overall
+    assert "χ²/dof" in overall and "p " in overall
+    assert "largest error (1σ)" in overall and "Side" in overall
+
+
+def test_cone_shift_table_shows_signed_components_and_sorts_by_p(root):
+    """RG-052: Opening a solution's cone shifts reveals sortable numerical values."""
+    document = load_registration(root)
+    document["scans"] = {"a": {}, "b": {}}
+    document["device_positions"] = {"a": "datum", "b": "side"}
+    document["cone_shifts"] = {
+        "a": {"position": "Datum", "b_mm": [-.04, .03, 0.0], "magnitude_mm": .05,
+              "direction_sigma_mm": .021, "p": .3},
+        "b": {"position": "Side", "b_mm": [.07, 0., 0.], "magnitude_mm": .07,
+              "direction_sigma_mm": .011, "p": .004},
+    }
+    store_payload(transforms_path(root), TRANSFORMS, document, root=root)
+    with open_window(root) as window:
+        card = window.summary.cone_shifts
+        assert "Cones shifted at 2 of 2 positions" in card.summary.text()
+        assert card.details.isHidden()
+        card.toggle.click()
+        assert not card.details.isHidden()
+        assert headers(card.table) == ["position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
+        card.table.sortItems(6, Qt.DescendingOrder)
+        assert table_rows(card.table) == [["Datum", "50", "−40", "+30", "+0", "21", "● 0.3"],
+                                         ["Side", "70", "+70", "+0", "+0", "11", "● 0.004"]]
+
+
+def test_restore_defaults_only_stages_setting_changes(register):
+    """RG-053: Restore defaults resets the editors without writing pending values."""
+    tab(register.tabs, "Settings")
+    settings = register.register_settings
+    old = load_settings(register.project_root)
+    band = settings.editors["v", "review_band_mm"]
+    band.setValue(5.5)
+    assert "1 changed, not applied" in settings.dirty.text()
+    assert "default" in band.toolTip().lower()
+    settings.restore_btn.click()
+    assert band.value() == RuleValues().review_band_mm
+    assert not settings.apply_btn.isEnabled()
+    assert load_settings(register.project_root) == old
+
+
+@pytest.fixture
+def saved_solutions(overlap_root):
+    settings = load_settings(overlap_root)
+    previous = input_versions(overlap_root)
+    with_cones = replace(settings.registration, use_edges=False)
+    solution = adjust_project(overlap_root, with_cones, save=False)
+    cones, message = keep_solution(overlap_root, solution, previous, name="Cones alone")
+    assert message == ""
+    solution = adjust_project(overlap_root, settings.registration, save=False)
+    combined, message = keep_solution(overlap_root, solution, previous, name="Combined")
+    assert message == ""
+    with open_window(overlap_root) as window:
+        tab(window.tabs, "Solutions")
+        yield window, cones.id, combined.id
+
+
+def test_selecting_saved_solution_changes_registration_panel(saved_solutions):
+    """RG-055: A saved solution's row displays its observation choices and frame."""
+    window, cones, _ = saved_solutions
+    tree = window.solutions_tab.tree
+    row = tree_row(tree, cones)
+    tree.setCurrentItem(row)
+    columns = {tree.headerItem().text(index): index for index in range(tree.columnCount())}
+    assert row.text(columns["cones"]) == "✓"
+    assert row.text(columns["ICP"]) == ""
+    assert row.text(columns["frame"]) == "a"
+    assert "Cones alone" in window.summary.solution.text()
+
+
+def start_comparison(saved_solutions):
+    """Choose two saved solutions and press the Compare action on their card."""
+    window, first, second = saved_solutions
+    tree = window.solutions_tab.tree
+    tree.setCurrentItem(tree_row(tree, first))
+    second_row = tree_row(tree, second)
+    second_row.setSelected(True)
+    tree.setCurrentItem(second_row, 0, QItemSelectionModel.NoUpdate)
+    assert set(window.solutions_tab.chosen()) == {first, second}
+    button(window, "Compare the two").click()
+    return window
+
+
+def test_comparing_two_solutions_reports_start_and_result(saved_solutions):
+    """RG-059: Comparing the selected saved solutions starts a job and reports its completion."""
+    window = saved_solutions[0]
+    messages = []
+    window.statusBar().messageChanged.connect(messages.append)
+    start_comparison(saved_solutions)
+    assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
+               for message in messages)
+    wait_for_result(lambda: not window.jobs and window.view3d.worker is None)
+    assert window.compare_view.res is not None
+    assert any(message.startswith("Compared") for message in messages)
+
+
+@pytest.fixture
+def comparison(saved_solutions):
+    window = start_comparison(saved_solutions)
+    wait_for_result(lambda: not window.jobs and window.view3d.worker is None)
+    assert window.compare_view.res is not None
+    return window
+
+
+def test_move_table_shows_signed_sortable_components(comparison):
+    """RG-061: The scan movement table presents numerically sortable signed components."""
+    table = comparison.compare_view.moved
+    assert headers(table) == ["scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"]
+    table.sortItems(2, Qt.DescendingOrder)
+    rows = table_rows(table)
+    assert len(rows) == 2
+    assert all(component.startswith(("+", "−")) for row in rows for component in (*row[2:5], *row[6:9]))
+    values = [int(row[2].replace("−", "-")) for row in rows]
+    assert values == sorted(values, reverse=True)
+    assert "right-handed" in comparison.compare_view.moved_head.text()
+
+
+def test_compare_camera_drag_keeps_the_selected_scan(comparison):
+    """RG-065: A camera drag preserves selection with the comparison marks and light background clouds."""
+    window = comparison
+    table = window.compare_view.moved
+    table.selectRow(0)
+    chosen = window.compare_view.chosen()
+    assert chosen
+    spec = window.view3d.focus
+    assert spec["front_marks"] and spec["scan_opacity"] == 1.0 and spec["scan_stride"] > 1
+    assert spec["arrows"] and spec["points"]
+    plotter = window.view3d.plotter
+    before = tuple(plotter.camera.position)
+    centre = plotter.rect().center()
+    drag(plotter, centre, centre + QPoint(22, 18))
+    QApplication.processEvents()
+    assert window.compare_view.chosen() == chosen
+    assert tuple(plotter.camera.position) != before
+
+
+def test_browser_switches_the_card_with_the_selected_input(objects_window):
+    """WN-019: Selecting a different Browser item replaces the previous card and actions."""
+    window = objects_window
+    window.objects_tab.tree.setCurrentItem(tree_row(window.objects_tab.tree, ("object", "frame")))
+    assert "OBJECT Frame" in window.card.text()
+    tab(window.tabs, "Positions")
+    window.scans_tab.tree.setCurrentItem(tree_row(window.scans_tab.tree, ("scan", "b")))
+    assert "SCAN b" in window.card.text()
+    assert "OBJECT Frame" not in window.card.text()

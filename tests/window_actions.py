@@ -1,0 +1,56 @@
+"""Drive Qt controls and inspect the values they present."""
+
+from PySide6.QtCore import QPoint, QPointF, QEvent, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication, QPushButton
+
+
+def button(widget, caption):
+    """Find a button by the text shown to the operator."""
+    matches = [item for item in widget.findChildren(QPushButton) if item.text() == caption]
+    assert len(matches) == 1, (caption, len(matches))
+    return matches[0]
+
+
+def table_rows(table):
+    """Read the text in the table's current row and column order."""
+    return [
+        [item.text() if (item := table.item(row, column)) is not None else ""
+         for column in range(table.columnCount())]
+        for row in range(table.rowCount())
+    ]
+
+
+def headers(table):
+    """Read the displayed column labels."""
+    return [table.horizontalHeaderItem(column).text() for column in range(table.columnCount())]
+
+
+def tab(tabs, caption):
+    """Activate a tab by its displayed label."""
+    index, = (index for index in range(tabs.count()) if tabs.tabText(index) == caption)
+    tabs.setCurrentIndex(index)
+    return tabs.currentWidget()
+
+
+def drag(widget, start, end, modifiers=Qt.NoModifier):
+    """Send a left-button drag with the same modifiers on each event."""
+    for kind, point, button_pressed, held_buttons in (
+        (QEvent.MouseButtonPress, start, Qt.LeftButton, Qt.LeftButton),
+        (QEvent.MouseMove, (start + end) / 2, Qt.NoButton, Qt.LeftButton),
+        (QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton),
+        (QEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton),
+    ):
+        event = QMouseEvent(kind, QPointF(point), QPointF(widget.mapToGlobal(point)),
+                            button_pressed, held_buttons, modifiers)
+        QApplication.sendEvent(widget, event)
+
+
+def screen_point(plotter, xyz):
+    """Project a named 3D point into Qt viewport coordinates."""
+    renderer = plotter.renderer
+    renderer.SetWorldPoint(*xyz, 1.0)
+    renderer.WorldToDisplay()
+    x, y, _ = renderer.GetDisplayPoint()
+    width, height = plotter.ren_win.GetSize()
+    return QPoint(round(x * plotter.width() / width), round((1.0 - y / height) * plotter.height()))

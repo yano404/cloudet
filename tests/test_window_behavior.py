@@ -1,0 +1,265 @@
+"""Keep the shared workspace interactions stable."""
+
+from threading import Event
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QHelpEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolTip
+
+from cloudet.app2.jobs import Job
+from cloudet.data.presence import ProjectPresence
+from register_testbed import open_window, register, root
+from test_mark_behavior import wait_for_result
+from window_actions import button, drag, screen_point, tab
+
+
+def test_workspace_controls_switch_pages(register):
+    """WN-001: The workspace controls open the requested page."""
+    for name in ("mark", "measure", "register"):
+        register.ws_buttons[name].click()
+        assert register.workspace == name
+        assert register.ws_buttons[name].isChecked()
+    assert register.mark_host is not None
+
+
+def test_current_solution_label_explains_frame(register):
+    """WN-002: The current solution identifies the frame and where to change it."""
+    tooltip = register.run_label.toolTip()
+    assert register.run_label.text().startswith("Solution:")
+    assert "Frame:" in tooltip
+    assert "Solutions tab" in tooltip
+
+
+def browser_dock(window):
+    """Find the Browser pane by its title."""
+    return next(dock for dock in window.findChildren(QDockWidget) if dock.windowTitle() == "Browser")
+
+
+def test_view_menu_reopens_floating_browser(register):
+    """WN-003: A floating Browser can be closed and reopened from View."""
+    browser = browser_dock(register)
+    browser.setFloating(True)
+    assert browser.isFloating()
+    assert browser.close()
+    assert browser.isHidden()
+    register.menu_actions["browser"].trigger()
+    assert browser.isVisible()
+
+
+def test_reset_layout_places_browser_on_left(register):
+    """WN-004: Reset layout restores the default Browser dock area."""
+    browser = browser_dock(register)
+    register.addDockWidget(Qt.RightDockWidgetArea, browser)
+    assert register.dockWidgetArea(browser) == Qt.RightDockWidgetArea
+    register.reset_layout_action.trigger()
+    assert register.dockWidgetArea(browser) == Qt.LeftDockWidgetArea
+
+
+def compare_tab(window):
+    """Find the tab currently representing the Compare pane."""
+    return next((bar, index) for bar in window.findChildren(QTabBar) if bar.isVisibleTo(window)
+                for index in range(bar.count()) if bar.tabText(index) == "Compare")
+
+
+def hover_compare_tab(window):
+    """Request a tooltip at the current location of the Compare tab."""
+    QApplication.processEvents()
+    bar, index = compare_tab(window)
+    pos = bar.tabRect(index).center()
+    QApplication.sendEvent(bar, QHelpEvent(QEvent.ToolTip, pos, bar.mapToGlobal(pos)))
+
+
+def test_tab_help_survives_restored_layout(root, monkeypatch):
+    """WN-005: The moved Compare tab explains itself after reopening the window."""
+    help_text = []
+    monkeypatch.setattr(QToolTip, "showText", lambda _pos, message, *_: help_text.append(message))
+    with open_window(root) as window:
+        bar, index = compare_tab(window)
+        bar.moveTab(index, 0)
+        hover_compare_tab(window)
+        assert "Choose two solutions" in help_text.pop()
+    with open_window(root) as window:
+        hover_compare_tab(window)
+        assert "Choose two solutions" in help_text.pop()
+
+
+@pytest.fixture
+def marked_view(register):
+    view = register.view3d
+    assert view.plotter is not None
+    picked = []
+    view.show_focus({
+        "clouds": [([[-5., -5., -10.], [5., 5., -10.]], "grey", 2)],
+        "points": [([0., 0., 0.], "navy", "Target")],
+        "point_symbols": ["circle"], "front_marks": True,
+        "click_marks": [("target", [[0., 0., 0.]], False)], "on_pick": picked.append,
+    })
+    view.plotter.camera_position = [(0., 0., 100.), (0., 0., 0.), (0., 1., 0.)]
+    view.plotter.camera.clipping_range = (1., 500.)
+    view.plotter.render()
+    return view.plotter, picked
+
+
+def test_axes_orientation_is_enabled(marked_view):
+    """WN-006: The Register viewport provides a live XYZ orientation widget."""
+    plotter, _ = marked_view
+    widget = plotter.renderer.axes_widget
+    assert widget.GetEnabled()
+    axes = widget.GetOrientationMarker()
+    assert [axes.GetXAxisLabelText(), axes.GetYAxisLabelText(), axes.GetZAxisLabelText()] == ["X", "Y", "Z"]
+
+
+def test_mark_is_selected_on_release(marked_view):
+    """WN-007: A left click selects the mark only when released."""
+    plotter, picked = marked_view
+    centre = screen_point(plotter, (0., 0., 0.))
+    QTest.mousePress(plotter, Qt.LeftButton, pos=centre)
+    assert not picked
+    QTest.mouseRelease(plotter, Qt.LeftButton, pos=centre)
+    wait_for_result(lambda: picked)
+    assert picked == ["target"]
+
+
+def test_view_drag_keeps_selection(marked_view):
+    """WN-007: Dragging from a mark leaves it unselected."""
+    plotter, picked = marked_view
+    centre = screen_point(plotter, (0., 0., 0.))
+    drag(plotter, centre, centre + QPoint(32, 0))
+    QApplication.processEvents()
+    assert not picked
+
+
+def test_click_in_empty_space_keeps_selection(marked_view):
+    """WN-007: A click away from selectable marks changes no selection."""
+    plotter, picked = marked_view
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (0., 0., 0.)) + QPoint(32, 0))
+    QApplication.processEvents()
+    assert not picked
+
+
+def test_mark_uses_foreground_renderer(marked_view):
+    """WN-008: The named point is in a layer in front of the cloud."""
+    plotter, _ = marked_view
+    renderers = plotter.ren_win.GetRenderers()
+    cloud_layer = plotter.renderer.GetLayer()
+    assert any(renderer.GetLayer() > cloud_layer and renderer.GetActors().GetNumberOfItems()
+               for renderer in renderers)
+
+
+def test_late_cloud_read_cannot_replace_the_current_target(register, monkeypatch):
+    """WN-009: A previous target's display job leaves the current selection in place."""
+    from cloudet.data import scan_projects
+
+    waiting, release = Event(), Event()
+    read_display = scan_projects.scan_display_xyz
+
+    def read(root, scan, **kwargs):
+        if scan.id == "a":
+            waiting.set()
+            assert release.wait(10)
+        return read_display(root, scan, **kwargs)
+
+    monkeypatch.setattr(scan_projects, "scan_display_xyz", read)
+    view = register.view3d
+    view.show_focus({"scans": ["a"], "label": "First target"})
+    try:
+        assert waiting.wait(10)
+        view.show_focus({"scans": ["b"], "label": "Current target"})
+    finally:
+        release.set()
+    wait_for_result(lambda: view.worker is None and "b" in view.points)
+    assert view.scans_shown == ("b",)
+    assert "Current target" in view.caption.text()
+
+
+def test_precheck_reports_its_progress(register):
+    """WN-010: Pre-check publishes a start message before its result."""
+    messages = []
+    register.statusBar().messageChanged.connect(messages.append)
+    register.summary.buttons["Pre-check"].click()
+    assert any("pre-check" in message.lower() and "running" in message.lower() for message in messages)
+    wait_for_result(lambda: not register.jobs)
+    assert "determined" in register.statusBar().currentMessage()
+
+
+def test_unavailable_create_button_stays_visible(register):
+    """WN-011: Create from names remains visible while no naming rule is configured."""
+    page = tab(register.tabs, "Objects")
+    create = button(page, "Create from names…")
+    assert create.isVisible()
+    assert not create.isEnabled()
+    assert create.toolTip()
+
+
+def test_name_rules_menu_reuses_the_modeless_window(register):
+    """WN-012: A second request raises the existing modeless Name rules window."""
+    register.rules_action.trigger()
+    dialog = register.name_rules_dialog
+    assert dialog.isVisible()
+    assert not dialog.isModal()
+    register.rules_action.trigger()
+    assert register.name_rules_dialog is dialog
+
+
+def test_second_window_cannot_edit_the_project(register):
+    """WN-015: An already open project grants the second window read-only access."""
+    with open_window(register.project_root) as second:
+        assert second.read_only
+        assert not second.rules_action.isEnabled()
+
+
+def test_close_waits_for_a_cancelled_job(register, monkeypatch):
+    """WN-016: Closing the window waits for a running job to acknowledge cancellation."""
+    entered, stop_requested, finished = Event(), Event(), Event()
+    original_stop = Job.stop
+    applied = []
+
+    def stop(job):
+        original_stop(job)
+        stop_requested.set()
+
+    def work(cancelled):
+        entered.set()
+        assert stop_requested.wait(10)
+        assert cancelled()
+        finished.set()
+        return None
+
+    monkeypatch.setattr(Job, "stop", stop)
+    register.start_job("test computation", work, applied.append)
+    assert entered.wait(10)
+    assert register.close()
+    assert finished.is_set()
+    QApplication.processEvents()
+    assert not applied
+
+
+def test_close_releases_the_project_for_editing(register):
+    """WN-016: Closing the window releases the exclusive edit rights."""
+    project = register.project_root
+    assert register.close()
+    presence = ProjectPresence()
+    warnings = []
+    try:
+        presence.open(project, warnings.append)
+        assert not presence.read_only
+        assert not warnings
+    finally:
+        presence.close()
+
+
+def test_action_exception_reaches_window_and_terminal(register, ui_errors, capsys):
+    """WN-017: An unexpected failure is visible and leaves a traceback."""
+    def broken_action():
+        raise RuntimeError("Unable to display this row")
+
+    register.raise_errors = False
+    assert not register.guard(broken_action)
+    ui_errors.expect("window action", RuntimeError)
+    assert register.errors.pop() == "RuntimeError: Unable to display this row"
+    assert "Unable to display this row" in register.statusBar().currentMessage()
+    stderr = capsys.readouterr().err
+    assert "Traceback" in stderr
+    assert "RuntimeError: Unable to display this row" in stderr
