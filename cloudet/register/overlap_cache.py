@@ -24,9 +24,10 @@ from cloudet.data.scans import Scan, load_scans, resolve_cloud_path
 __all__ = ["EdgeFreshness", "ReusableEdges", "edge_freshness", "reusable_edges", "same_cloud", "scan_cloud_identity"]
 
 
-def scan_cloud_identity(root: Path, scan: Scan) -> dict:
+def scan_cloud_identity(root: Path, scan: Scan, *, write_memo: bool = True) -> dict:
     """The scan's cloud by content, the hash remembered in the scan's cache directory."""
-    return cloud_identity(resolve_cloud_path(root, scan), memo_dir=Path(root) / "scans" / scan.id / "cache")
+    return cloud_identity(resolve_cloud_path(root, scan), memo_dir=Path(root) / "scans" / scan.id / "cache",
+                          write_memo=write_memo)
 
 
 def same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
@@ -83,7 +84,7 @@ class EdgeFreshness:
 
 def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
     """Whether :func:`~cloudet.register.run.compute_edges` would compute anything, by its own rule
-    (:func:`reusable_edges`); nothing is computed or written but the clouds' remembered hashes."""
+    (:func:`reusable_edges`), without writing a cloud identity memo."""
     from cloudet.register.overlaps import edge_key, read_index
 
     root = Path(root)
@@ -97,7 +98,7 @@ def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -
     fps: dict[str, dict] = {}
     for s in enabled:
         try:
-            fps[s.id] = scan_cloud_identity(root, s)
+            fps[s.id] = scan_cloud_identity(root, s, write_memo=False)
         except OSError:  # the cloud is missing: it cannot match
             fps[s.id] = {"missing": str(resolve_cloud_path(root, s))}
     key = edge_key(params)

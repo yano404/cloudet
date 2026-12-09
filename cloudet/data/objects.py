@@ -408,6 +408,15 @@ def _write_new(path: Path, write) -> None:
     write_atomic(path, write, sync=True)
 
 
+def _pick_attachments(path: Path):
+    document = load_payload(path, OBJECTS)
+    faces = [*document.get("unassigned", ())]
+    for obj in document.get("objects", ()):
+        faces.extend(obj.get("faces", ()))
+    return sorted({path.parent / source["region"]["file"] for face in faces
+                   for source in face.get("sources", ()) if source.get("region")})
+
+
 def save_objects(root: str | Path, objs: Objects) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
     then the JSON (temporary file, synced, renamed), then the regions no longer pointed to are removed. Refused
@@ -420,7 +429,7 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     regions: dict = {}
     doc = to_json(objs, regions)
     with project_writer(root):
-        preserve_legacy_record(path, OBJECTS)
+        preserve_legacy_record(path, OBJECTS, attachments=lambda: _pick_attachments(path))
         picks.mkdir(parents=True, exist_ok=True)
         for name, region in regions.items():
             if not (picks / name).is_file():

@@ -116,7 +116,7 @@ def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str 
         return write_json_atomic(path, doc, sync=True)
 
 
-def preserve_legacy_record(path: Path, kind: RecordFormat) -> None:
+def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) -> None:
     """Validate and back up the previous record while the caller holds the writer lock."""
     try:
         old = path.read_bytes()
@@ -126,8 +126,11 @@ def preserve_legacy_record(path: Path, kind: RecordFormat) -> None:
     if version is None:
         return
     backup = path.with_suffix(f".v{version}.bak.json")
-    if backup.exists():
-        if backup.read_bytes() != old:
-            raise ValueError(f"{path.name}: migration backup already holds different data")
-    else:
+    if backup.exists() and backup.read_bytes() != old:
+        raise ValueError(f"{path.name}: migration backup already holds different data")
+    if attachments is not None:
+        from cloudet.data.record_backups import backup_attachments
+
+        backup_attachments(path, backup, attachments)
+    if not backup.exists():
         write_atomic(backup, lambda handle: handle.write(old), sync=True)

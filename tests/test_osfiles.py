@@ -124,16 +124,27 @@ def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
     assert (dest / "groups" / "group_001.json").is_file() and (dest / "cache" / "display" / "meta.json").is_file()
 
 
-def test_legacy_cache_cleanup_leaves_junk_alone(tmp_path):
-    from cloudet.data.spatial_cache import _remove_legacy_zips
+def test_legacy_cache_cleanup_preserves_foreign_files(tmp_path):
+    import numpy as np
 
-    c = tmp_path / "cache"
-    c.mkdir()
-    (c / "old.npz").write_bytes(b"x")
-    _junk(c, "old.npz")
-    _remove_legacy_zips(tmp_path)
-    assert not (c / "old.npz").exists()
-    assert sorted(p.name for p in c.iterdir()) == [".DS_Store", "._old.npz", "Thumbs.db"]
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.data.spatial_cache import save_display_xyz
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    legacy = "display_v1_n100_numpy.npz"
+    xyz = np.zeros((1, 3))
+    np.savez(cache / legacy, xyz=xyz, metadata=np.array("{}"))
+    foreign = cache / "analysis.npz"
+    np.savez(foreign, xyz=xyz, metadata=np.array("{}"))
+    _junk(cache, legacy)
+    source = tmp_path / "cloud.ply"
+    write_ply_xyz(source, xyz)
+
+    assert save_display_xyz(tmp_path, xyz, source, len(xyz), voxel_size=1, max_points=100, backend="numpy")
+    assert not (cache / legacy).exists()
+    assert foreign.is_file()
+    assert all((cache / filename).exists() for filename in (".DS_Store", f"._{legacy}", "Thumbs.db"))
 
 
 def test_no_unfiltered_folder_listing_in_cloudet():

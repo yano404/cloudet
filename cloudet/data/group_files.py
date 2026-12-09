@@ -694,6 +694,11 @@ def _on_disk(gdir: Path, writers: Mapping[int, GroupWriter], deleting: set[int])
     return out
 
 
+def _group_attachments(folder: Path, group_id: int):
+    group = read_group(folder, group_id)
+    return [file for file in (group.ply, group.indices, *group.inliers.values()) if file is not None]
+
+
 def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[int]) -> None:
     """Replace the files of groups ``replaced`` in ``d/groups``, one group at a time.
 
@@ -726,8 +731,9 @@ def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     if not writers and not deleting:
         return
     try:
-        for gid in writers:
-            preserve_legacy_record(gdir / _json_name(gid), GROUP)
+        for group_id in sorted(set(writers) | deleting):
+            preserve_legacy_record(gdir / _json_name(group_id), GROUP,
+                                   attachments=lambda: _group_attachments(gdir, group_id))
         publish_generation((w.tmp_json, gdir / _json_name(gid)) for gid, w in writers.items())
         publish_generation((gdir / _json_name(gid), gdir / file_name(gid, folder.next_gen(gid), "deleted"))
                            for gid in sorted(deleting))

@@ -84,6 +84,8 @@ UNUSED_PUBLIC = {
     ("measure/sticker_faces.py", "extract_group"),
     ("measure/sticker_faces.py", "sticker_groups"),
     ("register/tables.py", "judgement"),
+    # Explicit recovery can restore to a caller-selected folder.
+    ("data/record_backups.py", "restore_record_backup"),
 }
 
 

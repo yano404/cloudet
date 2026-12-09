@@ -14,6 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
+import re
+from zipfile import BadZipFile, ZipFile
+
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.data.osfiles import glob_files
@@ -60,13 +63,14 @@ def source_fingerprint(
     cell_size: float | None = None,
     *,
     memo_dir: str | Path | None = None,
+    write_memo: bool = False,
     **extras,
 ) -> dict:
     out: dict = {
         "version": CACHE_VERSION,
         "n_points": int(n_points),
         # by content: the same wherever the cloud is; the hash remembered in memo_dir (cloud_identity)
-        **cloud_identity(source_path, memo_dir=memo_dir),
+        **cloud_identity(source_path, memo_dir=memo_dir, write_memo=write_memo),
     }
     if cell_size is not None:
         out["cell_size"] = float(cell_size)
@@ -139,12 +143,34 @@ def _read_meta(directory: Path) -> dict | None:
     return load_cache(meta_path, _kind(directory), CACHE_VERSION)
 
 
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_GRID_ZIP = re.compile(rf"voxel_grid_c{_NUMBER}\.npz")
+_DISPLAY_ZIP = re.compile(rf"display_v{_NUMBER}_n\d+_[\w-]+\.npz")
+
+
+def _old_cache_archive(path: Path) -> bool:
+    if _GRID_ZIP.fullmatch(path.name):
+        arrays = {"origin.npy", "dims.npy", "cell_keys.npy", "cell_starts.npy", "order.npy"}
+    elif _DISPLAY_ZIP.fullmatch(path.name):
+        arrays = {"xyz.npy"}
+    else:
+        return False
+    try:
+        with ZipFile(path) as archive:
+            names = set(archive.namelist())
+    except (BadZipFile, OSError):
+        return False
+    return arrays <= names and bool(names & {"meta.npy", "metadata.npy", "fingerprint.npy"})
+
+
 def _remove_legacy_zips(project_dir: str | Path) -> None:
     """Drop old np.savez caches without loading them (they can be ~1 GB in RAM)."""
     cache = Path(project_dir) / "cache"
     if not cache.is_dir():
         return
     for p in glob_files(cache, "*.npz"):
+        if not _old_cache_archive(p):
+            continue
         try:
             p.unlink()
         except OSError:
@@ -160,11 +186,13 @@ def _display_fingerprint(
     backend: str,
     seed: int,
     memo_dir: str | Path | None = None,
+    write_memo: bool = False,
 ) -> dict:
     return source_fingerprint(
         source_path,
         n_points,
         memo_dir=memo_dir,
+        write_memo=write_memo,
         voxel_size=float(voxel_size),
         max_points=int(max_points),
         backend=str(backend).lower(),
@@ -193,7 +221,6 @@ def load_voxel_grid(
     cell_size: float,
 ) -> VoxelHashGrid | None:
     """Return a cached grid if the fingerprint matches; otherwise ``None``."""
-    _remove_legacy_zips(project_dir)
     try:
         want = source_fingerprint(source_path, len(points), cell_size, memo_dir=_memo_dir(project_dir))
         directory = grid_cache_path(project_dir, cell_size)
@@ -227,7 +254,7 @@ def save_voxel_grid(
     """Write ``grid`` next to the project. Returns the directory, or ``None`` on failure."""
     _remove_legacy_zips(project_dir)
     try:
-        fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir))
+        fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir), write_memo=True)
         directory = grid_cache_path(project_dir, grid.cell_size)
         directory.mkdir(parents=True, exist_ok=True)
         arrays = grid.index_arrays()
@@ -254,8 +281,6 @@ def load_display_xyz(
     write_metadata: bool = True,
 ) -> np.ndarray | None:
     """Return cached display XYZ if the fingerprint matches; otherwise ``None``."""
-    if write_metadata:
-        _remove_legacy_zips(project_dir)
     try:
         want = _display_fingerprint(
             source_path,
@@ -310,6 +335,7 @@ def save_display_xyz(
             backend=backend,
             seed=seed,
             memo_dir=_memo_dir(project_dir),
+            write_memo=True,
         )
         directory = display_cache_path(
             project_dir,

@@ -194,7 +194,7 @@ def test_display_xyz_settings_mismatch(tmp_path):
     ) is None
 
 
-def test_legacy_npz_is_not_loaded(tmp_path):
+def test_reading_leaves_an_unrecognized_archive_in_place(tmp_path):
     rng = np.random.default_rng(8)
     pts = rng.uniform(-5, 5, size=(100, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -204,7 +204,7 @@ def test_legacy_npz_is_not_loaded(tmp_path):
     bomb = cache / "voxel_grid_c10.npz"
     bomb.write_bytes(b"PK" + b"\x00" * 100)
     assert load_voxel_grid(project, pts, ply, 10.0) is None
-    assert not bomb.exists()
+    assert bomb.exists()
 
 
 
