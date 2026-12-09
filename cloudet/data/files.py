@@ -130,9 +130,11 @@ class FileLock:
         self.directory = directory
         self.handle = None
 
-    def acquire(self, *, wait: bool = True) -> bool:
+    def acquire(self, *, wait: bool = True, shared: bool = False) -> bool:
         if self.directory:
             handle = os.open(self.path, os.O_RDONLY)
+        elif shared:
+            handle = self.path.open("rb")
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             handle = self.path.open("a+b")
@@ -141,11 +143,16 @@ class FileLock:
                 import msvcrt
 
                 handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+                if shared:
+                    mode = msvcrt.LK_RLCK if wait else msvcrt.LK_NBRLCK
+                else:
+                    mode = msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK
+                msvcrt.locking(handle.fileno(), mode, 1)
             else:
                 import fcntl
 
-                fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+                mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+                fcntl.flock(handle, mode | (0 if wait else fcntl.LOCK_NB))
         except OSError as error:
             self._close(handle)
             if isinstance(error, BlockingIOError) or os.name == "nt" and error.errno in (13, 36):
@@ -178,6 +185,37 @@ def project_writer(root: str | Path):
         return
     lock = FileLock(path)
     if not lock.acquire():
+        raise ValueError("another process is writing the project")
+    active.add(path)
+    try:
+        yield
+    finally:
+        active.remove(path)
+        lock.release()
+
+
+@contextmanager
+def project_reader(root: str | Path):
+    """Read a set of records without crossing a write publication."""
+    path = Path(root).resolve() / ".cloudet-write.lock"
+    if path in getattr(_held, "paths", ()):
+        yield
+        return
+    active = getattr(_held, "read_paths", None)
+    if active is None:
+        active = _held.read_paths = set()
+    if path in active:
+        yield
+        return
+    lock = FileLock(path)
+    try:
+        acquired = lock.acquire(shared=True)
+    except FileNotFoundError:
+        yield
+        if path.exists():
+            raise ValueError("the project changed while being read; read it again")
+        return
+    if not acquired:
         raise ValueError("another process is writing the project")
     active.add(path)
     try:

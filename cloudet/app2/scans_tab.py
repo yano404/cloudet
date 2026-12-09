@@ -136,7 +136,7 @@ class ScansTab:
             button.setEnabled(not self.win.read_only)
         from cloudet.app2.observations import short_scan, sticker_pairs
         from cloudet.app2.overlaps import overlap_rows
-        from cloudet.app2.position_ops import cone_files
+        from cloudet.register.position_edits import cone_files
         from cloudet.data.markers import load_markers
         from cloudet.data.overlap_exclusions import load_edge_exclusions
         from cloudet.register.overlaps import load_edges_for_browser
@@ -269,7 +269,7 @@ class ScansTab:
 
     def rename(self, pid, name):
         self.win.require_editable()
-        from cloudet.app2.position_ops import edit_position
+        from cloudet.register.position_edits import edit_position
 
         old = self.win.scans.position_name(pid)
         if not name.strip():
@@ -283,7 +283,7 @@ class ScansTab:
 
     def new_position(self):
         self.win.require_editable()
-        from cloudet.app2.position_ops import edit_position
+        from cloudet.register.position_edits import edit_position
 
         dlg = QInputDialog(self.win)
         dlg.setWindowTitle("New position")
@@ -306,7 +306,7 @@ class ScansTab:
 
     def move_selected(self):
         self.win.require_editable()
-        from cloudet.app2.position_ops import move_cone_file, move_scans
+        from cloudet.register.position_edits import move_cone_file, move_scans
 
         item = self.tree.currentItem()
         key = item.data(0, Qt.UserRole) if item else None
@@ -323,7 +323,7 @@ class ScansTab:
 
     def change_scans(self, pid):
         self.win.require_editable()
-        from cloudet.app2.position_ops import move_scans
+        from cloudet.register.position_edits import move_scans
 
         dlg = QDialog(self.win)
         dlg.setWindowTitle("Scans measured at this position")
@@ -344,7 +344,7 @@ class ScansTab:
 
     def change_cones(self, pid):
         self.win.require_editable()
-        from cloudet.app2.position_ops import move_cone_file
+        from cloudet.register.position_edits import move_cone_file
 
         dlg = QInputDialog(self.win)
         dlg.setWindowTitle("Cone file at this position")

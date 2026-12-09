@@ -359,7 +359,12 @@ def recover_previous(root: str | Path) -> None:
 
 def recover_registration_on_open(root: str | Path, *, editable: bool) -> None:
     """Recover a stopped publication when the opener holds editing rights."""
-    if editable and pending_previous(root):
+    if not editable:
+        return
+    from cloudet.data.project_updates import recover_project_update
+
+    recover_project_update(root)
+    if pending_previous(root):
         with registration_writer(root):
             recover_previous(root)
 

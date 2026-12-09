@@ -1,0 +1,141 @@
+"""Apply edits to objects from current project records."""
+
+from pathlib import Path
+
+from cloudet.data.files import project_writer
+from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, now, save_objects
+
+
+def apply_marker_rows(root, rows, *, at=None):
+    """Fill only still-empty rows with the destinations accepted in the preview."""
+    from cloudet.data.photogrammetry import load_photogrammetry
+
+    with project_writer(root):
+        photo = load_photogrammetry(root)
+        known = {p.name for p in photo.points} if photo else set()
+        objects = load_objects(root) or Objects()
+        filled = {name for _, face in objects.faces() for name in face.photo}
+        by_object = {o.name: o for o in objects.objects}
+        used_ids = {o.id.casefold() for o in objects.objects}
+        by_face = {}
+        for obj, face in objects.faces():
+            if obj:
+                by_face[obj.id, face.name] = face
+        count = 0
+        for row in rows:
+            target = row.suggestion
+            if not target or row.name not in known or row.name in filled:
+                continue
+            obj = by_object.get(target.object_name)
+            if obj is None:
+                oid = target.symbol
+                index = 2
+                while oid.casefold() in used_ids:
+                    oid = f"{target.symbol}_{index}"
+                    index += 1
+                obj = Obj(oid, target.object_name, target.symbol)
+                objects.objects.append(obj)
+                by_object[obj.name] = obj
+                used_ids.add(oid.casefold())
+            face = by_face.get((obj.id, target.face_name))
+            if face is None:
+                face = objects.add_face(Face(f"{obj.id}_{target.direction}", target.face_name, target.direction,
+                                             made={"by": "photo-names", "at": at or now()}), obj.id)
+                by_face[obj.id, target.face_name] = face
+            face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
+            filled.add(row.name)
+            objects.edits.append({"at": at or now(), "op": "assign photogrammetry by name rule",
+                                  "target": row.name, "before": None, "after": face.id})
+            proposal = objects.proposal(face.id)
+            if proposal is not None:
+                proposal["status"] = "stale (a point moved)"
+            count += 1
+        if count:
+            save_objects(root, objects)
+        return count
+
+
+def save_mark_assignments(root, marks, before, assignments, *, at=None):
+    """Save changes to the Mark sources of these planes, preserving all other sources."""
+    from cloudet.register.assign import assign_mark_faces
+
+    with project_writer(root):
+        objs = load_objects(root) or Objects()
+        if assign_mark_faces(objs, marks).given != before:
+            raise ValueError("Mark face assignments changed while the table was open. Open Mark faces… again.")
+        by_key = {mark.key: mark for mark in marks}
+        changes = {key: face for key, face in assignments.items() if face != before.get(key)}
+        for key, fid in changes.items():
+            mark = by_key[key]
+            if key in before:
+                source_face = objs.face(before[key])
+                source_face.sources = [s for s in source_face.sources if s.mark_key != key]
+            if fid is not None:
+                objs.face(fid).sources.append(Source("mark", mark.scan, mark.group_id, mark.plane_index,
+                                                    group=mark.group or None, fingerprint=mark.fingerprint))
+            objs.edits.append({"at": at or now(), "op": "assign Mark face", "target": list(key),
+                               "before": before.get(key), "after": fid})
+        if changes:
+            save_objects(root, objs)
+        return objs
+
+
+def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None) -> Objects:
+    """One change to the project's objects, written. ``target``: the object id, face id or photogrammetry name;
+    ``value``: the new name, the face / object to move to, or the new object's name."""
+    with project_writer(root):
+        return _edit_objects(root, op, target, value, at)
+
+
+def _edit_objects(root, op, target, value, at):
+    objs = load_objects(root) or Objects()
+    if op == "rename object":
+        objs.rename_object(target, value, at=at)
+    elif op == "rename face":
+        objs.rename_face(target, value, at=at)
+    elif op == "move photo":
+        from cloudet.data.photogrammetry import load_photogrammetry
+
+        names = (target,) if isinstance(target, str) else target
+        photo = load_photogrammetry(root)
+        for name in names:
+            known = photo is not None and photo.get(name) is not None
+            objs.move_photo(name, value, at=at, allow_unassigned=known)
+    elif op == "move face":
+        objs.move_face(target, value, at=at)
+    elif op in ("apply split", "reject split"):
+        from cloudet.register.plane_levels import level_proposals
+        from cloudet.data.store import load_settings
+        from cloudet.data.photogrammetry import load_photogrammetry
+
+        points = load_photogrammetry(root)
+        photo = {p.name: p.xyz for p in points.points} if points is not None else {}
+        settings = load_settings(root)
+        proposal = level_proposals(objs, photo, settings.rules, only=target, name_rules=settings.name_rules).get(target)
+        if proposal is None:
+            raise ValueError(f"{target}: no split is proposed")
+        if value is not None and proposal != value:
+            raise ValueError(f"{target}: split proposal changed. Select the face again.")
+        recorded = objs.proposal(target)
+        if recorded is None:
+            objs.proposals.append(proposal)
+        elif recorded is not proposal:
+            recorded.clear()
+            recorded.update(proposal)
+        if op == "apply split":
+            objs.apply_proposal(target, at=at)
+        else:
+            objs.reject_proposal(target, at=at)
+    elif op == "undo split":
+        objs.undo_split(target, at=at)
+    elif op == "new object":
+        objs.add_object(value, oid=target or None, at=at)
+    elif op == "new face":
+        name = value.strip()
+        face = objs.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or now()}), target)
+        objs.edits.append({"at": at or now(), "op": "add face", "target": face.id,
+                          "before": None, "after": {"name": face.name, "object": target}})
+    else:
+        raise ValueError(f"unknown change {op!r}")
+    save_objects(root, objs)
+    return objs

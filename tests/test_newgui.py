@@ -33,7 +33,7 @@ def test_a_level_along_a_line_gets_no_angle_and_the_split_is_still_proposed():
 def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every_change(tmp_path):
     objs = _sample_objects(_points())
     save_objects(tmp_path, objs)
-    from cloudet.app2.objects_ops import edit_objects
+    from cloudet.register.object_edits import edit_objects
 
     o = edit_objects(tmp_path, "move photo", "ZBOXL11", "BOX_U", at="t1")
     assert "ZBOXL11" in o.face("BOX_U").photo and "ZBOXL11" not in o.face("BOX_L").photo
@@ -362,7 +362,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
 
 
 def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
-    from cloudet.app2.objects_ops import edit_objects
+    from cloudet.register.object_edits import edit_objects
     from cloudet.register import object_inputs_view as project_module
     from cloudet.register.assign import MarkFace, assign_mark_faces
     from cloudet.data.objects import Objects

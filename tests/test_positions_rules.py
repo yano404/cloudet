@@ -6,8 +6,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.app2.objects_ops import apply_marker_rows, edit_objects, marker_rows
-from cloudet.app2.position_ops import edit_position
+from cloudet.app2.objects_ops import marker_rows
+from cloudet.register.object_edits import apply_marker_rows, edit_objects
+from cloudet.register.position_edits import edit_position
 from cloudet.data.objects import Objects, load_objects
 from support import instrument_name_rules
 from support import read_project_json

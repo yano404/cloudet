@@ -3,6 +3,8 @@
 from dataclasses import replace
 from pathlib import Path
 
+from cloudet.data.files import project_reader, project_writer
+from cloudet.data.project_updates import project_update
 from cloudet.data.references import references_path
 from cloudet.data.references import load_references, save_references
 from cloudet.data.markers import load_markers, manual_digest, markers_path, save_markers
@@ -38,8 +40,25 @@ def read_position_catalog(root, scans):
     return _position_catalog(scans, load_markers(root), load_references(root))
 
 
-def migrate_positions(root):
+def load_position_catalog(root: str | Path):
+    """Read the position catalog and its legacy links together."""
+    with project_reader(root):
+        return read_position_catalog(root, load_scans(root))
+
+
+def position_record_paths(root: str | Path) -> tuple[Path, ...]:
+    """Records sharing the device-position catalog."""
+    return scans_path(root), markers_path(root), references_path(root)
+
+
+def migrate_positions(root: str | Path) -> bool:
+    """Persist the position catalog and all of its migrated references together."""
     root = Path(root)
+    with project_writer(root):
+        return _migrate_positions(root)
+
+
+def _migrate_positions(root: Path) -> bool:
     scans = load_scans(root)
     if scans is None:
         return False
@@ -58,19 +77,20 @@ def migrate_positions(root):
         if before == sync.get("before") and before != sync.get("after"):
             raise ValueError("Finish the pending cone save in Edit table… before migrating positions.")
         refs = replace(refs, sync={key: after if value == before else value for key, value in sync.items()})
-    for original in (scans_path(root), markers_path(root), references_path(root)):
-        if original.is_file():
-            backup = original.with_name(original.name + ".before-positions")
-            if not backup.exists():
-                with backup.open("xb") as output:
-                    output.write(original.read_bytes())
+    targets = position_record_paths(root)
+    with project_update(root, targets):
+        for original in targets:
+            if original.is_file():
+                backup = original.with_name(original.name + ".before-positions")
+                if not backup.exists():
+                    with backup.open("xb") as output:
+                        output.write(original.read_bytes())
 
-    # Write the catalog first so mixed legacy and ID rows can be upgraded on retry.
-    save_scans(root, scans)
-    if refs:
-        for point in refs.points:
-            point.observations = [resolve_position(scans, o) for o in point.observations]
-        save_references(root, refs)
-    if markers is not None:
-        save_markers(root, replace(markers, observations=rows))
+        save_scans(root, scans)
+        if refs:
+            for point in refs.points:
+                point.observations = [resolve_position(scans, observation) for observation in point.observations]
+            save_references(root, refs)
+        if markers is not None:
+            save_markers(root, replace(markers, observations=rows))
     return True

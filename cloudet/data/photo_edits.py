@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import file_digest as digest_file
+from cloudet.data.files import project_writer
 from cloudet.data.objects import now
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photogrammetry import (
@@ -208,7 +209,8 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
     """Write photogrammetry.json with the edits added to those it keeps, only over the file the table was read
     from (``based_on``: :func:`file_digest` then): another writer's file is not overwritten
     (:class:`TableChangedMeanwhile`, nothing written)."""
-    if file_digest(root) != based_on:
-        raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
-                                    "another window or the CLI?): nothing was written; read it again")
-    return save_photogrammetry(root, points, edits=load_point_edits(root) + list(edits))
+    with project_writer(root):
+        if file_digest(root) != based_on:
+            raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
+                                        "another window or the CLI?): nothing was written; read it again")
+        return save_photogrammetry(root, points, edits=load_point_edits(root) + list(edits))

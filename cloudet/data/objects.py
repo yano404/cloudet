@@ -21,6 +21,8 @@ photogrammetry name on one face, one pick per face and scan, a Register plane in
 
 from __future__ import annotations
 
+import warnings
+
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -428,7 +430,10 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
 
         for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
             if _PICK_FILE.match(f.name) and f.name not in regions:
-                f.unlink()
+                try:
+                    f.unlink()
+                except OSError as error:
+                    warnings.warn(f"could not remove unused Pick region: {error}", stacklevel=2)
     return path
 
 

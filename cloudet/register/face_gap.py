@@ -224,7 +224,7 @@ def read_pick_slab(root: str | Path, scan: str, T: np.ndarray, face, x, *, cube_
     from cloudet.data.block_cache import load_blocks
 
     path = scan_cloud_path(Path(root), scan)
-    blocks = load_blocks(root, scan, path, write_memo=not read_only) if use_blocks else None
+    blocks = load_blocks(root, scan, path) if use_blocks else None
     r = np.asarray(x, dtype=np.float64) - face.origin
     cu, cv, half = float(r @ face.u), float(r @ face.v), cube_mm / 2.0
     return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, (cu - half, cu + half), (cv - half, cv + half),
@@ -265,7 +265,7 @@ class CropCache:
                 return c
         from cloudet.data.block_cache import load_blocks
 
-        blocks = load_blocks(root, scan, path, write_memo=not self.read_only) if self.use_blocks else None
+        blocks = load_blocks(root, scan, path) if self.use_blocks else None
         if need is not None:  # the box (with blocks: only it, they are cheap to read again; else a cube to reuse)
             lo, hi = (np.asarray(v, dtype=np.float64) for v in need)
             span = float(np.max(hi - lo)) + 10.0
@@ -302,7 +302,7 @@ class CropCache:
         from cloudet.data.block_cache import load_blocks
 
         path = scan_cloud_path(Path(root), scan)
-        blocks = load_blocks(root, scan, path, write_memo=not self.read_only) if self.use_blocks else None
+        blocks = load_blocks(root, scan, path) if self.use_blocks else None
         if blocks is None:
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))
         return read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)

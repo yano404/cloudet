@@ -21,7 +21,7 @@ from support import read_project_json
 
 @pytest.fixture(scope="module")
 def walls_with_inputs(tmp_path_factory):
-    from cloudet.app2.position_ops import edit_position, move_scans
+    from cloudet.register.position_edits import edit_position, move_scans
     from cloudet.data.store import CloudetSettings, save_settings
     from cloudet.register.overlaps import compute_edges
     from cloudet.data.markers import MarkerSet, Observation, save_markers

@@ -456,7 +456,7 @@ class ObjectsTab:
 
     def edit(self, op: str, target, value=None) -> None:
         self.win.require_editable()
-        from cloudet.app2.objects_ops import edit_objects
+        from cloudet.register.object_edits import edit_objects
 
         try:
             edit_objects(self.win.project_root, op, target, value)
@@ -597,7 +597,7 @@ class ObjectsTab:
     def mark_faces(self) -> None:
         self.win.require_editable()
         from cloudet.app2.mark_faces_dialog import MarkFacesDialog
-        from cloudet.app2.objects_ops import save_mark_assignments
+        from cloudet.register.object_edits import save_mark_assignments
         from cloudet.register.assign import assign_mark_faces
         from cloudet.data.objects import Objects, load_objects
         from cloudet.register.object_inputs_view import mark_faces

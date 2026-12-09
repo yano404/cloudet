@@ -519,11 +519,11 @@ class NewWindow(QMainWindow):
         them (both windows open one project). Called when a tab is shown and before each action that uses them;
         nothing of them is kept between actions otherwise."""
         from cloudet.data.store import load_settings
-        from cloudet.data.scans import ScanSet, load_scans
+        from cloudet.data.scans import ScanSet
 
-        from cloudet.data.position_migration import read_position_catalog
+        from cloudet.data.position_migration import load_position_catalog
 
-        scans = read_position_catalog(self.project_root, load_scans(self.project_root))
+        scans = load_position_catalog(self.project_root)
         self.scans = scans if scans is not None else ScanSet()
         self.settings = load_settings(self.project_root, warn=self.status)
         self.reload_registration()
@@ -646,7 +646,8 @@ class NewWindow(QMainWindow):
         dlg.show()
 
     def _apply_name_rules(self, before, after):
-        from cloudet.app2.objects_ops import apply_marker_rows, marker_rows
+        from cloudet.app2.objects_ops import marker_rows
+        from cloudet.register.object_edits import apply_marker_rows
         from cloudet.data.objects import Objects
         from cloudet.data.store import load_settings, save_settings_changes
 

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import FileLock
 from cloudet.data.constants import BLOCK_MM
 from cloudet.data.files import publish_generation
 from cloudet.data.formats import cache_document, load_cache
@@ -119,7 +120,7 @@ class Blocks:
         return self.read_positions(self.positions(lo, hi), offset)
 
 
-def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = True) -> Blocks | None:
+def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = False) -> Blocks | None:
     """The scan's block cache when it exists and was made from the cloud at ``path`` as it is now;
     else None. Without a header nothing is read or hashed (no file is written); with
     ``write_memo=False`` nothing is written at all (the hash memo is only read)."""
@@ -172,6 +173,18 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
                  chunk: int = 4_000_000, should_stop=None) -> Blocks | None:
     """Split the cloud at ``path`` into blocks and write the cache (two passes over the file: count,
     then place). Returns the cache, or None when ``should_stop()`` said so (nothing is left behind)."""
+    folder = blocks_dir(root, scan_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(folder / ".building.lock")
+    if not lock.acquire(wait=False):
+        return None
+    try:
+        return _build_blocks(root, scan_id, Path(path), block_mm=block_mm, chunk=chunk, should_stop=should_stop)
+    finally:
+        lock.release()
+
+
+def _build_blocks(root, scan_id, path, *, block_mm, chunk, should_stop):
     from cloudet.core.plyio import iter_ply_xyz, read_ply_count
 
     path = Path(path)

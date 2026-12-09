@@ -9,7 +9,6 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QDialog
 
-from cloudet.data.references import references_path
 from cloudet.ui.errors import UserError
 
 __all__ = ["Inputs"]
@@ -93,59 +92,17 @@ class Inputs:
     def import_polyworks(self, paths) -> None:
         self.win.require_editable()
         from cloudet.app2.polyworks_dialog import PolyWorksDialog
-        from cloudet.data.objects import now
-        from cloudet.register.reference_points import (
-            apply_polyworks_cones,
-            load_reference_points,
-            save_reference_points,
-        )
-        from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
-        from cloudet.data.scans import ScanSet, load_scans, save_scans
+        from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
 
         self.win.refresh_from_disk()
-        scans = self.win.scans
-        record = references_path(self.root)
-        before = record.read_bytes() if record.is_file() else None
-        state = load_reference_points(self.root)
-        if state.unfinished:
-            raise UserError("Finish the pending save in Edit table… before importing PolyWorks observations.")
-        from cloudet.data.markers import load_markers
-
-        proposals = propose_polyworks_mappings(paths, scans, load_markers(self.root) or ())
-        dlg = PolyWorksDialog(self.win, proposals, scans)
-        if self.win.run_dialog(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
-            return
-        current_scans = load_scans(self.root)
-        if scans != (current_scans if current_scans is not None else ScanSet()):
-            raise UserError("Scan definitions changed while previewing the import. Open Import… again.")
-        current = record.read_bytes() if record.is_file() else None
-        if current != before or load_reference_points(self.root).based_on != state.based_on:
-            raise UserError("Reference points changed while previewing the import. Open Import… again.")
-
-        mappings = dlg.mappings()
-        decisions = ["default accepted" if (before.position, before.scan_ids) == (after.position, after.scan_ids)
-                     and (not before.position_id or after.position_id == before.position_id) else "edited"
-                     for before, after in zip(proposals, mappings)]
-        new_scans, bound = apply_mappings(scans, mappings, decisions=decisions)
-        refs = apply_polyworks_cones(state.references, dlg.plan.observations, new_scans)
-        at = now()
-        for proposal, mapping, position, decision in zip(proposals, mappings, bound, decisions):
-            refs.edits.append({"at": at, "op": "assign PolyWorks file", "target": mapping.path.name,
-                               "before": {"position": proposal.position, "scans": list(proposal.scan_ids)},
-                               "after": {"position": mapping.position, "position_id": position.position_id,
-                                         "scans": list(mapping.scan_ids),
-                                         "decided_by": decision}})
-
-        if new_scans != scans:
-            save_scans(self.root, new_scans)
         try:
-            save_reference_points(self.root, refs, based_on=state.based_on)
-        except (OSError, ValueError):
-            current = record.read_bytes() if record.is_file() else None
-            # Once references.json is written, its existing recovery uses the confirmed scans.
-            if new_scans != scans and current == before and load_scans(self.root) == new_scans:
-                save_scans(self.root, scans)
-            raise
+            preview = preview_polyworks(self.root, paths)
+            dlg = PolyWorksDialog(self.win, preview.proposals, preview.scans)
+            if self.win.run_dialog(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
+                return
+            save_polyworks_import(self.root, preview, dlg.mappings(), dlg.plan.observations)
+        except (OSError, ValueError) as error:
+            raise UserError(str(error)) from error
         self.win.inputs_changed()
         self.win.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
                         (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""))

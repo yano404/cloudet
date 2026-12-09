@@ -390,8 +390,12 @@ class _Folder:
 def scan_group_files(d: Path, *, editable: bool = False) -> tuple[list[GroupFiles], dict[int, str]]:
     """Readable groups of scan folder ``d`` (its ``groups/``, by id), and the others (id -> reason)."""
     d = Path(d)
-    recover(d)
-    return scan_groups_folder(d / "groups", editable=editable)
+    if editable:
+        recover(d)
+    groups = d / "groups"
+    if not groups.is_dir() and (d / ".groups-old").is_dir():
+        groups = d / ".groups-old"
+    return scan_groups_folder(groups, editable=editable)
 
 
 def scan_groups_folder(gdir: Path, *, editable: bool = False) -> tuple[list[GroupFiles], dict[int, str]]:

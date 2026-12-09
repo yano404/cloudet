@@ -1,5 +1,6 @@
 """An advisory record of the processes that have a project open."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -33,7 +34,7 @@ class ProjectPresence:
         self.close()
         self.root = root
         machine, pid = gethostname(), os.getpid()
-        editor = FileLock(root if os.name != "nt" else root / ".cloudet-editor.lock", directory=os.name != "nt")
+        editor = _editor_lock(root)
         try:
             locked = root.is_dir() and editor.acquire(wait=False)
         except OSError:
@@ -95,3 +96,26 @@ def _remove(path):
         path.unlink(missing_ok=True)
     except OSError:
         pass  # presence is advisory, including on a read-only project
+
+
+def _editor_lock(root: Path) -> FileLock:
+    return FileLock(root if os.name != "nt" else root / ".cloudet-editor.lock", directory=os.name != "nt")
+
+
+@contextmanager
+def project_cli_writer(project: str | Path, *, enabled: bool = True):
+    """Take the same exclusive edit rights as a window for a CLI write."""
+    if not enabled:
+        yield
+        return
+    root = Path(project).resolve()
+    editor = _editor_lock(root)
+    if not editor.acquire(wait=False):
+        raise ValueError("This project is open for editing in another window or command.")
+    try:
+        from cloudet.data.project_updates import recover_project_update
+
+        recover_project_update(root)
+        yield
+    finally:
+        editor.release()

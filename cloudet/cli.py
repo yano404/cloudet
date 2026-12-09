@@ -178,6 +178,13 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 
 def _run_photogrammetry(argv: list[str]) -> int:
+    args = build_photogrammetry_parser().parse_args(argv)
+    project = Path(args.project_dir)
+    writes = args.action != "compare-centres" or bool(args.json and Path(args.json).resolve().is_relative_to(project.resolve()))
+    return _project_command(project, writes=writes, run=lambda: _photogrammetry_command(args, project))
+
+
+def _photogrammetry_command(args, project) -> int:
     from cloudet.data.store import load_settings
     from cloudet.data.photogrammetry import (
         PhotoSet,
@@ -188,8 +195,6 @@ def _run_photogrammetry(argv: list[str]) -> int:
     )
     from cloudet.register.photo_matching import match_project
 
-    args = build_photogrammetry_parser().parse_args(argv)
-    project = Path(args.project_dir)
     params = load_settings(project).registration
     try:
         if args.action == "import":
@@ -458,7 +463,27 @@ def _run_app(args: argparse.Namespace) -> int:
     return run(args.project_dir, cloud_path=args.cloud)
 
 
+def _project_command(project: Path, *, writes: bool, run) -> int:
+    """Take editing rights before a command changes project records."""
+    from cloudet.data.presence import project_cli_writer
+
+    try:
+        with project_cli_writer(project, enabled=writes):
+            return run()
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
 def _run_reduce(argv: list[str]) -> int:
+    parser = build_reduce_parser()
+    args = parser.parse_args(argv)
+    project = Path(args.project_dir)
+    writes = not (args.check or args.suggest_faces) and Path(args.output).resolve().is_relative_to(project.resolve())
+    return _project_command(project, writes=writes, run=lambda: _reduce_command(args, project, parser))
+
+
+def _reduce_command(args, project, parser) -> int:
     from cloudet.measure.reduction_session import (
         geometry_summary_path,
         load_recipe,
@@ -467,9 +492,6 @@ def _run_reduce(argv: list[str]) -> int:
         write_geometry_summary_json,
     )
 
-    parser = build_reduce_parser()
-    args = parser.parse_args(argv)
-    project = Path(args.project_dir)
     if args.check or args.suggest_faces:
         return _run_reduce_multiscan_info(project, args)
     if not args.recipe:
@@ -844,6 +866,14 @@ def _run_check_overlap(argv: list[str]) -> int:
 
 
 def _run_register(argv: list[str]) -> int:
+    args = build_register_parser().parse_args(argv)
+    project = Path(args.project_dir)
+    report_only = args.report and not (args.adjust_only or args.force or args.check or args.restore_previous)
+    writes = not report_only or Path(args.report).resolve().is_relative_to(project.resolve())
+    return _project_command(project, writes=writes, run=lambda: _register_command(args, project))
+
+
+def _register_command(args, project) -> int:
     import numpy as np
 
     from cloudet.data.store import load_settings
@@ -858,8 +888,6 @@ def _run_register(argv: list[str]) -> int:
 
     from dataclasses import replace
 
-    args = build_register_parser().parse_args(argv)
-    project = Path(args.project_dir)
     if args.restore_previous:
         from cloudet.register.run import restore_previous
 
@@ -1028,6 +1056,13 @@ def build_edge_exclusions_parser() -> argparse.ArgumentParser:
 
 
 def _run_edge_exclusions(argv: list[str]) -> int:
+    args = build_edge_exclusions_parser().parse_args(argv)
+    project = Path(args.project_dir)
+    writes = args.action != "list"
+    return _project_command(project, writes=writes, run=lambda: _edge_exclusions_command(args, project))
+
+
+def _edge_exclusions_command(args, project) -> int:
     from datetime import date as _date
 
     from cloudet.data.overlap_exclusions import (
@@ -1041,8 +1076,6 @@ def _run_edge_exclusions(argv: list[str]) -> int:
     from cloudet.register.run import edge_exclusions_in_use
     from cloudet.data.scans import load_scans
 
-    args = build_edge_exclusions_parser().parse_args(argv)
-    project = Path(args.project_dir)
     try:
         scans = load_scans(project)
         if scans is None:
@@ -1189,10 +1222,15 @@ def _write_register_report(project: Path, params, path: str, *, computed: bool =
 
 
 def _run_migrate(argv: list[str]) -> int:
-    from cloudet.data.schema import MigrationError, migrate_project
-
     args = build_migrate_parser().parse_args(argv)
     project = Path(args.project_dir)
+    writes = not args.dry_run
+    return _project_command(project, writes=writes, run=lambda: _migrate_command(args, project))
+
+
+def _migrate_command(args, project) -> int:
+    from cloudet.data.schema import MigrationError, migrate_project
+
     if not project.is_dir():
         print(f"error: project directory not found: {project}", file=sys.stderr)
         return 1
@@ -1237,13 +1275,19 @@ def build_cache_parser() -> argparse.ArgumentParser:
 
 
 def _run_cache(argv: list[str]) -> int:
+    args = build_cache_parser().parse_args(argv)
+    root = Path(args.project)
+    project = root
+    writes = True
+    return _project_command(project, writes=writes, run=lambda: _cache_command(args, root))
+
+
+def _cache_command(args, root) -> int:
     import time
 
     from cloudet.data.scan_projects import build_scan_caches
     from cloudet.data.scans import load_scans
 
-    args = build_cache_parser().parse_args(argv)
-    root = Path(args.project)
     scans = load_scans(root)
     if scans is None:
         print(f"error: {root} has no scans.json (cache works on multi-scan projects)", file=sys.stderr)

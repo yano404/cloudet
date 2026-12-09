@@ -18,7 +18,9 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.store import RegistrationParams
-from cloudet.data.files import file_digest_if_readable, read_bytes, write_atomic, write_json_atomic
+from cloudet.data.files import (
+    FileLock, file_digest_if_readable, project_reader, project_writer, read_bytes, write_atomic, write_json_atomic,
+)
 from cloudet.register.icp import IcpResult, pair_icp
 from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path
@@ -214,6 +216,11 @@ def load_edges(root: str | Path, scans: ScanSet | None = None, *,
                required_for: RegistrationParams | None = None) -> EdgeSet | None:
     """Cached edges between enabled scans (no validity check), or ``None``."""
     root = Path(root)
+    with project_reader(root):
+        return _load_edges(root, scans, required_for=required_for)
+
+
+def _load_edges(root, scans, *, required_for):
     doc = read_index(root)
     if required_for is not None and (doc is None or doc.get("params") != edge_key(required_for)):
         message = "ICP overlaps have not been computed" if doc is None else "ICP settings have changed"
@@ -244,8 +251,9 @@ def load_edges_for_browser(root: str | Path, scans: ScanSet) -> EdgeSet | None:
 
 @lru_cache(maxsize=_BROWSER_CACHE_ENTRIES)
 def _browser_records(root: Path, ids: frozenset[str], version: str) -> EdgeSet | None:
-    index = read_index(root)
-    return None if index is None else _records_for_index(root, index, ids)
+    with project_reader(root):
+        index = read_index(root)
+        return None if index is None else _records_for_index(root, index, ids)
 
 
 def _records_for_index(root: Path, doc: dict, ids: set[str] | frozenset[str]) -> EdgeSet:
@@ -279,6 +287,20 @@ def compute_edges(
     so a cancelled run keeps what it finished.
     """
     root = Path(root)
+    if not (root / "scans.json").is_file():
+        raise FileNotFoundError(f"no scans.json in {root}")
+    folder = edges_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    writer = FileLock(folder.parent / ".overlaps.lock")
+    if not writer.acquire(wait=False):
+        raise ValueError("another operation is already computing overlaps")
+    try:
+        return _compute_edges(root, params, force=force, progress=progress, cancelled=cancelled)
+    finally:
+        writer.release()
+
+
+def _compute_edges(root, params, *, force, progress, cancelled):
     params = params or RegistrationParams()
     scans = load_scans(root)
     if scans is None:
@@ -315,7 +337,8 @@ def compute_edges(
 
     edir = edges_dir(root)
     edir.mkdir(parents=True, exist_ok=True)
-    _write_index(root, out, fps, key)
+    with project_writer(root):
+        _write_index(root, out, fps, key)
     for a, b in todo:
         if cancelled is not None and cancelled():
             break
@@ -337,9 +360,11 @@ def compute_edges(
                 rec.status, rec.message = "failed", str(e)
             else:
                 rec.status, rec.result = "ok", res
-                _save_result(edir / _pair_file(a, b), res)
-        out.records[(a, b)] = rec
-        _write_index(root, out, fps, key)
+        with project_writer(root):
+            if rec.result is not None:
+                _save_result(edir / _pair_file(a, b), rec.result)
+            out.records[(a, b)] = rec
+            _write_index(root, out, fps, key)
         done += 1
     if progress:
         progress("edges done", 1.0)

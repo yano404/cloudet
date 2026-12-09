@@ -2,7 +2,9 @@
 
 from dataclasses import replace
 
-from cloudet.data.position_migration import migrate_positions, resolve_position
+from cloudet.data.files import project_writer
+from cloudet.data.position_migration import migrate_positions, position_record_paths, resolve_position
+from cloudet.data.project_updates import project_update
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
 from cloudet.data.scans import DevicePosition, ScanSet, load_scans, position_event, save_scans
@@ -26,6 +28,12 @@ def cone_files(markers, scans):
 
 
 def edit_position(root, pid, name):
+    """Save a change to the position catalog."""
+    with project_writer(root):
+        return _edit_position(root, pid, name)
+
+
+def _edit_position(root, pid, name):
     migrate_positions(root)
     loaded = load_scans(root)
     scans = loaded if loaded is not None else ScanSet()
@@ -41,6 +49,12 @@ def edit_position(root, pid, name):
 
 
 def move_scans(root, pid, ids, *, replace_members=False):
+    """Save the scan memberships chosen for a position."""
+    with project_writer(root):
+        return _move_scans(root, pid, ids, replace_members=replace_members)
+
+
+def _move_scans(root, pid, ids, *, replace_members=False):
     migrate_positions(root)
     scans = load_scans(root)
     moved = [s for s in scans if (s.id in ids and s.position_key != pid)
@@ -57,6 +71,12 @@ def move_scans(root, pid, ids, *, replace_members=False):
 
 
 def move_cone_file(root, old, filename, pid):
+    """Save the cone assignment and the position history together."""
+    with project_update(root, position_record_paths(root)):
+        return _move_cone_file(root, old, filename, pid)
+
+
+def _move_cone_file(root, old, filename, pid):
     migrate_positions(root)
     scans = load_scans(root)
     state = load_reference_points(root)

@@ -216,6 +216,13 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
     accepted edges (``edges`` defaults to the cached ones), without the scans in ``exclude``
     and without the overlaps of ``exclude_edges`` (:class:`EdgeExclusion`; None: the project's record,
     ``registration/excluded_edges.json``)."""
+    from cloudet.data.files import project_reader
+
+    with project_reader(root):
+        return _read_adjustment_inputs(root, params, edges, exclude, exclude_edges, require_overlaps)
+
+
+def _read_adjustment_inputs(root, params, edges, exclude, exclude_edges, require_overlaps):
     root = Path(root)
     exclusions = tuple(load_edge_exclusions(root) if exclude_edges is None else exclude_edges)
     scans = load_scans(root)

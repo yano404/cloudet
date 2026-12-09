@@ -42,6 +42,7 @@ from pathlib import Path
 import numpy as np
 
 import cloudet
+from cloudet.data.files import project_writer
 from cloudet.data.constants import (
     FACE_GAP_BLOCK_MM,
     FACE_GAP_SURFACE_SIGMA_MM,
@@ -292,30 +293,35 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
     is kept. Returns what was written."""
     from dataclasses import fields, replace
 
-    now = load_settings(project_dir, warn=warn)
-    path = Path(project_dir) / "settings.json"
-    document = None
-    if sections is not None:
-        document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
-    out = {}
-    for sec in SETTINGS_SECTIONS:
-        b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
-        changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
-        if sections is not None and sec not in sections:
-            changed = {}
-        if sec == "registration":
-            out[sec] = with_registration_changes(n, changed) if changed else n
+    with project_writer(project_dir):
+        now = load_settings(project_dir, warn=warn)
+        path = Path(project_dir) / "settings.json"
+        document = None
+        if sections is not None:
+            document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
+        out = {}
+        for sec in SETTINGS_SECTIONS:
+            b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
+            changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
+            if sections is not None and sec not in sections:
+                changed = {}
+            for name, value in changed.items():
+                latest = getattr(n, name, None)
+                if latest != getattr(b, name, None) and latest != value:
+                    raise ValueError(f"Settings changed while editing {sec}.{name}. Read them again before saving.")
+            if sec == "registration":
+                out[sec] = with_registration_changes(n, changed) if changed else n
+            else:
+                out[sec] = replace(n, **changed) if changed else n
+            if document is not None and changed:
+                serialized = asdict(out[sec])
+                document.setdefault(sec, {}).update({key: serialized[key] for key in changed})
+        merged = CloudetSettings(**out)
+        if document is None:
+            save_settings(project_dir, merged)
         else:
-            out[sec] = replace(n, **changed) if changed else n
-        if document is not None and changed:
-            serialized = asdict(out[sec])
-            document.setdefault(sec, {}).update({key: serialized[key] for key in changed})
-    merged = CloudetSettings(**out)
-    if document is None:
-        save_settings(project_dir, merged)
-    else:
-        _write_settings_document(path, document)
-    return merged
+            _write_settings_document(path, document)
+        return merged
 
 
 def save_settings_sections(project_dir: str | Path, settings: CloudetSettings, sections, warn=print) -> Path:
@@ -323,8 +329,9 @@ def save_settings_sections(project_dir: str | Path, settings: CloudetSettings, s
     sections stay as the file has them (another window may have saved them)."""
     from dataclasses import replace
 
-    now = load_settings(project_dir, warn=warn)
-    return save_settings(project_dir, replace(now, **{sec: getattr(settings, sec) for sec in sections}))
+    with project_writer(project_dir):
+        now = load_settings(project_dir, warn=warn)
+        return save_settings(project_dir, replace(now, **{sec: getattr(settings, sec) for sec in sections}))
 
 
 def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
