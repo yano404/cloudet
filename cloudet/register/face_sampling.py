@@ -33,7 +33,7 @@ def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) ->
     return planar[pos] & (np.abs(normal[pos] @ n) >= np.cos(np.radians(max_angle_deg)))
 
 
-def _local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float, *,
+def local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float, *,
                             local_mm: float = PLANE_NORMAL_CELL_MM, min_points: int = PLANE_NORMAL_MIN_POINTS,
                             max_rms_mm: float = PLANE_NORMAL_RMS_MM) -> np.ndarray:
     """:func:`local_normals_exact` (overlap's local planes: per 10 mm voxel the plane of it and its
@@ -84,7 +84,7 @@ def _range_grid(face) -> tuple[np.ndarray, int, int]:
     return grid, i0, j0
 
 
-def _bin_medians_dense(pos: np.ndarray, h: np.ndarray, n_bins: int, min_points: int) -> np.ndarray:
+def bin_medians_dense(pos: np.ndarray, h: np.ndarray, n_bins: int, min_points: int) -> np.ndarray:
     """Per bin (``pos``: each point's bin, 0 … n_bins − 1): the median of h over its points (nan with fewer
     than ``min_points``), sorted by a radix sort when the bins fit 16 bits."""
     out = np.full(n_bins, np.nan)
@@ -221,7 +221,7 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
     off = 1 << 20  # the range: the distinct (i, j), by one int64 key (np.unique(axis=0) sorts rows: seconds)
     keys, pos = np.unique((i + off) << 32 | (j + off), return_inverse=True)
     foot = np.c_[(keys >> 32) - off, (keys & 0xFFFFFFFF) - off]
-    h = _bin_medians_dense(pos.ravel(), uvh[:, 2], len(keys), min_points)
+    h = bin_medians_dense(pos.ravel(), uvh[:, 2], len(keys), min_points)
     beyond = False
     if crop_centre is not None:
         beyond = bool(np.any(np.abs(F - np.asarray(crop_centre, dtype=np.float64)) >= cube_mm / 2.0 - EDGE_MM))
@@ -303,7 +303,7 @@ def _reframe(uvh: np.ndarray, src: Face, dst: Face) -> np.ndarray:
     return np.c_[r @ dst.u, r @ dst.v, r @ dst.n]
 
 
-def _in_frame(region: Region, src: Face, dst: Face) -> Region:
+def region_in_face_frame(region: Region, src: Face, dst: Face) -> Region:
     return Region(region.scan, _reframe(region.uvh, src, dst), region.index, region.mad_um, region.angle_deg,
                   region.seed_h_mm)
 
@@ -398,7 +398,7 @@ def scan_heights(face: Face, uvh: np.ndarray, min_points: int = MIN_POINTS) -> n
     """A scan's height per range bin: the median of its points' h (nan with fewer than ``min_points``)."""
     pos = _positions(face, uvh)
     keep = pos >= 0
-    return _bin_medians_dense(pos[keep], uvh[keep, 2], len(face.bins_i), min_points)
+    return bin_medians_dense(pos[keep], uvh[keep, 2], len(face.bins_i), min_points)
 
 
 def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
@@ -424,7 +424,7 @@ def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_m
     P, idx, uvh, pos = P[inside], idx[inside], uvh[inside], pos[inside]
     # the local planes in voxels laid along the face (u, v, h), not the frame's axes: which points are
     # kept depends on the face alone, whatever frame the registration is in (v2.3 C)
-    keep = _local_normals_ok_dense(uvh, np.array([0.0, 0.0, 1.0]), max_angle_deg)
+    keep = local_normals_ok_dense(uvh, np.array([0.0, 0.0, 1.0]), max_angle_deg)
     if with_bins:
         return uvh[keep], idx[keep], pos[keep]
     return uvh[keep], idx[keep]
@@ -435,7 +435,7 @@ def _bins_of(face: Face, uvh: np.ndarray, min_points: int, pos: np.ndarray | Non
         grid, i0, j0 = _range_grid(face)
         pos = grid[np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0,
                    np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64) - j0]
-    return _bin_medians_dense(pos, uvh[:, 2], len(face.bins_i), min_points)
+    return bin_medians_dense(pos, uvh[:, 2], len(face.bins_i), min_points)
 
 
 def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:

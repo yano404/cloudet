@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.group_files import read_group
@@ -40,6 +41,33 @@ def test_restores_the_original_group_points(tmp_path):
     group = read_group(restored, 0)
     np.testing.assert_array_equal(read_ply_xyz(group.ply), points)
     np.testing.assert_array_equal(np.load(group.indices), indices)
+
+
+def test_restore_can_retry_a_failed_publication(tmp_path, monkeypatch):
+    from cloudet.data import record_backups
+
+    path = save_group(tmp_path / "project", 0, "plane", np.eye(3), np.arange(3), None, None)
+    path.write_text(json.dumps(read_project_json(path)))
+    save_group(tmp_path / "project", 0, "plane", np.eye(3) + 1, np.arange(3) + 1, None, None)
+    (backup,) = path.parent.glob("group_000.v*.bak.json")
+    target = tmp_path / "restored" / path.name
+    original = record_backups.write_atomic
+    published = []
+
+    def fail_on_record(dest, write, **options):
+        if dest == target:
+            raise OSError("publication stopped")
+        published.append(original(dest, write, **options))
+        return published[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(record_backups, "write_atomic", fail_on_record)
+        with pytest.raises(OSError, match="publication stopped"):
+            restore_record_backup(backup, target)
+
+    assert published and all(not path.exists() for path in published)
+    restore_record_backup(backup, target)
+    np.testing.assert_array_equal(read_ply_xyz(read_group(target.parent, 0).ply), np.eye(3))
 
 
 def test_imports_cones_with_a_previous_position_name(tmp_path):

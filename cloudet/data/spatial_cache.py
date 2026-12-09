@@ -279,7 +279,6 @@ def load_display_xyz(
     max_points: int,
     backend: str,
     seed: int = 0,
-    write_metadata: bool = True,
 ) -> np.ndarray | None:
     """Return cached display XYZ if the fingerprint matches; otherwise ``None``."""
     try:
@@ -290,7 +289,7 @@ def load_display_xyz(
             max_points=max_points,
             backend=backend,
             seed=seed,
-            memo_dir=_memo_dir(project_dir) if write_metadata else None,
+            memo_dir=_memo_dir(project_dir),
         )
         directory = display_cache_path(
             project_dir,

@@ -258,7 +258,7 @@ def test_mark_3d_gear_applies_only_point_sizes(mark_window, qapp):
     settings.s_ptsize.setValue(old_size + .5)
     qapp.processEvents()
     assert host.settings.detection == old_detection
-    assert host.settings.view.base_point_size == settings._read_form_view().base_point_size == old_size + .5
+    assert host.settings.view.base_point_size == settings.read_view_form().base_point_size == old_size + .5
     mark_window.set_workspace("register")
     assert not settings.plot_settings.popup.isVisible()
 

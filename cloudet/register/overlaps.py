@@ -22,7 +22,6 @@ from cloudet.core.plyio import read_ply_xyz, validate_xyz
 from cloudet.data.store import RegistrationParams
 from cloudet.data.files import (
     FileLock,
-    file_digest_if_readable,
     project_reader,
     project_writer,
     read_bytes,
@@ -252,10 +251,15 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
 def load_edges_for_browser(root: str | Path, scans: ScanSet) -> EdgeSet | None:
     """Reuse the loaded rows until the index or the enabled scans change."""
     root = Path(root).resolve()
-    version = file_digest_if_readable(edges_dir(root) / "index.json")
-    if version is None:
-        return load_edges(root, scans)
-    return _browser_records(root, frozenset(scan.id for scan in scans.enabled()), version)
+    path = edges_dir(root) / "index.json"
+    with project_reader(root):
+        try:
+            contents = read_bytes(path)
+        except FileNotFoundError:
+            return load_edges(root, scans)
+        except OSError:
+            return None
+        return _browser_records(root, frozenset(scan.id for scan in scans.enabled()), contents)
 
 
 def overlap_settings_changed(root: str | Path, params: RegistrationParams) -> bool:
@@ -265,10 +269,12 @@ def overlap_settings_changed(root: str | Path, params: RegistrationParams) -> bo
 
 
 @lru_cache(maxsize=_BROWSER_CACHE_ENTRIES)
-def _browser_records(root: Path, ids: frozenset[str], version: str) -> EdgeSet | None:
-    with project_reader(root):
-        index = read_index(root)
-        return None if index is None else _records_for_index(root, index, ids)
+def _browser_records(root: Path, ids: frozenset[str], contents: bytes) -> EdgeSet | None:
+    try:
+        index = load_payload(edges_dir(root) / "index.json", EDGES, contents=contents)
+    except (OSError, ValueError):
+        return None
+    return _records_for_index(root, index, ids)
 
 
 def _records_for_index(root: Path, doc: dict, ids: set[str] | frozenset[str]) -> EdgeSet:

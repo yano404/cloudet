@@ -1,8 +1,4 @@
-"""R3 (12-02): may this ICP overlap be used? First, where the ICP looks: its points (found again from its result)
-coloured by the face they lie on, drawn over the two scans; then, for a face chosen, the old window's Review of
-that face (:func:`cloudet.registration.face_gap.face_gap_project`: the heights from the scans' common plane, a section
-with each scan's points and moving median, each scan's d and 1σ), the two scans placed by the joint solution or by
-this overlap's ICP alone. No Qt here; nothing written (the clouds read through read-only caches)."""
+"""Find overlap surfaces and calculate Review in a specified placement."""
 
 from __future__ import annotations
 
@@ -14,28 +10,7 @@ import numpy as np
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.constants import REVIEW_BAND_MM
 
-__all__ = ["FACE_COLOURS", "FaceD", "OverlapLook", "cylinder_review", "face_colour", "face_d_key", "face_key",
-           "face_review", "look_at_overlap"]
-
-
 from cloudet.register.cylinder_surface import cylinder_review
-from cloudet.register.overlap_residuals import FaceD, face_d_key, faces_d
-
-FACE_COLOURS = ("#e11d48", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d",
-                "#9333ea", "#0d9488", "#ea580c", "#4f46e5")  # face A, B, C, … (the faces shown only)
-UNFACED = "#9ca3af"  # the ICP's points on no face shown
-
-
-def face_colour(k: int) -> str:
-    """Face k's colour: distinct for every face shown (12 set ones, then hues spread out)."""
-    if k < len(FACE_COLOURS):
-        return FACE_COLOURS[k]
-    import colorsys
-
-    h = (k * 0.618034) % 1.0
-    r, g, b = colorsys.hsv_to_rgb(h, 0.75, 0.8)
-    return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
-
 
 @dataclass
 class OverlapLook:

@@ -361,7 +361,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         _close_without_retry(win)
 
     started = []
-    monkeypatch.setattr(NewWindow, "_start", lambda _win, name, _fn, _done: started.append(name))
+    monkeypatch.setattr(NewWindow, "_start", lambda _win, name, _fn, _done, **_inputs: started.append(name))
     reopened = NewWindow(win.project_root)
     monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
     try:
@@ -439,24 +439,19 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
 
 
 def test_finished_register_job_is_applied_after_mark_stops_pumping(mark_window, qapp):
-    from time import monotonic, sleep
-
     win = mark_window
     host = win.mark_host
     calls = []
-    host.pumping = 1
-    try:
-        assert not win.guard(lambda: calls.append("unexpected"))
+    with win.mark_command():
+        host.pumping = 1
+        try:
+            assert not win.guard(lambda: calls.append("unexpected"))
+        finally:
+            host.pumping = 0
         win.start_job("test", lambda _cancelled: "complete", calls.append)
         win.jobs["test"].wait()
         qapp.processEvents()
         assert calls == [] and "test" in win.jobs
-    finally:
-        host.pumping = 0
-    deadline = monotonic() + 2
-    while not calls and monotonic() < deadline:
-        qapp.processEvents()
-        sleep(0.01)
     assert calls == ["complete"] and "test" not in win.jobs
 
 

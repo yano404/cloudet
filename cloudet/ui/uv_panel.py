@@ -33,7 +33,7 @@ from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.plane_labels import plane_id_token, plane_label
-from cloudet.ui.uv_data import cylinder_uv_data, plane_uv_data, residual_hist_from_r
+from cloudet.mark.face_maps import cylinder_uv_data, plane_uv_data, residual_hist_from_r
 from cloudet.ui.uv_plot import UVSelectViewBox, rdbu_r_colormap
 from cloudet.ui.widgets import UI_STYLE, make_collapsible_card
 

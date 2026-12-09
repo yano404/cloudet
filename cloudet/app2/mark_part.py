@@ -474,6 +474,24 @@ class MarkWorkspace(WorkspacePanel):
 
 
 class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
+    @property
+    def model(self):
+        return self.outer.project_state.mark
+
+    @model.setter
+    def model(self, value):
+        self.outer.project_state.bind_mark(value)
+
+    def guard(self, fn, *, busy=True):
+        """Keep completed background results outside the current Mark edit."""
+        with self.outer.mark_command():
+            return super().guard(fn, busy=busy)
+
+    def pump(self):
+        """Keep callbacks deferred until the delivered events have finished."""
+        with self.outer.mark_command():
+            return super().pump()
+
     def add_cloud_at_startup(self, path: Path) -> None:
         self.scans_panel.open_startup_cloud(path)
 

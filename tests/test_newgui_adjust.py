@@ -881,7 +881,7 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
 def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeypatch):
     import numpy as np
 
-    from cloudet.app2 import overlap_review
+    from cloudet.register import overlap_review
     from cloudet.register import face_gap
 
     w = adjusted
@@ -1008,7 +1008,8 @@ def test_a_cylinder_grows_as_one_face_and_is_told_from_a_plane():
 
 
 def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(adjusted, qapp, tmp_path):
-    from cloudet.app2.overlap_review import OverlapLook, cylinder_review
+    from cloudet.register.cylinder_surface import cylinder_review
+    from cloudet.register.overlap_review import OverlapLook
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.data.scans import Scan, ScanSet, save_scans
     from cloudet.register.overlap_faces import overlap_faces
@@ -1050,7 +1051,7 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
 
 
 def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(adjusted, qapp, monkeypatch):
-    from cloudet.app2 import overlap_review
+    from cloudet.register import overlap_review
     from cloudet.data.store import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
 
@@ -1143,7 +1144,8 @@ def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
     """The cylinder's Review in the registered frame: the same d and (u, v) → points moved with the scans."""
     from scipy.spatial.transform import Rotation
 
-    from cloudet.app2.overlap_review import OverlapLook, cylinder_review
+    from cloudet.register.cylinder_surface import cylinder_review
+    from cloudet.register.overlap_review import OverlapLook
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.data.scans import Scan, ScanSet, save_scans
     from cloudet.register.overlap_faces import overlap_faces
@@ -1291,13 +1293,15 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
 
     from PySide6.QtCore import Qt
 
-    from cloudet.app2 import overlap_review
+    from cloudet.register import overlap_review
 
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
-    real_d, real_look = overlap_review.faces_d, overlap_review.look_at_overlap
-    monkeypatch.setattr(overlap_review, "faces_d", lambda *a, **k: (_time.sleep(0.4), real_d(*a, **k))[1])
+    from cloudet.register import overlap_residuals
+
+    real_d, real_look = overlap_residuals.faces_d, overlap_review.look_at_overlap
+    monkeypatch.setattr(overlap_residuals, "faces_d", lambda *a, **k: (_time.sleep(0.4), real_d(*a, **k))[1])
     keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentItem(st.items[keys[0]])
     _wait(qapp, lambda: st.look_result is not None and "faced" in w.jobs)
@@ -1363,7 +1367,7 @@ def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and
 
 
 def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
-    from cloudet.app2.overlap_review import FaceD
+    from cloudet.register.overlap_residuals import FaceD
     from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
 
     w = adjusted

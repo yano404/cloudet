@@ -17,7 +17,7 @@ from cloudet.data.schema import (
     plane_to_json,
 )
 from cloudet.data.group_files import GroupFiles, recover, scan_group_docs, warn_unreadable
-from cloudet.data.group_storage import (_group_files)
+from cloudet.data.group_storage import group_files_for_id
 
 
 @dataclass(frozen=True)
@@ -55,7 +55,7 @@ class FittedCircle:
 
 def load_group_doc(project_dir: str | Path, group_id: int) -> dict | None:
     """The document of group ``group_id`` (None if there is none; raises when it is unreadable)."""
-    files = _group_files(project_dir, group_id)
+    files = group_files_for_id(project_dir, group_id)
     return None if files is None else files.doc
 
 
@@ -88,7 +88,7 @@ def load_group_fit(
     (the caller marks the whole group unreadable). ``files``: the group as
     already read (its json is not read again).
     """
-    files = files if files is not None else _group_files(project_dir, group_id)
+    files = files if files is not None else group_files_for_id(project_dir, group_id)
     if files is None:
         return None
     fit = files.doc.get("fit")

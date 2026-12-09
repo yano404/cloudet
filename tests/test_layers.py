@@ -59,11 +59,12 @@ def test_calculation_modules_have_distinct_names():
 
 def test_the_command_line_opens_the_window_only_when_asked():
     """cloudet.cli imports the GUI lazily (cloudet.app2, inside the command that opens it)."""
-    tree = ast.parse((ROOT / "cli.py").read_text(encoding="utf-8"))
-    top = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
-    names = [a.name for n in top if isinstance(n, ast.Import) for a in n.names]
-    names += [n.module for n in top if isinstance(n, ast.ImportFrom) and n.module]
-    assert not [m for m in names if m.startswith(("cloudet.ui", "cloudet.app2") + GUI)], names
+    for path in sorted(ROOT.glob("cli*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+        names = [alias.name for node in top if isinstance(node, ast.Import) for alias in node.names]
+        names += [node.module for node in top if isinstance(node, ast.ImportFrom) and node.module]
+        assert not [name for name in names if name.startswith(("cloudet.ui", "cloudet.app2") + GUI)], path.name
 
 
 # Public names cloudet itself does not use, each with its reason. Do not add to this without one.

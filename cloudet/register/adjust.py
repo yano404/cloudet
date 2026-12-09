@@ -93,7 +93,7 @@ from cloudet.register.adjustment_diagnostics import (
     PhotoResult,
     ScanDiagnostics,
 )
-from cloudet.register.adjustment_solver import _solve
+from cloudet.register.adjustment_solver import solve_adjustment
 from cloudet.register.adjustment_types import (
     PairEdge,
     PhotoObservations,
@@ -215,7 +215,7 @@ def adjust(
                            position_of=position_of, cone_shift_columns=shift_columns,
                            cone_shifts={p: np.zeros(3) for p in shift_columns})
     try:
-        iterations, pose_converged, stats, Ninv, vce_status = _solve(
+        iterations, pose_converged, stats, Ninv, vce_status = solve_adjustment(
             observations, sol, class_keys, held, variance_components=variance_components,
             max_iterations=max_iterations, tol=tol, names=(free, marker_names, extra_names),
             vce_rounds=60 if shift_columns else 20, vce_tol=1e-6 if shift_columns else 1e-3)

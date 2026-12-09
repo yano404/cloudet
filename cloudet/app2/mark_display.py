@@ -5,7 +5,7 @@ from dataclasses import fields, replace
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton
 
 from cloudet.app2.plot_settings import PlotSettings
-from cloudet.data.store import CloudetSettings, load_settings, save_settings_changes
+from cloudet.data.store import CloudetSettings, save_settings_changes
 from cloudet.ui.settings_panel import SettingsPanel, decimal_spin_box
 
 MARK_SETTINGS_HELP = """
@@ -31,15 +31,17 @@ class MarkDisplay(SettingsPanel):
     def __init__(self, win):
         super().__init__(win)
         self.applied_form = None
+        self.applied_settings = None
         self.applying = None
 
     def build_tab(self):
         tab = super().build_tab()
         self.applied_form = self._form()
+        self.applied_settings = replace(self.win.settings)
         return tab
 
-    def _detection_form_rows(self):
-        card, form = super()._detection_form_rows()
+    def detection_form(self):
+        card, form = super().detection_form()
         tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
         self.sticker_centre_warning = decimal_spin_box(self.win.settings.markers.centre_warning_mm, dec=2, tip_text=tip)
         label = self._settings_label("Warn when the two sticker centres differ by more than", tip)
@@ -49,8 +51,8 @@ class MarkDisplay(SettingsPanel):
         form.addRow(label, self.sticker_centre_warning)
         return card, form
 
-    def _build_settings_help(self, layout):
-        super()._build_settings_help(layout)
+    def build_settings_help(self, layout):
+        super().build_settings_help(layout)
         self.win.settings_help_label.setText(MARK_SETTINGS_HELP)
 
     def _build_settings_buttons(self, layout):
@@ -70,7 +72,7 @@ class MarkDisplay(SettingsPanel):
 
     def _form(self):
         markers = replace(self.win.settings.markers, centre_warning_mm=self.sticker_centre_warning.value())
-        return super()._read_form_detection(), super()._read_form_view(), markers
+        return super().read_detection_form(), super().read_view_form(), markers
 
     def changed_fields(self):
         if self.applied_form is None:
@@ -83,6 +85,7 @@ class MarkDisplay(SettingsPanel):
         super().write_form()
         self.sticker_centre_warning.setValue(self.win.settings.markers.centre_warning_mm)
         self.applied_form = self._form()
+        self.applied_settings = replace(self.win.settings)
         self.win.set_settings_dirty(False)
 
     def restore(self):
@@ -96,17 +99,17 @@ class MarkDisplay(SettingsPanel):
             self.win.settings = settings
         self.win.set_settings_dirty(True)
 
-    def _read_form_detection(self):
-        return super()._read_form_detection() if self.applying is None else self.applying.detection
+    def read_detection_form(self):
+        return super().read_detection_form() if self.applying is None else self.applying.detection
 
-    def _read_form_view(self):
-        return super()._read_form_view() if self.applying is None else self.applying.view
+    def read_view_form(self):
+        return super().read_view_form() if self.applying is None else self.applying.view
 
     def apply(self):
         self.win.status_now("Applying Mark settings …")
         detection, view, markers = self.changed_fields()
         root = self.win.project_root or self.win.project_dir
-        current = load_settings(root, warn=self.win.status)
+        current = self.applied_settings
         after = replace(current, detection=replace(current.detection, **detection),
                         view=replace(current.view, **view), markers=replace(current.markers, **markers))
         self.applying = save_settings_changes(root, current, after, warn=self.win.status,
@@ -114,6 +117,7 @@ class MarkDisplay(SettingsPanel):
         try:
             summary = super().apply()
             self.win.settings.markers = self.applying.markers
+            self.win.outer.project_state.update(settings=self.applying)
             if markers:
                 self.win.scans_panel.refresh_marker_rows(reload_disk=False, clouds=False)
                 old = current.markers.centre_warning_mm

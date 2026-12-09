@@ -1,0 +1,108 @@
+"""The project, its active document, and the selections used by workspaces."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.data.input_versions import input_versions
+from cloudet.data.scans import ScanSet
+from cloudet.data.settings import CloudetSettings
+
+
+@dataclass(frozen=True)
+class ProjectView:
+    """Values read together for the open project."""
+
+    root: Path | None = None
+    settings: CloudetSettings = field(default_factory=CloudetSettings)
+    scans: ScanSet = field(default_factory=ScanSet)
+    registration: dict | None = None
+    transforms: dict[str, np.ndarray] = field(default_factory=dict)
+    solution: str | None = None
+    pending: tuple | None = None
+    visible_scans: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class WorkInputs:
+    """Identify a request by the project, input revisions, and what it computes."""
+
+    project: int
+    purpose: str
+    selection: tuple
+    versions: tuple
+
+
+class ProjectState:
+    """Publish one project's current view and hold the Mark editing session."""
+
+    def __init__(self):
+        self.view = ProjectView()
+        self.mark = None
+        self.selections: dict[str, tuple] = {}
+        self._opening = 0
+        self._requests: dict[str, WorkInputs] = {}
+        self._listeners: list[Callable[[frozenset[str]], None]] = []
+        self._unsubscribe_mark = None
+
+    def subscribe(self, listen: Callable[[frozenset[str]], None]) -> Callable[[], None]:
+        """Listen for the names of the changed parts of the project."""
+        self._listeners.append(listen)
+        return lambda: self._listeners.remove(listen)
+
+    def open(self, root: Path | None) -> None:
+        """Replace the view and invalidate requests from the previous project."""
+        self._opening += 1
+        self.view = ProjectView(root=root)
+        self.selections.clear()
+        self._requests.clear()
+        self.bind_mark(None)
+        self._notify("project")
+
+    def update(self, **values) -> None:
+        """Publish related changes together before notifying listeners."""
+        self.view = replace(self.view, **values)
+        self._notify(*values)
+
+    def bind_mark(self, session) -> None:
+        """Attach the editing session, which retains ownership of its group edits."""
+        if self._unsubscribe_mark is not None:
+            self._unsubscribe_mark()
+        self.mark = session
+        self._unsubscribe_mark = None if session is None else session.subscribe(lambda _: self._notify("mark"))
+        self._notify("mark")
+
+    def select(self, area: str, value: tuple | None) -> None:
+        """Keep the selection key used by a workspace's current operation."""
+        if value == self.selections.get(area):
+            return
+        if value is None:
+            self.selections.pop(area, None)
+        else:
+            self.selections[area] = value
+        self._notify(area)
+
+    def registration_versions(self) -> tuple:
+        """Identify current registration inputs without loading pair payloads."""
+        versions = input_versions(self.view.root, index_only=True)
+        return tuple(sorted((name, revision.get("sha256"), revision.get("error"))
+                            for name, revision in versions.items() if name != "settings"))
+
+    def request(self, purpose: str, selection: tuple = (), versions: tuple = ()) -> WorkInputs:
+        """Record a work request independent of a widget or a thread."""
+        work = WorkInputs(self._opening, purpose, selection, versions)
+        self._requests[purpose] = work
+        return work
+
+    def accepts(self, request: WorkInputs) -> bool:
+        """Whether the request is still wanted for the open project."""
+        return request == self._requests.get(request.purpose)
+
+    def _notify(self, *parts: str) -> None:
+        changed = frozenset(parts)
+        for listener in tuple(self._listeners):
+            listener(changed)

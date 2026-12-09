@@ -6,7 +6,8 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from cloudet.data.files import file_digest, publish_generation, read_json, write_atomic, write_json_atomic
+from cloudet.data.files import file_digest, project_writer, publish_generation, read_json, write_atomic, write_json_atomic
+from cloudet.data.project_updates import project_update, recover_project_update
 
 _INDEX = "attachments.json"
 
@@ -52,10 +53,12 @@ def restore_record_backup(backup: Path, target: Path) -> None:
             raise ValueError(f"invalid backup attachment: {relative}")
         copies.append((source, dest))
     copies.append((backup, target))
-    for _, dest in copies:
-        if dest.exists():
-            raise FileExistsError(dest)
-    for source, dest in copies:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with source.open("rb") as stored, dest.open("xb") as output:
-            shutil.copyfileobj(stored, output)
+    with project_writer(target.parent):
+        recover_project_update(target.parent)
+        for _, dest in copies:
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(dest)
+        with project_update(target.parent, tuple(dest for _, dest in copies)):
+            for source, dest in copies:
+                with source.open("rb") as stored:
+                    write_atomic(dest, lambda output: shutil.copyfileobj(stored, output), sync=True)

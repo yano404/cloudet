@@ -94,10 +94,10 @@ class AppCommonMixin(WindowState):
         self._update_source_meta()
 
     def _build_shortcuts(self):
-        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel._save_all))
-        QShortcut(QKeySequence("F"), self, self._unless_register(lambda: self.guard(self.groups_panel._fit_active)))
+        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel.save_all_groups))
+        QShortcut(QKeySequence("F"), self, self._unless_register(lambda: self.guard(self.groups_panel.fit_active_group)))
         QShortcut(QKeySequence("Backspace"), self,
-                  self._unless_register(lambda: self.guard(self.groups_panel._delete_active)))
+                  self._unless_register(lambda: self.guard(self.groups_panel.delete_active_selection)))
         rd_del = QShortcut(QKeySequence("Delete"), self.rd_tree)
         rd_del.setContext(Qt.WidgetWithChildrenShortcut)
         rd_del.activated.connect(
@@ -120,17 +120,17 @@ class AppCommonMixin(WindowState):
             self.plotter.add_key_event(
                 keysym,
                 lambda d=delta: self.guard(lambda: self.review_panel.cycle(d), busy=False) if self.review_panel.active()
-                else self.guard(lambda: self.groups_panel._cycle_pick_depth(d)),
+                else self.guard(lambda: self.groups_panel.cycle_pick_depth(d)),
             )
         # Escape clears an in-progress cylinder 3-point seed (VTK has focus).
         self.plotter.add_key_event(
             "Escape",
-            lambda: self.guard(self.groups_panel._clear_cylinder_seeds, busy=False),
+            lambda: self.guard(self.groups_panel.clear_cylinder_seeds, busy=False),
         )
         QShortcut(
             QKeySequence(Qt.Key_Escape),
             self,
-            lambda: self.guard(self.groups_panel._clear_cylinder_seeds, busy=False),
+            lambda: self.guard(self.groups_panel.clear_cylinder_seeds, busy=False),
         )
 
     def _unless_register(self, fn):
@@ -409,7 +409,7 @@ class AppCommonMixin(WindowState):
         has_groups = bool(self.groups)
         has_cloud = len(self.full_points) > 0
         active = self.active_group() is not None
-        selected = len(self.groups_panel._selected_group_ids()) if self.tree is not None else 0
+        selected = len(self.groups_panel.selected_group_ids()) if self.tree is not None else 0
         self.fit_btn.setEnabled(active and has_cloud)
         self.fit_all_btn.setEnabled(has_groups and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)

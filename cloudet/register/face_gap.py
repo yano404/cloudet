@@ -39,13 +39,12 @@ __all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "co
 
 
 from cloudet.register.face_comparison import Gap, compare_scans, gap_summary, spread_per_bin
-from cloudet.register.face_crops import Crop, CropCache, read_crop, read_pick_slab, read_slab
+from cloudet.register.face_crops import Crop, CropCache, read_pick_slab, read_slab
 from cloudet.register.face_descriptions import (
     height_words,
     words,
 )
 from cloudet.register.face_plot import (
-    _draw_section,
     default_colour,
     legend_entries,
     legend_rows,
@@ -55,9 +54,7 @@ from cloudet.register.face_sampling import (
     Face,
     Region,
     RegionRefused,
-    _bin_medians_dense,
-    _in_frame,
-    _local_normals_ok_dense,
+    region_in_face_frame,
     band_points,
     common_face,
     datum_words,
@@ -128,7 +125,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
     import time
     from concurrent.futures import ThreadPoolExecutor
 
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.pose_files import project_pose
 
     root = Path(root)
@@ -165,7 +162,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
         regions, refused = {}, {}
     else:
         base = face.base if face.base is not None else face
-        regions = {s: _in_frame(r, face, base) for s, r in face.regions.items()}  # kept in base's u, v, h
+        regions = {s: region_in_face_frame(r, face, base) for s, r in face.regions.items()}  # kept in base's u, v, h
         refused = dict(face.refused)
     shown = set(others)
     regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
@@ -219,7 +216,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
             for k, (s, fut) in enumerate(picks.items(), 1):
                 say(f"picking the face on the other scans (round {rounds}, {k}/{len(picks)}) ...")
                 try:
-                    regions[s] = _in_frame(fut.result(), cur, base)
+                    regions[s] = region_in_face_frame(fut.result(), cur, base)
                     refused.pop(s, None)
                     joined.append(s)
                 except RegionRefused as e:

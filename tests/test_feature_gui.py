@@ -508,12 +508,12 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
     """Detect finds the stickers; their centres come from the same rim fit as
     Fit marker, started at Detect's centre. One that moves more than the
     limit (it landed on another edge) is not stored: fit it by hand."""
-    from cloudet.mark import stickers
+    from cloudet.mark import sticker_measurements
 
     w = _window(qapp, [(-25.0, -20.0, 0.31), (25.0, 18.0, 0.3)], [0, 0, 1])
     w.feature_panel._detect_features()
     first, second = w.feature_panel._feat_candidates
-    real = stickers.rim_fit_finish
+    real = sticker_measurements.rim_fit_finish
 
     def wander(points, plane, diam, seed, **kw):  # the second one lands 3 mm off
         res, sel, rounds = real(points, plane, diam, seed, **kw)
@@ -523,7 +523,7 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
             res.circle = Circle(np.asarray(res.circle.center) + [3.0, 0.0, 0.0], res.circle.normal, diam, True)
         return res, sel, rounds
 
-    monkeypatch.setattr(stickers, "rim_fit_finish", wander)
+    monkeypatch.setattr(sticker_measurements, "rim_fit_finish", wander)
     w.feature_panel._accept_feature_candidates([first, second])
     (c,) = w.circles()
     assert c["reasons"][-2:] == ["circular_feature", "rim_detect"]

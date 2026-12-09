@@ -69,7 +69,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from cloudet.data.files import project_writer, read_json
+from cloudet.data.files import project_writer, read_json, write_atomic
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.records import UnsupportedRecord, preserve_legacy_record
 from cloudet.data.formats import MARKERS, load_payload, store_payload
@@ -218,7 +218,9 @@ def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
             if same and "format" in read_json(path):
                 return path
             if not same:
-                shutil.copy2(path, path.with_name(path.name + ".bak"))
+                backup = path.with_name(path.name + ".bak")
+                with path.open("rb") as current:
+                    write_atomic(backup, lambda output: shutil.copyfileobj(current, output), sync=True)
         return store_payload(path, MARKERS, document, root=project_dir)
 
 

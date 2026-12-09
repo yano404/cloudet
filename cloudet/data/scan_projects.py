@@ -104,7 +104,7 @@ def scan_display_xyz(
     d = scan_dir(root, scan.id)
     n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
     kw = dict(voxel_size=voxel_size, max_points=max_points, backend=backend)
-    xyz = load_display_xyz(d, n, cloud, write_metadata=cache, **kw)
+    xyz = load_display_xyz(d, n, cloud, **kw)
     if xyz is not None:
         return xyz
     if on_decimate is not None:

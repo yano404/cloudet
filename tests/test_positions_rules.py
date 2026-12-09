@@ -8,7 +8,7 @@ import pytest
 
 from cloudet.app2.objects_ops import marker_rows
 from cloudet.register.object_edits import apply_marker_rows, edit_objects
-from cloudet.register.position_edits import edit_position
+from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects, load_objects
 from support import instrument_name_rules
 from support import read_project_json
@@ -21,7 +21,7 @@ from cloudet.register.adjust import PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.register.polyworks_cones import resolve_position_cones
-from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans, save_scans
 
 
 def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
@@ -61,6 +61,14 @@ def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
     assert [(e.source, e.target) for e in final.edges] == [("c", "b")]
     for scan in renamed.ids():
         np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
+
+
+def test_unchanged_scan_membership_leaves_named_positions_on_disk(tmp_path):
+    save_scans(tmp_path, ScanSet([Scan("a", "a.ply", position="Position 1")]))
+    record = tmp_path / "scans.json"
+    before = record.read_bytes()
+    move_scans(tmp_path, legacy_position_id("Position 1"), {"a"}, replace_members=True)
+    assert record.read_bytes() == before
 
 
 def test_layout_examples_and_unread_names():

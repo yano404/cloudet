@@ -362,7 +362,7 @@ def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, mon
     write_ply_xyz(tmp_path / "ref.ply", S)  # (the file system may ignore case: not "S" and "s")
     write_ply_xyz(tmp_path / "other.ply", s)
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
-    import cloudet.data.store as store
+    import cloudet.data.settings as store
     from cloudet.core.pose_uncertainty import PoseCovariance
     from cloudet.data import pose_files
 
@@ -428,7 +428,7 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
 def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeypatch):
     """The display points decide which clouds are read: one seeing the face is read and compared,
     one away from it is not read and "does not see this face" (with the count it was judged by)."""
-    import cloudet.data.store as store
+    import cloudet.data.settings as store
     import cloudet.register.face_gap as fg
     import cloudet.register.face_crops as pd
     from cloudet.core.pose_uncertainty import PoseCovariance
@@ -463,7 +463,7 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
 def test_the_dense_grid_sums_are_the_sorted_ones():
     """The face's local normals and bin medians on a dense grid give exactly what the exact (sorted)
     versions give (a step, a wall and an edge in the points)."""
-    from cloudet.register.face_gap import _bin_medians_dense, _local_normals_ok_dense
+    from cloudet.register.face_sampling import bin_medians_dense, local_normals_ok_dense
     from cloudet.register.face_gap import local_normals_exact as _local_normals_ok
 
     rng = np.random.default_rng(34)
@@ -472,12 +472,12 @@ def test_the_dense_grid_sums_are_the_sorted_ones():
     wall = np.c_[rng.normal(0, 0.01, 30_000), rng.uniform(-200, 200, 30_000), rng.uniform(0, 40, 30_000)]
     pts = np.vstack([flat, wall, rng.uniform(-200, 200, (3_000, 3))]) + [812.3, -455.1, 1290.7]
     n = np.array([0.0, 0.0, 1.0])
-    np.testing.assert_array_equal(_local_normals_ok_dense(pts, n, 10.0), _local_normals_ok(pts, n, 10.0))
+    np.testing.assert_array_equal(local_normals_ok_dense(pts, n, 10.0), _local_normals_ok(pts, n, 10.0))
     i, j = np.floor(pts[:, 0] / 5.0).astype(np.int64), np.floor(pts[:, 1] / 5.0).astype(np.int64)
     keys, pos = np.unique(i * 2_000_003 + j, return_inverse=True)
     first = np.unique(pos.ravel(), return_index=True)[1]  # one point of each bin: its (i, j)
     bi, bj = i[first], j[first]
-    np.testing.assert_array_equal(_bin_medians_dense(pos.ravel(), pts[:, 2], len(keys), 10),
+    np.testing.assert_array_equal(bin_medians_dense(pos.ravel(), pts[:, 2], len(keys), 10),
                                   _bin_medians(i, j, pts[:, 2], bi, bj, 10))
 
 
@@ -641,7 +641,7 @@ def _bin_medians(i: np.ndarray, j: np.ndarray, h: np.ndarray, bi: np.ndarray, bj
 
 def _project(tmp_path, monkeypatch, clouds: dict):
     """A project of these clouds (registered as they are) for face_gap_project."""
-    import cloudet.data.store as store
+    import cloudet.data.settings as store
     import cloudet.register.face_gap as fg
     from cloudet.core.pose_uncertainty import PoseCovariance
     from cloudet.data import pose_files
@@ -934,7 +934,7 @@ def test_cylinder_review_explains_insufficient_bin_support(tmp_path, monkeypatch
     from types import SimpleNamespace
 
     from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.register import face_gap
+    from cloudet.register import face_crops
     from cloudet.register.cylinder_surface import cylinder_review
 
     point = np.array([5., 0., 0.])
@@ -943,7 +943,7 @@ def test_cylinder_review_explains_insufficient_bin_support(tmp_path, monkeypatch
     look = SimpleNamespace(source="source", target="target", found=found)
     save_scans(tmp_path, ScanSet([Scan(scan, f"{scan}.ply") for scan in ("source", "target")]))
     crop = SimpleNamespace(registered=lambda _transform: np.empty((0, 3)))
-    monkeypatch.setattr(face_gap, "read_crop", lambda *_args: crop)
+    monkeypatch.setattr(face_crops, "read_crop", lambda *_args: crop)
     transforms = {scan: np.eye(4) for scan in ("source", "target")}
 
     with pytest.raises(ValueError, match="No cylinder bins contain enough points"):

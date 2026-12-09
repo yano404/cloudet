@@ -11,7 +11,7 @@ from cloudet.register.adjustment_types import (UndeterminedScans)
 _SINGULAR_REL = 1e-12
 
 
-def _solve(observations, sol, class_keys, held, *, variance_components, max_iterations, tol, names,
+def solve_adjustment(observations, sol, class_keys, held, *, variance_components, max_iterations, tol, names,
            vce_rounds=20, vce_tol=1e-3):
     """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
     (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.

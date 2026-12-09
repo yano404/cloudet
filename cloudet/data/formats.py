@@ -168,7 +168,7 @@ def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: s
     if kind.name not in _UNITLESS:
         body["units"] = body.pop("legacy_units", units)
     expected = _AXES.get(kind.name)
-    if expected is not None and body.get("coordinate_convention", expected) != expected:
+    if expected is not None and body.get("coordinate_convention") != expected:
         raise ValueError(f"{path}: unsupported coordinate convention (expected {expected})")
     payload = _coordinates(body, kind.name, reverse=True)
     try:
@@ -178,9 +178,9 @@ def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: s
     return payload
 
 
-def load_payload(path: Path, kind: RecordFormat) -> dict:
+def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
     """Read a project record and check its domain values."""
-    document = read_record(path, kind)
+    document = read_record(path, kind, contents=contents)
     return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
 
 

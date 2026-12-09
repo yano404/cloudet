@@ -104,10 +104,10 @@ def _decode(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | No
     return record_document(kind, body, created=created), version
 
 
-def read_record(path: str | Path, kind: RecordFormat) -> dict:
+def read_record(path: str | Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
     """Read or adapt a project record without changing anything on disk."""
     path = Path(path)
-    doc, _ = _decode(kind, read_bytes(path), path)
+    doc, _ = _decode(kind, read_bytes(path) if contents is None else contents, path)
     return doc
 
 

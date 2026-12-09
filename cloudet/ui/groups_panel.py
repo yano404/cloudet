@@ -49,7 +49,6 @@ from cloudet.core.picking import (
     pick_cylinder_region,
     pick_cylinder_region_from_cylinder,
     pick_plane_region,
-    resolve_cylinder_shell_mm,
 )
 from cloudet.core.plane import Plane, mad_sigma
 from cloudet.data.schema import cylinder_to_json, plane_from_json, plane_to_json
@@ -57,6 +56,7 @@ from cloudet.core.cylinder import cylinder_from_three_points, robust_fit_cylinde
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.store import load_settings, load_manifest
 from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
+from cloudet.mark.cylinder_pick import cylinder_seed_search
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import CYLINDER_RANSAC_THRESHOLD_MM, DEPTH_TIP, FIT_MAX_THRESHOLD_MM
 from cloudet.ui.feature_panel import feature_quality_text
@@ -124,25 +124,6 @@ class _GridWorker(Worker):
             grid, error = None, f"{type(e).__name__}: {e}"
         self.built.emit(self.job, grid, error)
 
-
-
-def _three_point_search(cyl0, seeds, det) -> tuple[float, float, float, np.ndarray]:
-    """For a cylinder from three clicks: the shell's half width and half length, the radius of
-    the ball the points are searched in, and its centre (the clicks' mean). The ball covers the
-    radial shell and a short axial extent (not a huge radius that forces a full-cloud scan) and
-    the span of the clicks."""
-    local_r = float(det.local_radius_mm)
-    half_w, half_len = resolve_cylinder_shell_mm(
-        float(cyl0.radius_mm),
-        shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
-        axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
-    )
-    seed_radius_mm = float(np.hypot(float(cyl0.radius_mm) + half_w, half_len) + 5.0)
-    seed_radius_mm = max(seed_radius_mm, 8.0 * local_r, 40.0)
-    span = max(float(np.linalg.norm(seeds[i] - seeds[j])) for i, j in ((0, 1), (0, 2), (1, 2)))
-    seed_radius_mm = max(seed_radius_mm, 0.5 * span + half_w)
-    anchor = (seeds[0] + seeds[1] + seeds[2]) / 3.0
-    return half_w, half_len, seed_radius_mm, anchor
 
 def _fit_detail(fit: dict, kind: str) -> str:
     """The status line's summary of a group's fit: the cylinder, or the planes (and circles)."""
@@ -214,7 +195,7 @@ class GroupsPanel:
         self._pick_layers = []
         self._pick_layer_i = 0
         self._update_depth_controls()
-        self._clear_cylinder_seeds(silent=True)
+        self.clear_cylinder_seeds(silent=True)
 
     def _build_dock(self):
         dock = QDockWidget("Groups", self.win)
@@ -444,7 +425,7 @@ class GroupsPanel:
         self.depth_prev_btn.setObjectName("depthArrow")
         self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
         self.depth_prev_btn.clicked.connect(
-            lambda: self.win.guard(lambda: self._cycle_pick_depth(-1))
+            lambda: self.win.guard(lambda: self.cycle_pick_depth(-1))
         )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
@@ -456,7 +437,7 @@ class GroupsPanel:
         self.depth_next_btn.setObjectName("depthArrow")
         self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
         self.depth_next_btn.clicked.connect(
-            lambda: self.win.guard(lambda: self._cycle_pick_depth(+1))
+            lambda: self.win.guard(lambda: self.cycle_pick_depth(+1))
         )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
@@ -514,7 +495,7 @@ class GroupsPanel:
             "Fit the active group (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.win.fit_btn.clicked.connect(lambda: self.win.guard(self._fit_active))
+        self.win.fit_btn.clicked.connect(lambda: self.win.guard(self.fit_active_group))
         toolbar.addWidget(self.win.fit_btn, 0, 0)
         self.win.fit_all_btn = QPushButton("Fit All")
         self.win.fit_all_btn.setObjectName("secondaryBtn")
@@ -532,7 +513,7 @@ class GroupsPanel:
             "group row is selected. Backspace does the same. Double-click a "
             "name to rename."
         )
-        self.win.delete_btn.clicked.connect(lambda: self.win.guard(self._delete_active))
+        self.win.delete_btn.clicked.connect(lambda: self.win.guard(self.delete_active_selection))
         toolbar.addWidget(self.win.delete_btn, 0, 3)
         gl.addLayout(toolbar)
         self.win.save_all_btn = QPushButton("Save All")
@@ -542,7 +523,7 @@ class GroupsPanel:
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.win.save_all_btn.clicked.connect(lambda: self.win.guard(self._save_all))
+        self.win.save_all_btn.clicked.connect(lambda: self.win.guard(self.save_all_groups))
         gl.addWidget(self.win.save_all_btn)
 
     # ------------------------------------------------------------------
@@ -911,7 +892,8 @@ class GroupsPanel:
             return
         self._extract_at_current_layer(replace=False, wall_t0=wall_t0)
 
-    def _cycle_pick_depth(self, delta: int):
+    def cycle_pick_depth(self, delta: int):
+        """Choose another surface along the last pick ray."""
         if self.win.review_panel.active():  # Register and Measure: the next surface of the face pick
             self.win.review_panel.cycle(delta)
             return
@@ -1178,7 +1160,7 @@ class GroupsPanel:
         if self.multiplane_cb is not None:
             self.multiplane_cb.setEnabled(kind == "plane")
         if not is_cyl:
-            self._clear_cylinder_seeds(silent=True)
+            self.clear_cylinder_seeds(silent=True)
 
     def _cylinder_3pt_active(self) -> bool:
         """Cylinder pick is always 3-point seed on the circumference."""
@@ -1186,7 +1168,8 @@ class GroupsPanel:
             return False
         return str(self.fit_kind_cb.currentData() or "plane") == "cylinder"
 
-    def _clear_cylinder_seeds(self, *, silent: bool = False):
+    def clear_cylinder_seeds(self, *, silent: bool = False):
+        """Forget the pending points and their cylinder seed marks."""
         had = bool(self._cyl_seed_points)
         self._cyl_seed_points = []
         self._refresh_cylinder_seed_markers()
@@ -1278,7 +1261,7 @@ class GroupsPanel:
                 "around the circumference (Esc clears all)"
             )
 
-        half_w, half_len, seed_radius_mm, anchor = _three_point_search(cyl0, seeds, self.win.settings.detection)
+        half_w, half_len, seed_radius_mm, anchor = cylinder_seed_search(cyl0, seeds, self.win.settings.detection)
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
@@ -1496,7 +1479,8 @@ class GroupsPanel:
         }
         return timing
 
-    def _fit_active(self):
+    def fit_active_group(self):
+        """Fit the group or named face currently selected."""
         if self.win.workspace == "measure":  # the selected named face (D83)
             self.win.faces_panel.fit_selected()
             return
@@ -1548,7 +1532,7 @@ class GroupsPanel:
         )
         self.win.sync_action_states()
 
-    def _save_all(self):
+    def save_all_groups(self):
         """Write every scan with unsaved groups (multi-scan: all scans of the phase).
 
         Groups of the open scan that have no fit yet are fitted first. Measure: the faces picked and not
@@ -1581,7 +1565,8 @@ class GroupsPanel:
         if misfit is not None:
             raise UserError(misfit)
 
-    def _selected_group_ids(self) -> list[int]:
+    def selected_group_ids(self) -> list[int]:
+        """Return the distinct groups selected in the tree."""
         ids: list[int] = []
         for item in self.win.tree.selectedItems():
             data = item.data(0, Qt.UserRole)
@@ -1591,7 +1576,7 @@ class GroupsPanel:
 
     def _merge_selected(self):
         """Fuse groups that cover one physical face into a single group."""
-        ids = self._selected_group_ids()
+        ids = self.selected_group_ids()
         if len(ids) < 2:
             raise UserError(
                 "select two or more groups in the tree (Ctrl/Shift+click) to merge"
@@ -1610,7 +1595,8 @@ class GroupsPanel:
             f"({len(merged):,} pts) — press Fit to refit"
         )
 
-    def _delete_active(self):
+    def delete_active_selection(self):
+        """Delete the active item according to the selection and workspace."""
         if self.win.rd_tree is not None and self.win.rd_tree.hasFocus():
             self.win.reduction_panel.reduction_delete_selected()
             return

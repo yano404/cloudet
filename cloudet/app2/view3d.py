@@ -59,7 +59,6 @@ class View3D(QWidget):
         self._press = None
         self.points: dict = {}  # scan -> display points (exported frame)
         self.focus: dict | None = None
-        self.scans_shown: list = []
         self._jobs = OneAtATime(self._start_read)
         self.worker = None
 
@@ -255,22 +254,28 @@ class View3D(QWidget):
 
     # ---------------------------------------------------------------- drawing
 
+    @property
+    def scans_shown(self):
+        return self.win.project_state.view.visible_scans
+
     def show_scans(self, ids: list) -> None:
+        """Show the selected scans for which this view has a placement."""
         own = bool((self.focus or {}).get("own"))  # Mark: a scan in its own frame (registered or not)
         placed = (self.focus or {}).get("transforms") or self.registered()  # Compare: the first solution's placement
-        self.scans_shown = [s for s in ids if own or s in placed]
+        self.win.project_state.update(visible_scans=tuple(scan for scan in ids if own or scan in placed))
         missing = [s for s in self.scans_shown if s not in self.points]
         if missing:
-            self._jobs.request((str(self.win.project_root), tuple(missing)))
+            settings = self.win.settings.view
+            request = self.win.project_state.request("display", tuple(missing), (settings,))
+            self._jobs.request((self.win.project_root, tuple(missing), settings, request))
+        else:
+            self._jobs.cancel()
         self.redraw()
 
     def _start_read(self, job) -> None:
-        from pathlib import Path
-
         from cloudet.data.scan_projects import scan_display_xyz
 
-        root, ids = Path(job[0]), job[1]
-        v = self.win.settings.view
+        root, ids, v, _request = job
         by_id = {s.id: s for s in self.win.scans.scans}
         cache = not getattr(self.win, 'read_only', False)
 
@@ -295,21 +300,21 @@ class View3D(QWidget):
     def _read_done(self, w, job) -> None:
         self.worker = None
         wanted = self._jobs.done(job)
-        if self.win.closed or str(self.win.project_root) != job[0]:
+        if (not wanted or self.win.closed or self.win.settings.view != job[2]
+                or not self.win.project_state.accepts(job[3])):
             return
         if w.error is not None:
             self.win.status(f"display points not read: {w.error}")
             return
         self.points.update(w.result)
-        if wanted:
-            self.win.status_now("Drawing the display points …")
+        self.win.status_now("Drawing the display points …")
         self.redraw()
-        if wanted:
-            self.win.status((self.focus or {}).get("display_result", f"Display points ready · {len(self.scans_shown)} scans"))
+        self.win.status((self.focus or {}).get("display_result", f"Display points ready · {len(self.scans_shown)} scans"))
 
     def clear_project(self) -> None:
         self._jobs.cancel()
-        self.points, self.colours, self.focus, self.scans_shown = {}, {}, None, []
+        self.points, self.colours, self.focus = {}, {}, None
+        self.win.project_state.update(visible_scans=())
         self.on_pick = self._press = None
         self.redraw()
 

@@ -467,6 +467,7 @@ class ScansTab:
 
     def selected(self, item) -> None:
         d = None if item is None else item.data(0, Qt.UserRole)
+        self.win.project_state.select("positions", tuple(d) if d else None)
         self.move_button.setEnabled(not self.win.read_only and bool(d and d[0] in ("scan", "cone file")))
         if not d or d[0] not in ("position", "cone file", "cone", "stickers", "sticker"):
             self.win.register_right.setCurrentWidget(self.win.summary.widget)
@@ -597,27 +598,32 @@ class ScansTab:
 
     def look(self, pair) -> None:
         """Where the overlap's ICP looks (off the UI thread): its points and their faces (R3)."""
-        from cloudet.app2.overlap_review import look_at_overlap
+        from cloudet.register.overlap_review import face_key, look_at_overlap
 
         rec = None if self.edges is None else self.edges.records.get(tuple(pair))
         if rec is None or rec.result is None:
             return
         root, params, scans, cache = Path(self.win.project_root), self.win.settings.registration, self.win.scans, \
             self.win.face_cache
+        key = face_key(rec, params)
+        request = self.win.project_state.request("look", tuple(pair), key)
 
         def done(lk):
-            if self.current_pair() != tuple(pair):
+            current = None if self.edges is None else self.edges.records.get(tuple(pair))
+            if (self.current_pair() != tuple(pair) or self.win.tabs.currentWidget() is not self.page
+                    or current is None or current.result is None
+                    or face_key(current, self.win.settings.registration) != key):
                 return  # another row chosen meanwhile
             self.show_look(lk)  # the same overlap looked at again (a use switched): its d come from the cache
 
         self.win.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
-        self.win.start_job("look", lambda _c: look_at_overlap(root, params, scans, rec, cache), done)
+        self.win.start_job("look", lambda _c: look_at_overlap(root, params, scans, rec, cache), done, inputs=request)
 
     def show_look(self, lk) -> None:
         """Where the ICP looks: the faces shown (≥ 2 % of its points) each in its own colour and named, labelled on
         one of its points; the other points grey. The card: the ICP's numbers, the faces' table (a row chosen, or
         a coloured face clicked in 3D: its Review)."""
-        from cloudet.app2.overlap_review import UNFACED, face_colour
+        from cloudet.app2.overlap_colours import UNFACED, face_colour
         from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
         import numpy as np
@@ -675,7 +681,7 @@ class ScansTab:
         table filled as each comes; kept per ICP result and placement (the same is not computed again)."""
         import time
 
-        from cloudet.app2.overlap_review import faces_d
+        from cloudet.register.overlap_residuals import faces_d
         from cloudet.register.overlap_faces import named_faces
 
         if not self.is_current(lk) or k >= len(named_faces(lk.found)):
@@ -699,7 +705,7 @@ class ScansTab:
         self.win.start_job("faced", lambda c: faces_d(root, lk, T, voxel, cache, clouds, c, only={k}), done)
 
     def _fill_card(self) -> None:
-        from cloudet.app2.overlap_review import face_colour
+        from cloudet.app2.overlap_colours import face_colour
         from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
         lk = self.look_result
@@ -737,7 +743,7 @@ class ScansTab:
         if k is None:
             self.win.view3d.restyle({**spec, "fit": None, "keep_camera": True})
             return
-        from cloudet.app2.overlap_review import face_colour
+        from cloudet.app2.overlap_colours import face_colour
         from cloudet.register.overlap_faces import LABELS
 
         chosen = face_colour(k)
@@ -758,7 +764,7 @@ class ScansTab:
         """The old window's Review of face ``k`` (of the faces shown) of the overlap looked at, the scans placed by
         the joint solution ("joint") or by this overlap alone ("alone"); reads the clouds around the face (off the
         UI thread). A curved face: not reviewed (said)."""
-        from cloudet.app2.overlap_review import face_review
+        from cloudet.register.overlap_review import face_review
         from cloudet.data.pose_files import read_pose_snapshot
         from cloudet.register.overlap_faces import LABELS, named_faces
 
@@ -780,8 +786,14 @@ class ScansTab:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         label = self.win.run_name()
         rules = self.win.settings.rules
+        selection = (lk.source, lk.target, k, placement)
+        self.win.project_state.select("review", selection)
+        pose = None if registration is None else registration.get("adjustment_id")
+        request = self.win.project_state.request("review", selection, (pose, rules))
 
         def done(res):
+            if self.win.project_state.selections.get("review") != selection or self.win.settings.rules != rules:
+                return
             view = self.win.face_review
             current = self.is_current(lk)
             if refresh_displayed:
@@ -808,4 +820,4 @@ class ScansTab:
                 raise ValueError("The solution changed while opening Review. Choose the face again.")
             return face_review(root, lk, k, placement, snapshot, values=rules)
 
-        self.win.start_job("review", calculate, done)
+        self.win.start_job("review", calculate, done, inputs=request)

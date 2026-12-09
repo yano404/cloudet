@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, Qt, QTimer
@@ -32,10 +33,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.presence import ProjectPresence
+from cloudet.data.project_state import ProjectState
 from cloudet.mark.sticker_export import pending_export_message
-from cloudet.ui.errors import UserError
+from cloudet.ui.errors import UserError, report_exception
 
 __all__ = ["NewWindow", "run"]
 
@@ -73,18 +74,15 @@ class NewWindow(QMainWindow):
         self.name_rules_dialog = None
         self.raise_errors = False  # tests: an error raises instead of being shown
         self.errors: list[str] = []
-        self.project_root: Path | None = None
+        self.project_state = ProjectState()
+        self.project_state.subscribe(self._project_changed)
         self._project_presence = ProjectPresence()
-        self.scans = None
-        self.settings = None
-        self.transforms: dict = {}
-        self.registration_doc: dict | None = None
         self.precheck_result = None  # the last Pre-check (cloudet.registration.precheck.PreCheck)
         self.precheck_key = None  # what it was computed for (settings and inputs)
         self.precheck_before = None  # the Pre-check before it (for other settings or inputs)
-        self.pending = None  # an adjustment made here, not saved: (RegistrationResult, its doc, input versions)
-        self.selected_solution: str | None = None  # the solution chosen in the Solutions tab (shown); None: the one in use
         self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
+        self._deferred_finishes = []
+        self._mark_commands = 0
         self.face_cache: dict = {}  # the overlaps' faces found by Pre-check (they depend on the ICP result only)
         self.face_d_cache: dict = {}  # a face's d from the ICP's 2 mm points, per ICP result, face and placement
         self._queued: dict = {}  # a job asked again while it ran: (fn, done) run after it
@@ -421,7 +419,6 @@ class NewWindow(QMainWindow):
                 action = dock.toggleViewAction()
                 self.view_menu.insertAction(self.layout_separator, action)
                 self.mark_menu_actions.append(action)
-            self.mark_host.signals.listen(self.mark_host.signals.open_scan_changed, self._show_mark_path)
         host = self.mark_host
         self.pages.setCurrentWidget(host)
         if first or changed:
@@ -484,10 +481,46 @@ class NewWindow(QMainWindow):
 
     # ---------------------------------------------------------------- project
 
+    def _project_changed(self, fields) -> None:
+        if "mark" in fields and self.workspace == "mark" and self.mark_host is not None:
+            self._show_mark_path()
+
+    @property
+    def project_root(self):
+        return self.project_state.view.root
+
+    @property
+    def scans(self):
+        return self.project_state.view.scans
+
+    @property
+    def settings(self):
+        return self.project_state.view.settings
+
+    @settings.setter
+    def settings(self, value):
+        self.project_state.update(settings=value)
+
+    @property
+    def transforms(self):
+        return self.project_state.view.transforms
+
+    @property
+    def registration_doc(self):
+        return self.project_state.view.registration
+
+    @property
+    def selected_solution(self):
+        return self.project_state.view.solution
+
+    @property
+    def pending(self):
+        return self.project_state.view.pending
+
     def open_project(self, project_dir) -> None:
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
-        self.project_root = Path(project_dir)
+        self.project_state.open(Path(project_dir))
         from cloudet.data.project_updates import InterruptedProjectUpdate
         from cloudet.register.results import recover_registration_on_open
 
@@ -495,7 +528,7 @@ class NewWindow(QMainWindow):
         try:
             recover_registration_on_open(self.project_root, editable=not self.read_only)
         except InterruptedProjectUpdate as error:
-            self.project_root = None
+            self.project_state.open(None)
             self._project_presence.read_only = True
             self.ws_buttons["mark"].setEnabled(False)
             self.rules_action.setEnabled(False)
@@ -533,26 +566,27 @@ class NewWindow(QMainWindow):
         from cloudet.data.position_migration import load_position_catalog
 
         scans = load_position_catalog(self.project_root)
-        self.scans = scans if scans is not None else ScanSet()
-        self.settings = load_settings(self.project_root, warn=self.status)
-        self.reload_registration()
+        current = scans if scans is not None else ScanSet()
+        settings = load_settings(self.project_root, warn=self.status)
+        self.reload_registration(scans=current, settings=settings)
         if precheck and self.precheck_stale():
             self.run_precheck()  # a setting or an input changed (in either window): run again (after the running one)
 
-    def reload_registration(self) -> None:
+    def reload_registration(self, **values) -> None:
         """The registration in use read again (after Adjust in either window, a change of the overlaps)."""
         from cloudet.data.registration_files import load_registration
         from cloudet.register.adjustment_inputs import reference_text
 
         try:
-            self.registration_doc = load_registration(self.project_root)
+            registration = load_registration(self.project_root)
         except (OSError, ValueError) as e:
-            self.registration_doc = None
+            registration = None
             self.status(f"the registration cannot be read: {e}")
-        doc = self.registration_doc or {}
+        doc = registration or {}
         import numpy as np
 
-        self.transforms = {s: np.asarray(T, float) for s, T in (doc.get("transforms") or {}).items()}
+        transforms = {scan: np.asarray(matrix, float) for scan, matrix in (doc.get("transforms") or {}).items()}
+        self.project_state.update(registration=registration, transforms=transforms, **values)
         self.run_label.setText(f"Solution: <b>{self.run_name()}</b>")
         frame = reference_text(doc) if doc else "—"
         self.run_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
@@ -576,14 +610,14 @@ class NewWindow(QMainWindow):
                         f"solution {solution_label(self.selected_solution, solution_names(self.project_root))}")
             except (OSError, ValueError) as e:
                 self.status(f"solution {self.selected_solution} cannot be shown ({e}): the one in use is shown")
-                self.selected_solution = None
+                self.project_state.update(solution=None)
         return self.registration_doc, f"solution {self.run_name()}"
 
     def select_solution(self, sid: str | None) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""
         if self.pending is not None and sid is not None:
             self.status("an adjustment not saved is shown: Save solution… first, or Adjust again")
-        self.selected_solution = sid or None
+        self.project_state.update(solution=sid or None)
         self.summary.fill()
         self.table.fill()
 
@@ -605,8 +639,7 @@ class NewWindow(QMainWindow):
             sol, name_failed = keep_solution(self.project_root, res, versions, name=dlg.textValue().strip())
         except (OSError, ValueError) as e:
             raise UserError(f"not saved: {e}") from e
-        self.pending = None  # saved: whatever follows, it is not saved again
-        self.selected_solution = sol.id
+        self.project_state.update(pending=None, solution=sol.id)
         self.solutions_tab.refresh(select=sol.id)
         self.summary.fill()
         self.table.fill()
@@ -679,9 +712,9 @@ class NewWindow(QMainWindow):
         self.require_editable()
         from dataclasses import replace
 
-        from cloudet.data.store import load_settings, save_settings_changes, with_registration_changes
+        from cloudet.data.store import save_settings_changes, with_registration_changes
 
-        settings = load_settings(self.project_root, warn=self.status)
+        settings = self.settings
         params = with_registration_changes(settings.registration, changes)
         if params == settings.registration:
             return
@@ -694,11 +727,8 @@ class NewWindow(QMainWindow):
     def _precheck_key(self):
         from dataclasses import asdict
 
-        from cloudet.data.input_versions import input_versions
-
-        v = input_versions(self.project_root, index_only=True)
         return (repr(sorted(asdict(self.settings.registration).items())),
-                repr(sorted((k, d.get("sha256")) for k, d in v.items() if k != "settings")))
+                self.project_state.registration_versions())
 
     def precheck_stale(self) -> bool:
         return "precheck" in self.jobs or self.precheck_result is None or self.precheck_key != self._precheck_key()
@@ -727,9 +757,12 @@ class NewWindow(QMainWindow):
             self.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.face_cache
         self._start("precheck", lambda c: precheck(root, params, face_cache=cache, cancelled=c),
-                    lambda r: self._prechecked(r, key))
+                    lambda r: self._prechecked(r, key), inputs=self.project_state.request("precheck", versions=key))
 
     def _prechecked(self, result, key) -> None:
+        if key != self._precheck_key():
+            self.run_precheck()
+            return
         if self.precheck_result is not None and key != self.precheck_key:
             self.precheck_before = self.precheck_result  # what the change column compares with
         self.precheck_result, self.precheck_key = result, key
@@ -737,8 +770,7 @@ class NewWindow(QMainWindow):
         self.status(result.summary(), 10000)
         self.summary.set_blocker("" if result.ok else result.reason)
         self.precheck_view.show_result(result, self.settings.registration)
-        stale = key != self._precheck_key()
-        again = getattr(self, "_precheck_again", False) or stale
+        again = getattr(self, "_precheck_again", False)
         self.dockset.mark("precheck", "before adjusting" if not again else "computing again", current=not again)
         if again:
             self.run_precheck()
@@ -757,8 +789,7 @@ class NewWindow(QMainWindow):
         """The joint adjustment with the settings row's settings: the current computation as it is
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
         self.require_editable()
-        from cloudet.data.input_versions import InputSnapshot
-        from cloudet.register.results import adjust_project
+        from cloudet.register.adjustment_job import adjustment_with_inputs
 
         if message := pending_export_message(self.project_root):
             raise UserError(message)
@@ -768,30 +799,26 @@ class NewWindow(QMainWindow):
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if self.precheck_stale()
                                                    else self.precheck_result.reason))
         root, params = self.project_root, self.settings.registration
-        def calculate(_cancelled):
-            from cloudet.data.store import load_settings
-
-            with project_writer(root), capture_reads() as records:
-                if load_settings(root).registration != params:
-                    raise UserError("Registration settings changed. Run Pre-check again.")
-                res = adjust_project(root, params, save=False)
-                return res, InputSnapshot(root, records).versions()
-
+        key = self.precheck_key
         def done(result):
+            if key != self._precheck_key():
+                self.status("Adjustment inputs changed. Run Pre-check before Adjusting again.")
+                return
             res, versions = result
             from datetime import datetime, timezone
 
             from cloudet.register.results import registration_doc
 
             doc = registration_doc(res)
-            self.pending = (res, doc, versions)
+            self.project_state.update(pending=(res, doc, versions))
             self.status(f"adjusted (not saved) · {len(res.adjustment.scans)} scans · "
                         f"{doc['used_observations']}".replace("'", ""))
             self.pending_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             self.summary.fill()
             self.table.fill()
 
-        self._start("adjust", calculate, done)
+        self._start("adjust", lambda _: adjustment_with_inputs(root, params), done,
+                    inputs=self.project_state.request("adjust", versions=key))
 
     def check_target(self):
         """What Check checks: the run shown (its id), or the registration in use (""); None for an adjustment not
@@ -814,6 +841,7 @@ class NewWindow(QMainWindow):
         self.status_now("Checking the solution …")
         self.refresh_from_disk()
         root, params = self.project_root, self.settings.registration
+        key = self._precheck_key()
 
         def done(res):
             if res is None:
@@ -829,7 +857,8 @@ class NewWindow(QMainWindow):
             self.reload_registration()
 
         self._start("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
-                                                             progress=lambda m, f: None), done)
+                                                             progress=lambda m, f: None), done,
+                    inputs=self.project_state.request("check", (name,), key))
 
     def compare_pair(self):
         """The two solutions Compare solutions compares: the two chosen in the Solutions tab, or the one chosen and
@@ -874,8 +903,11 @@ class NewWindow(QMainWindow):
         self.status_now(f"Comparing {labels[0]} and {labels[1]} …")
         self.refresh_from_disk(precheck=False)
         root, params = self.project_root, self.settings.registration
+        key = self._precheck_key()
 
         def done(res):
+            if self._precheck_key() != key:
+                return
             self.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …")
             self.compare_view.show_result(res, *labels)
             self.compare_view.pair = tuple(pair)
@@ -885,38 +917,43 @@ class NewWindow(QMainWindow):
                 self.status(f"Compared {labels[0]} and {labels[1]}")
 
         self._start("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
-                                                                   cancelled=cancelled), done)
+                                                                   cancelled=cancelled), done,
+                    inputs=self.project_state.request("compare", pair, key))
 
-    def start_job(self, name: str, fn, done) -> None:
+    def start_job(self, name: str, fn, done, *, inputs=None) -> None:
         """A job that may be asked again while it runs (a row chosen after another): the last one asked runs
         after it; the result of one no longer wanted is still given to ``done`` (which checks it is wanted)."""
         if name in self.jobs and self.jobs[name].isRunning():
-            self._queued[name] = (fn, done)
+            self._queued[name] = (fn, done, inputs)
             return
         self._queued.pop(name, None)
 
         def finished(res):
             done(res)
 
-        self._start(name, fn, finished)
+        self._start(name, fn, finished, inputs=inputs)
 
-    def _start(self, name: str, fn, done) -> None:
+    def _start(self, name: str, fn, done, *, inputs=None) -> None:
         """``fn(cancelled)`` off the UI thread; ``done(result)`` on it (an error is said). Closing the window asks
         it to stop and waits (closeEvent)."""
         from cloudet.app2.jobs import Job
 
         if name in self.jobs and self.jobs[name].isRunning():
             raise UserError(f"{name} is running already")
+        inputs = inputs if inputs is not None else self.project_state.request(name)
         job = Job(fn, self)
         self.jobs[name] = job
 
         def finished():
-            if self.jobs.get(name) is job:
-                del self.jobs[name]
+            if self.jobs.get(name) is not job:
+                return
+            del self.jobs[name]
             queued = self._queued.pop(name, None)
             if queued is not None and not self.closed:
-                self.start_job(name, *queued)
-            if self.closed:
+                task, show, request = queued
+                self.start_job(name, task, show, inputs=request)
+                return
+            if self.closed or not self.project_state.accepts(inputs):
                 return
             if job.error is not None:
                 self.summary.sync_buttons()
@@ -972,7 +1009,10 @@ class NewWindow(QMainWindow):
             fn()
             return True
         except Exception as e:  # noqa: BLE001 - every action's failure is shown, none is lost
-            traceback.print_exc()
+            if isinstance(e, (UserError, OSError)):
+                traceback.print_exc()
+            else:
+                report_exception(e, "window action")
             if self.raise_errors:
                 raise
             text = str(e) if isinstance(e, UserError) else f"{type(e).__name__}: {e}"
@@ -983,10 +1023,23 @@ class NewWindow(QMainWindow):
             box.open()
             return False
 
+    @contextmanager
+    def mark_command(self):
+        """Deliver results once the outermost Mark action has left its edit boundary."""
+        self._mark_commands += 1
+        try:
+            yield
+        finally:
+            self._mark_commands -= 1
+            if self._mark_commands == 0:
+                finishes, self._deferred_finishes = self._deferred_finishes, []
+                for worker, done in finishes:
+                    self.finish_job(worker, done)
+
     def finish_job(self, worker, done) -> None:
         """Let Mark's edit complete before applying a queued Register result."""
-        if not self.closed and self.mark_host is not None and self.mark_host.pumping:
-            QTimer.singleShot(25, self, lambda: self.finish_job(worker, done))
+        if not self.closed and self._mark_commands:
+            self._deferred_finishes.append((worker, done))
             return
         try:
             if not self.closed:

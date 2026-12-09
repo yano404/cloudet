@@ -340,6 +340,7 @@ class ObjectsTab:
 
     def selected(self, item) -> None:
         data = None if item is None else item.data(0, Qt.UserRole)
+        self.win.project_state.select("objects", tuple(data) if data else None)
         if data and data[0] in ("cones", "cone", "cone_obs"):
             try:
                 self._cone_card(data)

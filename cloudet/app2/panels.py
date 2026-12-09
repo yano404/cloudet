@@ -112,6 +112,7 @@ class ObservationsTable:
         self.table = t
         self.notes: dict = {}  # a note typed for a row whose note is saved with its use change (kept till then)
         t.itemChanged.connect(lambda it: self.win.guard(lambda: self._changed(it)))
+        t.itemSelectionChanged.connect(self._remember_selection)
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
@@ -263,4 +264,8 @@ class ObservationsTable:
 
     def selected_keys(self) -> list:
         return [self.table.item(ix.row(), 0).data(Qt.UserRole + 1)
-                for ix in self.table.selectionModel().selectedRows()]
+                for ix in self.table.selectionModel().selectedRows() if self.table.item(ix.row(), 0) is not None]
+
+    def _remember_selection(self) -> None:
+        keys = tuple(self.selected_keys())
+        self.win.project_state.select("observations", keys or None)

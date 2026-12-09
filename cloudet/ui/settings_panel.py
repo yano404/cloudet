@@ -129,7 +129,7 @@ class SettingsPanel:
         self._build_detection_card(settings_body_layout, d)
         self._build_display_card(settings_body_layout, v)
         settings_body_layout.addStretch()
-        self._build_settings_help(swl)
+        self.build_settings_help(swl)
         self._build_settings_buttons(swl)
         self._register_settings_controls()
         return sw
@@ -149,7 +149,7 @@ class SettingsPanel:
         self._make_initial_plane_controls(d)
         self._make_face_controls(d)
         self._make_backend_controls(d)
-        det_card, det_form = self._detection_form_rows()
+        det_card, det_form = self.detection_form()
         self._detection_cylinder_rows(det_form, d)
         settings_body_layout.addWidget(det_card)
 
@@ -334,7 +334,7 @@ class SettingsPanel:
             )
         )
 
-    def _detection_form_rows(self):
+    def detection_form(self):
         """The DETECTION card with the rows of stages 1 and 2; returns (card, form)."""
         det_card, det_box, det_form = _settings_card(
             "DETECTION",
@@ -591,7 +591,7 @@ class SettingsPanel:
         )
         self.s_inactive_pt.setSuffix(" px")
 
-    def _build_settings_help(self, swl: QVBoxLayout) -> None:
+    def build_settings_help(self, swl: QVBoxLayout) -> None:
         """HELP: the text of the setting under the pointer."""
         help_card = QFrame()
         help_card.setObjectName("card")
@@ -657,7 +657,8 @@ class SettingsPanel:
                 w.currentTextChanged.connect(lambda *_: self.win.set_settings_dirty(True))
         self.win.set_settings_dirty(False)
 
-    def _read_form_detection(self) -> PickParams:
+    def read_detection_form(self) -> PickParams:
+        """Read the detection controls, retaining fields outside the form."""
         max_in = self.s_maxinplane.value()
         # Fields not in the form (seed, refit rounds, ...) keep their values.
         return dataclass_replace(
@@ -679,7 +680,8 @@ class SettingsPanel:
             cylinder_axial_half_length_mm=float(self.s_cyl_axial.value()),
         )
 
-    def _read_form_view(self) -> ViewSettings:
+    def read_view_form(self) -> ViewSettings:
+        """Read the display controls, retaining fields outside the form."""
         # Fields not in the form (axis_*, cloud_cache_max_points, ...) keep their values.
         return dataclass_replace(
             self.win.settings.view,
@@ -696,8 +698,8 @@ class SettingsPanel:
         """Apply form values. Returns a short summary of what ran (for status)."""
         old_det = self.win.settings.detection
         old_view = self.win.settings.view
-        new_det = self._read_form_detection()
-        new_view = self._read_form_view()
+        new_det = self.read_detection_form()
+        new_view = self.read_view_form()
         effects = classify_settings_apply(old_det, new_det, old_view, new_view)
 
         self.win.settings.detection = new_det

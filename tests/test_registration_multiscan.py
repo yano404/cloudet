@@ -472,7 +472,7 @@ class _Groups(GroupsStandIn):
         win._set_cloud(pts, path=win.cloud_edit_path, display=pts[: min(10, len(pts))],
                        display_key=display_key(win.settings.view))
 
-    def _save_all(self):
+    def save_all_groups(self):
         self.win.scans_panel.ms_save_all_scans()
 
 
@@ -577,7 +577,7 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     assert win.groups[0]["name"] == "G0"
 
     # Save All writes every dirty scan (here scan_5).
-    win.groups_panel._save_all()
+    win.groups_panel.save_all_groups()
     assert not win.scans_panel.ms_dirty()
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert _rows(win)["scan_5"].text(2) == "1"
@@ -586,7 +586,7 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     _choose(win, "scan_6")
     _set_groups(win, [])
     assert win.scans_panel.ms_dirty()
-    win.groups_panel._save_all()
+    win.groups_panel.save_all_groups()
     assert not win.scans_panel.ms_dirty()
     assert load_scan_docs(root, "scan_6") == []
 
@@ -602,7 +602,7 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(qapp, tmp_
     nodot = dict(_feature(1, (300.0, 0.0, 0.0)), dot=_dot((300.0, 0.0, 0.0), None))  # no marker point: not written
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0)), nodot]}}])
-    win.groups_panel._save_all()
+    win.groups_panel.save_all_groups()
     m = load_markers(root)
     expected = sticker_table(root, ["scan_5", "scan_6"])[1].markers  # the export's content from the saved groups
     assert m.observations == expected.observations
@@ -614,7 +614,7 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(qapp, tmp_
     assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["G0/cir1"]
     # nothing to save: markers.json is not written again
     before = markers_path(root).stat().st_mtime_ns
-    win.groups_panel._save_all()
+    win.groups_panel.save_all_groups()
     assert markers_path(root).stat().st_mtime_ns == before
 
 
@@ -636,7 +636,7 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
     _choose(win, "scan_5")
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.2, 0.0, 0.0))]}}])
-    win.groups_panel._save_all()
+    win.groups_panel.save_all_groups()
     assert sorted((o.scan, o.marker) for o in load_markers(root).observations) == before
     bak = markers_path(root).with_name("markers.json.bak")
     kept = bak.read_bytes()

@@ -52,6 +52,16 @@ def test_rejects_the_inverse_coordinate_convention(tmp_path):
         load_registration(tmp_path)
 
 
+def test_current_transforms_require_a_coordinate_convention(tmp_path):
+    path = transforms_path(tmp_path)
+    store_payload(path, TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+    document = json.loads(path.read_text())
+    del document["body"]["coordinate_convention"]
+    path.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="unsupported coordinate convention"):
+        load_registration(tmp_path)
+
+
 def test_rejects_data_before_vertices(tmp_path):
     cloud = tmp_path / "cloud.ply"
     cloud.write_text("ply\nformat ascii 1.0\nelement face 1\nproperty float a\n"

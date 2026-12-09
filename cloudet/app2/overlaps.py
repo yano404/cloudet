@@ -3,7 +3,7 @@
 Rows: every computed pair that overlaps, with the ICP's blocks and inliers, the adjustment in use's χ²/dof and
 leave-one-out test, whether the next Adjust uses it (ICP result, settings, the overlaps left out by a decision:
 :func:`cloudet.registration.inputs.edge_acceptance`) and, where it differs, what the adjustment in use did ("*",
-as the old window's table). Where an overlap's ICP looks (R3): :mod:`cloudet.app2.overlap_review`.
+as the old window's table). Where an overlap's ICP looks (R3): :mod:`cloudet.register.overlap_review`.
 """
 
 from __future__ import annotations

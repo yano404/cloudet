@@ -190,7 +190,7 @@ def stage_group(
     })
 
 
-def _group_files(project_dir: str | Path, group_id: int) -> GroupFiles | None:
+def group_files_for_id(project_dir: str | Path, group_id: int) -> GroupFiles | None:
     """The readable group ``group_id`` of ``project_dir`` (None: no such group; raises when unreadable)."""
     groups, bad = scan_group_files(Path(project_dir))
     for g in groups:
@@ -204,14 +204,14 @@ def _group_files(project_dir: str | Path, group_id: int) -> GroupFiles | None:
 def load_group_indices(project_dir: str | Path, group_id: int, files: GroupFiles | None = None) -> np.ndarray | None:
     """The group's indices into the source cloud (None: written without them).
     ``files``: the group as already read (its json is not read again)."""
-    files = files if files is not None else _group_files(project_dir, group_id)
+    files = files if files is not None else group_files_for_id(project_dir, group_id)
     if files is None or files.indices is None:
         return None
     return np.load(files.indices)  # plain int64 npy, no pickle
 
 
 def _load_inliers(project_dir, group_id: int, kind: str, index: int) -> np.ndarray | None:
-    files = _group_files(project_dir, group_id)
+    files = group_files_for_id(project_dir, group_id)
     path = None if files is None else files.inliers.get((kind, int(index)))
     return None if path is None else np.load(path)
 
