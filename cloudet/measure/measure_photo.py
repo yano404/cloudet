@@ -70,6 +70,7 @@ class PhotoPlane:
     center_jacobian: np.ndarray
     normal_jacobian: np.ndarray
     thickness_direction: np.ndarray
+    linear: np.ndarray
 
 
 def _fit_heights(chart, points, covariance, rotation):
@@ -125,7 +126,7 @@ def fit_photo_plane(face, photo, transforms):
     thickness = direction * DEFAULT_THICKNESS_MM
     center_jacobian = np.outer(chart.normal, derivative[0]) - thickness * normal_jacobian
     return PhotoPlane(names, points, center - thickness * normal, normal, center_jacobian,
-                      normal_jacobian, direction * normal)
+                      normal_jacobian, direction * normal, photo.linear)
 
 
 def photo_source(plane, chart, shared):

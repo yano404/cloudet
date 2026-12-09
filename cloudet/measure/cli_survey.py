@@ -6,6 +6,7 @@ import sys
 import numpy as np
 
 from cloudet.measure.measure_survey import measure_survey
+from cloudet.measure.source_comparison import SIGNIFICANCE, compare_survey
 
 FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
 
@@ -44,18 +45,50 @@ def _print_components(label, source, parts, assumed=None):
         print(f"{label} | {source} | {text} | {height:.3f} | {tilt_u:.3f} / {tilt_v:.3f}")
 
 
+def _number(value, scale=1.):
+    return "—" if value is None else f"{value * scale:.4g}"
+
+
+def _print_comparisons(result, face_id):
+    print(f"Solution {result.solution_id} ({result.frame})")
+    for warning in result.warnings:
+        print(f"Warning: {warning}")
+    print("Face | Source | Δ (µm) | 1σ (µm) | p | Δ tilts (mrad) | 1σ tilts (mrad) | tilt p")
+    for face, compared in compare_survey(result, face_id):
+        for source in compared:
+            tilts = " / ".join(map(_number, source.tilt_mrad or (None, None)))
+            sigmas = " / ".join(map(_number, source.tilt_sigma_mrad or (None, None)))
+            print(f"{face.face_id} | {source.label} | {_number(source.difference_mm, 1_000)} | "
+                  f"{_number(source.sigma_mm, 1_000)} | {_number(source.position_p)} | {tilts} | "
+                  f"{sigmas} | {_number(source.tilt_p)}")
+            if source.advice:
+                print(f"  {source.advice}")
+            for point in source.points:
+                mark = " [check assignment]" if point.p is not None and point.p < SIGNIFICANCE else ""
+                print(f"  {point.name}: Δ {_number(point.difference_mm, 1_000)} µm, "
+                      f"1σ {_number(point.sigma_mm, 1_000)} µm, p {_number(point.p)}{mark}")
+        for warning in face.warnings:
+            print(f"Warning ({face.face_id}): {warning}")
+
+
 def run_measure(argv):
-    """Read and report the measured faces of a project."""
+    """Read and report the measured faces and source comparisons of a project."""
     parser = argparse.ArgumentParser(prog="cloudet measure")
     commands = parser.add_subparsers(dest="command", required=True)
     faces = commands.add_parser("faces", help="report face uncertainties")
-    faces.add_argument("project")
-    faces.add_argument("--solution", default="", help="read this saved adjustment instead of the current one")
+    compare = commands.add_parser("compare", help="check the agreement of face sources")
+    for command in (faces, compare):
+        command.add_argument("project")
+        command.add_argument("--solution", default="", help="read this saved adjustment instead of the current one")
+    compare.add_argument("--face", help="restrict the report to this face ID")
     args = parser.parse_args(argv)
     try:
         result = measure_survey(args.project, solution=args.solution)
+        if args.command == "compare":
+            _print_comparisons(result, args.face)
+        else:
+            _print_faces(result)
     except (OSError, ValueError, np.linalg.LinAlgError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    _print_faces(result)
     return 0

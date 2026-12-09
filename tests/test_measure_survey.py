@@ -9,6 +9,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.measure_survey import measure_survey
+from cloudet.measure.source_comparison import compare_survey
 
 
 def _picked_project(root):
@@ -62,3 +63,24 @@ def test_measure_options_round_trip(tmp_path):
     save_objects(tmp_path, Objects(unassigned=[face]))
     loaded = load_objects(tmp_path).face("front")
     assert (loaded.assumed_error_mm, loaded.excluded_photo) == (0.04, ("q",))
+
+
+def test_comparison_cancels_a_shared_pose():
+    from types import SimpleNamespace
+
+    chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
+    sources = [
+        FaceSourceEstimate(name, name, np.array([offset, 0., 0.]), np.eye(3), np.eye(3), np.zeros((3, 3)))
+        for name, offset in (("left", -2.), ("right", 2.))
+    ]
+    shared = SharedFaceErrors(100 * np.eye(3), np.zeros((3, 3)), {}, {})
+    face = combine_face(Face("surface", "Surface"), chart, sources, [], shared)
+    (_, compared), = compare_survey(SimpleNamespace(faces=(face,), shared=shared))
+    np.testing.assert_allclose([entry.difference_mm for entry in compared], [-2., 2.])
+    np.testing.assert_allclose([entry.sigma_mm for entry in compared], [np.sqrt(0.5), np.sqrt(0.5)])
+
+
+def test_compare_explains_the_single_source(tmp_path, capsys):
+    _picked_project(tmp_path)
+    assert main(["measure", "compare", str(tmp_path), "--face", "front"]) == 0
+    assert "tilt not checked (one source)" in capsys.readouterr().out
