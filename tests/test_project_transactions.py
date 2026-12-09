@@ -44,7 +44,7 @@ def test_two_pending_group_allocations_have_different_ids(tmp_path):
 
 
 def test_adjust_versions_describe_the_markers_read_by_the_worker(window, qapp, monkeypatch):
-    from cloudet.data.solutions import input_versions
+    from cloudet.data.input_versions import input_versions
     from cloudet.register import results
     from cloudet.data.markers import MarkerSet, load_markers, save_markers
 

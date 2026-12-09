@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.store import RegistrationParams
+from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.files import capture_reads, file_digest, project_writer, publish_generation, read_json
 from cloudet.register.adjust import Adjustment
 
@@ -60,6 +61,7 @@ class RegistrationResult:
     excluded: tuple[str, ...] = ()
     edge_exclusions: tuple = ()  # the overlaps left out by a decision (edge_exclusions.py)
     inputs: tuple = ()
+    snapshot: InputSnapshot | None = None
 
 
 def adjust_project(
@@ -84,11 +86,13 @@ def adjust_project(
     root = Path(root)
     params = params or RegistrationParams()
     with capture_reads() as records:
-        inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges)
+        inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges, require_overlaps=True)
     inputs = record_inputs(root, records)
-    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions, inputs)
+    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions, inputs,
+                             InputSnapshot(root, records))
     if save:
         with registration_writer(root):
+            out.snapshot.require_current()
             recover_previous(root)
             try:
                 staged = _stage_current(root)
@@ -351,6 +355,13 @@ def recover_previous(root: str | Path) -> None:
         shutil.rmtree(new, ignore_errors=True)
     else:
         _commit_previous(Path(root))  # the replacement was written: the staged copy is the previous one
+
+
+def recover_registration_on_open(root: str | Path, *, editable: bool) -> None:
+    """Recover a stopped publication when the opener holds editing rights."""
+    if editable and pending_previous(root):
+        with registration_writer(root):
+            recover_previous(root)
 
 
 _recover_previous = recover_previous  # the name the tests and older callers use

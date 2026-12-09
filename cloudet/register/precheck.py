@@ -278,7 +278,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclud
     from cloudet.register.overlap_faces import directions
 
     try:
-        inp = adjustment_inputs(root, params, edges, exclude_edges=exclude_edges)
+        inp = adjustment_inputs(root, params, edges, exclude_edges=exclude_edges, require_overlaps=True)
     except (OSError, ValueError) as e:
         return PreCheck(False, str(e))
     links = _links(inp)

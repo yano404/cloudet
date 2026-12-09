@@ -516,7 +516,7 @@ class ObjectsTab:
     def pick_photo_in_3d(self):
         import numpy as np
 
-        from cloudet.register.object_context import photogrammetry_similarity
+        from cloudet.register.object_inputs_view import photogrammetry_similarity
         from cloudet.data.photogrammetry import load_photogrammetry
 
         photo = load_photogrammetry(self.win.project_root)
@@ -600,7 +600,7 @@ class ObjectsTab:
         from cloudet.app2.objects_ops import save_mark_assignments
         from cloudet.register.assign import assign_mark_faces
         from cloudet.data.objects import Objects, load_objects
-        from cloudet.register.object_context import mark_faces
+        from cloudet.register.object_inputs_view import mark_faces
 
         root = Path(self.win.project_root)
         self.win.status_now("Reading the Mark planes …")

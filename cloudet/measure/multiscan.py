@@ -46,7 +46,7 @@ from cloudet.core.pose_uncertainty import (
     observation_offset_covariance,
     register_plane,
 )
-from cloudet.data.pose_files import load_pose_covariance, lone_scan
+from cloudet.data.pose_files import PoseSnapshot, load_pose_covariance, lone_scan, read_pose_snapshot
 from cloudet.data.files import file_digest_if_readable as source_digest
 from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.formats import load_cache
@@ -1092,7 +1092,8 @@ class ReductionInputs:
     warnings: list
 
 
-def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCovariance, lone) -> tuple:
+def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCovariance, lone, *,
+                 snapshot: PoseSnapshot | None = None) -> tuple:
     """The faces' photogrammetry planes (``"photogrammetry": {"points", "thickness_mm", "thickness_sigma_mm"}``
     in their spec): the points moved into the registered frame by the registration's similarity, with their
     covariance as the registration weighted them, and the poses' covariance with them (covariance.npz's
@@ -1118,12 +1119,8 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
                          "reference: photogrammetry)")
     M = float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], dtype=np.float64)
     t = np.asarray(sim["translation"], dtype=np.float64)
-    names_used, cross, cov_used = [], None, None
-    path = covariance_path(root)
-    with np.load(path, allow_pickle=False) as z:
-        if "photo_cross" in z.files and z["photo_cross"].size:
-            names_used = [str(x) for x in z["photo_names"]]
-            cross, cov_used = np.asarray(z["photo_cross"]), np.asarray(z["photo_covariance"])
+    snapshot = snapshot if snapshot is not None else read_pose_snapshot(root)
+    names_used, cross, cov_used = snapshot.photo_names, snapshot.photo_cross, snapshot.photo_covariance
     scale = float(((reg.get("classes") or {}).get("photogrammetry") or {}).get("weight_scale") or 1.0)
     out, xc = {}, {}
     for alias, ps in wanted.items():
@@ -1169,25 +1166,14 @@ def prepare_multiscan_inputs(root: Path, recipe: dict, observations: dict[str, l
                              phase: str, params, face_sigma_mm: float, provenance: dict) -> ReductionInputs:
     """Read the registration and photo uncertainties for already resolved face observations."""
     faces = {alias: [r.face for r in records] for alias, records in observations.items()}
-    tpath = transforms_path(root)
     lone = lone_scan(root)
-    if lone is not None:  # one scan and no registration: it is the frame, held fixed, known exactly
+    snapshot = None
+    if lone is not None:
         reg = {"scans": {lone: {"fixed": True}}}
         pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
     else:
-        try:
-            reg = load_payload(tpath, TRANSFORMS)
-        except (OSError, ValueError) as e:
-            raise FileNotFoundError(f"no readable registration ({tpath}): {e}") from e
-        pose = load_pose_covariance(root)
-        with np.load(covariance_path(root), allow_pickle=False) as z:
-            cov_id = str(z["adjustment_id"]) if "adjustment_id" in z.files else None
-        if (cov_id is not None or reg.get("adjustment_id")) and cov_id != reg.get("adjustment_id"):
-            raise ValueError("transforms.json and covariance.npz are of different adjustments (a save cut short?): "
-                             "adjust again")
-        if not np.allclose(np.asarray(reg.get("origin", pose.origin), float), pose.origin, atol=1e-6):
-            raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): "
-                             "adjust again")
+        snapshot = read_pose_snapshot(root)
+        reg, pose = snapshot.registration, snapshot.pose
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
     fspecs = recipe.get("faces") or {}
     deltas = {}
@@ -1198,7 +1184,7 @@ def prepare_multiscan_inputs(root: Path, recipe: dict, observations: dict[str, l
             if sigma is not None:
                 deltas[alias] = float(sigma)
     llp = {a: str(fspecs[a]["llp"]) for a in faces if isinstance(fspecs.get(a), dict) and fspecs[a].get("llp")}
-    photo, photo_cross, photo_note = _photo_faces(root, fspecs, faces, reg, pose, lone)
+    photo, photo_cross, photo_note = _photo_faces(root, fspecs, faces, reg, pose, lone, snapshot=snapshot)
     notes = ([f"one scan ({lone}) and no registration: it is the frame, held fixed (transform the identity, "
               "no pose uncertainty)"] if lone is not None else [])
     if photo_note:

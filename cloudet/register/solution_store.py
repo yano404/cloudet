@@ -357,7 +357,9 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
     prediction (``leaver`` adjusted again from its inputs and settings, as Check does). Returns (rows, note):
     rows (what, test | None, why)."""
     from cloudet.register.adjustment_inputs import inputs_in_use
-    from cloudet.register.loo import _same_as_saved
+    from cloudet.data.files import capture_reads
+    from cloudet.data.input_versions import InputSnapshot
+    from cloudet.data.registration_files import registration_provenance
     from cloudet.register.adjustment_observations import EdgeObservation, PhotogrammetryObservations
 
     used_k = {(e["source"], e["target"]) for e in dk.get("edges", []) if e.get("used")}
@@ -374,16 +376,21 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
     not_predicted = ([(_what(p), None, "not predicted") for p in edges]
                      + [(f"photogrammetry {n}", None, "not predicted") for n in points]
                      + [(f"{uk[k]} {k[1]} in {k[0]}", None, "not predicted") for k in marks])
-    lp, inp_l = inputs_in_use(root, params, leaver)
+    try:
+        with capture_reads() as leaver_records:
+            lp, inp_l = inputs_in_use(root, params, leaver)
+            leaver_provenance = registration_provenance(root, leaver)
+        InputSnapshot(Path(root), leaver_records).require(leaver_provenance)
+        with capture_reads() as keeper_records:
+            _kp, inp_k = inputs_in_use(root, params, keeper)
+            keeper_provenance = registration_provenance(root, keeper)
+        InputSnapshot(Path(root), keeper_records).require(keeper_provenance)
+    except (ValueError, OSError) as error:
+        return not_predicted, str(error)
     wl = {k: float(c["weight_scale"]) for k, c in (dl.get("classes") or {}).items()}
     b = inp_l.adjust(lp, initial_weights=wl)
-    try:
-        _same_as_saved(b, dl)
-    except ValueError as e:
-        return not_predicted, f"it adjusted again is not the saved one ({e}): not predicted"
     if cancelled is not None and cancelled():
         return [], ""
-    _kp, inp_k = inputs_in_use(root, params, keeper)
     scales = {k: c.weight_scale for k, c in b.classes.items()}
     wk = {k: float(c["weight_scale"]) for k, c in (dk.get("classes") or {}).items()}
     rows = []

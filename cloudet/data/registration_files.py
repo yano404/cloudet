@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.formats import TRANSFORMS, load_payload
+from cloudet.data.records import read_record
 
 __all__ = [
     "TRANSFORMS_VERSION",
@@ -69,3 +70,8 @@ def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
     if doc is None:
         return None
     return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
+
+
+def registration_provenance(root: str | Path, name: str = "") -> list[dict]:
+    """The input bytes named by the saved adjustment."""
+    return read_record(transforms_path(root, name), TRANSFORMS)["inputs"]

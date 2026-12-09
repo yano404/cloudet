@@ -488,7 +488,10 @@ class NewWindow(QMainWindow):
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
         self.project_root = Path(project_dir)
+        from cloudet.register.results import recover_registration_on_open
+
         self._project_presence.open(self.project_root, self._warn_project_open)
+        recover_registration_on_open(self.project_root, editable=not self.read_only)
         self.ws_buttons["mark"].setEnabled(not self.read_only)
         self.rules_action.setEnabled(not self.read_only)
         if self.workspace == "mark" and self.read_only:
@@ -681,9 +684,9 @@ class NewWindow(QMainWindow):
     def _precheck_key(self):
         from dataclasses import asdict
 
-        from cloudet.data.solutions import input_versions
+        from cloudet.data.input_versions import input_versions
 
-        v = input_versions(self.project_root)
+        v = input_versions(self.project_root, index_only=True)
         return (repr(sorted(asdict(self.settings.registration).items())),
                 repr(sorted((k, d.get("sha256")) for k, d in v.items() if k != "settings")))
 
@@ -744,7 +747,7 @@ class NewWindow(QMainWindow):
         """The joint adjustment with the settings row's settings: the current computation as it is
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
         self.require_editable()
-        from cloudet.data.solutions import input_versions
+        from cloudet.data.input_versions import InputSnapshot
         from cloudet.register.results import adjust_project
 
         if message := pending_export_message(self.project_root):
@@ -762,7 +765,7 @@ class NewWindow(QMainWindow):
                 if load_settings(root).registration != params:
                     raise UserError("Registration settings changed. Run Pre-check again.")
                 res = adjust_project(root, params, save=False)
-                return res, input_versions(root, recorded=records)
+                return res, InputSnapshot(root, records).versions()
 
         def done(result):
             res, versions = result

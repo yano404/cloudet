@@ -268,7 +268,7 @@ def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
     # the pair now points at a moved point: matched again (it stays paired, 1.8 mm off)
     match_project(root, replace(HELD, photogrammetry_match_mm=5.0))
     capsys.readouterr()
-    assert main(["register", str(root), "--adjust-only", "--reference", "photogrammetry"]) == 0
+    assert main(["register", str(root), "--adjust-only", "--no-edges", "--reference", "photogrammetry"]) == 0
     out = capsys.readouterr().out
     assert "reference: the photogrammetry frame" in out
     assert "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested (quick" in out

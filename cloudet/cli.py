@@ -1323,7 +1323,7 @@ def _run_objects(argv) -> int:
     reference points, the Mark faces not given to a face, and whether the runs are stale (read only)."""
     import argparse
 
-    from cloudet.register.object_context import project_view
+    from cloudet.register.object_inputs_view import project_view
     from cloudet.measure.object_report import format_view
 
     ap = argparse.ArgumentParser(prog="cloudet objects", description=_run_objects.__doc__)

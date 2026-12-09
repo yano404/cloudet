@@ -14,7 +14,8 @@ from cloudet.register.plane_levels import level_proposals
 from cloudet.data.rules import RuleValues
 from cloudet.data.references import References, World, import_table, load_references, save_references
 from cloudet.data.objects import to_json
-from cloudet.data.solutions import check_solution, input_versions, load_solutions, record_solution, save_solution
+from cloudet.data.input_versions import INPUTS, input_versions
+from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
 from support import read_project_json
 
 
@@ -234,7 +235,7 @@ def test_a_solution_knows_when_its_inputs_changed(tmp_path):
         (tmp_path / path).write_text(text)
         stale, checks = check_solution(tmp_path, back)
         assert stale and [c.input for c in checks if c.status != "same"] == \
-            [next(k for k, v in __import__("cloudet.data.solutions", fromlist=["INPUTS"]).INPUTS.items()
+            [next(k for k, v in INPUTS.items()
                   if path.startswith(v))], path
         (tmp_path / path).write_bytes(old)
     assert not check_solution(tmp_path, back)[0]

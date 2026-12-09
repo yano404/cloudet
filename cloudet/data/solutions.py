@@ -1,46 +1,21 @@
-"""A solution's record (``objects/solutions/<id>.json``): when it was made and the version of each input it used
-(solutions sit side by side: they differ in what they use, none is made from another). The inputs are what the adjustment reads (``registration/inputs.py``, ``adjustment_inputs``): scans.json,
-markers.json, the overlaps (``registration/edges/``) and those left out by a decision
-(``registration/excluded_edges.json``), the photogrammetry table and its matches to the stickers, the settings — and the reference points' table (``objects/references.json``) once there is one. (Today's
-cones_import.csv is not an input: the cones reach the adjustment through markers.json.)
-
-A version is the SHA-256 of the input's content (of the settings, without the "view" section: how the view
-draws changes no result; of the overlaps, of every file in the folder), so a file written again with the same
-content is the same version and one changed under the same name is not. The versions are taken when the inputs
-are read (:func:`input_versions`, by whoever reads them) and given to :func:`record_solution`: a file changed
-while the solution computed is then seen as changed. :func:`check_solution` says, per input, whether it is the same, changed,
-gone or new since.
-"""
+"""Saved solutions and their recorded input versions."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cloudet.data.files import content_digest, json_bytes, project_writer
+from cloudet.data.files import project_writer
+from cloudet.data.input_versions import input_versions
 from cloudet.data.objects import now
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
 
-__all__ = ["INPUTS", "InputCheck", "NAMES_FILE", "Solution", "check_solution", "input_versions", "load_solutions",
+__all__ = ["InputCheck", "NAMES_FILE", "Solution", "check_solution", "load_solutions",
            "record_solution", "runs_left_behind", "save_solution", "solutions_dir"]
 
 SOLUTION_VERSION = 1
 NAMES_FILE = "names.json"  # the names given to the solutions, in the same folder (not a solution's record)
-# input -> the file (or folder) it is read from
-INPUTS = {
-    "scans": "scans.json",
-    "markers": "registration/markers.json",
-    "overlaps": "registration/edges",
-    "photogrammetry": "registration/photogrammetry.json",
-    "photogrammetry_matches": "registration/photogrammetry_matches.json",
-    "settings": "settings.json",
-    "references": "objects/references.json",
-    "edge_exclusions": "registration/excluded_edges.json",
-}
-SETTINGS_LEFT_OUT = ("view", "name_rules", "rules")
 _RECORD_KEYS = ("version", "id", "created", "inputs", "note")
 
 
@@ -56,55 +31,6 @@ def runs_left_behind(root: str | Path) -> str:
     labels = sorted(path.stem for path in glob_files(old, "*.json")
                     if (new / path.name).is_file() and not path.name.endswith(".bak.json"))
     return "Earlier copies of these solutions are kept in their original folder: " + ", ".join(labels) if labels else ""
-
-
-def _semantic_payload(doc):
-    if isinstance(doc, dict) and "format" in doc:
-        return {**doc["body"], "version": doc["version"], "units": doc["units"]}
-    return doc
-
-
-def _digest(path: Path, kind: str, recorded=None) -> str:
-    recorded = {} if recorded is None else recorded
-    if path.is_dir():
-        h = hashlib.sha256()
-        files = sorted(f for f in recorded if f.parent == path.resolve())
-        files = sorted(set(files) | {f.resolve() for f in glob_files(path, "*")})
-        for f in files:
-            if not f.name.endswith('.bak.json') and (f in recorded or f.is_file()):
-                data = recorded[f] if f in recorded else f.read_bytes()
-                h.update(f.name.encode("utf-8") + b"\0" + bytes.fromhex(content_digest(data)))
-        return h.hexdigest()
-    key = path.resolve()
-    data = recorded[key] if key in recorded else path.read_bytes()
-    if kind == "scans":
-        doc = _semantic_payload(json.loads(data))
-        if "positions" in doc:
-            doc["positions"] = sorted(p["id"] for p in doc["positions"]
-                                      if any(s.get("position_id") == p["id"] for s in doc["scans"]))
-            data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
-    if kind == "settings":
-        doc = _semantic_payload(json.loads(data.decode("utf-8")))
-        doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}
-        data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
-    return content_digest(data)
-
-
-def input_versions(root: str | Path, *, recorded=None) -> dict:
-    """Each input's version now: {"path", "sha256"}; {"path": None} when it is not there; {"path", "error"} when
-    it cannot be read (said, not taken as any version)."""
-    root = Path(root)
-    out = {}
-    for kind, name in INPUTS.items():
-        f = root / name
-        if not f.exists() and (recorded is None or f.resolve() not in recorded):
-            out[kind] = {"path": None}
-            continue
-        try:
-            out[kind] = {"path": name, "sha256": _digest(f, kind, recorded)}
-        except (OSError, ValueError) as e:
-            out[kind] = {"path": name, "error": f"{type(e).__name__}: {e}"}
-    return out
 
 
 @dataclass

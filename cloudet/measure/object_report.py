@@ -1,4 +1,4 @@
-"""The text ``cloudet objects`` prints for a :class:`~cloudet.register.object_context.ProjectView`."""
+"""The text ``cloudet objects`` prints for a :class:`~cloudet.register.object_inputs_view.ProjectView`."""
 
 from __future__ import annotations
 

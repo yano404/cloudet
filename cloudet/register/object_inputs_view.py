@@ -14,7 +14,8 @@ from cloudet.data.files import capture_reads, content_digest
 from cloudet.register.assign import MarkFace, assign_mark_faces, mark_sources
 from cloudet.data.objects import Objects, load_objects
 from cloudet.data.references import import_table, load_references
-from cloudet.data.solutions import INPUTS, check_solution, input_versions, load_solutions
+from cloudet.data.input_versions import INPUTS, input_versions
+from cloudet.data.solutions import check_solution, load_solutions
 
 __all__ = ["ProjectView", "project_inputs", "project_view", "register_groups"]
 

@@ -6,7 +6,9 @@ and the ICP settings are unchanged; the shared overlap error and the acceptance 
 from __future__ import annotations
 
 import itertools
+from uuid import uuid4
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
@@ -16,7 +18,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.store import RegistrationParams
-from cloudet.data.files import read_bytes, write_atomic, write_json_atomic
+from cloudet.data.files import file_digest_if_readable, read_bytes, write_atomic, write_json_atomic
 from cloudet.register.icp import IcpResult, pair_icp
 from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path
@@ -44,6 +46,9 @@ EDGES_VERSION = 1
 
 # Settings that change the ICP result (a cached pair is reused only if equal).
 EDGE_KEYS = ("voxel_mm", "overlap_mm", "min_overlap_points", "block_mm", "max_iterations")
+
+# Keep a small number of recently displayed overlap catalogs.
+_BROWSER_CACHE_ENTRIES = 4
 
 # Every n-th source point probes the target in the overlap estimate.
 _PROBE_STEP = 20
@@ -205,14 +210,45 @@ def read_index(root: Path) -> dict | None:
     return doc if isinstance(doc, dict) and doc.get("version") == EDGES_VERSION else None
 
 
-def load_edges(root: str | Path, scans: ScanSet | None = None) -> EdgeSet | None:
+def load_edges(root: str | Path, scans: ScanSet | None = None, *,
+               required_for: RegistrationParams | None = None) -> EdgeSet | None:
     """Cached edges between enabled scans (no validity check), or ``None``."""
     root = Path(root)
     doc = read_index(root)
+    if required_for is not None and (doc is None or doc.get("params") != edge_key(required_for)):
+        message = "ICP overlaps have not been computed" if doc is None else "ICP settings have changed"
+        raise ValueError(f"{message}. Run Compute overlaps.")
     if doc is None:
         return None
     scans = scans if scans is not None else load_scans(root)
     ids = {s.id for s in scans.enabled()} if scans is not None else set()
+    out = _records_for_index(root, doc, ids)
+    if required_for is not None:
+        positions = scans.position_representatives()
+        pairs = {frozenset((source, target)) for source, target in itertools.combinations(sorted(ids), 2)
+                 if positions[source] != positions[target]}
+        loaded = {frozenset(pair) for pair, record in out.records.items() if record.message != "cached result missing"}
+        if pairs - loaded:
+            raise ValueError("ICP overlaps are incomplete. Run Compute overlaps.")
+    return out
+
+
+def load_edges_for_browser(root: str | Path, scans: ScanSet) -> EdgeSet | None:
+    """Reuse the loaded rows until the index or the enabled scans change."""
+    root = Path(root).resolve()
+    version = file_digest_if_readable(edges_dir(root) / "index.json")
+    if version is None:
+        return load_edges(root, scans)
+    return _browser_records(root, frozenset(scan.id for scan in scans.enabled()), version)
+
+
+@lru_cache(maxsize=_BROWSER_CACHE_ENTRIES)
+def _browser_records(root: Path, ids: frozenset[str], version: str) -> EdgeSet | None:
+    index = read_index(root)
+    return None if index is None else _records_for_index(root, index, ids)
+
+
+def _records_for_index(root: Path, doc: dict, ids: set[str] | frozenset[str]) -> EdgeSet:
     out = EdgeSet(centers={k: np.asarray(v, float) for k, v in doc.get("centers", {}).items() if k in ids})
     for p in doc.get("pairs", []):
         a, b = p["source"], p["target"]
@@ -331,6 +367,7 @@ def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
             "version": EDGES_VERSION,
             "units": "mm",
             "params": key,
+            "generation": uuid4().hex,
             "scans": fps,
             "centers": {k: [float(x) for x in v] for k, v in edges.centers.items()},
             "pairs": pairs,

@@ -211,7 +211,7 @@ class AdjustmentInputs:
 
 
 def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeSet | None = None, *,
-                      exclude=(), exclude_edges=None) -> AdjustmentInputs:
+                      exclude=(), exclude_edges=None, require_overlaps=False) -> AdjustmentInputs:
     """The adjustment's inputs from the project: the kinds of observation ``params`` uses, the
     accepted edges (``edges`` defaults to the cached ones), without the scans in ``exclude``
     and without the overlaps of ``exclude_edges`` (:class:`EdgeExclusion`; None: the project's record,
@@ -242,7 +242,11 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeS
     markers = resolve_position_cones(load_markers(root), scans)
     if message := pending_export_message(root):
         raise ValueError(message)
-    edges = edges if edges is not None else (load_edges(root, scans) or EdgeSet())
+    if edges is None:
+        multiple_positions = len(set(scans.position_representatives().values())) > 1
+        required = params if require_overlaps and params.use_edges and multiple_positions else None
+        loaded = load_edges(root, scans) if required is None else load_edges(root, scans, required_for=required)
+        edges = loaded or EdgeSet()
     use, status = accepted_edges(edges, params, exclusions=exclusions, positions=scans.position_representatives())
     if not params.use_edges:
         use = []

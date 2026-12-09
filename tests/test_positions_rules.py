@@ -12,7 +12,7 @@ from cloudet.data.objects import Objects, load_objects
 from support import instrument_name_rules
 from support import read_project_json
 from cloudet.data.position_migration import migrate_positions
-from cloudet.data.solutions import input_versions
+from cloudet.data.input_versions import input_versions
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.rules import RuleValues
 from cloudet.data.store import CloudetSettings, RegistrationParams, load_settings, save_settings

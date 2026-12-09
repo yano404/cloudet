@@ -9,9 +9,9 @@ from typing import Callable
 import numpy as np
 
 from cloudet.data.store import RegistrationParams
-from cloudet.data.files import capture_reads
+from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.records import record_inputs
-from cloudet.register.adjust import Adjustment
 from cloudet.register.adjustment_observations import (
     EdgeObservation,
     MarkerObservation,
@@ -19,7 +19,7 @@ from cloudet.register.adjustment_observations import (
 )
 from cloudet.data.markers import STICKER_CLASS
 
-from cloudet.data.registration_files import load_registration, registration_dir
+from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.results import saved_test
 from cloudet.data.formats import CHECK, load_payload, store_payload
@@ -51,25 +51,6 @@ def leave_one_out_path(root: str | Path, name: str = "") -> Path:
     return registration_dir(root) / (f"leave_one_out_{name}.json" if name else LEAVE_ONE_OUT_FILE)
 
 
-def _same_as_saved(a: Adjustment, doc: dict, tol_mm: float = 1e-5) -> None:
-    """Raise unless adjusting the inputs on the disk now gives the saved adjustment ``doc``: markers,
-    matches or edges changed since (a pair excluded, a marker moved, Match) would be judged under its id."""
-    saved = {s: np.asarray(T, dtype=np.float64) for s, T in (doc.get("transforms") or {}).items()}
-    why = ""
-    if set(saved) != set(a.transforms):
-        why = "other scans"
-    else:
-        for s, T in saved.items():
-            c = np.asarray((doc.get("scans") or {}).get(s, {}).get("center") or a.scans[s].center, dtype=np.float64)
-            moved = float(np.linalg.norm((a.transforms[s] - T)[:3, :3] @ c + (a.transforms[s] - T)[:3, 3]))
-            if moved > tol_mm:
-                why = f"{s} moves by {moved * 1e3:.3g} µm"
-                break
-    if why:
-        raise ValueError(f"adjusting again does not give this adjustment ({why}): the markers, photogrammetry "
-                         "matches or edges changed since, or an earlier cloudet made it. Adjust again, then Check")
-
-
 def _block_diagonal(C: np.ndarray) -> bool:
     """Whether a 3N×3N covariance has no correlation between points."""
     off = np.array(C, dtype=np.float64)
@@ -95,11 +76,13 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
         doc = load_registration(root, name)
         if doc is None:
             raise ValueError("no registration to check (Adjust first)")
+        provenance = registration_provenance(root, name)
         used, inp = inputs_in_use(root, params, name)
+    snapshot = InputSnapshot(root, records)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
+    snapshot.require(provenance)
     full = inp.adjust(used)
-    _same_as_saved(full, doc)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
     start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner
     if used.cone_position_shifts:
@@ -175,9 +158,11 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if progress is not None:
         progress("done", 1.0)
     if save:
-        if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
-            raise ValueError("the registration changed during the check: its result is not saved")
-        store_payload(leave_one_out_path(root, name), CHECK, out, root=root, inputs=record_inputs(root, records))
+        with project_writer(root):
+            if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
+                raise ValueError("the registration changed during the check: its result is not saved")
+            snapshot.require_current()
+            store_payload(leave_one_out_path(root, name), CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
 

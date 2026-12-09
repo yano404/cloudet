@@ -183,7 +183,7 @@ def tree_with_observations(view, **options) -> tuple[list[Node], TreeSummary]:
 def load_objects_tree(root: str | Path) -> tuple[list[Node], TreeSummary]:
     """Read the explicitly assigned faces and their observations for the browser."""
     from cloudet.register.plane_levels import level_proposals
-    from cloudet.register.object_context import project_view
+    from cloudet.register.object_inputs_view import project_view
     from cloudet.data.store import load_settings
 
     view = project_view(root)

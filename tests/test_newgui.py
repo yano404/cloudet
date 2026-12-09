@@ -363,7 +363,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
 
 def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     from cloudet.app2.objects_ops import edit_objects
-    from cloudet.register import object_context as project_module
+    from cloudet.register import object_inputs_view as project_module
     from cloudet.register.assign import MarkFace, assign_mark_faces
     from cloudet.data.objects import Objects
 
@@ -772,7 +772,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     import cloudet.app2.observations as observations
     import cloudet.app2.overlaps as overlaps
     import cloudet.register.plane_levels as levels
-    import cloudet.register.object_context as project
+    import cloudet.register.object_inputs_view as project
     import cloudet.data.objects as objects
     from cloudet.data import photogrammetry
     from cloudet.register import photo_matching as photo

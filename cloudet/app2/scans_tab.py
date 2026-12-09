@@ -139,10 +139,10 @@ class ScansTab:
         from cloudet.app2.position_ops import cone_files
         from cloudet.data.markers import load_markers
         from cloudet.data.overlap_exclusions import load_edge_exclusions
-        from cloudet.register.overlaps import load_edges
+        from cloudet.register.overlaps import load_edges_for_browser
 
         root = self.win.project_root
-        self.edges = load_edges(root, self.win.scans)
+        self.edges = load_edges_for_browser(root, self.win.scans)
         try:
             self.exclusions = load_edge_exclusions(root)
             bad = ""
