@@ -294,7 +294,7 @@ def test_the_block_cache_is_stale_when_the_cloud_changes_and_a_stopped_build_lea
 def test_the_cache_reuses_a_crop_and_drops_the_oldest(tmp_path, monkeypatch):
     rng = np.random.default_rng(15)
     write_ply_xyz(tmp_path / "c.ply", rng.uniform(-3000, 3000, (200_000, 3)))
-    import cloudet.register.face_gap as pd
+    import cloudet.register.face_crops as pd
 
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / "c.ply")
     cache = CropCache(max_points=5_000)
@@ -315,15 +315,15 @@ def test_stepping_the_line_stays_on_the_range(scene):
 def _counting_cache(tmp_path, monkeypatch, scans, max_points):
     """A cache over identical PLY files (one per scan) that counts the reads."""
     import cloudet.register.face_gap as fg
-    import cloudet.register.face_gap as pd
+    import cloudet.register.face_crops as pd
 
     rng = np.random.default_rng(21)
     for sc in scans:
         write_ply_xyz(tmp_path / f"{sc}.ply", rng.uniform(-3000, 3000, (100_000, 3)))
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     reads = []
-    real = fg.read_crop
-    monkeypatch.setattr(fg, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    real = pd.read_crop
+    monkeypatch.setattr(pd, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
     return CropCache(max_points=max_points), reads
 
 
@@ -353,7 +353,7 @@ def test_a_crop_is_reused_only_with_the_same_file_and_transform_and_holding_the_
 
 def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, monkeypatch):
     """The gap of s is the same with a fresh crop and after an earlier pick left s's crop off-centre."""
-    import cloudet.register.face_gap as pd
+    import cloudet.register.face_crops as pd
     from cloudet.register.face_gap import face_gap_project
 
     rng = np.random.default_rng(22)
@@ -430,7 +430,7 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     one away from it is not read and "does not see this face" (with the count it was judged by)."""
     import cloudet.data.store as store
     import cloudet.register.face_gap as fg
-    import cloudet.register.face_gap as pd
+    import cloudet.register.face_crops as pd
     from cloudet.core.pose_uncertainty import PoseCovariance
     from cloudet.data import pose_files
 
@@ -444,10 +444,10 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     monkeypatch.setattr(pose_files, "load_pose_covariance", lambda root: pose)
     monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
     reads = []
-    real = fg.read_crop
-    monkeypatch.setattr(fg, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
-    real_slab = fg.read_slab  # another scan's own pick reads only a slab about P
-    monkeypatch.setattr(fg, "read_slab", lambda *a, **k: reads.append(a[1]) or real_slab(*a, **k))
+    real = pd.read_crop
+    monkeypatch.setattr(pd, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    real_slab = pd.read_slab  # another scan's own pick reads only a slab about P
+    monkeypatch.setattr(pd, "read_slab", lambda *a, **k: reads.append(a[1]) or real_slab(*a, **k))
     display = {k: v[::100] for k, v in clouds.items()}  # 1 in 100, as decimated display points
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["near", "away"],
                                            display=display)
@@ -484,7 +484,7 @@ def test_the_dense_grid_sums_are_the_sorted_ones():
 def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path, monkeypatch):
     """With a block cache another scan's points are read as the face's slab only; its points on the face,
     bins and summary are those of the whole crop."""
-    import cloudet.register.face_gap as pd
+    import cloudet.register.face_crops as pd
     from cloudet.data.block_cache import build_blocks
 
     rng = np.random.default_rng(35)
@@ -538,7 +538,7 @@ def test_a_build_sweeps_what_crashed_builds_left_and_stops_while_hashing(tmp_pat
 def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp_path, monkeypatch):
     """A face tilted in the cloud's frame (a general rotation) crossing block edges: the slab's points on
     the face are the whole crop's."""
-    import cloudet.register.face_gap as pd
+    import cloudet.register.face_crops as pd
     from cloudet.data.block_cache import build_blocks
     from cloudet.core.se3 import so3_exp
 
@@ -648,7 +648,9 @@ def _project(tmp_path, monkeypatch, clouds: dict):
 
     for k, v in clouds.items():
         write_ply_xyz(tmp_path / f"{k}.ply", v)
-    monkeypatch.setattr(fg, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    from cloudet.register import face_crops
+
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     ids = {k: 6 * i for i, k in enumerate(clouds)}
     pose = PoseCovariance(np.eye(6 * len(ids)) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
     monkeypatch.setattr(pose_files, "load_pose_covariance", lambda root: pose)
@@ -737,8 +739,10 @@ def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
     other = np.vstack([_plane(rng, 100_000, z=0.2), _plane(rng, 100_000, z=30.0)])  # the face, and a plate 30 mm above
     fg = _project(tmp_path, monkeypatch, {"ref": S, "other": other})
     seen = {}
-    real = fg.read_slab
-    monkeypatch.setattr(fg, "read_slab", lambda *a, **k: seen.setdefault(a[1], real(*a, **k)))
+    from cloudet.register import face_crops
+
+    real = face_crops.read_slab
+    monkeypatch.setattr(face_crops, "read_slab", lambda *a, **k: seen.setdefault(a[1], real(*a, **k)))
     cache = CropCache()
     face, gaps, info = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"], cache=cache)
     slab = seen["other"].registered(np.eye(4))

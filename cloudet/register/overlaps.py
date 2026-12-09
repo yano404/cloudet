@@ -16,10 +16,17 @@ from io import BytesIO
 
 import numpy as np
 
+from cloudet.data.cache_paths import registration_points_paths
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.store import RegistrationParams
 from cloudet.data.files import (
-    FileLock, file_digest_if_readable, project_reader, project_writer, read_bytes, write_atomic, write_json_atomic,
+    FileLock,
+    file_digest_if_readable,
+    project_reader,
+    project_writer,
+    read_bytes,
+    write_atomic,
+    write_json_atomic,
 )
 from cloudet.register.icp import IcpResult, pair_icp
 from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
@@ -56,9 +63,6 @@ _BROWSER_CACHE_ENTRIES = 4
 _PROBE_STEP = 20
 
 Progress = Callable[[str, float], None]
-
-
-# ---------------------------------------------------------------- edges
 
 
 @dataclass
@@ -144,9 +148,7 @@ def estimate_overlap(source: np.ndarray, target: np.ndarray, radius_mm: float) -
 
 def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndarray:
     """Thinned cloud of ``scan``, cached in ``scans/<id>/cache``."""
-    cache = root / "scans" / scan.id / "cache"
-    stem = f"register_v{voxel_mm:g}"
-    npy, meta = cache / f"{stem}.npy", cache / f"{stem}.json"
+    npy, meta = registration_points_paths(root, scan.id, voxel_mm)
     if npy.is_file() and meta.is_file():
         try:
             if same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
@@ -154,7 +156,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
         except (OSError, ValueError):
             pass
     xyz = voxel_downsample(read_ply_xyz(resolve_cloud_path(root, scan)), voxel_mm)
-    cache.mkdir(parents=True, exist_ok=True)
+    npy.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(npy, lambda handle: np.save(handle, xyz))
     write_json_atomic(meta, cache_document("register_points", 1, fp))
     return xyz

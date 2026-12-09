@@ -17,6 +17,7 @@ import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.data.store import RegistrationParams
 from cloudet.data.scans import Scan, load_scans, resolve_cloud_path
@@ -26,7 +27,7 @@ __all__ = ["EdgeFreshness", "ReusableEdges", "edge_freshness", "reusable_edges",
 
 def scan_cloud_identity(root: Path, scan: Scan, *, write_memo: bool = True) -> dict:
     """The scan's cloud by content, the hash remembered in the scan's cache directory."""
-    return cloud_identity(resolve_cloud_path(root, scan), memo_dir=Path(root) / "scans" / scan.id / "cache",
+    return cloud_identity(resolve_cloud_path(root, scan), memo_dir=scan_cache_dir(root, scan.id),
                           write_memo=write_memo)
 
 

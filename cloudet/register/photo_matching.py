@@ -37,8 +37,17 @@ from cloudet.register.constants import (
 from cloudet.core.se3 import transform_point
 from cloudet.data.files import capture_reads
 from cloudet.data.photogrammetry import (
-    SAME_POINT_MM, MatchPair, MatchResult, PhotoPoint, PhotoSet, Similarity,
-    photo_coordinate_tuple, checked_pairs, load_matches, load_photogrammetry, save_matches,
+    SAME_POINT_MM,
+    MatchPair,
+    MatchResult,
+    PhotoPoint,
+    PhotoSet,
+    Similarity,
+    photo_coordinate_tuple,
+    checked_pairs,
+    load_matches,
+    load_photogrammetry,
+    save_matches,
 )
 from cloudet.data.constants import PHOTO_MATCH_MM
 from cloudet.data.records import record_inputs
@@ -65,6 +74,11 @@ __all__ = [
 ]
 
 
+from cloudet.register.photo_similarity import (
+    fit_similarity,
+)
+
+
 def llp_sticker_points(markers, transforms: dict) -> dict[str, np.ndarray]:
     """``{sticker name: xyz}`` in the common frame: each used sticker
     observation moved by its scan's transform (``x_common = T @ x``), the
@@ -77,32 +91,6 @@ def llp_sticker_points(markers, transforms: dict) -> dict[str, np.ndarray]:
         acc.setdefault(o.marker, []).append(transform_point(T, np.asarray(o.xyz, dtype=np.float64)))
     return {m: np.mean(v, axis=0) for m, v in acc.items()}
 
-
-# --- similarity transforms ---------------------------------------------------
-
-
-def fit_similarity(src: np.ndarray, dst: np.ndarray, *, fixed_scale: bool = False) -> Similarity:
-    """Least-squares ``dst ≈ s R src + t`` (Umeyama); ``fixed_scale``: s = 1."""
-    src = np.asarray(src, dtype=np.float64).reshape(-1, 3)
-    dst = np.asarray(dst, dtype=np.float64).reshape(-1, 3)
-    if len(src) < 3:
-        raise ValueError("a similarity needs at least 3 point pairs")
-    ms, md = src.mean(axis=0), dst.mean(axis=0)
-    a, b = src - ms, dst - md
-    spread = np.linalg.svd(a, compute_uv=False)
-    if spread[0] <= 0 or spread[1] < 1e-3 * spread[0]:
-        raise ValueError("the points are (nearly) in a line: their rotation is not determined")
-    U, S, Vt = np.linalg.svd(b.T @ a)
-    D = np.eye(3)
-    if np.linalg.det(U @ Vt) < 0:
-        D[2, 2] = -1.0
-    R = U @ D @ Vt
-    var = float(np.sum(a * a))
-    s = 1.0 if fixed_scale or var <= 0 else float(np.sum(S * np.diag(D)) / var)
-    return Similarity(R, md - s * R @ ms, s)
-
-
-# --- matching ----------------------------------------------------------------
 
 # a pair this close to the limit (share of it), or a point left out this close, is warned
 NEAR_LIMIT = 0.7
@@ -412,9 +400,6 @@ def _notes(previous: MatchResult | None) -> dict:
     return {(p.photo, p.marker): p.note for p in (previous.pairs if previous else []) if p.note}
 
 
-# --- a project ---------------------------------------------------------------
-
-
 # Noise of a registered sticker position (one point per sticker), for the matching's triangles.
 
 
@@ -487,7 +472,7 @@ def photogrammetry_observations(root: str | Path, params, markers):
         return None
     rows = checked_pairs(points, matches, markers)
     left_out = excluded_groups(params)
-    if left_out:  # a detector's points left out of this adjustment (D88)
+    if left_out:  # a detector's points left out of this adjustment
         rows = [r for r in rows if photo_group(r[2]) not in left_out]
     if not rows:
         return None

@@ -412,9 +412,15 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     PRESSED.append("reset layout")
     w.reset_layout_action.trigger()
     _settle(qapp, w)
-    press_summary(skip=("Adjust",))
-    w.close()
+    press_summary(skip=("Adjust", "Check"))
     assert w.errors == [], w.errors
+    # Compute overlaps published new inputs after the saved solution was checked above.
+    w.summary.buttons["Check"].click()
+    _settle(qapp, w)
+    assert len(w.errors) == 1
+    assert w.errors[0].startswith("check:") and "changed since the solution was made; Adjust again" in w.errors[0]
+    w.close()
+    assert len(w.errors) == 1, w.errors
     for start in ("Pre-check: running", "Adjusting", "Checking the solution", "Computing the overlaps",
                   "Finding the points the ICP", "Reviewing face", "Applying Register settings",
                   "Applying Mark settings", "Opening "):

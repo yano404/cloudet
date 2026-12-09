@@ -17,6 +17,7 @@ import numpy as np
 import re
 from zipfile import BadZipFile, ZipFile
 
+from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
 from cloudet.data.osfiles import glob_files
@@ -39,7 +40,7 @@ CACHE_VERSION = 3
 
 def grid_cache_path(project_dir: str | Path, cell_size: float) -> Path:
     tag = f"{float(cell_size):.6g}"
-    return Path(project_dir) / "cache" / f"voxel_grid_c{tag}"
+    return cache_dir(project_dir) / f"voxel_grid_c{tag}"
 
 
 def display_cache_path(
@@ -54,7 +55,7 @@ def display_cache_path(
     name = f"display_v{vtag}_n{int(max_points)}_{str(backend).lower()}"
     if int(seed):
         name += f"_s{int(seed)}"
-    return Path(project_dir) / "cache" / name
+    return cache_dir(project_dir) / name
 
 
 def source_fingerprint(
@@ -88,7 +89,7 @@ def source_fingerprint(
 
 def _memo_dir(project_dir: str | Path) -> Path:
     """Where the clouds' content hashes are remembered: the caches' directory."""
-    return Path(project_dir) / "cache"
+    return cache_dir(project_dir)
 
 
 def _canon_fp(doc: dict) -> dict:
@@ -165,7 +166,7 @@ def _old_cache_archive(path: Path) -> bool:
 
 def _remove_legacy_zips(project_dir: str | Path) -> None:
     """Drop old np.savez caches without loading them (they can be ~1 GB in RAM)."""
-    cache = Path(project_dir) / "cache"
+    cache = cache_dir(project_dir)
     if not cache.is_dir():
         return
     for p in glob_files(cache, "*.npz"):

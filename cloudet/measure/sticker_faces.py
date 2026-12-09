@@ -104,7 +104,7 @@ def shape_outward(names, points: dict) -> np.ndarray | None:
     """The side the stickers ``names`` stand out to, from the detector's shape: away from the centroid of all
     the photogrammetry points of the same detector (the name's head less its face letter: ZBOXU11 → ZBOX),
     along the stickers' plane normal. ``points``: name → xyz (one frame). None when the detector has no other
-    face's stickers, or its centroid lies (within 5 mm) on the stickers' plane (D86)."""
+    face's stickers, or its centroid lies (within 5 mm) on the stickers' plane."""
     def detector(n):
         m = STICKER_RE.match(str(n))
         return None if m is None else m.group("head")[:-1]

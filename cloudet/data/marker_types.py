@@ -1,0 +1,158 @@
+"""Marker types."""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+
+DEFAULT_CLASS = "cone"
+
+
+_CLASS_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+@dataclass(frozen=True)
+class Observation:
+    """Scan ``scan`` measured marker ``marker`` at ``xyz`` (mm, scan's frame)."""
+
+    scan: str
+    marker: str
+    xyz: tuple[float, float, float]
+    use: bool = True
+    sigma_mm: float | None = None
+    note: str = ""
+    kind: str = DEFAULT_CLASS
+    normal: tuple[float, float, float] | None = None
+    offset_mm: float | None = None
+    fit_sigma_mm: float | None = None
+    face_xyz: tuple[float, float, float] | None = None
+    offset_n: int | None = None
+    offset_sigma_mm: float | None = None
+    sigma_n_mm: float | None = None
+    sigma_t_mm: float | None = None
+    xyz_detect: tuple[float, float, float] | None = None
+    position: str = ""
+    source: str = ""
+    position_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.scan, str) or not self.scan.strip():
+            raise ValueError("observation needs a non-empty scan id")
+        if not isinstance(self.marker, str) or not self.marker.strip():
+            raise ValueError(f"scan {self.scan!r}: observation needs a marker name")
+        if len(self.xyz) != 3:
+            raise ValueError(f"{self.scan}/{self.marker}: xyz must have 3 values")
+        xyz = tuple(float(v) for v in self.xyz)
+        if not all(math.isfinite(v) for v in xyz):
+            raise ValueError(f"{self.scan}/{self.marker}: non-finite coordinate {xyz}")
+        object.__setattr__(self, "xyz", xyz)
+        if self.sigma_mm is not None:
+            if not (math.isfinite(self.sigma_mm) and self.sigma_mm > 0):
+                raise ValueError(
+                    f"{self.scan}/{self.marker}: sigma_mm must be a positive number"
+                )
+        where = f"{self.scan}/{self.marker}"
+        if not isinstance(self.kind, str) or not _CLASS_RE.match(self.kind):
+            raise ValueError(f"{where}: class must be a short lowercase name (got {self.kind!r})")
+        if not isinstance(self.position, str) or not isinstance(self.source, str):
+            raise ValueError(f"{where}: position and source must be strings")
+        if self.position_key and self.kind != DEFAULT_CLASS:
+            raise ValueError(f"{where}: only cones can belong to a position")
+        if self.normal is not None:
+            n = tuple(float(v) for v in self.normal)
+            norm = math.sqrt(sum(v * v for v in n)) if len(n) == 3 else 0.0
+            if not (math.isfinite(norm) and norm > 0):
+                raise ValueError(f"{where}: normal must be a non-zero 3-vector")
+            object.__setattr__(self, "normal", tuple(v / norm for v in n))
+        if self.offset_mm is not None and not math.isfinite(self.offset_mm):
+            raise ValueError(f"{where}: offset_mm must be finite")
+        if self.fit_sigma_mm is not None and not (
+            math.isfinite(self.fit_sigma_mm) and self.fit_sigma_mm >= 0
+        ):
+            raise ValueError(f"{where}: fit_sigma_mm must be >= 0")
+        if self.face_xyz is not None:
+            f = tuple(float(v) for v in self.face_xyz)
+            if len(f) != 3 or not all(math.isfinite(v) for v in f):
+                raise ValueError(f"{where}: face_xyz must be 3 finite values")
+            object.__setattr__(self, "face_xyz", f)
+        if self.offset_n is not None:
+            if int(self.offset_n) != self.offset_n or self.offset_n < 0:
+                raise ValueError(f"{where}: offset_n must be a count >= 0")
+            object.__setattr__(self, "offset_n", int(self.offset_n))
+        if self.offset_sigma_mm is not None and not (
+            math.isfinite(self.offset_sigma_mm) and self.offset_sigma_mm >= 0
+        ):
+            raise ValueError(f"{where}: offset_sigma_mm must be >= 0")
+        if self.xyz_detect is not None:
+            x = tuple(float(v) for v in self.xyz_detect)
+            if len(x) != 3 or not all(math.isfinite(v) for v in x):
+                raise ValueError(f"{where}: xyz_detect must be 3 finite values")
+            object.__setattr__(self, "xyz_detect", x)
+        if (self.sigma_n_mm is None) != (self.sigma_t_mm is None):
+            raise ValueError(f"{where}: give both sigma_n_mm and sigma_t_mm, or neither")
+        if self.sigma_n_mm is not None:
+            if self.normal is None:
+                raise ValueError(f"{where}: sigma_n_mm / sigma_t_mm need a normal")
+            for name in ("sigma_n_mm", "sigma_t_mm"):
+                v = getattr(self, name)
+                if not (math.isfinite(v) and v > 0):
+                    raise ValueError(f"{where}: {name} must be a positive number")
+
+    @property
+    def position_key(self):
+        return self.position_id or self.position
+
+    def has_dot_point(self) -> bool:
+        """A sticker whose xyz is its silver-dot point (version 3 fields present)."""
+        return self.face_xyz is not None and self.normal is not None and self.offset_mm is not None
+
+    def dot_point_error(self) -> str | None:
+        """Why ``xyz`` is not ``face_xyz + offset_mm * normal``, or None (also
+        without those fields). Writing refuses such a row; reading marks it unused."""
+        if not self.has_dot_point():
+            return None
+        top = tuple(f + self.offset_mm * n for f, n in zip(self.face_xyz, self.normal))
+        if max(abs(a - b) for a, b in zip(top, self.xyz)) <= 1e-6:
+            return None
+        return f"xyz is not face_xyz + offset_mm * normal ({tuple(round(v, 6) for v in top)})"
+
+
+@dataclass
+class MarkerSet:
+    """All observations of a project, in file order."""
+
+    observations: list[Observation] = field(default_factory=list)
+    sigma_mm: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.sigma_mm is not None and not (
+            math.isfinite(self.sigma_mm) and self.sigma_mm > 0
+        ):
+            raise ValueError("sigma_mm must be a positive number")
+
+    def __len__(self) -> int:
+        return len(self.observations)
+
+    def __iter__(self):
+        return iter(self.observations)
+
+    def used(self) -> list[Observation]:
+        return [o for o in self.observations if o.use]
+
+    def scans(self) -> list[str]:
+        """Scan ids that appear, in first-seen order."""
+        return list(dict.fromkeys(o.scan for o in self.observations))
+
+    def markers(self) -> list[str]:
+        """Marker names that appear, in first-seen order."""
+        return list(dict.fromkeys(o.marker for o in self.observations))
+
+    def classes(self) -> list[str]:
+        """Marker classes that appear (``cone``, ``sticker``, …), first-seen order."""
+        return list(dict.fromkeys(o.kind for o in self.observations))
+
+    def sigma_of(self, obs: Observation) -> float | None:
+        """Noise per coordinate for ``obs`` (its own, else the default, else None)."""
+        return obs.sigma_mm if obs.sigma_mm is not None else self.sigma_mm

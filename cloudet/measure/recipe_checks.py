@@ -1,0 +1,351 @@
+"""Parse and validate the geometry reduction recipe."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cloudet.measure.reduction_session import ReductionSession
+
+from cloudet.measure.frame import ALIGNED_KIND, is_aligned_id
+from cloudet.data.schema import (
+    MULTISCAN_RECIPE_VERSION,
+    migrate_construct_step,
+    migrate_measure_spec,
+    migrate_recipe,
+)
+from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, REDUCTION_OP_BY_RECIPE
+
+
+def check_recipe(recipe: dict) -> None:
+    if not isinstance(recipe, dict):
+        raise ValueError("recipe must be an object")
+    if "faces" not in recipe and "planes" in recipe:
+        raise ValueError("this looks like geometry.json; load a recipe.json instead")
+    if int(recipe.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
+        raise ValueError(f"unsupported recipe version {recipe.get('version')}")
+    migrated = migrate_recipe(recipe)
+    recipe.clear()
+    recipe.update(migrated)
+    if recipe.get("units", "mm") != "mm":
+        raise ValueError(f"recipe units must be mm, got {recipe.get('units')!r}")
+    faces = recipe.get("faces") or {}
+    if not isinstance(faces, dict) or not faces:
+        raise ValueError("recipe.faces must be a non-empty object")
+    construct = recipe.get("construct") or []
+    if not isinstance(construct, list):
+        raise ValueError("recipe.construct must be a list")
+    seen_ids: set[str] = set()
+    for i, step in enumerate(construct):
+        parsed = _parse_construct_step(step, where=f"recipe.construct[{i}]")
+        entity_id = str(parsed["id"])
+        if entity_id in seen_ids:
+            raise ValueError(f"recipe.construct duplicate id {entity_id!r}")
+        seen_ids.add(entity_id)
+    export_ids = recipe.get("export")
+    if export_ids is not None and not isinstance(export_ids, list):
+        raise ValueError("recipe.export must be a list of ids")
+    if "frame" in recipe and recipe["frame"] is not None:
+        _parse_recipe_frame(recipe["frame"])
+    if "measures" in recipe and recipe["measures"] is not None:
+        if not isinstance(recipe["measures"], list):
+            raise ValueError("recipe.measures must be a list")
+        seen: set[str] = set()
+        for spec in recipe["measures"]:
+            parsed = _parse_measure_spec(spec)
+            mid = parsed["id"]
+            if mid in seen:
+                raise ValueError(f"recipe.measures duplicate id {mid!r}")
+            seen.add(mid)
+
+
+def build_frame_spec(
+    *,
+    axis: str,
+    origin: str,
+    flip_z: bool = False,
+    yaw_to: str | None = None,
+    yaw_kind: str | None = None,
+    yaw_ref: str | None = None,
+) -> dict:
+    """Build a recipe-safe frame object with exclusive ``yaw_line`` / ``yaw_plane``."""
+    out = {
+        "axis": str(axis),
+        "origin": str(origin),
+        "flip_z": bool(flip_z),
+    }
+    if yaw_to and yaw_ref:
+        key = str(yaw_to)
+        if key not in ("x", "-x", "y", "-y"):
+            raise ValueError(
+                f"frame.yaw_to must be one of ['x', '-x', 'y', '-y'], got {key!r}"
+            )
+        kind = str(yaw_kind or "line")
+        if kind == "plane":
+            out["yaw_plane"] = str(yaw_ref)
+        elif kind == "line":
+            out["yaw_line"] = str(yaw_ref)
+        else:
+            raise ValueError(f"frame yaw_kind must be 'line' or 'plane', got {kind!r}")
+        out["yaw_to"] = key
+    elif yaw_to:
+        raise ValueError("frame.yaw_to needs yaw_line or yaw_plane")
+    elif yaw_ref:
+        raise ValueError("frame yaw_line/yaw_plane needs yaw_to")
+    return out
+
+
+def normalize_frame_spec(spec: dict) -> dict:
+    """Return a cleaned frame object suitable for recipe export."""
+    yaw_plane = spec.get("yaw_plane")
+    yaw_line = spec.get("yaw_line")
+    if yaw_plane and yaw_line:
+        raise ValueError("frame: use yaw_line or yaw_plane, not both")
+    yaw_kind = "plane" if yaw_plane else "line" if yaw_line else None
+    yaw_ref = yaw_plane or yaw_line
+    return build_frame_spec(
+        axis=str(spec["axis"]),
+        origin=str(spec["origin"]),
+        flip_z=bool(spec.get("flip_z", False)),
+        yaw_to=spec.get("yaw_to"),
+        yaw_kind=yaw_kind,
+        yaw_ref=str(yaw_ref) if yaw_ref else None,
+    )
+
+
+def _parse_recipe_frame(spec) -> dict | None:
+    """Optional Align Z metadata: ``{axis, origin, flip_z, yaw_*, yaw_to}``.
+
+    Not a construct step. Set ``yaw_line`` or ``yaw_plane`` (not both) with
+    ``yaw_to`` to fix rotation about Z after the axis is mapped to +Z.
+    """
+    if spec is None:
+        return None
+    if not isinstance(spec, dict):
+        raise ValueError("recipe.frame must be an object")
+    axis = spec.get("axis")
+    origin = spec.get("origin")
+    if not axis or not origin:
+        raise ValueError("recipe.frame needs axis and origin ids")
+    yaw_line = spec.get("yaw_line")
+    yaw_plane = spec.get("yaw_plane")
+    if yaw_line and yaw_plane:
+        raise ValueError("recipe.frame: use yaw_line or yaw_plane, not both")
+    yaw_kind = "plane" if yaw_plane else "line" if yaw_line else None
+    yaw_ref = yaw_plane or yaw_line
+    return build_frame_spec(
+        axis=str(axis),
+        origin=str(origin),
+        flip_z=bool(spec.get("flip_z", False)),
+        yaw_to=spec.get("yaw_to"),
+        yaw_kind=yaw_kind,
+        yaw_ref=str(yaw_ref) if yaw_ref else None,
+    )
+
+
+def _construct_step_schema(op: str) -> tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], bool]:
+    if op in REDUCTION_OP_BY_RECIPE:
+        defn = REDUCTION_OP_BY_RECIPE[op]
+        operands = tuple((field.step_key, field.kind) for field in defn.operands)
+        scalars = tuple(field.step_key for field in defn.scalars)
+        return defn.result_kind, operands, scalars, defn.operands_must_differ
+    raise ValueError(f"unknown op {op!r}")
+
+
+def _parse_construct_step(step, *, where: str) -> dict:
+    """Validate construct-step shape without checking entity availability.
+
+    Mutates ``step`` in place to v2 operand keys when legacy keys are present.
+    """
+    if not isinstance(step, dict):
+        raise ValueError(f"{where}: expected object")
+    migrated = migrate_construct_step(step)
+    if migrated is not step:
+        step.clear()
+        step.update(migrated)
+    entity_id = step.get("id")
+    op = step.get("op")
+    if not entity_id:
+        raise ValueError(f"{where}: needs id")
+    entity_id = str(entity_id)
+    if is_aligned_id(entity_id):
+        raise ValueError(f"{where}: id {entity_id!r} is reserved")
+    if not op:
+        raise ValueError(f"{where}: needs op")
+    op = str(op)
+    try:
+        _result_kind, operands, scalars, must_differ = _construct_step_schema(op)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
+    resolved: list[str] = []
+    for key, kind in operands:
+        val = step.get(key)
+        if not val:
+            raise ValueError(f"{where}: needs {key}")
+        if not isinstance(val, str):
+            raise ValueError(f"{where}.{key}: expected string id")
+        resolved.append(str(val))
+    if must_differ and len(set(resolved)) < len(resolved):
+        raise ValueError(f"{where}: operands must differ")
+    for key in scalars:
+        if key not in step:
+            raise ValueError(f"{where}: needs {key}")
+        try:
+            float(step[key])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{where}.{key}: expected number") from exc
+    if op == "intersect_normal_plane" and "through" in step:
+        through = step["through"]
+        if not isinstance(through, (list, tuple)) or len(through) != 3:
+            raise ValueError(f"{where}.through: expected [x, y, z]")
+        try:
+            [float(x) for x in through]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{where}.through: expected numeric [x, y, z]") from exc
+    return dict(step)
+
+
+def _validate_construct_step_refs(
+    session: "ReductionSession",
+    step: dict,
+    allowed: set[str],
+    *,
+    where: str,
+) -> None:
+    """Ensure construct operands exist with the expected kinds."""
+    parsed = _parse_construct_step(step, where=where)
+    op = str(parsed["op"])
+    _result_kind, operands, _scalars, _must_differ = _construct_step_schema(op)
+    for key, kind in operands:
+        eid = str(parsed[key])
+        if is_aligned_id(eid):
+            if ALIGNED_KIND[eid] != kind:
+                raise ValueError(f"{where}.{key} {eid!r} must be a {kind}")
+            if eid not in session.available_aligned_ids(kind=kind, before=allowed):
+                raise KeyError(
+                    f"{where}.{key}: aligned {eid!r} not available yet"
+                )
+            continue
+        if eid not in allowed:
+            raise KeyError(f"{where}.{key}: id {eid!r} not available yet")
+        try:
+            got = session.kind_of(eid)
+        except KeyError as exc:
+            raise KeyError(f"{where}.{key}: unknown id {eid!r}") from exc
+        if got != kind:
+            raise ValueError(f"{where}.{key} {eid!r} must be a {kind}")
+
+
+def _frame_yaw_direction(session: "ReductionSession", spec: dict):
+    """Line direction or plane normal used to fix yaw, or ``None``."""
+    yaw_plane = spec.get("yaw_plane")
+    if yaw_plane:
+        return session.plane(yaw_plane).normal, "plane", str(yaw_plane)
+    yaw_line = spec.get("yaw_line")
+    if yaw_line:
+        return session.line(yaw_line).direction, "line", str(yaw_line)
+    return None, "", ""
+
+
+def frame_ref_ids(spec: dict | None) -> set[str]:
+    """Return the geometry IDs that define an aligned frame."""
+    if not spec:
+        return set()
+    return {
+        str(x)
+        for x in (
+            spec.get("axis"),
+            spec.get("origin"),
+            spec.get("yaw_line"),
+            spec.get("yaw_plane"),
+        )
+        if x
+    }
+
+
+def _validate_frame_spec(session: "ReductionSession", spec: dict) -> None:
+    axis = spec["axis"]
+    origin = spec["origin"]
+    if is_aligned_id(axis):
+        raise ValueError("recipe.frame.axis cannot be an aligned entity")
+    if is_aligned_id(origin):
+        raise ValueError("recipe.frame.origin cannot be an aligned entity")
+    if axis not in session._store:
+        raise KeyError(f"recipe.frame.axis: unknown id {axis!r}")
+    if origin not in session._store:
+        raise KeyError(f"recipe.frame.origin: unknown id {origin!r}")
+    if session.kind_of(axis) != "line":
+        raise ValueError(f"recipe.frame.axis {axis!r} must be a line")
+    if session.kind_of(origin) != "point":
+        raise ValueError(f"recipe.frame.origin {origin!r} must be a point")
+    yaw_plane = spec.get("yaw_plane")
+    if yaw_plane:
+        if is_aligned_id(yaw_plane):
+            raise ValueError("recipe.frame.yaw_plane cannot be an aligned entity")
+        if yaw_plane not in session._store:
+            raise KeyError(f"recipe.frame.yaw_plane: unknown id {yaw_plane!r}")
+        if session.kind_of(yaw_plane) != "plane":
+            raise ValueError(f"recipe.frame.yaw_plane {yaw_plane!r} must be a plane")
+        return
+    yaw_line = spec.get("yaw_line")
+    if yaw_line:
+        if is_aligned_id(yaw_line):
+            raise ValueError("recipe.frame.yaw_line cannot be an aligned entity")
+        if yaw_line not in session._store:
+            raise KeyError(f"recipe.frame.yaw_line: unknown id {yaw_line!r}")
+        if session.kind_of(yaw_line) != "line":
+            raise ValueError(f"recipe.frame.yaw_line {yaw_line!r} must be a line")
+
+
+_MEASURE_OPS = MEASURE_OPERAND_FIELDS
+
+
+def _parse_measure_spec(spec) -> dict:
+    """Optional measurement: distances / angles. Not a construct step."""
+    if not isinstance(spec, dict):
+        raise ValueError("recipe.measures[] must be an object")
+    migrated = migrate_measure_spec(spec)
+    if migrated is not spec:
+        spec.clear()
+        spec.update(migrated)
+    op = spec.get("op")
+    if op not in _MEASURE_OPS:
+        raise ValueError(f"recipe.measures unknown op {op!r}")
+    mid = str(spec.get("id") or "").strip()
+    if not mid:
+        raise ValueError("recipe.measures[] needs id")
+    if any(ch.isspace() for ch in mid):
+        raise ValueError("measure id must not contain whitespace")
+    out = {"id": mid, "op": str(op)}
+    fields = []
+    for key, _kind in _MEASURE_OPS[op]:
+        val = spec.get(key)
+        if not val:
+            raise ValueError(f"recipe.measures.{mid} needs {key}")
+        out[key] = str(val)
+        fields.append(str(val))
+    if len(set(fields)) < len(fields):
+        raise ValueError(f"recipe.measures.{mid}: operands must differ")
+    return out
+
+
+def _validate_measure_spec(session: "ReductionSession", spec: dict) -> None:
+    mid = spec["id"]
+    op = spec["op"]
+    for key, kind in _MEASURE_OPS[op]:
+        eid = spec[key]
+        try:
+            got = session.kind_of(eid)
+        except KeyError as exc:
+            raise KeyError(f"recipe.measures.{mid}.{key}: unknown id {eid!r}") from exc
+        if got != kind:
+            raise ValueError(
+                f"recipe.measures.{mid}.{key} {eid!r} must be a {kind}"
+            )
+
+
+def _measure_operand_ids(spec: dict) -> set[str]:
+    op = spec.get("op")
+    if op not in _MEASURE_OPS:
+        return set()
+    return {spec[key] for key, _kind in _MEASURE_OPS[op] if spec.get(key)}

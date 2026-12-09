@@ -34,12 +34,12 @@ __all__ = ["FaceMember", "MemberCheck", "NamedFaces", "PHASES", "check_faces", "
            "face_planes", "face_spec", "faces_path", "follow_names", "load_faces", "plane_fingerprint", "recipe_from_faces",
            "save_faces"]
 
-FACES_VERSION = 2  # 2: "settings" per name (stage 2); version 1 files are read as names without settings
+FACES_VERSION = 2  # 2: "settings" per name; version 1 files are read as names without settings
 PHASES = ("register", "measure")
 DEFAULT_LLP = "position"  # how its LLP planes are used unless set: their position only (D74, report_stage2 §4)
 SETTING_KEYS = ("stickers", "face_sigma_mm", "llp", "thickness_mm", "thickness_sigma_mm", "group",
                 "excluded_scans", "planes")
-# stage 4 (D91): "excluded_scans" — scans whose pick is left out of the face (their groups kept);
+# "excluded_scans" — scans whose pick is left out of the face (their groups kept);
 # "planes" — {"1": {"scans": [...], "stickers": [...]}, …}: the face's planes p1, p2… (plane_index k of each
 # listed scan's Measure group of the name, refitted on a part of the face), with the stickers inside that part.
 # Both optional: a file without them reads as before (p0 only, every scan).
@@ -89,7 +89,7 @@ class NamedFaces:
     """Immutable: ``with_member`` / ``without_member`` / ``renamed`` return a new value."""
 
     faces: dict = field(default_factory=dict)  # name -> tuple[FaceMember, ...]
-    settings: dict = field(default_factory=dict)  # name -> {stickers, face_sigma_mm, llp, thickness_mm, …} (stage 2)
+    settings: dict = field(default_factory=dict)  # name -> {stickers, face_sigma_mm, llp, thickness_mm, …}
 
     ids: dict = field(default_factory=dict, compare=False)
 
@@ -344,7 +344,7 @@ def face_spec(faces: NamedFaces, name: str, plane: int = 0) -> dict:
     picked again, :func:`follow_names`) and its members as they are now (``"scans"``, for a reader that does
     not know names). The scans of its "excluded_scans" setting are left out. ``plane`` k ≥ 1: its plane pk —
     the plane k of each scan's Measure group of the name listed for it, with the stickers listed for it
-    (recorded as ``"plane": k``; stage 4, D91)."""
+    (recorded as ``"plane": k``)."""
     if name not in faces.faces:
         raise KeyError(f"no face named {name!r}")
     plane = int(plane)
@@ -372,7 +372,7 @@ def face_spec(faces: NamedFaces, name: str, plane: int = 0) -> dict:
         spec["face_id"] = faces.ids[name]
     if plane:
         spec["plane"] = plane
-    if stickers:  # its photogrammetry plane (stage 2)
+    if stickers:  # its photogrammetry plane
         spec["photogrammetry"] = {"points": list(stickers),
                                   "thickness_mm": float(faces.setting(name, "thickness_mm", DEFAULT_THICKNESS_MM)),
                                   "thickness_sigma_mm": float(faces.setting(name, "thickness_sigma_mm",

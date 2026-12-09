@@ -29,11 +29,10 @@ import numpy as np
 
 from cloudet.data.registration_files import transforms_path
 from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
-from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
+from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.pose_uncertainty import PlaneObservation, PoseCovariance, plane_pair_gap
 from cloudet.data.pose_files import load_pose_covariance
-from cloudet.data.group_files import scan_group_files, warn_unreadable
 from cloudet.data.formats import TRANSFORMS, load_payload
 
 __all__ = [
@@ -41,28 +40,18 @@ __all__ = [
     "load_face_planes", "region_offsets",
 ]
 
+
+from cloudet.measure.fitted_face_inputs import (
+    FacePlane,
+    entry_face_plane,
+    face_planes,
+    face_planes_shown,
+    load_face_planes,
+    scan_groups_dir,
+)
+from cloudet.measure.surface_error import DeltaEstimate, _edge_pairs, _pose_without, estimate_delta
+
 DOMINANT = ("scan connection", "plane fit", "photogrammetry")
-
-
-@dataclass(frozen=True)
-class FacePlane:
-    """A fitted plane of a group, in its scan's exported frame: inlier
-    centroid, normal, the four corners of its inlier extent (in-plane
-    principal axes), point count and per-point noise."""
-
-    scan: str
-    group: str
-    plane_index: int
-    normal: np.ndarray
-    center: np.ndarray
-    corners: np.ndarray
-    n_points: int
-    sigma_point_mm: float
-    group_id: int | None = None
-
-    @property
-    def label(self) -> str:
-        return f"{self.scan}/{self.group}/p{self.plane_index}"
 
 
 @dataclass(frozen=True)
@@ -110,147 +99,6 @@ class FaceReport:
                        "sigma_um": p.sigma_um, "pose_um": p.pose_um, "fit_um": p.fit_um, "photo_um": p.photo_um,
                        "worst_point": p.worst_point, "dominant": p.dominant} for p in self.pairs],
         }
-
-
-def scan_groups_dir(root: Path, scan: str, phase: str) -> Path:
-    from cloudet.data.layout import phase_dir
-
-    return phase_dir(root, scan, phase) / "groups"
-
-
-def load_face_planes(root: str | Path, phase: str = "measure") -> list[FacePlane]:
-    """Every fitted plane of the ``phase`` groups of every enabled scan (read
-    only: group JSON, the group's point file and the plane's inlier indices)."""
-    return [p for p, _pts, _known in face_planes(root, phase)]
-
-
-def face_planes(root: str | Path, phase: str, scans_only=None) -> list[tuple[FacePlane, np.ndarray, bool]]:
-    """:func:`load_face_planes` with each plane's inlier points (scan frame)
-    and whether they are its inliers (False: its inlier indices are missing,
-    the points are the whole group's). ``scans_only``: only these scan ids."""
-    from cloudet.data.scans import load_scans
-
-    root = Path(root)
-    scans = load_scans(root)
-    if scans is None:
-        raise FileNotFoundError(f"no scans.json in {root}")
-    out = []
-    only = None if scans_only is None else set(scans_only)
-    for s in scans.enabled():
-        if only is not None and s.id not in only:
-            continue
-        gdir = scan_groups_dir(root, s.id, phase)
-        found, bad = scan_group_files(gdir.parent)
-        warn_unreadable(gdir.parent, bad)
-        for g in found:
-            doc = g.doc
-            planes = (doc.get("fit") or {}).get("planes") or []
-            if not planes or g.ply is None:
-                continue
-            pts = read_ply_xyz(g.ply)
-            gidx = np.load(g.indices) if g.indices is not None else None
-            for k, p in enumerate(planes):
-                ifile = g.inliers.get(("planes", int(p.get("plane_index", k))))
-                mask = np.isin(gidx, np.load(ifile)) if gidx is not None and ifile is not None else None
-                face, inl, known = entry_face_plane(s.id, str(doc.get("name", f"G{doc.get('group_id')}")), p, pts, mask)
-                out.append((replace(face, group_id=g.gid), inl, known))
-    return out
-
-
-def face_planes_shown(root: str | Path, phase: str, keys, thin: int = 20_000, *, read_only: bool = False
-                      ) -> list[tuple[FacePlane, np.ndarray, bool, int]]:
-    """The planes ``keys`` ((scan, group, plane_index)) of ``phase`` to show, each with at most about ``thin`` of
-    its inlier points (scan frame; every k-th of its inlier list, read from the group's files memory-mapped, not
-    the whole group), whether they are its inliers (as :func:`face_planes`) and its inlier count (the length of its
-    inlier list; the group's point count when not known). For the view and the tree only: the plane's centre and
-    corners are of those points, not all of them — the computations read :func:`face_planes`. ``read_only``: the
-    groups' folders are read as they are (a save that stopped half way is not recovered: nothing is written)."""
-    from cloudet.core.plyio import read_ply_count, read_ply_xyz_rows
-    from cloudet.data.scans import load_scans
-
-    root = Path(root)
-    scans = load_scans(root)
-    if scans is None:
-        raise FileNotFoundError(f"no scans.json in {root}")
-    want: dict = {}
-    for sid, group, k in keys:
-        want.setdefault(sid, {}).setdefault(str(group), set()).add(int(k))
-    out = []
-    for s in scans.enabled():
-        if s.id not in want:
-            continue
-        gdir = scan_groups_dir(root, s.id, phase)
-        if read_only:
-            from cloudet.data.group_files import scan_groups_folder
-
-            found, bad = scan_groups_folder(gdir)
-        else:
-            found, bad = scan_group_files(gdir.parent)
-        warn_unreadable(gdir.parent, bad)
-        for g in found:
-            doc = g.doc
-            name = str(doc.get("name", f"G{doc.get('group_id')}"))
-            ks = want[s.id].get(name)
-            planes = (doc.get("fit") or {}).get("planes") or []
-            if not ks or not planes or g.ply is None:
-                continue
-            n_vertex = read_ply_count(g.ply)
-            inv = None  # the group's row of each source index (read once per group, when a plane needs it)
-            for k, p in enumerate(planes):
-                kk = int(p.get("plane_index", k))
-                if kk not in ks:
-                    continue
-                ifile = g.inliers.get(("planes", kk))
-                rows, known = None, False
-                if g.indices is not None and ifile is not None:
-                    inl = np.load(ifile, mmap_mode="r")
-                    if len(inl):
-                        if inv is None:
-                            gidx = np.load(g.indices)
-                            inv = np.full(int(gidx.max()) + 1 if len(gidx) else 0, -1, dtype=np.int64)
-                            inv[gidx[::-1]] = np.arange(len(gidx) - 1, -1, -1)  # the first row of each index
-                        sel = np.asarray(inl[::max(1, -(-len(inl) // thin))], dtype=np.int64)
-                        sel = sel[(sel >= 0) & (sel < len(inv))]
-                        r = inv[sel]
-                        r = np.unique(r[r >= 0])
-                        if len(r):
-                            rows, known, n_in = r, True, len(inl)
-                if rows is None:  # inliers not known: the group's points (as face_planes)
-                    rows, n_in = np.arange(0, n_vertex, max(1, -(-n_vertex // thin))), n_vertex
-                pts = read_ply_xyz_rows(g.ply, rows)
-                face, shown, _ = entry_face_plane(s.id, name, p, pts, np.ones(len(pts), dtype=bool) if known else None)
-                out.append((face, shown, known, n_in))
-    return out
-
-
-def entry_face_plane(scan: str, group: str, p: dict, pts: np.ndarray, mask: np.ndarray | None
-                     ) -> tuple[FacePlane, np.ndarray, bool]:
-    """A group's plane entry ``p`` (normal, d, plane_index, n_points, mad_sigma_mm) as a :class:`FacePlane`, with
-    its inlier points (``pts``, the group's points in the scan frame, where ``mask``) and whether they are its
-    inliers (False: no mask, or an empty one — the points are the whole group's). Also for planes not saved yet
-    (Measure's Fit before Save All, D95)."""
-    n = np.asarray(p["normal"], dtype=np.float64)
-    n /= np.linalg.norm(n)
-    inl, known = pts, False
-    if mask is not None and mask.any():
-        inl, known = pts[mask], True
-    c = inl.mean(axis=0)
-    c = c - (n @ c + float(p.get("d", -(n @ c)))) * n  # onto the fitted plane
-    u = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
-    u /= np.linalg.norm(u)
-    w = np.cross(n, u)
-    q = (inl - c) @ np.c_[u, w]
-    _, _, vt = np.linalg.svd(q - q.mean(axis=0), full_matrices=False)
-    a1 = vt[0, 0] * u + vt[0, 1] * w
-    a2 = np.cross(n, a1)
-    e1, e2 = (inl - c) @ a1, (inl - c) @ a2
-    corners = np.array([c + s1 * a1 + s2 * a2 for s1, s2 in
-                        ((e1.min(), e2.min()), (e1.max(), e2.min()), (e1.max(), e2.max()), (e1.min(), e2.max()))])
-    return FacePlane(
-        scan=scan, group=group, plane_index=int(p.get("plane_index", 0)),
-        normal=n, center=c, corners=corners, n_points=int(p.get("n_points") or len(inl)),
-        sigma_point_mm=float(p.get("mad_sigma_mm") or 0.05),
-    ), inl, known
 
 
 def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
@@ -327,7 +175,6 @@ def evaluate_faces(
     return FaceReport(planes, pairs, float(limit_um), delta, phase, perfect is not None, notes)
 
 
-# --- measuring surface error -------------------------------------------------------------
 #
 # surface error is the error of a fitted face's position along its normal that more points
 # do not reduce (surface-correlated scanner errors). It is measured two ways:
@@ -346,169 +193,3 @@ def evaluate_faces(
 #   the point noise σ²/N_r of each region is σ_surface² at the region scale, taken as
 #   the face's surface error (not divided by the number of regions: a deformation of the
 #   face is not averaged away by fitting it).
-
-
-@dataclass(frozen=True)
-class DeltaPair:
-    a: str
-    b: str
-    gap_um: float
-    v0_um: float  # sqrt of the pose + point-noise variance (no surface error)
-    cos2: float
-
-
-@dataclass(frozen=True)
-class DeltaRegions:
-    face: str
-    n_regions: int
-    scatter_um: float   # sqrt of Σ offset² / (K − 3)
-    noise_um: float     # sqrt of the mean σ²/N_r
-    delta_um: float     # sqrt(max(scatter² − noise², 0))
-    single_scan: bool
-
-
-@dataclass
-class DeltaEstimate:
-    pairs: list[DeltaPair]
-    regions: list[DeltaRegions]
-    multi_delta_um: float | None
-    multi_sigma_um: float | None      # 1σ of the surface error estimate (from that of σ_surface²)
-    single_delta_um: float | None     # pooled over the faces seen by one scan
-    all_regions_delta_um: float | None  # pooled over every face (a cross-check of the two ways)
-    notes: list[str] = field(default_factory=list)
-
-    def to_json(self) -> dict:
-        return {"multi_delta_um": self.multi_delta_um, "multi_sigma_um": self.multi_sigma_um,
-                "single_delta_um": self.single_delta_um, "all_regions_delta_um": self.all_regions_delta_um,
-                "notes": self.notes,
-                "pairs": [vars(p) for p in self.pairs], "regions": [vars(r) for r in self.regions]}
-
-
-def _pose_without(root: Path, params, pair: frozenset) -> PoseCovariance:
-    """The registration's pose covariance with the accepted edge between the two scans of ``pair``
-    left out, everything else as the adjustment in use has it (its kinds of observation, its scans
-    left out: :func:`cloudet.register.run.in_use`)."""
-    from cloudet.register.run import inputs_in_use
-
-    used, inp = inputs_in_use(root, params)
-    inp.edges = [e for e in inp.edges if frozenset((e.source, e.target)) != pair]
-    a = inp.adjust(used)
-    return PoseCovariance(a.covariance, a.origin, a.scan_columns, a.transforms)
-
-
-def _edge_pairs(root: Path, params) -> set[frozenset]:
-    """The scan pairs whose ICP edge the adjustment in use used."""
-    from cloudet.register.run import edge_pairs_in_use
-
-    return edge_pairs_in_use(root, params)
-
-
-def estimate_delta(
-    root: str | Path,
-    *,
-    phase: str = "measure",
-    params=None,
-    max_angle_deg: float = 1.0,
-    max_gap_mm: float = 2.0,
-    grid: int = 3,
-    min_points: int = 50,
-) -> DeltaEstimate:
-    """surface error measured from the project's faces (see above): the same face in two
-    scans (normals within ``max_angle_deg``, ``max_gap_mm`` apart along the
-    normal, each one's centre within the other's extent), and the regions of
-    faces seen by one scan. Read only.
-
-    The faces where two scans overlap are what their ICP edge aligned, so
-    the registration has already made their gaps small: each pair's gap and
-    pose variance come from the adjustment without the edge between its two
-    scans (redone here; a pair whose scans that would leave unlinked is left
-    out, said). Normals are fitted with either sign, so a plate's two sides
-    closer than ``max_gap_mm`` would pass as one face: keep it below the
-    thickness of such plates."""
-    from cloudet.data.store import load_settings
-
-    root = Path(root)
-    params = params or load_settings(root).registration
-    faces = face_planes(root, phase)
-    pose = load_pose_covariance(root)
-    notes: list[str] = []
-    reg = {}
-    for k, (p, _pts, _known) in enumerate(faces):
-        if p.scan not in pose.transforms:
-            notes.append(f"{p.label}: its scan has no registration (not compared, not counted as seen by one scan)")
-            continue
-        T = pose.transforms[p.scan]
-        reg[k] = (rotate_vector(T, p.normal), transform_point(T, p.center), transform_rows(T, p.corners))
-
-    def inside(c, corners):
-        e1, e2 = corners[1] - corners[0], corners[3] - corners[0]
-        q = c - corners[0]
-        u, v = float(q @ e1) / float(e1 @ e1), float(q @ e2) / float(e2 @ e2)
-        return 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0
-
-    cos_min = float(np.cos(np.radians(max_angle_deg)))
-    found: list[tuple[int, int, float]] = []
-    for (ia, (na, ca, ka)), (ib, (nb, cb, kb)) in combinations(reg.items(), 2):
-        pa, pb = faces[ia][0], faces[ib][0]
-        if pa.scan == pb.scan or abs(float(na @ nb)) < cos_min or abs(float(nb @ (ca - cb))) > max_gap_mm:
-            continue
-        if inside(ca, kb) and inside(cb, ka):
-            found.append((ia, ib, float(na @ nb) ** 2))
-    with_edge = _edge_pairs(root, params) if found else set()
-    poses: dict[frozenset, PoseCovariance | None] = {}
-    pairs, matched = [], set()
-    for ia, ib, cos2 in found:
-        pa, pb = faces[ia][0], faces[ib][0]
-        key = frozenset((pa.scan, pb.scan))
-        if key not in poses:
-            try:
-                poses[key] = _pose_without(root, params, key) if key in with_edge else pose
-            except ValueError as e:
-                poses[key] = None
-                notes.append(f"{pa.scan}–{pb.scan}: without their edge the scans are not linked ({e}); "
-                             "their faces are not compared")
-        matched |= {ia, ib}  # seen by 2+ scans, compared or not
-        pk = poses[key]
-        if pk is None:
-            continue
-        oa = PlaneObservation(pa.scan, pa.normal, pa.center, n_points=pa.n_points, face_sigma_mm=0.0,
-                              sigma_point_mm=pa.sigma_point_mm)
-        ob = PlaneObservation(pb.scan, pb.normal, pb.center, n_points=pb.n_points, face_sigma_mm=0.0,
-                              sigma_point_mm=pb.sigma_point_mm)
-        g = plane_pair_gap(oa, ob, pk)
-        pairs.append(DeltaPair(pa.label, pb.label, g.gap_mm * 1e3, float(np.sqrt(g.var_mm2)) * 1e3, cos2))
-    multi = sigma = None
-    if pairs:
-        d2, se = delta_from_gaps([p.gap_um / 1e3 for p in pairs], [(p.v0_um / 1e3) ** 2 for p in pairs],
-                                 [p.cos2 for p in pairs])
-        multi = float(np.sqrt(d2)) * 1e3
-        # Convert the variance uncertainty to a standard deviation by taking the difference of square roots.
-        sigma = float(np.sqrt(d2 + se) - np.sqrt(d2)) * 1e3
-        if np.median([p.v0_um for p in pairs]) > 2.0 * max(multi, 1e-9):
-            notes.append("faces in 2+ scans: the pose and noise terms are more than twice the surface error; "
-                         "surface error is poorly determined there (see its 1σ)")
-    regions = []
-    for k, (p, pts, known) in enumerate(faces):
-        if not known:
-            notes.append(f"{p.label}: its inlier indices are missing (the group's points would mix other "
-                         "faces into the regions): not used for the regions")
-            continue
-        off, cnt = region_offsets(pts, p, grid=grid, min_points=min_points)
-        if len(off) < 4:
-            notes.append(f"{p.label}: {len(off)} regions with {min_points}+ points; 4 are needed")
-            continue
-        scatter2 = float(np.sum(off ** 2) / (len(off) - 3))
-        noise2 = float(np.mean(p.sigma_point_mm ** 2 / cnt))
-        regions.append(DeltaRegions(p.label, len(off), float(np.sqrt(scatter2)) * 1e3, float(np.sqrt(noise2)) * 1e3,
-                                    float(np.sqrt(max(scatter2 - noise2, 0.0))) * 1e3,
-                                    k in reg and k not in matched))
-
-    def pooled(rr):
-        dof = np.array([r.n_regions - 3 for r in rr], dtype=np.float64)
-        if not len(rr) or dof.sum() <= 0:
-            return None
-        v = np.array([(r.scatter_um ** 2 - r.noise_um ** 2) for r in rr])
-        return float(np.sqrt(max(float(np.sum(dof * v) / dof.sum()), 0.0)))
-
-    return DeltaEstimate(pairs, regions, multi, sigma, pooled([r for r in regions if r.single_scan]),
-                         pooled(regions), notes)

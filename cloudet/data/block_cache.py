@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.files import FileLock
 from cloudet.data.constants import BLOCK_MM
 from cloudet.data.files import publish_generation
@@ -53,9 +54,7 @@ def _unkey(key: np.ndarray) -> np.ndarray:
 
 
 def blocks_dir(root: str | Path, scan_id: str) -> Path:
-    from cloudet.data.layout import scan_dir
-
-    return scan_dir(root, scan_id) / "cache" / "blocks"
+    return scan_cache_dir(root, scan_id) / "blocks"
 
 
 def _identity(root: str | Path, scan_id: str, path: Path, *, write_memo: bool = True, should_stop=None) -> dict:

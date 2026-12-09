@@ -218,7 +218,7 @@ def test_disk_file_names_do_not_enter_the_model(tmp_path):
 
 
 def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
-    import cloudet.data.store as store
+    import cloudet.data.group_storage as store
 
     gdir = _saved_scan(tmp_path)
     before = _snapshot(gdir)
@@ -313,7 +313,7 @@ class Crash(BaseException):
 
 
 def test_a_crash_while_writing_reads_as_before_and_the_next_save_clears_it(tmp_path, monkeypatch):
-    import cloudet.data.store as store
+    import cloudet.data.group_storage as store
 
     gdir = _saved_scan(tmp_path)
     before = _snapshot(gdir)
@@ -448,7 +448,8 @@ def test_deleting_an_older_group_stopped_before_its_files_are_removed(tmp_path, 
     m2 = _model(tmp_path)
     m2.update_group(0, name="x")
     m2.save()
-    assert not list(gdir.glob("group_002*"))
+    assert not any(group_files.parse_name(p.name) for p in gdir.glob("group_002*"))
+    assert (gdir / "group_002.v1.bak.json").is_file()
 
 
 def test_a_json_beside_a_tombstone_means_the_group_is_still_there(tmp_path):
@@ -697,7 +698,8 @@ def test_a_tombstone_stays_until_every_file_of_the_group_is_gone(tmp_path, monke
     m2 = _model(tmp_path)
     m2.update_group(0, name="x")
     m2.save()
-    assert not list(gdir.glob("group_002*"))
+    assert not any(group_files.parse_name(p.name) for p in gdir.glob("group_002*"))
+    assert (gdir / "group_002.v1.bak.json").is_file()
 
 
 def test_only_the_newest_tmp_is_a_candidate(tmp_path):

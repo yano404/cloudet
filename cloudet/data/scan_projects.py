@@ -10,12 +10,20 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import copy_tree, glob_files, list_dir
 from cloudet.data.scans import (
-    Scan, ScanSet, load_scans, natural_key, resolve_cloud_path, save_scans, scan_set_from_files, scans_path,
+    Scan,
+    ScanSet,
+    load_scans,
+    natural_key,
+    resolve_cloud_path,
+    save_scans,
+    scan_set_from_files,
+    scans_path,
 )
 from cloudet.data.spatial_cache import load_display_xyz, save_display_xyz
 from cloudet.data.store import load_manifest
@@ -201,6 +209,6 @@ def import_single_project(
     for name in ("manifest.json", "recipe.json"):
         if (src / name).is_file():
             shutil.copy2(src / name, dest / name)
-    if (src / "cache").is_dir():
-        copy_tree(src / "cache", dest / "cache", dirs_exist_ok=True)
+    if cache_dir(src).is_dir():
+        copy_tree(cache_dir(src), cache_dir(dest), dirs_exist_ok=True)
     return dest

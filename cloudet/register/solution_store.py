@@ -1,4 +1,4 @@
-"""Solutions as the new window keeps them (layout design R8, R9, 12-02): solutions sit side by side — they differ in what
+"""Solutions as the new window keeps them (layout design R8, 12-02): solutions sit side by side — they differ in what
 they use, none is made from another — and saving one is a step apart from "use in Measure".
 
 * A solution's adjustment is a kept adjustment: ``registration/transforms_<id>.json`` and its covariance files
@@ -283,7 +283,7 @@ def frame_text(doc: dict) -> str:
     return reference_text(doc) if doc else "—"
 
 
-# ---------------------------------------------------------------------- Compare solutions (R8)
+# ---------------------------------------------------------------------- Compare solutions
 
 
 def _differs(da: dict, db: dict) -> list[tuple[str, str, str]]:

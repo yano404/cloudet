@@ -807,7 +807,7 @@ def test_a_damaged_copy_is_never_installed(project, tmp_path):
 
 def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     """The stale check compares transforms.json's time with the inputs': a restored one keeps its own."""
-    import time as _time
+    import os
     from dataclasses import replace
 
     from cloudet.register import results as r
@@ -815,7 +815,8 @@ def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, project[1])
     t_first = (root / "registration" / "transforms.json").stat().st_mtime_ns
-    _time.sleep(0.05)
+    os.utime(root / "registration" / "transforms.json", ns=(t_first, t_first - 1_000_000_000))
+    t_first = (root / "registration" / "transforms.json").stat().st_mtime_ns
     adjust_project(root, replace(PARAMS, use_edges=False), project[1])
     r.restore_previous(root)
     assert (root / "registration" / "transforms.json").stat().st_mtime_ns == t_first

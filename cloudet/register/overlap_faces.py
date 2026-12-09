@@ -1,4 +1,4 @@
-"""The points an ICP overlap rests on and their faces (layout design R3, R4, 12-02): which points the ICP used, grouped
+"""The points an ICP overlap rests on and their faces (layout design R3, 12-02): which points the ICP used, grouped
 into the faces they lie on; an overlap is written by those faces ("1 face (n ≈ +x): holds its normal").
 
 The ICP's points are found again from its result, not stored: the source's thinned points placed by the overlap's
@@ -22,11 +22,11 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.cache_paths import registration_points_paths
 from cloudet.register.constants import (
     OVERLAP_CELL_MM as CELL_MM,
     OVERLAP_CYLINDER_DEG as CYLINDER_DEG,
     OVERLAP_FACE_DEG as FACE_DEG,
-    OVERLAP_FACE_MM as FACE_MM,
     OVERLAP_GROW_DEG as GROW_DEG,
     OVERLAP_MIN_CELL_POINTS as MIN_CELL_POINTS,
     OVERLAP_MIN_SHARE as MIN_SHARE,
@@ -80,8 +80,7 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
     from cloudet.data.scans import resolve_cloud_path
 
     root = Path(root)
-    cache = root / "scans" / scan.id / "cache"
-    npy, meta = cache / f"register_v{voxel_mm:g}.npy", cache / f"register_v{voxel_mm:g}.json"
+    npy, meta = registration_points_paths(root, scan.id, voxel_mm)
     if not (npy.is_file() and meta.is_file()):
         return None, f"{scan.id}'s thinned cloud is not cached (Compute overlaps makes it)"
     try:
@@ -91,7 +90,7 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
     if not Path(ply).is_file():
         return None, f"{scan.id}'s cloud file cannot be found ({ply})"
     try:
-        fp = cloud_identity(ply, memo_dir=cache, write_memo=False, should_stop=should_stop)
+        fp = cloud_identity(ply, memo_dir=npy.parent, write_memo=False, should_stop=should_stop)
         if not same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
             return None, f"{scan.id}'s thinned cloud is of another cloud (Compute overlaps makes it again)"
         return np.load(npy), ""

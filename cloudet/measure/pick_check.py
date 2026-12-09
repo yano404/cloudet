@@ -1,5 +1,5 @@
 """A warning for a scan's pick of a named face that holds points of something else (an edge row, a band of
-another surface): the result is not changed, the face is flagged (D85).
+another surface): the result is not changed, the face is flagged.
 
 * With a photogrammetry plane: the share of the pick's points more than ``OFF_MM`` from the photogrammetry
   face plane (the stickers' plane less their thickness).

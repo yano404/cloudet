@@ -576,7 +576,7 @@ def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
         m.update_group(gid, indices=np.arange(gid, gid + 20))
     m.delete_groups([2])
 
-    import cloudet.data.store as store
+    import cloudet.data.group_storage as store
 
     real = store.write_ply_xyz
     n = {"calls": 0}
@@ -883,7 +883,7 @@ def test_save_reads_the_source_before_touching_groups(tmp_path):
 
 
 def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkeypatch, caplog):
-    import cloudet.mark.group_model as model_mod
+    import cloudet.mark.group_repository as repository
     from cloudet.core.picking import PickParams
     from cloudet.data.store import SourceInfo
 
@@ -895,7 +895,7 @@ def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkey
     def broken(*a, **k):
         raise OSError("read-only")
 
-    monkeypatch.setattr(model_mod, "save_manifest", broken)
+    monkeypatch.setattr(repository, "save_manifest", broken)
     m = ProjectModel(repo)
     m.open_scan("s1")
     m.delete_groups([2])

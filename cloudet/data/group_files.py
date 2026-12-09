@@ -1,84 +1,19 @@
-"""The ``groups/`` folder of one scan: which groups are readable, and saving it.
-
-Every reader (the GUI's :class:`~cloudet.mark.group_model.DiskGroupRepository`,
-registration, markers, the CLI) decides what a group is and which files hold
-it through :func:`read_group` / :func:`scan_group_files`.
-
-Files
------
-``group_<id>.json`` is a group's commit point. Its data files carry a
-generation ``s<G>`` (G >= 1, no leading zero), so a save never overwrites
-a file a committed json names::
-
-    group_001.json               the group (names the files below)
-    group_001_s7.ply             points
-    group_001_s7_indices.npy     indices into the source cloud
-    group_001_s7_p0_indices.npy  inliers of plane 0 (cyl<k> / cir<k> alike)
-    group_001_s7.json.tmp        the next json, before it is committed
-    group_001_s7.deleted         the group's deletion, committed
-
-A json written this way has ``"files": 2``: its ``ply_file``,
-``indices_file`` and each entity's ``inlier_indices_file`` name the files
-(missing or null: none), all of one generation and of the kind of their key.
-An older json (no marker) names files without a generation; a missing key
-means the fixed name (``group_001_indices.npy``, ``group_001_p0_indices.npy``)
-when that file exists. Only these names belong to cloudet (``group_00.json``,
-``group_001_s07.ply`` or ``group_001_s7.json`` are somebody else's files).
-
-Reading
--------
-A group is readable when its json is a JSON object naming its own id, every
-plane / cylinder / circle of its ``fit`` can be read, and every file it names
-is one of its own names and is whole (PLY / npy header readable, payload as
-long as the header says, point counts equal to ``num_points``). Editing it in
-the GUI (``editable=True``) also needs the indices file and a ``fit`` of only
-``planes`` / ``cylinders`` / ``circles``. Any failure makes that one group
-unreadable, with the reason; it never hides the other groups and it is never
-read with parts dropped.
-
-When ``group_<id>.json`` is missing, a ``.deleted`` means the group is gone.
-Otherwise the newest ``.json.tmp`` is read as the group when it is whole,
-names the generation it replaces (``"replaces"``) and that generation's
-files are still there: the save stopped while renaming it over the json
-(exFAT and Windows replace an existing name in two steps). A new group's tmp
-(``"replaces": null``) is never read: its rename has nothing to replace and
-cannot stop half way. Reading never writes, except for putting back a folder
-an older cloudet left half swapped (``.groups-old``, see :func:`recover`).
-
-Saving
-------
-:func:`commit_groups` writes each changed group under a new generation,
-makes the new files reach the disk, renames each ``.json.tmp`` onto its json
-(a deletion: the json onto a ``.deleted``), makes the folder reach the disk,
-and only then removes the old files. No file is copied or linked, so a save
-costs what the changed groups cost. Whatever step it stops at, each group
-reads as before or as saved:
-
-- an exception while writing removes what this save wrote: nothing changed;
-- an exception once committing has begun raises :class:`PartialCommit`,
-  saying which groups the disk shows committed;
-- what a stopped save leaves is finished or removed by the scan's next save
-  (never by a read). Unreadable groups and files that are not cloudet's are
-  never touched.
-"""
+"""Commit and recover the files of groups saved in a scan."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
-import re
 import shutil
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import numpy as np
 
 from cloudet.data.files import publish_generation
 from cloudet.data.osfiles import list_dir
-from cloudet.data.schema import circle_from_json, cylinder_from_json, migrate_group_doc, plane_from_json
 from cloudet.data.formats import GROUP, load_payload
 from cloudet.data.records import preserve_legacy_record, record_document
 
@@ -98,93 +33,17 @@ __all__ = [
     "warn_unreadable",
 ]
 
+
+from cloudet.data.group_file_names import Name, group_json_name, file_name, parse_name
+from cloudet.data.group_record_reader import FILES_VERSION, GroupFiles, read_group
+
 log = logging.getLogger(__name__)
 
-FILES_VERSION = 2
 STAGING = ".groups-new"  # left by an older cloudet's folder swap
 RETIRED = ".groups-old"
-EDITABLE_FIT_KEYS = frozenset({"planes", "cylinders", "circles"})
-KINDS = (("planes", "p", "plane_index", plane_from_json),
-         ("cylinders", "cyl", "cylinder_index", cylinder_from_json),
-         ("circles", "cir", "circle_index", circle_from_json))
-
-_LEGACY = re.compile(r"group_(\d{3,})(\.json|\.ply|_indices\.npy|_(p|cyl|cir)(\d+)_indices\.npy)")
-_GEN = re.compile(r"group_(\d{3,})_s([1-9]\d*)(\.ply|_indices\.npy|_(p|cyl|cir)(\d+)_indices\.npy|\.json\.tmp|\.deleted)")
-_ROLE = {".json": "json", ".ply": "ply", "_indices.npy": "indices", ".json.tmp": "tmp", ".deleted": "deleted"}
 
 
-@dataclass(frozen=True)
-class Name:
-    """A file name that belongs to cloudet."""
-
-    gid: int
-    gen: int  # 0: no generation (older files, the json)
-    role: str  # json / ply / indices / p / cyl / cir / tmp / deleted
-    index: int | None = None  # entity index of p / cyl / cir
-
-    @property
-    def file(self) -> str:
-        return file_name(self.gid, self.gen, self.role, self.index)
-
-
-def parse_name(name: str) -> Name | None:
-    """The cloudet file ``name`` stands for (canonical names only), else None."""
-    m, gen = _GEN.fullmatch(name), None
-    if m is not None:
-        gid_s, gen, rest, kind, idx = m.group(1), int(m.group(2)), m.group(3), m.group(4), m.group(5)
-    else:
-        m = _LEGACY.fullmatch(name)
-        if m is None:
-            return None
-        gid_s, gen, rest, kind, idx = m.group(1), 0, m.group(2), m.group(3), m.group(4)
-    gid = int(gid_s)
-    if gid_s != f"{gid:03d}":
-        return None
-    if kind is not None:
-        if idx != str(int(idx)):
-            return None
-        return Name(gid, gen, kind, int(idx))
-    return Name(gid, gen, _ROLE[rest])
-
-
-def _json_name(gid: int) -> str:
-    return f"group_{gid:03d}.json"
-
-
-def file_name(gid: int, gen: int, role: str, index: int | None = None) -> str:
-    """The name of a group's file (``gen`` 0: the older fixed names)."""
-    if role == "json":
-        return _json_name(gid)
-    stem = f"group_{gid:03d}" + (f"_s{gen}" if gen else "")
-    if role in ("p", "cyl", "cir"):
-        return f"{stem}_{role}{index}_indices.npy"
-    return stem + {"ply": ".ply", "indices": "_indices.npy", "tmp": ".json.tmp", "deleted": ".deleted"}[role]
-
-
-# ---------------------------------------------------------------------------
 # reading
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class GroupFiles:
-    """One readable group: its document and the files it names."""
-
-    gid: int
-    doc: dict  # migrated; the entities' ``inlier_indices_file`` removed (disk names stay here)
-    source: Path  # the json (or the .json.tmp of a stopped commit)
-    gen: int  # generation of its files (0: older names)
-    ply: Path | None
-    indices: Path | None
-    inliers: Mapping[tuple[str, int], Path] = field(default_factory=dict)  # (kind, entity index) -> file
-
-    @property
-    def names(self) -> set[str]:
-        """Every file of the group, the json included."""
-        out = {_json_name(self.gid)}
-        out.update(p.name for p in (self.ply, self.indices) if p is not None)
-        out.update(p.name for p in self.inliers.values())
-        return out
 
 
 def recover(d: Path) -> None:
@@ -198,145 +57,6 @@ def recover(d: Path) -> None:
             os.rename(old, gdir)  # stopped between the renames: keep the old folder
     if new.exists():
         shutil.rmtree(new, ignore_errors=True)
-
-
-def _check_fit(fit) -> None:
-    if fit is None:
-        return
-    if not isinstance(fit, dict):
-        raise ValueError("fit is not a JSON object")
-    for kind, _tok, _key, parse in KINDS:
-        entries = fit.get(kind)
-        if entries is None:
-            continue
-        if not isinstance(entries, list):
-            raise ValueError(f"fit.{kind} is not a list")
-        for k, entry in enumerate(entries):
-            if not isinstance(entry, dict):
-                raise ValueError(f"fit.{kind}[{k}] is not a JSON object")
-            try:
-                parse(entry)
-            except Exception as e:
-                raise ValueError(f"fit.{kind}[{k}] cannot be read ({type(e).__name__}: {e})") from e
-
-
-def _npy_length(path: Path) -> int:
-    """Length of a 1-D integer npy (header and payload size checked)."""
-    with open(path, "rb") as f:
-        version = np.lib.format.read_magic(f)
-        shape, _fortran, dtype = np.lib.format._read_array_header(f, version)
-        offset = f.tell()
-    if len(shape) != 1 or dtype.kind not in "iu":
-        raise ValueError(f"{path.name} holds {dtype} {shape}, not integers")
-    if path.stat().st_size < offset + shape[0] * dtype.itemsize:
-        raise ValueError(f"{path.name} is truncated")
-    return int(shape[0])
-
-
-def _named(gdir: Path, gid: int, value, role: str, index: int | None, gen: int | None) -> Path | None:
-    """The file a json names for ``role``; raises unless it is the group's own name of that role."""
-    if value is None:
-        return None
-    if not isinstance(value, str) or "/" in value or "\\" in value or value != Path(value).name:
-        raise ValueError(f"names {value!r}, not a file of the group")
-    n = parse_name(value)
-    if n is None or n.gid != gid or n.role != role or n.index != index:
-        raise ValueError(f"names {value!r}, not its own {role} file")
-    if gen is not None and n.gen != gen:
-        raise ValueError(f"names {value!r}, not of generation {gen}")
-    path = gdir / value
-    if not path.is_file():
-        raise ValueError(f"{value} is missing")
-    return path
-
-
-def _entities(fit) -> Iterable[tuple[str, str, int, dict]]:
-    """(kind, token, entity index, entry) of every entity of ``fit``."""
-    if not isinstance(fit, dict):
-        return
-    for kind, tok, key, _parse in KINDS:
-        for k, entry in enumerate(fit.get(kind) or []):
-            if isinstance(entry, dict):
-                yield kind, tok, int(entry.get(key, k)), entry
-
-
-def read_group(gdir: Path, gid: int, source: Path | None = None, *, editable: bool = False) -> GroupFiles:
-    """Group ``gid`` of folder ``gdir`` from ``source`` (default: its json); raises ValueError
-    (or OSError) with the reason when it is not readable. See the module docstring."""
-    try:
-        return _read_group(Path(gdir), gid, source, editable)
-    except (KeyError, TypeError, AttributeError, IndexError) as e:  # a document of unexpected shape
-        raise ValueError(f"cannot be read ({type(e).__name__}: {e})") from e
-
-
-def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool) -> GroupFiles:
-    source = Path(source) if source is not None else gdir / _json_name(gid)
-    raw = load_payload(source, GROUP)
-    if not isinstance(raw, dict):
-        raise ValueError("not a JSON object")
-    doc = migrate_group_doc(raw)
-    try:
-        if int(doc["group_id"]) != gid:
-            raise ValueError
-    except (KeyError, TypeError, ValueError):
-        raise ValueError(f"names group {doc.get('group_id')!r}") from None
-    new = doc.get("files") == FILES_VERSION
-    tmp = parse_name(source.name)
-    if tmp is not None and tmp.role == "tmp" and not new:
-        raise ValueError("an unfinished save")
-    fit = doc.get("fit")
-    _check_fit(fit)
-    if editable and isinstance(fit, dict) and set(fit) - EDITABLE_FIT_KEYS:
-        extra = ", ".join(sorted(set(fit) - EDITABLE_FIT_KEYS))
-        raise ValueError(f"fit holds {extra} (an older or foreign layout): not editable here")
-
-    gen = 0
-    if new:
-        named = [doc.get("ply_file"), doc.get("indices_file")]
-        named += [e.get("inlier_indices_file") for *_k, e in _entities(fit)]
-        gens = {parse_name(v).gen for v in named if isinstance(v, str) and parse_name(v) is not None}
-        if len(gens) > 1:
-            raise ValueError("names files of different generations")
-        gen = gens.pop() if gens else 0
-        if tmp is not None and tmp.role == "tmp" and gens is not None and gen and tmp.gen != gen:
-            raise ValueError("an unfinished save of another generation")
-
-    def value(d: dict, key: str, role: str, index: int | None = None):
-        if key in d or new:
-            return d.get(key)
-        name = file_name(gid, 0, role, index)  # older json: the fixed name, when that file exists
-        return name if (gdir / name).is_file() else None
-
-    ply = _named(gdir, gid, value(doc, "ply_file", "ply"), "ply", None, gen)
-    indices = _named(gdir, gid, value(doc, "indices_file", "indices"), "indices", None, gen)
-    n_points = doc.get("num_points")
-    if indices is not None:
-        n = _npy_length(indices)
-        if isinstance(n_points, int) and n != n_points:
-            raise ValueError(f"{indices.name} holds {n} indices, the group {n_points} points")
-    elif editable:
-        raise ValueError("point indices file is missing (written without points: not editable here)")
-    if ply is not None:
-        from cloudet.core.plyio import check_ply
-
-        n = check_ply(ply)
-        if isinstance(n_points, int) and n != n_points:
-            raise ValueError(f"{ply.name} holds {n} points, the group {n_points}")
-
-    inliers: dict[tuple[str, int], Path] = {}
-    if isinstance(fit, dict):
-        fit = {k: ([dict(e) if isinstance(e, dict) else e for e in v] if isinstance(v, list) else v)
-               for k, v in fit.items()}
-        for kind, tok, idx, entry in _entities(fit):
-            path = _named(gdir, gid, value(entry, "inlier_indices_file", tok, idx), tok, idx, gen)
-            entry.pop("inlier_indices_file", None)
-            if path is not None:
-                _npy_length(path)
-                if (kind, idx) in inliers:
-                    raise ValueError(f"two {kind} with index {idx}")
-                inliers[(kind, idx)] = path
-        doc["fit"] = fit
-    return GroupFiles(gid, doc, source, gen, ply, indices, inliers)
 
 
 @dataclass
@@ -408,7 +128,7 @@ def scan_groups_folder(gdir: Path, *, editable: bool = False) -> tuple[list[Grou
             try:
                 groups.append(read_group(gdir, gid, editable=editable))
             except Exception as e:  # one broken group never hides the others
-                bad[gid] = f"{_json_name(gid)}: {type(e).__name__}: {e}"
+                bad[gid] = f"{group_json_name(gid)}: {type(e).__name__}: {e}"
         elif not folder.has(gid, "deleted"):
             state, g = folder.without_json(gid)
             if state == "pending":
@@ -439,9 +159,7 @@ def warn_unreadable(d: Path, bad: Mapping[int, str]) -> None:
         log.warning("%s: group %d is not loaded and will be kept as is (%s)", d, gid, why)
 
 
-# ---------------------------------------------------------------------------
 # saving
-# ---------------------------------------------------------------------------
 
 
 class PartialCommit(Exception):
@@ -562,7 +280,7 @@ class GroupWriter:
     @property
     def names(self) -> set[str]:
         """The files the committed json names, and the json."""
-        return {p.name for p in self.files if p != self.tmp_json} | {_json_name(self.gid)}
+        return {p.name for p in self.files if p != self.tmp_json} | {group_json_name(self.gid)}
 
 
 class Stager:
@@ -607,7 +325,7 @@ def _resume(gdir: Path) -> None:
         else:
             state, g = folder.without_json(gid)
             if state == "pending":
-                publish_generation(((g.source, gdir / _json_name(gid)),))
+                publish_generation(((g.source, gdir / group_json_name(gid)),))
                 moved = True
     if moved:
         _sync_dir(gdir)
@@ -670,7 +388,7 @@ def _on_disk(gdir: Path, writers: Mapping[int, GroupWriter], deleting: set[int])
     for gid, w in writers.items():
         try:
             if folder.has(gid, "json"):
-                gen = _json_gen(gdir / _json_name(gid))
+                gen = _json_gen(gdir / group_json_name(gid))
                 if gen == w.gen:
                     out.committed.add(gid)
                 elif gen is None or gen != w.replaces:
@@ -732,10 +450,10 @@ def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
         return
     try:
         for group_id in sorted(set(writers) | deleting):
-            preserve_legacy_record(gdir / _json_name(group_id), GROUP,
+            preserve_legacy_record(gdir / group_json_name(group_id), GROUP,
                                    attachments=lambda: _group_attachments(gdir, group_id))
-        publish_generation((w.tmp_json, gdir / _json_name(gid)) for gid, w in writers.items())
-        publish_generation((gdir / _json_name(gid), gdir / file_name(gid, folder.next_gen(gid), "deleted"))
+        publish_generation((w.tmp_json, gdir / group_json_name(gid)) for gid, w in writers.items())
+        publish_generation((gdir / group_json_name(gid), gdir / file_name(gid, folder.next_gen(gid), "deleted"))
                            for gid in sorted(deleting))
         synced = _sync_dir(gdir)
     except Exception as e:

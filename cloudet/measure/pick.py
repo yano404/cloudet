@@ -1,4 +1,4 @@
-"""A face picked once on every scan (Measure, stage 1): each scan's pick as a plane of its own frame.
+"""A face picked once on every scan (Measure): each scan's pick as a plane of its own frame.
 
 Measure's P (:func:`cloudet.register.face_gap.face_gap_project`) gives the face's pick on every scan
 that sees it: the seed scan's points (``face.uvh`` / ``face.index``) and the others' regions

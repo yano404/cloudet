@@ -1,0 +1,125 @@
+"""Adjustment solver."""
+
+from __future__ import annotations
+
+import numpy as np
+from cloudet.core.se3 import twist_retract
+from cloudet.register.adjustment_diagnostics import (ClassStats)
+from cloudet.register.adjustment_types import (UndeterminedScans)
+
+
+_SINGULAR_REL = 1e-12
+
+
+def _solve(observations, sol, class_keys, held, *, variance_components, max_iterations, tol, names,
+           vce_rounds=20, vce_tol=1e-3):
+    """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
+    (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.
+    Returns (iterations, converged, each class's statistics, the inverse normal matrix)."""
+    n, T, X = sol.n, sol.T, sol.X
+    counts = {c: 0 for c in class_keys}
+    dofs = {c: 0 for c in class_keys}
+    for ob in observations:
+        for c, count, dof in ob.classes():
+            counts[c] += count
+            dofs[c] += dof
+    iterations, converged = 0, False
+    stats: dict[str, ClassStats] = {}
+    Ninv = np.zeros((n, n))
+    poses = {s: sol.scan_col[s] for s in names[0]}
+    aliases = {s: p for s, p in sol.position_of.items() if s != p}
+    rounds = vce_rounds if variance_components else 1
+    for round_index in range(rounds):
+        converged = n == 0
+        for _ in range(max_iterations if n else 0):
+            iterations += 1
+            N, b, _, _ = _normal_equations(n, observations, sol)
+            if iterations == 1:  # the structure, not the weights, decides it: scaling the classes keeps it
+                _check_singular(N, *names)
+            delta = np.linalg.solve(N, -b)
+            for s, c in poses.items():
+                T[s] = twist_retract(delta[c : c + 6]) @ T[s]
+            T.update({s: T[p] for s, p in aliases.items()})
+            for p, c in sol.cone_shift_columns.items():
+                sol.cone_shifts[p] += delta[c : c + 3]
+            for m, c in sol.marker_col.items():
+                X[m] = X[m] + delta[c : c + 3]
+            for ob in observations:
+                ob.update(delta)
+            if float(np.max(np.abs(delta))) < tol:
+                converged = True
+                break
+
+        N, b, Nc, chi = _normal_equations(n, observations, sol)
+        Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
+        factors = {}
+        for c in class_keys:
+            red = dofs[c] - float(np.trace(Ninv @ Nc[c])) if n else float(dofs[c])
+            vf = chi[c] / red if red > 1e-9 else float("nan")
+            factors[c] = vf
+            stats[c] = ClassStats(count=counts[c], dof=dofs[c], chi2=chi[c], redundancy=red,
+                                  variance_factor=vf / sol.scale[c] if np.isfinite(vf) else vf,
+                                  weight_scale=sol.scale[c])
+        if not variance_components or not converged:
+            break
+        update = {key: factor for key, factor in factors.items()
+                  if key not in held and np.isfinite(factor) and factor > 0 and stats[key].redundancy > 0.5}
+        if round_index == rounds - 1 or all(abs(factor - 1.0) <= vce_tol for factor in update.values()):
+            break
+        for key, factor in update.items():
+            sol.scale[key] /= factor
+    return iterations, converged, stats, Ninv
+
+
+def _normal_equations(n, observations, sol):
+    """N, b, N per class and χ² per class at the solution ``sol``, from every observation's
+    :meth:`~cloudet.register.adjustment_observations.MarkerObservation.linearize`."""
+    N = np.zeros((n, n))
+    b = np.zeros(n)
+    Nc = {c: np.zeros((n, n)) for c in sol.scale}
+    chi = {c: 0.0 for c in sol.scale}
+    for ob in observations:
+        if not ob.classes():
+            continue
+        lin = ob.linearize(sol)
+        if not lin.cols:
+            for cls, W in lin.weights:
+                chi[cls] += float(lin.r @ W @ lin.r)
+            continue
+        ix = np.ix_(lin.cols, lin.cols)
+        for cls, W in lin.weights:
+            JW = lin.J.T @ W
+            blk = JW @ lin.J
+            N[ix] += blk
+            Nc[cls][ix] += blk
+            b[lin.cols] += JW @ lin.r
+            chi[cls] += float(lin.r @ W @ lin.r)
+    return N, b, Nc, chi
+
+
+def _check_singular(N, free, marker_names, extra_names=()):
+    if N.size == 0:
+        return
+    d = np.diag(N)
+    names = [f"{s}[{k}]" for s in free for k in ("rx", "ry", "rz", "tx", "ty", "tz")]
+    names += [f"marker {m}[{k}]" for m in marker_names for k in "xyz"]
+    names += list(extra_names)
+    zero = np.flatnonzero(d <= 0)
+    if zero.size:
+        message = f"unknowns with no observation: {', '.join(names[i] for i in zero)}"
+        weak = list(dict.fromkeys(free[i // 6] for i in zero if i < 6 * len(free)))
+        if weak:
+            raise UndeterminedScans(message, weak)
+        raise ValueError(message)
+    D = 1.0 / np.sqrt(d)
+    Ns = N * D[:, None] * D[None, :]
+    w, v = np.linalg.eigh(Ns)
+    if w[0] < _SINGULAR_REL * w[-1]:
+        null = np.abs(v[:, 0])
+        idx = np.flatnonzero(null > 0.3 * null.max())
+        message = ("the data leave some unknowns undetermined (e.g. a scan linked only by "
+                   "collinear markers or by parallel planes): " + ", ".join(names[i] for i in idx))
+        weak = list(dict.fromkeys(free[i // 6] for i in idx if i < 6 * len(free)))
+        if weak:
+            raise UndeterminedScans(message, weak)
+        raise ValueError(message)

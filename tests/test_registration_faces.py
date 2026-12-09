@@ -273,7 +273,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     """An ICP edge between a and b aligns their overlapping faces, so in the
     registration their gaps are residuals; surface error comes from the adjustment
     without the a–b edge (with it, surface error is too small)."""
-    import cloudet.measure.saved_faces as faces_mod
+    import cloudet.measure.surface_error as faces_mod
     import cloudet.register.adjustment_inputs as inputs_mod
     import cloudet.register.run as run_mod
     from cloudet.measure.saved_faces import estimate_delta

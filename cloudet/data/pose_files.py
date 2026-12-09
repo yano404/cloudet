@@ -90,7 +90,7 @@ def load_pose_covariance(root: str | Path) -> PoseCovariance:
 
 def lone_scan(root: str | Path) -> str | None:
     """The project's scan when it has exactly one enabled scan and no registration, else None: that scan is
-    the frame, held fixed and known exactly (a project of one scan: Mark and Register skipped, D57)."""
+    the frame, held fixed and known exactly (a project of one scan: Mark and Register skipped)."""
     from cloudet.data.scans import load_scans
 
     root = Path(root)

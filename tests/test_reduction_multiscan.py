@@ -484,13 +484,14 @@ def test_an_adjustment_without_photogrammetry_leaves_no_perfect_covariance(tmp_p
 def test_faces_in_an_accepted_icp_overlap_are_warned_about(tmp_path, monkeypatch, capsys):
     """A face merged over two scans whose ICP edge is accepted, or a face where another scan's thinned
     cloud of an accepted edge lies: its surface error is in the edge too (warned; the 1σ is unchanged)."""
-    import cloudet.measure.multiscan as ms
+    import cloudet.measure.overlap_uncertainty as overlap_uncertainty
     from cloudet.cli import main
     from cloudet.measure.reduction_session import write_geometry_json
 
     root = _project(tmp_path)
     assert run_multiscan_reduction(root, _recipe()).uncertainty["warnings"] == []
-    monkeypatch.setattr(ms, "_accepted_edge_pairs", lambda _root, _params: {frozenset(("a", "b")), frozenset(("b", "c"))})
+    monkeypatch.setattr(overlap_uncertainty, "_accepted_edge_pairs",
+                        lambda _root, _params: {frozenset(("a", "b")), frozenset(("b", "c"))})
     T = load_pose_covariance(root).transforms
     # c's thinned cloud covers X_b's face (b's frame → registered → c's frame)
     from cloudet.measure.saved_faces import load_face_planes

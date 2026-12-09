@@ -23,7 +23,7 @@ along the normal and two tilts, with a surface error) is one more class here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -36,10 +36,8 @@ from cloudet.core.se3 import (
     information_rank,
     pose_in_shifted_frames,
     relative_pose_residual,
-    rotate_point_blocks,
     shift_information,
     skew,
-    so3_exp,
     translate,
 )
 
@@ -60,172 +58,29 @@ __all__ = [
     "prediction_test",
 ]
 
-MARKERS = "markers"
-EDGES = "edges"
-PHOTO = "photogrammetry"
 
-
-def marker_class_key(kind: str) -> str:
-    """Variance class of marker kind ``kind``: cones (the default kind) ``"markers"``, the others
-    ``"markers:<kind>"`` (e.g. ``"markers:sticker"``)."""
-    return MARKERS if kind == DEFAULT_CLASS else f"{MARKERS}:{kind}"
-
-
-def class_order(keys) -> list[str]:
-    """The variance classes in the order reported: cones, the other marker kinds (sorted), the
-    photogrammetry when there is one, the edges (always)."""
-    keys = set(keys)
-    return [MARKERS] + sorted(keys - {MARKERS, PHOTO, EDGES}) + ([PHOTO] if PHOTO in keys else []) + [EDGES]
-
-
-@dataclass
-class Solution:
-    """The adjustment's unknowns while it solves (and at its end), all in the frames shifted by −o."""
-
-    o: np.ndarray
-    T: dict  # scan → 4×4 exported → common
-    X: dict  # marker → 3
-    scan_col: dict  # free scan → its first column (6)
-    marker_col: dict  # marker → its first column (3)
-    scale: dict  # variance class → weight scale
-    n: int = 0
-    Ninv: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))  # in these frames
-    position_of: dict[str, str] = field(default_factory=dict)
-    cone_shift_columns: dict[str, int] = field(default_factory=dict)
-    cone_shifts: dict[str, np.ndarray] = field(default_factory=dict)
+from cloudet.register.observation_linearization import (
+    EDGES,
+    Linear,
+    MARKERS,
+    PHOTO,
+    Solution,
+    ObservationKind,
+    ClassScales,
+    dense_jacobian,
+    class_order,
+    group_test,
+    marker_class_key,
+    prediction_test,
+    quick_tests,
+)
+from cloudet.register.photogrammetry_model import (
+    PhotogrammetryObservations,
+)
 
 
 @dataclass
-class Linear:
-    """One observation group linearised: residual ``r`` (k), Jacobian ``J`` (k × len(cols)) over the
-    unknowns ``cols``, weight parts ``[(class, k × k)]``, the rows tested together (``units``)."""
-
-    r: np.ndarray
-    cols: list
-    J: np.ndarray
-    weights: list
-    units: list
-
-    def __post_init__(self) -> None:
-        # the normal equations add J's columns at cols with fancy indexing: a column twice would be
-        # overwritten, not added (two parts of one kind on the same unknowns must be summed first)
-        if len(set(self.cols)) != len(self.cols):
-            raise ValueError("an observation's Jacobian names an unknown twice")
-
-    @property
-    def W(self) -> np.ndarray:
-        return sum(Wc for _c, Wc in self.weights)
-
-
-def _dense(blocks: list) -> tuple[list, np.ndarray]:
-    """``[(first column, k × w block)]`` → (the columns one by one, the k × Σw Jacobian)."""
-    if not blocks:
-        return [], np.zeros((0, 0))
-    cols = [c + i for c, B in blocks for i in range(B.shape[1])]
-    return cols, np.hstack([B for _c, B in blocks])
-
-
-def group_test(M: np.ndarray, v: np.ndarray, W: np.ndarray):
-    """Baarda's test of one observation group: ``v`` = its rows of W r, ``M`` = its block of
-    W Q_vv W (Q_vv: the residuals' cofactor), ``W`` its own weight block. The directions with
-    a redundancy below 1 % are not tested (nothing else checks them); None when none is left."""
-    from scipy.stats import chi2 as chi2_dist
-
-    from cloudet.register.adjust import OutlierTest
-
-    w, U = np.linalg.eigh(W)
-    S = U @ np.diag(1.0 / np.sqrt(np.maximum(w, 1e-300))) @ U.T  # W^(-1/2)
-    lam, V = np.linalg.eigh(S @ M @ S)  # the redundancy numbers of its directions
-    z = V.T @ (S @ v)
-    ok = lam > 0.01
-    if not ok.any():
-        return None
-    x2 = float(np.sum(z[ok] ** 2 / lam[ok]))
-    dof = int(ok.sum())
-    return OutlierTest(x2, dof, float(chi2_dist.sf(x2, dof)))
-
-
-def quick_tests(lin: Linear, Ninv: np.ndarray) -> list:
-    """Each unit of a linearised group against the rest, every weight kept (:func:`group_test`)."""
-    if not lin.cols:
-        return [None] * len(lin.units)
-    W = lin.W
-    WJ = W @ lin.J
-    v = W @ lin.r
-    Q = Ninv[np.ix_(lin.cols, lin.cols)]
-    out = []
-    for rows in lin.units:
-        M = W[rows, rows] - WJ[rows] @ Q @ WJ[rows].T
-        out.append(group_test(0.5 * (M + M.T), v[rows], W[rows, rows]))
-    return out
-
-
-def prediction_test(gap: np.ndarray, J: np.ndarray, cols: list, C_obs: np.ndarray, Ninv: np.ndarray,
-                    observed: np.ndarray | None = None):
-    """The exact test of an observation left out: ``gap`` (observation − prediction of the adjustment
-    made without it) over ``C_obs + J Q Jᵀ`` (Q: that adjustment's covariance of ``cols``). With
-    ``observed`` (orthonormal columns), only those directions are tested (an edge says nothing along
-    the others)."""
-    from scipy.stats import chi2 as chi2_dist
-
-    from cloudet.register.adjust import OutlierTest
-
-    C = C_obs + (J @ Ninv[np.ix_(cols, cols)] @ J.T if cols else 0.0)
-    g = gap
-    if observed is not None:
-        C = observed.T @ C @ observed
-        g = observed.T @ gap
-    x2 = float(g @ np.linalg.solve(C, g))
-    dof = len(g)
-    return OutlierTest(x2, dof, float(chi2_dist.sf(x2, dof)))
-
-
-class _Scales(dict):
-    """Weight scales by variance class; a class not there weighs 1."""
-
-    def __missing__(self, key):
-        return 1.0
-
-
-class _Kind:
-    """Defaults: no unknowns of its own, links nothing by itself, gives no marker points."""
-
-    def classes(self) -> list:
-        return []
-
-    def parents(self) -> dict:
-        return {}
-
-    def sightings(self) -> list:
-        return []
-
-    def ties(self, by_marker: dict) -> list:
-        return []
-
-    def datum_scans(self, by_marker: dict) -> set:
-        return set()
-
-    def extra_width(self) -> int:
-        return 0
-
-    def extra_names(self) -> list:
-        return []
-
-    def start(self, o, column: int) -> None:
-        pass
-
-    def update(self, delta: np.ndarray) -> None:
-        pass
-
-    def normals(self, sol: Solution) -> list:
-        return []
-
-
-# ----------------------------------------------------------------------------- a scan's marker
-
-
-@dataclass
-class MarkerObservation(_Kind):
+class MarkerObservation(ObservationKind):
     """Scan ``scan`` measured marker ``marker`` at ``x`` (its exported frame): ``T_s x − X_m = 0``,
     weighted ``1/σ²`` per coordinate, or for a sticker with a normal by ``σ_n² n nᵀ + σ_t² (I − n nᵀ)``
     (``n`` turned with its scan; two variance classes, ``…:normal`` and ``…:tangent``)."""
@@ -292,7 +147,7 @@ class MarkerObservation(_Kind):
             blocks.append((sol.scan_col[self.scan], np.hstack([-skew(y), np.eye(3)])))
         blocks.append((sol.marker_col[self.marker], -np.eye(3)))
         self._shift_block(sol, blocks)
-        cols, J = _dense(blocks)
+        cols, J = dense_jacobian(blocks)
         return Linear(r, cols, J, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
 
     def normals(self, sol: Solution) -> list:
@@ -341,16 +196,13 @@ class MarkerObservation(_Kind):
         else:
             return None
         self._shift_block(b, blocks)
-        W = sum(Wc for _c, Wc in self.weights(b.T[self.scan][:3, :3], _Scales(scales)))
-        cols, J = _dense(blocks)
+        W = sum(Wc for _c, Wc in self.weights(b.T[self.scan][:3, :3], ClassScales(scales)))
+        cols, J = dense_jacobian(blocks)
         return prediction_test(y - pred, J, cols, np.linalg.inv(W) + C_pred, b.Ninv)
 
 
-# ----------------------------------------------------------------------------- an ICP edge
-
-
 @dataclass
-class EdgeObservation(_Kind):
+class EdgeObservation(ObservationKind):
     """ICP between ``source`` and ``target`` gave ``T_ij`` (``T_ij x_source ≈ x_target``, exported frames)
     and a 6 × 6 information on a correction of the source relative to the target about its
     information origin. Residual :func:`~cloudet.core.se3.relative_pose_residual`."""
@@ -388,7 +240,7 @@ class EdgeObservation(_Kind):
 
     def linearize(self, sol: Solution) -> Linear:
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
-        cols, J = _dense(self._blocks(sol))
+        cols, J = dense_jacobian(self._blocks(sol))
         return Linear(e, cols, J, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
     def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
@@ -423,181 +275,10 @@ class EdgeObservation(_Kind):
             blocks.append((b.scan_col[self.source], A))
         if self.target in b.scan_col:
             blocks.append((b.scan_col[self.target], -A))
-        cols, J = _dense(blocks)
+        cols, J = dense_jacobian(blocks)
         Us = U[:, seen]
         C_obs = Us @ np.diag(1.0 / w[seen]) @ Us.T
         return prediction_test(gap, J, cols, C_obs, b.Ninv, observed=Us)
-
-
-# ----------------------------------------------------------------------------- the photogrammetry
-
-
-@dataclass
-class PhotogrammetryObservations(_Kind):
-    """Point ``p`` (photogrammetry frame) is sticker ``m``: ``s R p + t − X_m = 0``, all points weighted
-    together by the inverse of one covariance (correlations allowed; class ``photogrammetry``). The
-    similarity (R, t, s) photogrammetry → common frame is unknown (7 columns, 6 with the scale held, 0
-    in the photogrammetry frame where it is held at ``initial``); t is that of the points' centroid,
-    shifted by −o. Only the points of stickers a scan observes are used (``unused``: the others)."""
-
-    names: list
-    markers: list
-    centroid: np.ndarray
-    P: np.ndarray  # points about their centroid
-    C: np.ndarray  # their covariance (photogrammetry frame)
-    initial: object  # photogrammetry.Similarity
-    fixed_scale: bool
-    datum: bool  # the photogrammetry frame: held at initial
-    unused: list = field(default_factory=list)
-    W0: np.ndarray | None = None
-    R: np.ndarray | None = None
-    t: np.ndarray | None = None
-    s: float = 1.0
-    col: int = 0
-
-    @classmethod
-    def from_points(cls, photo, observed: set, datum: bool) -> "PhotogrammetryObservations":
-        keep = [i for i, m in enumerate(photo.markers) if m in observed]
-        unused = [photo.names[i] for i in range(len(photo.names)) if i not in set(keep)]
-        if keep:
-            rows = np.array([3 * i + k for i in keep for k in range(3)])
-            P = photo.xyz[keep]
-            C = photo.covariance[np.ix_(rows, rows)]
-            centroid = P.mean(axis=0)
-            return cls([photo.names[i] for i in keep], [photo.markers[i] for i in keep], centroid, P - centroid, C,
-                       photo.initial, photo.fixed_scale, datum, unused, np.linalg.inv(C))
-        return cls([], [], np.zeros(3), np.zeros((0, 3)), np.zeros((0, 0)), photo.initial, photo.fixed_scale,
-                   datum, unused)
-
-    @property
-    def k(self) -> int:
-        return len(self.markers)
-
-    @property
-    def width(self) -> int:
-        return 0 if (self.datum or not self.k) else 6 if self.fixed_scale else 7
-
-    def classes(self) -> list:
-        return [(PHOTO, self.k, 3 * self.k)] if self.k else []
-
-    def ties(self, by_marker: dict) -> list:
-        # the photogrammetry ties every scan that sees one of its stickers
-        return [set().union(*(by_marker.get(m, set()) for m in self.markers))] if self.k else []
-
-    def datum_scans(self, by_marker: dict) -> set:
-        # the photogrammetry frame: the scans that see one of its stickers are one link from it
-        return set().union(*(by_marker.get(m, set()) for m in self.markers)) if self.datum and self.k else set()
-
-    def extra_width(self) -> int:
-        return self.width
-
-    def extra_names(self) -> list:
-        return [f"photogrammetry[{k}]" for k in ("rx", "ry", "rz", "tx", "ty", "tz", "scale")[: self.width]]
-
-    def start(self, o, column: int) -> None:
-        if not self.k:
-            return
-        self.col = column
-        S0 = self.initial
-        self.R = np.asarray(S0.rotation, dtype=np.float64)
-        self.s = 1.0 if self.fixed_scale else float(S0.scale)
-        self.t = self.s * self.R @ self.centroid + np.asarray(S0.translation, dtype=np.float64) - o
-
-    def update(self, delta: np.ndarray) -> None:
-        if not self.width:
-            return
-        c = self.col
-        self.R = so3_exp(delta[c : c + 3]) @ self.R
-        self.t = self.t + delta[c + 3 : c + 6]
-        if self.width == 7:
-            self.s = self.s * float(np.exp(delta[c + 6]))
-
-    def covariance_common(self) -> np.ndarray:
-        """The points' covariance in the common frame, where their residuals are (s R p: the
-        photogrammetry frame's covariance turned and scaled)."""
-        return self.s ** 2 * rotate_point_blocks(self.C, self.R)
-
-    def weight_common(self) -> np.ndarray:
-        """The inverse of :meth:`covariance_common`: an anisotropic σ weighs the residual along the
-        photogrammetry's own axes."""
-        return rotate_point_blocks(self.W0, self.R) / self.s ** 2
-
-    def _jacobian(self, sol: Solution, Y: np.ndarray) -> tuple[list, np.ndarray]:
-        blocks = []
-        k3 = 3 * self.k
-        if self.width:
-            Js = np.zeros((k3, self.width))
-            for i in range(self.k):
-                Js[3 * i : 3 * i + 3, :3] = -skew(Y[i])
-                Js[3 * i : 3 * i + 3, 3:6] = np.eye(3)
-                if self.width == 7:
-                    Js[3 * i : 3 * i + 3, 6] = Y[i]
-            blocks.append((self.col, Js))
-        for i, m in enumerate(self.markers):
-            Jm = np.zeros((k3, 3))
-            Jm[3 * i : 3 * i + 3] = -np.eye(3)
-            blocks.append((sol.marker_col[m], Jm))
-        return _dense(blocks)
-
-    def linearize(self, sol: Solution) -> Linear:
-        Y = self.s * self.P @ self.R.T
-        r = (Y + self.t - np.array([sol.X[m] for m in self.markers])).ravel()
-        cols, J = self._jacobian(sol, Y)
-        units = [slice(3 * i, 3 * i + 3) for i in range(self.k)]
-        return Linear(r, cols, J, [(PHOTO, sol.scale[PHOTO] * self.weight_common())], units)
-
-    def datum_motion(self, o) -> np.ndarray | None:
-        """In the photogrammetry frame: G, photogrammetry → solving frame (unshifted); every result is
-        moved by G⁻¹. None otherwise."""
-        if not (self.datum and self.k):
-            return None
-        G = np.eye(4)
-        G[:3, :3], G[:3, 3] = self.R, self.t + o - self.R @ self.centroid
-        return G
-
-    def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
-        from cloudet.register.adjust import PhotoResidual, PhotoResult
-        from cloudet.data.photogrammetry import Similarity
-
-        if not self.k:
-            ctx["photogrammetry"] = PhotoResult(self.initial, np.zeros((0, 0)), np.zeros(3), [], self.unused)
-            return
-        normals: dict = {}
-        for m, nm in ctx["normals"]:
-            normals.setdefault(m, []).append(nm)
-        Y = self.s * self.P @ self.R.T + self.t
-        C_used = self.covariance_common() / sol.scale[PHOTO]  # in the common frame, as the residuals
-        residuals = []
-        for i, (name, m) in enumerate(zip(self.names, self.markers)):
-            nm = None
-            if m in normals:
-                v = np.sum(normals[m], axis=0)
-                nm = Rg.T @ v / np.linalg.norm(v) if np.linalg.norm(v) > 0 else None
-            residuals.append(PhotoResidual(name, m, Rg.T @ (Y[i] - sol.X[m]),
-                                           Rg.T @ C_used[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] @ Rg, nm, tests[i]))
-        if self.datum:  # held at the identity: known exactly
-            sim, cov_sim = Similarity(np.eye(3), np.zeros(3), 1.0), np.zeros((6, 6))
-        else:
-            c = self.col
-            sim = Similarity(self.R, self.t + sol.o - self.s * self.R @ self.centroid, self.s)
-            cov_sim = sol.Ninv[c : c + self.width, c : c + self.width].copy()
-        ctx["photogrammetry"] = PhotoResult(sim, cov_sim, self.centroid.copy(), residuals, self.unused)
-
-    def point_prediction_test(self, b: Solution, marker: str, p, C_point, weight_scale: float):
-        """A point left out, against adjustment ``b`` (this object: b's photogrammetry): its sticker's
-        estimate there, with b's similarity. ``C_point``: its 3 × 3 covariance (photogrammetry frame)."""
-        if marker not in b.marker_col or not self.k:
-            return None
-        Y = self.s * self.R @ (np.asarray(p, dtype=np.float64) - self.centroid)
-        blocks = [(b.marker_col[marker], -np.eye(3))]
-        if self.width:
-            blocks.append((self.col, np.hstack([-skew(Y), np.eye(3)] + ([Y[:, None]] if self.width == 7 else []))))
-        cols, J = _dense(blocks)
-        C = rotate_scaled_covariance(self.R, C_point, self.s) / weight_scale
-        return prediction_test(Y + self.t - b.X[marker], J, cols, C, b.Ninv)
-
-
-# ----------------------------------------------------------------------------- building them
 
 
 def marker_observations(markers, known: set, in_use: set, default_sigma_mm: float | None) -> list:

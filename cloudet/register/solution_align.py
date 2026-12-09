@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from cloudet.data.cache_paths import registration_points_files, registration_points_paths
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 
 __all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "aligned_moves", "kabsch", "scan_box_points"]
@@ -30,12 +31,8 @@ def scan_box_points(root: str | Path, scan_ids, centres: dict | None = None) -> 
     root = Path(root)
     out = {}
     for sid in scan_ids:
-        cache = root / "scans" / sid / "cache"
-        from cloudet.data.osfiles import glob_files
-
-        files = sorted(glob_files(cache, "register_v*.npy")) if cache.is_dir() else []
-        files = [f for f in files if not f.name.endswith(".tmp.npy")]
-        files.sort(key=lambda f: f.name != "register_v2.npy")  # the ICP's (2 mm) first; a box only: any will do
+        files = registration_points_files(root, sid)
+        files.sort(key=lambda f: f != registration_points_paths(root, sid, 2.0)[0])  # the ICP's (2 mm) first; a box only: any will do
         P = None
         for f in files:
             try:

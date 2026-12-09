@@ -4,6 +4,7 @@ below cloudet.ui imports Qt or the 3D widgets. Lazy imports inside functions cou
 from __future__ import annotations
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "cloudet"
@@ -19,14 +20,18 @@ GUI = ("PySide6", "pyvistaqt", "pyqtgraph", "shiboken6")
 
 
 def _imports(path: Path):
+    package = ".".join(path.parent.relative_to(ROOT.parent).parts)
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
-            yield from (a.name for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            if node.module == "cloudet":
-                yield from (f"cloudet.{alias.name}" for alias in node.names)
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                module = resolve_name("." * node.level + module, package)
+            if node.module is None or module == "cloudet":
+                yield from (f"{module}.{alias.name}" for alias in node.names)
             else:
-                yield node.module
+                yield module
 
 
 def test_each_layer_imports_only_the_layers_below():
@@ -78,8 +83,6 @@ UNUSED_PUBLIC = {
     ("measure/multiscan.py", "named_face_plane"),
     ("measure/ops.py", "build_construct_step"),
     ("measure/ops.py", "form_values_from_step"),
-    ("measure/reduction_session.py", "preview_construct_step"),
-    ("measure/reduction_session.py", "write_recipe_json"),
     ("measure/pick.py", "merged_member"),
     ("measure/sticker_faces.py", "extract_group"),
     ("measure/sticker_faces.py", "sticker_groups"),
