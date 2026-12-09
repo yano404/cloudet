@@ -947,3 +947,23 @@ def test_saving_another_group_keeps_saved_cylinder_indices(tmp_path):
     model.save()
 
     assert (record_path.read_bytes(), attachment.read_bytes()) == original
+
+
+def test_saving_the_group_retires_its_cylinder(tmp_path):
+    points, folder = _saved_scan(tmp_path, n_groups=1)
+    record_path = folder / "group_000.json"
+    record = read_project_json(record_path)
+    attachment = folder / record["indices_file"].replace("_indices.npy", "_cyl0_indices.npy")
+    np.save(attachment, np.array([0, 2, 4]))
+    record["fit"] = {"cylinders": [{"cylinder_index": 0, "inlier_indices_file": attachment.name}]}
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    model = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda scan: points))
+    model.open_scan("s1")
+
+    model.update_group(0, name="renamed")
+    model.save()
+
+    saved = read_project_json(record_path)
+    assert saved["name"] == "renamed"
+    assert "cylinders" not in (saved["fit"] or {})
+    assert not attachment.exists()
