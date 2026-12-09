@@ -31,6 +31,7 @@ def build_app_parser() -> argparse.ArgumentParser:
             "  cloudet ~/surveys/run1 --cloud scan.ply\n"
             "  cloudet register ~/surveys/run1\n"
             "  cloudet reduce ~/surveys/run1 --recipe recipe.json -o geometry.json\n"
+            "  cloudet measure faces ~/surveys/run1\n"
             "  cloudet migrate ~/surveys/run1 --dry-run\n"
             "  cloudet convert scan_1.txt scan_2.txt -o ply/\n"
             "  cloudet version\n"
@@ -87,6 +88,11 @@ def main(argv=None) -> int:
 
     if argv and argv[0] == "reduce":
         return _run_reduce(argv[1:])
+
+    if argv and argv[0] == "measure":
+        from cloudet.measure.cli_survey import run_measure
+
+        return run_measure(argv[1:])
 
     if argv and argv[0] == "photogrammetry":
         return _run_photogrammetry(argv[1:])

@@ -1,0 +1,140 @@
+"""Resolve photographic points and estimate one plane from their correlated observations."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from cloudet.core.plane import fit_plane_lsq
+from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
+from cloudet.measure.face_block_fit import FaceChart
+from cloudet.measure.face_covariance import FaceSourceEstimate, shared_face_errors
+from cloudet.measure.sticker_faces import shape_outward, sticker_outward
+
+
+@dataclass(frozen=True)
+class PhotoMeasurements:
+    """All resolved points in the solution's frame, with their raw measurement errors."""
+
+    points: dict
+    linear: np.ndarray
+    covariance: np.ndarray
+    columns: dict
+    disabled: frozenset
+    matches: object
+    markers: object
+
+
+def survey_photo_inputs(snapshot, photos, faces, settings, matches, markers):
+    """Use the saved pose/point covariance and add independent points outside the adjustment."""
+    registration = snapshot.registration
+    pose = snapshot.pose
+    in_photo_frame = (registration.get("reference") or {}).get("kind") == "photogrammetry"
+    if not in_photo_frame:
+        return None, shared_face_errors(pose, np.zeros((0, 0)), np.zeros((len(pose.covariance), 0)), {})
+
+    similarity = (registration.get("photogrammetry") or {}).get("similarity")
+    if photos is None or similarity is None:
+        raise ValueError("the photogrammetry solution is missing its photo points or frame")
+    if snapshot.photo_cross is None and pose.scan_columns:
+        raise ValueError("the solution is missing its pose–photo covariance. Adjust again.")
+    linear = float(similarity.get("scale", 1.)) * np.asarray(similarity["rotation"])
+    translation = np.asarray(similarity["translation"])
+    named = {point.name: point for point in photos.points}
+    points = {name: linear @ point.xyz + translation for name, point in named.items()}
+    disabled = frozenset(name for name, point in named.items() if not point.use)
+    assigned = {name for face in faces for name in face.photo if name in points and name not in disabled}
+    observed = snapshot.photo_names
+    names = (*observed, *sorted(assigned - set(observed)))
+    columns = {name: 3 * index for index, name in enumerate(names)}
+    covariance = np.zeros((3 * len(names), 3 * len(names)))
+    cross = np.zeros((len(pose.covariance), len(covariance)))
+    fitted_size = 3 * len(observed)
+    if fitted_size:
+        covariance[:fitted_size, :fitted_size] = snapshot.photo_covariance
+        cross[:, :fitted_size] = snapshot.photo_cross
+    for name in names[len(observed):]:
+        col = columns[name]
+        covariance[col:col + 3, col:col + 3] = photos.covariance_of(named[name], settings.photogrammetry_sigma_mm)
+    shared = shared_face_errors(pose, covariance, cross, columns)
+    return PhotoMeasurements(points, linear, covariance, columns, disabled, matches, markers), shared
+
+
+@dataclass(frozen=True)
+class PhotoPlane:
+    """Photo plane in its initial chart, derived from the points without the sticker thickness."""
+
+    names: tuple[str, ...]
+    points: np.ndarray
+    center: np.ndarray
+    normal: np.ndarray
+    center_jacobian: np.ndarray
+    normal_jacobian: np.ndarray
+    thickness_direction: np.ndarray
+
+
+def _fit_heights(chart, points, covariance, rotation):
+    relative = points - chart.origin
+    design = np.column_stack((np.ones(len(points)), relative @ chart.axes))
+    normal_in_photo = chart.normal @ rotation
+    height_matrix = np.kron(np.eye(len(points)), normal_in_photo)
+    weights_design = np.linalg.solve(height_matrix @ covariance @ height_matrix.T, design)
+    information = design.T @ weights_design
+    gain = np.linalg.solve(information, weights_design.T)
+    heights = relative @ chart.normal
+    value = gain @ heights
+    residuals = heights - design @ value
+    weighted_residuals = np.linalg.solve(height_matrix @ covariance @ height_matrix.T, residuals)
+    # A point moves both in height and within the plane. The latter also moves its design row.
+    slope_normal = (chart.normal - chart.axes @ value[1:]) @ rotation
+    tangent = np.vstack((np.zeros(3), chart.axes.T @ rotation))
+    derivative = np.hstack([np.outer(gain[:, index], slope_normal) +
+                            np.linalg.solve(information, tangent) * weighted_residuals[index]
+                            for index in range(len(points))])
+    return value, derivative
+
+
+def fit_photo_plane(face, photo, transforms):
+    """Fit the retained photo points and apply the known sticker correction."""
+    names = tuple(name for name in face.photo if name not in face.excluded_photo and name not in photo.disabled)
+    if len(set(names)) != len(names):
+        raise ValueError("a photogrammetry point appears twice on the face")
+    missing = sorted(set(names) - photo.points.keys())
+    if missing:
+        raise ValueError("missing photogrammetry point " + ", ".join(missing))
+    if len(names) < 3:
+        raise ValueError("fewer than three retained photogrammetry points")
+    points = np.array([photo.points[name] for name in names])
+    reference = fit_plane_lsq(points)
+    chart = FaceChart.at(points.mean(axis=0), reference.normal)
+    columns = [photo.columns[name] + axis for name in names for axis in range(3)]
+    covariance = photo.covariance[np.ix_(columns, columns)]
+    value, derivative = _fit_heights(chart, points, covariance, photo.linear)
+    normal_raw = chart.normal - chart.axes @ value[1:]
+    norm = np.linalg.norm(normal_raw)
+    normal = normal_raw / norm
+    normal_jacobian = -(np.eye(3) - np.outer(normal, normal)) @ chart.axes @ derivative[1:] / norm
+    center = chart.origin + value[0] * chart.normal
+    outward = sticker_outward(names, transforms, photo.matches, photo.markers)
+    if outward is None:
+        outward = shape_outward(names, photo.points)
+    if outward is None:
+        raise ValueError("the direction of the photogrammetry sticker thickness is unknown")
+    direction = np.sign(outward @ normal)
+    if direction == 0:
+        raise ValueError("the photogrammetry sticker thickness has no normal direction")
+    thickness = direction * DEFAULT_THICKNESS_MM
+    center_jacobian = np.outer(chart.normal, derivative[0]) - thickness * normal_jacobian
+    return PhotoPlane(names, points, center - thickness * normal, normal, center_jacobian,
+                      normal_jacobian, direction * normal)
+
+
+def photo_source(plane, chart, shared):
+    """Re-express the photo plane in the face's chart and keep its pose correlations."""
+    value, by_center, by_normal = chart.projection(plane.center, plane.normal)
+    jacobian = np.zeros((3, shared.size))
+    columns = [shared.photo_columns[name] + axis for name in plane.names for axis in range(3)]
+    jacobian[:, columns] = by_center @ plane.center_jacobian + by_normal @ plane.normal_jacobian
+    thickness = by_center @ plane.thickness_direction
+    return FaceSourceEstimate("photogrammetry", None, value, jacobian, np.zeros((3, 3)),
+                              np.outer(thickness, thickness) * DEFAULT_THICKNESS_SIGMA_MM ** 2,
+                              point_review=plane)

@@ -21,6 +21,7 @@ photogrammetry name on one face, one pick per face and scan, a Register plane in
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import re
@@ -99,6 +100,8 @@ class Face:
     photo: tuple = ()  # the photogrammetry points' names on it
     sources: list = field(default_factory=list)  # saved picks and explicitly assigned Mark faces
     made: dict = field(default_factory=dict)  # provenance for the face
+    assumed_error_mm: float | None = None
+    excluded_photo: tuple[str, ...] = ()
 
     def picks(self, scan: str | None = None) -> list[Source]:
         return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]
@@ -187,6 +190,15 @@ class Objects:
                 if n in photo and photo[n] != f.id:
                     out.append(f"photogrammetry point {n} on two faces: {photo[n]}, {f.id}")
                 photo.setdefault(n, f.id)
+            assumed = f.assumed_error_mm
+            if assumed is not None and (type(assumed) not in (int, float)
+                                        or not math.isfinite(assumed) or assumed < 0):
+                out.append(f"{f.id}: assumed error must be finite and non-negative")
+            if (not isinstance(f.excluded_photo, (tuple, list))
+                    or any(not isinstance(name, str) for name in f.excluded_photo)
+                    or len(set(f.excluded_photo)) != len(f.excluded_photo)
+                    or not set(f.excluded_photo) <= set(f.photo)):
+                out.append(f"{f.id}: excluded points must be distinct photogrammetry points on this face")
             scans = [s.scan for s in f.picks()]
             for sid in sorted({x for x in scans if scans.count(x) > 1}):
                 out.append(f"{f.id}: two picks of {sid} (one per face and scan, joined)")
@@ -271,7 +283,8 @@ class Objects:
                 else self.new_face_id(f"{fid}_{k + 1}", also=ids)
             ids.append(nid)
             new.append(Face(nid, nm, f.direction, tuple(sorted(p, key=lambda s: (len(s), s))),
-                            list(f.sources) if k == picks_to else [], {"by": "split", "of": fid}))
+                            list(f.sources) if k == picks_to else [], {"by": "split", "of": fid},
+                            f.assumed_error_mm, tuple(n for n in f.excluded_photo if n in p)))
         home = owner.faces if owner is not None else self.unassigned
         i = home.index(f)
         home[i:i + 1] = new  # all checked: one change
@@ -293,6 +306,9 @@ class Objects:
             return
         if src is not None:
             src.photo = tuple(n for n in src.photo if n != name)
+            if name in src.excluded_photo:
+                src.excluded_photo = tuple(n for n in src.excluded_photo if n != name)
+                dst.excluded_photo = (*dst.excluded_photo, name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
         self._edit("move photogrammetry point", name, src.id if src else None, dst.id, at)
         for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
@@ -388,6 +404,10 @@ def _face_json(f: Face, regions: dict) -> dict:
     d["sources"] = [_source_json(s, regions) for s in f.sources]
     if f.made:
         d["made"] = dict(f.made)
+    if f.assumed_error_mm is not None:
+        d["assumed_error_mm"] = f.assumed_error_mm
+    if f.excluded_photo:
+        d["excluded_photo"] = list(f.excluded_photo)
     return d
 
 
@@ -468,8 +488,12 @@ def _source_from(d: dict, base: Path, where: str) -> Source:
 
 
 def _face_from(d: dict, base: Path) -> Face:
+    excluded = d.get("excluded_photo", [])
+    if not isinstance(excluded, list):
+        raise ValueError(f"face {d['id']}: excluded_photo must be an array")
     return Face(str(d["id"]), str(d["name"]), d.get("direction"), tuple(d.get("photo") or ()),
-                [_source_from(s, base, f"face {d['id']}") for s in d.get("sources") or ()], dict(d.get("made") or {}))
+                [_source_from(s, base, f"face {d['id']}") for s in d.get("sources") or ()], dict(d.get("made") or {}),
+                d.get("assumed_error_mm"), tuple(excluded))
 
 
 def from_json(doc: dict, base: Path) -> Objects:
