@@ -735,7 +735,8 @@ def _solve(observations, sol, class_keys, held, *, variance_components, max_iter
     Ninv = np.zeros((n, n))
     poses = {s: sol.scan_col[s] for s in names[0]}
     aliases = {s: p for s, p in sol.position_of.items() if s != p}
-    for _round in range(vce_rounds if variance_components else 1):
+    rounds = vce_rounds if variance_components else 1
+    for round_index in range(rounds):
         converged = n == 0
         for _ in range(max_iterations if n else 0):
             iterations += 1
@@ -766,18 +767,14 @@ def _solve(observations, sol, class_keys, held, *, variance_components, max_iter
             stats[c] = ClassStats(count=counts[c], dof=dofs[c], chi2=chi[c], redundancy=red,
                                   variance_factor=vf / sol.scale[c] if np.isfinite(vf) else vf,
                                   weight_scale=sol.scale[c])
-        if not variance_components:
+        if not variance_components or not converged:
             break
-        done = True
-        for c, vf in factors.items():
-            if c in held:
-                continue
-            if np.isfinite(vf) and vf > 0 and stats[c].redundancy > 0.5:
-                if abs(vf - 1.0) > vce_tol:
-                    done = False
-                sol.scale[c] = sol.scale[c] / vf
-        if done:
+        update = {key: factor for key, factor in factors.items()
+                  if key not in held and np.isfinite(factor) and factor > 0 and stats[key].redundancy > 0.5}
+        if round_index == rounds - 1 or all(abs(factor - 1.0) <= vce_tol for factor in update.values()):
             break
+        for key, factor in update.items():
+            sol.scale[key] /= factor
     return iterations, converged, stats, Ninv
 
 

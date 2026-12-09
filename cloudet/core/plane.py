@@ -218,12 +218,24 @@ def _plane_from_scatter(points: np.ndarray) -> Plane:
     centroid = points.mean(axis=0)
     cov = points.T @ points
     cov -= n * np.outer(centroid, centroid)
-    eigvals, eigvecs = np.linalg.eigh(cov)
-    normal = eigvecs[:, 0]
-    if not np.isfinite(eigvals).all() or eigvals[0] < -1e-9 * max(eigvals[-1], 1.0):
-        raise ValueError("degenerate point configuration")
-    d = -float(normal @ centroid)
-    return Plane(normal, d)
+    return _plane_from_covariance(cov, centroid, points, np.asarray)
+
+
+def _plane_from_covariance(covariance, centroid, points, to_host) -> Plane:
+    scatter = to_host(covariance)
+    center = to_host(centroid)
+    if not np.isfinite(scatter).all():
+        raise ValueError("plane is undefined for non-finite points")
+    eigenvalues, eigenvectors = np.linalg.eigh(scatter)
+    tolerance = np.finfo(scatter.dtype).eps
+    if eigenvalues[1] <= tolerance * (abs(eigenvalues[-1]) + len(points) * float(center @ center)):
+        # Subtracting moments can hide a small second dimension far from the origin.
+        centered = points - centroid
+        eigenvalues, eigenvectors = np.linalg.eigh(to_host(centered.T @ centered))
+    if eigenvalues[1] <= tolerance * max(eigenvalues[-1], 0):
+        raise ValueError("plane is undefined: points do not span a plane")
+    normal = eigenvectors[:, 0]
+    return Plane(normal, -float(normal @ center))
 
 
 def fit_plane_lsq_device(pts_dev, ctx: ArrayContext, mask=None) -> Plane:
@@ -235,14 +247,7 @@ def fit_plane_lsq_device(pts_dev, ctx: ArrayContext, mask=None) -> Plane:
         raise ValueError("need at least 3 points")
     centroid = sub.mean(axis=0)
     cov = sub.T @ sub - n * xp.outer(centroid, centroid)
-    cov_np = ctx.asnumpy(cov)
-    cen_np = ctx.asnumpy(centroid)
-    eigvals, eigvecs = np.linalg.eigh(cov_np)
-    normal = eigvecs[:, 0]
-    if not np.isfinite(eigvals).all() or eigvals[0] < -1e-9 * max(eigvals[-1], 1.0):
-        raise ValueError("degenerate point configuration")
-    d = -float(normal @ cen_np)
-    return Plane(normal, d)
+    return _plane_from_covariance(cov, centroid, sub, ctx.asnumpy)
 
 
 def ransac_plane(

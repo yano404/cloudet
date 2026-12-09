@@ -62,6 +62,7 @@ class RegistrationResult:
     edge_exclusions: tuple = ()  # the overlaps left out by a decision (edge_exclusions.py)
     inputs: tuple = ()
     snapshot: InputSnapshot | None = None
+    saved_solution_id: str | None = None
 
 
 def adjust_project(
@@ -93,6 +94,13 @@ def adjust_project(
     if save:
         with registration_writer(root):
             out.snapshot.require_current()
+            if not out.adjustment.converged:
+                # Keep the result for diagnosis without replacing Measure's adjustment.
+                from cloudet.register.solution_store import keep_solution
+
+                solution, _ = keep_solution(root, out, out.snapshot.versions())
+                out.saved_solution_id = solution.id
+                return out
             recover_previous(root)
             try:
                 staged = _stage_current(root)
@@ -180,6 +188,12 @@ def use_kept(root: str | Path, name: str) -> dict:
         return _use_kept(root, name)
 
 
+def require_converged_solution(document: dict) -> None:
+    """Refuse to activate a solution recorded as not converged."""
+    if document.get("converged") is False:
+        raise ValueError("This solution did not converge and cannot be used in Measure.")
+
+
 def _use_kept(root: str | Path, name: str) -> dict:
     """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
     :func:`save_registration` with ``name``) the one in use: the files the old window's Measure and every
@@ -195,6 +209,7 @@ def _use_kept(root: str | Path, name: str) -> dict:
     if not name or not src["transforms.json"].is_file():
         raise ValueError(f"no kept adjustment {name!r}")
     doc = load_payload(src["transforms.json"], TRANSFORMS)
+    require_converged_solution(doc)
     with np.load(src["covariance.npz"]) as z:
         if str(z["adjustment_id"]) != doc.get("adjustment_id"):
             raise ValueError(f"the kept adjustment {name!r}: its covariance is another adjustment's; nothing changed")
@@ -414,6 +429,7 @@ def _restore_previous(root: str | Path) -> dict:
     if files is None:
         raise ValueError("the previous adjustment is damaged (its files do not match their record); "
                          "nothing was changed")
+    require_converged_solution(load_payload(prev / "transforms.json", TRANSFORMS))
     try:
         staged = _stage_current(root)
         _install(prev, reg, files, explicit=True)

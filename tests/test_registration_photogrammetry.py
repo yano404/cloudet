@@ -554,6 +554,27 @@ def test_photogrammetry_settings_reach_the_adjustment(tmp_path):
     np.testing.assert_allclose(ph.residuals[0].covariance, 0.25 * ph.similarity.scale ** 2 * np.eye(3), atol=1e-15)
 
 
+def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_path, monkeypatch):
+    from cloudet.data.registration_files import transforms_path
+    from cloudet.register.adjustment_inputs import AdjustmentInputs
+    from cloudet.register.solution_store import use_in_measure
+
+    root, _ = _project(tmp_path)
+    adjust_project(root, PARAMS, EdgeSet())
+    in_use = transforms_path(root).read_bytes()
+    normal_adjust = AdjustmentInputs.adjust
+
+    def with_iteration_limit(inputs, params):
+        return normal_adjust(inputs, params, max_iterations=1, tol=0)
+
+    monkeypatch.setattr(AdjustmentInputs, "adjust", with_iteration_limit)
+    result = adjust_project(root, PARAMS, EdgeSet())
+    assert result.saved_solution_id is not None
+    with pytest.raises(ValueError, match="did not converge"):
+        use_in_measure(root, result.saved_solution_id)
+    assert transforms_path(root).read_bytes() == in_use
+
+
 def test_three_pairs_by_hand_in_a_project(tmp_path):
     root, truth = _project(tmp_path)
     adjust_project(root, PARAMS, EdgeSet())

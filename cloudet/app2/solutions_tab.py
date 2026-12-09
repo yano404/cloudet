@@ -164,6 +164,7 @@ class SolutionsTab:
         t.blockSignals(True)
         t.clear()
         self.items = {}
+        selectable = set()
         ids = ([IN_USE] if used == IN_USE else []) + [r.id for r in self.sols]
         for sid in ids:
             try:
@@ -176,6 +177,8 @@ class SolutionsTab:
                 t.addTopLevelItem(it)
                 self.items[sid] = it
                 continue
+            if doc.get("converged") is not False:
+                selectable.add(sid)
             sol = next((r for r in self.sols if r.id == sid), None)
             stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
             stale, changed = self._position_staleness(doc, stale, changed)
@@ -227,7 +230,9 @@ class SolutionsTab:
             rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
             rb.setChecked(sid == used)
             rb.setFocusPolicy(Qt.NoFocus)  # a key never moves the choice: only a click changes the file
-            rb.setEnabled(not self.win.read_only)
+            rb.setEnabled(not self.win.read_only and sid in selectable)
+            if sid not in selectable:
+                rb.setToolTip("Measure needs a readable solution that has converged.")
             rb.clicked.connect(lambda _c=False, x=sid: self.win.guard(lambda: self.choose_for_measure(x)))
             self.measure_group.addButton(rb)
             t.setItemWidget(it, 0, rb)

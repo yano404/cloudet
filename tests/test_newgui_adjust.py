@@ -79,6 +79,13 @@ def test_precheck_says_how_each_scan_is_tied_and_stops_on_an_undetermined_one(pr
     assert not off.ok and set(off.undetermined) == {"b", "c"} and "not linked" in off.reason
 
 
+def test_positions_explains_stale_icp(window):
+    params = window.settings.registration
+    window.settings = replace(window.settings, registration=replace(params, voxel_mm=params.voxel_mm + 1))
+    window.scans_tab.refresh()
+    assert "ICP settings have changed. Run Compute overlaps." in window.scans_tab.summary.text()
+
+
 def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(window, qapp):
     from cloudet.data.store import load_settings
 

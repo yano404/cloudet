@@ -139,7 +139,7 @@ class ScansTab:
         from cloudet.register.position_edits import cone_files
         from cloudet.data.markers import load_markers
         from cloudet.data.overlap_exclusions import load_edge_exclusions
-        from cloudet.register.overlaps import load_edges_for_browser
+        from cloudet.register.overlaps import load_edges_for_browser, overlap_settings_changed
 
         root = self.win.project_root
         self.edges = load_edges_for_browser(root, self.win.scans)
@@ -240,6 +240,9 @@ class ScansTab:
         missing = [p.name for p in scans.positions if not scans.members(p.id)]
         notices = [f"no scan: {', '.join(missing)}" if missing else "",
                    "No overlaps yet (Compute overlaps)." if not self.edges or not self.edges.records else "",
+                   "ICP settings have changed. Run Compute overlaps."
+                   if self.win.settings.registration.use_edges
+                   and overlap_settings_changed(root, self.win.settings.registration) else "",
                    "Overlap use is off in the settings." if not self.win.settings.registration.use_edges else "",
                    f"{n_diff} treated otherwise by the solution shown" if n_diff else "", bad.strip()]
         self.summary.setText("\n".join(filter(None, notices)))

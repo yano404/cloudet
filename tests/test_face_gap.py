@@ -523,7 +523,8 @@ def test_a_build_sweeps_what_crashed_builds_left_and_stops_while_hashing(tmp_pat
     assert build_blocks(tmp_path, "s", path, should_stop=lambda: True) is None  # stopped in the hash
     assert not (d / "blocks.json").exists()
     b = build_blocks(tmp_path, "s", path)
-    names = sorted(p.name for p in list_dir(d))
+    # The build lock remains available to serialize later writers.
+    names = sorted(p.name for p in list_dir(d) if p.name != ".building.lock")
     from pathlib import Path
 
     assert names == sorted(["blocks.json", Path(b.xyz.filename).name, Path(b.index.filename).name]), names
@@ -855,7 +856,8 @@ def test_the_range_grows_with_each_scan_so_any_scan_pressed_gives_the_same_face(
     same height beyond the range (100 mm off C's edge) never joins, however many rounds."""
     rng = np.random.default_rng(71)
     clouds = {"A": _strip(rng, 600_000, -150, -20, z=0.0), "B": _strip(rng, 600_000, -60, 60, z=0.05),
-              "C": _strip(rng, 600_000, 20, 150, z=0.10), "far": _strip(rng, 300_000, 250, 400, z=0.05)}
+              "C": _strip(rng, 600_000, 20, 150, z=0.10),
+              "far": _plane(rng, 300_000, size=150.0, z=0.05) + [325.0, 0.0, 0.0]}
     fg = _project(tmp_path, monkeypatch, clouds)
     got = {}
     for pressed, x in (("A", [-100.0, 0, 0]), ("B", [0.0, 0, 0]), ("C", [100.0, 0, 0])):

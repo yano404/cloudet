@@ -995,6 +995,10 @@ def _register_command(args, project) -> int:
               f"rotation ±{ph.rotation_std_rad * 1e6:.0f} urad, translation ±{ph.translation_std_mm * 1e3:.0f} um")
     elif ph is not None:
         print(f"  photogrammetry: none of its {len(ph.unused)} matched points is on a sticker a scan observes")
+    if res.saved_solution_id is not None:
+        print(f"warning: the adjustment did not converge; saved solution {res.saved_solution_id}. "
+              "The solution in use by Measure is unchanged.", file=sys.stderr)
+        return 1
     print(f"wrote {transforms_path(project)}")
     _print_suspects(load_registration(project) or {}, all_kinds=False)
     if args.check:

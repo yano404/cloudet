@@ -780,6 +780,7 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
     one-to-one gaps to each other scan (``summary["pairs"]``: h_s − h_t in their common bins).
     Returns (the face with h the median of every scan's h per bin, {scan: Gap})."""
     from dataclasses import replace as _replace
+    from cloudet.register.gap_uncertainty import median_reference_weights
 
     H = {sid: scan_heights(face, uvh) for sid, (uvh, _idx, _k, _m) in seen.items()}
     order = list(H)
@@ -802,9 +803,9 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
                 med = np.nanmedian(sub, axis=0)
             has = valid[k] & (m_bin > 0)
             d[has] = H[s][has] - med[has]
-            if has.any():  # d_s as a combination of the scans' heights (the median taken as the mean)
-                for j in others:
-                    coeffs[order[j]] = -float(np.mean(valid[j, has] / m_bin[has]))
+            if has.any():
+                shares = median_reference_weights(sub[:, has])
+                coeffs.update((order[j], -float(share)) for j, share in zip(others, shares))
         uvh, idx, kind, mad = seen[s]
         summ = gap_summary(d, *geo, a=s, b=s, pose=pose, face_gap_surface_sigma_mm=face_gap_surface_sigma_mm, face_gap_block_mm=face_gap_block_mm, n_points_b=len(uvh),
                            coeffs=coeffs)

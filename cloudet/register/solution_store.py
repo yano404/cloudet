@@ -232,11 +232,11 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
     """Make a solution the one Measure uses (transforms.json): the one before kept in previous/. Refused when its
     adjustment is not whole."""
     with project_writer(root):
-        from cloudet.register.results import use_kept
+        from cloudet.register.results import require_converged_solution, use_kept
 
         if sid == IN_USE:
             raise ValueError("the solution in use is in use already")
-        solution_doc(root, sid)
+        require_converged_solution(solution_doc(root, sid))
         keep_in_use(root)  # the one in use without a record is kept as a solution before it leaves Measure
         return use_kept(root, sid)
 

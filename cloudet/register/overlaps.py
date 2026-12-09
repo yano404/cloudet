@@ -249,6 +249,12 @@ def load_edges_for_browser(root: str | Path, scans: ScanSet) -> EdgeSet | None:
     return _browser_records(root, frozenset(scan.id for scan in scans.enabled()), version)
 
 
+def overlap_settings_changed(root: str | Path, params: RegistrationParams) -> bool:
+    """Tell whether saved ICP overlaps were computed with different settings."""
+    index = read_index(Path(root))
+    return index is not None and index.get("params") != edge_key(params)
+
+
 @lru_cache(maxsize=_BROWSER_CACHE_ENTRIES)
 def _browser_records(root: Path, ids: frozenset[str], version: str) -> EdgeSet | None:
     with project_reader(root):

@@ -37,6 +37,8 @@ _EXPAND_MAX_CELLS = 160
 # Refits after the first accumulation look only at points within
 # accumulate_threshold_mm + this of the first plane (see _SlabPool).
 _SLAB_POOL_MARGIN_MM = 3.0
+# Below this many shell points, the cylinder pick cannot seed a fit.
+_CYLINDER_MIN_SHELL_POINTS = 20
 
 
 @dataclass(frozen=True)
@@ -667,12 +669,8 @@ def pick_cylinder_region(
             np.abs(t_ax) <= 2.0 * half_len
         )
         keep = ball_idx[shell]
-    if len(keep) < 20:
-        # Last resort: subsample the ball — never return millions of points.
-        if len(ball_idx) > 80_000:
-            keep = ball_idx[rng.choice(len(ball_idx), size=80_000, replace=False)]
-        else:
-            keep = ball_idx
+    if len(keep) < _CYLINDER_MIN_SHELL_POINTS:
+        raise ValueError("cylinder pick: too few points in the shell (check the diameter or shell width)")
 
     sample = keep
     if len(keep) > 5000:
@@ -754,12 +752,8 @@ def pick_cylinder_region_from_cylinder(
             np.abs(t_ax) <= 2.0 * half_len
         )
         keep = ball_idx[shell]
-    if len(keep) < 20:
-        # Last resort: subsample the ball — never return millions of points.
-        if len(ball_idx) > 80_000:
-            keep = ball_idx[rng.choice(len(ball_idx), size=80_000, replace=False)]
-        else:
-            keep = ball_idx
+    if len(keep) < _CYLINDER_MIN_SHELL_POINTS:
+        raise ValueError("cylinder pick: too few points in the shell (check the diameter or shell width)")
 
     sample = keep
     if len(keep) > 5000:

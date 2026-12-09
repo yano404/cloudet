@@ -10,6 +10,7 @@ import pytest
 from cloudet.core.plane import (
     Plane,
     fit_plane_lsq,
+    fit_plane_lsq_device,
     mad_sigma,
     ransac_plane,
     residual_stats,
@@ -17,6 +18,19 @@ from cloudet.core.plane import (
 )
 
 SIGMA = 0.03  # mm, nominal FARO Quantum-S noise
+
+
+@pytest.mark.parametrize("steps", [np.zeros(6), np.arange(6)])
+@pytest.mark.parametrize("device_entry", [False, True])
+def test_points_without_two_dimensions_are_refused(steps, device_entry):
+    from cloudet.core.array_backend import get_context
+
+    points = np.array([8500, -2400, 3100]) + steps[:, None] * np.array([2, -3, 4])
+    with pytest.raises(ValueError, match="plane is undefined"):
+        if device_entry:
+            fit_plane_lsq_device(points, get_context("numpy"))
+        else:
+            fit_plane_lsq(points, compute_backend="numpy")
 
 
 def make_plane_points(
