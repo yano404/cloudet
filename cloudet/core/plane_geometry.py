@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.array_backend import ArrayContext, get_context
+from cloudet.core.constants import PLANE_SCATTER_CHUNK_POINTS
 
 
 @dataclass(frozen=True)
@@ -146,26 +147,33 @@ def fit_plane_lsq(
 
 
 def _plane_from_scatter(points: np.ndarray) -> Plane:
-    points = np.asarray(points, dtype=np.float64)
-    n = len(points)
-    centroid = points.mean(axis=0)
-    cov = points.T @ points
-    cov -= n * np.outer(centroid, centroid)
-    return _plane_from_covariance(cov, centroid, points, np.asarray)
+    return _fit_centered_plane(points, np, np.asarray)
 
 
-def _plane_from_covariance(covariance, centroid, points, to_host) -> Plane:
-    scatter = to_host(covariance)
-    center = to_host(centroid)
+def _fit_centered_plane(points, array_module, to_host) -> Plane:
+    anchor = points[0]
+    count = len(points)
+    offset_sum = array_module.zeros(3, dtype=array_module.float64)
+    for start in range(0, count, PLANE_SCATTER_CHUNK_POINTS):
+        chunk = points[start:start + PLANE_SCATTER_CHUNK_POINTS] - anchor
+        offset_sum += chunk.sum(axis=0)
+    mean_offset = offset_sum / count
+    scatter = array_module.zeros((3, 3), dtype=array_module.float64)
+    for start in range(0, count, PLANE_SCATTER_CHUNK_POINTS):
+        centered = points[start:start + PLANE_SCATTER_CHUNK_POINTS] - anchor - mean_offset
+        scatter += centered.T @ centered
+    return _plane_from_covariance(to_host(scatter), to_host(anchor + mean_offset), count)
+
+
+def _plane_from_covariance(scatter: np.ndarray, center: np.ndarray, count: int) -> Plane:
     if not np.isfinite(scatter).all():
         raise ValueError("plane is undefined for non-finite points")
     eigenvalues, eigenvectors = np.linalg.eigh(scatter)
-    tolerance = np.finfo(scatter.dtype).eps
-    if eigenvalues[1] <= tolerance * (abs(eigenvalues[-1]) + len(points) * float(center @ center)):
-        # Subtracting moments can hide a small second dimension far from the origin.
-        centered = points - centroid
-        eigenvalues, eigenvectors = np.linalg.eigh(to_host(centered.T @ centered))
-    if eigenvalues[1] <= tolerance * max(eigenvalues[-1], 0):
+    # The separation of the two smallest eigenvalues determines the normal's stability.
+    epsilon = np.finfo(scatter.dtype).eps
+    coordinate_error = float(np.max(np.spacing(np.abs(center))))
+    tolerance = max(epsilon * max(eigenvalues[-1], 0.0), count * coordinate_error ** 2)
+    if eigenvalues[1] - eigenvalues[0] <= tolerance:
         raise ValueError("plane is undefined: points do not span a plane")
     normal = eigenvectors[:, 0]
     return Plane(normal, -float(normal @ center))
@@ -178,6 +186,4 @@ def fit_plane_lsq_device(pts_dev, ctx: ArrayContext, mask=None) -> Plane:
     n = int(sub.shape[0])
     if n < 3:
         raise ValueError("need at least 3 points")
-    centroid = sub.mean(axis=0)
-    cov = sub.T @ sub - n * xp.outer(centroid, centroid)
-    return _plane_from_covariance(cov, centroid, sub, ctx.asnumpy)
+    return _fit_centered_plane(sub, xp, ctx.asnumpy)

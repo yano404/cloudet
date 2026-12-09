@@ -122,3 +122,10 @@ SYMMETRY_SHARE = 0.8
 
 # Default uncertainty of a sticker centre observation for matching (mm).
 LLP_POINT_SIGMA_MM = 0.2
+
+# Number of Sobol draws is a power of two to keep the sequence balanced.
+REVIEW_POSE_SAMPLE_POWER = 12
+# Repeating the same Review uses the same sampled pose errors.
+REVIEW_POSE_SAMPLE_SEED = 0
+# Bound the number of simultaneous sample heights in the median calculation.
+REVIEW_SAMPLE_BATCH_VALUES = 1_000_000

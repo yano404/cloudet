@@ -14,3 +14,7 @@ DEFAULT_MAX_TILT_REGIONS = 9
 
 # Minimum measured regions supporting a tilt estimate.
 MIN_REGIONS_MEASURED = 6
+
+
+# Maximum working rows of coordinates in a plane scatter calculation.
+PLANE_SCATTER_CHUNK_POINTS = 262_144

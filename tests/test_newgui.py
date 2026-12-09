@@ -216,7 +216,8 @@ def window(qapp, tmp_path, monkeypatch):
     from cloudet.register import overlaps as edges_mod
 
     _photo_project(tmp_path)
-    monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
+    cached_edges = _fake_edges({("scan_1", "scan_2"): (20, 9000)})
+    monkeypatch.setattr(edges_mod, "load_edges", lambda _root, _scans=None, **_selection: cached_edges)
     w = NewWindow(tmp_path)
     w.raise_errors = True
     yield w
@@ -1065,3 +1066,12 @@ def test_review_spread_setting_updates_the_current_face(window, qapp):
     assert any("new spread threshold" in message for message in messages), messages
     assert load_settings(w.project_root).rules.review_suspect_mad_um == 60
     assert "suspect" not in view.head.toolTip()
+
+
+
+def test_a_line_cannot_set_the_reference_for_proposed_levels():
+    line = [(x, 0, 0) for x in (-100, -50, 0, 50, 100)]
+    plane = [(x, y, 13) for x in (-50, 50) for y in (-15, 15)]
+    points = line + plane
+    names = [f"point_{number}" for number in range(len(points))]
+    assert propose_levels("face", names, np.asarray(points, float)) is None

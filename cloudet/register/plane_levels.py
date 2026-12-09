@@ -4,15 +4,9 @@ from itertools import combinations
 
 import numpy as np
 
+from cloudet.core.plane_geometry import fit_plane_lsq
 from cloudet.data.constants import STEP_GAP_MM, STEP_PLANE_MM
 from cloudet.data.rules import RuleValues
-
-
-def _plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    c = P.mean(axis=0)
-    n = np.linalg.svd(P - c, full_matrices=False)[2][2]
-    k = int(np.argmax(np.abs(n)))
-    return (n if n[k] > 0 else -n), c
 
 
 def _on_a_line(Q: np.ndarray, line_mm) -> bool:
@@ -23,9 +17,7 @@ def _on_a_line(Q: np.ndarray, line_mm) -> bool:
 
 def height_reference_plane(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Find the least-squares plane normal and center used to measure step heights."""
-    c = P.mean(axis=0)
-    n = np.linalg.eigh((P - c).T @ (P - c))[1][:, 0]
-    return n, c
+    return fit_plane_lsq(P, compute_backend="numpy").normal, P.mean(axis=0)
 
 
 def _levels(h: np.ndarray, gap_mm: float) -> list[np.ndarray]:
@@ -41,7 +33,10 @@ def split_by_height(P: np.ndarray, gap_mm: float = STEP_GAP_MM, level_mm: float 
     idx = np.arange(len(P))
     if len(P) < 4:
         return [idx]
-    n, c = height_reference_plane(P)
+    try:
+        n, c = height_reference_plane(P)
+    except ValueError:
+        return [idx]
     r = (P - c) @ n
     if np.abs(r).max() <= gap_mm / 2:
         return [idx]
@@ -76,16 +71,22 @@ def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None
     parts = split_by_height(P, gap_mm=gap, level_mm=rules.step_plane_mm)
     if len(parts) < 2:
         return None
-    big = max(parts, key=len)
-    n0, c0 = _plane(P[big])
+    largest_index = max(range(len(parts)), key=lambda number: len(parts[number]))
+    levels = [P[members] for members in parts]
+    largest = levels[largest_index]
+    if len(largest) < 3 or _on_a_line(largest, rules.step_line_mm):
+        return None
+    try:
+        n0, c0 = height_reference_plane(largest)
+    except ValueError:
+        return None
     out = []
-    for lv in parts:
-        Q = P[lv]
+    for number, (lv, Q) in enumerate(zip(parts, levels)):
         rec = {"photo": [names[i] for i in lv], "n": int(len(lv)),
                "offset_mm": round(float(np.mean((Q - c0) @ n0)), 3)}
         rec["line"] = bool(len(lv) >= 3 and _on_a_line(Q, rules.step_line_mm))
         if len(lv) >= 3 and not rec["line"]:
-            n, c = _plane(Q)
+            n, c = (n0, c0) if number == largest_index else height_reference_plane(Q)
             rec["flatness_mm"] = round(float(np.abs((Q - c) @ n).max()), 3)
             rec["angle_deg"] = round(float(np.degrees(np.arccos(min(1.0, abs(float(n @ n0)))))), 2)
         else:

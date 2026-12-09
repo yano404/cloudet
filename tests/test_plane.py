@@ -62,7 +62,7 @@ def test_fit_exact_plane():
     rng = np.random.default_rng(1)
     pts, true_plane = make_plane_points(rng, n=1000, sigma=0.0)
     fit = fit_plane_lsq(pts)
-    assert fit.angle_to(true_plane) < 1e-12
+    assert np.linalg.norm(np.cross(fit.normal, true_plane.normal)) < 1e-12
     assert abs(fit.d - true_plane.d) < 1e-9
     assert np.max(fit.distances(pts)) < 1e-9
 
@@ -168,3 +168,17 @@ def test_degenerate_inputs():
         fit_plane_lsq(np.zeros((2, 3)))
     with pytest.raises(ValueError):
         Plane(np.zeros(3), 0.0)
+
+
+
+def test_narrow_far_away_plane_has_the_expected_normal():
+    normal = np.array([0.37, -0.54, 0.75])
+    normal /= np.linalg.norm(normal)
+    along = np.cross(normal, [0., 0., 1.])
+    along /= np.linalg.norm(along)
+    across = np.cross(normal, along)
+    offsets = np.array([-5., -2., 0., 2., 5.])[:, None] * along
+    offsets += np.array([-0.0005, 0.0005, -0.0004, 0.0004, 0.])[:, None] * across
+    points = offsets + [6_000., -7_000., 8_000.]
+    fitted = fit_plane_lsq(points, compute_backend="numpy")
+    assert np.linalg.norm(np.cross(fitted.normal, normal)) < 2e-5

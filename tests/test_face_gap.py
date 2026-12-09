@@ -927,3 +927,24 @@ def test_a_large_face_reused_is_read_in_the_cube_it_was_taken_in(tmp_path, monke
     fresh, _g, _i = fg.face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"])
     assert info2["cube_mm"] == 3000.0 and len(later.bins_i) == len(fresh.bins_i)
     assert len(later.regions["other"].index) == len(fresh.regions["other"].index)
+
+
+
+def test_cylinder_review_explains_insufficient_bin_support(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from cloudet.data.scans import Scan, ScanSet, save_scans
+    from cloudet.register import face_gap
+    from cloudet.register.cylinder_surface import cylinder_review
+
+    point = np.array([5., 0., 0.])
+    cylinder = SimpleNamespace(normal=[0., 0., 1.], axis_point=np.zeros(3), radius_mm=5., anchor=point)
+    found = SimpleNamespace(faces=[cylinder], labels=np.array([0]), points=point[None, :])
+    look = SimpleNamespace(source="source", target="target", found=found)
+    save_scans(tmp_path, ScanSet([Scan(scan, f"{scan}.ply") for scan in ("source", "target")]))
+    crop = SimpleNamespace(registered=lambda _transform: np.empty((0, 3)))
+    monkeypatch.setattr(face_gap, "read_crop", lambda *_args: crop)
+    transforms = {scan: np.eye(4) for scan in ("source", "target")}
+
+    with pytest.raises(ValueError, match="No cylinder bins contain enough points"):
+        cylinder_review(tmp_path, look, cylinder, transforms)
