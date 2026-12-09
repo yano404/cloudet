@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.objects import now
+from cloudet.data.record_validation import validate_position_links
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
 __all__ = ["RefObservation", "RefPoint", "References", "RowCheck", "WORLD_USES", "World", "import_table",
@@ -183,7 +184,7 @@ def from_json(doc: dict) -> References:
         w = d.get("world")
         pts.append(RefPoint(str(d["name"]),
                             None if w is None else World(w["xyz"], w.get("covariance"), w.get("use", "none")),
-                            [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), bool(o.get("use", True)),
+                            [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), o.get("use", True),
                                             str(o.get("note", "")), str(o.get("source", "")),
                                             str(o.get("kind", "cone")), str(o.get("position", "")),
                                             str(o.get("position_id", "")))
@@ -199,7 +200,9 @@ def load_references(root: str | Path) -> References | None:
     path = references_path(root)
     if not path.is_file():
         return None
-    return from_json(load_payload(path, REFERENCES))
+    references = from_json(load_payload(path, REFERENCES))
+    validate_position_links(root, (observation for point in references.points for observation in point.observations))
+    return references
 
 
 # ---------------------------------------------------------------------- tables

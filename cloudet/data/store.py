@@ -43,6 +43,7 @@ import numpy as np
 
 import cloudet
 from cloudet.data.files import project_writer
+from cloudet.data.record_validation import validate_settings_values
 from cloudet.data.constants import (
     FACE_GAP_BLOCK_MM,
     FACE_GAP_SURFACE_SIGMA_MM,
@@ -350,6 +351,7 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         unknown = set(raw) - set(known)
         if unknown:
             warn(f"settings: ignoring unknown keys in [{section}]: {sorted(unknown)}")
+        validate_settings_values(section, known, {name: field.default for name, field in cls.__dataclass_fields__.items()})
         return cls(**known)
 
     det_raw = dict(doc.get("detection", {}))
@@ -368,7 +370,8 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     # either new key is there: a file written since has both).
     old_hold = reg_raw.pop("hold_sticker_sigma", None)
     if old_hold is not None and not {"hold_sticker_normal", "hold_sticker_tangent"} & reg_raw.keys():
-        reg_raw["hold_sticker_normal"] = reg_raw["hold_sticker_tangent"] = bool(old_hold)
+        validate_settings_values("registration", {"hold_sticker_sigma": old_hold}, {"hold_sticker_sigma": True})
+        reg_raw["hold_sticker_normal"] = reg_raw["hold_sticker_tangent"] = old_hold
 
     rules_raw = dict(doc.get("rules", {}))
     if "same_plane_mm" in rules_raw:

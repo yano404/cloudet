@@ -264,7 +264,10 @@ def _consistency(alias: str, mine: list, h: np.ndarray, C: np.ndarray, at: np.nd
     angles = [float(np.degrees(np.arccos(min(1.0, abs(float(o.n_world @ ref)))))) for o in mine[1:]]
     W = np.linalg.pinv(C)
     one = np.ones(len(mine))
-    w = W @ one / float(one @ W @ one)
+    precision = float(one @ W @ one)
+    if precision <= 0 or not np.isfinite(precision):
+        raise ValueError(f"faces.{alias}: the offset has no usable variance")
+    w = W @ one / precision
     r = h - float(w @ h)
     chi2 = float(r @ W @ r)
     dof = len(mine) - 1
@@ -398,7 +401,10 @@ class MultiScanModel:
             C = observation_offset_covariance(regs, self.pose, n, include_cross=self.include_cross)
             W = np.linalg.pinv(C)
             one = np.ones(len(mine))
-            w = W @ one / float(one @ W @ one)
+            precision = float(one @ W @ one)
+            if precision <= 0 or not np.isfinite(precision):
+                raise ValueError(f"faces.{alias}: the offset has no usable variance")
+            w = W @ one / precision
             self.weights[alias] = w
             self.normals[alias] = n
             if len(mine) > 1:
@@ -587,6 +593,8 @@ class MultiScanModel:
             Pc = ph.points - a
             A = np.c_[np.ones(len(Pc)), Pc @ eu, Pc @ ev]
             s2 = np.array([float(n0 @ ph.covariance[3 * j:3 * j + 3, 3 * j:3 * j + 3] @ n0) for j in range(len(Pc))])
+            if np.any(s2 <= 0) or not np.all(np.isfinite(s2)):
+                raise ValueError(f"faces.{alias}: a photogrammetry point has no usable variance")
             L = A.T / s2
             g["photo_gain"] = np.linalg.solve(L @ A, L)
             H += [[1, 0, 0], [0, 1, 0], [0, 0, 1]]

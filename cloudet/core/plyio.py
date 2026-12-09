@@ -38,6 +38,7 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
     n_vertex = None
     props: list[tuple[str, str]] = []
     in_vertex = False
+    first_element = None
 
     while True:
         line = f.readline()
@@ -52,7 +53,11 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
         elif kw == "comment":
             continue
         elif kw == "element":
+            if first_element is None:
+                first_element = tokens[1]
             in_vertex = tokens[1] == "vertex"
+            if in_vertex and (first_element != "vertex" or n_vertex is not None):
+                raise ValueError("PLY must have one vertex element, before any other elements")
             if in_vertex:
                 n_vertex = int(tokens[2])
             elif n_vertex is not None:
@@ -69,6 +74,10 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
         raise ValueError("invalid PLY header (missing format or vertex element)")
     if fmt == "binary_big_endian":
         raise ValueError("big-endian PLY is not supported")
+    if fmt not in ("ascii", "binary_little_endian"):
+        raise ValueError(f"unsupported PLY format {fmt!r}")
+    if n_vertex <= 0:
+        raise ValueError("point cloud has no vertices")
     for name in ("x", "y", "z"):
         if name not in [p[0] for p in props]:
             raise ValueError(f"vertex property '{name}' not found")
@@ -182,6 +191,12 @@ def _read_binary_xyz(
     return out
 
 
+def _finite_xyz(points: np.ndarray, path: Path) -> np.ndarray:
+    if not np.all(np.isfinite(points)):
+        raise ValueError(f"{path}: point cloud contains a non-finite coordinate")
+    return points
+
+
 def read_ply_xyz(path: str | Path) -> np.ndarray:
     """Read vertex x, y, z from a PLY file as float64, shape (N, 3)."""
     path = Path(path)
@@ -199,9 +214,9 @@ def read_ply_xyz(path: str | Path) -> np.ndarray:
                     f"ascii PLY shape mismatch: got {data.shape}, "
                     f"expected ({n_vertex}, 3)"
                 )
-            return np.ascontiguousarray(data)
+            return _finite_xyz(np.ascontiguousarray(data), path)
 
-        return _read_binary_xyz(path, offset, n_vertex, props)
+        return _finite_xyz(_read_binary_xyz(path, offset, n_vertex, props), path)
 
 
 def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tuple[np.ndarray, np.ndarray]:
@@ -213,7 +228,7 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
         fmt, n_vertex, props, offset = _parse_header(f)
     if fmt == "ascii":
         xyz = read_ply_xyz(path)
-        m = np.asarray(keep(xyz), dtype=bool)
+        m = np.asarray(keep(_finite_xyz(xyz, path)), dtype=bool)
         return xyz[m], np.flatnonzero(m)
     dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
@@ -223,7 +238,7 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
         rec = mm[s0:s0 + chunk]
         xyz = np.empty((len(rec), 3), dtype=np.float64)
         xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
-        m = np.asarray(keep(xyz), dtype=bool)
+        m = np.asarray(keep(_finite_xyz(xyz, path)), dtype=bool)
         if m.any():
             pts.append(xyz[m])
             idx.append(np.flatnonzero(m) + s0)
@@ -253,7 +268,7 @@ def read_ply_xyz_rows(path: str | Path, rows) -> np.ndarray:
         out[:, 0], out[:, 1], out[:, 2] = rec["x"], rec["y"], rec["z"]
     finally:
         del mm
-    return out
+    return _finite_xyz(out, path)
 
 
 def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):
@@ -273,7 +288,7 @@ def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):
             rec = mm[s0:s0 + chunk]
             xyz = np.empty((len(rec), 3), dtype=np.float64)
             xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
-            yield s0, xyz
+            yield s0, _finite_xyz(xyz, path)
     finally:
         del mm
 

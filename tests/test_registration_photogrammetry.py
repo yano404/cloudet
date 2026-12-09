@@ -630,7 +630,7 @@ def test_cli_imports_matches_and_adjusts_with_photogrammetry(tmp_path, capsys):
     csv = tmp_path / "photo.csv"
     csv.write_text("name,x,y,z,sigma_mm\n" + "".join(
         f"{q.name},{q.xyz[0] / 1000},{q.xyz[1] / 1000},{q.xyz[2] / 1000},0.1\n" for q in points))
-    assert main(["register", str(root), "--adjust-only"]) == 0
+    assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 0
     capsys.readouterr()
     assert main(["photogrammetry", str(root), "import", str(csv), "--units", "m"]) == 0
     assert "30 points (m), all with their own sigma" in capsys.readouterr().out
@@ -639,7 +639,7 @@ def test_cli_imports_matches_and_adjusts_with_photogrammetry(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "30 matched" in out
     assert {p.photo: p.marker for p in load_matches(root).pairs} == truth
-    assert main(["register", str(root), "--adjust-only"]) == 0
+    assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 0
     out = capsys.readouterr().out
     assert "photogrammetry" in out and "scale" in out
     hand = [f"{m}={p}" for p, m in list(truth.items())[:3]]
@@ -659,7 +659,7 @@ def test_register_report_describes_the_saved_registration_without_changing_it(tm
     from cloudet.cli import main
 
     root, _truth = _project(tmp_path / "p")
-    assert main(["register", str(root), "--adjust-only"]) == 0
+    assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 0
     tf = root / "registration" / "transforms.json"
     before = (tf.read_text(), os.stat(tf).st_mtime_ns)
     out = tmp_path / "report.txt"

@@ -74,6 +74,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer, read_json
+from cloudet.data.record_validation import validate_position_links
 from cloudet.data.records import UnsupportedRecord, preserve_legacy_record
 from cloudet.data.formats import MARKERS, load_payload, store_payload
 
@@ -317,7 +318,7 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             scan=str(d["scan"]),
             marker=str(d["marker"]),
             xyz=tuple(d["xyz"]),
-            use=bool(d.get("use", True)),
+            use=d.get("use", True),
             sigma_mm=None if sigma is None else float(sigma),
             note=str(d.get("note", "")),
             kind=str(d.get("class", DEFAULT_CLASS)),
@@ -415,6 +416,7 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
         raw = doc["observations"]
     sigma = doc.get("sigma_mm")
     obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
+    validate_position_links(project_dir, obs)
     return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
 
 

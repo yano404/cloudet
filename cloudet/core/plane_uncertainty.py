@@ -152,7 +152,21 @@ def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float
     g2 = np.asarray(g_mm, dtype=np.float64) ** 2
     v0 = np.asarray(v0_mm2, dtype=np.float64)
     k = np.ones_like(v0) * 2.0 if cos2 is None else 1.0 + np.asarray(cos2, dtype=np.float64)
-    d2 = 0.0
+    if not g2.size or g2.shape != v0.shape:
+        raise ValueError("expected gaps and variances with matching nonempty shapes")
+    k = np.broadcast_to(k, v0.shape)
+    if not np.all(np.isfinite(g2)) or not np.all(np.isfinite(v0)) or np.any(v0 < 0):
+        raise ValueError("expected finite gaps and nonnegative variances")
+    if not np.all(np.isfinite(k)) or np.any(k <= 0):
+        raise ValueError("expected positive variance factors")
+    exact = v0 == 0
+    if np.any(exact):
+        initial = float(np.sum(g2[exact] / k[exact] ** 2) / np.sum(1 / k[exact]))
+        if initial == 0:
+            return 0.0, 0.0
+        d2 = initial
+    else:
+        d2 = 0.0
     for _ in range(rounds):
         w = 1.0 / (v0 + k * d2) ** 2
         new = max(float(np.sum(w * (g2 - v0)) / np.sum(w * k)), 0.0)

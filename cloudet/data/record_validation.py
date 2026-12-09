@@ -1,0 +1,195 @@
+"""Validate the values a saved project record supplies to a calculation."""
+
+from __future__ import annotations
+
+from dataclasses import MISSING
+import math
+
+import numpy as np
+
+
+# Allow for rounding when a rigid transform is serialized.
+_RIGID_TOLERANCE = 1e-7
+
+
+def _finite(value, where: str, *, undefined_test=None) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value) and undefined_test is not None and undefined_test(where):
+            return
+        raise ValueError(f"{where}: expected a finite value")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _finite(item, f"{where}.{key}", undefined_test=undefined_test)
+    elif isinstance(value, list):
+        for item in value:
+            _finite(item, where, undefined_test=undefined_test)
+
+
+def _undefined_registration_test(where: str) -> bool:
+    # A variance estimate has no value when the adjustment has no redundancy.
+    return (where == "cloudet.transforms.sigma0_sq"
+            or (where.startswith("cloudet.transforms.classes.") and where.endswith(".variance_factor")))
+
+
+def _boolean_fields(row: dict, names: tuple[str, ...], where: str) -> None:
+    for name in names:
+        if name in row and type(row[name]) is not bool:
+            raise ValueError(f"{where}.{name}: expected true or false")
+
+
+def _numeric_array(value, shape, where: str) -> np.ndarray:
+    array = np.asarray(value)
+    if array.shape != shape or array.dtype.kind not in "fiu" or not np.all(np.isfinite(array)):
+        if shape == (3,):
+            raise ValueError(f"{where}: expected 3 values that are finite numbers")
+        raise ValueError(f"{where}: expected finite numbers with shape {shape}")
+    return array
+
+
+def _point_fields(row: dict, where: str) -> None:
+    for field in ("xyz", "face_xyz", "xyz_detect", "normal"):
+        if row.get(field) is not None:
+            _numeric_array(row[field], (3,), f"{where}.{field}")
+    if row.get("covariance") is not None:
+        _numeric_array(row["covariance"], (3, 3), f"{where}.covariance")
+
+
+def _rows(value, where: str):
+    if not isinstance(value, list):
+        raise ValueError(f"{where!r} must be a list")
+    for index, row in enumerate(value):
+        if not isinstance(row, dict):
+            raise ValueError(f"{where}[{index}] must be an object")
+        yield row, f"{where}[{index}]"
+
+
+def _scan_catalog(document):
+    positions = set()
+    for position, where in _rows(document.get("positions", []), "positions"):
+        key = position.get("id")
+        if not isinstance(key, str) or not key or key in positions:
+            raise ValueError(f"{where}: missing or repeated position ID")
+        positions.add(key)
+    scans = set()
+    for scan, where in _rows(document.get("scans", []), "scans"):
+        key = scan.get("id")
+        if not isinstance(key, str) or not key or key in scans:
+            raise ValueError(f"{where}: missing or repeated scan ID")
+        scans.add(key)
+        _boolean_fields(scan, ("enabled", "fixed"), where)
+        position = scan.get("position_id", "")
+        if not isinstance(position, str) or (position and position not in positions):
+            raise ValueError(f"{where}.position_id: unknown position {position!r}")
+        if not isinstance(scan.get("cloud"), str):
+            raise ValueError(f"{where}.cloud: expected a path")
+        count = scan.get("n_points")
+        if count is not None and (type(count) is not int or count < 0):
+            raise ValueError(f"{where}.n_points: expected a nonnegative integer")
+
+
+def _transforms(document):
+    if "origin" in document:
+        _numeric_array(document["origin"], (3,), "origin")
+    scans = document.get("scans", {})
+    if not isinstance(scans, dict):
+        raise ValueError("scans: expected an object")
+    for scan, details in scans.items():
+        if not isinstance(details, dict):
+            raise ValueError(f"scans.{scan}: expected an object")
+        _boolean_fields(details, ("fixed",), f"scans.{scan}")
+    matrices = document.get("transforms", {})
+    if not isinstance(matrices, dict):
+        raise ValueError("transforms: expected an object")
+    for scan, value in matrices.items():
+        matrix = _numeric_array(value, (4, 4), f"transforms.{scan}")
+        rotation = matrix[:3, :3]
+        if not (np.allclose(matrix[3], (0, 0, 0, 1), atol=_RIGID_TOLERANCE)
+                and np.allclose(rotation.T @ rotation, np.eye(3), atol=_RIGID_TOLERANCE)
+                and np.isclose(np.linalg.det(rotation), 1.0, atol=_RIGID_TOLERANCE)):
+            raise ValueError(f"transforms.{scan}: expected a proper rigid transform")
+
+
+def validate_record_payload(kind: str, document: dict) -> None:
+    """Check a record after its fields have been decoded to their domain names."""
+    if kind == "cloudet.transforms":
+        _finite(document, kind, undefined_test=_undefined_registration_test)
+        _transforms(document)
+        return
+    _finite(document, kind)
+    if kind == "cloudet.scans":
+        _scan_catalog(document)
+    elif kind in ("cloudet.markers", "cloudet.photogrammetry"):
+        key = "observations" if kind == "cloudet.markers" else "points"
+        for row, where in _rows(document.get(key, []), key):
+            _boolean_fields(row, ("use",), where)
+            _point_fields(row, where)
+    elif kind == "cloudet.reference_points":
+        for point, where in _rows(document.get("points", []), "points"):
+            for row, location in _rows(point.get("observations", []), f"{where}.observations"):
+                _boolean_fields(row, ("use",), location)
+                _point_fields(row, location)
+            world = point.get("world")
+            if isinstance(world, dict):
+                _point_fields(world, f"{where}.world")
+    elif kind == "cloudet.photogrammetry_matches":
+        _boolean_fields(document, ("fixed_scale",), kind)
+        for row, where in _rows(document.get("pairs", []), "pairs"):
+            _boolean_fields(row, ("fixed", "excluded"), where)
+
+
+def validate_settings_values(section: str, values: dict, defaults: dict) -> None:
+    """Compare each set value with the type of its setting."""
+    for key, value in values.items():
+        default = defaults.get(key)
+        if default is None or default is MISSING:
+            continue
+        expected = type(default)
+        accepted = (int, float) if expected is float else (list, tuple) if expected is tuple else (expected,)
+        if type(value) not in accepted:
+            raise ValueError(f"settings.{section}.{key}: expected {expected.__name__}")
+
+
+def validate_position_links(root, observations) -> None:
+    """Ensure that position IDs on observations exist in the project's catalog."""
+    from cloudet.data.scans import legacy_position_id, load_scans
+
+    observations = tuple(observations)
+    requested = {observation.position_id for observation in observations if observation.position_id}
+    if not requested:
+        return
+    scans = load_scans(root)
+    known = {position.id for position in scans.positions} if scans is not None else set()
+    legacy_names = {observation.position for observation in observations if observation.position}
+    if scans is not None:
+        legacy_names.update(scan.position for scan in scans if scan.position)
+    known.update(legacy_position_id(name) for name in legacy_names)
+    if requested - known:
+        known.update(legacy_position_id(name) for name in _other_legacy_position_names(root))
+    if unknown := requested - known:
+        raise ValueError(f"observations name unknown positions: {', '.join(sorted(unknown))}")
+
+
+def _other_legacy_position_names(root):
+    # Load payloads directly to avoid re-entering observation link validation.
+    from cloudet.data.formats import MARKERS, REFERENCES, load_payload
+    from cloudet.data.markers import markers_path
+    from cloudet.data.references import references_path
+
+    markers = markers_path(root)
+    references = references_path(root)
+    if markers.is_file():
+        for row in load_payload(markers, MARKERS).get("observations", []):
+            if row.get("position"):
+                yield row["position"]
+    if references.is_file():
+        document = load_payload(references, REFERENCES)
+        for point in document.get("points", []):
+            for row in point.get("observations", []):
+                if row.get("position"):
+                    yield row["position"]
+        # An older import could save derived IDs before persisting the scan catalog.
+        for edit in document.get("edits", []):
+            for field in ("before", "after"):
+                row = edit.get(field)
+                if isinstance(row, dict) and isinstance(row.get("position"), str) and row["position"]:
+                    yield row["position"]

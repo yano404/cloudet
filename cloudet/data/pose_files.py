@@ -22,6 +22,40 @@ class PoseSnapshot:
     photo_covariance: np.ndarray | None = None
 
 
+def _read_pose_covariance(registration: dict, archive, origin: np.ndarray) -> PoseCovariance:
+    covariance = np.asarray(archive["covariance"])
+    if (covariance.ndim != 2 or covariance.shape[0] != covariance.shape[1]
+            or covariance.dtype.kind not in "fiu" or not np.all(np.isfinite(covariance))
+            or not np.allclose(covariance, covariance.T)):
+        raise ValueError("covariance.npz: expected a finite symmetric covariance matrix")
+    ids = archive["scan_ids"]
+    columns = archive["scan_columns"]
+    if (ids.ndim != 1 or columns.ndim != 1 or ids.shape != columns.shape or columns.dtype.kind not in "iu"
+            or np.any(columns < 0) or np.any(columns + 6 > covariance.shape[0])):
+        raise ValueError("covariance.npz: invalid scan columns")
+    scan_columns = dict(zip(map(str, ids), map(int, columns)))
+    if len(scan_columns) != len(ids) or not scan_columns.keys() <= registration["transforms"].keys():
+        raise ValueError("covariance.npz: repeated or unknown scan ID")
+    transforms = {scan: np.asarray(matrix, dtype=np.float64)
+                  for scan, matrix in registration["transforms"].items()}
+    fixed = frozenset(scan for scan, details in registration.get("scans", {}).items() if details.get("fixed") is True)
+    return PoseCovariance(covariance, origin, scan_columns, transforms, fixed)
+
+
+def _photo_covariance(archive, pose: PoseCovariance):
+    names = archive["photo_names"]
+    cross = archive["photo_cross"]
+    covariance = archive["photo_covariance"]
+    coordinates = 3 * names.size
+    if names.ndim != 1 or len(set(map(str, names))) != names.size:
+        raise ValueError("covariance.npz: invalid photogrammetry point names")
+    if (cross.shape != (len(pose.covariance), coordinates) or covariance.shape != (coordinates, coordinates)
+            or cross.dtype.kind not in "fiu" or covariance.dtype.kind not in "fiu"
+            or not np.all(np.isfinite(cross)) or not np.all(np.isfinite(covariance))):
+        raise ValueError("covariance.npz: invalid photogrammetry covariance")
+    return tuple(map(str, names)), cross, covariance
+
+
 def read_pose_snapshot(root: str | Path, name: str = "") -> PoseSnapshot:
     """Read one adjustment's poses and covariance, rejecting a mixed publication."""
     registration = load_registration(root, name)
@@ -32,17 +66,20 @@ def read_pose_snapshot(root: str | Path, name: str = "") -> PoseSnapshot:
         if version != registration.get("adjustment_id"):
             raise ValueError("transforms.json and covariance.npz are of different adjustments (a save cut short?): "
                              "adjust again")
-        origin = np.asarray(archive["origin"], dtype=np.float64)
+        missing = {"covariance", "origin", "scan_ids", "scan_columns"} - set(archive.files)
+        if missing:
+            raise ValueError(f"covariance.npz: missing {', '.join(sorted(missing))}")
+        origin = np.asarray(archive["origin"])
+        if origin.shape != (3,) or origin.dtype.kind not in "fiu" or not np.all(np.isfinite(origin)):
+            raise ValueError("covariance.npz: expected a finite 3D origin")
         if not np.allclose(np.asarray(registration.get("origin", origin), float), origin, atol=1e-6):
             raise ValueError("transforms.json and covariance.npz are of different adjustments (origins differ): "
                              "adjust again")
-        scan_columns = dict(zip(map(str, archive["scan_ids"]), map(int, archive["scan_columns"])))
-        transforms = {scan: np.asarray(matrix, dtype=np.float64)
-                      for scan, matrix in registration["transforms"].items()}
-        pose = PoseCovariance(np.asarray(archive["covariance"], dtype=np.float64), origin, scan_columns, transforms)
+        pose = _read_pose_covariance(registration, archive, origin)
         if "photo_cross" in archive and archive["photo_cross"].size:
-            return PoseSnapshot(registration, pose, tuple(map(str, archive["photo_names"])),
-                                archive["photo_cross"], archive["photo_covariance"])
+            if not {"photo_names", "photo_covariance"} <= set(archive.files):
+                raise ValueError("covariance.npz: incomplete photogrammetry covariance")
+            return PoseSnapshot(registration, pose, *_photo_covariance(archive, pose))
         return PoseSnapshot(registration, pose)
 
 

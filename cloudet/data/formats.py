@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+from cloudet.data.record_validation import validate_record_payload
 from cloudet.data.records import RecordFormat, read_record, write_record
 
 
@@ -55,19 +56,21 @@ def _geometry_coordinates(doc, reverse):
     return result
 
 
+_AXES = {
+    "cloudet.markers": "scan_export_xyz",
+    "cloudet.mark_group": "scan_export_xyz_planes_normal_xyz_offset_mm",
+    "cloudet.geometry": "survey_xyz_and_aligned_xyz_in_aligned_section",
+    "cloudet.geometry_summary": "xyz_in_the_frame_named_by_frame",
+    "cloudet.overlap_index": "scan_export_xyz",
+    "cloudet.photogrammetry_matches": "photogrammetry_xyz_and_registration_xyz",
+    "cloudet.photogrammetry": "photogrammetry_xyz",
+    "cloudet.reference_points": "observation_scan_export_xyz_or_reference_world_xyz",
+    "cloudet.transforms": "row_major_4x4_column_vectors_scan_export_xyz_mm_to_registration_xyz_mm",
+}
+
+
 def _coordinates(doc, name, *, reverse=False):
     result = dict(doc)
-    axes = {
-        "cloudet.markers": "scan_export_xyz",
-        "cloudet.mark_group": "scan_export_xyz_planes_normal_xyz_offset_mm",
-        "cloudet.geometry": "survey_xyz_and_aligned_xyz_in_aligned_section",
-        "cloudet.geometry_summary": "xyz_in_the_frame_named_by_frame",
-        "cloudet.overlap_index": "scan_export_xyz",
-        "cloudet.photogrammetry_matches": "photogrammetry_xyz_and_registration_xyz",
-        "cloudet.photogrammetry": "photogrammetry_xyz",
-        "cloudet.reference_points": "observation_scan_export_xyz_or_reference_world_xyz",
-        "cloudet.transforms": "row_major_4x4_column_vectors_scan_export_xyz_mm_to_registration_xyz_mm",
-    }
     if name == "cloudet.named_faces":
         rows = result.get("faces")
         if reverse and isinstance(rows, list):
@@ -90,8 +93,8 @@ def _coordinates(doc, name, *, reverse=False):
         result = _geometry_coordinates(result, reverse)
     if reverse:
         result.pop("coordinate_convention", None)
-    elif name in axes:
-        result["coordinate_convention"] = axes[name]
+    elif name in _AXES:
+        result.setdefault("coordinate_convention", _AXES[name])
     if name in ("cloudet.markers", "cloudet.photogrammetry"):
         key = "observations" if name == "cloudet.markers" else "points"
         if isinstance(result.get(key), list):
@@ -164,7 +167,15 @@ def load_payload(path: Path, kind: RecordFormat) -> dict:
         body["version"] = version
     if kind.name not in _UNITLESS:
         body["units"] = body.pop("legacy_units", document["units"])
-    return _coordinates(body, kind.name, reverse=True)
+    expected = _AXES.get(kind.name)
+    if expected is not None and body.get("coordinate_convention", expected) != expected:
+        raise ValueError(f"{path}: unsupported coordinate convention (expected {expected})")
+    payload = _coordinates(body, kind.name, reverse=True)
+    try:
+        validate_record_payload(kind.name, payload)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{path}: {error}") from error
+    return payload
 
 
 def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=()) -> Path:

@@ -92,8 +92,13 @@ class DevicePosition:
 
     @classmethod
     def create(cls, name, event, *, actor="default accepted", legacy=False):
-        token = uuid5(NAMESPACE_URL, "cloudet:device-position:" + name) if legacy else uuid4()
-        return cls("pos-" + token.hex, name, (position_event(event, actor),), name if legacy else "")
+        position_id = legacy_position_id(name) if legacy else "pos-" + uuid4().hex
+        return cls(position_id, name, (position_event(event, actor),), name if legacy else "")
+
+
+def legacy_position_id(name: str) -> str:
+    """Return the stable ID assigned to a position stored by name."""
+    return "pos-" + uuid5(NAMESPACE_URL, "cloudet:device-position:" + name).hex
 
 
 def position_event(event, actor="edited"):
@@ -246,8 +251,8 @@ def _scan_from_json(d: dict, index: int) -> Scan:
         id=str(d["id"]),
         cloud=str(d["cloud"]),
         label=str(d.get("label", "")),
-        fixed=bool(d.get("fixed", False)),
-        enabled=bool(d.get("enabled", True)),
+        fixed=d.get("fixed", False),
+        enabled=d.get("enabled", True),
         n_points=None if n_points is None else int(n_points),
         position=d.get("position", ""),
         position_id=d.get("position_id", ""),

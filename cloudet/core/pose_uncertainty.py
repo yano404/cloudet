@@ -18,6 +18,7 @@ identically (marker-handoff §6e).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 
 import numpy as np
 
@@ -86,19 +87,29 @@ class PlaneObservation:
         )
 
 
+class PoseStatus(Enum):
+    """How the uncertainty of one registered scan is known."""
+
+    FIXED = "fixed"
+    ESTIMATED = "estimated"
+    ABSENT = "absent"
+
+
 @dataclass
 class PoseCovariance:
     """Posterior pose covariance of a registration (``covariance.npz`` layout).
 
     Twists are about :attr:`origin`. ``transforms[scan]`` maps exported
-    coordinates into the registered frame. Scans absent from
-    :attr:`scan_columns` are treated as fixed (zero pose covariance).
+    coordinates into the registered frame. A fixed scan has no pose covariance.
+    Callers constructing synthetic covariances can omit `fixed_scans` to treat
+    transforms without columns as fixed.
     """
 
     covariance: np.ndarray
     origin: np.ndarray
     scan_columns: dict[str, int]
     transforms: dict[str, np.ndarray] = field(default_factory=dict)
+    fixed_scans: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         self.covariance = np.asarray(self.covariance, dtype=np.float64)
@@ -107,6 +118,15 @@ class PoseCovariance:
         self.transforms = {
             str(k): np.asarray(T, dtype=np.float64) for k, T in self.transforms.items()
         }
+
+
+    def status(self, scan: str) -> PoseStatus:
+        """Whether a pose is fixed, estimated, or missing its covariance."""
+        if scan in self.scan_columns:
+            return PoseStatus.ESTIMATED
+        if self.fixed_scans is None or scan in self.fixed_scans:
+            return PoseStatus.FIXED
+        return PoseStatus.ABSENT
 
 
 # ---------------------------------------------------------------------------
@@ -133,9 +153,12 @@ def scan_block(
 ) -> np.ndarray:
     """6×6 block ``C[scan_a, scan_b]`` of the pose covariance.
 
-    Missing / fixed scans yield zeros. With ``include_cross=False``, off-diagonal
+    Fixed scans yield zeros. With ``include_cross=False``, off-diagonal
     blocks (``scan_a != scan_b``) are zeroed — useful for ablation tests.
     """
+    for scan in (scan_a, scan_b):
+        if pose.status(scan) is PoseStatus.ABSENT:
+            raise ValueError(f"{scan}: pose covariance is missing; Adjust again")
     if not include_cross and scan_a != scan_b:
         return np.zeros((6, 6))
     ca = pose.scan_columns.get(scan_a)

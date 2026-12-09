@@ -110,6 +110,17 @@ def test_the_photogrammetry_share_of_the_scan_connection(tmp_path):
     assert all(r.photo_um is None for r in no_photo.pairs)
 
 
+def test_explicit_coordinate_convention_is_checked_in_plain_json(tmp_path):
+    from cloudet.data.registration_files import load_registration, transforms_path
+
+    path = transforms_path(tmp_path)
+    path.parent.mkdir()
+    path.write_text(json.dumps({"transforms": {"a": np.eye(4).tolist()},
+                               "coordinate_convention": "registration_to_scan_export"}))
+    with pytest.raises(ValueError, match="unsupported coordinate convention"):
+        load_registration(tmp_path)
+
+
 def test_cli_evaluates_the_faces(tmp_path, capsys):
     from cloudet.cli import main
 
