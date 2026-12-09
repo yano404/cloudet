@@ -9,7 +9,7 @@ import pytest
 
 from cloudet.register.assign import MarkFace
 from cloudet.measure.pick_routing import PickInfo, add_pick, face_geom, route_pick
-from cloudet.data.objects import Face, Obj, Objects, load_objects, save_objects
+from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, save_objects
 from cloudet.register.plane_levels import level_proposals
 from cloudet.data.rules import RuleValues
 from cloudet.data.references import References, World, import_table, load_references, save_references
@@ -376,6 +376,38 @@ def test_a_split_with_wrong_arguments_changes_nothing():
         with pytest.raises(ValueError):
             objs.split_face("B1_D", parts, **kw)
         assert to_json(objs) == before, kw
+
+
+def test_undo_split_restores_the_original_face(tmp_path):
+    objects = Objects()
+    left = objects.add_object("Left")
+    right = objects.add_object("Right")
+    original = Face("top", "Top", direction="T", photo=("pic-a", "pic-b"),
+                    sources=[Source("pick", "scan", region=np.array([1, 2, 8]))],
+                    made={"by": "measured"}, assumed_error_mm=0.05, excluded_photo=("pic-b",))
+    objects.add_face(original, left.id)
+    parts = objects.split_face("top", [["pic-a"], ["pic-b"]])
+    for part in parts:
+        objects.move_face(part.id, right.id)
+    save_objects(tmp_path, objects)
+    loaded = load_objects(tmp_path)
+    restored = loaded.undo_split("top")
+    assert (loaded.owner("top").id, restored.made, restored.assumed_error_mm, restored.excluded_photo) == (
+        left.id, original.made, original.assumed_error_mm, original.excluded_photo)
+    np.testing.assert_array_equal(restored.sources[0].region, original.sources[0].region)
+
+
+def test_undo_split_refuses_a_changed_pick(tmp_path):
+    objects = Objects(unassigned=[Face("top", "Top", photo=("pic-a", "pic-b"),
+                                      sources=[Source("pick", "scan", region=np.array([1, 2, 8]))])])
+    first, second = objects.split_face("top", [["pic-a"], ["pic-b"]])
+    first.sources = [Source("pick", "scan", region=np.array([9, 10, 11]))]
+    save_objects(tmp_path, objects)
+    loaded = load_objects(tmp_path)
+    with pytest.raises(ValueError, match="sources changed"):
+        loaded.undo_split("top")
+    assert [face.id for face in loaded.unassigned] == [first.id, second.id]
+    assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
 
 
 def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path):

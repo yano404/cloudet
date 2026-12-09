@@ -4,11 +4,16 @@ import numpy as np
 
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.files import content_digest
 from cloudet.data.objects import Face, Objects, Source, load_objects, save_objects
+from cloudet.data.presence import project_cli_writer
+from cloudet.data.records import write_record
+from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.measure_survey import measure_survey
+from cloudet.measure.measure_records import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
 
 
@@ -84,3 +89,55 @@ def test_compare_explains_the_single_source(tmp_path, capsys):
     _picked_project(tmp_path)
     assert main(["measure", "compare", str(tmp_path), "--face", "front"]) == 0
     assert "tilt not checked (one source)" in capsys.readouterr().out
+
+
+def _save_fixed_pose(root, adjustment_id):
+    import json
+
+    path = transforms_path(root)
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"units": "mm", "version": 1, "adjustment_id": adjustment_id,
+                                "transforms": {"scan": np.eye(4).tolist()},
+                                "scans": {"scan": {"fixed": True}}, "converged": True,
+                                "origin": [0., 0., 0.], "reference": {"kind": "scan"}}))
+    np.savez(covariance_path(root), adjustment_id=adjustment_id, covariance=np.zeros((0, 0)), origin=np.zeros(3),
+             scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
+
+
+def test_solutions_keep_separate_measure_results(tmp_path, capsys):
+    import json
+
+    _picked_project(tmp_path)
+    directory = tmp_path / "objects" / "measure_results"
+    _save_fixed_pose(tmp_path, "first")
+    assert main(["measure", "faces", str(tmp_path)]) == 0
+    first = directory / "first.json"
+    digest = content_digest(first.read_bytes())
+    _save_fixed_pose(tmp_path, "second")
+    assert main(["measure", "faces", str(tmp_path)]) == 0
+    assert content_digest(first.read_bytes()) == digest
+    second = json.loads((directory / "second.json").read_bytes())
+    assert second["body"]["solution_id"] == "second"
+    assert "front" in second["body"]["comparisons"]
+    inputs = {entry["path"]: entry["digest"] for entry in second["inputs"]}
+    assert inputs["registration/transforms.json"] == content_digest(transforms_path(tmp_path).read_bytes())
+    assert main(["measure", "diff", str(tmp_path), "first", "second"]) == 0
+    assert "Δ 1σ unavailable" in capsys.readouterr().out
+
+
+def test_editor_blocks_the_measure_result_write(tmp_path, capsys):
+    _picked_project(tmp_path)
+    with project_cli_writer(tmp_path):
+        assert main(["measure", "faces", str(tmp_path)]) == 1
+    assert "open for editing" in capsys.readouterr().err
+    assert not (tmp_path / "objects" / "measure_results").exists()
+
+
+def test_diff_compares_relative_distances_in_different_frames(tmp_path, capsys):
+    directory = tmp_path / "objects" / "measure_results"
+    for name, frame, distance in (("photo", "photogrammetry", 9.0), ("laser", "scan", 9.75)):
+        body = {"solution_id": name, "frame": frame, "faces": {},
+                "assembly": {"recipe": {}, "measurements": [{"id": "gap", "value": distance, "unit": "mm"}]}}
+        write_record(directory / f"{name}.json", MEASURE_RESULTS, body, root=tmp_path)
+    assert main(["measure", "diff", str(tmp_path), "photo", "laser"]) == 0
+    assert "measurement gap | 0.75 | mm" in capsys.readouterr().out

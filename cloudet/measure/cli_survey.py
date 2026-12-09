@@ -6,6 +6,10 @@ import sys
 
 import numpy as np
 
+from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.presence import project_cli_writer
+from cloudet.measure.face_covariance import covariance_parts_of_source
+from cloudet.measure.measure_records import adjustment_name, compare_measure_results, save_measure_results
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.reduction_session import load_recipe
 from cloudet.measure.source_comparison import SIGNIFICANCE, compare_survey
@@ -22,11 +26,7 @@ def _print_faces(result):
     for face in result.faces:
         label = f"{face.face_id} ({face.name})"
         for source in face.sources:
-            connection = source.derivative @ result.shared.connection @ source.derivative.T
-            photo = source.derivative @ result.shared.photogrammetry @ source.derivative.T + source.photo_noise
-            combined = None if source.fit is None else connection + photo + source.fit
-            parts = dict(combined=combined, connection=connection, fit=source.fit, photogrammetry=photo)
-            _print_components(label, source.label, parts)
+            _print_components(label, source.label, covariance_parts_of_source(source, result.shared))
         _print_components(label, "face", face.covariance, face.assumed_error_mm)
         for warning in face.warnings:
             print(f"Warning ({face.face_id}): {warning}")
@@ -52,12 +52,14 @@ def _number(value, scale=1.):
     return "—" if value is None else f"{value * scale:.4g}"
 
 
-def _print_comparisons(result, face_id):
+def _print_comparisons(result, comparisons, face_id):
     print(f"Solution {result.solution_id} ({result.frame})")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     print("Face | Source | Δ (µm) | 1σ (µm) | p | Δ tilts (mrad) | 1σ tilts (mrad) | tilt p")
-    for face, compared in compare_survey(result, face_id):
+    for face, compared in comparisons:
+        if face_id is not None and face.face_id != face_id:
+            continue
         for source in compared:
             tilts = " / ".join(map(_number, source.tilt_mrad or (None, None)))
             sigmas = " / ".join(map(_number, source.tilt_sigma_mrad or (None, None)))
@@ -119,6 +121,31 @@ def _load_assembly_recipe(project, explicit):
     return load_recipe(path) if explicit is not None or path.is_file() else None
 
 
+def _print_differences(project, first, second):
+    before, after, values, notes = compare_measure_results(project, first, second)
+    print(f"Solution {after} minus {before}")
+    print("Quantity | Δ | Unit")
+    for name, difference, unit in values:
+        print(f"{name} | {_number(difference)} | {unit}")
+    for note in notes:
+        print(note)
+
+
+def _calculate(args):
+    project = Path(args.project).resolve(strict=True)
+    if not project.is_dir():
+        raise ValueError(f"project directory does not exist: {project}")
+    with project_cli_writer(project), project_writer(project), capture_reads() as records:
+        result = measure_survey(project, solution=adjustment_name(project, args.solution))
+        comparisons = compare_survey(result)
+        if args.command == "compare" and args.face is not None:
+            if not any(face.face_id == args.face for face, _ in comparisons):
+                raise ValueError(f"no face {args.face!r}")
+        assembly = build_survey(result, _load_assembly_recipe(project, getattr(args, "recipe", None)))
+        saved = save_measure_results(project, result, comparisons, assembly, records)
+    return result, comparisons, assembly, saved
+
+
 def run_measure(argv):
     """Read and report the measured faces and source comparisons of a project."""
     parser = argparse.ArgumentParser(prog="cloudet measure")
@@ -126,21 +153,28 @@ def run_measure(argv):
     faces = commands.add_parser("faces", help="report face uncertainties")
     compare = commands.add_parser("compare", help="check the agreement of face sources")
     build = commands.add_parser("build", help="construct and measure geometry from faces")
+    diff = commands.add_parser("diff", help="compare recorded results from two solutions")
     for command in (faces, compare, build):
         command.add_argument("project")
         command.add_argument("--solution", default="", help="read this saved adjustment instead of the current one")
     compare.add_argument("--face", help="restrict the report to this face ID")
     build.add_argument("--recipe", help="geometry recipe with face IDs")
+    diff.add_argument("project")
+    diff.add_argument("first")
+    diff.add_argument("second")
     args = parser.parse_args(argv)
     try:
-        result = measure_survey(args.project, solution=args.solution)
+        if args.command == "diff":
+            _print_differences(args.project, args.first, args.second)
+            return 0
+        result, comparisons, assembly, saved = _calculate(args)
         if args.command == "compare":
-            _print_comparisons(result, args.face)
+            _print_comparisons(result, comparisons, args.face)
         elif args.command == "build":
-            assembly = build_survey(result, _load_assembly_recipe(args.project, args.recipe))
             _print_assembly(result, assembly)
         else:
             _print_faces(result)
+        print(f"Recorded: {saved}")
     except (OSError, ValueError, np.linalg.LinAlgError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

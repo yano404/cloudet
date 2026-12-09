@@ -27,6 +27,7 @@ class SurveyAssembly:
     aligned: dict | None
     frame: dict | None
     warnings: tuple[str, ...]
+    recipe: dict
 
 
 def _covariance_parts(faces, shared):
@@ -180,7 +181,7 @@ def build_survey(result, recipe=None):
     measured = {face.face_id: face for face in result.faces}
     values, anchors, faces = _bind_faces(session, recipe["faces"], measured, warnings)
     if not values:
-        return SurveyAssembly({}, {}, {}, (), None, None, tuple(warnings))
+        return SurveyAssembly({}, {}, {}, (), None, None, tuple(warnings), recipe)
     parts = _covariance_parts(faces, result.shared)
 
     def get(entity_id):
@@ -191,4 +192,4 @@ def build_survey(result, recipe=None):
     _compute_entities(session, recipe.get("construct", ()), values, anchors, get, warnings)
     measurements = tuple(_measurements(session, recipe.get("measures", ()), get, parts, warnings))
     planes, lines, points, aligned, frame = _assemble_records(session, values, parts, warnings)
-    return SurveyAssembly(planes, lines, points, measurements, aligned, frame, tuple(warnings))
+    return SurveyAssembly(planes, lines, points, measurements, aligned, frame, tuple(warnings), recipe)

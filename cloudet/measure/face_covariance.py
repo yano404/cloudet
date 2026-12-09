@@ -80,6 +80,15 @@ def source_covariance(sources, shared):
     return jacobian @ shared.combined @ jacobian.T + independent
 
 
+def covariance_parts_of_source(source, shared):
+    """Each source's height and slope covariance in the reported face chart."""
+    jacobian = source.derivative
+    connection = jacobian @ shared.connection @ jacobian.T
+    photo = jacobian @ shared.photogrammetry @ jacobian.T + source.photo_noise
+    total = None if source.fit is None else connection + photo + source.fit
+    return dict(combined=total, connection=connection, fit=source.fit, photogrammetry=photo)
+
+
 def _shared_gain(covariance, values):
     """Fit one common value, retaining exact constraints when the covariance is singular."""
     variances = np.diag(covariance).reshape(-1, 3)
