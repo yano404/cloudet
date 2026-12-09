@@ -6,12 +6,12 @@ from PySide6.QtGui import QGuiApplication
 __all__ = ["make_embedded_vtk_view", "render_while_visible"]
 
 
-def make_embedded_vtk_view(parent):
+def make_embedded_vtk_view(parent, **options):
     """An offscreen widget can move between docks without a native Qt window."""
-    from cloudet.ui.qt_helpers import make_vtk_view
+    from .qt_helpers import make_vtk_view
 
     if QGuiApplication.platformName() not in ("offscreen", "minimal"):
-        return make_vtk_view(parent)
+        return make_vtk_view(parent, **options)
 
     from pyvistaqt import QtInteractor
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
@@ -33,7 +33,7 @@ def make_embedded_vtk_view(parent):
 
     window = OffscreenWindow()
     window.SetOffScreenRendering(1)
-    view = OffscreenView(parent, rw=window)
+    view = OffscreenView(parent, rw=window, **options)
     # QVTK also requests its own native device context during construction.
     # Drop the native widget flag before attaching the view to a Qt layout.
     view.setWindowFlags(Qt.Widget)

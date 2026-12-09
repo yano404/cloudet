@@ -60,7 +60,7 @@ def route_vtk_messages_to_file(path: Path) -> Path | None:
     return path
 
 
-def make_vtk_view(parent):
+def make_vtk_view(parent, **options):
     """The VTK view (pyvistaqt QtInteractor) for ``parent``.
 
     With Qt's ``offscreen`` platform (tests, screenshots: nothing is shown on the screen) there is no
@@ -71,7 +71,7 @@ def make_vtk_view(parent):
     from pyvistaqt import QtInteractor
 
     if QGuiApplication.platformName() not in ("offscreen", "minimal"):  # platforms without native windows
-        return QtInteractor(parent)
+        return QtInteractor(parent, **options)
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
     class _OffscreenRenderWindow(vtkRenderWindow):
@@ -80,6 +80,6 @@ def make_vtk_view(parent):
 
     rw = _OffscreenRenderWindow()
     rw.SetOffScreenRendering(1)  # the interactor is set up as usual (picking needs it), only drawing is off screen
-    view = QtInteractor(parent, rw=rw)
+    view = QtInteractor(parent, rw=rw, **options)
     view.ren_win.SetOffScreenRendering(1)
     return view

@@ -75,36 +75,36 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     assert host.active_group_id == gid and host._tree_focus == "circle" and host._active_circle_index == 0
 
 
-def test_mark_shortcuts_use_the_outer_window_and_face_escape_stays_local(mark_window, qapp, monkeypatch):
+def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
 
-    win = mark_window
-    host = win.mark_host
+    window = mark_window
+    host = window.mark_host
     calls = []
-    monkeypatch.setattr(host.groups_panel, "_save_all", lambda: calls.append("save"))
-    win.activateWindow()
-    host.plotter.setFocus()
-    qapp.processEvents()
-    assert not host.isWindow() and host.plotter.hasFocus()
-    QTest.keyClick(host.plotter, Qt.Key_S, Qt.ControlModifier)
-    assert calls == ["save"]
-    host.tree.setFocus()
-    qapp.processEvents()
-    QTest.keyClick(host.tree, Qt.Key_S, Qt.ControlModifier)
+    monkeypatch.setattr(host.groups_panel, "save_all_groups", lambda: calls.append("save"))
+    window.activateWindow()
+    for count, widget in enumerate((host.plotter, host.tree), 1):
+        widget.setFocus()
+        qtbot.waitUntil(widget.hasFocus)
+        qtbot.keyClick(widget, Qt.Key_S, Qt.ControlModifier)
+        assert calls == ["save"] * count
+    window.set_workspace("register")
+    qtbot.keyClick(window, Qt.Key_S, Qt.ControlModifier)
     assert calls == ["save", "save"]
 
-    face = host.uv_panel._uv_glw
+
+def test_escape_cancels_marker_fitting_in_face(mark_window, qtbot):
+    from PySide6.QtCore import Qt
+
+    host = mark_window.mark_host
+    face = host.uv_panel.plot_widget
+    mark_window.activateWindow()
     face.setFocus()
-    qapp.processEvents()
-    btn = host.uv_panel.uv_fit_circle_btn
-    btn.setChecked(True)
-    QTest.keyClick(face, Qt.Key_Escape)
-    assert not btn.isChecked()
-
-    win.set_workspace("register")
-    QTest.keyClick(win, Qt.Key_S, Qt.ControlModifier)
-    assert calls == ["save", "save"]
+    qtbot.waitUntil(face.hasFocus)
+    fit_marker = host.uv_panel.uv_fit_circle_btn
+    fit_marker.setChecked(True)
+    qtbot.keyClick(face, Qt.Key_Escape)
+    assert not fit_marker.isChecked()
 
 
 def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qapp, monkeypatch):

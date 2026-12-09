@@ -1,4 +1,4 @@
-"""The new window's 3D view: the old window's VTK view (:func:`cloudet.ui.qt_helpers.make_vtk_view`) showing
+"""The new window's 3D view: the old window's VTK view (:func:`cloudet.gui.common.qt_helpers.make_vtk_view`) showing
 scans registered (their display points, read from the display caches off the UI thread) and a focus: points with
 labels and lines (a reference point's observations, an overlap's scans). It answers what the reused Reference
 points tab asks of the old window's Review (``registered``, ``colour``, ``show_focus``)."""
@@ -35,7 +35,7 @@ class View3D(QWidget):
         self._foreground = None
         self._front_actors = {}
         try:
-            from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
+            from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
 
             self.plotter = make_embedded_vtk_view(self)
             render_while_visible(self.plotter)

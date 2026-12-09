@@ -9,8 +9,8 @@ Register has its own docks and 3D view. Mark uses the shared editing panels.
 
 from __future__ import annotations
 
+import os
 import sys
-import traceback
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QStackedWidget,
     QTabWidget,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -36,19 +37,15 @@ from PySide6.QtWidgets import (
 from cloudet.data.presence import ProjectPresence
 from cloudet.data.project_state import ProjectState
 from cloudet.mark.sticker_export import pending_export_message
-from cloudet.ui.errors import UserError, report_exception
+from cloudet.gui.common.frame import (
+    CARD_STYLE, DOCK_SEPARATOR_STYLE, WORKSPACES, ViewMenu, WindowToolbar, WorkspaceLayout, WorkspaceNavigation,
+    WorkspacePages,
+)
+from cloudet.gui.common.messages import WindowActions, show_status
+from cloudet.gui.common.viewport import View3D
+from cloudet.ui.errors import UserError
 
 __all__ = ["NewWindow", "run"]
-
-WORKSPACES = ("mark", "register", "measure")
-CARD_STYLE = (
-    "QLabel#card, QFrame#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }"
-    "QLabel#card { padding: 6px; }"
-)
-# the docks' borders: wider to grab (7 px), coloured when the cursor is on one
-DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; background: #eceff3; } "
-                        "QMainWindow::separator:hover { background: #93c5fd; }")
-
 
 class _WorkspacePages(QStackedWidget):
     def __init__(self):
@@ -66,14 +63,12 @@ class NewWindow(QMainWindow):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
         super().__init__()
-        from cloudet.app2.view3d import View3D
-
         self.closed = False
         self.workspace = "register"
         self.mark_host = None
         self.name_rules_dialog = None
-        self.raise_errors = False  # tests: an error raises instead of being shown
-        self.errors: list[str] = []
+        self.actions = WindowActions(self, self.status, self._mark_action_in_progress)
+        self.reference_frame = os.environ.get("CLOUDET_WINDOW_FRAME") == "reference"
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
         self._project_presence = ProjectPresence()
@@ -90,10 +85,54 @@ class NewWindow(QMainWindow):
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
 
-        from PySide6.QtWidgets import QToolBar
-
         from cloudet.app2.docks import DockSet
 
+        if self.reference_frame:
+            from cloudet.app2.reference_view import View3D as ReferenceView
+            self._build_reference_toolbar()
+            self.view3d = ReferenceView(self)
+            self.pages = _WorkspacePages()
+        else:
+            toolbar = WindowToolbar(self, self._select_workspace)
+            self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
+            self.mark_path, self.run_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
+            self.view3d = View3D(self)
+            self.pages = WorkspacePages()
+        self.other_page = QLabel("")
+        self.other_page.setAlignment(Qt.AlignCenter)
+        self.other_page.setWordWrap(True)
+        self.pages.addWidget(self.view3d)
+        self.pages.addWidget(self.other_page)
+        self.setCentralWidget(self.pages)
+        self.dockset = DockSet(self)
+        self._build_register()
+        self.layout_states = WorkspaceLayout(self, self.dockset, self.REGISTER_LAYOUT)
+        self.navigation = WorkspaceNavigation(
+            self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
+            {"mark": self._enter_mark, "register": self._enter_register, "measure": self._enter_measure},
+        )
+        self._build_view_menu()
+        if self.reference_frame:
+            for number, workspace in enumerate(WORKSPACES, 1):
+                QShortcut(QKeySequence(f"Ctrl+{number}"), self,
+                          lambda workspace=workspace: self._select_workspace(workspace))
+        self.statusBar().showMessage("Ready")
+        self._layout_ready = False
+        self.open_project(project_dir)
+        if self.reference_frame:
+            self._sizes_pending = not self.dockset.restore("register")
+            if self._sizes_pending:
+                self.reset_layout()
+            self.dockset.show_workspace(self.workspace)
+        else:
+            self.layout_states.initialize(self.workspace)
+        self._layout_ready = True
+        self.set_workspace(self.workspace)
+
+    def _select_workspace(self, workspace):
+        self.guard(lambda: self.set_workspace(workspace))
+
+    def _build_reference_toolbar(self):
         top = QToolBar("Workspace")
         top.setObjectName("n2_top")
         top.setMovable(False)
@@ -103,28 +142,6 @@ class NewWindow(QMainWindow):
         row_widget.setLayout(self._build_top())
         top.addWidget(row_widget)
         self.addToolBar(Qt.TopToolBarArea, top)
-        self.view3d = View3D(self)  # Register's centre: the 3D view, the docks around it
-        self.other_page = QLabel("")  # Measure (Register's docks hidden)
-        self.other_page.setAlignment(Qt.AlignCenter)
-        self.other_page.setWordWrap(True)
-        self.pages = _WorkspacePages()
-        self.pages.addWidget(self.view3d)
-        self.pages.addWidget(self.other_page)
-        self.setCentralWidget(self.pages)
-        self.dockset = DockSet(self)
-        self._build_register()
-        self._build_view_menu()
-        for i, ws in enumerate(WORKSPACES, 1):
-            QShortcut(QKeySequence(f"Ctrl+{i}"), self, lambda w=ws: self.guard(lambda: self.set_workspace(w)))
-        self.statusBar().showMessage("Ready")
-        self._layout_ready = False
-        self.open_project(project_dir)
-        self._sizes_pending = not self.dockset.restore("register")
-        if self._sizes_pending:
-            self.reset_layout()
-        self.dockset.show_workspace(self.workspace)
-        self._layout_ready = True
-        self.set_workspace(self.workspace)
 
     # ---------------------------------------------------------------- frame
 
@@ -251,6 +268,12 @@ class NewWindow(QMainWindow):
         self.project_menu = self.menuBar().addMenu("Project")
         self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
+        self.mark_menu_actions = []
+        if not self.reference_frame:
+            controls = ViewMenu(self, self.dockset, self.MENU_TITLES, lambda: self.guard(self.reset_layout))
+            self.view_menu, self.menu_actions = controls.menu, controls.actions
+            self.layout_separator, self.reset_layout_action = controls.separator, controls.reset_action
+            return
         menu = self.menuBar().addMenu("View")
         self.view_menu = menu
         self.menu_actions: dict = {}
@@ -277,11 +300,18 @@ class NewWindow(QMainWindow):
             self.mark_host.workspace_panel.reset_layout()
             return
         ws = "register"
+        if not self.reference_frame:
+            self.layout_states.reset(ws)
+            self.dockset.show_workspace(self.workspace)
+            return
         self.dockset.forget(ws)
         self._arrange(ws)
         self.dockset.show_workspace(self.workspace if getattr(self, "_layout_ready", False) else ws)
 
     def _arrange(self, ws: str) -> None:
+        if not self.reference_frame:
+            self.layout_states.arrange(ws)
+            return
         size = self.size()
         self.dockset.arrange(self.REGISTER_LAYOUT)
         self.dockset.show_workspace(ws)
@@ -289,6 +319,9 @@ class NewWindow(QMainWindow):
 
     def showEvent(self, ev):  # noqa: N802 (Qt's name)
         super().showEvent(ev)
+        if not self.reference_frame:
+            self.layout_states.shown()
+            return
         QTimer.singleShot(0, self.dockset.bring_back_lost)  # floating docks placed once shown: on a screen?
         if getattr(self, "_sizes_pending", False):  # the layout design's sizes, now that the window has its own
             self._sizes_pending = False
@@ -352,8 +385,73 @@ class NewWindow(QMainWindow):
         if rows and self._card_table_fn is not None:
             self._card_table_fn(rows[0].row())
 
-    def set_workspace(self, ws: str) -> None:
-        """Switch the stack page and show its workspace's docks."""
+    def set_workspace(self, workspace: str) -> None:
+        """Show a workspace if the current page can be left."""
+        if self.reference_frame:
+            self._set_reference_workspace(workspace)
+            return
+        self.navigation.select(self.workspace, workspace)
+        self._update_workspace_menu(workspace=self.workspace)
+
+    def _highlight_workspace(self, workspace):
+        self.ws_buttons[workspace].setChecked(True)
+
+    def _may_enter_workspace(self, workspace):
+        return workspace != "mark" or not self.read_only
+
+    def _leave_workspace(self, workspace):
+        if workspace == "mark" and self.mark_host is not None:
+            if not self.mark_host.confirm_leave():
+                return False
+            self.mark_host.workspace_panel.save_current_layout()
+            self.mark_host.workspace_panel.hide_floating()
+            self.mark_host.activate_shortcuts(False)
+        if workspace == "register" and self.layout_states.ready:
+            self.dockset.save(workspace)
+        return True
+
+    def _activate_workspace(self, workspace, *, changed):
+        if workspace != "mark":
+            self.mark_path.hide()
+        self.workspace = workspace
+        self.frame_label.setVisible(workspace == "mark")
+        if changed:
+            self.statusBar().clearMessage()
+        self._highlight_workspace(workspace)
+
+    def _enter_register(self, *, changed):
+        self.pages.setCurrentWidget(self.view3d)
+        if not self.layout_states.ready:
+            return
+        if changed and not self.dockset.restore("register"):
+            self.layout_states.arrange("register")
+        self.dockset.show_workspace("register")
+        if changed:
+            self.on_tab()
+
+    def _enter_mark(self, *, changed):
+        self.dockset.show_all(False)
+        self._show_mark(changed)
+        self.mark_path.show()
+
+    def _enter_measure(self, *, changed):
+        self.dockset.show_all(False)
+        self.pages.setCurrentWidget(self.other_page)
+        self.other_page.setText("Measure is not available in the window yet.")
+        if changed:
+            self.reload_registration()
+
+    def _update_workspace_menu(self, workspace):
+        for name, action in self.menu_actions.items():
+            action.setVisible(self.dockset.workspace_of[name] == workspace)
+        self.view_menu.setEnabled(workspace in ("mark", "register"))
+        for action in self.mark_menu_actions:
+            action.setVisible(workspace == "mark")
+        if self.mark_host is not None:
+            for action in self.mark_host.project_menu.actions():
+                action.setVisible(workspace == "mark")
+
+    def _set_reference_workspace(self, ws):
         ready = getattr(self, "_layout_ready", False)
         changed = ws != self.workspace
         self.ws_buttons[self.workspace].setChecked(True)  # a refused switch leaves the former button checked
@@ -570,7 +668,10 @@ class NewWindow(QMainWindow):
         settings = load_settings(self.project_root, warn=self.status)
         self.reload_registration(scans=current, settings=settings)
         if precheck and self.precheck_stale():
-            self.run_precheck()  # a setting or an input changed (in either window): run again (after the running one)
+            if self.reference_frame:
+                self.run_precheck()
+            elif self._prepare_precheck():
+                self._start_precheck()
 
     def reload_registration(self, **values) -> None:
         """The registration in use read again (after Adjust in either window, a change of the overlaps)."""
@@ -734,23 +835,29 @@ class NewWindow(QMainWindow):
         return "precheck" in self.jobs or self.precheck_result is None or self.precheck_key != self._precheck_key()
 
     def run_precheck(self) -> None:
-        """Pre-check off the UI thread (about the time of an Adjust): one at a time; asked again while it runs, it
-        runs again after with what is then on the disk."""
-        from cloudet.register.precheck import precheck
+        """Read the current settings and inputs before a manual Pre-check."""
+        if self._prepare_precheck():
+            self.refresh_from_disk(precheck=False)
+            self._start_precheck()
 
+    def _prepare_precheck(self):
         if self.project_root is None:
-            return
+            return False
         if message := pending_export_message(self.project_root):
             self.precheck_key = None
             self.summary.set_blocker(message)
             self.status(message)
-            return
+            return False
         if "precheck" in self.jobs:
             self._precheck_again = True
-            return
+            return False
         self._precheck_again = False
         self.status_now("Pre-check: running …")
-        self.refresh_from_disk(precheck=False)
+        return True
+
+    def _start_precheck(self):
+        from cloudet.register.precheck import precheck
+
         root, params, key = self.project_root, self.settings.registration, self._precheck_key()
         self.summary.set_blocker()
         if self.precheck_result is not None:  # the table shown is of the settings or inputs before
@@ -992,36 +1099,33 @@ class NewWindow(QMainWindow):
     def status(self, msg: str, timeout: int = 0) -> None:
         # Register jobs can finish after the user has switched to another page.
         if self.workspace == "register":
-            self.statusBar().setToolTip(msg if "\n" in msg else "")
-            self.statusBar().showMessage(msg.replace("\n", " · "), timeout)
+            show_status(self.statusBar(), msg, timeout)
 
     def status_now(self, msg: str) -> None:
         self.status(msg)
         if self.workspace == "register":
             self.statusBar().repaint()
 
+    @property
+    def errors(self):
+        """Errors issued by window commands."""
+        return self.actions.errors
+
+    @property
+    def raise_errors(self):
+        """Whether to raise command failures after reporting them."""
+        return self.actions.raise_errors
+
+    @raise_errors.setter
+    def raise_errors(self, enabled):
+        self.actions.raise_errors = enabled
+
+    def _mark_action_in_progress(self):
+        return self.mark_host is not None and self.mark_host.pumping
+
     def guard(self, fn, *, busy: bool = False) -> bool:
-        """Run a user action: a UserError is said (a box that does not block, and the status line); anything
-        else too, with its type. ``raise_errors`` (tests) raises instead."""
-        if self.mark_host is not None and self.mark_host.pumping:
-            return False
-        try:
-            fn()
-            return True
-        except Exception as e:  # noqa: BLE001 - every action's failure is shown, none is lost
-            if isinstance(e, (UserError, OSError)):
-                traceback.print_exc()
-            else:
-                report_exception(e, "window action")
-            if self.raise_errors:
-                raise
-            text = str(e) if isinstance(e, UserError) else f"{type(e).__name__}: {e}"
-            self.errors.append(text)
-            self.status(f"error: {text}")
-            box = QMessageBox(QMessageBox.Warning, "cloudet", text, QMessageBox.Ok, self)
-            box.setAttribute(Qt.WA_DeleteOnClose)
-            box.open()
-            return False
+        """Run a user command through the window's shared error reporter."""
+        return self.actions.run(fn)
 
     @contextmanager
     def mark_command(self):
@@ -1118,7 +1222,7 @@ class NewWindow(QMainWindow):
 
 def run(project_dir: str, *, cloud_path: str | None = None) -> int:
     from cloudet.ui.icons import app_icon
-    from cloudet.ui.qt_helpers import install_qt_message_filter
+    from cloudet.gui.common.qt_helpers import install_qt_message_filter
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_qt_message_filter()

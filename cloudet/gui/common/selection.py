@@ -1,0 +1,79 @@
+"""Select only the projected marks reached by a click."""
+
+from __future__ import annotations
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, Signal
+
+# Pointer movement in Qt pixels allowed between the press and release.
+CLICK_MOVEMENT_PIXELS = 4
+# Screen distance in Qt pixels within which a mark can be selected.
+MARK_RADIUS_PIXELS = 10
+
+
+class MarkSelection(QObject):
+    """Let VTK handle all pointer events before delivering a completed click."""
+
+    clicked = Signal(QPointF, object)
+
+    def __init__(self, plotter, current_target, on_click):
+        super().__init__(plotter)
+        self.current_target = current_target
+        self._press = None
+        # VTK must finish the release before a selection can replace its actors.
+        self.clicked.connect(on_click, Qt.QueuedConnection)
+        plotter.installEventFilter(self)
+
+    def cancel(self):
+        """Forget any pointer gesture begun on an earlier set of marks."""
+        self._press = None
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        kind = event.type()
+        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            target = self.current_target() if event.button() == Qt.LeftButton else None
+            self._press = None if target is None else (event.position(), target)
+        elif kind == QEvent.MouseMove and self._press is not None:
+            if (event.position() - self._press[0]).manhattanLength() > CLICK_MOVEMENT_PIXELS:
+                self.cancel()
+        elif kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            press = self._press
+            self.cancel()
+            if press is not None and (event.position() - press[0]).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
+                self.clicked.emit(event.position(), press[1])
+        return super().eventFilter(watched, event)
+
+
+def nearest_mark(marks, projection, size, pointer):
+    """Find the nearest projected mark, using depth to break ties."""
+    best, chosen = (MARK_RADIUS_PIXELS ** 2, float("inf")), None
+    for identifier, points, connected in marks:
+        positions = np.asarray(points, float).reshape(-1, 3)
+        if not len(positions):
+            continue
+        clip = positions @ projection[:, :3].T + projection[:, 3]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            device = clip[:, :3] / clip[:, 3, None]
+        visible = (clip[:, 3] > 0) & (np.abs(device[:, 2]) <= 1)
+        screen = (device[:, :2] * [1, -1] + 1) * (np.asarray(size) / 2)
+        offset = screen - pointer
+        distances = np.where(visible, np.sum(offset ** 2, axis=1), np.inf)
+        depths = device[:, 2]
+        if connected and len(positions) > 1:
+            between, between_depths = _distance_to_segments(screen, offset, visible, depths)
+            distances = np.concatenate((distances, between))
+            depths = np.concatenate((depths, between_depths))
+        index = int(np.argmin(distances))
+        score = (distances[index], depths[index])
+        if score < best:
+            best, chosen = score, identifier
+    return chosen
+
+
+def _distance_to_segments(screen, start_offset, visible, depths):
+    direction = np.diff(screen, axis=0)
+    length_squared = np.sum(direction * direction, axis=1)
+    along = -np.sum(start_offset[:-1] * direction, axis=1)
+    fraction = np.clip(np.divide(along, length_squared, out=np.zeros_like(along), where=length_squared > 0), 0, 1)
+    distance = np.sum((start_offset[:-1] + fraction[:, None] * direction) ** 2, axis=1)
+    return np.where(visible[:-1] & visible[1:], distance, np.inf), depths[:-1] + fraction * np.diff(depths)

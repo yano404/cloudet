@@ -90,7 +90,7 @@ class EmbeddedReview(ReviewPanel):
         self.title = ""
         super().__init__(_Host(newwin, self))
         self.widget = self.build_body()
-        from cloudet.app2.render_visibility import render_while_visible
+        from cloudet.gui.common.render_surface import render_while_visible
 
         render_while_visible(self.zoom)
         self.pick_row.hide()  # the overlap already supplies the face and its scan names
@@ -135,7 +135,7 @@ class EmbeddedReview(ReviewPanel):
             # The old factory forces a native Qt widget. It cannot be
             # reparented reliably by the offscreen plugin when this dock floats.
             # Keep the controls and replace the view before attaching the column.
-            from cloudet.app2.render_visibility import make_embedded_vtk_view
+            from cloudet.gui.common.render_surface import make_embedded_vtk_view
 
             old_host = self.zoom_host
             minimum = self.zoom.minimumSize()

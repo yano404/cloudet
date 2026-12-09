@@ -1,5 +1,5 @@
 """The packages' layers (docs/dev/architecture.md): each imports only the layers below it, and nothing
-below cloudet.ui imports Qt or the 3D widgets. Lazy imports inside functions count too."""
+below the GUI imports Qt or the 3D widgets. Lazy imports inside functions count too."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ ALLOWED = {
     "mark": {"core", "data", "mark"},
     "register": {"core", "data", "mark", "register"},
     "measure": {"core", "data", "mark", "register", "measure"},
+    "gui": {"core", "data", "mark", "register", "measure", "gui"},
 }
 GUI = ("PySide6", "pyvistaqt", "pyqtgraph", "shiboken6")
 
@@ -41,8 +42,8 @@ def test_each_layer_imports_only_the_layers_below():
             rel = str(path.relative_to(ROOT))
             for mod in _imports(path):
                 parts = mod.split(".")
-                if mod.startswith(GUI):
-                    bad.append(f"{rel}: {mod} (Qt below cloudet.ui)")
+                if layer != "gui" and mod.startswith(GUI):
+                    bad.append(f"{rel}: {mod} (Qt below the GUI)")
                 elif parts[0] == "cloudet" and len(parts) > 1:
                     target = parts[1]
                     if target not in allowed:
@@ -52,7 +53,7 @@ def test_each_layer_imports_only_the_layers_below():
 
 def test_calculation_modules_have_distinct_names():
     # Package-level entry points and constants have conventional names.
-    modules = [p.stem for layer in ALLOWED for p in (ROOT / layer).glob("*.py")
+    modules = [p.stem for layer in ALLOWED if layer != "gui" for p in (ROOT / layer).glob("*.py")
                if p.stem not in {"__init__", "constants"}]
     assert len(modules) == len(set(modules))
 
@@ -64,13 +65,11 @@ def test_the_command_line_opens_the_window_only_when_asked():
         top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
         names = [alias.name for node in top if isinstance(node, ast.Import) for alias in node.names]
         names += [node.module for node in top if isinstance(node, ast.ImportFrom) and node.module]
-        assert not [name for name in names if name.startswith(("cloudet.ui", "cloudet.app2") + GUI)], path.name
+        assert not [name for name in names if name.startswith(("cloudet.ui", "cloudet.app2", "cloudet.gui") + GUI)], path.name
 
 
 # Public names cloudet itself does not use, each with its reason. Do not add to this without one.
 UNUSED_PUBLIC = {
-    # the hook tests/ui_test_hooks.py uses to fail a test on any exception the window reports
-    ("ui/errors.py", "add_listener"),
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
     ("measure/pick_routing.py", "add_pick"),
     ("measure/pick_routing.py", "route_pick"),

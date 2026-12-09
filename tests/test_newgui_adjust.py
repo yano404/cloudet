@@ -334,12 +334,12 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
         from pyvista import Color
 
         index = w.view3d.scans_shown.index(other_sid)
-        label = w.view3d._front_actors[f"n2_pt{index}-label"].GetTextProperty()
+        label = w.view3d.scene.foreground.actors[f"n2_pt{index}-label"].GetTextProperty()
         assert label.GetBackgroundOpacity() == 0.0 and not label.GetFrame()
         assert label.GetColor() == pytest.approx(Color("#c45a12").float_rgb)
-        assert w.view3d._foreground.GetLayer() > plotter.renderer.GetLayer()
-        assert w.view3d._foreground.GetActiveCamera() == plotter.renderer.GetActiveCamera()
-        assert not w.view3d._foreground.GetPreserveDepthBuffer()
+        assert w.view3d.scene.foreground.renderer.GetLayer() > plotter.renderer.GetLayer()
+        assert w.view3d.scene.foreground.renderer.GetActiveCamera() == plotter.renderer.GetActiveCamera()
+        assert not w.view3d.scene.foreground.renderer.GetPreserveDepthBuffer()
         assert plotter.renderer.axes_widget.GetEnabled()
         assert w.view3d.axes.GetXAxisLabelText() == "X"
         extents = []

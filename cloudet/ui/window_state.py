@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from cloudet.ui.qt_helpers import route_vtk_messages_to_file
+from cloudet.gui.common.qt_helpers import route_vtk_messages_to_file
 
 
 class WindowSignals(QObject):

@@ -917,7 +917,7 @@ class ReviewPanel:
     def _build_zoom_column(self) -> QVBoxLayout:
         """The zoomed view and its controls (right-aligned above it, in the smaller text)."""
         from cloudet.register.face_gap import PLANE_STEPS_UM, ZOOMS
-        from cloudet.ui.qt_helpers import make_vtk_view
+        from cloudet.gui.common.qt_helpers import make_vtk_view
 
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)

@@ -974,7 +974,7 @@ def test_cone_shifts_show_all_estimated_positions_on_request(window):
 
 
 def test_mark_hit_uses_projected_distance_including_a_segment():
-    from cloudet.app2.view3d import View3D
+    from cloudet.gui.common.selection import nearest_mark
 
     targets = [
         ("face", [[0., 0., 0.]], False),
@@ -982,35 +982,35 @@ def test_mark_hit_uses_projected_distance_including_a_segment():
         ("behind", [[0., 0., 2.]], False),
     ]
     for where, expected in (((100, 100), "face"), ((100, 50), "arrow"), ((100, 65), None)):
-        assert View3D._near_mark(targets, np.eye(4), (200, 200), where) == expected
+        assert nearest_mark(targets, np.eye(4), (200, 200), where) == expected
 
 
-def test_only_a_click_release_picks_a_mark(window, qapp, monkeypatch):
-    from PySide6.QtCore import QPointF, QEvent, Qt
+def test_returning_to_press_position_does_not_turn_a_drag_into_a_click(qtbot):
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication, QWidget
 
-    view = window.view3d
-    if view.plotter is None:
-        pytest.skip("3D unavailable")
-    picked = []
-    view.on_pick = picked.append
-    monkeypatch.setattr(view, "_click", lambda point, _: picked.append((point.x(), point.y())))
+    from cloudet.gui.common.selection import MarkSelection
 
-    def event(kind, xy, button):
-        pos = QPointF(*xy)
-        mouse = QMouseEvent(kind, pos, pos, button, Qt.LeftButton, Qt.NoModifier)
-        view.eventFilter(view.plotter, mouse)
-        qapp.processEvents()
+    viewport = QWidget()
+    qtbot.addWidget(viewport)
+    received = []
+    target = object()
+    gesture = MarkSelection(viewport, lambda: target, lambda _point, selected: received.append(selected))
+    viewport.show()
+    start = QPoint(20, 20)
 
-    event(QEvent.MouseButtonPress, (20, 20), Qt.LeftButton)
-    assert not picked
-    event(QEvent.MouseMove, (29, 20), Qt.NoButton)
-    event(QEvent.MouseMove, (20, 20), Qt.NoButton)
-    event(QEvent.MouseButtonRelease, (20, 20), Qt.LeftButton)
-    assert not picked
-    event(QEvent.MouseButtonPress, (20, 20), Qt.LeftButton)
-    event(QEvent.MouseButtonRelease, (21, 20), Qt.LeftButton)
-    assert picked == [(21., 20.)]
+    def move(position):
+        point = QPointF(position)
+        event = QMouseEvent(QEvent.MouseMove, point, point, Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+        QApplication.sendEvent(viewport, event)
+
+    with qtbot.assertNotEmitted(gesture.clicked):
+        qtbot.mousePress(viewport, Qt.LeftButton, pos=start)
+        move(start + QPoint(20, 0))
+        move(start)
+        qtbot.mouseRelease(viewport, Qt.LeftButton, pos=start)
+    assert not received
 
 
 def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):

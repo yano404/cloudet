@@ -116,6 +116,21 @@ def scan_display_xyz(
     return xyz
 
 
+def read_display_clouds(root, scans, view, *, cache):
+    """Read and cap the display points in each scan's own frame."""
+    clouds = {}
+    for scan in scans:
+        points = scan_display_xyz(root, scan, voxel_size=view.display_voxel_size_mm,
+                                  max_points=view.display_max_points, backend=view.display_downsample_backend,
+                                  cache=cache)
+        limit = int(view.overlay_max_points)
+        if len(points) > limit:
+            indices = np.random.default_rng(0).choice(len(points), size=limit, replace=False)
+            points = points[np.sort(indices)]
+        clouds[scan.id] = points
+    return clouds
+
+
 def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: bool = False) -> dict:
     """Write the display points and pick index of ``scan`` where the GUI looks for them.
 

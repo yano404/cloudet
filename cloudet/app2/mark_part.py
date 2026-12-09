@@ -17,7 +17,7 @@ from cloudet.app2 import docks
 from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.mark_display import MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
-from cloudet.app2.render_visibility import make_embedded_vtk_view, render_while_visible
+from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
 from cloudet.core.array_backend import set_default_backend
 from cloudet.data.store import load_manifest, load_settings
 from cloudet.data.group_files import scan_group_docs
