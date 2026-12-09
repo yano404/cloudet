@@ -219,3 +219,15 @@ def text_xyz_to_ply(
         bbox_min=tuple(float(v) for v in lo),
         bbox_max=tuple(float(v) for v in hi),
     )
+
+
+def conversion_output_paths(inputs: list[Path], output: str | None) -> list[Path]:
+    """Return destinations for the requested point-cloud conversion."""
+    if output is None:
+        return [p.with_suffix(".ply") for p in inputs]
+    out = Path(output)
+    if len(inputs) == 1 and out.suffix.lower() == ".ply":
+        return [out]
+    if out.suffix.lower() == ".ply":
+        raise ValueError("-o must be a directory when converting several inputs")
+    return [out / (p.stem + ".ply") for p in inputs]

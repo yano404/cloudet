@@ -27,7 +27,7 @@ def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray |
     npy, meta = registration_points_paths(root, scan, voxel_mm)
     try:
         s = next(x for x in load_scans(root).scans if x.id == scan)
-        if not same_cloud(load_cache(meta, "register_points", 1), scan_cloud_identity(root, s), root, s):
+        if not same_cloud(load_cache(meta, "register_points", 1), scan_cloud_identity(root, s, write_memo=False), root, s):
             return None
         return np.load(npy)
     except (OSError, ValueError, StopIteration, AttributeError):

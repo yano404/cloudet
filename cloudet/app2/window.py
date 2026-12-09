@@ -488,10 +488,19 @@ class NewWindow(QMainWindow):
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
         self.project_root = Path(project_dir)
+        from cloudet.data.project_updates import InterruptedProjectUpdate
         from cloudet.register.results import recover_registration_on_open
 
         self._project_presence.open(self.project_root, self._warn_project_open)
-        recover_registration_on_open(self.project_root, editable=not self.read_only)
+        try:
+            recover_registration_on_open(self.project_root, editable=not self.read_only)
+        except InterruptedProjectUpdate as error:
+            self.project_root = None
+            self._project_presence.read_only = True
+            self.ws_buttons["mark"].setEnabled(False)
+            self.rules_action.setEnabled(False)
+            self.status(str(error))
+            return
         self.ws_buttons["mark"].setEnabled(not self.read_only)
         self.rules_action.setEnabled(not self.read_only)
         if self.workspace == "mark" and self.read_only:

@@ -398,7 +398,13 @@ def _migrate_file(path: Path, kind, migrate, dry_run: bool, changed: list[str], 
         if new is None:
             return
         if not dry_run:
-            store_payload(path, kind, new)
+            if kind is GROUP:
+                # Group layouts use the schema to read their records.
+                from cloudet.data.group_files import group_record_attachments
+
+                store_payload(path, kind, new, attachments=lambda: group_record_attachments(path))
+            else:
+                store_payload(path, kind, new)
         changed.append(str(path))
     except Exception as e:  # one file never stops the others
         errors.append(f"{path}: {type(e).__name__}: {e}")

@@ -112,12 +112,12 @@ def read_record(path: str | Path, kind: RecordFormat) -> dict:
 
 
 def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str | Path | None = None,
-                 created: str | None = None, inputs: Sequence[dict] = ()) -> Path:
+                 created: str | None = None, inputs: Sequence[dict] = (), attachments=None) -> Path:
     """Validate the existing version, retain old bytes once, then publish the new record."""
     path = Path(path)
     doc = record_document(kind, body, created=created, inputs=inputs)
     with project_writer(root if root is not None else path.parent):
-        preserve_legacy_record(path, kind)
+        preserve_legacy_record(path, kind, attachments=attachments)
         return write_json_atomic(path, doc, sync=True)
 
 

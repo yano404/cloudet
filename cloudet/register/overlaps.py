@@ -10,6 +10,7 @@ from uuid import uuid4
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from zipfile import BadZipFile
 from typing import Callable
 
 from io import BytesIO
@@ -184,10 +185,17 @@ def _load_result(path: Path) -> IcpResult:
     with np.load(BytesIO(read_bytes(path))) as z:
         nc, ni, nn, nb = (int(v) for v in z["stats"])
         rmse, sigma, fitness = (float(v) for v in z["noise"])
+        transform, information = z["transform"], z["information"]
+        origin, shape = z["information_origin"], z["shape_information"]
+        fields = ((transform, (4, 4)), (information, (6, 6)), (origin, (3,)), (shape, (6, 6)))
+        if (not all(value.shape == size and value.dtype.kind in "fiu" and np.isfinite(value).all()
+                    for value, size in fields)
+                or not np.isfinite([rmse, sigma, fitness]).all()):
+            raise ValueError(f"{path.name}: malformed ICP result")
         return IcpResult(
-            transform=z["transform"],
-            information=z["information"],
-            information_origin=tuple(float(v) for v in z["information_origin"]),
+            transform=transform,
+            information=information,
+            information_origin=tuple(float(v) for v in origin),
             n_correspondences=nc,
             n_inliers=ni,
             n_information=nn,
@@ -195,7 +203,7 @@ def _load_result(path: Path) -> IcpResult:
             sigma_mm=sigma,
             fitness=fitness,
             n_blocks=nb,
-            shape_information=z["shape_information"],
+            shape_information=shape,
         )
 
 
@@ -273,7 +281,7 @@ def _records_for_index(root: Path, doc: dict, ids: set[str] | frozenset[str]) ->
         if rec.status == "ok":
             try:
                 rec.result = _load_result(edges_dir(root) / _pair_file(a, b))
-            except (OSError, KeyError, ValueError):
+            except (OSError, KeyError, ValueError, BadZipFile):
                 rec.status, rec.message = "failed", "cached result missing"
         out.records[(a, b)] = rec
     return out
@@ -318,10 +326,15 @@ def _compute_edges(root, params, *, force, progress, cancelled):
 
     by_id = {s.id: s for s in enabled}
     reuse = reusable_edges(None if force else read_index(root), fps, key, root, by_id)
-    old_pairs, old_centers, todo = reuse.pairs, reuse.centers, reuse.todo
+    old_pairs, old_centers = reuse.pairs, reuse.centers
     cached = load_edges(root, scans) if old_pairs else None
 
     pairs = list(itertools.combinations([s.id for s in enabled], 2))
+    reusable = {} if cached is None else {
+        pair: record for pair, record in cached.records.items()
+        if pair in old_pairs and (old_pairs[pair]["status"] != "ok" or record.result is not None)
+    }
+    todo = [pair for pair in pairs if pair not in reusable]
     clouds: dict[str, np.ndarray] = {}
 
     def cloud(sid: str) -> np.ndarray:
@@ -338,9 +351,7 @@ def _compute_edges(root, params, *, force, progress, cancelled):
             out.centers[sid] = np.asarray(old_centers[sid], float)
         else:
             out.centers[sid] = cloud(sid).mean(axis=0)
-    for p in pairs:
-        if p in old_pairs and cached is not None and p in cached.records:
-            out.records[p] = cached.records[p]
+    out.records.update((pair, reusable[pair]) for pair in pairs if pair in reusable)
 
     edir = edges_dir(root)
     edir.mkdir(parents=True, exist_ok=True)

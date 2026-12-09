@@ -10,11 +10,10 @@ import cloudet
 from cloudet.data.formats import load_payload
 
 
-from cloudet.cli_measure import _run_evaluate_faces, _run_objects, _run_reduce, build_reduce_parser
-from cloudet.cli_photogrammetry import _run_photogrammetry
-from cloudet.cli_registration import _run_check_overlap, _run_edge_exclusions, _run_register
-from cloudet.cli_review import _run_face_gap, _run_faces
-from cloudet.cli_storage import _run_cache, _run_convert, _run_migrate, build_migrate_parser
+from cloudet import cli_measure, cli_photogrammetry, cli_registration, cli_review, cli_storage
+from cloudet.cli_project import run_project_command
+from cloudet.cli_measure import build_reduce_parser
+from cloudet.cli_storage import build_migrate_parser
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -79,42 +78,9 @@ def main(argv=None) -> int:
         print(cloudet.__version__)
         return 0
 
-    if argv and argv[0] == "register":
-        return _run_register(argv[1:])
-
-    if argv and argv[0] == "edge-exclusions":
-        return _run_edge_exclusions(argv[1:])
-
-    if argv and argv[0] == "reduce":
-        return _run_reduce(argv[1:])
-
-    if argv and argv[0] == "photogrammetry":
-        return _run_photogrammetry(argv[1:])
-
-    if argv and argv[0] == "evaluate-faces":
-        return _run_evaluate_faces(argv[1:])
-
-    if argv and argv[0] == "check-overlap":
-        return _run_check_overlap(argv[1:])
-
-    if argv and argv[0] == "faces":
-        return _run_faces(argv[1:])
-
-    if argv and argv[0] == "face-gap":
-        return _run_face_gap(argv[1:])
-
-    if argv and argv[0] == "objects":
-        return _run_objects(argv[1:])
-
-
-    if argv and argv[0] == "migrate":
-        return _run_migrate(argv[1:])
-
-    if argv and argv[0] == "convert":
-        return _run_convert(argv[1:])
-
-    if argv and argv[0] == "cache":
-        return _run_cache(argv[1:])
+    if argv and argv[0] in PROJECT_COMMANDS:
+        parser, run = PROJECT_COMMANDS[argv[0]]
+        return run_project_command(argv[0], parser().parse_args(argv[1:]), run)
 
     if argv and argv[0] in REMOVED_COMMANDS:
         print(f"error: 'cloudet {argv[0]}' was removed: {REMOVED_COMMANDS[argv[0]]}", file=sys.stderr)
@@ -122,6 +88,22 @@ def main(argv=None) -> int:
 
     args = build_app_parser().parse_args(argv)
     return _run_app(args)
+
+
+PROJECT_COMMANDS = {
+    "register": (cli_registration.build_register_parser, cli_registration.run_register),
+    "edge-exclusions": (cli_registration.build_edge_exclusions_parser, cli_registration.run_edge_exclusions),
+    "check-overlap": (cli_registration.build_check_overlap_parser, cli_registration.run_check_overlap),
+    "reduce": (cli_measure.build_reduce_parser, cli_measure.run_reduce),
+    "evaluate-faces": (cli_measure.build_evaluate_faces_parser, cli_measure.run_evaluate_faces),
+    "objects": (cli_measure.build_objects_parser, cli_measure.run_objects),
+    "photogrammetry": (cli_photogrammetry.build_photogrammetry_parser, cli_photogrammetry.run_photogrammetry),
+    "faces": (cli_review.build_faces_parser, cli_review.run_faces),
+    "face-gap": (cli_review.build_face_gap_parser, cli_review.run_face_gap),
+    "migrate": (cli_storage.build_migrate_parser, cli_storage.run_migrate),
+    "convert": (cli_storage.build_convert_parser, cli_storage.run_convert),
+    "cache": (cli_storage.build_cache_parser, cli_storage.run_cache),
+}
 
 
 # subcommands that are gone, with what replaces them (never read as a project folder to open)

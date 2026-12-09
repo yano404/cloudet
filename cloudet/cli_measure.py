@@ -9,7 +9,6 @@ from pathlib import Path
 from cloudet.data.exports import read_export_or_record, write_export
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
-from cloudet.cli_project import (_project_command)
 
 
 def build_evaluate_faces_parser() -> argparse.ArgumentParser:
@@ -71,10 +70,9 @@ def _run_estimate_delta(args) -> int:
     return 0
 
 
-def _run_evaluate_faces(argv: list[str]) -> int:
+def run_evaluate_faces(args) -> int:
     from cloudet.measure.saved_faces import evaluate_faces
 
-    args = build_evaluate_faces_parser().parse_args(argv)
     if args.estimate_delta:
         return _run_estimate_delta(args)
     try:
@@ -143,15 +141,8 @@ def build_reduce_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_reduce(argv: list[str]) -> int:
-    parser = build_reduce_parser()
-    args = parser.parse_args(argv)
+def run_reduce(args) -> int:
     project = Path(args.project_dir)
-    writes = not (args.check or args.suggest_faces) and Path(args.output).resolve().is_relative_to(project.resolve())
-    return _project_command(project, writes=writes, run=lambda: _reduce_command(args, project, parser))
-
-
-def _reduce_command(args, project, parser) -> int:
     from cloudet.measure.reduction_session import (
         geometry_summary_path,
         load_recipe,
@@ -163,7 +154,7 @@ def _reduce_command(args, project, parser) -> int:
     if args.check or args.suggest_faces:
         return _run_reduce_multiscan_info(project, args)
     if not args.recipe:
-        parser.print_usage(sys.stderr)
+        build_reduce_parser().print_usage(sys.stderr)
         print("error: --recipe is required (unless --check or --suggest-faces)", file=sys.stderr)
         return 2
     try:
@@ -257,19 +248,20 @@ def _run_reduce_multiscan_info(project: Path, args) -> int:
     return 0
 
 
-def _run_objects(argv) -> int:
-    """``cloudet objects PROJECT [--photogrammetry CSV]``: the project's objects › faces › sources, the
-    reference points, the Mark faces not given to a face, and whether the runs are stale (read only)."""
-    import argparse
+def build_objects_parser() -> argparse.ArgumentParser:
+    """Describe the read-only Objects report."""
+    parser = argparse.ArgumentParser(prog="cloudet objects", description="Show a project's objects, faces and sources.")
+    parser.add_argument("project")
+    parser.add_argument("--photogrammetry", metavar="CSV", default=None,
+                        help="use this table instead of the project's photogrammetry record")
+    return parser
 
+
+def run_objects(args) -> int:
+    """Show objects, sources and the status of solution inputs."""
     from cloudet.register.object_inputs_view import project_view
     from cloudet.measure.object_report import format_view
 
-    ap = argparse.ArgumentParser(prog="cloudet objects", description=_run_objects.__doc__)
-    ap.add_argument("project")
-    ap.add_argument("--photogrammetry", metavar="CSV", default=None,
-                    help="make the objects from this table instead of registration/photogrammetry.json")
-    args = ap.parse_args(argv)
     try:
         v = project_view(args.project, photo_csv=args.photogrammetry)
     except (OSError, ValueError) as e:

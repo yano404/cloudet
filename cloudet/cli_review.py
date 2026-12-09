@@ -29,29 +29,19 @@ def _display_points(root: Path, scans) -> dict:
         if sid not in T or sid not in by_id:
             continue
         xyz = scan_display_xyz(root, by_id[sid], voxel_size=v.display_voxel_size_mm, max_points=v.display_max_points,
-                               backend=v.display_downsample_backend)
+                               backend=v.display_downsample_backend, cache=False)
         if len(xyz) > v.overlay_max_points:
             xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=v.overlay_max_points, replace=False))]
         out[sid] = transform_rows(T[sid], xyz)
     return out
 
 
-def _run_face_gap(argv: list[str]) -> int:
+def build_face_gap_parser() -> argparse.ArgumentParser:
     """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
-    import time
-
-    import numpy as np
-
     from cloudet.register.face_gap import (
         CUBE_MM,
-        MAX_CUBE_MM,
         SECTION_BAND_MM,
         SMOOTH_MM,
-        CropCache,
-        datum_words,
-        default_colour,
-        face_gap_project,
-        save_pictures,
     )
 
     p = argparse.ArgumentParser(
@@ -77,12 +67,21 @@ def _run_face_gap(argv: list[str]) -> int:
     p.add_argument("--k", type=int, default=100, help="height magnification of the zoomed picture (default 100)")
     p.add_argument("--cube", type=float, default=CUBE_MM, help=f"side of the cube read around the pick (mm, default {CUBE_MM:g})")
     p.add_argument("--screen", action="store_true",
-                   help="as the GUI: read only the scans whose display points lie on the face. WRITES to the project "
-                        "where they are missing: a scan's display cache (its cloud read whole) and the clouds' hash "
-                        "memo (scans/<id>/cache/). Not for a project that must stay untouched")
+                   help="read only scans whose display points lie on the face; uncached display points are "
+                        "computed without saving them")
     p.add_argument("--no-blocks", action="store_true", help="read the whole clouds even where a block cache exists")
     p.add_argument("--out", required=True)
-    args = p.parse_args(argv)
+    return p
+
+
+def run_face_gap(args) -> int:
+    import time
+
+    import numpy as np
+    from cloudet.register.face_gap import (
+        CUBE_MM, MAX_CUBE_MM, CropCache, datum_words, default_colour, face_gap_project, save_pictures,
+    )
+
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
     try:
         from cloudet.data.scans import load_scans
@@ -143,7 +142,7 @@ def _run_face_gap(argv: list[str]) -> int:
     return 0
 
 
-def _run_faces(argv: list[str]) -> int:
+def build_faces_parser() -> argparse.ArgumentParser:
     """Named faces of a multi-scan project (measure/faces.json): Mark's (or Measure's) planes by name."""
 
     from cloudet.measure import named_faces as nf
@@ -174,7 +173,12 @@ def _run_faces(argv: list[str]) -> int:
     q.add_argument("--phase", choices=nf.PHASES + ("both",), default="both")
     q.add_argument("--no-overlap", action="store_true",
                    help="also one plane seen where the scans do not overlap (angle 0.5°, 1 mm)")
-    args = p.parse_args(argv)
+    return p
+
+
+def run_faces(args) -> int:
+    from cloudet.measure import named_faces as nf
+
     root = Path(args.project_dir)
     try:
         with (capture_reads() if args.cmd == "recipe" else nullcontext()) as reads:

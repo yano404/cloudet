@@ -6,7 +6,6 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from cloudet.cli_project import (_project_command)
 
 
 def build_migrate_parser() -> argparse.ArgumentParser:
@@ -85,14 +84,8 @@ def build_convert_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_migrate(argv: list[str]) -> int:
-    args = build_migrate_parser().parse_args(argv)
+def run_migrate(args) -> int:
     project = Path(args.project_dir)
-    writes = not args.dry_run
-    return _project_command(project, writes=writes, run=lambda: _migrate_command(args, project))
-
-
-def _migrate_command(args, project) -> int:
     from cloudet.data.schema import MigrationError, migrate_project
 
     if not project.is_dir():
@@ -138,15 +131,8 @@ def build_cache_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_cache(argv: list[str]) -> int:
-    args = build_cache_parser().parse_args(argv)
+def run_cache(args) -> int:
     root = Path(args.project)
-    project = root
-    writes = True
-    return _project_command(project, writes=writes, run=lambda: _cache_command(args, root))
-
-
-def _cache_command(args, root) -> int:
     import time
 
     from cloudet.data.scan_projects import build_scan_caches
@@ -182,27 +168,11 @@ def _cache_command(args, root) -> int:
     return 1 if failed else 0
 
 
-def _convert_output_paths(inputs: list[Path], output: str | None) -> list[Path]:
-    if output is None:
-        return [p.with_suffix(".ply") for p in inputs]
-    out = Path(output)
-    if len(inputs) == 1 and out.suffix.lower() == ".ply":
-        return [out]
-    if out.suffix.lower() == ".ply":
-        raise ValueError("-o must be a directory when converting several inputs")
-    return [out / (p.stem + ".ply") for p in inputs]
+def run_convert(args) -> int:
+    from cloudet.data.cloud_conversion import conversion_output_paths, text_xyz_to_ply
 
-
-def _run_convert(argv: list[str]) -> int:
-    from cloudet.data.cloud_conversion import text_xyz_to_ply
-
-    args = build_convert_parser().parse_args(argv)
-    inputs = [Path(p) for p in args.inputs]
-    try:
-        outputs = _convert_output_paths(inputs, args.output)
-    except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+    inputs = [Path(path) for path in args.inputs]
+    outputs = conversion_output_paths(inputs, args.output)
     failed = 0
     for src, dst in zip(inputs, outputs):
         if dst.exists() and not args.force:

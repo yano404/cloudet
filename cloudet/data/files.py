@@ -15,6 +15,7 @@ from uuid import uuid4
 
 
 _reads = ContextVar("project_reads", default=None)
+_before_publish = ContextVar("before_project_publish", default=None)
 _held = local()
 
 
@@ -95,15 +96,30 @@ def read_json(path: str | Path, *, encoding: str = "utf-8-sig") -> Any:
     return json.loads(read_bytes(path).decode(encoding))
 
 
+@contextmanager
+def track_publications(before_replace: Callable[[Path, Path], None]):
+    """Record the intended bytes before an atomic replacement is made."""
+    token = _before_publish.set(before_replace)
+    try:
+        yield
+    finally:
+        _before_publish.reset(token)
+
+
 def publish_generation(staged: Iterable[tuple[Path, Path]], *, index: tuple[Path, Path] | None = None) -> None:
     """Publish staged siblings in order, replacing the generation's index last.
 
     The caller holds the writer lock if required and handles recovery if publication
     stops partway through. The index refers only to payloads already published.
     """
+    before_replace = _before_publish.get()
     for source, target in staged:
+        if before_replace is not None:
+            before_replace(source, target)
         os.replace(source, target)
     if index is not None:
+        if before_replace is not None:
+            before_replace(*index)
         os.replace(*index)
 
 
@@ -207,6 +223,9 @@ def project_writer(root: str | Path):
 @contextmanager
 def project_reader(root: str | Path):
     """Read a set of records without crossing a write publication."""
+    # The transaction module uses this lock to recover and publish its records.
+    from cloudet.data.project_updates import require_committed_update
+
     path = Path(root).resolve() / ".cloudet-write.lock"
     if path in getattr(_held, "paths", ()):
         yield
@@ -221,6 +240,7 @@ def project_reader(root: str | Path):
     try:
         acquired = lock.acquire(shared=True)
     except FileNotFoundError:
+        require_committed_update(path.parent)
         yield
         if path.exists():
             raise ValueError("the project changed while being read; read it again")
@@ -229,6 +249,7 @@ def project_reader(root: str | Path):
         raise ValueError("another process is writing the project")
     active.add(path)
     try:
+        require_committed_update(path.parent)
         yield
     finally:
         active.remove(path)

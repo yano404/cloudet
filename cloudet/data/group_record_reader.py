@@ -108,21 +108,25 @@ def _entities(fit) -> Iterable[tuple[str, str, int, dict]]:
                 yield kind, tok, int(entry.get(key, k)), entry
 
 
-def read_group(gdir: Path, gid: int, source: Path | None = None, *, editable: bool = False) -> GroupFiles:
+def read_group(gdir: Path, gid: int, source: Path | None = None, *, editable: bool = False,
+               infer_missing_id: bool = False) -> GroupFiles:
     """Group ``gid`` of folder ``gdir`` from ``source`` (default: its json); raises ValueError
-    (or OSError) with the reason when it is not readable. See the module docstring."""
+    (or OSError) with the reason when it is not readable. A legacy file being
+    preserved can take its group ID from its filename when the record omits it."""
     try:
-        return _read_group(Path(gdir), gid, source, editable)
+        return _read_group(Path(gdir), gid, source, editable, infer_missing_id)
     except (KeyError, TypeError, AttributeError, IndexError) as e:  # a document of unexpected shape
         raise ValueError(f"cannot be read ({type(e).__name__}: {e})") from e
 
 
-def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool) -> GroupFiles:
+def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool, infer_missing_id: bool) -> GroupFiles:
     source = Path(source) if source is not None else gdir / group_json_name(gid)
     raw = load_payload(source, GROUP)
     if not isinstance(raw, dict):
         raise ValueError("not a JSON object")
     doc = migrate_group_doc(raw)
+    if infer_missing_id and doc.get("files") != FILES_VERSION:
+        doc.setdefault("group_id", gid)
     try:
         if int(doc["group_id"]) != gid:
             raise ValueError

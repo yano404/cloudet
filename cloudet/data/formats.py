@@ -178,12 +178,12 @@ def load_payload(path: Path, kind: RecordFormat) -> dict:
     return payload
 
 
-def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=()) -> Path:
+def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(), attachments=None) -> Path:
     original_version = doc.get("version", kind.version)
     convert = kind.legacy.get(original_version)
     if convert is None:
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
-    return write_record(path, kind, convert(doc), root=root, inputs=inputs)
+    return write_record(path, kind, convert(doc), root=root, inputs=inputs, attachments=attachments)
 
 
 def cache_document(name: str, version: int, data: dict) -> dict:

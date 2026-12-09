@@ -379,10 +379,15 @@ def recover_previous(root: str | Path) -> None:
 
 def recover_registration_on_open(root: str | Path, *, editable: bool) -> None:
     """Recover a stopped publication when the opener holds editing rights."""
-    if not editable:
-        return
-    from cloudet.data.project_updates import recover_project_update
+    from cloudet.data.project_updates import (
+        InterruptedProjectUpdate, recover_project_update, require_committed_update,
+    )
 
+    if not editable:
+        require_committed_update(root)
+        if pending_previous(root):
+            raise InterruptedProjectUpdate("A solution save was interrupted. Open the project for editing to recover it.")
+        return
     recover_project_update(root)
     if pending_previous(root):
         with registration_writer(root):

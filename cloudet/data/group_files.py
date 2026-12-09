@@ -412,8 +412,12 @@ def _on_disk(gdir: Path, writers: Mapping[int, GroupWriter], deleting: set[int])
     return out
 
 
-def _group_attachments(folder: Path, group_id: int):
-    group = read_group(folder, group_id)
+def group_record_attachments(path: Path) -> list[Path]:
+    """Find the legacy point and index files referred to by the group record."""
+    name = parse_name(path.name)
+    if name is None or name.role != "json":
+        raise ValueError(f"{path.name}: not a group record")
+    group = read_group(path.parent, name.gid, infer_missing_id=True)
     return [file for file in (group.ply, group.indices, *group.inliers.values()) if file is not None]
 
 
@@ -450,8 +454,8 @@ def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
         return
     try:
         for group_id in sorted(set(writers) | deleting):
-            preserve_legacy_record(gdir / group_json_name(group_id), GROUP,
-                                   attachments=lambda: _group_attachments(gdir, group_id))
+            path = gdir / group_json_name(group_id)
+            preserve_legacy_record(path, GROUP, attachments=lambda: group_record_attachments(path))
         publish_generation((w.tmp_json, gdir / group_json_name(gid)) for gid, w in writers.items())
         publish_generation((gdir / group_json_name(gid), gdir / file_name(gid, folder.next_gen(gid), "deleted"))
                            for gid in sorted(deleting))

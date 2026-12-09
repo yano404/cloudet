@@ -9,7 +9,6 @@ from pathlib import Path
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
-from cloudet.cli_project import (_project_command)
 
 
 def build_photogrammetry_parser() -> argparse.ArgumentParser:
@@ -36,14 +35,8 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_photogrammetry(argv: list[str]) -> int:
-    args = build_photogrammetry_parser().parse_args(argv)
+def run_photogrammetry(args) -> int:
     project = Path(args.project_dir)
-    writes = args.action != "compare-centres" or bool(args.json and Path(args.json).resolve().is_relative_to(project.resolve()))
-    return _project_command(project, writes=writes, run=lambda: _photogrammetry_command(args, project))
-
-
-def _photogrammetry_command(args, project) -> int:
     from cloudet.data.store import load_settings
     from cloudet.data.photogrammetry import (
         PhotoSet,

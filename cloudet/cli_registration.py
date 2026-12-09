@@ -11,7 +11,6 @@ from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
-from cloudet.cli_project import (_project_command)
 
 
 def build_register_parser() -> argparse.ArgumentParser:
@@ -89,10 +88,8 @@ def build_register_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_check_overlap(argv: list[str]) -> int:
+def build_check_overlap_parser() -> argparse.ArgumentParser:
     """Surface differences where two registered scans overlap (read only)."""
-
-    from cloudet.register.overlap_analysis import check_overlap, write_overlap
 
     p = argparse.ArgumentParser(
         prog="cloudet check-overlap",
@@ -103,7 +100,12 @@ def _run_check_overlap(argv: list[str]) -> int:
     p.add_argument("--pair", nargs=2, action="append", default=[], metavar=("A", "B"), help="a pair of scan ids")
     p.add_argument("--all-edges", action="store_true", help="every saved ICP edge (accepted or not)")
     p.add_argument("--out", required=True, metavar="DIR", help="json and csv per pair, summary.md")
-    args = p.parse_args(argv)
+    return p
+
+
+def run_check_overlap(args) -> int:
+    from cloudet.register.overlap_analysis import check_overlap, write_overlap
+
     root = Path(args.project_dir)
     pairs = [tuple(x) for x in args.pair]
     edge_info = {}
@@ -142,15 +144,8 @@ def _run_check_overlap(argv: list[str]) -> int:
     return 0
 
 
-def _run_register(argv: list[str]) -> int:
-    args = build_register_parser().parse_args(argv)
+def run_register(args) -> int:
     project = Path(args.project_dir)
-    report_only = args.report and not (args.adjust_only or args.force or args.check or args.restore_previous)
-    writes = not report_only or Path(args.report).resolve().is_relative_to(project.resolve())
-    return _project_command(project, writes=writes, run=lambda: _register_command(args, project))
-
-
-def _register_command(args, project) -> int:
     import numpy as np
 
     from cloudet.data.store import load_settings
@@ -335,14 +330,8 @@ def build_edge_exclusions_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _run_edge_exclusions(argv: list[str]) -> int:
-    args = build_edge_exclusions_parser().parse_args(argv)
+def run_edge_exclusions(args) -> int:
     project = Path(args.project_dir)
-    writes = args.action != "list"
-    return _project_command(project, writes=writes, run=lambda: _edge_exclusions_command(args, project))
-
-
-def _edge_exclusions_command(args, project) -> int:
     from datetime import date as _date
 
     from cloudet.data.overlap_exclusions import (

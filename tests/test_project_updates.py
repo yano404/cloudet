@@ -7,8 +7,9 @@ import sys
 import pytest
 
 from cloudet.cli import main
+from cloudet.data.files import project_reader, write_atomic
 from cloudet.data.presence import ProjectPresence, project_cli_writer
-from cloudet.data.project_updates import project_update, recover_project_update
+from cloudet.data.project_updates import InterruptedProjectUpdate, project_update, recover_project_update
 
 
 def test_rollback_restores_the_prior_records(tmp_path):
@@ -17,29 +18,50 @@ def test_rollback_restores_the_prior_records(tmp_path):
     scans.write_bytes(b"prior scans")
     with pytest.raises(OSError, match="interrupted"):
         with project_update(tmp_path, (scans, markers)):
-            scans.write_bytes(b"new scans")
-            markers.write_bytes(b"new markers")
+            write_atomic(scans, lambda handle: handle.write(b"new scans"))
+            write_atomic(markers, lambda handle: handle.write(b"new markers"))
             raise OSError("interrupted")
     assert (scans.read_bytes(), markers.exists()) == (b"prior scans", False)
 
 
-def test_reopens_after_a_stopped_update(tmp_path):
+def stop_update(tmp_path):
     scans = tmp_path / "scans.json"
     scans.write_bytes(b"prior scans")
     writer = """
 from pathlib import Path
+from cloudet.data.files import write_atomic
 from cloudet.data.project_updates import project_update
 import os, sys
 root = Path(sys.argv[1])
 scans = root / "scans.json"
 with project_update(root, (scans,)):
-    scans.write_bytes(b"new scans")
+    write_atomic(scans, lambda handle: handle.write(b"new scans"))
     os._exit(23)
 """
     result = subprocess.run([sys.executable, "-B", "-c", writer, str(tmp_path)], check=False)
     assert result.returncode == 23
+    return scans
+
+
+def test_reopens_after_a_stopped_update(tmp_path):
+    scans = stop_update(tmp_path)
     recover_project_update(tmp_path)
     assert scans.read_bytes() == b"prior scans"
+
+
+def test_reader_refuses_an_interrupted_update(tmp_path):
+    stop_update(tmp_path)
+    with pytest.raises(InterruptedProjectUpdate, match="interrupted"):
+        with project_reader(tmp_path):
+            pytest.fail("opened incomplete records")
+
+
+def test_recovery_keeps_an_unrelated_write(tmp_path):
+    scans = stop_update(tmp_path)
+    scans.write_bytes(b"somebody else's data")
+    with pytest.raises(InterruptedProjectUpdate, match="Nothing was restored"):
+        recover_project_update(tmp_path)
+    assert scans.read_bytes() == b"somebody else's data"
 
 
 def test_cli_cannot_write_while_a_window_is_editable(tmp_path, capsys):
@@ -60,3 +82,50 @@ def test_window_opens_read_only_during_a_cli_write(tmp_path):
         assert presence.read_only
         presence.close()
     assert len(warnings) == 1
+
+
+
+def test_faces_cannot_rename_in_an_open_project(tmp_path, capsys):
+    presence = ProjectPresence()
+    presence.open(tmp_path, lambda text: pytest.fail(text))
+    try:
+        assert main(["faces", str(tmp_path), "rename", "a", "b"]) == 1
+    finally:
+        presence.close()
+    assert "open for editing" in capsys.readouterr().err
+
+
+def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
+    from cloudet.data.scans import ScanSet, save_scans
+
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.mkdir()
+    destination.mkdir()
+    save_scans(destination, ScanSet())
+    presence = ProjectPresence()
+    presence.open(destination, lambda text: pytest.fail(text))
+    try:
+        assert main(["faces", str(source), "recipe", "-o", str(destination / "recipe.json")]) == 1
+    finally:
+        presence.close()
+    assert "open for editing" in capsys.readouterr().err
+
+
+def test_read_only_window_reports_the_interrupted_update(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from cloudet.app2.window import NewWindow
+
+    stop_update(tmp_path)
+    app = QApplication.instance() or QApplication([])
+    presence = ProjectPresence()
+    presence.open(tmp_path, lambda text: pytest.fail(text))
+    monkeypatch.setattr(NewWindow, "_warn_project_open", lambda *_: None)
+    window = NewWindow(tmp_path)
+    try:
+        assert "A project update was interrupted" in window.statusBar().currentMessage()
+        assert window.project_root is None
+    finally:
+        window.close()
+        presence.close()
+        app.processEvents()

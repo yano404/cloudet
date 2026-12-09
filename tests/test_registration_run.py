@@ -1055,3 +1055,34 @@ def _cones_project(project, tmp_path):
                           face_xyz=(5, 5, 5), offset_n=500, offset_sigma_mm=0.002)
     save_markers(root, MarkerSet([Observation("a", "OLD", (0, 0, 0)), sticker], sigma_mm=0.03))
     return root, sticker
+
+
+def test_compute_replaces_a_damaged_overlap(project, tmp_path):
+    import shutil
+
+    root = tmp_path / "project"
+    shutil.copytree(project[0], root)
+    folder = root / "registration" / "edges"
+    cached = folder / "a__b.npz"
+    cached.write_bytes(b"invalid")
+    result = compute_edges(root, PARAMS)
+    assert result.records[("a", "b")].result is not None
+    assert load_edges(root).records[("a", "b")].result is not None
+
+
+def test_restore_recovers_the_check_for_the_previous_solution(tmp_path):
+    from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
+    from cloudet.data.registration_files import covariance_path
+    from cloudet.register.loo import leave_one_out_path, load_leave_one_out
+    from cloudet.register.results import restore_previous, use_kept
+
+    for name, identity in (("", "earlier"), ("kept", "later")):
+        store_payload(transforms_path(tmp_path, name), TRANSFORMS,
+                      {"adjustment_id": identity, "transforms": {}}, root=tmp_path)
+        np.savez(covariance_path(tmp_path, name), adjustment_id=identity)
+        store_payload(leave_one_out_path(tmp_path, name), CHECK,
+                      {"version": 1, "adjustment_id": identity}, root=tmp_path)
+    selected = use_kept(tmp_path, "kept")
+    assert load_leave_one_out(tmp_path, selected)["adjustment_id"] == "later"
+    restored = restore_previous(tmp_path)
+    assert load_leave_one_out(tmp_path, restored)["adjustment_id"] == "earlier"

@@ -57,3 +57,25 @@ def test_imports_cones_with_a_previous_position_name(tmp_path):
     scan = load_scans(tmp_path).get("scan_1")
     (cone,) = load_markers(tmp_path).observations
     assert cone.position_id == scan.position_id and scan.position_id
+
+
+
+def test_migration_keeps_the_old_group_attachments(tmp_path):
+    from cloudet.cli import main
+
+    root = tmp_path / "project"
+    points = np.array([[0., 0., 1.], [0., 1., 1.], [1., 0., 1.]])
+    indices = np.array([5, 8, 10])
+    path = save_group(root, 0, "plane", points, indices, None, None)
+    old = read_project_json(path)
+    old["fit"] = {"planes": [{"abcd": [0., 0., 1., -1.]}]}
+    path.write_text(json.dumps(old))
+    assert main(["migrate", str(root)]) == 0
+    save_group(root, 0, "plane", points + 10, indices + 10, None, None)
+
+    backup, = path.parent.glob("group_000.v*.bak.json")
+    restored = tmp_path / "restored" / "groups"
+    restore_record_backup(backup, restored / path.name)
+    group = read_group(restored, 0)
+    np.testing.assert_array_equal(read_ply_xyz(group.ply), points)
+    np.testing.assert_array_equal(np.load(group.indices), indices)
