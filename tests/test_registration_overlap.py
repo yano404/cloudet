@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.register.overlap import check_overlap_points, section, write_overlap
+from cloudet.register.overlap_analysis import check_overlap_points, section, write_overlap
 from cloudet.core.pose_uncertainty import PoseCovariance
 
 

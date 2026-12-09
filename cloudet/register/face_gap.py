@@ -380,7 +380,7 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
 
 def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) -> np.ndarray:
     """Whether each point's local surface (its 10 mm voxel and neighbours, as overlap.py) faces as n."""
-    from cloudet.register.overlap import local_planes, voxel_key
+    from cloudet.register.overlap_analysis import local_planes, voxel_key
 
     if not len(pts):
         return np.zeros(0, dtype=bool)

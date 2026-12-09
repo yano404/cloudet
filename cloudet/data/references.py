@@ -223,6 +223,13 @@ def _norm(h: str) -> str:
     return h.split("[")[0].split("(")[0].strip("_")
 
 
+def reference_columns(header: list[str]) -> dict[str, int | None]:
+    """Map reference point fields to column indices in a table header."""
+    normalized = [_norm(label) for label in header]
+    return {key: next((index for index, label in enumerate(normalized) if label in names), None)
+            for key, names in _HEAD.items()}
+
+
 def _num(s: str) -> float:
     v = float(s)
     if not math.isfinite(v):
@@ -252,8 +259,7 @@ def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "",
     rows = [r for r in rows if any(c.strip() for c in r)]
     if not rows:
         return References(), [RowCheck(1, "error", "the table is empty")]
-    head = [_norm(h) for h in rows[0]]
-    col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in _HEAD.items()}
+    col = reference_columns(rows[0])
     checks = []
     for need in ("name", "x", "y", "z"):
         if col[need] is None:

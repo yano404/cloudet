@@ -1,16 +1,4 @@
-"""The photogrammetry points as a table to read, type and correct (layout design R1a / R1b's Photogrammetry tab): one
-row per point (name · X · Y · Z · σX · σY · σZ · use · note), checked row by row, saved to
-``registration/photogrammetry.json`` (the file ``cloudet photogrammetry import`` writes; the adjustment reads).
-
-* :func:`read_points_text`: a file read as ``cloudet photogrammetry import`` reads it (its format and its names
-  twice refuse the whole file, as there); :func:`import_notes`: what is said of the points read (their count and σ,
-  two names for one point).
-* :func:`point_rows` / :func:`check_rows` / :func:`apply_rows`: the table's rows, their checks, and the points they
-  make. A row not changed keeps its point as it is (its covariance too); one typed or changed is recorded in the
-  file's ``edits`` (when, the value before), as the reference points' and the objects' are.
-* :func:`save_point_table`: written only over the file the table was read from (:func:`file_digest`): one saved
-  meanwhile (another window, the CLI) is not overwritten.
-"""
+"""Validate edits to photogrammetry points and record changes to the saved observations."""
 
 from __future__ import annotations
 
@@ -26,7 +14,6 @@ from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photogrammetry import (
     PhotoPoint,
     PhotoSet,
-    describe_photogrammetry,
     parse_photogrammetry_text,
     photogrammetry_path,
     photogrammetry_warnings,
@@ -34,7 +21,7 @@ from cloudet.data.photogrammetry import (
 )
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "file_digest",
-           "import_notes", "load_point_edits", "point_rows", "read_points_text", "save_point_table"]
+           "load_point_edits", "point_rows", "read_points_text", "save_point_table"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
 
@@ -71,11 +58,6 @@ def read_points_text(text: str, *, units: str = "mm") -> list[PhotoPoint]:
     points = parse_photogrammetry_text(text, units=units)
     PhotoSet(points)  # a name twice: refused
     return points
-
-
-def import_notes(points: list[PhotoPoint], *, units: str, default_sigma_mm: float | None) -> list[str]:
-    """Report the imported points' count, uncertainties and duplicate coordinates."""
-    return describe_photogrammetry(points, units=units, default_sigma_mm=default_sigma_mm)
 
 
 def _text(v: float) -> str:

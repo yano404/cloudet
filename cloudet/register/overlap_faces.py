@@ -36,7 +36,7 @@ from cloudet.register.constants import (
 )
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
 from cloudet.core.se3 import transform_rows
-from cloudet.register.overlap import voxel_key
+from cloudet.register.overlap_analysis import voxel_key
 from cloudet.data.formats import load_cache
 
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "face_hint",

@@ -89,7 +89,7 @@ def _set_cone(root, scan: str, name: str, *, use, note) -> str:
 def _set_sticker(root, scan: str, name: str, *, use, note, only_unused: bool = False) -> str:
     with project_writer(root):
         from cloudet.data.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path
-        from cloudet.mark.scan_projects import write_markers
+        from cloudet.data.markers import save_markers
 
         path = markers_path(root)
         before = _file_digest(path)
@@ -108,5 +108,5 @@ def _set_sticker(root, scan: str, name: str, *, use, note, only_unused: bool = F
         obs[i] = replace(o, use=o.use if use is None else bool(use), note=o.note if note is None else note)
         if _file_digest(path) != before:
             raise ChangedMeanwhile("markers.json changed while it was read (saved from another window?): nothing written")
-        write_markers(root, MarkerSet(obs, sigma_mm=ms.sigma_mm))
+        save_markers(root, MarkerSet(obs, sigma_mm=ms.sigma_mm))
         return f"sticker {name} in {scan}: " + ("note saved" if use is None else ("used" if use else "left out"))

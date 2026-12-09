@@ -206,7 +206,7 @@ def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
 
 def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_was(window):
     from cloudet.app2.table_dialog import TableDialog
-    from cloudet.data.photo_table import load_point_edits
+    from cloudet.data.photo_edits import load_point_edits
     from cloudet.data.photogrammetry import load_photogrammetry
 
     w = window

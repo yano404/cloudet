@@ -123,7 +123,7 @@ def _radial_surface(X, p, a, *, cell_mm: float = CYLINDER_NORMAL_CELL_MM,
                     max_deg: float = CYLINDER_NORMAL_TOLERANCE_DEG, max_rms_mm: float = CYLINDER_NORMAL_RMS_MM):
     """Whether each point's 10 mm cell is planar and faces out from the axis (p, a) within ``max_deg``: the
     cylinder's own points, not a wall or flange it meets (a plane's band keeps its points the same way)."""
-    from cloudet.register.overlap import voxel_key
+    from cloudet.register.overlap_analysis import voxel_key
     from cloudet.register.overlap_faces import cell_planes
 
     if not len(X):
@@ -226,7 +226,7 @@ class FaceD:
     the face's normal as found (a cylinder: + outside) — the source's side, as the Review's d of the source."""
 
     def __init__(self, src, tgt, icp, found, k_all):
-        from cloudet.register.overlap import voxel_key
+        from cloudet.register.overlap_analysis import voxel_key
 
         f = found.faces[k_all]
         on = found.points[found.labels == k_all]

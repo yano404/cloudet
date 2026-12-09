@@ -3,7 +3,6 @@
 GUI-independent (the Registration panel and ``cloudet register`` call these). This module gathers
 the public names of the modules that do the work, by role:
 
-* :mod:`cloudet.data.registration_files`: where the files are; the saved adjustment read back;
 * :mod:`cloudet.register.overlaps`: ICP edges, computed and cached;
 * :mod:`cloudet.register.adjustment_inputs`: what an adjustment is computed from;
 * :mod:`cloudet.register.results`: adjusting, saving, the previous adjustment;
@@ -28,16 +27,6 @@ Transforms map exported coordinates into the common frame: ``x_registered = T @ 
 from __future__ import annotations
 
 from cloudet.register.adjust import UndeterminedScans
-from cloudet.data.registration_files import (
-    TRANSFORMS_VERSION,
-    registration_dir,
-    edges_dir,
-    transforms_path,
-    covariance_path,
-    perfect_photogrammetry_path,
-    load_registration,
-    load_transforms,
-)
 from cloudet.register.overlaps import (
     EDGES_VERSION,
     EDGE_KEYS,
@@ -92,14 +81,6 @@ from cloudet.register.loo import (
 
 __all__ = [
     "UndeterminedScans",
-    "TRANSFORMS_VERSION",
-    "registration_dir",
-    "edges_dir",
-    "transforms_path",
-    "covariance_path",
-    "perfect_photogrammetry_path",
-    "load_registration",
-    "load_transforms",
     "EDGES_VERSION",
     "EDGE_KEYS",
     "Progress",

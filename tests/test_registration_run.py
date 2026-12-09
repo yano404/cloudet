@@ -81,7 +81,8 @@ pytest.importorskip("open3d")
 
 from cloudet.register import overlaps as edges_mod  # noqa: E402
 from cloudet.register import run as run_mod  # noqa: E402
-from cloudet.register.run import adjust_project, compute_edges, load_edges, load_registration
+from cloudet.data.registration_files import load_registration
+from cloudet.register.run import adjust_project, compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
 from support import read_project_json
 
@@ -501,7 +502,8 @@ def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path)
 
 
 def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
-    from cloudet.register.run import load_registration, save_registration
+    from cloudet.data.registration_files import load_registration
+    from cloudet.register.run import save_registration
 
     root = _with_stickers(project, tmp_path)
     main_res = adjust_project(root, PARAMS, project[1])

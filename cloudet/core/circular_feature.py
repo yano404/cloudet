@@ -169,7 +169,7 @@ def _occupancy(d: np.ndarray, ang: np.ndarray, r0: float, r1: float, n_ang: int 
     return float(np.unique(a * n_rad + r).size) / (n_ang * n_rad)
 
 
-def _ring_plane(uvh: np.ndarray, center, r_in: float, r_out: float):
+def fit_ring_plane(uvh: np.ndarray, center, r_in: float, r_out: float):
     """Robust LSQ plane ``h = a u + b v + c`` on the datum ring."""
     d = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
     ring = uvh[(d >= r_in) & (d <= r_out)]
@@ -228,7 +228,7 @@ def _plateau_search(u, v, feat, c0, R, half, step):
 
 
 def _classify(uvh, center, R, p: CircularFeatureParams):
-    rp = _ring_plane(uvh, center, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
+    rp = fit_ring_plane(uvh, center, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
     if rp is None:
         return None
     co = rp[0]

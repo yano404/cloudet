@@ -11,11 +11,14 @@ from __future__ import annotations
 import itertools
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 
-from cloudet.data.markers import MarkerSet
-from cloudet.data.scans import ScanSet
+from cloudet.data.cone_sources import is_polyworks_cones, source_file
+from cloudet.data.markers import STICKER_CLASS, MarkerSet, load_markers
+from cloudet.data.scans import ScanSet, known_scan_ids, load_scans
 
 __all__ = [
     "Issue",
@@ -266,3 +269,32 @@ def check_markers(
                 )
             )
     return out
+
+
+def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str], list[str]]:
+    """``(errors, warnings)`` for replacing the hand-entered observations by ``manual``.
+
+    Errors: class ``sticker`` (stickers come from the fitted circles), a scan
+    not in ``scans.json``, a scan observing one marker twice (also against
+    its stickers). Warnings: a hand-entered marker whose scans disagree by
+    more than 1 mm (check the name, scan id and coordinate frame).
+    """
+    scans = load_scans(root)
+    known = set(known_scan_ids(scans))
+    errors, warnings = [], []
+    position_ids = {p.id for p in scans.positions} if scans is not None else set()
+    for o in manual:
+        if o.kind == STICKER_CLASS:
+            errors.append(f"{o.scan}/{o.marker}: class 'sticker' comes from the fitted circles; use another class")
+        retained_file = o.kind == "cone" and is_polyworks_cones(source_file(o.source))
+        if o.scan not in known and o.position_id not in position_ids and not retained_file:
+            errors.append(f"{o.scan}/{o.marker}: scan {o.scan!r} is not in scans.json")
+    stickers = [o for o in (load_markers(root) or MarkerSet()).observations if o.kind == STICKER_CLASS]
+    combined = MarkerSet(list(manual) + stickers)
+    names = {o.marker for o in manual}
+    for issue in check_markers(combined, scans):
+        if issue.code == "duplicate_observation" and issue.marker in names:
+            errors.append(issue.message)
+        elif issue.code == "marker_disagreement" and issue.marker in names:
+            warnings.append(issue.message)
+    return errors, warnings

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.core.pipeline import _convex_hull_2d
+from cloudet.core.residual_maps import _convex_hull_2d
 
 
 def _reference(xy):

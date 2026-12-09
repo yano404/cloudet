@@ -1,4 +1,4 @@
-"""Defaults and limits used by this package."""
+"""Default settings for Mark, Register, and Measure."""
 
 # Maximum photogrammetry-to-sticker match distance (mm).
 PHOTO_MATCH_MM = 2.0

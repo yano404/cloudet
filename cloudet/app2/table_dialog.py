@@ -220,7 +220,7 @@ class TableDialog(QDialog):
 
     def load(self) -> None:
         """Both files read again (what Save compares with)."""
-        from cloudet.data.photo_table import file_digest, point_rows
+        from cloudet.data.photo_edits import file_digest, point_rows
         from cloudet.register.reference_points import load_reference_points, observation_rows
         from cloudet.data.photogrammetry import load_photogrammetry
 
@@ -242,7 +242,7 @@ class TableDialog(QDialog):
 
     def _reload_photo(self) -> None:
         """The photogrammetry tab from the file as it is now (after its save), the other tabs as they are."""
-        from cloudet.data.photo_table import file_digest, point_rows
+        from cloudet.data.photo_edits import file_digest, point_rows
         from cloudet.data.photogrammetry import load_photogrammetry
 
         self.photo_digest = file_digest(self.inputs.root)
@@ -269,11 +269,11 @@ class TableDialog(QDialog):
         return self.photo if kind == "photogrammetry" else self.cones
 
     def recheck(self) -> None:
-        from cloudet.data import photo_table
+        from cloudet.data.photo_edits import check_rows as check_photo_rows
         from cloudet.register.reference_points import check_rows
 
         params = self.inputs.params()
-        self.photo_points, pchecks = photo_table.check_rows(
+        self.photo_points, pchecks = check_photo_rows(
             self.photo.rows(), default_sigma_mm=params.photogrammetry_sigma_mm,
             file_sigma_mm=None if self.photo_base is None else self.photo_base.sigma_mm)
         self.cones_parsed, cchecks = check_rows(self.cones.rows(), self.inputs.scan_ids(), world=self.world,
@@ -313,7 +313,7 @@ class TableDialog(QDialog):
     def add_text(self, kind: str, text: str, *, source: str) -> str:
         """Rows of pasted text or a file put in the tab (checked there; nothing saved yet)."""
         if kind == "photogrammetry":
-            from cloudet.data.photo_table import point_rows, read_points_text
+            from cloudet.data.photo_edits import point_rows, read_points_text
             from cloudet.data.photogrammetry import PhotoSet
 
             pts = read_points_text(text, units=self.inputs.params().photogrammetry_units)
@@ -371,7 +371,7 @@ class TableDialog(QDialog):
     # ------------------------------------------------------------------ save
 
     def _changed(self) -> dict:
-        from cloudet.data.photo_table import point_rows
+        from cloudet.data.photo_edits import point_rows
 
         def same(rows, loaded, keys):
             return [{k: r.get(k, "") for k in keys} for r in rows] == [{k: str(r.get(k, "")) for k in keys}
@@ -405,7 +405,7 @@ class TableDialog(QDialog):
                 said.append(self.inputs.save_cones(self.state, self.world, self.cones.rows(), self.cones_parsed))
             except UserError as e:
                 if said:  # the photogrammetry is saved: its tab now shows the file as written
-                    from cloudet.register.reference_points import ChangedMeanwhile
+                    from cloudet.data.markers import ChangedMeanwhile
 
                     if isinstance(e.__cause__, ChangedMeanwhile):
                         self.load()  # the cones changed meanwhile: read again (the edit is made again)

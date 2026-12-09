@@ -1,4 +1,4 @@
-"""Residual u–v map helpers used by the Qt residual QC dock.
+"""Grid maps of signed plane and cylinder residuals.
 
 Bins signed plane residuals onto an in-plane (u, v) grid aligned to the
 face's minimum-area bounding rectangle. Also bins cylinder radial

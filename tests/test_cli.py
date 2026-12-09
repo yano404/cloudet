@@ -130,7 +130,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
     from cloudet.data.store import load_settings
     from cloudet.data.scans import Scan, ScanSet
-    from cloudet.mark.scan_projects import resolve_cloud_path
+    from cloudet.data.scans import resolve_cloud_path
     from cloudet.data.layout import scan_dir
     from cloudet.data.scans import save_scans
 
@@ -152,7 +152,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
                                 max_points=int(v.display_max_points),
                                 backend=v.display_downsample_backend) is not None
         assert load_voxel_grid(d, pts, cloud, cell) is not None
-    import cloudet.mark.scan_projects as multiscan
+    import cloudet.data.scan_projects as multiscan
 
     real_read = multiscan.read_ply_xyz
     multiscan.read_ply_xyz = lambda *a, **k: (_ for _ in ()).throw(AssertionError("read the PLY"))

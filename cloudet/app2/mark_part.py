@@ -24,7 +24,7 @@ from cloudet.data.group_files import scan_group_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.registration_files import load_registration
 from cloudet.data.markers import markers_path
-from cloudet.mark.scan_projects import sticker_table
+from cloudet.mark.sticker_table import sticker_table
 from cloudet.mark.sticker_export import pending_export_message, pending_scans, save_pending_scans
 from cloudet.data.scans import ScanSet, load_scans
 from cloudet.ui.app_common import AppCommonMixin, InputGate

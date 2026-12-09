@@ -52,7 +52,7 @@ def test_list_dir_and_glob_skip_junk(tmp_path):
 
 
 def test_adding_scans_from_a_folder_skips_appledouble_clouds(tmp_path):
-    from cloudet.mark.scan_projects import ply_files_in
+    from cloudet.data.scan_projects import ply_files_in
 
     xyz = np.zeros((3, 3), dtype=np.float32)
     for k in (1, 2, 10):
@@ -108,7 +108,7 @@ def test_store_listings_ignore_junk(tmp_path):
 
 
 def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
-    from cloudet.mark.scan_projects import import_single_project
+    from cloudet.data.scan_projects import import_single_project
 
     src = tmp_path / "single"
     (src / "groups").mkdir(parents=True)

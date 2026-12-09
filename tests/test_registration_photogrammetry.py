@@ -499,7 +499,8 @@ from dataclasses import replace  # noqa: E402
 from cloudet.data.store import RegistrationParams  # noqa: E402
 from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.register.photo_matching import match_project  # noqa: E402
-from cloudet.register.run import EdgeSet, adjust_project, load_registration  # noqa: E402
+from cloudet.data.registration_files import load_registration# noqa: E402
+from cloudet.register.run import EdgeSet, adjust_project# noqa: E402
 from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 

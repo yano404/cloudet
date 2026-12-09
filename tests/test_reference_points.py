@@ -22,10 +22,10 @@ from cloudet.register.reference_points import (
     world_rows,
 )
 from cloudet.data.references import RefObservation, RefPoint, References, World, import_table, load_references
-from cloudet.measure.object_tree import objects_tree
+from cloudet.register.object_tree import objects_tree
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.mark.scan_projects import export_markers, sticker_table
+from cloudet.mark.sticker_table import export_markers, sticker_table
 from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity
 from cloudet.data.scans import save_scans
 
@@ -214,7 +214,7 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
 def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registration(tmp_path):
     """Review: the observations of a disabled scan are known (scans.json), kept by an import, and an import adds
     or replaces, never removes; a row that did not pass the checks is refused, never read as deleted."""
-    from cloudet.mark.scan_projects import known_scan_ids
+    from cloudet.data.scans import known_scan_ids
     from cloudet.data.scans import load_scans
 
     root = _project(tmp_path, CONES)
@@ -263,7 +263,7 @@ def test_reimporting_a_file_keeps_its_rows_source_and_a_sigma_changed_in_mark_is
 def test_a_save_stopped_between_the_two_files_keeps_the_hand_edits_and_says_so(tmp_path, monkeypatch):
     """Review: references.json is written first with its commit record; a save that stops before markers.json
     shows the values being saved (edits kept, not passed off as Mark's), and saving again finishes it."""
-    import cloudet.mark.scan_projects as ms
+    import cloudet.data.markers as ms
 
     root = _project(tmp_path, CONES)
     st = load_reference_points(root)
@@ -275,7 +275,7 @@ def test_a_save_stopped_between_the_two_files_keeps_the_hand_edits_and_says_so(t
     def fail(*_a, **_k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(ms, "write_markers", fail)
+    monkeypatch.setattr(ms, "save_markers", fail)
     with pytest.raises(OSError):
         save_reference_points(root, new)
     monkeypatch.undo()

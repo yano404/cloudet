@@ -11,7 +11,7 @@ from cloudet.core.array_backend import (
     resolve_compute_backend,
 )
 from cloudet.core.neighbors import display_indices, resolve_display_backend, voxel_downsample_indices
-from cloudet.core.pipeline import residual_uv_map
+from cloudet.core.residual_maps import residual_uv_map
 from cloudet.core.plane import Plane, robust_fit_plane, run_ransac
 
 try:

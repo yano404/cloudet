@@ -16,7 +16,7 @@ def load_pose_covariance(
     """Load ``registration/covariance.npz`` (and transforms if not given).
 
     When ``transforms`` is omitted, reads ``registration/transforms.json`` via
-    :func:`cloudet.register.run.load_transforms`.
+    :func:`cloudet.data.registration_files.load_transforms`.
     """
     root = Path(root)
     path = covariance_path(root)

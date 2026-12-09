@@ -40,11 +40,12 @@ from cloudet.data.references import (
     RowCheck,
     import_table,
     load_references,
+    reference_columns,
     save_references,
 )
 
-__all__ = ["ChangedMeanwhile", "OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
-           "load_reference_points", "manual_digest", "observation_rows", "parse_rows", "save_reference_points", "point_sigma_text",
+__all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
+           "load_reference_points", "observation_rows", "parse_rows", "save_reference_points", "point_sigma_text",
            "world_rows"]
 
 OBS_COLUMNS = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
@@ -185,15 +186,12 @@ def parse_rows(text: str, *, source: str = "pasted") -> tuple[list[dict], bool]:
     (as :func:`import_table` reads them); without, they are taken in the table's order (scan, id, x, y, z, σ, use,
     class, note). Nothing is checked here (:func:`check_rows`). ``source``: each row's source (``file`` makes
     ``file:<line>``)."""
-    from cloudet.data.references import _HEAD, _norm
-
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if not lines:
         return [], True
     delim = "\t" if "\t" in lines[0] else ","
     table = list(csv.reader(lines, delimiter=delim))
-    head = [_norm(h) for h in table[0]]
-    col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in _HEAD.items()}
+    col = reference_columns(table[0])
     has_head = col["x"] is not None and col["y"] is not None
     if has_head:
         body, first = table[1:], 2
@@ -377,7 +375,8 @@ def save_reference_points(root: str | Path, refs: References, *, based_on: str |
     :class:`ChangedMeanwhile`, nothing written: what that writer added is not dropped."""
     with project_writer(root):
         from cloudet.data.markers import MarkerSet, Observation, load_markers
-        from cloudet.mark.scan_projects import check_manual_markers, write_markers
+        from cloudet.data.marker_checks import check_manual_markers
+        from cloudet.data.markers import save_markers
 
         manual, problems = [], []
         for p in refs.points:
@@ -401,6 +400,6 @@ def save_reference_points(root: str | Path, refs: References, *, based_on: str |
                                    "another window?): nothing was written; read them again and make the change again")
         # the commit record first (references.json), then markers.json: see the module's docstring
         rpath = save_references(root, replace(refs, sync={"before": before, "after": manual_digest(manual)}))
-        mpath = write_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))
+        mpath = save_markers(root, MarkerSet(manual + stickers, sigma_mm=ms.sigma_mm))
         return mpath, rpath
 

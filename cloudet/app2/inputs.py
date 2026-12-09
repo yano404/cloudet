@@ -27,7 +27,7 @@ class Inputs:
         return self.win.settings.registration
 
     def scan_ids(self) -> list[str]:
-        from cloudet.mark.scan_projects import known_scan_ids
+        from cloudet.data.scans import known_scan_ids
 
         return known_scan_ids(self.win.scans)
 
@@ -46,7 +46,7 @@ class Inputs:
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
         self.win.require_editable()
-        from cloudet.data.photo_table import apply_rows, save_point_table
+        from cloudet.data.photo_edits import apply_rows, save_point_table
 
         pts, edits = apply_rows(base, rows, points)
         try:
@@ -217,7 +217,8 @@ class Inputs:
         name twice refuse the file; the count, σ and duplicate coordinates are reported),
         then written as that command writes it: the same registration/photogrammetry.json."""
         self.win.require_editable()
-        from cloudet.data.photo_table import file_digest, import_notes, read_points_text
+        from cloudet.data.photo_edits import file_digest, read_points_text
+        from cloudet.data.photogrammetry import describe_photogrammetry
         from cloudet.data.files import capture_reads, read_bytes
         from cloudet.data.records import record_inputs
         from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
@@ -232,7 +233,7 @@ class Inputs:
                 points = read_points_text(read_bytes(path).decode("utf-8-sig"), units=params.photogrammetry_units)
         except (OSError, ValueError) as e:
             raise UserError(f"{path.name} not read: {e}") from e
-        lines = import_notes(points, units=params.photogrammetry_units,
+        lines = describe_photogrammetry(points, units=params.photogrammetry_units,
                              default_sigma_mm=params.photogrammetry_sigma_mm)
         based_on = file_digest(self.root)
         try:
@@ -257,7 +258,7 @@ class Inputs:
 
 
 def load_point_edits_safe(root) -> list:
-    from cloudet.data.photo_table import load_point_edits
+    from cloudet.data.photo_edits import load_point_edits
 
     try:
         return load_point_edits(root)

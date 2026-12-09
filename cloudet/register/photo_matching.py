@@ -38,7 +38,7 @@ from cloudet.core.se3 import transform_point
 from cloudet.data.files import capture_reads
 from cloudet.data.photogrammetry import (
     SAME_POINT_MM, MatchPair, MatchResult, PhotoPoint, PhotoSet, Similarity,
-    _xyz, checked_pairs, load_matches, load_photogrammetry, save_matches,
+    photo_coordinate_tuple, checked_pairs, load_matches, load_photogrammetry, save_matches,
 )
 from cloudet.data.constants import PHOTO_MATCH_MM
 from cloudet.data.records import record_inputs
@@ -231,9 +231,9 @@ def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scal
     from scipy.spatial import cKDTree
 
     notes = notes or {}
-    out_pairs = [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6),
+    out_pairs = [MatchPair(names_b[b], names_a[a], photo_coordinate_tuple(B[b]), round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6),
                            fixed=True, note=notes.get((names_b[b], names_a[a]), "")) for a, b in fixed_pairs]
-    out_pairs += [MatchPair(names_b[b], names_a[a], _xyz(B[b]), round(d, 6),
+    out_pairs += [MatchPair(names_b[b], names_a[a], photo_coordinate_tuple(B[b]), round(d, 6),
                             note=notes.get((names_b[b], names_a[a]), ""))
                   for a, b, d in sorted(pairs, key=lambda t: names_b[t[1]])]
     out_pairs += list(kept)

@@ -130,7 +130,7 @@ def apply_marker_rows(root, rows, *, at=None):
 
 def save_mark_assignments(root, marks, before, assignments, *, at=None):
     """Save changes to the Mark sources of these planes, preserving all other sources."""
-    from cloudet.measure.assign import assign_mark_faces
+    from cloudet.register.assign import assign_mark_faces
 
     objs = load_objects(root) or Objects()
     if assign_mark_faces(objs, marks).given != before:
@@ -171,7 +171,7 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
     elif op == "move face":
         objs.move_face(target, value, at=at)
     elif op in ("apply split", "reject split"):
-        from cloudet.measure.plane_levels import level_proposals
+        from cloudet.register.plane_levels import level_proposals
         from cloudet.data.store import load_settings
         from cloudet.data.photogrammetry import load_photogrammetry
 

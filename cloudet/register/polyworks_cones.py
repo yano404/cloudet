@@ -1,10 +1,10 @@
 """Read PolyWorks probe observations without changing their exported coordinates."""
 
-from cloudet.data.cone_sources import _NAME, is_polyworks_cones, source_file
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
+from cloudet.data.cone_sources import is_polyworks_cones, polyworks_position_number, source_file
 from cloudet.data.markers import DEFAULT_CLASS, MarkerSet, Observation
 from cloudet.data.scans import DevicePosition, position_event
 
@@ -16,7 +16,6 @@ __all__ = [
     "propose_polyworks_mappings",
     "read_polyworks_cones",
     "resolve_position_cones",
-    "source_file",
 ]
 
 _PROBE = re.compile(r"P\d+-(T\d+)", re.IGNORECASE)
@@ -40,10 +39,10 @@ def propose_polyworks_mappings(paths, scans, observations=()) -> list[PolyWorksM
     known = {p.id: p for p in scans.positions}
     prior = {source_file(o.source): o.position_id for o in observations if o.position_id in known}
     for path in map(Path, paths):
-        match = _NAME.fullmatch(path.name)
-        if match is None:
+        number_text = polyworks_position_number(path.name)
+        if number_text is None:
             raise ValueError(f"{path.name}: expected markers_位置 N.txt")
-        number = int(match[1])
+        number = int(number_text)
         position = f"位置 {number}"
         key = prior.get(path.name) or next((p.id for p in scans.positions if p.name == position), "")
         if key:

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.jobs import Job
-from cloudet.core.circular_feature import FaceCloud, FeatureFrame, _ring_plane
+from cloudet.core.circular_feature import FaceCloud, FeatureFrame, fit_ring_plane
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.ui.feature_panel import sigma_text
@@ -63,7 +63,7 @@ def _marker_view(cloud, marker, params):
     distance = np.hypot(u, v)
     angle = np.arctan2(v, u)
     ring = _direction_counts(distance, angle, ring_inner, ring_outer)
-    datum = _ring_plane(points, center, ring_inner, ring_outer)
+    datum = fit_ring_plane(points, center, ring_inner, ring_outer)
     if datum is None:
         return (0,) * _ANGLES, ring
 

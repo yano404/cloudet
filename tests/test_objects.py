@@ -7,9 +7,10 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.measure.assign import MarkFace, PickInfo, add_pick, face_geom, route_pick
+from cloudet.register.assign import MarkFace
+from cloudet.measure.pick_routing import PickInfo, add_pick, face_geom, route_pick
 from cloudet.data.objects import Face, Obj, Objects, load_objects, save_objects
-from cloudet.measure.plane_levels import level_proposals
+from cloudet.register.plane_levels import level_proposals
 from cloudet.data.rules import RuleValues
 from cloudet.data.references import References, World, import_table, load_references, save_references
 from cloudet.data.objects import to_json

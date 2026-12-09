@@ -69,10 +69,12 @@ import csv
 import io
 import math
 import re
+import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from cloudet.data.records import UnsupportedRecord
+from cloudet.data.files import project_writer, read_json
+from cloudet.data.records import UnsupportedRecord, preserve_legacy_record
 from cloudet.data.formats import MARKERS, load_payload, store_payload
 
 __all__ = [
@@ -350,8 +352,18 @@ def markers_doc(markers: MarkerSet) -> dict:
 
 
 def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
-    """Write ``<project>/registration/markers.json`` (atomic); return its path."""
-    return store_payload(markers_path(project_dir), MARKERS, markers_doc(markers), root=project_dir)
+    """Save changed observations atomically and retain the previous file."""
+    path = markers_path(project_dir)
+    document = markers_doc(markers)
+    with project_writer(project_dir):
+        if path.is_file():
+            preserve_legacy_record(path, MARKERS)
+            same = load_payload(path, MARKERS) == document
+            if same and "format" in read_json(path):
+                return path
+            if not same:
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
+        return store_payload(path, MARKERS, document, root=project_dir)
 
 
 class ChangedMeanwhile(ValueError):
@@ -598,3 +610,9 @@ def read_markers_csv(path: str | Path) -> list[Observation]:
         raise ValueError(f"{path}: {e}") from None
 
 STICKER_CLASS = "sticker"
+
+
+def manual_observations(root: str | Path) -> list:
+    """The hand-entered (non-sticker) observations of ``markers.json``."""
+    ms = load_markers(root)
+    return [] if ms is None else [o for o in ms.observations if o.kind != STICKER_CLASS]

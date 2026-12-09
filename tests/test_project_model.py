@@ -905,7 +905,7 @@ def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkey
 
 
 def test_marker_table_reports_groups_it_cannot_read(tmp_path):
-    from cloudet.mark.scan_projects import sticker_table
+    from cloudet.mark.sticker_table import sticker_table
 
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_001.json").write_text("[]", encoding="utf-8")

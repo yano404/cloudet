@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton
 
 from cloudet.app2.plot_settings import PlotSettings
 from cloudet.data.store import CloudetSettings, load_settings, save_settings_changes
-from cloudet.ui.settings_panel import SettingsPanel, _dspin
+from cloudet.ui.settings_panel import SettingsPanel, decimal_spin_box
 
 MARK_SETTINGS_HELP = """
 <div>
@@ -41,7 +41,7 @@ class MarkDisplay(SettingsPanel):
     def _detection_form_rows(self):
         card, form = super()._detection_form_rows()
         tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
-        self.sticker_centre_warning = _dspin(self.win.settings.markers.centre_warning_mm, dec=2, tip_text=tip)
+        self.sticker_centre_warning = decimal_spin_box(self.win.settings.markers.centre_warning_mm, dec=2, tip_text=tip)
         label = self._settings_label("Warn when the two sticker centres differ by more than", tip)
         label.setWordWrap(True)
         self.sticker_centre_warning.setSuffix(" mm")

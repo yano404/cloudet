@@ -267,7 +267,7 @@ class View3D(QWidget):
     def _start_read(self, job) -> None:
         from pathlib import Path
 
-        from cloudet.mark.scan_projects import scan_display_xyz
+        from cloudet.data.scan_projects import scan_display_xyz
 
         root, ids = Path(job[0]), job[1]
         v = self.win.settings.view

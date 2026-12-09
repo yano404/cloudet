@@ -17,18 +17,16 @@ from cloudet.data.markers import MarkerSet, Observation, load_markers, save_mark
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.markers import markers_path
 from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER, measure_dir, phase_dir, scan_dir
-from cloudet.mark.scan_projects import (
+from cloudet.data.scan_projects import (
     add_scans,
     import_single_project,
     is_multiscan,
     is_new_project,
-    marker_rows,
     ply_files_in,
     propose_scans,
     scan_display_xyz,
-    sticker_table,
-    export_markers,
 )
+from cloudet.mark.sticker_table import marker_rows, sticker_table, export_markers
 from support import load_phase_docs, load_scan_docs
 from cloudet.data.scans import load_scans, save_scans
 from cloudet.mark.stickers import merge_stickers, StickerCircle
@@ -390,7 +388,7 @@ def _with_stickers(root):
 
 def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
     """Export markers… with hand-entered markers (as the Markers dock does)."""
-    from cloudet.mark.scan_projects import manual_observations
+    from cloudet.data.markers import manual_observations
 
     def export(manual):
         export_markers(root, sticker_table(root, [], manual=manual)[1])
@@ -407,7 +405,7 @@ def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
 
 
 def test_hand_entered_markers_are_checked(tmp_path):
-    from cloudet.mark.scan_projects import check_manual_markers
+    from cloudet.data.marker_checks import check_manual_markers
 
     root = _root(tmp_path)
     _with_stickers(root)
@@ -648,16 +646,16 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
 
 def test_writing_the_same_markers_again_leaves_markers_json_and_its_bak_alone(tmp_path):
     """Mark's every save writes markers.json: an unchanged one is not written, so its .bak keeps the last change."""
-    from cloudet.mark.scan_projects import write_markers
+    from cloudet.data.markers import save_markers
 
     root = _root(tmp_path)
     old = MarkerSet([Observation("scan_5", "T1", (1, 2, 3))])
     new = MarkerSet([Observation("scan_5", "T1", (1, 2, 4))])
-    write_markers(root, old)
-    write_markers(root, new)  # a change: the old one goes to .bak
+    save_markers(root, old)
+    save_markers(root, new)  # a change: the old one goes to .bak
     bak = markers_path(root).with_name("markers.json.bak")
     kept, mtime = bak.read_bytes(), markers_path(root).stat().st_mtime_ns
-    write_markers(root, new)  # the same again
+    save_markers(root, new)  # the same again
     assert bak.read_bytes() == kept and markers_path(root).stat().st_mtime_ns == mtime
     assert load_markers(root).observations[0].xyz == (1, 2, 4)
 

@@ -402,8 +402,9 @@ class MatchResult:
         return float(max(d)) if d else float("nan")
 
 
-def _xyz(v) -> tuple[float, float, float]:
-    return tuple(float(x) for x in v)
+def photo_coordinate_tuple(coordinates) -> tuple[float, float, float]:
+    """Convert a photogrammetry point to coordinates for the record."""
+    return tuple(float(value) for value in coordinates)
 
 
 def matches_path(root: str | Path) -> Path:
@@ -452,7 +453,7 @@ def load_matches(root: str | Path) -> MatchResult | None:
         S = Similarity(np.asarray(sim["rotation"], dtype=np.float64), np.asarray(sim["translation"], dtype=np.float64),
                        float(sim.get("scale", 1.0)))
         pairs = [MatchPair(str(d["photo"]), str(d["marker"]),
-                           None if d.get("photo_xyz") is None else _xyz(d["photo_xyz"]), d.get("distance_mm"),
+                           None if d.get("photo_xyz") is None else photo_coordinate_tuple(d["photo_xyz"]), d.get("distance_mm"),
                            fixed=bool(d.get("fixed", False)), excluded=bool(d.get("excluded", False)),
                            note=str(d.get("note", "")))
                  for d in doc.get("pairs", [])]

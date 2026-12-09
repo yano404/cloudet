@@ -165,7 +165,7 @@ class ObjectsTab:
         self._jobs.request((str(root), self._serial))
 
     def _start(self, job) -> None:
-        from cloudet.measure.object_tree import load_objects_tree
+        from cloudet.register.object_tree import load_objects_tree
 
         root = Path(job[0])
         w = ComputeWorker(lambda: load_objects_tree(root), self.page)
@@ -199,7 +199,7 @@ class ObjectsTab:
             info = node.info
             if node.proposal is not None:  # the old window's words for a split proposed → the new window's
                 from cloudet.app2.objects_ops import proposal_flag
-                from cloudet.measure.object_tree import proposal_words
+                from cloudet.register.object_tree import proposal_words
 
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
@@ -516,13 +516,13 @@ class ObjectsTab:
     def pick_photo_in_3d(self):
         import numpy as np
 
-        from cloudet.measure.object_view import _similarity
+        from cloudet.register.object_context import photogrammetry_similarity
         from cloudet.data.photogrammetry import load_photogrammetry
 
         photo = load_photogrammetry(self.win.project_root)
         if not photo or not photo.points:
             raise UserError("Read the photogrammetry points first.")
-        similarity = _similarity(self.win.project_root)
+        similarity = photogrammetry_similarity(self.win.project_root)
         M, t = similarity if similarity is not None else (np.eye(3), np.zeros(3))
         coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
 
@@ -598,9 +598,9 @@ class ObjectsTab:
         self.win.require_editable()
         from cloudet.app2.mark_faces_dialog import MarkFacesDialog
         from cloudet.app2.objects_ops import save_mark_assignments
-        from cloudet.measure.assign import assign_mark_faces
+        from cloudet.register.assign import assign_mark_faces
         from cloudet.data.objects import Objects, load_objects
-        from cloudet.measure.object_view import mark_faces
+        from cloudet.register.object_context import mark_faces
 
         root = Path(self.win.project_root)
         self.win.status_now("Reading the Mark planes …")

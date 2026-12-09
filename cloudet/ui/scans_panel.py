@@ -57,21 +57,23 @@ from cloudet.core.se3 import transform_rows
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.mark.group_model import PHASES, DiskGroupRepository
 from cloudet.mark.stickers import measure_scan_markers
-from cloudet.data.cloud_ram import CloudRamCache, cloud_cache_key
+from cloudet.data.cloud_memory_cache import CloudRamCache, cloud_cache_key
 from cloudet.data.store import SourceInfo
 from cloudet.data.markers import load_markers
 from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER, phase_dir, scan_dir
-from cloudet.mark.scan_projects import (
+from cloudet.data.scan_projects import (
     add_scans,
-    check_manual_markers,
     import_single_project,
     is_multiscan,
     is_new_project,
-    manual_observations,
-    marker_rows,
     ply_files_in,
     propose_scans,
     scan_display_xyz,
+)
+from cloudet.data.marker_checks import check_manual_markers
+from cloudet.data.markers import manual_observations
+from cloudet.mark.sticker_table import (
+    marker_rows,
     sticker_table,
     export_markers,
     manual_changes,

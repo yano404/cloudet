@@ -62,7 +62,7 @@ def centre_differences(markers) -> dict:
 def _not_exported(root: Path, scans) -> list[dict]:
     from cloudet.data.group_files import scan_group_docs
     from cloudet.data.layout import scan_dir
-    from cloudet.mark.scan_projects import sticker_table
+    from cloudet.mark.sticker_table import sticker_table
 
     ids = [s.id for s in scans.enabled() if (scan_dir(root, s.id) / "groups").is_dir()]
     if not ids:
@@ -96,14 +96,8 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     from cloudet.data.store import load_settings
     from cloudet.register.adjust import adjust
     from cloudet.data.markers import MarkerSet, load_markers
-    from cloudet.register.run import (
-        accepted_edges,
-        exclusions_for,
-        held_classes,
-        load_edges,
-        load_registration,
-        with_sticker_sigmas,
-    )
+    from cloudet.data.registration_files import load_registration
+    from cloudet.register.run import accepted_edges, exclusions_for, held_classes, load_edges, with_sticker_sigmas
     from cloudet.data.scans import ScanSet, load_scans
     from cloudet.core.se3 import apply
 

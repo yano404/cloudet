@@ -66,10 +66,10 @@ UNUSED_PUBLIC = {
     # the hook tests/ui_test_hooks.py uses to fail a test on any exception the window reports
     ("ui/errors.py", "add_listener"),
     # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
-    ("measure/assign.py", "add_pick"),
-    ("measure/assign.py", "route_pick"),
+    ("measure/pick_routing.py", "add_pick"),
+    ("measure/pick_routing.py", "route_pick"),
     # Geometry, reduction and project operations covered without the window.
-    ("measure/assign.py", "face_geom"),
+    ("measure/pick_routing.py", "face_geom"),
     ("register/reference_points.py", "edit_note"),
     ("measure/geometry.py", "axis_arrow_points"),
     ("measure/geometry.py", "line_segment_points"),

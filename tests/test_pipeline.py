@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from cloudet.core.pipeline import residual_uv_map
+from cloudet.core.residual_maps import residual_uv_map
 from cloudet.core.plane import Plane
 
 SIGMA = 0.03

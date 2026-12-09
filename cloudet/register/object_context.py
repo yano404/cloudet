@@ -11,7 +11,7 @@ import numpy as np
 
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.files import capture_reads, content_digest
-from cloudet.measure.assign import MarkFace, assign_mark_faces, mark_sources
+from cloudet.register.assign import MarkFace, assign_mark_faces, mark_sources
 from cloudet.data.objects import Objects, load_objects
 from cloudet.data.references import import_table, load_references
 from cloudet.data.solutions import INPUTS, check_solution, input_versions, load_solutions
@@ -58,12 +58,12 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
 def register_groups(root: Path):
     """Read the enabled scans' Register groups without recovering or saving files."""
     from cloudet.data.group_files import scan_groups_folder
-    from cloudet.measure.saved_faces import scan_groups_dir
+    from cloudet.data.layout import scan_dir
     from cloudet.data.scans import load_scans
 
     scans = load_scans(root)
     for scan in scans.enabled() if scans is not None else ():
-        found, _bad = scan_groups_folder(scan_groups_dir(root, scan.id, "register"))
+        found, _bad = scan_groups_folder(scan_dir(root, scan.id) / "groups")
         yield from ((scan.id, group) for group in found)
 
 
@@ -115,7 +115,8 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
     return out
 
 
-def _similarity(root: Path):
+def photogrammetry_similarity(root: Path):
+    """Return the linear part and translation of the saved similarity to photogrammetry."""
     p = transforms_path(root)
     if not p.is_file():
         return None

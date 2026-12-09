@@ -198,9 +198,9 @@ def _run_photogrammetry(argv: list[str]) -> int:
                 points = read_photogrammetry_csv(args.file, units=units)
             old = load_photogrammetry(project)
             path = save_photogrammetry(project, PhotoSet(points), inputs=record_inputs(project, records))
-            from cloudet.data.photo_table import import_notes
+            from cloudet.data.photogrammetry import describe_photogrammetry
 
-            lines = import_notes(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
+            lines = describe_photogrammetry(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
             print(f"read {lines[0]} into {path}" + (f" (replaced {len(old.points)})" if old is not None else ""))
             for line in lines[1:]:
                 print(f"  {line}")
@@ -572,7 +572,7 @@ def _display_points(root: Path, scans) -> dict:
     import numpy as np
 
     from cloudet.data.store import load_settings
-    from cloudet.mark.scan_projects import scan_display_xyz
+    from cloudet.data.scan_projects import scan_display_xyz
     from cloudet.data.pose_files import load_pose_covariance
     from cloudet.data.scans import load_scans
 
@@ -793,7 +793,7 @@ def _run_faces(argv: list[str]) -> int:
 def _run_check_overlap(argv: list[str]) -> int:
     """Surface differences where two registered scans overlap (read only)."""
 
-    from cloudet.register.overlap import check_overlap, write_overlap
+    from cloudet.register.overlap_analysis import check_overlap, write_overlap
 
     p = argparse.ArgumentParser(
         prog="cloudet check-overlap",
@@ -943,7 +943,8 @@ def _run_register(argv: list[str]) -> int:
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    from cloudet.register.run import load_registration, reference_text
+    from cloudet.data.registration_files import load_registration
+    from cloudet.register.run import reference_text
 
     print(f"  reference: {reference_text(params.reference)}")
     print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
@@ -1081,7 +1082,8 @@ def _run_edge_exclusions(argv: list[str]) -> int:
 def _run_check(project: Path) -> int:
     """The exact leave-one-out check of the registration in use, saved and listed."""
     from cloudet.data.store import load_settings
-    from cloudet.register.run import leave_one_out, leave_one_out_path, load_registration
+    from cloudet.data.registration_files import load_registration
+    from cloudet.register.run import leave_one_out, leave_one_out_path
     from cloudet.register.tables import with_exact
 
     try:
@@ -1237,7 +1239,7 @@ def build_cache_parser() -> argparse.ArgumentParser:
 def _run_cache(argv: list[str]) -> int:
     import time
 
-    from cloudet.mark.scan_projects import build_scan_caches
+    from cloudet.data.scan_projects import build_scan_caches
     from cloudet.data.scans import load_scans
 
     args = build_cache_parser().parse_args(argv)
@@ -1321,7 +1323,7 @@ def _run_objects(argv) -> int:
     reference points, the Mark faces not given to a face, and whether the runs are stale (read only)."""
     import argparse
 
-    from cloudet.measure.object_view import project_view
+    from cloudet.register.object_context import project_view
     from cloudet.measure.object_report import format_view
 
     ap = argparse.ArgumentParser(prog="cloudet objects", description=_run_objects.__doc__)

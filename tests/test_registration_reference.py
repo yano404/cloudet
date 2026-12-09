@@ -177,13 +177,8 @@ from cloudet.data.store import RegistrationParams  # noqa: E402
 from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.register.photo_matching import match_project  # noqa: E402
-from cloudet.register.run import (
-    EdgeSet,
-    adjust_project,
-    in_use,
-    load_registration,
-    photogrammetry_reference_problem,
-)
+from cloudet.data.registration_files import load_registration
+from cloudet.register.run import EdgeSet, adjust_project, in_use, photogrammetry_reference_problem
 from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 

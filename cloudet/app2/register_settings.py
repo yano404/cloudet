@@ -232,8 +232,8 @@ def settings_effects(root, scans, doc, before, after):
     from cloudet.app2.observations import observation_rows
     from cloudet.app2.overlaps import overlap_rows
     from cloudet.data.objects import load_objects
-    from cloudet.measure.plane_levels import level_proposals
-    from cloudet.measure.object_view import mark_faces
+    from cloudet.register.plane_levels import level_proposals
+    from cloudet.register.object_context import mark_faces
     from cloudet.data.overlap_exclusions import load_edge_exclusions
     from cloudet.register.overlaps import load_edges
     from cloudet.data.photogrammetry import load_matches, load_photogrammetry

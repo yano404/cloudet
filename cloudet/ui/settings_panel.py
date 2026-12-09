@@ -62,7 +62,8 @@ def _setting_tip(
     )
 
 
-def _dspin(value, lo=0.0, hi=1e6, step=0.1, dec=3, tip_text=""):
+def decimal_spin_box(value, lo=0.0, hi=1e6, step=0.1, dec=3, tip_text=""):
+    """Build a numeric setting editor with the specified precision and range."""
     w = QDoubleSpinBox()
     w.setRange(lo, hi)
     w.setDecimals(dec)
@@ -154,7 +155,7 @@ class SettingsPanel:
 
     def _make_initial_plane_controls(self, d) -> None:
         """DETECTION, stage 1: the controls of the initial plane near the click (PickParams)."""
-        self.s_radius = _dspin(
+        self.s_radius = decimal_spin_box(
             d.local_radius_mm,
             tip_text=_setting_tip(
                 "Initial plane search radius",
@@ -167,7 +168,7 @@ class SettingsPanel:
             ),
         )
         self.s_radius.setSuffix(" mm")
-        self.s_locthr = _dspin(
+        self.s_locthr = decimal_spin_box(
             d.local_distance_threshold_mm,
             tip_text=_setting_tip(
                 "Local RANSAC inlier distance",
@@ -218,7 +219,7 @@ class SettingsPanel:
 
     def _make_face_controls(self, d) -> None:
         """DETECTION, stage 2: the controls of the full connected face."""
-        self.s_accthr = _dspin(
+        self.s_accthr = decimal_spin_box(
             d.accumulate_threshold_mm,
             tip_text=_setting_tip(
                 "Face inclusion distance",
@@ -242,7 +243,7 @@ class SettingsPanel:
                 "connect",
             )
         )
-        self.s_cell = _dspin(
+        self.s_cell = decimal_spin_box(
             d.cell_size_mm,
             tip_text=_setting_tip(
                 "Connectivity cell size",
@@ -255,7 +256,7 @@ class SettingsPanel:
             ),
         )
         self.s_cell.setSuffix(" mm")
-        self.s_expand = _dspin(
+        self.s_expand = decimal_spin_box(
             getattr(d, "expand_step_mm", 25.0),
             tip_text=_setting_tip(
                 "Refinement radius step",
@@ -280,7 +281,7 @@ class SettingsPanel:
             ),
         )
         max_in = getattr(d, "max_inplane_radius_mm", None)
-        self.s_maxinplane = _dspin(
+        self.s_maxinplane = decimal_spin_box(
             float(max_in) if max_in is not None else 0.0,
             tip_text=_setting_tip(
                 "Maximum face radius from click",
@@ -419,7 +420,7 @@ class SettingsPanel:
         )
         cyl_stage.setObjectName("sectionTitle")
         det_form.addRow(cyl_stage)
-        self.s_cyl_shell = _dspin(
+        self.s_cyl_shell = decimal_spin_box(
             float(getattr(d, "cylinder_shell_half_width_mm", 0.0) or 0.0),
             tip_text=_setting_tip(
                 "Cylinder shell ± (radial)",
@@ -434,7 +435,7 @@ class SettingsPanel:
         )
         self.s_cyl_shell.setSuffix(" mm")
         self.s_cyl_shell.setRange(0.0, 1.0e5)
-        self.s_cyl_axial = _dspin(
+        self.s_cyl_axial = decimal_spin_box(
             float(getattr(d, "cylinder_axial_half_length_mm", 0.0) or 0.0),
             tip_text=_setting_tip(
                 "Cylinder axial half-length",
@@ -496,7 +497,7 @@ class SettingsPanel:
 
     def _make_display_controls(self, v) -> None:
         """DISPLAY: the view-only controls (ViewSettings)."""
-        self.s_voxel = _dspin(
+        self.s_voxel = decimal_spin_box(
             v.display_voxel_size_mm,
             tip_text=_setting_tip(
                 "Display voxel size",
@@ -547,7 +548,7 @@ class SettingsPanel:
                 "display_downsample_backend",
             )
         )
-        self.s_ptsize = _dspin(
+        self.s_ptsize = decimal_spin_box(
             v.base_point_size,
             lo=0.5,
             hi=20,
@@ -561,7 +562,7 @@ class SettingsPanel:
             ),
         )
         self.s_ptsize.setSuffix(" px")
-        self.s_active_pt = _dspin(
+        self.s_active_pt = decimal_spin_box(
             v.active_point_size,
             lo=0.5,
             hi=20,
@@ -575,7 +576,7 @@ class SettingsPanel:
             ),
         )
         self.s_active_pt.setSuffix(" px")
-        self.s_inactive_pt = _dspin(
+        self.s_inactive_pt = decimal_spin_box(
             v.inactive_point_size,
             lo=0.5,
             hi=20,

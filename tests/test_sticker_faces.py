@@ -6,7 +6,8 @@ import numpy as np
 
 from cloudet.data.store import CloudetSettings
 from cloudet.register.face_gap import Crop
-from cloudet.measure.sticker_faces import extract_group, face_name, split_by_height, sticker_groups
+from cloudet.measure.sticker_faces import extract_group, face_name, sticker_groups
+from cloudet.register.plane_levels import split_by_height
 
 
 def test_groups_and_names():

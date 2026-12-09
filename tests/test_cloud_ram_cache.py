@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.cloud_ram import CloudCacheKey, CloudRamCache, cloud_cache_key
+from cloudet.data.cloud_memory_cache import CloudCacheKey, CloudRamCache, cloud_cache_key
 
 
 def _slot(n: int, *, key: CloudCacheKey) -> dict:

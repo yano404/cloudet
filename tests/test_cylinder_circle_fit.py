@@ -361,7 +361,7 @@ def test_resolve_cylinder_shell_mm_auto_and_override():
 
 def test_residual_cylinder_map_bins_radial():
     from cloudet.core.cylinder import Cylinder
-    from cloudet.core.pipeline import residual_cylinder_map
+    from cloudet.core.residual_maps import residual_cylinder_map
 
     true_d = 80.0
     pts = _cylinder_cloud(n=800, seed=6, diameter_mm=true_d, length=100.0)

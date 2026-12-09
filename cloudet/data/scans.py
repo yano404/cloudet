@@ -375,3 +375,9 @@ def scan_cloud_path(root, scan_id: str) -> Path:
     if s is None:
         raise KeyError(f"{scan_id} is not a scan of this project")
     return resolve_cloud_path(root, s)
+
+
+def known_scan_ids(scans) -> list[str]:
+    """The scans a hand-entered observation may name: every scan of scans.json, enabled or not (a scan left out
+    of registration keeps its observations). The one definition, for markers.json and the reference points."""
+    return [] if scans is None else [s.id for s in scans.scans]

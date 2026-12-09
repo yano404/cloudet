@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from cloudet.data.objects import load_objects, save_objects
-from cloudet.measure.plane_levels import propose_levels
+from cloudet.register.plane_levels import propose_levels
 
 from test_objects import _points, _sample_objects, _square
 from support import read_project_json
@@ -363,8 +363,8 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
 
 def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     from cloudet.app2.objects_ops import edit_objects
-    from cloudet.measure import object_view as project_module
-    from cloudet.measure.assign import MarkFace, assign_mark_faces
+    from cloudet.register import object_context as project_module
+    from cloudet.register.assign import MarkFace, assign_mark_faces
     from cloudet.data.objects import Objects
 
     root = window.project_root
@@ -427,7 +427,8 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
 
 
 def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_meanwhile(tmp_path):
-    from cloudet.register.reference_points import ChangedMeanwhile, load_reference_points, save_reference_points
+    from cloudet.data.markers import ChangedMeanwhile
+    from cloudet.register.reference_points import load_reference_points, save_reference_points
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
     _photo_project(tmp_path)
@@ -753,7 +754,7 @@ def test_default_level_spacing_preserves_the_existing_split():
     from dataclasses import replace
 
     from cloudet.data.rules import RuleValues
-    from cloudet.measure.sticker_faces import split_by_height
+    from cloudet.register.plane_levels import split_by_height
 
     points = _points()
     names = [name for name in points if name.startswith("ZBL1D")]
@@ -770,8 +771,8 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
 
     import cloudet.app2.observations as observations
     import cloudet.app2.overlaps as overlaps
-    import cloudet.measure.plane_levels as levels
-    import cloudet.measure.object_view as project
+    import cloudet.register.plane_levels as levels
+    import cloudet.register.object_context as project
     import cloudet.data.objects as objects
     from cloudet.data import photogrammetry
     from cloudet.register import photo_matching as photo
@@ -824,7 +825,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
 
 def test_level_names_use_only_the_projects_rules():
     from cloudet.data.objects import Face, Objects
-    from cloudet.measure.plane_levels import level_proposals
+    from cloudet.register.plane_levels import level_proposals
     from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
     from cloudet.data.rules import RuleValues
 
