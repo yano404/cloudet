@@ -12,8 +12,6 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.schema import (
     circle_from_json,
     circle_to_json,
-    cylinder_from_json,
-    cylinder_to_json,
     plane_from_json,
     plane_to_json,
 )
@@ -21,7 +19,7 @@ from cloudet.data.group_files import GroupFiles, GroupWriter, scan_group_files
 
 
 def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
-    """Drop GUI-only numpy caches; keep plane/cylinder/circle equations."""
+    """Drop GUI-only numpy caches; keep plane and circle equations."""
     if not fit_summary:
         return fit_summary
     out: dict = {}
@@ -59,36 +57,6 @@ def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
             entry.pop("abcd", None)
             out_planes.append(entry)
         out["planes"] = out_planes
-
-    cyl_keep = (
-        "cylinder_index",
-        "point",
-        "direction",
-        "diameter_mm",
-        "diameter_fixed",
-        "n_points",
-        "status",
-        "reasons",
-        "mad_sigma_mm",
-        "threshold_mm",
-        "name",
-        "inlier_indices_file",
-        "inlier_n",
-    )
-    cylinders = fit_summary.get("cylinders")
-    if isinstance(cylinders, list):
-        out_cyl = []
-        for c in cylinders:
-            if not isinstance(c, dict):
-                continue
-            entry = {k: c[k] for k in cyl_keep if k in c}
-            try:
-                cyl = cylinder_from_json(entry)
-            except (KeyError, TypeError, ValueError):
-                continue
-            entry.update(cylinder_to_json(cyl))
-            out_cyl.append(entry)
-        out["cylinders"] = out_cyl
 
     cir_keep = (
         "circle_index",
@@ -132,9 +100,9 @@ def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
             out_cir.append(entry)
         out["circles"] = out_cir
 
-    # Pass through legacy / non-primitive fit payloads unchanged.
+    # Retain non-primitive fit metadata without re-emitting removed fits.
     if not out:
-        return fit_summary
+        return {key: value for key, value in fit_summary.items() if key != "cylinders"} or None
     return out
 
 
@@ -153,7 +121,7 @@ def stage_group(
     """Write one group's files through ``writer`` (its generation), the json last as
     ``.json.tmp``: :func:`cloudet.data.group_files.commit_groups` commits it.
 
-    When ``fit_summary`` planes / cylinders / circles carry ``inlier_local``
+    When ``fit_summary`` planes and circles carry ``inlier_local``
     (indices into ``indices``) or ``inlier_source`` (indices into the source
     cloud), each entity's inliers are written too. File names are the
     writer's; names in ``fit_summary`` are not looked at.
@@ -236,7 +204,7 @@ def _source_inliers_from_entry(
     return None
 
 
-_ENTITY_KINDS = (("planes", "p", "plane_index"), ("cylinders", "cyl", "cylinder_index"),
+_ENTITY_KINDS = (("planes", "p", "plane_index"),
                  ("circles", "cir", "circle_index"))
 
 

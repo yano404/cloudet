@@ -40,7 +40,7 @@ def _group_geometry(doc, reverse):
     if isinstance(result.get("fit"), dict):
         result["fit"] = {key: [_named_fields(row, _PRIMITIVE_FIELDS, reverse) if isinstance(row, dict) else row
                                for row in entries]
-                         if key in ("planes", "cylinders", "circles") and isinstance(entries, list) else entries
+                         if key in ("planes", "circles") and isinstance(entries, list) else entries
                          for key, entries in result["fit"].items()}
     return result
 

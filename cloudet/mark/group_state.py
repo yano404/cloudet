@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 PHASES = (PHASE_REGISTER, PHASE_MEASURE)
 
 
-ENTITY_KINDS = ("plane", "cylinder", "circle")
+ENTITY_KINDS = ("plane", "circle")
 
 
 FOCUS_KINDS = ("group", *ENTITY_KINDS)
@@ -116,7 +116,7 @@ def _opt_array(v, dtype) -> np.ndarray | None:
 
 
 def entity_list(fit: Mapping | None, kind: str) -> Sequence[Mapping]:
-    """Entities of ``kind`` (``plane`` / ``cylinder`` / ``circle``) in a fit, or ()."""
+    """Entities of ``kind`` (``plane`` or ``circle``) in a fit, or ()."""
     if not fit:
         return ()
     return fit.get(f"{kind}s") or ()
@@ -256,7 +256,6 @@ class ScanView:
     active_group_id: int | None = None
     focus: str = "group"
     plane_index: int = 0
-    cylinder_index: int = 0
     circle_index: int = 0
     hidden: frozenset[int] = frozenset()
 
@@ -281,13 +280,12 @@ def _normalize_view(view: ScanView, groups: Sequence[Group]) -> ScanView:
         focus = "group"
     elif focus == "circle" and not entity_indices(fit, "circle"):
         focus = "plane" if entity_indices(fit, "plane") else "group"
-    elif focus in ("plane", "cylinder") and not entity_indices(fit, focus):
+    elif focus == "plane" and not entity_indices(fit, focus):
         focus = "group"
     return ScanView(
         active_group_id=active,
         focus=focus,
         plane_index=idx["plane"],
-        cylinder_index=idx["cylinder"],
         circle_index=idx["circle"],
         hidden=frozenset(view.hidden) & set(ids),
     )

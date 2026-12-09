@@ -1,4 +1,4 @@
-"""Fitted-entity display-name helpers (planes, cylinders, circles)."""
+"""Fitted-entity display-name helpers (planes and circles)."""
 
 from __future__ import annotations
 

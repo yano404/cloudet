@@ -15,7 +15,6 @@ from cloudet.core.plane import Plane
 from cloudet.measure.construct_steps import _Entity
 from cloudet.measure.scanned_entities import (
     scanned_circle_point_record,
-    scanned_cylinder_line_record,
     scanned_plane_record,
 )
 
@@ -133,61 +132,6 @@ class SessionEntities:
         self.visible[alias] = True
         if anchor is not None:
             self.anchors[alias] = np.asarray(anchor, dtype=np.float64).reshape(3)
-        if self._construct:
-            self._replay_construct()
-
-    def bind_scanned_line(
-        self,
-        alias: str,
-        line: Line,
-        *,
-        group_name: str,
-        group_id: int,
-        cylinder_index: int = 0,
-        diameter_mm: float,
-        diameter_fixed: bool = False,
-        quality: dict | None = None,
-        anchor: np.ndarray | None = None,
-        face_spec: dict | None = None,
-    ) -> None:
-        """Register a scanned cylinder axis as a line entity."""
-        from cloudet.core.cylinder import Cylinder
-
-        alias = str(alias)
-        if alias in self._store and self._store[alias].kind != "line":
-            raise ValueError(f"{alias!r} exists as non-line")
-        if alias in self._store:
-            del self._store[alias]
-        cyl = Cylinder(
-            point=line.point,
-            direction=line.direction,
-            diameter_mm=float(diameter_mm),
-            diameter_fixed=bool(diameter_fixed),
-        )
-        record = scanned_cylinder_line_record(
-            cyl,
-            group_name=str(group_name),
-            group_id=int(group_id),
-            cylinder_index=int(cylinder_index),
-            quality=dict(quality or {}),
-        )
-        self._store[alias] = _Entity(kind="line", value=line, record=record)
-        spec = {
-            "from": "group",
-            "name": str(group_name),
-            "kind": "cylinder",
-            "cylinder_index": int(cylinder_index),
-            "diameter_mm": float(diameter_mm),
-            "diameter_fixed": bool(diameter_fixed),
-        }
-        if face_spec:
-            spec.update(face_spec)
-        self._face_specs[alias] = spec
-        self.visible[alias] = True
-        if anchor is not None:
-            self.anchors[alias] = np.asarray(anchor, dtype=np.float64).reshape(3)
-        else:
-            self.anchors[alias] = np.asarray(line.point, dtype=np.float64).reshape(3)
         if self._construct:
             self._replay_construct()
 

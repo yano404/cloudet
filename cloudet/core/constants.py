@@ -3,8 +3,6 @@
 # Maximum residual allowed when fitting a feature in Mark (mm).
 FIT_MAX_THRESHOLD_MM = 0.5
 
-# Inlier distance for seeding a cylinder fit with RANSAC (mm).
-CYLINDER_RANSAC_THRESHOLD_MM = 3.0
 
 # Default surface uncertainty (mm).
 DEFAULT_SURFACE_SIGMA_MM = 0.05

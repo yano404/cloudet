@@ -33,9 +33,6 @@ class PickParams:
     # Full-resolution accumulate <-> refit passes (corrects a tilted seed)
     final_refit_rounds: int = 3
     final_refit_tolerance: float = 0.01  # stop when the region changes < 1%
-    # Cylinder shell pick: 0 → auto from estimated / fixed radius.
-    cylinder_shell_half_width_mm: float = 0.0
-    cylinder_axial_half_length_mm: float = 0.0
 
 
 def _plane_distances(

@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDockWidget,
-    QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -46,19 +45,15 @@ from cloudet.core.neighbors import (
     resolve_display_backend,
 )
 from cloudet.core.picking import (
-    pick_cylinder_region,
-    pick_cylinder_region_from_cylinder,
     pick_plane_region,
 )
 from cloudet.core.plane import Plane, mad_sigma
-from cloudet.data.schema import cylinder_to_json, plane_from_json, plane_to_json
-from cloudet.core.cylinder import cylinder_from_three_points, robust_fit_cylinder
+from cloudet.data.schema import plane_from_json, plane_to_json
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.store import load_settings, load_manifest
 from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
-from cloudet.mark.cylinder_pick import cylinder_seed_search
 from cloudet.ui.errors import UserError, report_exception
-from cloudet.ui.constants import CYLINDER_RANSAC_THRESHOLD_MM, DEPTH_TIP, FIT_MAX_THRESHOLD_MM
+from cloudet.ui.constants import DEPTH_TIP, FIT_MAX_THRESHOLD_MM
 from cloudet.ui.feature_panel import feature_quality_text
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
@@ -90,7 +85,7 @@ class _GridJob:
 # What cloudet.fit.picking says when the clicked spot cannot seed a region
 # (too few points around it, no inliers, nothing accumulated). Any other
 # ValueError there (a LinAlgError, a shape error) is a bug and stays one.
-_PICK_REFUSALS = re.compile(r"^(cylinder pick: )?too few |^accumulation selected no points")
+_PICK_REFUSALS = re.compile(r"^too few |^accumulation selected no points")
 
 
 @contextmanager
@@ -125,14 +120,8 @@ class _GridWorker(Worker):
         self.built.emit(self.job, grid, error)
 
 
-def _fit_detail(fit: dict, kind: str) -> str:
-    """The status line's summary of a group's fit: the cylinder, or the planes (and circles)."""
-    if kind == "cylinder":
-        c = (fit.get("cylinders") or [None])[0]
-        if not c:
-            return "cylinder fit missing"
-        return (f"cyl Φ={float(c.get('diameter_mm', 0)):.3f}mm "
-                f"mad≈{float(c.get('mad_sigma_mm') or 0) * 1e3:.0f}um {c.get('status')}")
+def _fit_detail(fit: dict) -> str:
+    """The status line's summary of a group's fit: the planes (and circles)."""
     planes = fit.get("planes") or []
     detail = f"{len(planes)} plane(s): " + " | ".join(
         f"p{p['plane_index']} {p['mad_sigma_mm'] * 1e3:.0f}um {p['status']}" + (" BIMODAL" if p.get("bimodal") else "")
@@ -145,7 +134,6 @@ class GroupsPanel:
     """Left dock: project, source, pick, groups tree, settings, fit/save."""
 
     use_wait_cursor = True
-    _cyl_seed_points: tuple = ()
     _grid_thread: Any = None  # the one running _GridWorker, if any
     _grid_error: str = ""
     _pick_raw_hit: Any = None
@@ -155,9 +143,6 @@ class GroupsPanel:
     autofit_cb = None
     snap_front_cb = None
     multiplane_cb = None
-    diam_box = None
-    diameter_fixed_cb = None
-    diameter_mm_spin = None
 
     def __init__(self, win, *, on_grid_cache_read=None, save_pending_export=None):
         self.on_grid_cache_read = on_grid_cache_read
@@ -169,8 +154,6 @@ class GroupsPanel:
         self._pick_layers: list[dict] = []
         self._pick_layer_i: int = 0
         self._pick_replace_gid: int | None = None
-        # Cylinder 3-point circumference seeds (survey XYZ), length 0–2 while pending.
-        self._cyl_seed_points: list[np.ndarray] = []
 
     def build_dock(self):
         """Build the group editor for the hosting window."""
@@ -195,7 +178,6 @@ class GroupsPanel:
         self._pick_layers = []
         self._pick_layer_i = 0
         self._update_depth_controls()
-        self.clear_cylinder_seeds(silent=True)
 
     def _build_dock(self):
         dock = QDockWidget("Groups", self.win)
@@ -277,7 +259,7 @@ class GroupsPanel:
         self.win.source_card = source_card
 
     def _build_pick_card(self, gl: QVBoxLayout) -> None:
-        """PICK: pick mode, auto-fit, fit kind and the cylinder diameter."""
+        """PICK: pick mode and plane fit controls."""
         pick_card, p_lay = make_collapsible_card("PICK")
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
@@ -332,21 +314,10 @@ class GroupsPanel:
         fit_kind_row.addWidget(self.fit_kind_label)
         self.fit_kind_cb = QComboBox()
         self.fit_kind_cb.addItem("plane", "plane")
-        self.fit_kind_cb.addItem("cylinder", "cylinder")
-        self.fit_kind_cb.setToolTip(
-            "Primitive for pick / Fit on the active group.\n\n"
-            "• plane — planar face pick + UV QC; add markers from "
-            "Residuals → select a rim band → Fit marker.\n\n"
-            "• cylinder — click three non-collinear points on the circumference "
-            "(same cross-section works best), then shell expand + refine. "
-            "Optional Fix Φ recommended. Esc clears an in-progress seed."
-        )
-        self.fit_kind_cb.currentIndexChanged.connect(self._sync_fit_kind_widgets)
+        self.fit_kind_cb.setToolTip("Pick and fit planar faces.")
         fit_kind_row.addWidget(self.fit_kind_cb, stretch=1)
         p_lay.addLayout(fit_kind_row)
 
-        self._build_diameter_box(p_lay)
-        self._sync_fit_kind_widgets()
 
         self.snap_front_cb = QCheckBox("Pick nearer surface")
         self.snap_front_cb.setChecked(True)
@@ -362,50 +333,11 @@ class GroupsPanel:
 
     def show_measure_pick(self, measure: bool) -> None:
         """Measure: the PICK card keeps Mark's Mode (New / Append: M) and Show only active (V); its fit kind,
-        diameter, several planes, auto-fit and nearer surface are Mark's group fit's (Measure picks planes on
+        several planes, auto-fit and nearer surface are Mark's group fit's (Measure picks planes on
         every scan, the frontmost surface, fitted at once; D82)."""
         for w in (self.fit_kind_label, self.fit_kind_cb, self.multiplane_cb, self.autofit_cb, self.snap_front_cb):
             if w is not None:
                 w.setVisible(not measure)
-        if self.diam_box is None:
-            return
-        if measure:
-            self.diam_box.setVisible(False)
-        else:
-            self._sync_fit_kind_widgets()
-
-    def _build_diameter_box(self, p_lay) -> None:
-        """PICK: the cylinder Fit diameter (Fix Φ, Φ) and its hint."""
-        self.diam_box = QWidget()
-        diam_box_lay = QVBoxLayout(self.diam_box)
-        diam_box_lay.setContentsMargins(0, 0, 0, 0)
-        diam_box_lay.setSpacing(4)
-        diam_title = QLabel("DIAMETER (cylinder Fit)")
-        diam_title.setObjectName("sectionTitle")
-        diam_box_lay.addWidget(diam_title)
-        self.diameter_fixed_cb = QCheckBox("Fix diameter Φ")
-        self.diameter_fixed_cb.setChecked(False)
-        self.diameter_fixed_cb.setToolTip(
-            "Lock cylinder Φ to the value below (axis only). "
-            "For markers / stickers, set Φ above Fit marker "
-            "in the Residuals dock."
-        )
-        self.diameter_fixed_cb.toggled.connect(self._sync_fit_kind_widgets)
-        diam_box_lay.addWidget(self.diameter_fixed_cb)
-        diam_row = QHBoxLayout()
-        diam_row.addWidget(QLabel("Φ (mm)"))
-        self.diameter_mm_spin = QDoubleSpinBox()
-        self.diameter_mm_spin.setRange(0.01, 1.0e6)
-        self.diameter_mm_spin.setDecimals(3)
-        self.diameter_mm_spin.setValue(80.0)
-        self.diameter_mm_spin.setToolTip("Drawing diameter for cylinder Fit (mm)")
-        diam_row.addWidget(self.diameter_mm_spin, stretch=1)
-        diam_box_lay.addLayout(diam_row)
-        cyl_hint = QLabel("Cylinder pick: P ×3 on circumference (Esc clears).")
-        cyl_hint.setObjectName("muted")
-        cyl_hint.setWordWrap(True)
-        diam_box_lay.addWidget(cyl_hint)
-        p_lay.addWidget(self.diam_box)
     def _build_depth_card(self, gl: QVBoxLayout) -> None:
         """DEPTH: stepping a pick nearer / farther on the view ray."""
         pick_badge = QLabel(" P  PICK ")
@@ -475,7 +407,7 @@ class GroupsPanel:
         self.win.tree.setColumnWidth(0, 100)
         self.win.tree.setColumnWidth(1, 320)
         self.win.tree.setToolTip(
-            "Planes: n, d. Circles: Φ and center. Cylinders: Φ and axis."
+            "Planes: n, d. Circles: Φ and center."
         )
         self.win.tree.setAlternatingRowColors(True)
         self.win.tree.setMouseTracking(True)
@@ -887,9 +819,6 @@ class GroupsPanel:
         self._pick_layer_i = 0  # frontmost = what the user sees
         self._pick_replace_gid = None
         self._pick_raw_hit = np.asarray(world, dtype=np.float64)
-        if self._cylinder_3pt_active():
-            self._handle_cylinder_3pt_pick(wall_t0=wall_t0, replace_last=False)
-            return
         self._extract_at_current_layer(replace=False, wall_t0=wall_t0)
 
     def cycle_pick_depth(self, delta: int):
@@ -911,9 +840,6 @@ class GroupsPanel:
                 f"surface ({n} candidates)"
             )
         self._pick_layer_i = new_i
-        if self._cylinder_3pt_active() and self._cyl_seed_points:
-            self._handle_cylinder_3pt_pick(wall_t0=None, replace_last=True)
-            return
         self._extract_at_current_layer(replace=True)
 
     def _update_depth_controls(self):
@@ -956,15 +882,9 @@ class GroupsPanel:
 
     def _update_pick_hint(self, n_layers: int):
         """Keep the 3D overlay minimal until depth navigation is available."""
-        if self._cylinder_3pt_active():
-            n = len(self._cyl_seed_points or [])
-            text = f"P : Cylinder seed {n}/3\nEsc : Clear"
-            if n_layers > 1:
-                text += "\n< : Nearer\n> : Farther"
-        else:
-            text = "P : Pick"
-            if n_layers > 1:
-                text += "\n< : Nearer\n> : Farther"
+        text = "P : Pick"
+        if n_layers > 1:
+            text += "\n< : Nearer\n> : Farther"
         actor = (getattr(self.win.plotter, "actors", None) or {}).get(
             "_point_picking_message"
         )
@@ -996,21 +916,8 @@ class GroupsPanel:
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
-        fit_kind = "plane"
-        if self.fit_kind_cb is not None:
-            fit_kind = str(self.fit_kind_cb.currentData() or "plane")
-        # Cylinder: wide ball, then radial shell (not a plane slab).
         local_r = float(self.win.settings.detection.local_radius_mm)
-        cyl_diam = None
-        if fit_kind == "cylinder" and self.diameter_fixed_cb is not None:
-            if self.diameter_fixed_cb.isChecked() and self.diameter_mm_spin is not None:
-                cyl_diam = float(self.diameter_mm_spin.value())
-        if fit_kind == "cylinder":
-            seed_radius_mm = max(8.0 * local_r, 80.0)
-            if cyl_diam is not None and cyl_diam > 0:
-                seed_radius_mm = max(seed_radius_mm, float(cyl_diam) + 40.0)
-        else:
-            seed_radius_mm = local_r
+        seed_radius_mm = local_r
         want_cell = VoxelHashGrid.cell_size_for_radius(local_r)
         had_grid = (
             self.win.grid is not None and self.win.grid.cell_size == want_cell
@@ -1018,15 +925,7 @@ class GroupsPanel:
         t_grid0 = time.perf_counter()
         grid = self._ensure_grid()
         grid_build_s = 0.0 if had_grid else time.perf_counter() - t_grid0
-        if fit_kind == "cylinder":
-            self.win.status(
-                f"picking ({depth_tag}): cylinder shell seed "
-                f"ball r≈{seed_radius_mm:.0f} mm"
-                + (f", Φ={cyl_diam:.1f}" if cyl_diam else "")
-                + " ..."
-            )
-        else:
-            self.win.status(f"picking ({depth_tag}): local plane + refine ...")
+        self.win.status(f"picking ({depth_tag}): local plane + refine ...")
         self.win.pump()
         t_query0 = time.perf_counter()
         nb = grid.radius_indices(world, seed_radius_mm)
@@ -1038,32 +937,16 @@ class GroupsPanel:
             "neighbor_s": neighbor_s,
             "n_neighbors": len(nb),
             "seed_radius_mm": seed_radius_mm,
-            "fit_kind": fit_kind,
+            "fit_kind": "plane",
         }
         compute = resolve_compute_backend(
             self.win.settings.detection.compute_backend, n_points=len(self.win.full_points)
         )
         points, det = self.win.full_points, self.win.settings.detection
         with _pick_refusal():  # computed off the UI thread (the window keeps painting)
-            if fit_kind == "cylinder":
-                indices, plane = self.win.compute_with_pump(lambda: pick_cylinder_region(
-                    points,
-                    world,
-                    nb,
-                    diameter_mm=cyl_diam,
-                    shell_half_width_mm=float(det.cylinder_shell_half_width_mm) or None,
-                    axial_half_length_mm=float(det.cylinder_axial_half_length_mm) or None,
-                    timings=pick_detail,
-                ))
-            else:
-                indices, plane = self.win.compute_with_pump(lambda: pick_plane_region(
-                    points,
-                    world,
-                    nb,
-                    det,
-                    compute_backend=compute,
-                    timings=pick_detail,
-                ))
+            indices, plane = self.win.compute_with_pump(lambda: pick_plane_region(
+                points, world, nb, det, compute_backend=compute, timings=pick_detail,
+            ))
         pick_s = time.perf_counter() - t_pick0
 
         gid, action = self._store_picked(np.asarray(indices, dtype=np.int64), plane, world,
@@ -1088,8 +971,6 @@ class GroupsPanel:
                 "fit_s": 0.0, "uv_s": 0.0, "total_s": 0.0, "pick_s": pick_s, "pick_detail": pick_detail,
                 "planes": [],
             }
-            if pick_detail.get("fit_kind") == "cylinder":
-                timing["fit_kind"] = "cylinder"
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
@@ -1111,7 +992,7 @@ class GroupsPanel:
         timing["wall_s"] = time.perf_counter() - flow_t0
         timing["pick_detail"] = pick_detail
         self.win.log_fit_timing(timing, kind="pick+fit")
-        self.win.status(f"{g['name']}: {_fit_detail(g.get('fit') or {}, timing.get('fit_kind') or 'plane')} "
+        self.win.status(f"{g['name']}: {_fit_detail(g.get('fit') or {})} "
                         f"[{compute}, {self.win._fit_timing_status(timing)}]  | {depth_tag}  |  fit.log")
 
     def _store_picked(self, indices, plane, world, *, replace: bool, reuse_gid) -> tuple[int, str]:
@@ -1150,173 +1031,8 @@ class GroupsPanel:
         # Kept for compatibility with any external callers / tests.
         self._start_pick_at(world)
 
-    def _sync_fit_kind_widgets(self):
-        kind = "plane"
-        if self.fit_kind_cb is not None:
-            kind = str(self.fit_kind_cb.currentData() or "plane")
-        is_cyl = kind == "cylinder"
-        if self.diam_box is not None:
-            self.diam_box.setVisible(is_cyl)
-        if self.multiplane_cb is not None:
-            self.multiplane_cb.setEnabled(kind == "plane")
-        if not is_cyl:
-            self.clear_cylinder_seeds(silent=True)
-
-    def _cylinder_3pt_active(self) -> bool:
-        """Cylinder pick is always 3-point seed on the circumference."""
-        if self.fit_kind_cb is None:
-            return False
-        return str(self.fit_kind_cb.currentData() or "plane") == "cylinder"
-
-    def clear_cylinder_seeds(self, *, silent: bool = False):
-        """Forget the pending points and their cylinder seed marks."""
-        had = bool(self._cyl_seed_points)
-        self._cyl_seed_points = []
-        self._refresh_cylinder_seed_markers()
-        if had and not silent:
-            self.win.status("cylinder 3-point seed cleared (Esc)")
-
-    def _refresh_cylinder_seed_markers(self):
-        import pyvista as pv
-
-        for i in range(3):
-            name = f"cyl_seed_{i}"
-            try:
-                self.win.plotter.remove_actor(name, render=False)
-            except Exception:
-                pass
-        seeds = self._cyl_seed_points or []
-        if not seeds:
-            self.win.plotter.render()
-            return
-        # Marker size ~2% of local pick radius, floored for visibility.
-        r = max(2.0, 0.04 * float(self.win.settings.detection.local_radius_mm))
-        colors = ("#e67e22", "#f39c12", "#d35400")
-        for i, pt in enumerate(seeds):
-            center = to_view_point(self.win.view_frame, pt).tolist()
-            self.win.plotter.add_mesh(
-                pv.Sphere(radius=r, center=center),
-                color=colors[i % len(colors)],
-                name=f"cyl_seed_{i}",
-                pickable=False,
-                reset_camera=False,
-            )
-        self.win.plotter.render()
-
-    def _handle_cylinder_3pt_pick(
-        self, *, wall_t0: float | None, replace_last: bool
-    ):
-        self._update_depth_controls()
-        layer = self._pick_layers[self._pick_layer_i]
-        world_view = np.asarray(layer["seed"], dtype=np.float64)
-        world = to_survey_point(self.win.view_frame, world_view)
-        n_layers = len(self._pick_layers)
-        depth_tag = f"surface {self._pick_layer_i + 1}/{n_layers}"
-        if n_layers > 1:
-            depth_tag += " (> farther / < nearer)"
-
-        self._cyl_seed_points = list(self._cyl_seed_points)
-        if replace_last and self._cyl_seed_points:
-            self._cyl_seed_points[-1] = np.asarray(world, dtype=np.float64).reshape(3)
-        else:
-            self._cyl_seed_points.append(
-                np.asarray(world, dtype=np.float64).reshape(3)
-            )
-
-        n = len(self._cyl_seed_points)
-        self._refresh_cylinder_seed_markers()
-        if n < 3:
-            self.win.status(
-                f"cylinder seed {n}/3 on circumference ({depth_tag}) — "
-                "P again; Esc to clear"
-            )
-            return
-
-        # Third point: build axis + expand shell + fit.
-        self._finish_cylinder_three_point(wall_t0=wall_t0, depth_tag=depth_tag)
-
-    def _finish_cylinder_three_point(
-        self, *, wall_t0: float | None, depth_tag: str
-    ):
-        flow_t0 = wall_t0 if wall_t0 is not None else time.perf_counter()
-        seeds = [np.asarray(p, dtype=np.float64).reshape(3) for p in self._cyl_seed_points]
-        if len(seeds) != 3:
-            raise UserError("cylinder 3-point seed requires exactly 3 points")
-
-        fixed = bool(self.diameter_fixed_cb.isChecked())
-        diam = float(self.diameter_mm_spin.value()) if fixed else None
-        cyl0 = cylinder_from_three_points(
-            seeds[0],
-            seeds[1],
-            seeds[2],
-            diameter_mm=diam,
-            diameter_fixed=fixed,
-        )
-        if cyl0 is None:
-            # Drop the last click so the user can retry without losing 1–2.
-            self._cyl_seed_points = self._cyl_seed_points[:2]
-            self._refresh_cylinder_seed_markers()
-            raise UserError(
-                "3 points are nearly collinear — pick a third point farther "
-                "around the circumference (Esc clears all)"
-            )
-
-        half_w, half_len, seed_radius_mm, anchor = cylinder_seed_search(cyl0, seeds, self.win.settings.detection)
-
-        t_pick0 = time.perf_counter()
-        depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
-        self.win.status(
-            f"picking ({depth_tag}): cylinder from 3-point seed "
-            f"Φ={cyl0.diameter_mm:.1f} mm ..."
-        )
-        self.win.pump()
-
-        had_grid = self.win.grid is not None
-        t_grid0 = time.perf_counter()
-        grid = self._ensure_grid()
-        grid_build_s = 0.0 if had_grid else time.perf_counter() - t_grid0
-        t_query0 = time.perf_counter()
-        nb = grid.radius_indices(anchor, seed_radius_mm)
-        neighbor_query_s = time.perf_counter() - t_query0
-        pick_detail: dict = {
-            "grid_build_s": grid_build_s,
-            "neighbor_query_s": neighbor_query_s,
-            "neighbor_s": grid_build_s + neighbor_query_s,
-            "n_neighbors": len(nb),
-            "seed_radius_mm": seed_radius_mm,
-            "fit_kind": "cylinder",
-            "pick_mode": "cylinder_shell_3pt",
-            "shell_half_width_mm": half_w,
-            "axial_half_length_mm": half_len,
-        }
-        points = self.win.full_points
-        with _pick_refusal():  # computed off the UI thread (the window keeps painting)
-            indices, plane = self.win.compute_with_pump(lambda: pick_cylinder_region_from_cylinder(
-                points,
-                nb,
-                cyl0,
-                anchor=anchor,
-                shell_half_width_mm=half_w,
-                axial_half_length_mm=half_len,
-                timings=pick_detail,
-            ))
-        pick_s = time.perf_counter() - t_pick0
-
-        gid = self.win.model.add_group(
-            indices,
-            clicked=anchor,
-            coarse_plane=plane.as_array(),
-            extras={"_fit_cylinder_init": cyl0},
-        )
-        self._pick_replace_gid = None
-        self._cyl_seed_points = []  # cleared after a successful commit
-        self._refresh_cylinder_seed_markers()
-        self._after_pick(gid, plane, action=f"added {self.win.get_group(gid)['name']} with {len(indices):,} points "
-                         "(3-pt seed)", depth_tag=depth_tag, pick_s=pick_s, depth_s=depth_s,
-                         pick_detail=pick_detail, flow_t0=flow_t0, autofit_note="{coarse}  |  autofit off")
-
     def _fit_group(self, g, *, log: bool = True) -> dict:
-        """Fit group ``g`` as the Fit kind says (plane / cylinder); returns the timing record."""
+        """Fit group ``g`` as the Fit kind says (plane); returns the timing record."""
         t0 = time.perf_counter()
         pts = self.win.full_points[g["indices"]]
         n_pts = len(pts)
@@ -1324,73 +1040,9 @@ class GroupsPanel:
         compute = resolve_compute_backend(
             self.win.settings.detection.compute_backend, n_points=n_pts
         )
-        kind = "plane"
-        if self.fit_kind_cb is not None:
-            kind = str(self.fit_kind_cb.currentData() or "plane")
-        fit_one = self._fit_cylinder_group if kind == "cylinder" else self._fit_plane_group
-        timing = fit_one(g, pts, t0=t0, n_pts=n_pts, backend=backend, compute=compute)
+        timing = self._fit_plane_group(g, pts, t0=t0, n_pts=n_pts, backend=backend, compute=compute)
         if log:
             self.win.log_fit_timing(timing)
-        return timing
-
-    def _fit_cylinder_group(self, g, pts, *, t0, n_pts, backend, compute) -> dict:
-        """Fit a cylinder to group ``g``'s points (off the UI thread), store it with its residual map."""
-        fixed = bool(self.diameter_fixed_cb.isChecked())
-        diam = float(self.diameter_mm_spin.value()) if fixed else None
-        init = g.get("_fit_cylinder_init")
-        # Adaptive radial threshold (plane's 0.5 mm ceiling is far too tight
-        # for ducts). RANSAC boots at CYLINDER_DEFAULT_RANSAC_MM unless init.
-        res = self.win.compute_with_pump(lambda: robust_fit_cylinder(
-            pts,
-            threshold=None,
-            seed=0,
-            init=init,
-            diameter_mm=diam,
-            diameter_fixed=fixed,
-            ransac_iterations=1000,
-        ))
-        entry = {
-            "cylinder_index": 0,
-            **cylinder_to_json(res.cylinder),
-            "n_points": int(res.n_inliers),
-            "status": res.status,
-            "reasons": list(res.reasons or []),
-            "mad_sigma_mm": res.stats_inliers.get("mad_sigma"),
-            "threshold_mm": res.threshold,
-            "inlier_local": np.flatnonzero(res.inlier_mask).astype(np.int64),
-        }
-        fit = dict(g.get("fit") or {})
-        # Keep planes key present so tree / UV helpers never KeyError.
-        fit.setdefault("planes", [])
-        fit["cylinders"] = [entry]
-        fit.pop("circles", None)
-        t_uv0 = time.perf_counter()
-        try:  # the map from the fit's inliers (entry["inlier_local"]), drawn once the fit is stored
-            self.win.uv_panel.ensure_uv(g, entry, "cylinder")
-        except Exception as e:  # the fit is kept without its residual map
-            report_exception(e, "cylinder residual map")
-        with self.win.model.transaction():
-            extras = self.win.model.group(g["id"]).extras
-            self.win.model.update_group(
-                g["id"], fit=fit,
-                extras={k: v for k, v in extras.items() if k != "_fit_cylinder_init"},
-            )
-            if g["id"] == self.win.active_group_id:
-                self.win.model.select(g["id"], "cylinder", int(entry.get("cylinder_index", 0)))
-        t_end = time.perf_counter()
-        timing = {
-            "group": g["name"],
-            "n_pts": n_pts,
-            "compute": compute,
-            "ransac_backend": backend,
-            "multi": False,
-            "fit_kind": "cylinder",
-            "fit_s": t_uv0 - t0,
-            "uv_s": t_end - t_uv0,
-            "total_s": t_end - t0,
-            "cylinders": fit["cylinders"],
-            "ransac_boot_mm": CYLINDER_RANSAC_THRESHOLD_MM,
-        }
         return timing
 
     def _fit_plane_group(self, g, pts, *, t0, n_pts, backend, compute) -> dict:
@@ -1451,9 +1103,8 @@ class GroupsPanel:
             }
             for p in extracted
         ]
-        # Keep UV-fitted circles; drop cylinder if switching back to plane.
+        # Keep UV-fitted circles.
         fit.setdefault("circles", list(fit.get("circles") or []))
-        fit.pop("cylinders", None)
         for entry in fit["planes"]:  # their maps, drawn once the fit is stored
             self.win.uv_panel.ensure_uv(g, entry, "plane")
         with self.win.model.transaction():
@@ -1500,7 +1151,7 @@ class GroupsPanel:
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
         self.win.log_fit_timing(timing)
-        detail = _fit_detail(g.get("fit") or {}, timing.get("fit_kind") or "plane")
+        detail = _fit_detail(g.get("fit") or {})
         self.win.status(
             f"{g['name']}: {detail} [{compute}, "
             f"{self.win._fit_timing_status(timing)}]  |  fit.log"
@@ -1754,7 +1405,7 @@ class GroupsPanel:
         return open_parent
 
     def _group_item(self, g) -> QTreeWidgetItem:
-        """The row of group ``g`` with a child row per plane, cylinder and circle of its fit."""
+        """The row of group ``g`` with a child row per plane and circle of its fit."""
         item = QTreeWidgetItem([g["name"], "", f"{len(g['indices']):,}", ""])
         item.setData(0, Qt.UserRole, ("group", g["id"]))
         item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
@@ -1776,8 +1427,6 @@ class GroupsPanel:
             fit = g["fit"] if isinstance(g["fit"], dict) else {}
             for p in fit.get("planes") or []:
                 item.addChild(self._plane_item(g, p))
-            for c_i, c in enumerate(fit.get("cylinders") or []):
-                item.addChild(self._cylinder_item(g, c_i, c))
             for c_i, c in enumerate(fit.get("circles") or []):
                 item.addChild(self._circle_item(g, c_i, c))
         return item
@@ -1817,48 +1466,6 @@ class GroupsPanel:
         )
         for col in range(4):
             child.setToolTip(col, nxyz)
-        if qflag == "PASS":
-            child.setForeground(3, QColor(31, 122, 31))
-        else:
-            child.setForeground(3, QColor(160, 90, 0))
-        return child
-
-    def _cylinder_item(self, g, c_i, c) -> QTreeWidgetItem:
-        """A cylinder's row: Φ, axis point and direction (view frame when aligned), points, quality."""
-        diam = float(c.get("diameter_mm", 0.0))
-        mad = float(c.get("mad_sigma_mm") or 0.0)
-        qflag = "PASS" if c.get("status") == "ok" else "WARN"
-        quality = f"{qflag}  radial {mad*1e3:.0f}um"
-        if c.get("diameter_fixed"):
-            quality += "  Φ fixed"
-        pt = np.asarray(c.get("point", [0, 0, 0]), dtype=np.float64).reshape(3)
-        direction = np.asarray(
-            c.get("direction", [0, 0, 1]), dtype=np.float64
-        ).reshape(3)
-        if self.win.view_frame is not None:
-            pt = to_view_point(self.win.view_frame, pt)
-            direction = self.win.view_frame.apply_direction(direction)
-        geom = (
-            f"Φ={diam:.3f}  "
-            f"p=({pt[0]:+.1f}, {pt[1]:+.1f}, {pt[2]:+.1f})  "
-            f"u=({direction[0]:+.3f}, {direction[1]:+.3f}, {direction[2]:+.3f})"
-        )
-        child = QTreeWidgetItem(
-            [
-                f"cyl{c.get('cylinder_index', c_i)}",
-                geom,
-                f"{int(c.get('n_points', 0)):,}",
-                quality,
-            ]
-        )
-        child.setData(
-            0,
-            Qt.UserRole,
-            ("cylinder", g["id"], int(c.get("cylinder_index", c_i))),
-        )
-        child.setFlags(child.flags() & ~Qt.ItemIsUserCheckable)
-        for col in range(4):
-            child.setToolTip(col, geom)
         if qflag == "PASS":
             child.setForeground(3, QColor(31, 122, 31))
         else:
@@ -1989,7 +1596,7 @@ class GroupsPanel:
             self.win.reduction_panel.fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
-        if data and data[0] in ("group", "plane", "circle", "cylinder"):
+        if data and data[0] in ("group", "plane", "circle"):
             gid = data[1]
             kind = data[0]
             index = None if kind == "group" else int(data[2])

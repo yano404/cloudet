@@ -334,7 +334,7 @@ class MarkFace(UvPanel):
         target = self.current_target()
         if self._uv_current and not isinstance(target, str):
             _, entry, kind = target
-            limit = self._cylinder_vlim_mm(entry) if kind == "cylinder" else self._uv_vlim_mm()
+            limit = self._uv_vlim_mm()
             self._uv_img.setLevels((-limit * 1000, limit * 1000))
             self._uv_cbar.setLevels((-limit * 1000, limit * 1000))
         self.request_display()

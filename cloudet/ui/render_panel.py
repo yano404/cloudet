@@ -14,7 +14,6 @@ from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
-from cloudet.ui.widgets import line_tube_mesh
 from cloudet.ui.view_coords import to_view_points
 from cloudet.ui.window_state import frame_key
 
@@ -161,7 +160,7 @@ class RenderPanel:
             p = self.win.uv_panel.active_plane_entry()
             basis = None if p is None else self.win.aux_peek(p).get("uv_basis")
             key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
-                   (self.win._tree_focus, self.win._active_plane_index, self.win._active_cylinder_index,
+                   (self.win._tree_focus, self.win._active_plane_index,
                     self.win._active_circle_index), frame_key(self.win.view_frame))
         old = self._box_key
         if old is None and key is None:
@@ -184,18 +183,15 @@ class RenderPanel:
 
     def _clear_active_plane_bbox(self):
         self.win.plotter.remove_actor("active_plane_bbox", render=False)
-        self.win.plotter.remove_actor("active_cylinder_overlay", render=False)
         actors = getattr(self.win.plotter, "actors", None) or {}
         for name in list(actors.keys()):
             if str(name).startswith("active_circle_overlay"):
                 self.win.plotter.remove_actor(name, render=False)
 
     def _draw_active_box(self, g) -> None:
-        """Draw the wire overlay of group ``g``'s active fitted plane / cylinder / circle (from what is
+        """Draw the wire overlay of group ``g``'s active fitted plane or circle (from what is
         prepared: a plane's u-v box only once the residual map made its basis)."""
         fit = g.get("fit") or {}
-        if fit.get("cylinders") and self._draw_cylinder_overlay(g, fit["cylinders"][0]):
-            return
         for entry in fit.get("circles") or []:
             self._draw_circle_overlay(entry, active=int(entry.get("circle_index", 0)) == int(self.win._active_circle_index))
         p = self.win.uv_panel.active_plane_entry()
@@ -207,24 +203,6 @@ class RenderPanel:
         if self.win.view_frame is not None:
             mesh.points = to_view_points(self.win.view_frame, np.asarray(mesh.points, dtype=np.float64))
         return mesh
-
-    def _draw_cylinder_overlay(self, g, entry) -> bool:
-        """The cylinder as a wire tube over its points' extent along the axis; False if it cannot be read."""
-        from cloudet.data.schema import cylinder_from_json
-
-        try:
-            cyl = cylinder_from_json(entry)
-        except (KeyError, TypeError, ValueError):
-            return False
-        t = (self.win.full_points[g["indices"]] - cyl.point) @ cyl.direction
-        t0, t1 = float(np.min(t)), float(np.max(t))
-        if t1 - t0 < 1.0:
-            t0, t1 = -50.0, 50.0
-        mesh = line_tube_mesh(cyl.point + t0 * cyl.direction, cyl.point + t1 * cyl.direction,
-                              max(cyl.diameter_mm, 1.0))
-        self.win.plotter.add_mesh(self._to_view(mesh), name="active_cylinder_overlay", style="wireframe",
-                                  color="#c45c26", line_width=1.5, opacity=0.55, reset_camera=False, pickable=False)
-        return True
 
     def _draw_circle_overlay(self, entry, *, active: bool) -> None:
         """A circle as a ring: the active one a tube (VTK ignores line_width on polylines), others thin."""
@@ -439,4 +417,3 @@ class RenderPanel:
     # ------------------------------------------------------------------
     # picking / groups
     # ------------------------------------------------------------------
-

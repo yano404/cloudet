@@ -150,7 +150,6 @@ class SettingsPanel:
         self._make_face_controls(d)
         self._make_backend_controls(d)
         det_card, det_form = self.detection_form()
-        self._detection_cylinder_rows(det_form, d)
         settings_body_layout.addWidget(det_card)
 
     def _make_initial_plane_controls(self, d) -> None:
@@ -413,51 +412,6 @@ class SettingsPanel:
         )
         return det_card, det_form
 
-    def _detection_cylinder_rows(self, det_form, d) -> None:
-        """DETECTION, stage 3: the cylinder shell controls and their rows."""
-        cyl_stage = QLabel(
-            "<b>3  CYLINDER SHELL</b>  <small>DUCT / PIPE PICK</small>"
-        )
-        cyl_stage.setObjectName("sectionTitle")
-        det_form.addRow(cyl_stage)
-        self.s_cyl_shell = decimal_spin_box(
-            float(getattr(d, "cylinder_shell_half_width_mm", 0.0) or 0.0),
-            tip_text=_setting_tip(
-                "Cylinder shell ± (radial)",
-                "Half-thickness of the radial band kept around the cylinder "
-                "surface (|ρ − r| ≤ this value). 0 = auto "
-                "(max(6 mm, 0.15·r)).",
-                "Cylinder pick (3-point seed on circumference)",
-                "cylinder_shell_half_width_mm",
-                larger="includes thicker walls / more noise around the duct",
-                smaller="keeps a thinner shell (cleaner but may miss sparse walls)",
-            ),
-        )
-        self.s_cyl_shell.setSuffix(" mm")
-        self.s_cyl_shell.setRange(0.0, 1.0e5)
-        self.s_cyl_axial = decimal_spin_box(
-            float(getattr(d, "cylinder_axial_half_length_mm", 0.0) or 0.0),
-            tip_text=_setting_tip(
-                "Cylinder axial half-length",
-                "Half-length along the axis from the pick / seed anchor. "
-                "0 = auto (max(40 mm, 1.0·r)).",
-                "Cylinder pick (3-point seed on circumference)",
-                "cylinder_axial_half_length_mm",
-                larger="extends the group farther along the duct",
-                smaller="limits the group to a shorter axial segment",
-            ),
-        )
-        self.s_cyl_axial.setSuffix(" mm")
-        self.s_cyl_axial.setRange(0.0, 1.0e5)
-        det_form.addRow(
-            self._settings_label("Cylinder shell ± (radial)", self.s_cyl_shell.toolTip()),
-            self.s_cyl_shell,
-        )
-        det_form.addRow(
-            self._settings_label("Cylinder axial half-length", self.s_cyl_axial.toolTip()),
-            self.s_cyl_axial,
-        )
-
     def _build_display_card(self, settings_body_layout: QVBoxLayout, v) -> None:
         """DISPLAY: view-only settings (ViewSettings)."""
         self._make_display_controls(v)
@@ -637,7 +591,7 @@ class SettingsPanel:
         self.controls = [
             self.s_radius, self.s_locthr, self.s_lociter, self.s_minnb, self.s_minin,
             self.s_accthr, self.s_connect, self.s_cell, self.s_expand, self.s_maxexp,
-            self.s_maxinplane, self.s_cyl_shell, self.s_cyl_axial,
+            self.s_maxinplane,
             self.s_backend, self.s_compute_backend,
             self.s_voxel, self.s_maxdisp, self.s_maxoverlay,
             self.s_ds_backend, self.s_ptsize, self.s_active_pt, self.s_inactive_pt,
@@ -676,8 +630,6 @@ class SettingsPanel:
             expand_step_mm=self.s_expand.value(),
             max_expand_rounds=self.s_maxexp.value(),
             max_inplane_radius_mm=None if max_in <= 0 else max_in,
-            cylinder_shell_half_width_mm=float(self.s_cyl_shell.value()),
-            cylinder_axial_half_length_mm=float(self.s_cyl_axial.value()),
         )
 
     def read_view_form(self) -> ViewSettings:
@@ -785,12 +737,6 @@ class SettingsPanel:
             self.s_maxexp.setValue(getattr(d, "max_expand_rounds", 40))
             max_in = getattr(d, "max_inplane_radius_mm", None)
             self.s_maxinplane.setValue(float(max_in) if max_in is not None else 0.0)
-            self.s_cyl_shell.setValue(
-                float(getattr(d, "cylinder_shell_half_width_mm", 0.0) or 0.0)
-            )
-            self.s_cyl_axial.setValue(
-                float(getattr(d, "cylinder_axial_half_length_mm", 0.0) or 0.0)
-            )
             ransac_raw = getattr(d, "ransac_backend", "seeded")
             if ransac_raw == "numpy":
                 ransac_raw = "seeded"

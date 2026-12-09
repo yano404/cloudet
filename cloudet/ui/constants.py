@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cloudet.core.constants import CYLINDER_RANSAC_THRESHOLD_MM, FIT_MAX_THRESHOLD_MM
+from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.measure.ops import GUI_TO_RECIPE_OP, RECIPE_TO_GUI_OP
 
 GROUP_COLORS = [

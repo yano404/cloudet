@@ -1,6 +1,6 @@
-"""The data the Face dock draws for a fitted plane or cylinder, as pure functions.
+"""The data the Face dock draws for a fitted plane, as pure functions.
 
-``plane_uv_data`` / ``cylinder_uv_data`` take the group's points and the
+``plane_uv_data`` take the group's points and the
 display settings and return the slot contents the dock keeps for the entity
 (``uv``, ``uv_basis``, ``uv_local_idx``, ``residual_hist``). They read nothing
 of the window, so they can run off the UI thread (``UvPanel`` decides when).
@@ -13,10 +13,10 @@ from typing import Mapping
 import numpy as np
 
 from cloudet.core.plane import mad_sigma
-from cloudet.core.residual_maps import residual_cylinder_map, residual_uv_map
-from cloudet.data.schema import cylinder_from_json, plane_from_json
+from cloudet.core.residual_maps import residual_uv_map
+from cloudet.data.schema import plane_from_json
 
-__all__ = ["cylinder_uv_data", "plane_uv_data", "residual_hist_from_r"]
+__all__ = ["plane_uv_data", "residual_hist_from_r"]
 
 
 def residual_hist_from_r(r: np.ndarray, *, threshold_mm: float, mad_mm: float | None = None) -> dict | None:
@@ -88,39 +88,4 @@ def plane_uv_data(
         "uv_local_idx": _local_idx(len(pts), mask),
         "residual_hist": residual_hist_from_r(uv["r"], threshold_mm=float(vlim_mm),
                                               mad_mm=float(plane_entry["mad_sigma_mm"])),
-    }
-
-
-def cylinder_uv_data(pts: np.ndarray, cyl_entry: Mapping, mask: np.ndarray | None, *, bin_mm: float,
-                     vlim_mm: float) -> dict:
-    """The unrolled s–z radial residual map of a cylinder over ``pts[mask]``."""
-    cyl = cylinder_from_json(cyl_entry)
-    sz = residual_cylinder_map(pts, cyl, mask=mask, bin_size_mm=bin_mm, return_points=False)
-    mad = float(cyl_entry.get("mad_sigma_mm") or mad_sigma(sz["r"]))
-    lo, hi = sz["extents_uvn"]
-    ns, nz = sz.get("bins_uv") or (sz["mean"].shape[0], sz["mean"].shape[1])
-    return {
-        "uv": {
-            "mean": sz["mean"],
-            "counts": sz["counts"],
-            "u_edges": sz["u_edges"],
-            "v_edges": sz["v_edges"],
-            "vlim_mm": float(vlim_mm),
-            "n_used": int(sz["n_used"]),
-            "bin_mm": float(bin_mm),
-            "bins_uv": (int(ns), int(nz)),
-            "kind": "cylinder",
-        },
-        "uv_basis": {
-            "basis": "cylinder_sz",
-            "point": np.asarray(sz["center"], dtype=np.float64),
-            "direction": np.asarray(sz["direction"], dtype=np.float64),
-            "e1": np.asarray(sz["e1"], dtype=np.float64),
-            "e2": np.asarray(sz["e2"], dtype=np.float64),
-            "radius_mm": float(sz["radius_mm"]),
-            "lo": np.asarray(lo, dtype=np.float64),
-            "hi": np.asarray(hi, dtype=np.float64),
-        },
-        "uv_local_idx": _local_idx(len(pts), mask),
-        "residual_hist": residual_hist_from_r(sz["r"], threshold_mm=float(vlim_mm), mad_mm=mad),
     }

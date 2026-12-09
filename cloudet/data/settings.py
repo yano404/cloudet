@@ -275,6 +275,9 @@ def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
 
     det_raw = dict(doc.get("detection", {}))
     view_raw = dict(doc.get("view", {}))
+    # Settings written before Mark was restricted to planar fits.
+    det_raw.pop("cylinder_shell_half_width_mm", None)
+    det_raw.pop("cylinder_axial_half_length_mm", None)
     # Legacy: compute_backend lived under view; prefer detection if both exist.
     legacy_compute = view_raw.pop("compute_backend", None)
     if "compute_backend" not in det_raw and legacy_compute is not None:

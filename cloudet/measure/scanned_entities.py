@@ -5,13 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import numpy as np
-from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
 from cloudet.data.schema import plane_to_json
 from cloudet.data.store import (
     FittedPlane,
     load_fitted_circle,
-    load_fitted_cylinder,
     load_fitted_plane,
     load_group_doc,
 )
@@ -51,34 +49,6 @@ def scanned_plane_record(
     }
 
 
-def scanned_cylinder_line_record(
-    cyl,
-    *,
-    group_id: int,
-    group_name: str,
-    cylinder_index: int = 0,
-    quality: dict | None = None,
-) -> dict:
-    """Record for a scanned cylinder bound as an axis line."""
-    quality = dict(quality or {})
-    return {
-        "point": np.asarray(cyl.point, dtype=np.float64).tolist(),
-        "direction": np.asarray(cyl.direction, dtype=np.float64).tolist(),
-        "provenance": "scanned",
-        "source_kind": "cylinder",
-        "group_id": int(group_id),
-        "group_name": str(group_name),
-        "cylinder_index": int(cylinder_index),
-        "diameter_mm": float(cyl.diameter_mm),
-        "diameter_fixed": bool(cyl.diameter_fixed),
-        "quality": {
-            k: quality[k]
-            for k in _SCANNED_QUALITY_KEYS
-            if quality.get(k) is not None
-        },
-    }
-
-
 def scanned_circle_point_record(
     cir,
     *,
@@ -110,7 +80,7 @@ def scanned_circle_point_record(
 def _bind_face(project_dir: Path, alias: str, spec: dict) -> tuple[str, Any, dict]:
     """Resolve a recipe face to ``(kind, value, record)``.
 
-    ``kind`` is ``plane``, ``line`` (cylinder axis), or ``point`` (circle center).
+    ``kind`` is ``plane`` or ``point`` (circle center).
     """
     if not isinstance(spec, dict):
         raise ValueError(f"faces.{alias}: expected object, got {type(spec).__name__}")
@@ -146,37 +116,6 @@ def _bind_face(project_dir: Path, alias: str, spec: dict) -> tuple[str, Any, dic
         )
         return "plane", fitted.plane, record
 
-    if kind == "cylinder":
-        cylinder_index = int(spec.get("cylinder_index", 0))
-        fitted_c = load_fitted_cylinder(
-            project_dir,
-            name=None if name is None else str(name),
-            group_id=None if group_id is None else int(group_id),
-            cylinder_index=cylinder_index,
-        )
-        cyl = fitted_c.cylinder
-        # Recipe may override / document fixed diameter.
-        if "diameter_mm" in spec:
-            from cloudet.core.cylinder import Cylinder
-
-            diam = float(spec["diameter_mm"])
-            fixed = bool(spec.get("diameter_fixed", True))
-            cyl = Cylinder(
-                point=cyl.point,
-                direction=cyl.direction,
-                diameter_mm=diam,
-                diameter_fixed=fixed,
-            )
-        line = Line(point=cyl.point, direction=cyl.direction)
-        record = scanned_cylinder_line_record(
-            cyl,
-            group_id=fitted_c.group_id,
-            group_name=fitted_c.group_name,
-            cylinder_index=fitted_c.cylinder_index,
-            quality=fitted_c.quality,
-        )
-        return "line", line, record
-
     if kind == "circle":
         circle_index = int(spec.get("circle_index", 0))
         fitted_r = load_fitted_circle(
@@ -207,7 +146,7 @@ def _bind_face(project_dir: Path, alias: str, spec: dict) -> tuple[str, Any, dic
         return "point", np.asarray(cir.center, dtype=np.float64), record
 
     raise ValueError(
-        f"faces.{alias}: unsupported kind={kind!r} (use plane, cylinder, or circle)"
+        f"faces.{alias}: unsupported kind={kind!r} (use plane or circle)"
     )
 
 

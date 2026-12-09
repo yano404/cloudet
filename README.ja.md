@@ -15,11 +15,10 @@ FARO Quantum-S などで取得した三次元点群から、原子核実験用�
   シードの法線には誤差があることを前提とし、蓄積 → 再フィット → 再蓄積を収束するまで反復します
   （約 20° 傾いたシードからでも面全体を復元できることを確認済みです）。
   近接する平行面の分離には、例外的に **Extract multiple planes (p0, p1, …)** を使用します。
-- **cylinder と平面上の circle にも対応しています。** cylinder はダクトやパイプなどを対象とし、Fit kind = `cylinder` を選んで円周上の 3 点をシードにします。
-  circle はマーカー穴などを対象とし、Residuals の u–v マップで選択して **Fit circle on selection** を実行します。必要に応じて Fix Φ も使用できます。
+- **平面上の circle に対応しています。** マーカー穴などを対象とし、Residuals の u–v マップで選択して **Fit circle on selection** を実行します。必要に応じて Fix Φ も使用できます。
   circle の中心は、支持する Groups の plane 上に固定されます。詳細は [幾何リダクションのガイド](docs/guide/reduction.md)を参照してください。
 - 計算コア（`cloudet/`）が依存するのは NumPy のみです。GUI から完全に分離されており、単体テストで検証しています。
-- RANSAC は点の選別にのみ使用し、最終的な plane は必ず直交最小二乗法で求めます（`robust_fit_plane`: フィット → strict 再選別 → 収束するまで反復）。cylinder と circle も、直径ベース（`diameter_mm`）の API を使用します。
+- RANSAC は点の選別にのみ使用し、最終的な plane は必ず直交最小二乗法で求めます（`robust_fit_plane`: フィット → strict 再選別 → 収束するまで反復）。circle は直径ベース（`diameter_mm`）の API を使用します。
 - 統計量は inlier（打ち切り後）と全点の両方について報告し、打ち切りに頑健な `mad_sigma` も併記します。
 - 乱数シードを固定し、再現性を確保しています。
 - 単位は mm です。plane は Hesse 標準形 `n·x + d = 0`（`|n|=1`）で表し、符号規約を定めています。
@@ -81,14 +80,13 @@ CuPy は必須ではありません。Mac などの CPU のみの環境でも、
 Qt UI では、PROJECT で出力フォルダを指定し、SOURCE で点群を Load します。
 `P` で pick、点が重なる箇所では `>` で奥側、`<` で手前側の点を選択できます。
 `M` で append の切り替え、`F` でアクティブな group の Fit、`V` でアクティブな group のみ表示、`Ctrl+S` で groups を保存します。
-ツリーでは rename と表示の切り替えができ、plane、cylinder、circle ごとの品質を確認できます。
-Fit kind は **plane**（既定）または **cylinder** です。cylinder では円周上の 3 点をシードにし、Esc でクリアします。
-Fit 後、右ドックの Residuals には、plane の **u–v** マップまたは cylinder の **s–z** マップと、符号付き残差のヒストグラムが表示されます（ダクトでは µm または mm スケール）。
+ツリーでは rename と表示の切り替えができ、plane と circle ごとの品質を確認できます。
+Fit 後、右ドックの Residuals には、plane の **u–v** マップと符号付き残差のヒストグラムが表示されます。
 Cmd/Ctrl+ドラッグで矩形選択でき、ハンドルで範囲を調整できます。ズームとパンにも対応しています。
 plane マップでは、**Fit circle on selection** を実行すると `cir0`, `cir1`, … が追加されます。必要に応じて Fix Φ も使用できます。
 Refit selection を実行すると、選択した点だけを使った追加の plane が、同じ group に p1, p2, … として追加されます。元の plane は残ります。
-Reduction → **Import from Groups** では、plane、cylinder の軸（→ line）、circle の中心（→ point）を取り込めます。
-Clear refit では追加の plane フィットだけを削除できます。plane、cylinder、circle を選ぶと、対応する表示に切り替わります。
+Reduction → **Import from Groups** では、plane と circle の中心（→ point）を取り込めます。
+Clear refit では追加の plane フィットだけを削除できます。plane と circle を選ぶと、対応する表示に切り替わります。
 Groups タブにも、depth を移動するナビゲーションボタンがあります。
 詳細は [GUI ガイド](docs/guide/gui.md)と[幾何リダクションのガイド](docs/guide/reduction.md)を参照してください。
 VTK 自身が出力するエラーと警告は、端末ではなく `<project_dir>/vtk.log` に記録されます
@@ -97,10 +95,10 @@ VTK 自身が出力するエラーと警告は、端末ではなく `<project_di
 ## 位置関係リダクション
 
 Fit して保存すると、face は `groups/group_*.json` の `fit.planes[].normal` と `d` に記録されます
-（必要に応じて `fit.cylinders[]`、`fit.circles[]`、直径 `diameter_mm` も記録されます）。
+（必要に応じて `fit.circles[]`、直径 `diameter_mm` も記録されます）。
 仮想軸、ビームと標的の交点、図面上のオフセット面などの解析用パラメータは、宣言的な recipe から導出します。この段階では点群は不要です。
-recipe の詳細と cylinder／circle の bind については、[docs/guide/reduction.md](docs/guide/reduction.md)を参照してください。
-tracker plane、マーカー circle、ダクトと壁の交差を扱うサンプル recipe は [examples/recipes/](examples/recipes/) にあります。
+recipe の詳細と circle の bind については、[docs/guide/reduction.md](docs/guide/reduction.md)を参照してください。
+tracker plane とマーカー circleを扱うサンプル recipe は [examples/recipes/](examples/recipes/) にあります。
 
 ```bash
 cloudet reduce <project> --recipe recipe.json -o geometry.json
@@ -236,7 +234,7 @@ GUI はプロジェクト（と groups）を開いたとき／Load recipe で選
 **Reduction** では、次の手順で幾何を構築します。
 
 1. まず操作を選択します。選択した操作に必要な入力項目だけが表示されます（plane／axis の選択、オフセットスライダーなど）。
-   **Import from Groups** で plane、cylinder の軸、circle の中心を取り込みます。
+   **Import from Groups** で plane と circle の中心を取り込みます。
 2. **Offset** では plane を選び、距離スライダーを動かして緑色の表示をプレビューし、Apply で確定します。
 3. 交差を求める操作では、必要な plane や axis を選択して Apply を実行します。
    **Normal ∩ plane → point** は、元の plane のオーバーレイ位置から法線を延ばし、別の plane との交点を求める操作です。
@@ -270,5 +268,5 @@ GUI はプロジェクト（と groups）を開いたとき／Load recipe で選
 1. [完了] コア
 2. [完了] GUI picker（Fit / 残差 QC / 保存）
 3. [完了] 構築型リダクション（recipe → geometry.json、CLI + GUI）
-4. [完了] cylinder と circle の Fit（Groups + Reduction への取り込み、Fix Φ / `diameter_mm`）
+4. [完了] 平面上の circle の Fit（Groups + Reduction への取り込み、Fix Φ / `diameter_mm`）
 5. [未完了] recipe 編集機能の強化、検出器の剛体 pose を扱う helper

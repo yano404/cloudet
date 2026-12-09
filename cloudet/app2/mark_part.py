@@ -6,9 +6,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QGuiApplication, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
+    QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
     QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
 )
 
@@ -588,8 +588,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.shortcuts = self.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly)
         for shortcut in self.shortcuts:
             shortcut.setParent(outer)
-        self._cylinder_escape = next(s for s in self.shortcuts if s.key() == QKeySequence(Qt.Key_Escape))
-        QApplication.instance().focusChanged.connect(self._focus_changed)
         self.refresh_status_default()
         self._view_prepare = self._prepare_view_inputs
         self._view_sync = self._sync_view_listeners
@@ -637,16 +635,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     def activate_shortcuts(self, active: bool) -> None:
         for shortcut in self.shortcuts:
             shortcut.setEnabled(active)
-        if active:
-            self._focus_changed(None, QApplication.focusWidget())
-
-    def _focus_changed(self, previous, current) -> None:
-        if self.closed:
-            return
-        # Let the scoped Escape in Face cancel Fit marker on the map.
-        in_face = current is not None and (current is self.uv_dock or self.uv_dock.isAncestorOf(current))
-        self._cylinder_escape.setEnabled(self.outer.workspace == WS_MARK and not in_face)
-
     def set_settings_dirty(self, dirty):
         self._settings_dirty = bool(dirty)
         if self.settings_dirty_label is None:

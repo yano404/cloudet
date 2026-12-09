@@ -50,7 +50,7 @@ def _doc(gdir: Path, gid: int) -> dict:
 def _referenced(gdir: Path, gid: int) -> set[str]:
     d = _doc(gdir, gid)
     names = {d["ply_file"], d["indices_file"]}
-    for kind in ("planes", "cylinders", "circles"):
+    for kind in ("planes", "circles"):
         for e in (d.get("fit") or {}).get(kind) or []:
             names.add(e.get("inlier_indices_file"))
     return {n for n in names if n}

@@ -13,7 +13,6 @@ _EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "recipes"
 _SAMPLE_FILES = (
     "tracker_planes.json",
     "marker_baseline.json",
-    "duct_on_wall.json",
 )
 
 

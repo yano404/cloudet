@@ -14,8 +14,7 @@ the same entities interactively).
 |------|----------|
 | [`tracker_planes.json`](tracker_planes.json) | Two tracker walls + target → beam axis ∩ target |
 | [`marker_baseline.json`](marker_baseline.json) | Two marker circles → chord / baseline between centers |
-| [`duct_on_wall.json`](duct_on_wall.json) | Cylinder axis ∩ wall plane → hit point |
 
-Circle / cylinder faces need `kind` (`circle` / `cylinder`) and optional
-`circle_index` / `cylinder_index`, `diameter_mm`, `diameter_fixed`. See
+Circle faces use `kind`: `circle` with optional
+`circle_index`, `diameter_mm`, and `diameter_fixed`. See
 [Geometry reduction](../../docs/guide/reduction.md).

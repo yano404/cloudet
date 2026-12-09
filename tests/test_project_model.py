@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 
 import numpy as np
@@ -376,7 +377,7 @@ def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
         assert d.view.hidden <= set(ids)
         if d.view.active_group_id is not None:
             g = d.group(d.view.active_group_id)
-            for kind in ("plane", "cylinder", "circle"):
+            for kind in ("plane", "circle"):
                 if g.entities(kind):
                     assert g.entity(kind, d.view.index(kind)) is not None
             if d.view.focus != "group":
@@ -651,13 +652,13 @@ def test_group_with_an_entity_that_cannot_be_read_is_kept_whole(tmp_path):
 
     points, gdir = _saved_scan(tmp_path, n_groups=2)
     doc = read_project_json(gdir / "group_000.json")
-    doc["fit"] = {"planes": [], "cylinders": [{"axis": "old format"}]}
+    doc["fit"] = {"planes": [{"axis": "invalid format"}]}
     (gdir / "group_000.json").write_text(json.dumps(doc), encoding="utf-8")
     before = _snapshot(gdir)
     m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
     assert m.doc().ids == (1,)
-    assert "cylinder" in m.doc().unreadable[0]
+    assert "planes" in m.doc().unreadable[0]
     m.update_group(1, name="renamed")
     m.save()
     after = _snapshot(gdir)
@@ -912,3 +913,18 @@ def test_marker_table_reports_groups_it_cannot_read(tmp_path):
     _rows, merged = sticker_table(tmp_path, ["s1"])
     # said, and the scan's stickers in markers.json kept as they are (a group not read removes nothing)
     assert any("s1: group 1 cannot be read" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
+
+
+def test_open_ignores_saved_cylinder_without_rewriting_group(tmp_path):
+    points, folder = _saved_scan(tmp_path, n_groups=1)
+    path = folder / "group_000.json"
+    record = read_project_json(path)
+    record["fit"] = {"cylinders": [{"axis": "old format"}]}
+    path.write_text(json.dumps(record), encoding="utf-8")
+    before = _snapshot(folder)
+
+    model = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda scan: points))
+    model.open_scan("s1")
+
+    assert model.doc().ids == (0,)
+    assert _snapshot(folder) == before

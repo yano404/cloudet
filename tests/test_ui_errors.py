@@ -127,9 +127,6 @@ def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
     with pytest.raises(UserError, match="nothing picked here: too few neighbor points"):
         with _pick_refusal():
             raise ValueError("too few neighbor points: 185 < 200")
-    with pytest.raises(UserError, match="cylinder pick: too few points in seed ball"):
-        with _pick_refusal():
-            raise ValueError("cylinder pick: too few points in seed ball (12)")
     import numpy as np
 
     with pytest.raises(np.linalg.LinAlgError):  # a ValueError, but a bug: still reported

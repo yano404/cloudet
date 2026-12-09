@@ -19,7 +19,6 @@ __all__ = [
     "MarkerSettings",
     "RegistrationParams",
     "FittedPlane",
-    "FittedCylinder",
     "FittedCircle",
     "stage_group",
     "save_manifest",
@@ -29,7 +28,6 @@ __all__ = [
     "load_group_docs",
     "load_group_fit",
     "load_fitted_plane",
-    "load_fitted_cylinder",
     "load_fitted_circle",
     "load_settings",
     "save_settings",
@@ -38,10 +36,8 @@ __all__ = [
 
 from cloudet.data.group_fits import (
     FittedCircle,
-    FittedCylinder,
     FittedPlane,
     load_fitted_circle,
-    load_fitted_cylinder,
     load_fitted_plane,
     load_group_doc,
     load_group_docs,

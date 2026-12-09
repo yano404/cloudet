@@ -2,11 +2,6 @@
 
 **Planes:** fit a local plane near the click, progressively expand the
 in-plane region, then accumulate the connected component on the face.
-
-**Cylinders:** filter a seed ball to a radial shell about an estimated or
-user-seeded axis (``pick_cylinder_region`` /
-``pick_cylinder_region_from_cylinder``), with optional shell thickness
-from ``PickParams``.
 """
 
 from __future__ import annotations
@@ -23,17 +18,9 @@ from cloudet.core.plane import Plane, fit_plane_lsq
 __all__ = [
     "PickParams",
     "pick_plane_region",
-    "pick_cylinder_region",
-    "pick_cylinder_region_from_cylinder",
-    "resolve_cylinder_shell_mm",
 ]
 
 
-from cloudet.core.cylinder_picking import (
-    pick_cylinder_region,
-    pick_cylinder_region_from_cylinder,
-    resolve_cylinder_shell_mm,
-)
 from cloudet.core.plane_pick_candidates import (
     PickParams,
     _connected_indices,
@@ -46,7 +33,6 @@ _EXPAND_MAX_CELLS = 160
 # Refits after the first accumulation look only at points within
 # accumulate_threshold_mm + this of the first plane (see _SlabPool).
 _SLAB_POOL_MARGIN_MM = 3.0
-# Below this many shell points, the cylinder pick cannot seed a fit.
 
 
 def _fit_plane_on_indices(

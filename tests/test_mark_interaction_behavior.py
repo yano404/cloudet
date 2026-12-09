@@ -13,7 +13,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.mark.sticker_export import pending_export_message
 from test_mark_behavior import (
-    BACK_Z, CYLINDER_DIAMETER_MM, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project,
+    BACK_Z, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project,
     put_sticker, tree_row, wait_for_result, window,
 )
 from window_actions import button, headers, table_rows
@@ -42,22 +42,6 @@ def test_solo_hides_the_other_groups(mark, project):
     wait_for_result(lambda: other not in mark.plotter.actors
                     or not mark.plotter.actors[other].GetVisibility())
     assert mark.plotter.actors[active].GetVisibility()
-
-
-@pytest.mark.parametrize("project", ["cylinder"], indirect=True)
-def test_escape_clears_the_cylinder_seed(mark):
-    """MK-012"""
-    controls = mark.groups_panel
-    controls.fit_kind_cb.setCurrentIndex(controls.fit_kind_cb.findData("cylinder"))
-    controls.snap_front_cb.setChecked(False)
-    wait_for_result(lambda: mark.grid is not None)
-    controls.pick_point((CYLINDER_DIAMETER_MM / 2, 0.0, 0.0))
-    assert "1/3" in mark.statusBar().currentMessage()
-    interactor = mark.plotter.iren.interactor
-    interactor.SetKeyEventInformation(0, 0, "\x1b", 0, "Escape")
-    interactor.InvokeEvent("KeyPressEvent")
-    assert "seed cleared" in mark.statusBar().currentMessage()
-    assert not mark.groups
 
 
 def test_fit_sets_a_plane_on_the_active_group(mark, project):

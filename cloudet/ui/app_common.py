@@ -122,17 +122,6 @@ class AppCommonMixin(WindowState):
                 lambda d=delta: self.guard(lambda: self.review_panel.cycle(d), busy=False) if self.review_panel.active()
                 else self.guard(lambda: self.groups_panel.cycle_pick_depth(d)),
             )
-        # Escape clears an in-progress cylinder 3-point seed (VTK has focus).
-        self.plotter.add_key_event(
-            "Escape",
-            lambda: self.guard(self.groups_panel.clear_cylinder_seeds, busy=False),
-        )
-        QShortcut(
-            QKeySequence(Qt.Key_Escape),
-            self,
-            lambda: self.guard(self.groups_panel.clear_cylinder_seeds, busy=False),
-        )
-
     def _unless_register(self, fn):
         """A group-editing key: nothing in Register (Register does not create or change groups)."""
         def run():

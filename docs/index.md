@@ -9,7 +9,7 @@ Tool for reducing detector positions and relative geometry from 3D point clouds
 
 ## Features
 
-- **Click-to-fit extraction** — planes (default), cylinders, and planar circles from UV selection
+- **Click-to-fit extraction** — planes and planar circles from UV selection
 - **Constructive geometry reduction** — declarative recipe turns fitted faces into axes, intersection points, and offsets (sample recipes: `examples/recipes/` in the repo)
 - **Aligned coordinate frame** — virtual origin, axes, and coordinate planes derived from the rigid frame
 - **GPU acceleration** — optional CuPy backend for large point clouds

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pyvista as pv
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -264,9 +263,3 @@ def combo_id(combo: QComboBox | None) -> str | None:
     if data is None:
         return None
     return str(data)
-
-
-def line_tube_mesh(p0, p1, diameter_mm: float) -> pv.PolyData:
-    """Finite tube along p0→p1. Diameter is in the same mm units as the cloud."""
-    radius = max(0.5 * float(diameter_mm), 0.05)
-    return pv.Line(p0, p1).tube(radius=radius, n_sides=10)

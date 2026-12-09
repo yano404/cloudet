@@ -8,7 +8,6 @@ from pathlib import Path
 import numpy as np
 from cloudet.data.schema import (
     circle_from_json,
-    cylinder_from_json,
     migrate_group_doc,
     plane_from_json,
 )
@@ -19,11 +18,10 @@ from cloudet.data.group_file_names import (group_json_name, file_name, parse_nam
 FILES_VERSION = 2
 
 
-EDITABLE_FIT_KEYS = frozenset({"planes", "cylinders", "circles"})
+EDITABLE_FIT_KEYS = frozenset({"planes", "circles"})
 
 
 KINDS = (("planes", "p", "plane_index", plane_from_json),
-         ("cylinders", "cyl", "cylinder_index", cylinder_from_json),
          ("circles", "cir", "circle_index", circle_from_json))
 
 

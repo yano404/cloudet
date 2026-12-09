@@ -2,13 +2,7 @@
 
 from cloudet.core.array_backend import ArrayContext, DevicePoints, cupy_available, get_context
 from cloudet.core.circle import Circle, CircleFitResult, robust_fit_circle
-from cloudet.core.cylinder import (
-    Cylinder,
-    CylinderFitResult,
-    cylinder_from_three_points,
-    refine_cylinder_geometric,
-    robust_fit_cylinder,
-)
+from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz
 from cloudet.core.plane import (
     FitResult,
@@ -26,13 +20,11 @@ __all__ = [
     "Circle",
     "CircleFitResult",
     "Cylinder",
-    "CylinderFitResult",
     "DevicePoints",
     "FitResult",
     "Plane",
     "VoxelHashGrid",
     "cupy_available",
-    "cylinder_from_three_points",
     "display_xyz",
     "fit_plane_lsq",
     "get_context",
@@ -42,7 +34,6 @@ __all__ = [
     "refine_cylinder_geometric",
     "residual_stats",
     "robust_fit_circle",
-    "robust_fit_cylinder",
     "robust_fit_plane",
     "write_ply_xyz",
 ]

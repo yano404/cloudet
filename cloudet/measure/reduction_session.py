@@ -44,7 +44,6 @@ __all__ = [
     "preview_construct_step",
     "run_reduction",
     "scanned_plane_record",
-    "scanned_cylinder_line_record",
     "scanned_circle_point_record",
     "write_geometry_json",
     "write_geometry_summary_json",
@@ -79,7 +78,6 @@ from cloudet.measure.scanned_entities import (
     _anchor_from_project,
     _bind_face,
     scanned_circle_point_record,
-    scanned_cylinder_line_record,
     scanned_plane_record,
 )
 
@@ -268,19 +266,6 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
                     plane_index=int(record.get("plane_index", 0)),
                     quality=record.get("quality") or {},
                     anchor=anchor,
-                )
-            elif kind == "line":
-                target.bind_scanned_line(
-                    alias,
-                    value,
-                    group_name=str(record.get("group_name", alias)),
-                    group_id=int(record.get("group_id", 0)),
-                    cylinder_index=int(record.get("cylinder_index", 0)),
-                    diameter_mm=float(record["diameter_mm"]),
-                    diameter_fixed=bool(record.get("diameter_fixed", False)),
-                    quality=record.get("quality") or {},
-                    anchor=anchor,
-                    face_spec=dict(spec),
                 )
             elif kind == "point":
                 target.bind_scanned_point(

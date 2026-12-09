@@ -22,7 +22,6 @@ MODEL_OWNED = {
     "_tree_focus",
     "_active_plane_index",
     "_active_circle_index",
-    "_active_cylinder_index",
     "open_scan",
     "phase",
 }

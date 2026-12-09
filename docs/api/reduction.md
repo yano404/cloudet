@@ -1,7 +1,6 @@
 # cloudet.measure
 
-Constructive geometry: bind fitted planes, cylinders (axis lines), and
-circles (centers), apply recipe steps, export `geometry.json` and a slim
+Constructive geometry: bind fitted planes and circle centers, apply recipe steps, export `geometry.json` and a slim
 sibling `geometry_summary.json`.
 
 - [`session`](reduction-session.md) — `ReductionSession`, recipe load/run/export

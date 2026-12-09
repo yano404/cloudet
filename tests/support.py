@@ -75,7 +75,7 @@ def save_group(
 
 
 def load_inlier_indices(project_dir: str | Path, group_id: int, kind: str, index: int) -> np.ndarray | None:
-    """The source-cloud indices one fit of a saved group used (``kind``: planes, cylinders, circles)."""
+    """The source-cloud indices one fit of a saved group used (``kind``: planes, circles)."""
     groups, _bad = scan_group_files(Path(project_dir))
     files = next((g for g in groups if g.gid == int(group_id)), None)
     path = None if files is None else files.inliers.get((kind, int(index)))

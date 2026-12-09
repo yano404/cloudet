@@ -28,3 +28,15 @@ def test_the_settings_form_saves_only_its_sections(tmp_path):
     got = load_settings(tmp_path)
     assert got.detection.local_radius_mm == 7.0 and got.features.height_mm == 1.234
     assert got.registration.use_edges is False
+
+
+def test_loading_settings_ignores_removed_cylinder_controls():
+    from cloudet.data.settings import CloudetSettings, settings_from_document
+
+    notices = []
+    settings = settings_from_document(
+        {"detection": {"cylinder_shell_half_width_mm": 2, "cylinder_axial_half_length_mm": 30}},
+        warn=notices.append,
+    )
+    assert settings.detection == CloudetSettings().detection
+    assert notices == []

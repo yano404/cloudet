@@ -18,7 +18,6 @@ FRONT_Z = 12.0
 BACK_Z = 0.0
 # Small surface noise keeps the adaptive fit away from its zero-residual boundary.
 SURFACE_NOISE_MM = 0.006
-CYLINDER_DIAMETER_MM = 40.0
 
 
 def wait_for_result(ready, *, timeout=15_000):
@@ -64,18 +63,10 @@ def parallel_surfaces(random):
     return np.vstack((front, back))
 
 
-def cylinder_points(random):
-    """Create a cylindrical shell of known diameter."""
-    angles, heights = (axis.ravel() for axis in np.meshgrid(np.linspace(0.0, 2 * np.pi, 120, endpoint=False),
-                                                           np.linspace(-50.0, 50.0, 80)))
-    radii = random.normal(CYLINDER_DIAMETER_MM / 2, SURFACE_NOISE_MM, len(angles))
-    return np.column_stack((radii * np.cos(angles), radii * np.sin(angles), heights))
-
-
 @pytest.fixture
-def project(tmp_path, request):
+def project(tmp_path):
     random = np.random.default_rng(12)
-    cloud = cylinder_points(random) if getattr(request, "param", "planes") == "cylinder" else parallel_surfaces(random)
+    cloud = parallel_surfaces(random)
     write_ply_xyz(tmp_path / "sample.ply", cloud)
     save_scans(tmp_path, ScanSet([Scan("sample", "sample.ply", fixed=True, n_points=len(cloud))]))
     defaults = CloudetSettings()
@@ -237,23 +228,6 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
     mark.merge_btn.click()
     assert len(mark.groups) == 1
     np.testing.assert_array_equal(mark.active_group()["indices"], front)
-
-
-@pytest.mark.parametrize("project", ["cylinder"], indirect=True)
-def test_fixed_cylinder_diameter_is_used_by_the_fit(mark, project):
-    """MK-048"""
-    tools = mark.groups_panel
-    tools.fit_kind_cb.setCurrentIndex(tools.fit_kind_cb.findData("cylinder"))
-    group_id = mark.model.add_group(np.arange(len(project[1])), clicked=(CYLINDER_DIAMETER_MM / 2, 0.0, 0.0))
-    mark.model.select(group_id)
-    fixed_diameter = CYLINDER_DIAMETER_MM + 0.08
-    tools.diameter_mm_spin.setValue(fixed_diameter)
-    tools.diameter_fixed_cb.click()
-    mark.fit_btn.click()
-    assert mark.active_group()["fit"]["cylinders"][0]["diameter_mm"] == pytest.approx(fixed_diameter)
-    tools.diameter_fixed_cb.click()
-    mark.fit_btn.click()
-    assert mark.active_group()["fit"]["cylinders"][0]["diameter_mm"] == pytest.approx(CYLINDER_DIAMETER_MM, abs=0.01)
 
 
 @pytest.fixture

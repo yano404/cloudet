@@ -143,10 +143,6 @@ class EditStateMixin(WindowState):
     def _active_circle_index(self) -> int:
         return 0 if self.model is None else self.model.view().circle_index
 
-    @property
-    def _active_cylinder_index(self) -> int:
-        return 0 if self.model is None else self.model.view().cylinder_index
-
     def _unsaved_scans(self) -> list[str]:
         """Scans (any phase) whose groups differ from disk."""
         model = self.model

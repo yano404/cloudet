@@ -1,4 +1,4 @@
-"""Load the fitted planes, cylinders and circles of a group."""
+"""Load the fitted planes and circles of a group."""
 
 from __future__ import annotations
 
@@ -6,13 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
 from cloudet.core.circle import Circle
-from cloudet.core.cylinder import Cylinder
 from cloudet.core.plane import Plane
 from cloudet.data.schema import (
     circle_from_json,
     circle_to_json,
-    cylinder_from_json,
-    cylinder_to_json,
     plane_from_json,
     plane_to_json,
 )
@@ -28,17 +25,6 @@ class FittedPlane:
     group_name: str
     plane_index: int
     plane: Plane
-    quality: dict
-
-
-@dataclass(frozen=True)
-class FittedCylinder:
-    """One fitted cylinder loaded from a saved group JSON."""
-
-    group_id: int
-    group_name: str
-    cylinder_index: int
-    cylinder: Cylinder
     quality: dict
 
 
@@ -81,7 +67,7 @@ def load_group_fit(
     group_indices: np.ndarray | None = None,
     files: GroupFiles | None = None,
 ) -> dict | None:
-    """Restore ``fit`` (planes, cylinders, circles) from a saved group.
+    """Restore ``fit`` (planes and circles) from a saved group.
 
     Attaches each entity's inliers from the file its json names. Returns None
     when the group has no fit entities. An entity that cannot be read raises
@@ -138,15 +124,6 @@ def load_group_fit(
             _attach_inliers(entry, _stored("planes", pi))
             planes.append(entry)
 
-    cylinders: list[dict] = []
-    for c in fit.get("cylinders") or []:
-        cyl = cylinder_from_json(c)  # raises instead of dropping the cylinder
-        entry = dict(c)
-        entry.update(cylinder_to_json(cyl))
-        ci = int(entry.get("cylinder_index", 0))
-        _attach_inliers(entry, _stored("cylinders", ci))
-        cylinders.append(entry)
-
     circles: list[dict] = []
     for c in fit.get("circles") or []:
         cir = circle_from_json(c)  # raises instead of dropping the circle
@@ -156,11 +133,9 @@ def load_group_fit(
         _attach_inliers(entry, _stored("circles", ci))
         circles.append(entry)
 
-    if not planes and not cylinders and not circles:
+    if not planes and not circles:
         return None
     out: dict = {"planes": planes}
-    if cylinders:
-        out["cylinders"] = cylinders
     if circles:
         out["circles"] = circles
     return out
@@ -273,47 +248,6 @@ def _resolve_group_doc(
     if not matches:
         raise KeyError(f"no group_id={group_id}")
     return matches[0]
-
-
-def load_fitted_cylinder(
-    project_dir: str | Path,
-    *,
-    name: str | None = None,
-    group_id: int | None = None,
-    cylinder_index: int = 0,
-) -> FittedCylinder:
-    """Resolve one fitted cylinder by group name or id."""
-    doc = _resolve_group_doc(project_dir, name=name, group_id=group_id)
-    label = f"group {doc.get('name', doc['group_id'])!r}"
-    fit = doc.get("fit") or {}
-    cylinders = fit.get("cylinders")
-    if not isinstance(cylinders, list) or not cylinders:
-        raise ValueError(f"{label}: no fit.cylinders[]; run cylinder Fit then save")
-    try:
-        entry = next(
-            c for c in cylinders if int(c.get("cylinder_index", 0)) == int(cylinder_index)
-        )
-    except StopIteration as e:
-        indices = [int(c.get("cylinder_index", 0)) for c in cylinders]
-        raise KeyError(
-            f"{label}: no cylinder_index={cylinder_index} (have {indices})"
-        ) from e
-    cyl = cylinder_from_json(entry)
-    quality = {
-        "status": entry.get("status"),
-        "mad_sigma_mm": entry.get("mad_sigma_mm"),
-        "threshold_mm": entry.get("threshold_mm"),
-        "reasons": entry.get("reasons", []),
-        "n_points": entry.get("n_points"),
-        "diameter_fixed": bool(entry.get("diameter_fixed", False)),
-    }
-    return FittedCylinder(
-        group_id=int(doc["group_id"]),
-        group_name=str(doc.get("name", f"G{doc['group_id']}")),
-        cylinder_index=int(cylinder_index),
-        cylinder=cyl,
-        quality=quality,
-    )
 
 
 def load_fitted_circle(

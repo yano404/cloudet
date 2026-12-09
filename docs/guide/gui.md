@@ -21,7 +21,6 @@ with **PROJECT → Add scans** (see [Multi-scan projects](#multi-scan-projects))
     group_000_s3.ply              # points (s3: the generation, new on each save)
     group_000_s3_indices.npy      # indices into the source cloud
     group_000_s3_p0_indices.npy   # inliers used to fit p0 (optional)
-    group_000_s3_cyl0_indices.npy # cylinder inliers (optional)
     group_000_s3_cir0_indices.npy # circle inliers (optional)
     ...
   vtk.log          # VTK warnings (when using the GUI)
@@ -281,8 +280,7 @@ After Fit, the right dock shows:
 
 Use `Cmd/Ctrl+drag` for rectangle selection to refit a subset.
 Refit adds extra planes (p1, p2, …) on the same group.
-Import them into Reduction as `G6_p1`. Cylinder axes and circle centers
-import the same way (`G6_cyl0`, `G6_cir0`).
+Import them into Reduction as `G6_p1`. Circle centers import as points (`G6_cir0`).
 
 ## VTK logging
 

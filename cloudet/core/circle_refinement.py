@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import numpy as np
-from cloudet.core.cylinder import circle_from_three_points
+from cloudet.core.circle_geometry import circle_from_three_points
 from cloudet.core.plane import Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
 
 
