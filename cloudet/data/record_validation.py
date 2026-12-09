@@ -20,7 +20,7 @@ def _finite(value, where: str, *, undefined_test=None) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
             _finite(item, f"{where}.{key}", undefined_test=undefined_test)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for item in value:
             _finite(item, where, undefined_test=undefined_test)
 
@@ -55,7 +55,7 @@ def _point_fields(row: dict, where: str) -> None:
 
 
 def _rows(value, where: str):
-    if not isinstance(value, list):
+    if not isinstance(value, (list, tuple)):
         raise ValueError(f"{where!r} must be a list")
     for index, row in enumerate(value):
         if not isinstance(row, dict):
@@ -132,10 +132,26 @@ def validate_record_payload(kind: str, document: dict) -> None:
             world = point.get("world")
             if isinstance(world, dict):
                 _point_fields(world, f"{where}.world")
+    elif kind == "cloudet.overlap_index":
+        centers = document.get("centers", {})
+        if not isinstance(centers, dict):
+            raise ValueError("centers: expected an object")
+        for scan, center in centers.items():
+            _numeric_array(center, (3,), f"centers.{scan}")
     elif kind == "cloudet.photogrammetry_matches":
         _boolean_fields(document, ("fixed_scale",), kind)
         for row, where in _rows(document.get("pairs", []), "pairs"):
             _boolean_fields(row, ("fixed", "excluded"), where)
+
+
+_POSITIVE_REGISTRATION_SETTINGS = frozenset({
+    "icp_block_mm", "overlap_mm", "face_gap_block_mm", "max_iterations",
+    "sticker_sigma_normal_mm", "sticker_sigma_tangent_mm", "photogrammetry_sigma_mm",
+})
+_NONNEGATIVE_REGISTRATION_SETTINGS = frozenset({
+    "min_overlap_points", "min_blocks", "min_inliers", "voxel_mm", "icp_shared_sigma_mm",
+    "face_gap_surface_sigma_mm", "face_sigma_mm", "photogrammetry_match_mm",
+})
 
 
 def validate_settings_values(section: str, values: dict, defaults: dict) -> None:
@@ -146,8 +162,15 @@ def validate_settings_values(section: str, values: dict, defaults: dict) -> None
             continue
         expected = type(default)
         accepted = (int, float) if expected is float else (list, tuple) if expected is tuple else (expected,)
+        location = f"settings.{section}.{key}"
         if type(value) not in accepted:
-            raise ValueError(f"settings.{section}.{key}: expected {expected.__name__}")
+            raise ValueError(f"{location}: expected {expected.__name__}")
+        _finite(value, location)
+        if section == "registration":
+            if key in _POSITIVE_REGISTRATION_SETTINGS and value <= 0:
+                raise ValueError(f"{location}: must be positive")
+            if key in _NONNEGATIVE_REGISTRATION_SETTINGS and value < 0:
+                raise ValueError(f"{location}: must be nonnegative")
 
 
 def validate_position_links(root, observations) -> None:

@@ -155,10 +155,10 @@ _UNITLESS = {EXCLUSIONS.name, CHECK.name, SOLUTION.name, SOLUTION_NAMES.name,
              FACES.name, COMPLETE.name, PRESENCE.name, EXPORT_PENDING.name}
 
 
-def load_payload(path: Path, kind: RecordFormat) -> dict:
-    document = read_record(path, kind)
-    body = dict(document["body"])
-    version = document["version"]
+def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: str = "mm", version: int | None = None) -> dict:
+    """Decode and validate canonical values before use or publication."""
+    body = dict(contents)
+    version = kind.version if version is None else version
     if kind is RECIPE:
         version = body.pop("recipe_version", version)
     elif kind is MARKERS:
@@ -166,7 +166,7 @@ def load_payload(path: Path, kind: RecordFormat) -> dict:
     if kind not in (COMPLETE, EXPORT_PENDING, PRESENCE, GEOMETRY_SUMMARY):
         body["version"] = version
     if kind.name not in _UNITLESS:
-        body["units"] = body.pop("legacy_units", document["units"])
+        body["units"] = body.pop("legacy_units", units)
     expected = _AXES.get(kind.name)
     if expected is not None and body.get("coordinate_convention", expected) != expected:
         raise ValueError(f"{path}: unsupported coordinate convention (expected {expected})")
@@ -178,12 +178,20 @@ def load_payload(path: Path, kind: RecordFormat) -> dict:
     return payload
 
 
+def load_payload(path: Path, kind: RecordFormat) -> dict:
+    """Read a project record and check its domain values."""
+    document = read_record(path, kind)
+    return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+
+
 def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(), attachments=None) -> Path:
     original_version = doc.get("version", kind.version)
     convert = kind.legacy.get(original_version)
     if convert is None:
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
-    return write_record(path, kind, convert(doc), root=root, inputs=inputs, attachments=attachments)
+    body = convert(doc)
+    validate_payload(path, kind, body)
+    return write_record(path, kind, body, root=root, inputs=inputs, attachments=attachments)
 
 
 def cache_document(name: str, version: int, data: dict) -> dict:

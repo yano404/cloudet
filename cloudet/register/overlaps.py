@@ -18,7 +18,7 @@ from io import BytesIO
 import numpy as np
 
 from cloudet.data.cache_paths import registration_points_paths
-from cloudet.core.plyio import read_ply_xyz
+from cloudet.core.plyio import read_ply_xyz, validate_xyz
 from cloudet.data.store import RegistrationParams
 from cloudet.data.files import (
     FileLock,
@@ -153,7 +153,7 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
     if npy.is_file() and meta.is_file():
         try:
             if same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
-                return np.load(npy)
+                return validate_xyz(np.load(npy, allow_pickle=False), npy)
         except (OSError, ValueError):
             pass
     xyz = voxel_downsample(read_ply_xyz(resolve_cloud_path(root, scan)), voxel_mm)

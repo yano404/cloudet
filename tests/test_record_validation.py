@@ -90,3 +90,69 @@ def test_exact_coincident_faces_have_zero_surface_variance():
     from cloudet.core.plane_uncertainty import delta_from_gaps
 
     assert delta_from_gaps([0, 0], [0, 0]) == (0, 0)
+
+
+
+def test_mixed_gap_variances_stay_finite():
+    from cloudet.core.plane_uncertainty import delta_from_gaps
+
+    variance, sigma = delta_from_gaps([np.sqrt(2), 0, 0, 0, 0, 0], [0, 2, 2, 2, 2, 2])
+    assert 0 < variance < 1
+    assert 0 < sigma < float("inf")
+
+
+def test_covariance_must_be_positive_semidefinite():
+    from cloudet.data.pose_files import validate_covariance
+
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
+
+
+def test_covariance_columns_cannot_join_distinct_positions(tmp_path):
+    from cloudet.data.pose_files import read_pose_snapshot
+    from cloudet.data.registration_files import covariance_path
+
+    store_payload(transforms_path(tmp_path), TRANSFORMS,
+                  {"transforms": {"scan_a": np.eye(4).tolist(), "scan_b": np.eye(4).tolist()}}, root=tmp_path)
+    np.savez(covariance_path(tmp_path), covariance=np.eye(6), origin=np.zeros(3),
+             scan_ids=np.array(["scan_a", "scan_b"]), scan_columns=np.zeros(2, dtype=int))
+    with pytest.raises(ValueError, match="different device positions share covariance columns"):
+        read_pose_snapshot(tmp_path)
+
+
+def test_invalid_rigid_transform_is_refused_before_saving(tmp_path):
+    path = transforms_path(tmp_path)
+    value = np.eye(4)
+    value[1, 1] = 2.0
+    with pytest.raises(ValueError, match="proper rigid transform"):
+        store_payload(path, TRANSFORMS, {"transforms": {"scan": value.tolist()}}, root=tmp_path)
+    assert not path.exists()
+
+
+def test_icp_block_size_is_checked_before_saving(tmp_path):
+    from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
+
+    settings = CloudetSettings(registration=RegistrationParams(icp_block_mm=0))
+    with pytest.raises(ValueError, match="icp_block_mm: must be positive"):
+        save_settings(tmp_path, settings)
+    assert not (tmp_path / "settings.json").exists()
+
+
+def test_icp_block_size_is_checked_on_read(tmp_path):
+    from cloudet.data.settings import load_settings
+
+    (tmp_path / "settings.json").write_text('{"registration": {"icp_block_mm": 0}}')
+    with pytest.raises(ValueError, match="icp_block_mm: must be positive"):
+        load_settings(tmp_path)
+
+
+
+def test_rejects_a_cached_overlap_center_with_wrong_shape(tmp_path):
+    from cloudet.data.formats import EDGES, load_payload
+    from cloudet.data.registration_files import edges_dir
+
+    path = edges_dir(tmp_path) / "index.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"centers": {"scan": [1, 2]}}))
+    with pytest.raises(ValueError, match=r"centers.scan"):
+        load_payload(path, EDGES)

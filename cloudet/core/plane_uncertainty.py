@@ -170,6 +170,23 @@ def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float
     for _ in range(rounds):
         w = 1.0 / (v0 + k * d2) ** 2
         new = max(float(np.sum(w * (g2 - v0)) / np.sum(w * k)), 0.0)
+        if new == 0 and exact.any():
+            from scipy.optimize import brentq
+
+            def balance(variance):
+                # Cancel the common factor 1/variance² before evaluating the boundary.
+                scaled_weights = np.zeros_like(v0)
+                scaled_weights[exact] = 1.0 / k[exact] ** 2
+                scaled_weights[~exact] = (variance / (v0[~exact] + k[~exact] * variance)) ** 2
+                return float(np.sum(scaled_weights * (g2 - v0 - k * variance)))
+
+            if balance(0) <= 0 or balance(d2) > 0:
+                raise ValueError("the gaps do not determine a finite surface variance")
+            fraction = brentq(lambda scale: balance(d2 * scale), 0.0, 1.0, xtol=np.finfo(float).eps)
+            d2 *= fraction
+            if d2 <= 0:
+                raise ValueError("surface variance is below the precision of the input")
+            break
         if abs(new - d2) <= 1e-12:
             d2 = new
             break

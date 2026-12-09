@@ -191,9 +191,15 @@ def _read_binary_xyz(
     return out
 
 
-def _finite_xyz(points: np.ndarray, path: Path) -> np.ndarray:
+def validate_xyz(points: np.ndarray, source: str | Path, *, allow_empty: bool = False) -> np.ndarray:
+    """Require a finite numeric array of XYZ coordinates."""
+    points = np.asarray(points)
+    if points.ndim != 2 or points.shape[1] != 3 or points.dtype.kind not in "fiu":
+        raise ValueError(f"{source}: expected point coordinates with shape (N, 3)")
+    if not allow_empty and not len(points):
+        raise ValueError(f"{source}: point cloud has no points")
     if not np.all(np.isfinite(points)):
-        raise ValueError(f"{path}: point cloud contains a non-finite coordinate")
+        raise ValueError(f"{source}: point cloud contains a non-finite coordinate")
     return points
 
 
@@ -214,9 +220,9 @@ def read_ply_xyz(path: str | Path) -> np.ndarray:
                     f"ascii PLY shape mismatch: got {data.shape}, "
                     f"expected ({n_vertex}, 3)"
                 )
-            return _finite_xyz(np.ascontiguousarray(data), path)
+            return validate_xyz(np.ascontiguousarray(data), path)
 
-        return _finite_xyz(_read_binary_xyz(path, offset, n_vertex, props), path)
+        return validate_xyz(_read_binary_xyz(path, offset, n_vertex, props), path)
 
 
 def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tuple[np.ndarray, np.ndarray]:
@@ -228,7 +234,7 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
         fmt, n_vertex, props, offset = _parse_header(f)
     if fmt == "ascii":
         xyz = read_ply_xyz(path)
-        m = np.asarray(keep(_finite_xyz(xyz, path)), dtype=bool)
+        m = np.asarray(keep(validate_xyz(xyz, path)), dtype=bool)
         return xyz[m], np.flatnonzero(m)
     dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
@@ -238,7 +244,7 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
         rec = mm[s0:s0 + chunk]
         xyz = np.empty((len(rec), 3), dtype=np.float64)
         xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
-        m = np.asarray(keep(_finite_xyz(xyz, path)), dtype=bool)
+        m = np.asarray(keep(validate_xyz(xyz, path)), dtype=bool)
         if m.any():
             pts.append(xyz[m])
             idx.append(np.flatnonzero(m) + s0)
@@ -268,7 +274,7 @@ def read_ply_xyz_rows(path: str | Path, rows) -> np.ndarray:
         out[:, 0], out[:, 1], out[:, 2] = rec["x"], rec["y"], rec["z"]
     finally:
         del mm
-    return _finite_xyz(out, path)
+    return validate_xyz(out, path, allow_empty=True)
 
 
 def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):
@@ -288,7 +294,7 @@ def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):
             rec = mm[s0:s0 + chunk]
             xyz = np.empty((len(rec), 3), dtype=np.float64)
             xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
-            yield s0, _finite_xyz(xyz, path)
+            yield s0, validate_xyz(xyz, path)
     finally:
         del mm
 

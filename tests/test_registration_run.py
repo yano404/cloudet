@@ -1086,3 +1086,20 @@ def test_restore_recovers_the_check_for_the_previous_solution(tmp_path):
     assert load_leave_one_out(tmp_path, selected)["adjustment_id"] == "later"
     restored = restore_previous(tmp_path)
     assert load_leave_one_out(tmp_path, restored)["adjustment_id"] == "earlier"
+
+
+
+@pytest.mark.parametrize("points", [np.empty((0, 3)), np.array([[0.0, 0.0, np.nan]])])
+def test_recomputes_an_invalid_thinned_cloud(project, tmp_path, points):
+    import shutil
+
+    from cloudet.data.cache_paths import registration_points_paths
+
+    root = tmp_path / "project"
+    shutil.copytree(project[0], root)
+    cached, metadata = registration_points_paths(root, "a", PARAMS.voxel_mm)
+    assert metadata.is_file()
+    np.save(cached, points)
+    overlaps = compute_edges(root, PARAMS, force=True)
+    assert np.isfinite(overlaps.centers["a"]).all()
+    assert len(np.load(cached, allow_pickle=False)) > 0

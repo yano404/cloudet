@@ -55,15 +55,19 @@ def load_perfect_photogrammetry_pose(root, reg: dict, pose):
     document; ``pose``: its PoseCovariance, for the transforms), or ``(None, why)``. Nothing is adjusted."""
     from pathlib import Path
 
-    from cloudet.core.pose_uncertainty import PoseCovariance
+    from cloudet.data.pose_files import pose_from_covariance_archive
     from cloudet.data.registration_files import perfect_photogrammetry_path
 
     path = perfect_photogrammetry_path(Path(root))
-    if not path.is_file():
+    try:
+        with np.load(path, allow_pickle=False) as archive:
+            if "adjustment_id" not in archive.files or str(archive["adjustment_id"]) != str(reg.get("adjustment_id")):
+                return None, "the saved covariance is of another registration (adjust again)"
+            perfect = pose_from_covariance_archive(reg, archive, path.name)
+            if perfect.scan_columns != pose.scan_columns:
+                raise ValueError("its scan columns differ from the adjustment")
+            return perfect, ""
+    except FileNotFoundError:
         return None, "its covariance was not saved with the registration (adjust again)"
-    with np.load(path, allow_pickle=False) as z:
-        if "adjustment_id" not in z.files or str(z["adjustment_id"]) != str(reg.get("adjustment_id")):
-            return None, "the saved covariance is of another registration (adjust again)"
-        cols = dict(zip([str(s) for s in z["scan_ids"]], [int(c) for c in z["scan_columns"]]))
-        return PoseCovariance(np.asarray(z["covariance"], float), np.asarray(z["origin"], float), cols,
-                              pose.transforms), ""
+    except (OSError, ValueError) as error:
+        return None, f"the saved covariance cannot be used: {error}"

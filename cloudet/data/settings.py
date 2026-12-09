@@ -195,6 +195,7 @@ def _write_settings_document(path, doc):
     kind = SETTINGS
     if "registration" in doc:
         doc["registration"] = registration_fields(doc["registration"])
+    settings_from_document(doc, warn=lambda _message: None)
     return store_payload(path, kind, doc)
 
 
@@ -253,7 +254,11 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
     if not path.exists():
         return CloudetSettings()
-    doc = load_payload(path, SETTINGS)
+    return settings_from_document(load_payload(path, SETTINGS), warn=warn)
+
+
+def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
+    """Validate settings against the same domain on read and before a save."""
     if doc.get("version", 1) != 1:
         warn(f"settings version {doc.get('version')} is newer than supported (1)")
 
