@@ -24,12 +24,15 @@ class RecordFormat:
     default_legacy_version: int = 1
 
 
-def record_input(role: str, path: str, data: bytes) -> dict:
-    """Provenance of the bytes actually used in producing a record."""
-    return {"role": role, "path": path, "algorithm": "sha256", "digest": content_digest(data)}
+def record_input(role: str, path: str, data: bytes | None) -> dict:
+    """Provenance of a read, including an input that did not exist."""
+    version = {"role": role, "path": path, "algorithm": "sha256", "digest": content_digest(data or b"")}
+    if data is None:
+        version["present"] = False
+    return version
 
 
-def record_inputs(root: str | Path, reads: Mapping[Path, bytes]) -> tuple[dict, ...]:
+def record_inputs(root: str | Path, reads: Mapping[Path, bytes | None]) -> tuple[dict, ...]:
     """Project-relative provenance for the bytes captured during an operation."""
     return tuple(record_input(path.stem, Path(os.path.relpath(path, root)).as_posix(), data)
                  for path, data in sorted(reads.items()))
@@ -70,6 +73,8 @@ def _validate(kind: RecordFormat, doc: dict) -> dict:
         fields = ("role", "path", "algorithm", "digest")
         if not isinstance(rec, dict) or any(not isinstance(rec.get(k), str) or not rec[k] for k in fields):
             raise ValueError(f"{kind.name}: invalid input provenance")
+        if "present" in rec and type(rec["present"]) is not bool:
+            raise ValueError(f"{kind.name}: input presence must be boolean")
         path = rec["path"]
         if PurePosixPath(path).is_absolute() or PureWindowsPath(path).drive or "\\" in path:
             raise ValueError(f"{kind.name}: expected a project-relative input path")

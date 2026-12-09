@@ -215,7 +215,7 @@ def adjust(
                            position_of=position_of, cone_shift_columns=shift_columns,
                            cone_shifts={p: np.zeros(3) for p in shift_columns})
     try:
-        iterations, converged, stats, Ninv = _solve(
+        iterations, pose_converged, stats, Ninv, vce_status = _solve(
             observations, sol, class_keys, held, variance_components=variance_components,
             max_iterations=max_iterations, tol=tol, names=(free, marker_names, extra_names),
             vce_rounds=60 if shift_columns else 20, vce_tol=1e-6 if shift_columns else 1e-3)
@@ -263,7 +263,9 @@ def adjust(
         markers=marker_xyz,
         origin=transform_point(G_inv, o),
         iterations=iterations,
-        converged=converged,
+        converged=pose_converged and vce_status != "iteration limit",
+        pose_converged=pose_converged,
+        vce_status=vce_status,
         sigma0_sq=sigma0_sq,
         classes={c: st for c, st in stats.items() if st.count > 0},  # only the kinds observed
         scans=scan_diag,

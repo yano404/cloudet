@@ -80,19 +80,19 @@ def _placements(look, placement, T_reg):
     return Tt, transforms
 
 
-def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, T_reg: dict,
+def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, snapshot,
                 progress=None, *, values=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
     ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project (the old window's
     Review), the target scan the seed and the source compared with it. A cylinder: its two scans' radial
     differences on the cylinder unrolled (:func:`cylinder_review`). ``placement``: "joint" (both scans as the
-    solution ``T_reg`` places them) or "alone" (the source placed by this overlap's ICP onto the target as the
+    solution in the pose snapshot places them) or "alone" (the source placed by this overlap's ICP onto the target as the
     solution places it). A curved face is not reviewed (ValueError)."""
     from cloudet.register.face_gap import CropCache, face_gap_project
     from cloudet.register.overlap_faces import named_faces
 
     f = named_faces(look.found)[face_index]
-    Tt, transforms = _placements(look, placement, T_reg)
+    Tt, transforms = _placements(look, placement, snapshot.pose.transforms)
     band_mm = REVIEW_BAND_MM if values is None else values.review_band_mm
     if f.kind == "cylinder":
         return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress)
@@ -108,5 +108,6 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     up /= np.linalg.norm(up)
     same_face = None if values is None else (values.same_plane_mm, values.same_plane_deg)
     face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=CropCache(read_only=True),
-                                         transforms=transforms, progress=progress, same_face=same_face, band_mm=band_mm)
+                                         transforms=transforms if placement == "alone" else None, progress=progress,
+                                         same_face=same_face, band_mm=band_mm, snapshot=snapshot)
     return face, gaps, lambda u, v: face.to_world(u, v)

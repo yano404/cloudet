@@ -35,15 +35,21 @@ def _digest(path: Path, kind: str, recorded=None) -> str:
     recorded = {} if recorded is None else recorded
     if path.is_dir():
         h = hashlib.sha256()
-        files = sorted(f for f in recorded if f.parent == path.resolve())
+        files = sorted(f for f, data in recorded.items() if data is not None and f.parent == path.resolve())
         files = sorted(set(files) | {f.resolve() for f in glob_files(path, "*")})
         for f in files:
-            if not f.name.endswith('.bak.json') and (f in recorded or f.is_file()):
-                data = recorded[f] if f in recorded else f.read_bytes()
-                h.update(f.name.encode("utf-8") + b"\0" + bytes.fromhex(content_digest(data)))
+            if not f.name.endswith(".bak.json"):
+                data = recorded.get(f)
+                if data is not None or (f not in recorded and f.is_file()):
+                    h.update(f.name.encode("utf-8") + b"\0" + bytes.fromhex(
+                        content_digest(data if data is not None else f.read_bytes())))
         return h.hexdigest()
     key = path.resolve()
     data = recorded[key] if key in recorded else path.read_bytes()
+    return _input_digest(data, kind)
+
+
+def _input_digest(data: bytes, kind: str) -> str:
     if kind == "scans":
         doc = _semantic_payload(json.loads(data))
         if "positions" in doc:
@@ -65,15 +71,16 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False)
     out = {}
     for kind, name in INPUTS.items():
         f = root / name
-        if not f.exists() and (recorded is None or f.resolve() not in recorded):
+        key = f.resolve()
+        if (key in recorded and recorded[key] is None) or (key not in recorded and not f.exists()):
             out[kind] = {"path": None}
             continue
         try:
             if kind == "overlaps":
                 index = f / "index.json"
-                if index.is_file() or index.resolve() in recorded:
-                    data = recorded.get(index.resolve())
-                    data = read_bytes(index) if data is None else data
+                key = index.resolve()
+                if (key in recorded and recorded[key] is not None) or (key not in recorded and index.is_file()):
+                    data = recorded[key] if key in recorded else read_bytes(index)
                     document = json.loads(data.decode("utf-8-sig"))
                     generation = document.get("body", document).get("generation")
                     if index_only:
@@ -94,30 +101,74 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False)
     return out
 
 
+_OBSERVATION_PATHS = set(INPUTS.values()) - {INPUTS["overlaps"], INPUTS["settings"], INPUTS["edge_exclusions"]}
+
+
+def _is_observation(relative: str) -> bool:
+    return relative in _OBSERVATION_PATHS or relative.startswith(INPUTS["overlaps"] + "/")
+
+
+def _observation_digest(relative: str, data: bytes | None) -> str | None:
+    return None if data is None else _input_digest(data, "scans" if relative == INPUTS["scans"] else "")
+
+
+def observation_version_changes(root: str | Path, versions: dict[str, str | None]) -> dict[str, str]:
+    """Compare recorded observation paths to today's bytes, reporting changed or unreadable entries.
+
+    A null version means the input was absent. The ICP version covers its index and payloads read
+    in that operation. Settings and exclusions are compared separately from those observations.
+    """
+    changed = {}
+    for relative, expected in versions.items():
+        path = Path(root) / relative
+        try:
+            current = _observation_digest(relative, read_bytes(path))
+        except FileNotFoundError:
+            current = None
+        except (OSError, ValueError):
+            changed[relative] = "unreadable"
+            continue
+        if current != expected:
+            changed[relative] = "changed"
+    return changed
+
+
 @dataclass(frozen=True)
 class InputSnapshot:
-    """Record bytes captured while reading the inputs of one operation."""
+    """Record bytes and known absences captured while reading one operation's inputs."""
 
     root: Path
-    records: dict[Path, bytes]
+    records: dict[Path, bytes | None]
 
     def versions(self) -> dict:
-        """Return input versions using the captured bytes where available."""
+        """Return the project input versions using captured bytes where available."""
         return input_versions(self.root, recorded=self.records)
 
-    def require(self, provenance: list[dict]) -> None:
-        """Verify the observations read for a saved computation."""
-        paths = set(INPUTS.values()) - {INPUTS["overlaps"], INPUTS["settings"], INPUTS["edge_exclusions"]}
-        prefix = INPUTS["overlaps"] + "/"
-        relevant = [entry for entry in provenance
-                    if entry["path"] in paths or entry["path"].startswith(prefix)]
-        if not relevant:
+    def _observations(self) -> dict[str, bytes | None]:
+        root = self.root.resolve()
+        return {path.relative_to(root).as_posix(): data
+                for path, data in self.records.items()
+                if path.is_relative_to(root) and _is_observation(path.relative_to(root).as_posix())}
+
+    def observation_versions(self) -> dict[str, str | None]:
+        """Return the versions of precisely the observation records this calculation read."""
+        return {relative: _observation_digest(relative, data)
+                for relative, data in self._observations().items()}
+
+    def require(self, provenance: list[dict], *, observations: dict | None = None) -> None:
+        """Verify the observation versions needed to reproduce an adjustment."""
+        if observations is None:
+            expected = {entry["path"]: entry["digest"] if entry.get("present", True) else None
+                        for entry in provenance if _is_observation(entry["path"])}
+            actual = {relative: None if data is None else content_digest(data)
+                      for relative, data in self._observations().items()}
+        else:
+            expected, actual = observations, self.observation_versions()
+        if not expected:
             raise ValueError("the solution has no verifiable inputs; Adjust again")
-        for entry in relevant:
-            path = (self.root / entry["path"]).resolve()
-            data = self.records.get(path)
-            if data is None or content_digest(data) != entry["digest"]:
-                raise ValueError(f"adjusting again does not give this adjustment: {entry['path']} changed since "
+        for relative in sorted(expected.keys() | actual.keys()):
+            if actual.get(relative) != expected.get(relative):
+                raise ValueError(f"adjusting again does not give this adjustment: {relative} changed since "
                                  "the solution was made; Adjust again")
 
     def require_current(self) -> None:

@@ -159,9 +159,10 @@ def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | Non
 def load_photogrammetry(root: str | Path) -> PhotoSet | None:
     """Read ``registration/photogrammetry.json`` (coordinates in mm); ``None`` if absent."""
     path = photogrammetry_path(root)
-    if not path.is_file():
+    try:
+        doc = load_payload(path, PHOTOGRAMMETRY)
+    except FileNotFoundError:
         return None
-    doc = load_payload(path, PHOTOGRAMMETRY)
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level must be an object")
     version = int(doc.get("version", 1))
@@ -443,9 +444,10 @@ def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
 def load_matches(root: str | Path) -> MatchResult | None:
     """Read ``registration/photogrammetry_matches.json``; ``None`` if absent."""
     path = matches_path(root)
-    if not path.is_file():
+    try:
+        doc = load_payload(path, MATCHES)
+    except FileNotFoundError:
         return None
-    doc = load_payload(path, MATCHES)
     try:
         if int(doc.get("version", 1)) > MATCHES_VERSION:
             raise ValueError(f"unsupported version {doc.get('version')}")

@@ -500,11 +500,11 @@ from cloudet.data.store import RegistrationParams  # noqa: E402
 from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.register.photo_matching import match_project  # noqa: E402
 from cloudet.data.registration_files import load_registration# noqa: E402
-from cloudet.register.run import EdgeSet, adjust_project# noqa: E402
+from cloudet.register.run import adjust_project# noqa: E402
 from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 
-PARAMS = RegistrationParams(variance_components=False)
+PARAMS = RegistrationParams(use_edges=False, variance_components=False)
 
 
 def _project(tmp_path):
@@ -520,12 +520,12 @@ def test_a_project_matches_its_photogrammetry_and_adjusts_with_it(tmp_path):
     root, truth = _project(tmp_path)
     with pytest.raises(ValueError, match="Adjust"):
         match_project(root, PARAMS)  # the stickers need a registration first
-    first = adjust_project(root, PARAMS, EdgeSet())
+    first = adjust_project(root, PARAMS)
     assert first.adjustment.photogrammetry is None
     res = match_project(root, PARAMS)
     assert {p.photo: p.marker for p in res.pairs} == truth
     assert load_matches(root).pairs == res.pairs
-    second = adjust_project(root, PARAMS, EdgeSet())
+    second = adjust_project(root, PARAMS)
     assert second.adjustment.photogrammetry is not None
     for s in ("b", "c"):
         assert second.adjustment.scans[s].translation_std_max_mm < first.adjustment.scans[s].translation_std_max_mm
@@ -539,17 +539,17 @@ def test_a_project_matches_its_photogrammetry_and_adjusts_with_it(tmp_path):
 
 def test_photogrammetry_settings_reach_the_adjustment(tmp_path):
     root, _ = _project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     match_project(root, PARAMS)
-    off = adjust_project(root, replace(PARAMS, use_photogrammetry=False), EdgeSet(), save=False)
+    off = adjust_project(root, replace(PARAMS, use_photogrammetry=False), save=False)
     assert off.adjustment.photogrammetry is None
-    held = adjust_project(root, replace(PARAMS, photogrammetry_fixed_scale=True), EdgeSet(), save=False)
+    held = adjust_project(root, replace(PARAMS, photogrammetry_fixed_scale=True), save=False)
     assert held.adjustment.photogrammetry.similarity.scale == 1.0
     vc = replace(PARAMS, variance_components=True, hold_photogrammetry=True)
-    assert adjust_project(root, vc, EdgeSet(), save=False).adjustment.classes["photogrammetry"].weight_scale == 1.0
+    assert adjust_project(root, vc, save=False).adjustment.classes["photogrammetry"].weight_scale == 1.0
     loose = replace(PARAMS, photogrammetry_sigma_mm=0.5)  # used where the file gives none
     save_photogrammetry(root, replace(load_photogrammetry(root), sigma_mm=None))
-    ph = adjust_project(root, loose, EdgeSet(), save=False).adjustment.photogrammetry
+    ph = adjust_project(root, loose, save=False).adjustment.photogrammetry
     # as the residual: in the common frame (s R C Rᵀ s; isotropic here, so only the scale shows)
     np.testing.assert_allclose(ph.residuals[0].covariance, 0.25 * ph.similarity.scale ** 2 * np.eye(3), atol=1e-15)
 
@@ -560,7 +560,7 @@ def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_
     from cloudet.register.solution_store import use_in_measure
 
     root, _ = _project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     in_use = transforms_path(root).read_bytes()
     normal_adjust = AdjustmentInputs.adjust
 
@@ -568,7 +568,7 @@ def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_
         return normal_adjust(inputs, params, max_iterations=1, tol=0)
 
     monkeypatch.setattr(AdjustmentInputs, "adjust", with_iteration_limit)
-    result = adjust_project(root, PARAMS, EdgeSet())
+    result = adjust_project(root, PARAMS)
     assert result.saved_solution_id is not None
     with pytest.raises(ValueError, match="did not converge"):
         use_in_measure(root, result.saved_solution_id)
@@ -577,7 +577,7 @@ def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_
 
 def test_three_pairs_by_hand_in_a_project(tmp_path):
     root, truth = _project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     hand = [(m, p) for p, m in list(truth.items())[:3]]
     res = match_project(root, PARAMS, pairs=hand)
     assert {p.photo: p.marker for p in res.pairs} == truth
@@ -588,26 +588,26 @@ def test_matches_that_no_longer_fit_the_points_stop_the_adjustment(tmp_path):
     were renumbered (or a point removed) make Adjust refuse, saying which,
     instead of adjusting with pairs that mean other points."""
     root, truth = _project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     match_project(root, PARAMS)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     before = (root / "registration" / "transforms.json").read_text()
     pts = load_photogrammetry(root).points
     names = [p.name for p in pts]
     renumbered = [replace(p, name=names[(k + 1) % len(names)]) for k, p in enumerate(pts)][1:]
     save_photogrammetry(root, PhotoSet(renumbered, sigma_mm=0.1))
     with pytest.raises(ValueError, match="Match again") as e:
-        adjust_project(root, PARAMS, EdgeSet())
+        adjust_project(root, PARAMS)
     assert names[0] in str(e.value)  # its point is gone
     assert (root / "registration" / "transforms.json").read_text() == before
     res = match_project(root, PARAMS)    # matching again fits the new points
     assert len(res.used_pairs()) == 29
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
 
 
 def test_a_fixed_pair_whose_sticker_is_gone_is_kept_and_stops_the_adjustment(tmp_path):
     root, truth = _project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     photo, marker = next(iter(truth.items()))
     match_project(root, PARAMS, pairs=[(m, p) for p, m in list(truth.items())[:3]])
     ms = load_markers_(root)
@@ -618,19 +618,19 @@ def test_a_fixed_pair_whose_sticker_is_gone_is_kept_and_stops_the_adjustment(tmp
     assert (kept.marker, kept.fixed) == (marker, True)       # not dropped
     assert any(photo in w and "not found" in w for w in res.warnings)
     with pytest.raises(ValueError, match=photo):
-        adjust_project(root, PARAMS, EdgeSet())
+        adjust_project(root, PARAMS)
 
 
 def test_photogrammetry_with_no_point_on_an_observed_sticker_is_said(tmp_path):
     root, truth = _project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     match_project(root, PARAMS)
     ms = load_markers_(root)
     save_markers(root, MarkerSet([o for o in ms.observations if o.kind != "sticker"]
                                  + [replace(o, use=False) for o in ms.observations if o.kind == "sticker"],
                                  sigma_mm=ms.sigma_mm))
     with pytest.raises(ValueError, match="Match again"):
-        adjust_project(root, PARAMS, EdgeSet())  # every pair's sticker is no longer used
+        adjust_project(root, PARAMS)  # every pair's sticker is no longer used
 
 
 def load_markers_(root):

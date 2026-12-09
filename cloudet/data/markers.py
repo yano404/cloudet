@@ -249,10 +249,10 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
     supplies a silver-dot point. Reading never updates the file.
     """
     path = markers_path(project_dir)
-    if not path.is_file():
-        return None
     try:
         doc = load_payload(path, MARKERS)
+    except FileNotFoundError:
+        return None
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported markers version or format ({error})") from error
     if not isinstance(doc, dict):

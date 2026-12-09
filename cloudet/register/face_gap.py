@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from cloudet.data.pose_files import PoseSnapshot
 
 from cloudet.register.constants import (
     FEW_BINS,
@@ -81,17 +85,19 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
                      cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                      display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
                      max_cube_mm: float = MAX_CUBE_MM, transforms: dict | None = None, same_face=None,
-                     band_mm: float = BAND_MM):
+                     band_mm: float = BAND_MM, snapshot: PoseSnapshot | None = None):
     """:func:`_face_gap_once`; a new face whose pick reaches the cube's faces (``beyond``) is read again in a
     cube twice as large (up to ``max_cube_mm``): a face over 1.5 m is taken whole up to that size.
     ``info["cube_mm"]``: the cube used. ``transforms``: scans placed otherwise than the registration in use
-    (e.g. one placed by an overlap's ICP alone; the predicted 1σ stay the registration's)."""
+    (e.g. one placed by an overlap's ICP alone; the predicted 1σ stay the snapshot's)."""
+    if transforms is not None and snapshot is None:
+        raise ValueError("alternate scan placements require the pose snapshot they were made from")
     if face is not None:  # a face reused (a scan checked later): read as it was first (review 5)
         cube_mm = float(face.cube_mm)
     while True:
         out = _face_gap_once(root, scan, x_reg, view_dir, view_up, scans, cache=cache, cube_mm=cube_mm, face=face,
                              gaps=gaps, display=display, screen_min=screen_min, progress=progress,
-                             transforms=transforms, same_face=same_face, band_mm=band_mm)
+                             transforms=transforms, same_face=same_face, band_mm=band_mm, snapshot=snapshot)
         new, _gaps, info = out
         info["cube_mm"] = cube_mm
         if face is not None or not new.beyond or cube_mm * 2 > max_cube_mm + 1e-9:
@@ -104,7 +110,8 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
 def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans, *, cache: CropCache | None = None,
                    cube_mm: float = CUBE_MM, face: Face | None = None, gaps: dict | None = None,
                    display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
-                   transforms: dict | None = None, same_face=None, band_mm: float = BAND_MM):
+                   transforms: dict | None = None, same_face=None, band_mm: float = BAND_MM,
+                   snapshot: PoseSnapshot | None = None):
     """The face at x and every shown scan alike on it (read only).
 
     The scan the pick landed on (``scan``) gives only the seed: Mark's pick on its points (P, u, v
@@ -127,7 +134,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
     root = Path(root)
     settings = load_settings(root)
     det, reg = settings.detection, settings.registration
-    pose = project_pose(root)  # a lone scan without a registration: its own frame
+    pose = project_pose(root) if snapshot is None else snapshot.pose
     T = pose.transforms if not transforms else {**pose.transforms, **transforms}
     if scan not in T:
         raise ValueError(f"{scan} is not in the registration")

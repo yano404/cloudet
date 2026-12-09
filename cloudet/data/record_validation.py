@@ -88,6 +88,7 @@ def _scan_catalog(document):
 
 
 def _transforms(document):
+    _boolean_fields(document, ("converged", "pose_converged"), "adjustment")
     if "origin" in document:
         _numeric_array(document["origin"], (3,), "origin")
     scans = document.get("scans", {})

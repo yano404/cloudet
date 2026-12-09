@@ -15,7 +15,7 @@ def _solve(observations, sol, class_keys, held, *, variance_components, max_iter
            vce_rounds=20, vce_tol=1e-3):
     """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
     (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.
-    Returns (iterations, converged, each class's statistics, the inverse normal matrix)."""
+    Returns (iterations, converged, each class's statistics, the inverse normal matrix and the VCE outcome)."""
     n, T, X = sol.n, sol.T, sol.X
     counts = {c: 0 for c in class_keys}
     dofs = {c: 0 for c in class_keys}
@@ -29,6 +29,7 @@ def _solve(observations, sol, class_keys, held, *, variance_components, max_iter
     poses = {s: sol.scan_col[s] for s in names[0]}
     aliases = {s: p for s, p in sol.position_of.items() if s != p}
     rounds = vce_rounds if variance_components else 1
+    vce_status = "not requested"
     for round_index in range(rounds):
         converged = n == 0
         for _ in range(max_iterations if n else 0):
@@ -60,15 +61,22 @@ def _solve(observations, sol, class_keys, held, *, variance_components, max_iter
             stats[c] = ClassStats(count=counts[c], dof=dofs[c], chi2=chi[c], redundancy=red,
                                   variance_factor=vf / sol.scale[c] if np.isfinite(vf) else vf,
                                   weight_scale=sol.scale[c])
-        if not variance_components or not converged:
+        if not variance_components:
+            break
+        if not converged:
+            vce_status = "pose did not converge"
             break
         update = {key: factor for key, factor in factors.items()
                   if key not in held and np.isfinite(factor) and factor > 0 and stats[key].redundancy > 0.5}
-        if round_index == rounds - 1 or all(abs(factor - 1.0) <= vce_tol for factor in update.values()):
+        if all(abs(factor - 1.0) <= vce_tol for factor in update.values()):
+            vce_status = "converged"
+            break
+        if round_index == rounds - 1:
+            vce_status = "iteration limit"
             break
         for key, factor in update.items():
             sol.scale[key] /= factor
-    return iterations, converged, stats, Ninv
+    return iterations, converged, stats, Ninv, vce_status
 
 
 def _normal_equations(n, observations, sol):

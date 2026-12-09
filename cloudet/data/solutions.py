@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.input_versions import input_versions
+from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
 from cloudet.data.objects import now
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
@@ -93,7 +93,20 @@ class InputCheck:
 def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputCheck]]:
     """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
     check."""
-    cur = input_versions(root)
+    observations = run.extra.get("observation_versions")
+    cur = input_versions(root, index_only=observations is not None)
+    if observations is not None:
+        changes = observation_version_changes(root, observations)
+        for kind, path in INPUTS.items():
+            used_paths = [observed for observed in observations if observed == path or observed.startswith(path + "/")]
+            if used_paths:
+                failures = [changes[observed] for observed in used_paths if observed in changes]
+                if not failures:
+                    cur[kind] = run.inputs.get(kind, {"path": None})
+                elif "unreadable" in failures:
+                    cur[kind] = {"path": path, "error": "observation record unreadable"}
+                elif cur[kind].get("path") is not None:
+                    cur[kind] = {"path": path, "sha256": None}
     out = []
     for kind in sorted(set(cur) | set(run.inputs)):
         a, b = run.inputs.get(kind, {"path": None}), cur.get(kind, {"path": None})

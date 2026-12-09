@@ -205,8 +205,6 @@ def edge_key(params: RegistrationParams) -> dict:
 
 def read_index(root: Path) -> dict | None:
     path = edges_dir(root) / "index.json"
-    if not path.is_file():
-        return None
     try:
         doc = load_payload(path, EDGES)
     except (OSError, ValueError):
@@ -215,14 +213,14 @@ def read_index(root: Path) -> dict | None:
 
 
 def load_edges(root: str | Path, scans: ScanSet | None = None, *,
-               required_for: RegistrationParams | None = None) -> EdgeSet | None:
-    """Cached edges between enabled scans (no validity check), or ``None``."""
+               required_for: RegistrationParams | None = None, exclude_scans=()) -> EdgeSet | None:
+    """Read cached overlaps and, when requested, verify the pairs needed to adjust."""
     root = Path(root)
     with project_reader(root):
-        return _load_edges(root, scans, required_for=required_for)
+        return _load_edges(root, scans, required_for=required_for, exclude_scans=exclude_scans)
 
 
-def _load_edges(root, scans, *, required_for):
+def _load_edges(root, scans, *, required_for, exclude_scans):
     doc = read_index(root)
     if required_for is not None and (doc is None or doc.get("params") != edge_key(required_for)):
         message = "ICP overlaps have not been computed" if doc is None else "ICP settings have changed"
@@ -234,7 +232,8 @@ def _load_edges(root, scans, *, required_for):
     out = _records_for_index(root, doc, ids)
     if required_for is not None:
         positions = scans.position_representatives()
-        pairs = {frozenset((source, target)) for source, target in itertools.combinations(sorted(ids), 2)
+        needed = ids - set(exclude_scans)
+        pairs = {frozenset((source, target)) for source, target in itertools.combinations(sorted(needed), 2)
                  if positions[source] != positions[target]}
         loaded = {frozenset(pair) for pair, record in out.records.items() if record.message != "cached result missing"}
         if pairs - loaded:

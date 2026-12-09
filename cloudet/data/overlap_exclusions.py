@@ -115,9 +115,10 @@ def exclusions_doc(exclusions) -> list[dict]:
 
 def _read_doc(root) -> dict:
     path = exclusions_path(root)
-    if not path.exists():
+    try:
+        doc = load_payload(path, EXCLUSIONS)
+    except FileNotFoundError:
         return {}
-    doc = load_payload(path, EXCLUSIONS)
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: not an excluded-edges file")
     v = doc.get("version", EXCLUSIONS_VERSION)

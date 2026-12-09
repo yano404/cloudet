@@ -210,19 +210,19 @@ class AdjustmentInputs:
         return adjust(self.scans, self.markers, self.edges, **kw)
 
 
-def adjustment_inputs(root: str | Path, params: RegistrationParams, edges: EdgeSet | None = None, *,
+def adjustment_inputs(root: str | Path, params: RegistrationParams, *,
                       exclude=(), exclude_edges=None, require_overlaps=False) -> AdjustmentInputs:
     """The adjustment's inputs from the project: the kinds of observation ``params`` uses, the
-    accepted edges (``edges`` defaults to the cached ones), without the scans in ``exclude``
+    accepted overlaps from the project, without the scans in ``exclude``
     and without the overlaps of ``exclude_edges`` (:class:`EdgeExclusion`; None: the project's record,
     ``registration/excluded_edges.json``)."""
     from cloudet.data.files import project_reader
 
     with project_reader(root):
-        return _read_adjustment_inputs(root, params, edges, exclude, exclude_edges, require_overlaps)
+        return _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overlaps)
 
 
-def _read_adjustment_inputs(root, params, edges, exclude, exclude_edges, require_overlaps):
+def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overlaps):
     root = Path(root)
     exclusions = tuple(load_edge_exclusions(root) if exclude_edges is None else exclude_edges)
     scans = load_scans(root)
@@ -235,6 +235,7 @@ def _read_adjustment_inputs(root, params, edges, exclude, exclude_edges, require
             raise ValueError(f"the photogrammetry frame cannot be the reference: {why}")
     scans = _resolve_reference(scans, params.reference)
     anchor = next((s.id for s in scans.enabled() if s.fixed), None) or next((s.id for s in scans.enabled()), None)
+    included_scans = scans
     excluded = tuple(s.id for s in scans.enabled() if s.id in set(exclude))
     if excluded:
         if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
@@ -249,11 +250,9 @@ def _read_adjustment_inputs(root, params, edges, exclude, exclude_edges, require
     markers = resolve_position_cones(load_markers(root), scans)
     if message := pending_export_message(root):
         raise ValueError(message)
-    if edges is None:
-        multiple_positions = len(set(scans.position_representatives().values())) > 1
-        required = params if require_overlaps and params.use_edges and multiple_positions else None
-        loaded = load_edges(root, scans) if required is None else load_edges(root, scans, required_for=required)
-        edges = loaded or EdgeSet()
+    multiple_positions = len(set(scans.position_representatives().values())) > 1
+    required = params if require_overlaps and params.use_edges and multiple_positions else None
+    edges = load_edges(root, included_scans, required_for=required, exclude_scans=excluded) or EdgeSet()
     use, status = accepted_edges(edges, params, exclusions=exclusions, positions=scans.position_representatives())
     if not params.use_edges:
         use = []

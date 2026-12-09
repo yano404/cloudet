@@ -22,12 +22,12 @@ from cloudet.data.files import (
 )
 from cloudet.register.adjust import Adjustment
 
-from cloudet.register.overlaps import EdgeSet
 from cloudet.data.registration_files import (
     covariance_path,
     load_registration,
     perfect_photogrammetry_path,
     registration_dir,
+    require_converged_solution,
     transforms_path,
 )
 from cloudet.register.adjustment_inputs import adjustment_inputs
@@ -74,7 +74,6 @@ class RegistrationResult:
 def adjust_project(
     root: str | Path,
     params: RegistrationParams | None = None,
-    edges: EdgeSet | None = None,
     *,
     save: bool = True,
     exclude: tuple[str, ...] | list[str] = (),
@@ -83,7 +82,7 @@ def adjust_project(
     """Joint adjustment of the enabled scans from the kinds of observation the settings use
     (cones, stickers, accepted edges, photogrammetry; :func:`adjustment_inputs`).
 
-    ``edges`` defaults to the cached ones (none: markers only). ``exclude``: scans left out of
+    Reads versioned overlaps from disk. ``exclude``: scans left out of
     this adjustment (they get no transform). ``exclude_edges``: the overlaps left out
     (:class:`cloudet.data.overlap_exclusions.EdgeExclusion`; None: the project's record). Raises :class:`UndeterminedScans` when the
     observations leave some scans undetermined: the caller may adjust again without them. With
@@ -92,8 +91,8 @@ def adjust_project(
     """
     root = Path(root)
     params = params or RegistrationParams()
-    with capture_reads() as records:
-        inp = adjustment_inputs(root, params, edges, exclude=exclude, exclude_edges=exclude_edges, require_overlaps=True)
+    with capture_reads(include_missing=True) as records:
+        inp = adjustment_inputs(root, params, exclude=exclude, exclude_edges=exclude_edges, require_overlaps=True)
     inputs = record_inputs(root, records)
     out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions, inputs,
                              InputSnapshot(root, records))
@@ -193,12 +192,6 @@ def use_kept(root: str | Path, name: str) -> dict:
         return _use_kept(root, name)
 
 
-def require_converged_solution(document: dict) -> None:
-    """Refuse to activate a solution recorded as not converged."""
-    if document.get("converged") is False:
-        raise ValueError("This solution did not converge and cannot be used in Measure.")
-
-
 def _use_kept(root: str | Path, name: str) -> dict:
     """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
     :func:`save_registration` with ``name``) the one in use: the files the old window's Measure and every
@@ -211,10 +204,14 @@ def _use_kept(root: str | Path, name: str) -> dict:
     reg = registration_dir(root)
     src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
+    check_path = leave_one_out_path(root, name)
+    check = load_payload(check_path, CHECK) if name and check_path.is_file() else None
     if not name or not src["transforms.json"].is_file():
         raise ValueError(f"no kept adjustment {name!r}")
     doc = load_payload(src["transforms.json"], TRANSFORMS)
     require_converged_solution(doc)
+    if check is not None and check.get("adjustment_id") != doc.get("adjustment_id"):
+        raise ValueError(f"the kept adjustment {name!r}: its Check belongs to a different adjustment")
     with np.load(src["covariance.npz"]) as z:
         if str(z["adjustment_id"]) != doc.get("adjustment_id"):
             raise ValueError(f"the kept adjustment {name!r}: its covariance is another adjustment's; nothing changed")
@@ -222,26 +219,22 @@ def _use_kept(root: str | Path, name: str) -> dict:
     try:
         staged = _stage_current(root)
         preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
-        for f in _SET[1:] + _SET[:1]:  # covariance files first, transforms.json last (it commits them)
-            target = reg / f
-            if f == "transforms.json":
-                _install_record(root, src[f], target, TRANSFORMS, doc)
-            elif src[f].is_file():
-                tmp = target.with_name(target.name + ".tmp")
-                _copy_synced(src[f], tmp)
-                publish_generation(((tmp, target),))
+        for filename in _SET[1:] + _SET[:1]:
+            target = reg / filename
+            if filename == "transforms.json":
+                _install_record(root, src[filename], target, TRANSFORMS, doc)
+            elif filename == _ACTIVE_CHECK and check is not None:
+                preserve_legacy_record(target, CHECK)
+                _install_record(root, check_path, target, CHECK, check)
+            elif filename in src and src[filename].is_file():
+                _install_copy(src[filename], target)
             else:
-                target.unlink(missing_ok=True)  # it would belong to the adjustment replaced
+                target.unlink(missing_ok=True)
         if staged:
             _commit_previous(root)
     except BaseException:
         _undo(root)
         raise
-    loo = leave_one_out_path(root, name)
-    if loo.is_file():
-        target = leave_one_out_path(root)
-        preserve_legacy_record(target, CHECK)
-        _install_record(root, loo, target, CHECK, load_payload(loo, CHECK))
     return load_registration(root)
 
 
@@ -254,7 +247,8 @@ def _use_kept(root: str | Path, name: str) -> dict:
 # replaced is told by its transforms.json's content, not by an id it may lack. recover_previous
 # finishes or undoes a sequence cut short; a failure undoes it at once.
 
-_SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
+_ACTIVE_CHECK = "leave_one_out.json"
+_SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz", _ACTIVE_CHECK)
 _COMPLETE = "complete.json"
 
 
@@ -273,11 +267,15 @@ def _copy_synced(src: Path, dst: Path) -> None:
     _sync(dst)
 
 
+def _install_copy(src: Path, target: Path) -> None:
+    temporary = target.with_name(target.name + ".tmp")
+    _copy_synced(src, temporary)
+    publish_generation(((temporary, target),))
+
+
 def _install_record(root, src, target, kind, payload):
     if "format" in read_json(src):
-        tmp = target.with_name(target.name + ".tmp")
-        _copy_synced(src, tmp)
-        publish_generation(((tmp, target),))
+        _install_copy(src, target)
     else:
         store_payload(target, kind, payload, root=root)
 
@@ -310,7 +308,7 @@ def _stage_current(root: Path) -> bool:
         if (reg / name).is_file():
             _copy_synced(reg / name, new / name)
             files[name] = file_digest(new / name)
-    store_payload(new / _COMPLETE, COMPLETE, {"files": files}, root=root)
+    store_payload(new / _COMPLETE, COMPLETE, {"files": files, "check_tracked": True}, root=root)
     _sync(new / _COMPLETE)
     return True
 
@@ -337,9 +335,12 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
         if explicit and name == "transforms.json":
             _install_record(reg.parent, original, target, TRANSFORMS, doc)
         elif name in files:
-            tmp = target.with_name(target.name + ".tmp")
-            _copy_synced(src / name, tmp)
-            publish_generation(((tmp, target),))
+            _install_copy(src / name, target)
+        elif name == _ACTIVE_CHECK and not explicit:
+            # An older recovery manifest did not record the Check.
+            check_was_tracked = load_payload(src / _COMPLETE, COMPLETE).get("check_tracked", False)
+            if check_was_tracked:
+                target.unlink(missing_ok=True)
         else:
             target.unlink(missing_ok=True)
 

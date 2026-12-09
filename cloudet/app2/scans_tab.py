@@ -759,6 +759,7 @@ class ScansTab:
         the joint solution ("joint") or by this overlap alone ("alone"); reads the clouds around the face (off the
         UI thread). A curved face: not reviewed (said)."""
         from cloudet.app2.overlap_review import face_review
+        from cloudet.data.pose_files import read_pose_snapshot
         from cloudet.register.overlap_faces import LABELS, named_faces
 
         lk = look if look is not None else getattr(self, "look_result", None)
@@ -772,8 +773,9 @@ class ScansTab:
             self.win.status(f"face {LABELS[k]}: not for this surface (its shape is not told: a plane or a cylinder is "
                             "reviewed)")
             return
-        root, T = Path(self.win.project_root), dict(self.win.transforms)
-        missing = [s for s in (lk.source, lk.target) if s not in T]
+        root = Path(self.win.project_root)
+        registration = self.win.registration_doc
+        missing = [s for s in (lk.source, lk.target) if s not in self.win.transforms]
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         label = self.win.run_name()
@@ -800,4 +802,10 @@ class ScansTab:
             else:
                 self.win.status(f"face {LABELS[k]} of {lk.source} ↔ {lk.target}: reviewed ({placement})")
 
-        self.win.start_job("review", lambda _c: face_review(root, lk, k, placement, T, values=rules), done)
+        def calculate(_cancelled):
+            snapshot = read_pose_snapshot(root)
+            if not snapshot.matches(registration):
+                raise ValueError("The solution changed while opening Review. Choose the face again.")
+            return face_review(root, lk, k, placement, snapshot, values=rules)
+
+        self.win.start_job("review", calculate, done)

@@ -468,13 +468,13 @@ def test_without_a_saved_perfect_photogrammetry_covariance_the_share_is_not_give
 
 
 def test_an_adjustment_without_photogrammetry_leaves_no_perfect_covariance(tmp_path):
-    from cloudet.register.run import EdgeSet, adjust_project
+    from cloudet.register.run import adjust_project
 
     root = _project(tmp_path, photo=True)
     perfect = root / "registration" / "covariance_perfect_photogrammetry.npz"
     assert perfect.is_file()
     (root / "registration" / "photogrammetry.json").unlink()
-    adjust_project(root, tf.PARAMS, EdgeSet())
+    adjust_project(root, tf.PARAMS)
     assert not perfect.exists()  # it would belong to the previous registration
 
 
@@ -599,7 +599,7 @@ def test_registration_files_of_different_adjustments_are_refused(tmp_path):
 def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_path, monkeypatch):
     import cloudet.register.adjustment_inputs as inputs_mod
     import cloudet.register.results as run_mod
-    from cloudet.register.run import EdgeSet, adjust_project
+    from cloudet.register.run import adjust_project
 
     root = _project(tmp_path, photo=True)
     before = (root / "registration" / "transforms.json").read_text()
@@ -615,7 +615,7 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
 
     monkeypatch.setattr(records, "write_json_atomic", cut)
     with pytest.raises(OSError):
-        adjust_project(root, tf.PARAMS, EdgeSet())
+        adjust_project(root, tf.PARAMS)
     monkeypatch.undo()
     assert (root / "registration" / "transforms.json").read_text() == before
     # the failed save was undone at once: the covariance files are the old ones again, not a mix
@@ -628,7 +628,7 @@ def test_a_save_cut_before_transforms_json_leaves_the_previous_registration(tmp_
     monkeypatch.setattr(records, "write_json_atomic", cut)
     monkeypatch.setattr(run_mod, "_undo", lambda root: None)
     with pytest.raises(OSError):
-        adjust_project(root, tf.PARAMS, EdgeSet())
+        adjust_project(root, tf.PARAMS)
     monkeypatch.undo()
     with pytest.raises(ValueError, match="different adjustments"):
         run_multiscan_reduction(root, _recipe())  # the new covariance files with the old transforms.json

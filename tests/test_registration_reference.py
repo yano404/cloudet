@@ -178,11 +178,11 @@ from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.register.photo_matching import match_project  # noqa: E402
 from cloudet.data.registration_files import load_registration
-from cloudet.register.run import EdgeSet, adjust_project, in_use, photogrammetry_reference_problem
+from cloudet.register.run import adjust_project, in_use, photogrammetry_reference_problem
 from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 
-HELD = RegistrationParams(variance_components=False, photogrammetry_fixed_scale=True)
+HELD = RegistrationParams(use_edges=False, variance_components=False, photogrammetry_fixed_scale=True)
 
 
 def _project(root, photo_covariance=None):
@@ -193,17 +193,17 @@ def _project(root, photo_covariance=None):
     cov = None if photo_covariance is None else tuple(map(tuple, np.asarray(photo_covariance, float)))
     save_photogrammetry(root, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p), covariance=cov) for k, p in enumerate(xyz)],
                                        sigma_mm=0.1))
-    adjust_project(root, HELD, EdgeSet())  # the stickers' frame, for matching
+    adjust_project(root, HELD)  # the stickers' frame, for matching
     match_project(root, HELD)
     return root
 
 
 def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_result(tmp_path):
     root = _project(tmp_path)
-    by_scan = adjust_project(root, HELD, EdgeSet()).adjustment
+    by_scan = adjust_project(root, HELD).adjustment
     photo = replace(HELD, reference="photogrammetry")
     assert photogrammetry_reference_problem(root, photo) == ""
-    by_photo = adjust_project(root, photo, EdgeSet()).adjustment
+    by_photo = adjust_project(root, photo).adjustment
     doc = load_registration(root)
     assert doc["reference"] == {"kind": "photogrammetry"}
     assert not any(d["fixed"] for d in doc["scans"].values()) and doc["scans"]["a"]["translation_std_max_mm"] > 0
@@ -220,7 +220,7 @@ def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_resul
         assert np.linalg.norm(np.asarray(doc["markers"][p["marker"]]) - pts[p["name"]]) < 1.0
     assert in_use(root, RegistrationParams())[0].reference == "photogrammetry"
     # and back to a scan: b fixed
-    by_b = adjust_project(root, replace(HELD, reference="b"), EdgeSet()).adjustment
+    by_b = adjust_project(root, replace(HELD, reference="b")).adjustment
     assert by_b.scans["b"].fixed and not by_b.scans["a"].fixed
     assert load_registration(root)["reference"] == {"kind": "scan", "scan": "b"}
     rel = [np.linalg.inv(a.transforms["a"]) @ a.transforms["c"] for a in (by_scan, by_b)]
@@ -234,9 +234,9 @@ def test_the_photogrammetry_frame_is_refused_with_the_reason(tmp_path):
                         (replace(HELD, use_stickers=False), "stickers")):
         assert why in photogrammetry_reference_problem(root, params)
         with pytest.raises(ValueError, match="cannot be the reference"):
-            adjust_project(root, replace(params, reference="photogrammetry"), EdgeSet(), save=False)
+            adjust_project(root, replace(params, reference="photogrammetry"), save=False)
     with pytest.raises(ValueError, match="no such scan"):
-        adjust_project(root, replace(HELD, reference="zz"), EdgeSet(), save=False)
+        adjust_project(root, replace(HELD, reference="zz"), save=False)
 
 
 def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_fixed_scan(tmp_path):
@@ -292,7 +292,7 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     from cloudet.register.run import leave_one_out, load_leave_one_out
 
     root = _project(tmp_path)
-    adjust_project(root, HELD, EdgeSet())
+    adjust_project(root, HELD)
     doc = load_registration(root)
     res = leave_one_out(root, HELD)
     assert load_leave_one_out(root, doc) == res
@@ -305,7 +305,7 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     for k, t in res["observations"].items():
         assert t["chi2"] == pytest.approx(quick_obs[k]["chi2"], rel=3e-3, abs=1e-3), k
     vc = replace(HELD, variance_components=True)
-    adjust_project(root, vc, EdgeSet())
+    adjust_project(root, vc)
     new = load_registration(root)
     assert load_leave_one_out(root, new) is None  # it was the other adjustment's
     # shown as old (v2.3 E): its judgements marked stale, the adjustment's own quick test beside
@@ -395,7 +395,7 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
     from cloudet.register.run import leave_one_out, leave_one_out_path
 
     root = _project(tmp_path)
-    adjust_project(root, HELD, EdgeSet())
+    adjust_project(root, HELD)
     m = load_markers(root)
     i = next(k for k, o in enumerate(m.observations) if o.kind != "sticker" and o.scan == "b")
     obs = list(m.observations)
@@ -410,13 +410,13 @@ def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_pat
     from cloudet.register.run import leave_one_out, leave_one_out_path
 
     root = _project(tmp_path)
-    adjust_project(root, HELD, EdgeSet())
+    adjust_project(root, HELD)
     seen = []
 
     def progress(msg, frac):  # another Adjust lands while the check runs
         if not seen:
             seen.append(1)
-            adjust_project(root, HELD, EdgeSet())
+            adjust_project(root, HELD)
 
     with pytest.raises(ValueError, match="changed during the check"):
         leave_one_out(root, HELD, kinds=("photogrammetry",), progress=progress)
@@ -429,7 +429,7 @@ def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):
     import json
 
     root = _project(tmp_path)
-    adjust_project(root, replace(HELD, reference="b"), EdgeSet())
+    adjust_project(root, replace(HELD, reference="b"))
     path = root / "registration" / "transforms.json"
     doc = read_project_json(path)
     doc["params"].pop("reference")
@@ -446,12 +446,12 @@ def test_a_photogrammetry_matched_again_in_another_frame_starts_from_the_new_mat
 
     root = _project(tmp_path)
     photo = replace(HELD, reference="photogrammetry")
-    adjust_project(root, photo, EdgeSet())
+    adjust_project(root, photo)
     pts = load_photogrammetry(root)
     Q, t = so3_exp([1.2, 0.3, -2.0]), np.array([500.0, -9000.0, 40.0])
     save_photogrammetry(root, replace(pts, points=[replace(p, xyz=tuple(Q @ np.asarray(p.xyz) + t)) for p in pts.points]))
     match_project(root, HELD)
-    a = adjust_project(root, photo, EdgeSet()).adjustment
+    a = adjust_project(root, photo).adjustment
     assert max(float(np.linalg.norm(d.displacement)) for d in a.scans.values()) < 5.0
 
 
@@ -464,7 +464,7 @@ def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
 
     root = _project(tmp_path)
     vc = replace(HELD, variance_components=True)
-    a = adjust_project(root, vc, EdgeSet()).adjustment
+    a = adjust_project(root, vc).adjustment
     scales = {k: c.weight_scale for k, c in a.classes.items()}
     assert all(abs(s - 1.0) > 0.05 for s in scales.values()), scales  # every class weighs ≠ 1 here
     res = leave_one_out(root, vc)
@@ -484,11 +484,25 @@ def test_the_exact_check_turns_an_anisotropic_point_into_the_common_frame(tmp_pa
 
     root = _project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     vc = replace(HELD, variance_components=True)
-    adjust_project(root, vc, EdgeSet())
-    res = leave_one_out(root, vc)
+    result = adjust_project(root, vc)
+    res = leave_one_out(root, vc, name=result.saved_solution_id or "")
     got = {**{k: v["chi2"] for k, v in res["photogrammetry"].items()},
            **{k: v["chi2"] for k, v in res["observations"].items()}}
     pinned = {"P00": 1.665, "P01": 3.575, "P02": 1.842, "P03": 1.2074, "P04": 3.2907, "a/Sa5": 3.5467,
               "a/T0": 8.7867, "b/Sb3": 1.8618, "b/T0": 5.1118, "c/Sc7": 1.2217, "c/T0": 2.3648}
     for k, v in pinned.items():
         assert got[k] == pytest.approx(v, abs=2e-4), k
+
+
+
+def test_exhausting_vce_keeps_the_solution_out_of_measure(tmp_path):
+    from cloudet.register.solution_store import use_in_measure
+
+    root = _project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
+    active_id = load_registration(root)["adjustment_id"]
+    result = adjust_project(root, replace(HELD, variance_components=True))
+    kept = load_registration(root, result.saved_solution_id)
+    assert kept["pose_converged"] and kept["vce_status"] == "iteration limit"
+    with pytest.raises(ValueError, match="did not converge"):
+        use_in_measure(root, result.saved_solution_id)
+    assert load_registration(root)["adjustment_id"] == active_id

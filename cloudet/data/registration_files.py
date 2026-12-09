@@ -18,6 +18,7 @@ __all__ = [
     "perfect_photogrammetry_path",
     "load_registration",
     "load_transforms",
+    "require_converged_solution",
 ]
 
 
@@ -64,11 +65,18 @@ def load_registration(root: str | Path, name: str = "") -> dict | None:
     return doc
 
 
+def require_converged_solution(document: dict) -> None:
+    """Refuse to use a recorded nonconverged adjustment as a pose."""
+    if document.get("converged") is False:
+        raise ValueError("This solution did not converge and cannot be used in Measure.")
+
+
 def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
     """``{scan_id: 4×4}`` of the last saved registration, or ``None``."""
     doc = load_registration(root)
     if doc is None:
         return None
+    require_converged_solution(doc)
     return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
 
 

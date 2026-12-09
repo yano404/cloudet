@@ -72,7 +72,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     from dataclasses import replace as dc_replace
 
     root = Path(root)
-    with capture_reads() as records:
+    with capture_reads(include_missing=True) as records:
         doc = load_registration(root, name)
         if doc is None:
             raise ValueError("no registration to check (Adjust first)")
@@ -81,7 +81,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     snapshot = InputSnapshot(root, records)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
-    snapshot.require(provenance)
+    snapshot.require(provenance, observations=doc.get("observation_versions"))
     full = inp.adjust(used)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
     start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner

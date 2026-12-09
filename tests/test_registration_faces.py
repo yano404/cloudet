@@ -14,11 +14,11 @@ from support import read_project_json
 from cloudet.measure.saved_faces import evaluate_faces, load_face_planes
 from cloudet.data.layout import measure_dir
 from cloudet.register.photo_matching import match_project
-from cloudet.register.run import EdgeSet, adjust_project
+from cloudet.register.run import adjust_project
 
 import test_registration_photogrammetry as tp
 
-PARAMS = RegistrationParams(variance_components=False)
+PARAMS = RegistrationParams(use_edges=False, variance_components=False)
 
 
 def _face(rng, centre, u, v, size=(200.0, 100.0), n=4000, noise=0.03):
@@ -38,10 +38,10 @@ def _project(tmp_path, *, photo=False):
     root, _truth = tp._project(tmp_path)
     if not photo:
         (root / "registration" / "photogrammetry.json").unlink()
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     if photo:
         match_project(root, PARAMS)
-        adjust_project(root, PARAMS, EdgeSet())
+        adjust_project(root, PARAMS)
     rng = np.random.default_rng(3)
     faces = {"a": [((300.0, 1000.0, 700.0), (1, 0, 0), (0, 1, 0)), ((300.0, 1000.0, 760.0), (1, 0, 0), (0, 1, 0))],
              "b": [((1000.0, 1000.0, 700.0), (1, 0, 0), (0, 1, 0))],
@@ -206,9 +206,9 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     from cloudet.core.se3 import apply
 
     root, _truth = tp._project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     match_project(root, PARAMS)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     rng = np.random.default_rng(7)
     gid = {s: 0 for s in tp.TRUE_POSES}
 
@@ -283,7 +283,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     from cloudet.core.se3 import make_transform, so3_exp
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
-    params = replace(PARAMS, icp_shared_sigma_mm=0.0)
+    params = replace(PARAMS, icp_shared_sigma_mm=0.0, use_edges=True)
     T = load_transforms(root)
     planes = {(p.scan, p.group): p for p in load_face_planes(root)}
     T0 = np.linalg.inv(T["b"]) @ T["a"]                    # a's frame -> b's frame
@@ -301,8 +301,8 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     res = IcpResult(Tab, H, (0.0, 0.0, 0.0), 10 ** 5, 10 ** 5, 10 ** 5, 0.01, 0.01, 1.0, n_blocks=100,
                     shape_information=np.eye(6))
     edges = run_mod.EdgeSet({("a", "b"): EdgeRecord("a", "b", "ok", 10 ** 5, result=res)})
-    adjust_project(root, params, edges)
-    monkeypatch.setattr(inputs_mod, "load_edges", lambda root, scans=None: edges)  # what adjustment_inputs reads
+    monkeypatch.setattr(inputs_mod, "load_edges", lambda root, scans=None, **settings: edges)
+    adjust_project(root, params)
 
     def ab_rms(e):
         g = [p.gap_um for p in e.pairs if {p.a[0], p.b[0]} == {"a", "b"}]

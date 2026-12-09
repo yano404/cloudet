@@ -146,7 +146,8 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
         sol = record_solution(sid, versions, note=note, adjustment_id=doc["adjustment_id"],
                               transforms=transforms_path(root, sid).name, settings=asdict(res.params),
                               kinds=observation_kinds(res.params), excluded_edges=exclusions_doc(res.edge_exclusions),
-                              excluded_scans=list(res.excluded), left_out_markers=left)
+                              excluded_scans=list(res.excluded), left_out_markers=left,
+                              **({"observation_versions": doc["observation_versions"]} if "observation_versions" in doc else {}))
         save_solution(root, sol, inputs=getattr(res, "inputs", ()))  # saved from here on
         if name:
             try:
@@ -170,16 +171,22 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
             perfect_photogrammetry_path,
             transforms_path,
         )
+        from cloudet.register.loo import leave_one_out_path, load_leave_one_out
 
         doc = load_registration(root)
         if doc is None or measure_solution(root) != IN_USE:
             return None
         sid = next_solution_id(root)
-        for f in (covariance_path, perfect_photogrammetry_path, transforms_path):  # the transforms last: it commits them
-            if f(root).is_file():
-                tmp = f(root, sid).with_name(f(root, sid).name + ".tmp")
-                shutil.copy2(f(root), tmp)
-                tmp.replace(f(root, sid))
+        paths = [covariance_path, perfect_photogrammetry_path]
+        if load_leave_one_out(root, doc) is not None:
+            paths.append(leave_one_out_path)
+        paths.append(transforms_path)
+        for path_for in paths:
+            if path_for(root).is_file():
+                target = path_for(root, sid)
+                temporary = target.with_name(target.name + ".tmp")
+                shutil.copy2(path_for(root), temporary)
+                temporary.replace(target)
         sol = record_solution(sid, {}, at=at, adjustment_id=doc.get("adjustment_id"), transforms=transforms_path(root, sid).name,
                               settings=doc.get("params") or {}, excluded_edges=doc.get("excluded_edges") or [],
                               excluded_scans=doc.get("excluded_scans") or [], inputs_unknown=True,
@@ -232,7 +239,8 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
     """Make a solution the one Measure uses (transforms.json): the one before kept in previous/. Refused when its
     adjustment is not whole."""
     with project_writer(root):
-        from cloudet.register.results import require_converged_solution, use_kept
+        from cloudet.data.registration_files import require_converged_solution
+        from cloudet.register.results import use_kept
 
         if sid == IN_USE:
             raise ValueError("the solution in use is in use already")
@@ -377,14 +385,16 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
                      + [(f"photogrammetry {n}", None, "not predicted") for n in points]
                      + [(f"{uk[k]} {k[1]} in {k[0]}", None, "not predicted") for k in marks])
     try:
-        with capture_reads() as leaver_records:
+        with capture_reads(include_missing=True) as leaver_records:
             lp, inp_l = inputs_in_use(root, params, leaver)
             leaver_provenance = registration_provenance(root, leaver)
-        InputSnapshot(Path(root), leaver_records).require(leaver_provenance)
-        with capture_reads() as keeper_records:
+        InputSnapshot(Path(root), leaver_records).require(
+            leaver_provenance, observations=dl.get("observation_versions"))
+        with capture_reads(include_missing=True) as keeper_records:
             _kp, inp_k = inputs_in_use(root, params, keeper)
             keeper_provenance = registration_provenance(root, keeper)
-        InputSnapshot(Path(root), keeper_records).require(keeper_provenance)
+        InputSnapshot(Path(root), keeper_records).require(
+            keeper_provenance, observations=dk.get("observation_versions"))
     except (ValueError, OSError) as error:
         return not_predicted, str(error)
     wl = {k: float(c["weight_scale"]) for k, c in (dl.get("classes") or {}).items()}

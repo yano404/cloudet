@@ -53,31 +53,41 @@ def json_digest(value: Any, *, algorithm: str = "sha256", separators=None, ensur
 
 
 @contextmanager
-def capture_reads():
-    """Capture the exact bytes of records read in this operation."""
+def capture_reads(*, include_missing: bool = False):
+    """Capture exact bytes read and optionally include the paths that were absent."""
     records = {}
     parent = _reads.get()
-    token = _reads.set(records)
+    if parent is not None:
+        include_missing = include_missing or parent[1]
+    token = _reads.set((records, include_missing))
     try:
         yield records
     finally:
         _reads.reset(token)
         if parent is not None:
             for path, data in records.items():
-                if parent.setdefault(path, data) != data:
+                if (data is not None or parent[1]) and parent[0].setdefault(path, data) != data:
                     raise ValueError(f"project input changed while being read: {path.name}")
 
 
 def read_bytes(path: str | Path) -> bytes:
     path = Path(path)
-    data = path.read_bytes()
-    records = _reads.get()
-    if records is not None:
-        key = path.resolve()
-        previous = records.setdefault(key, data)
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        _capture_read(path, None)
+        raise
+    _capture_read(path, data)
+    return data
+
+
+def _capture_read(path: Path, data: bytes | None) -> None:
+    capture = _reads.get()
+    if capture is not None and (data is not None or capture[1]):
+        records = capture[0]
+        previous = records.setdefault(path.resolve(), data)
         if previous != data:
             raise ValueError(f"project input changed while being read: {path.name}")
-    return data
 
 
 def read_json(path: str | Path, *, encoding: str = "utf-8-sig") -> Any:

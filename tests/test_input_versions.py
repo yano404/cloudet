@@ -48,3 +48,44 @@ def test_changed_observations_prevent_reproduction(tmp_path):
     snapshot = InputSnapshot(tmp_path, {path: b"after"})
     with pytest.raises(ValueError, match="changed since"):
         snapshot.require(provenance)
+
+
+def test_missing_observations_are_recorded(tmp_path):
+    from cloudet.data.files import capture_reads
+    from cloudet.data.markers import load_markers, markers_path
+    from cloudet.data.records import record_inputs
+
+    with capture_reads(include_missing=True) as records:
+        assert load_markers(tmp_path) is None
+    assert records == {markers_path(tmp_path).resolve(): None}
+    assert record_inputs(tmp_path, records)[0]["present"] is False
+
+
+def test_new_observations_prevent_reproduction(tmp_path):
+    relative = "registration/markers.json"
+    snapshot = InputSnapshot(tmp_path, {tmp_path / relative: b"added"})
+    with pytest.raises(ValueError, match="markers.json changed since"):
+        snapshot.require([], observations={relative: None})
+
+
+def test_new_observations_prevent_publication(tmp_path):
+    path = tmp_path / "registration" / "markers.json"
+    path.parent.mkdir()
+    snapshot = InputSnapshot(tmp_path, {path: None})
+    path.write_bytes(b"new")
+    with pytest.raises(ValueError, match="changed during the computation"):
+        snapshot.require_current()
+
+
+def test_pose_reader_refuses_nonconverged_adjustment(tmp_path):
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {"converged": False, "transforms": {}}, root=tmp_path)
+    with pytest.raises(ValueError, match="did not converge"):
+        read_pose_snapshot(tmp_path)
+
+
+def test_convergence_is_a_boolean(tmp_path):
+    path = transforms_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"version": 1, "converged": "False"}')
+    with pytest.raises(ValueError, match="converged: expected true or false"):
+        read_pose_snapshot(tmp_path)

@@ -276,10 +276,10 @@ def test_gates_and_delta_apply_without_icp(project):
     ok, why = edges.records[("a", "b")].acceptance(replace(PARAMS, min_inliers=10**9))
     assert not ok and "inliers" in why
     with pytest.raises(ValueError, match="not linked"):
-        adjust_project(root, replace(PARAMS, min_blocks=10**6), edges, save=False)
+        adjust_project(root, replace(PARAMS, min_blocks=10**6), save=False)
 
-    no_delta = adjust_project(root, replace(PARAMS, icp_shared_sigma_mm=0.0, variance_components=False), edges, save=False)
-    with_delta = adjust_project(root, replace(PARAMS, icp_shared_sigma_mm=0.2, variance_components=False), edges, save=False)
+    no_delta = adjust_project(root, replace(PARAMS, icp_shared_sigma_mm=0.0, variance_components=False), save=False)
+    with_delta = adjust_project(root, replace(PARAMS, icp_shared_sigma_mm=0.2, variance_components=False), save=False)
     assert with_delta.adjustment.scans["b"].rotation_std_max_rad > no_delta.adjustment.scans["b"].rotation_std_max_rad
 
 
@@ -423,7 +423,7 @@ def test_stickers_are_weighted_with_the_sigmas_of_the_settings(project, tmp_path
 
     root = _with_stickers(project, tmp_path)
     p = replace(PARAMS, variance_components=False, sticker_sigma_normal_mm=0.12, sticker_sigma_tangent_mm=0.33)
-    res = adjust_project(root, p, project[1], save=False)
+    res = adjust_project(root, p, save=False)
     got = {(o.scan, o.marker): (o.sigma_normal_mm, o.sigma_tangent_mm) for o in res.adjustment.observations}
     assert set(got.values()) == {(0.12, 0.33)}
 
@@ -444,7 +444,7 @@ def test_sticker_sigmas_written_by_an_older_export_do_not_override_the_settings(
     path.write_text(json.dumps(doc))
     assert all(o.sigma_n_mm is None for o in load_markers(root).observations)
     p = replace(PARAMS, variance_components=False)
-    res = adjust_project(root, p, project[1], save=False)
+    res = adjust_project(root, p, save=False)
     assert {(o.sigma_normal_mm, o.sigma_tangent_mm) for o in res.adjustment.observations} == {(0.10, 0.21)}
 
 
@@ -454,7 +454,7 @@ def test_each_part_of_the_sticker_noise_is_held_or_estimated(project, tmp_path, 
 
     root = _with_stickers(project, tmp_path)
     p = replace(PARAMS, hold_sticker_normal=hold_n, hold_sticker_tangent=hold_t)
-    cls = adjust_project(root, p, project[1], save=False).adjustment.classes
+    cls = adjust_project(root, p, save=False).adjustment.classes
     for part, held in (("normal", hold_n), ("tangent", hold_t)):
         scale = cls[f"markers:sticker:{part}"].weight_scale
         assert (scale == 1.0) == held, (part, scale)
@@ -491,7 +491,7 @@ def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, ca
 
 def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path):
     root = _with_stickers(project, tmp_path)
-    res = adjust_project(root, PARAMS, project[1])
+    res = adjust_project(root, PARAMS)
     doc = read_project_json(transforms_path(root))
     o = next(o for o in res.adjustment.observations if (o.scan, o.marker) == ("b", "S003"))
     d = next(d for d in doc["observations"] if (d["scan"], d["marker"]) == ("b", "S003"))
@@ -506,8 +506,8 @@ def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
     from cloudet.register.run import save_registration
 
     root = _with_stickers(project, tmp_path)
-    main_res = adjust_project(root, PARAMS, project[1])
-    other = adjust_project(root, PARAMS, project[1], save=False)
+    main_res = adjust_project(root, PARAMS)
+    other = adjust_project(root, PARAMS, save=False)
     path = save_registration(root, other, name="cones_edges")
     assert path.name == "transforms_cones_edges.json"
     assert (root / "registration" / "covariance_cones_edges.npz").is_file()
@@ -544,13 +544,13 @@ def test_kinds_of_observation_left_out_are_not_used_nor_reported(project, tmp_pa
     from dataclasses import replace
 
     root = _with_stickers(project, tmp_path)
-    no_edges = adjust_project(root, replace(PARAMS, use_edges=False), project[1], save=False)
+    no_edges = adjust_project(root, replace(PARAMS, use_edges=False), save=False)
     assert set(no_edges.adjustment.classes) == {"markers:sticker:normal", "markers:sticker:tangent"}
     assert no_edges.adjustment.edges == []
     assert {why for _, why in no_edges.edge_status.values()} == {"edges not used"}
-    no_stickers = adjust_project(root, replace(PARAMS, use_stickers=False), project[1], save=False)
+    no_stickers = adjust_project(root, replace(PARAMS, use_stickers=False), save=False)
     assert set(no_stickers.adjustment.classes) == {"edges"} and no_stickers.adjustment.observations == []
-    both = adjust_project(root, PARAMS, project[1])
+    both = adjust_project(root, PARAMS)
     assert set(both.adjustment.classes) == {"markers:sticker:normal", "markers:sticker:tangent", "edges"}
     doc = load_registration(root)
     assert doc["used_observations"] == {"cones": True, "stickers": True, "edges": True, "photogrammetry": True}
@@ -566,19 +566,19 @@ def test_scans_the_kinds_used_leave_undetermined_are_named_and_can_be_left_out(p
     _stickers_of(root, lambda o: o.scan != "c")  # c is linked by its edges only
     p = replace(PARAMS, use_edges=False)
     with pytest.raises(UndeterminedScans) as e:
-        adjust_project(root, p, project[1])
+        adjust_project(root, p)
     assert e.value.scans == ("c",)
     assert not transforms_path(root).exists()  # nothing written
-    res = adjust_project(root, p, project[1], exclude=["c"])
+    res = adjust_project(root, p, exclude=["c"])
     assert res.excluded == ("c",) and set(res.adjustment.transforms) == {"a", "b"}
     doc = load_registration(root)
     assert doc["excluded_scans"] == ["c"] and set(doc["transforms"]) == {"a", "b"}
     assert doc["used_observations"]["edges"] is False
-    with_edges = adjust_project(root, PARAMS, project[1], exclude=["c"], save=False)
+    with_edges = adjust_project(root, PARAMS, exclude=["c"], save=False)
     assert {p: why for p, (ok, why) in with_edges.edge_status.items() if "c" in p} == {
         ("a", "c"): "scan left out", ("b", "c"): "scan left out"}
     with pytest.raises(ValueError, match="fixed"):
-        adjust_project(root, PARAMS, project[1], exclude=["a"], save=False)
+        adjust_project(root, PARAMS, exclude=["a"], save=False)
 
 
 def _unadjusted(root):
@@ -605,10 +605,10 @@ def test_adjust_keeps_the_one_before_and_restore_swaps_them(project, tmp_path):
     from cloudet.register.run import has_previous, previous_dir, restore_previous
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    adjust_project(root, PARAMS, project[1])
+    adjust_project(root, PARAMS)
     first, prev = _ids(root)
     assert prev is None and not has_previous(root)
-    adjust_project(root, replace(PARAMS, use_edges=False), project[1])
+    adjust_project(root, replace(PARAMS, use_edges=False))
     second, prev = _ids(root)
     assert prev == first and second != first
     assert (previous_dir(root) / "covariance.npz").is_file()
@@ -631,11 +631,11 @@ def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    adjust_project(root, PARAMS, project[1])
+    adjust_project(root, PARAMS)
     first, _ = _ids(root)
     reg = root / "registration"
     # 1. cut after the new covariance was written, before transforms.json: the one in use is put back whole
-    other = adjust_project(root, replace(PARAMS, use_edges=False), project[1], save=False)
+    other = adjust_project(root, replace(PARAMS, use_edges=False), save=False)
     assert r._stage_current(root)
     np.savez(reg / "covariance.npz", covariance=np.zeros((1, 1)), adjustment_id=np.array("mixed"))
     r._recover_previous(root)
@@ -711,14 +711,14 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
     from cloudet.register import results as r
 
     base = _unadjusted(_with_stickers(project, tmp_path / "base"))
-    adjust_project(base, PARAMS, project[1])
+    adjust_project(base, PARAMS)
     a, _ = _ids(base)
-    adjust_project(base, replace(PARAMS, use_edges=False), project[1])
+    adjust_project(base, replace(PARAMS, use_edges=False))
     b, _ = _ids(base)
 
     def step(root):
         if what == "adjust":
-            adjust_project(root, replace(PARAMS, use_stickers=False), project[1])
+            adjust_project(root, replace(PARAMS, use_stickers=False))
         else:
             r.restore_previous(root)
 
@@ -759,7 +759,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
     from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    adjust_project(root, PARAMS, project[1])
+    adjust_project(root, PARAMS)
     reg = root / "registration"
     doc = read_project_json(reg / "transforms.json")
     doc.pop("adjustment_id")
@@ -774,7 +774,7 @@ def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(projec
                         else real(path, *a, **k))
     monkeypatch.setattr(r, "_undo", lambda root: None)  # a crash: nothing undone now
     with pytest.raises(OSError):
-        adjust_project(root, PARAMS, project[1])
+        adjust_project(root, PARAMS)
     monkeypatch.undo()
     assert (reg / "covariance.npz").read_bytes() != cov_before  # the mix the crash left
     r.recover_previous(root)
@@ -787,7 +787,7 @@ def test_a_damaged_copy_is_never_installed(project, tmp_path):
     from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    adjust_project(root, PARAMS, project[1])
+    adjust_project(root, PARAMS)
     reg = root / "registration"
     t_before, cov_before = (reg / "transforms.json").read_bytes(), (reg / "covariance.npz").read_bytes()
     assert r._stage_current(root)
@@ -795,7 +795,7 @@ def test_a_damaged_copy_is_never_installed(project, tmp_path):
     r.recover_previous(root)
     assert not (reg / "previous.new").exists()
     assert (reg / "transforms.json").read_bytes() == t_before and (reg / "covariance.npz").read_bytes() == cov_before
-    adjust_project(root, PARAMS, project[1])
+    adjust_project(root, PARAMS)
     (reg / "previous" / "covariance.npz").write_bytes(b"PK")
     t_now = (reg / "transforms.json").read_bytes()
     with pytest.raises(ValueError, match="damaged"):
@@ -813,11 +813,11 @@ def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     from cloudet.register import results as r
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    adjust_project(root, PARAMS, project[1])
+    adjust_project(root, PARAMS)
     t_first = (root / "registration" / "transforms.json").stat().st_mtime_ns
     os.utime(root / "registration" / "transforms.json", ns=(t_first, t_first - 1_000_000_000))
     t_first = (root / "registration" / "transforms.json").stat().st_mtime_ns
-    adjust_project(root, replace(PARAMS, use_edges=False), project[1])
+    adjust_project(root, replace(PARAMS, use_edges=False))
     r.restore_previous(root)
     assert (root / "registration" / "transforms.json").stat().st_mtime_ns == t_first
 
@@ -830,11 +830,11 @@ def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, 
     from cloudet.measure.saved_faces import _edge_pairs, _pose_without
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    used = adjust_project(root, replace(PARAMS, use_edges=False), project[1]).adjustment
+    used = adjust_project(root, replace(PARAMS, use_edges=False)).adjustment
     assert _edge_pairs(root, PARAMS) == set()  # none used, though the settings of now accept them
     pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
     np.testing.assert_allclose(pose.covariance, used.covariance, rtol=1e-6, atol=1e-15)
-    with_edges = adjust_project(root, PARAMS, project[1]).adjustment
+    with_edges = adjust_project(root, PARAMS).adjustment
     assert _edge_pairs(root, PARAMS) == {frozenset(p) for p in (("a", "b"), ("a", "c"), ("b", "c"))}
     pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
     assert not np.allclose(pose.covariance, with_edges.covariance)
@@ -910,7 +910,7 @@ def test_adjust_and_check_leave_a_recorded_overlap_out_and_computing_the_icp_aga
     # the ICP computed again: the pair is back in the cache, still left out
     edges = compute_edges(root, PARAMS, force=True)
     assert edges.records[("a", "b")].status == "ok"
-    again = adjust_project(root, PARAMS, edges)
+    again = adjust_project(root, PARAMS)
     assert again.edge_status[("a", "b")][0] is False
     assert read_project_json(exclusions_path(root))["excluded_edges"][0]["reason"] == "flat targets only"
 
@@ -929,12 +929,13 @@ def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_recor
 
 
 def test_cli_records_lists_and_removes_overlaps_left_out_and_leaves_one_out_for_a_run(project, tmp_path, capsys):
+    from dataclasses import replace
     from cloudet.cli import main
     from cloudet.data.store import CloudetSettings
     from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     root = _unadjusted(_with_stickers(project, tmp_path))
-    save_settings(root, CloudetSettings(registration=PARAMS))
+    save_settings(root, CloudetSettings(registration=replace(PARAMS, variance_components=False)))
     with pytest.raises(SystemExit):  # --reason is required
         main(["edge-exclusions", str(root), "add", "a-b"])
     capsys.readouterr()

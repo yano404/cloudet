@@ -893,15 +893,17 @@ def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeyp
     lk = st.look_result
     seen = {}
 
-    def spy(*a, transforms=None, **k):
-        seen[k.get("progress") or len(seen)] = transforms
+    from cloudet.data.pose_files import read_pose_snapshot
+
+    def spy(*a, transforms=None, snapshot=None, **k):
+        seen[k.get("progress") or len(seen)] = transforms if transforms is not None else snapshot.pose.transforms
         raise ValueError("stop here")
     monkeypatch.setattr(face_gap, "face_gap_project", spy)
     T = w.transforms
     for place in ("joint", "alone"):
         seen.clear()
         with pytest.raises(ValueError):
-            overlap_review.face_review(w.project_root, lk, 0, place, T)
+            overlap_review.face_review(w.project_root, lk, 0, place, read_pose_snapshot(w.project_root))
         tr = next(iter(seen.values()))
         assert tr is not None
         want = T[lk.target] @ lk.icp if place == "alone" else T[lk.source]

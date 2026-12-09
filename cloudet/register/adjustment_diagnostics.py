@@ -237,6 +237,8 @@ class Adjustment:
     photo_covariance: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)), repr=False, compare=False)
     cone_shifts: dict[str, dict] = field(default_factory=dict)
     device_positions: dict[str, str] = field(default_factory=dict)
+    pose_converged: bool | None = None
+    vce_status: str = "not requested"
 
     def scan_covariance(self, scan: str) -> np.ndarray:
         """6×6 covariance of the scan's correction twist about :attr:`origin`."""

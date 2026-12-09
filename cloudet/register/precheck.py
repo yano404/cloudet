@@ -271,14 +271,14 @@ def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
     return out
 
 
-def precheck(root: str | Path, params: RegistrationParams, *, edges=None, exclude_edges=None,
+def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None,
              face_cache: dict | None = None, cancelled=None) -> PreCheck:
     """The next Adjust's network checked (see the module docstring): nothing is saved. ``face_cache``: the
     overlaps' faces found before (kept by the caller across runs: they depend on the ICP result only)."""
     from cloudet.register.overlap_faces import directions
 
     try:
-        inp = adjustment_inputs(root, params, edges, exclude_edges=exclude_edges, require_overlaps=True)
+        inp = adjustment_inputs(root, params, exclude_edges=exclude_edges, require_overlaps=True)
     except (OSError, ValueError) as e:
         return PreCheck(False, str(e))
     links = _links(inp)

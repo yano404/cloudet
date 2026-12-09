@@ -13,11 +13,11 @@ from cloudet.register.centres import compare_centres, format_comparison
 from cloudet.data.markers import MarkerSet, load_markers, save_markers
 from cloudet.register.photo_matching import match_project
 from cloudet.register.report import centre_differences
-from cloudet.register.run import EdgeSet, adjust_project
+from cloudet.register.run import adjust_project
 
 import test_registration_photogrammetry as tp
 
-PARAMS = RegistrationParams(variance_components=False)
+PARAMS = RegistrationParams(use_edges=False, variance_components=False)
 
 
 def _with_detect(root, shift):
@@ -31,7 +31,7 @@ def _with_detect(root, shift):
 
 def _matched(tmp_path):
     root, _truth = tp._project(tmp_path)
-    adjust_project(root, PARAMS, EdgeSet())
+    adjust_project(root, PARAMS)
     match_project(root, PARAMS)
     return root
 

@@ -8,7 +8,9 @@ import numpy as np
 
 from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.files import read_bytes
-from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
+from cloudet.data.registration_files import (
+    covariance_path, load_registration, require_converged_solution, transforms_path,
+)
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,15 @@ class PoseSnapshot:
     photo_names: tuple[str, ...] = ()
     photo_cross: np.ndarray | None = None
     photo_covariance: np.ndarray | None = None
+
+    def matches(self, registration: dict | None) -> bool:
+        """Tell whether a previously read registration names these poses."""
+        if registration is None:
+            return False
+        saved_id = self.registration.get("adjustment_id")
+        if saved_id != registration.get("adjustment_id"):
+            return False
+        return saved_id is not None or self.registration["transforms"] == registration["transforms"]
 
 
 def _read_pose_covariance(registration: dict, archive, origin: np.ndarray) -> PoseCovariance:
@@ -61,6 +72,7 @@ def read_pose_snapshot(root: str | Path, name: str = "") -> PoseSnapshot:
     registration = load_registration(root, name)
     if registration is None:
         raise FileNotFoundError(f"no readable registration ({transforms_path(root, name)})")
+    require_converged_solution(registration)
     with np.load(BytesIO(read_bytes(covariance_path(root, name))), allow_pickle=False) as archive:
         version = str(archive["adjustment_id"]) if "adjustment_id" in archive else None
         if version != registration.get("adjustment_id"):

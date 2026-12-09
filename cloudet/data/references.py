@@ -198,9 +198,10 @@ def save_references(root: str | Path, refs: References) -> Path:
 
 def load_references(root: str | Path) -> References | None:
     path = references_path(root)
-    if not path.is_file():
+    try:
+        references = from_json(load_payload(path, REFERENCES))
+    except FileNotFoundError:
         return None
-    references = from_json(load_payload(path, REFERENCES))
     validate_position_links(root, (observation for point in references.points for observation in point.observations))
     return references
 

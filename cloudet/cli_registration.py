@@ -227,16 +227,15 @@ def _register_command(args, project) -> int:
     try:
         if args.adjust_only:
             _warn_stale_edges(project, params)
-            edges = None
         else:
-            edges = compute_edges(
+            compute_edges(
                 project,
                 params,
                 force=args.force,
                 progress=lambda msg, frac: print(f"[{frac:4.0%}] {msg}", flush=True),
             )
         try:
-            res = adjust_project(project, params, edges, exclude_edges=exclude_edges)
+            res = adjust_project(project, params, exclude_edges=exclude_edges)
         except UndeterminedScans as e:
             if not args.leave_out_undetermined:
                 print(f"error: with these kinds of observation ({kinds_text({'used_observations': observation_kinds(params)})}) "
@@ -244,7 +243,7 @@ def _register_command(args, project) -> int:
                       "--leave-out-undetermined adjusts without them.", file=sys.stderr)
                 return 1
             print(f"leaving out {', '.join(e.scans)} (not determined by these kinds of observation)")
-            res = adjust_project(project, params, edges, exclude=e.scans, exclude_edges=exclude_edges)
+            res = adjust_project(project, params, exclude=e.scans, exclude_edges=exclude_edges)
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
