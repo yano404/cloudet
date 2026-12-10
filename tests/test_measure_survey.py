@@ -13,7 +13,8 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.measure_records import MEASURE_RESULTS, read_measure_result, select_recorded_solution
+from cloudet.measure.measure_records import read_measure_result, select_recorded_solution
+from cloudet.measure.survey_record_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
 
 
@@ -136,8 +137,9 @@ def test_editor_blocks_the_measure_result_write(tmp_path, capsys):
 def test_diff_compares_relative_distances_in_different_frames(tmp_path, capsys):
     directory = tmp_path / "objects" / "measure_results"
     for name, frame, distance in (("photo", "photogrammetry", 9.0), ("laser", "scan", 9.75)):
-        body = {"solution_id": name, "frame": frame, "faces": {},
-                "assembly": {"recipe": {}, "measurements": [{"id": "gap", "value": distance, "unit": "mm"}]}}
+        body = {"solution_id": name, "frame": frame, "faces": {}, "warnings": [], "point_samples": [],
+                "comparisons": {}, "assembly": {"recipe": {}, "planes": {}, "lines": {}, "points": {},
+                "warnings": [], "measurements": [{"id": "gap", "value": distance, "unit": "mm"}]}}
         write_record(directory / f"{name}.json", MEASURE_RESULTS, body, root=tmp_path)
     assert main(["measure", "diff", str(tmp_path), "photo", "laser"]) == 0
     assert "measurement gap | 0.75 | mm" in capsys.readouterr().out
@@ -153,3 +155,14 @@ def test_read_uses_the_previously_selected_adjustment(tmp_path):
     _save_fixed_pose(tmp_path, "second")
 
     assert read_measure_result(tmp_path, selection)["solution_id"] == "first"
+
+
+
+def test_diff_reports_a_malformed_assembly(tmp_path, capsys):
+    directory = tmp_path / "objects" / "measure_results"
+    body = {"solution_id": "broken", "frame": "scan", "warnings": [], "point_samples": [],
+            "faces": {}, "comparisons": {}, "assembly": []}
+    write_record(directory / "broken.json", MEASURE_RESULTS, body, root=tmp_path)
+
+    assert main(["measure", "diff", str(tmp_path), "broken", "broken"]) == 1
+    assert "assembly: expected an object" in capsys.readouterr().err

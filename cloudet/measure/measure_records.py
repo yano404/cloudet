@@ -7,13 +7,13 @@ import re
 import numpy as np
 
 from cloudet.data.files import capture_reads, project_reader
-from cloudet.data.records import RecordFormat, read_record, record_inputs, write_record
+from cloudet.data.records import read_record, record_inputs, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_block_fit import MIN_NORMAL_PROJECTION
 from cloudet.measure.face_covariance import covariance_parts_of_source
+from cloudet.measure.survey_record_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
 
-MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 1)
 RESULT_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -64,7 +64,7 @@ def save_measure_results(project, measured, comparisons, assembly, records):
         "assembly": asdict(assembly),
     }
     path = _results_path(project, measured.solution.identity)
-    return write_record(path, MEASURE_RESULTS, body, root=project, inputs=record_inputs(project, records))
+    return write_record(path, MEASURE_RESULTS, validate_survey_record(body, measured.solution.identity), root=project, inputs=record_inputs(project, records))
 
 
 def select_recorded_solution(project, selection):
@@ -82,9 +82,10 @@ def select_recorded_solution(project, selection):
 def read_measure_result(project, solution: SurveySolution):
     """Load the record for the selected result identity."""
     try:
-        return read_record(_results_path(project, solution.identity), MEASURE_RESULTS)["body"]
+        body = read_record(_results_path(project, solution.identity), MEASURE_RESULTS)["body"]
     except FileNotFoundError:
         raise ValueError(f"no Measure result for {solution.identity!r}; measure that solution first") from None
+    return validate_survey_record(body, solution.identity)
 
 
 def _face_delta(before, after):
