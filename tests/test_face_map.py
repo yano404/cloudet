@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from cloudet.gui.mark import face_map_cache
-from mark_face_testbed import make_face, sticker_face
+from mark_face_testbed import STICKERS, make_face, sticker_face
 
 
 def test_map_generation_does_not_run_in_the_selection_event(make_face, monkeypatch):
@@ -65,6 +65,57 @@ def test_map_band_includes_points_above_the_plane_inliers(make_face):
     data = trial.mark.face_map_data["uv"]
     assert data["map_band_mm"] >= 0.31
     assert float(np.nanmax(np.abs(data["mean"]))) == pytest.approx(0.31, abs=0.08)
+
+
+@pytest.fixture
+def hold_region(monkeypatch):
+    started, release = Event(), Event()
+    requests = []
+    region_request = face_map_cache.FaceMapCache.region_request
+
+    def hold(cache, *args):
+        compute = region_request(cache, *args)
+        requests.append(True)
+
+        def read():
+            started.set()
+            assert release.wait(10), "test did not release the region calculation"
+            return compute()
+
+        return read
+
+    monkeypatch.setattr(face_map_cache.FaceMapCache, "region_request", hold)
+    yield started, release, requests
+    release.set()
+
+
+def test_region_shows_calculation_until_points_arrive(make_face, qtbot, hold_region):
+    trial = make_face(sticker_face([]))
+    started, release, _ = hold_region
+    try:
+        trial.view.apply_map_region(-10., 10., -10., 10.)
+        qtbot.waitUntil(started.is_set)
+        assert "counting points" in trial.view.controls.region_hint.text()
+        assert trial.mark.face_map_data["hist"] is None
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: trial.view.region_indices() is not None)
+    assert len(trial.view.region_indices()) > 0
+
+
+def test_fit_waits_for_the_requested_region_points(make_face, qtbot, hold_region):
+    trial = make_face(sticker_face())
+    started, release, requests = hold_region
+    trial.select_region(STICKERS[0])
+    try:
+        qtbot.waitUntil(started.is_set)
+        trial.view.fit_region_btn.click()
+        assert trial.view.region_fit_pending
+    finally:
+        release.set()
+    trial.ready()
+    assert len(trial.circles) == 1
+    assert requests == [True]
 
 
 def test_display_range_changes_the_histogram_threshold(make_face, qtbot):

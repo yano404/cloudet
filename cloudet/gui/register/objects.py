@@ -267,14 +267,14 @@ class ObjectsTab(ObjectActions):
         view = self.win.view3d
         transforms = view.registered()
         points, scans, missing = [], [], []
-        for observation in reference.observations:
+        for row, observation in enumerate(reference.observations):
             transform = transforms.get(observation.scan)
             if transform is None:
                 missing.append(observation.scan)
                 continue
             position = transform_point(transform, np.asarray(observation.xyz, float))
             points.append(LabelledPoint(
-                (reference.name, observation.scan), position, ORANGE.name(), f"{reference.name} · {observation.scan}",
+                (reference.name, row), position, ORANGE.name(), f"{reference.name} · {observation.scan}",
                 size=7 if observation.scan == selected_scan else None, symbol="cross",
             ))
             scans.append(observation.scan)

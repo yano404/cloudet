@@ -129,20 +129,24 @@ class FaceControls:
         buttons.addWidget(self.fit_marker)
         layout.addLayout(buttons)
 
-    def sync(self, *, current, region, count, can_undo):
+    def sync(self, *, current, region, count, error, can_undo):
         """Enable only the actions that have a suitable face or region."""
         self.fit_marker.setEnabled(current)
         if not current:
             self.fit_marker.setChecked(False)
         selected = current and region is not None
-        for control in (self.fit_region, self.fit_plane, self.clear):
-            control.setEnabled(selected)
+        for control in (self.fit_region, self.fit_plane):
+            control.setEnabled(selected and error is None)
+        self.clear.setEnabled(selected)
         self.undo.setEnabled(can_undo)
         if selected:
             u0, u1, v0, v1 = region
-            self.region_hint.setText(f"region: {abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {count:,} points")
+            detail = ("calculation failed" if error is not None else
+                      "counting points …" if count is None else f"{count:,} points")
+            self.region_hint.setText(f"region: {abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {detail}")
         else:
             self.region_hint.setText("region: none · Cmd/Ctrl+drag on the map")
+        self.region_hint.setToolTip(error or "")
 
 
 class MapDisplay:

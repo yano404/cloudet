@@ -95,17 +95,17 @@ class PositionCard:
             transform = matrices[representative]
             visible = files.items() if filename is None else ((filename, files.get(filename, [])),)
             for file_name, rows in visible:
-                for observation in rows:
+                for row, observation in enumerate(rows):
                     if marker and marker != observation.marker:
                         continue
                     position = transform_point(transform, np.asarray(observation.xyz))
-                    key = ("cone", file_name, observation.scan, observation.marker)
+                    key = ("cone", file_name, row)
                     points.append(LabelledPoint(key, position, CONE_COLOUR, observation.marker, symbol="cross"))
         for name, observations in stickers.items():
             if sticker is not None and sticker != name:
                 continue
             pair = membership.pairs.get(name)
-            for observation in observations:
+            for row, observation in enumerate(observations):
                 transform = matrices.get(observation.scan)
                 if transform is None:
                     continue
@@ -113,7 +113,7 @@ class PositionCard:
                 colour = PAIRED_STICKER if pair else UNPAIRED_STICKER
                 label_text = f"{name} · {pair.photo}" if pair else name
                 symbol = "filled_circle" if pair else "circle"
-                key = ("sticker", observation.scan, name)
+                key = ("sticker", name, row)
                 points.append(LabelledPoint(key, position, colour, label_text,
                                             size=SELECTED_MARK_SIZE if sticker else None, symbol=symbol))
         view.show_focus(SceneContent(

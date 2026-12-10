@@ -27,13 +27,14 @@ class _MapWork:
     request: FaceMapRequest
 
 
-@dataclass(frozen=True)
+@dataclass
 class _RegionWork:
     selection: tuple
     cache_key: tuple
     bounds: tuple
     threshold: float
     compute: Callable[[], tuple] = field(compare=False, repr=False)
+    fit: Callable | None = field(default=None, compare=False, repr=False)
 
 
 class Face(QObject):
@@ -276,9 +277,11 @@ class Face(QObject):
         group = self.win.active_group()
         planes = () if not group or not group.get("fit") else group["fit"].get("planes") or ()
         undo = any("selection_refit" in (plane.get("reasons") or ()) for plane in planes)
-        hist = None if self.data is None else self.data["hist"]
+        view = self.data or {}
+        histogram = view.get("hist")
+        count = histogram["n_used"] if histogram is not None else None
         self.controls.sync(current=self.has_current_map, region=self.region_bounds,
-                           count=int(hist["n_used"]) if hist and self.data.get("displayed_region") == self.region_bounds else 0, can_undo=undo)
+                           count=count, error=view.get("region_error"), can_undo=undo)
         self.win.feature_panel.sync_feature_buttons()
 
     def _update_histogram(self):
@@ -298,7 +301,13 @@ class Face(QObject):
             return
         request = _RegionWork(self._selection(group, plane), self.cache.key(group, plane), bounds, threshold,
                               self.cache.region_request(group, plane, bounds, threshold))
-        self._region_jobs.request(request)
+        if self._region_jobs.wanted != request:
+            view.pop("displayed_region", None)
+            view.pop("selected_region_indices", None)
+            view.pop("region_error", None)
+            view["hist"] = None
+            self.plots.clear_histogram("Counting region points …")
+            self._region_jobs.request(request)
         self._sync_controls()
 
     def _start_region(self, request):
@@ -324,12 +333,24 @@ class Face(QObject):
             return
         if worker.error is not None:
             report_exception(worker.error, "face region")
+            self.data["displayed_region"] = request.bounds
+            self.data["region_error"] = str(worker.error) or type(worker.error).__name__
+            self.plots.clear_histogram("Region calculation failed")
+            self._sync_controls()
             self.win.status(f"Cannot read face region: {worker.error}")
             return
         samples, indices, histogram = worker.result
         self.win.aux(plane)["uv_samples"] = samples
         self.data["selected_region_indices"] = indices
         self._publish_histogram(histogram, request.bounds, request.threshold)
+        if request.fit is not None:
+            self._run_region_fit(request.fit)
+
+    @property
+    def region_fit_pending(self):
+        """Whether a requested fit is waiting for its selected points."""
+        request = self._region_jobs.wanted
+        return request is not None and request.fit is not None
 
     def region_indices(self):
         """Return the point indices shared by the current histogram and region fits."""
@@ -339,6 +360,7 @@ class Face(QObject):
 
     def _publish_histogram(self, histogram, bounds, threshold):
         view = self.data
+        view.pop("region_error", None)
         if bounds is None:
             view.pop("selected_region_indices", None)
         view["hist"] = histogram
@@ -437,11 +459,20 @@ class Face(QObject):
 
     def fit_region_marker(self):
         """Fit a marker rim using the current region."""
-        self.win.guard(lambda: self.execute_steps(self.edits.fit_region_marker()))
+        self._run_region_fit(self.edits.fit_region_marker)
 
     def fit_region_plane(self):
         """Add a plane fitted to the current region."""
-        self.win.guard(lambda: self.execute_steps(self.edits.fit_region_plane()))
+        self._run_region_fit(self.edits.fit_region_plane)
+
+    def _run_region_fit(self, fit):
+        pending = self._region_jobs.wanted
+        if pending is not None:
+            if pending.fit is None:
+                pending.fit = fit
+                self.win.status("Fitting after the region points are ready …")
+            return
+        self.win.guard(lambda: self.execute_steps(fit()))
 
     def undo_region_plane(self):
         """Undo the last plane fitted in a region."""

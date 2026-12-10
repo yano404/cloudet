@@ -68,6 +68,12 @@ class FacePlots:
         self._image.setLevels(levels)
         self._scale.setLevels(levels)
 
+    def clear_histogram(self, message):
+        """Remove bars that no longer describe the selected region."""
+        self._clear_hist_items()
+        self.histogram.setTitle(message)
+        _compact_title(self.histogram)
+
     def draw_map(self, map_data, title, *, keep_zoom):
         """Paint the map, keeping the camera when the face and its axes are unchanged."""
         residuals = np.asarray(map_data["mean"], dtype=np.float64) * 1e3

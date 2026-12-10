@@ -71,7 +71,8 @@ class FaceTrial:
 
     def ready(self):
         """Wait for the face's calculations to finish."""
-        self.qtbot.waitUntil(lambda: not self.mark.background_operation_pending(), timeout=15_000)
+        self.qtbot.waitUntil(lambda: not (self.mark.background_operation_pending() or self.view.region_fit_pending),
+                            timeout=15_000)
 
     def choose_plane(self, index):
         """Choose a plane via the Browser."""

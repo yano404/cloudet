@@ -178,6 +178,7 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     assert face.controls.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
     drag_region(face, (-40, -40), (40, 40))
     assert all(button.isVisible() and button.isEnabled() for button in region_buttons)
+    qtbot.waitUntil(lambda: face.region_indices() is not None)
     assert not undo.isEnabled() and face.controls.region_hint.text().endswith(" points")
     face.uv_refit_btn.click()
     qtbot.waitUntil(lambda: not host.background_operation_pending())

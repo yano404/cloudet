@@ -2,11 +2,13 @@
 
 from dataclasses import replace
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget
 
 from cloudet.data.objects import load_objects
+from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.register import object_inputs_view
@@ -123,6 +125,24 @@ def test_position_selection_filters_cones_for_fixed_scan(register):
     assert register.table.position_caption.text() == "filtered: Datum"
     assert register.view3d.scans_shown == ("a",)
     assert set(register.view3d.focus["point_symbols"]) == {"cross"}
+
+
+@pytest.mark.parametrize(("page", "selection", "label"), [
+    ("Objects", ("cone", "T1"), "T1 · a"),
+    ("Positions", ("position", "datum"), "T1"),
+])
+def test_same_named_cones_keep_both_positions(root, qtbot, page, selection, label):
+    markers = load_markers(root)
+    observation = next(row for row in markers.observations if (row.scan, row.marker) == ("a", "T1"))
+    unused = replace(observation, xyz=(42., 101., 81.), use=False)
+    save_markers(root, replace(markers, observations=[*markers.observations, unused]))
+    with open_window(root) as window:
+        choose_row(window, page, selection)
+        view = window.view3d
+        qtbot.waitUntil(lambda: view.worker is None)
+        labels = [actor.GetPosition() for actor in view.scene.foreground.actors.values()
+                  if actor.IsA("vtkBillboardTextActor3D") and actor.GetInput() == label]
+        assert sorted(labels) == sorted([observation.xyz, unused.xyz])
 
 
 def test_new_position_is_saved_with_an_id(register, monkeypatch):

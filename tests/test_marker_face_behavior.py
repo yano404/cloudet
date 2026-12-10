@@ -195,7 +195,7 @@ def test_region_fit_adds_a_second_plane(face, qtbot):
     """MK-030"""
     select_region(face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
-    qtbot.waitUntil(lambda: not face.background_operation_pending())
+    qtbot.waitUntil(lambda: not (face.background_operation_pending() or face.uv_panel.region_fit_pending))
     assert [plane["plane_index"] for plane in face.active_group()["fit"]["planes"]] == [0, 1]
 
 
@@ -204,7 +204,7 @@ def test_undo_removes_the_plane_added_from_a_region(face, qtbot):
     original, = face.active_group()["fit"]["planes"]
     select_region(face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
-    qtbot.waitUntil(lambda: not face.background_operation_pending())
+    qtbot.waitUntil(lambda: not (face.background_operation_pending() or face.uv_panel.region_fit_pending))
     assert face.uv_panel.uv_clear_refit_btn.isEnabled()
     face.uv_panel.uv_clear_refit_btn.click()
     restored, = face.active_group()["fit"]["planes"]

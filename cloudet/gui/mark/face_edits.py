@@ -39,14 +39,10 @@ class FaceEdits:
         group, entry, _ = target
         return _Support(group, entry, self.host.full_points, group["indices"])
 
-    def _select_samples(self, target):
+    def _select_samples(self):
         selected = self.face.region_indices()
-        if selected is not None:
-            return selected
-        bounds = self.face.region_bounds
-        threshold = self.face.display_values().range_mm
-        calculate = self.face.cache.region_request(target.group, target.plane, bounds, threshold)
-        _, selected, _ = yield calculate
+        if selected is None:
+            raise UserError("The region points are not available. Select a region again.")
         return selected
 
     def fit_region_marker(self):
@@ -54,7 +50,7 @@ class FaceEdits:
         if self.face.region_bounds is None:
             raise UserError("select a u–v rectangle first")
         target = self._support()
-        selected = yield from self._select_samples(target)
+        selected = self._select_samples()
         count = len(selected)
         if count < MIN_REGION_MARKER_POINTS:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_MARKER_POINTS})")
@@ -138,7 +134,7 @@ class FaceEdits:
         if bounds is None:
             raise UserError("select a u–v rectangle first")
         target = self._support()
-        selected = yield from self._select_samples(target)
+        selected = self._select_samples()
         count = len(selected)
         if count < MIN_REGION_PLANE_POINTS:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_PLANE_POINTS})")
