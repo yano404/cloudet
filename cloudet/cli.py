@@ -38,9 +38,7 @@ def build_app_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "project_dir",
         nargs="?",
-        default="cloudet_result",
-        help="project directory (created if missing; default: ./cloudet_result; "
-             "also choosable in the app)",
+        help="project directory (created if missing). Omit it to choose a project in the window.",
     )
     p.add_argument(
         "--cloud",

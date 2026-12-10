@@ -1,0 +1,118 @@
+"""Choose project folders and replace the active window after its work has ended."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QPushButton, QWidget
+
+from cloudet.data.scan_projects import create_empty_project, project_folder
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.messages import WindowActions
+
+# Leave room around the project controls at first launch.
+_WELCOME_SIZE = (640, 400)
+
+
+def add_project_actions(menu, choose):
+    """Give a Project menu the commands used by the opening buttons."""
+    create = menu.addAction("New Project…")
+    open_existing = menu.addAction("Open Project…")
+    create.triggered.connect(lambda: choose(create=True))
+    open_existing.triggered.connect(lambda: choose(create=False))
+    return create, open_existing
+
+
+class _WelcomeWindow(QMainWindow):
+    def __init__(self, choose):
+        super().__init__()
+        self.project_root = None
+        self.actions = WindowActions(self, lambda *_: None, lambda: False)
+        self.setWindowTitle("Cloudet")
+        self.resize(*_WELCOME_SIZE)
+        self.project_menu = self.menuBar().addMenu("Project")
+        self.project_actions = add_project_actions(self.project_menu, choose)
+        buttons = QWidget(self)
+        layout = QHBoxLayout(buttons)
+        layout.setAlignment(Qt.AlignCenter)
+        for label, action in zip(("New Project", "Open Project"), self.project_actions):
+            button = QPushButton(label, buttons)
+            button.clicked.connect(action.trigger)
+            layout.addWidget(button)
+        self.setCentralWidget(buttons)
+
+
+class ProjectWindows:
+    """Own the active window and carry startup input until it can be opened."""
+
+    def __init__(self, window_type, *, current=None):
+        self._window_type = window_type
+        self.current = current
+        self._startup_cloud = None
+
+    def start(self, folder, *, cloud_path=None):
+        """Open the explicit project or the welcome window."""
+        self._startup_cloud = cloud_path
+        if folder is None:
+            self.current = _WelcomeWindow(self.choose)
+        else:
+            root = Path(folder).expanduser()
+            root.mkdir(parents=True, exist_ok=True)
+            self.current = self._window_type(root, projects=self)
+            self._open_startup_cloud()
+        self.current.show()
+
+    def choose_directory(self, title):
+        """Ask for a folder through the system directory chooser."""
+        return QFileDialog.getExistingDirectory(self.current, title, str(self.current.project_root or ""))
+
+    def choose(self, *, create):
+        """Choose and validate a project folder before replacing the window."""
+        self.current.actions.run(lambda: self._choose(create))
+
+    def _choose(self, create):
+        chosen = self.choose_directory("New Project" if create else "Open Project")
+        if not chosen:
+            return
+        try:
+            root = project_folder(chosen, create=create)
+            current = self.current
+            if current.project_root is not None:
+                if current.project_root.resolve() == root:
+                    return
+                if not current.confirm_project_close():
+                    return
+            if create:
+                create_empty_project(root)
+        except (OSError, ValueError) as error:
+            raise UserError(str(error)) from error
+        self._replace(current, root)
+
+    def _replace(self, current, root):
+        # The successor restores the layout saved when the old project closes.
+        close_previous = current.finish_project_close if current.project_root is not None else None
+        try:
+            successor = self._window_type(root, projects=self, before_layout=close_previous)
+        except (OSError, ValueError) as error:
+            raise UserError(str(error)) from error
+        if successor.project_root is None:
+            reason = successor.statusBar().currentMessage()
+            successor.close()
+            successor.deleteLater()
+            raise UserError(reason or "The project could not be opened.")
+        if current.project_root is not None:
+            successor.setGeometry(current.geometry())
+            if current.isMaximized():
+                successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
+        self.current = successor
+        successor.show()
+        current.close()
+        current.deleteLater()
+        self._open_startup_cloud()
+
+    def _open_startup_cloud(self):
+        window = self.current
+        if self._startup_cloud is not None and window.project_root is not None and not window.read_only:
+            path = Path(self._startup_cloud).expanduser()
+            self._startup_cloud = None
+            window.set_workspace("mark")
+            window.guard(lambda: window.mark_host.add_cloud_at_startup(path))

@@ -19,6 +19,7 @@ from cloudet.gui.common.messages import WindowActions, show_status
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.project_files import ProjectFiles
+from cloudet.gui.project_windows import ProjectWindows, add_project_actions
 from cloudet.gui.register.commands import RegistrationCommands
 from cloudet.gui.register.name_rules import NameRules
 from cloudet.gui.register.panes import RegisterPanes
@@ -26,12 +27,13 @@ from cloudet.gui.register.panes import RegisterPanes
 __all__ = ["NewWindow", "run"]
 
 class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QMainWindow):
-    def __init__(self, project_dir: str | Path):
+    def __init__(self, project_dir: str | Path, *, projects=None, before_layout=None):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
         super().__init__()
         self.closed = False
+        self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.workspace = "register"
         self.mark_host = None
         self.name_rules_dialog = None
@@ -71,10 +73,16 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self._build_view_menu()
         self.statusBar().showMessage("Ready")
         self._layout_ready = False
-        self.open_project(project_dir)
-        self.layout_states.initialize(self.workspace)
-        self._layout_ready = True
-        self.set_workspace(self.workspace)
+        try:
+            self.open_project(project_dir)
+            if before_layout is not None and self.project_root is not None:
+                before_layout()
+            self.layout_states.initialize(self.workspace)
+            self._layout_ready = True
+            self.set_workspace(self.workspace)
+        except Exception:
+            self.finish_project_close()
+            raise
 
     @property
     def jobs(self):
@@ -102,6 +110,8 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
     def _build_view_menu(self) -> None:
         self.project_menu = self.menuBar().addMenu("Project")
+        self.project_actions = add_project_actions(self.project_menu, self.projects.choose)
+        self.project_menu.addSeparator()
         self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
         self.mark_menu_actions = []
@@ -277,22 +287,31 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         """Every dialog of the new window goes through here (tests answer it)."""
         return dlg.exec()
 
-    def closeEvent(self, ev):  # noqa: N802 (Qt's name)
-        """As the window closes: no result is wanted any more, every worker (a child of the window) is
-        asked to stop, then waited for — a QThread destroyed while running aborts the process. Compute overlaps
-        stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
-        from cloudet.gui.common.workers import Worker
+    def confirm_project_close(self) -> bool:
+        """Use the Mark save or discard confirmation before leaving the project."""
+        return self.mark_host is None or self.mark_host.confirm_leave(closing=True)
 
-        if self.mark_host is not None and not self.closed:
+    def closeEvent(self, event):  # noqa: N802 (Qt's name)
+        """Confirm edits before ending the current window's work."""
+        if not self.closed and self.mark_host is not None:
             accepted = False
 
             def confirm():
                 nonlocal accepted
-                accepted = self.mark_host.confirm_leave(closing=True)
+                accepted = self.confirm_project_close()
 
             if not self.guard(confirm) or not accepted:
-                ev.ignore()
+                event.ignore()
                 return
+        self.finish_project_close()
+        super().closeEvent(event)
+
+    def finish_project_close(self) -> None:
+        """Stop all workers, close the views, and release the open project."""
+        if self.closed:
+            return
+        from cloudet.gui.common.workers import Worker
+
         if self.workspace == "register" and getattr(self, "_layout_ready", False):
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
         if self.workspace == "mark" and self.mark_host is not None:
@@ -315,29 +334,23 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.view3d.plotter.close()
         self.dockset.close_floating()
         self.release_presence()
-        super().closeEvent(ev)
 
     def release_presence(self):
         """Release this window's record of the open project."""
         self._project_presence.close()
 
 
-def run(project_dir: str, *, cloud_path: str | None = None) -> int:
+def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
     from cloudet.gui.common.icons import app_icon
     from cloudet.gui.common.qt_helpers import install_qt_message_filter
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_qt_message_filter()
-    Path(project_dir).mkdir(parents=True, exist_ok=True)
-    icon = app_icon()
-    app.setWindowIcon(icon)
-    w = NewWindow(project_dir)
-    w.setWindowIcon(icon)
-    if cloud_path is not None and not w.read_only:
-        w.set_workspace("mark")
-        w.guard(lambda: w.mark_host.add_cloud_at_startup(Path(cloud_path).expanduser()))
-    w.show()
+    app.setWindowIcon(app_icon())
+    projects = ProjectWindows(NewWindow)
+    projects.start(project_dir, cloud_path=cloud_path)
     try:
         return app.exec()
     finally:
-        w.release_presence()
+        if projects.current.project_root is not None:
+            projects.current.release_presence()

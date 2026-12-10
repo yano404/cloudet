@@ -2,7 +2,9 @@
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QMenu, QPushButton, QTabWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDockWidget, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
 
 from cloudet.gui.common import docks
 from cloudet.gui.mark.face_layout import FacePane
@@ -156,19 +158,30 @@ class MarkWorkspace:
         add_scans_button.setMenu(menu)
         bar_lay.addWidget(add_scans_button)
 
+        controls = QWidget()
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        project_path = QLineEdit(str(self.win.project_root))
+        project_path.setReadOnly(True)
+        project_path.setFocusPolicy(Qt.ClickFocus)
+        project_path.setFrame(False)
+        project_path.setToolTip(str(self.win.project_root))
+        controls_layout.addWidget(project_path)
+        controls_layout.addWidget(bar)
+
         tabs = dock.widget()
         if isinstance(tabs, QTabWidget) and tabs.count() > 0:
             gw = tabs.widget(0)
             gl = gw.layout() if gw is not None else None
             if gl is not None:
-                gl.insertWidget(0, bar)
+                gl.insertWidget(0, controls)
             else:
-                dock.setWidget(bar)
+                dock.setWidget(controls)
         else:
             host = QWidget()
             host_lay = QVBoxLayout(host)
             host_lay.setContentsMargins(8, 6, 8, 6)
-            host_lay.addWidget(bar)
+            host_lay.addWidget(controls)
             if self.win.tree is not None:
                 host_lay.addWidget(self.win.tree, stretch=1)
             dock.setWidget(host)

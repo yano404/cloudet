@@ -25,7 +25,7 @@ def test_app_parser_cloud_alias():
     assert args.cloud == "a.ply"
     args2 = build_app_parser().parse_args(["--pcd", "b.ply"])
     assert args2.cloud == "b.ply"
-    assert args2.project_dir == "cloudet_result"
+    assert args2.project_dir is None
 
 
 def test_default_dispatches_to_app():

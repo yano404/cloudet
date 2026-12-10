@@ -11,6 +11,7 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.data.cache_paths import cache_dir
+from cloudet.data.files import project_write_lock_path, project_writer
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.data.layout import scan_dir
@@ -31,6 +32,32 @@ from cloudet.data.store import load_manifest
 
 def is_multiscan(root: str | Path) -> bool:
     return scans_path(root).is_file()
+
+
+def _require_empty_folder(root, *, writer_held=False):
+    allowed = {project_write_lock_path(root)} if writer_held else set()
+    if any(entry not in allowed for entry in list_dir(root)):
+        raise ValueError("Choose an empty folder for the new project.")
+
+
+def project_folder(folder: str | Path, *, create: bool) -> Path:
+    """Validate a selected directory for creation or opening."""
+    root = Path(folder).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError("Choose a folder.")
+    if create:
+        _require_empty_folder(root)
+    elif not is_multiscan(root):
+        raise ValueError("Choose a Cloudet project folder containing scans.json.")
+    return root
+
+
+def create_empty_project(root: str | Path) -> None:
+    """Initialize a new scan catalog after checking the folder under the writer lock."""
+    root = project_folder(root, create=True)
+    with project_writer(root, wait=False):
+        _require_empty_folder(root, writer_held=True)
+        save_scans(root, ScanSet())
 
 
 def is_new_project(root: str | Path) -> bool:

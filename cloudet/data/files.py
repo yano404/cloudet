@@ -203,10 +203,15 @@ class ProjectWriteBusy(ValueError):
     """Another operation owns the project writer."""
 
 
+def project_write_lock_path(root: str | Path) -> Path:
+    """Locate the writer lock shared by project record updates."""
+    return Path(root).resolve() / ".cloudet-write.lock"
+
+
 @contextmanager
 def project_writer(root: str | Path, *, wait: bool = True):
     """Serialize project transactions across threads and processes."""
-    path = Path(root).resolve() / ".cloudet-write.lock"
+    path = project_write_lock_path(root)
     active = getattr(_held, "paths", None)
     if active is None:
         active = _held.paths = set()
@@ -230,7 +235,7 @@ def project_reader(root: str | Path):
     # The transaction module uses this lock to recover and publish its records.
     from cloudet.data.project_updates import require_committed_update
 
-    path = Path(root).resolve() / ".cloudet-write.lock"
+    path = project_write_lock_path(root)
     if path in getattr(_held, "paths", ()):
         yield
         return

@@ -1,0 +1,184 @@
+"""Choose and replace projects through the public window actions."""
+
+from threading import Event
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPushButton
+
+from cloudet.cli import main
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.gui.common.workers import ComputeWorker
+from cloudet.gui.project_windows import ProjectWindows
+from cloudet.gui.window import NewWindow
+
+
+@pytest.fixture
+def windows(qtbot):
+    projects = ProjectWindows(NewWindow)
+    yield projects
+    if (window := projects.current) is not None:
+        if getattr(window, "mark_host", None) is not None:
+            window.mark_host.model.discard_all()
+        window.close()
+
+
+def choose(windows, folder, monkeypatch, label):
+    monkeypatch.setattr(windows, "choose_directory", lambda title: str(folder))
+    menu = windows.current.project_menu
+    next(action for action in menu.actions() if action.text() == label).trigger()
+
+
+def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
+    windows.start(None)
+    folder = tmp_path / "project"
+    folder.mkdir()
+
+    monkeypatch.setattr(windows, "choose_directory", lambda title: str(folder))
+    button = next(item for item in windows.current.centralWidget().findChildren(QPushButton)
+                  if item.text() == "New Project")
+    button.click()
+
+    assert windows.current.project_root == folder.resolve()
+    assert load_scans(folder) is not None and not load_scans(folder).scans
+
+
+def test_refuses_a_nonempty_folder_for_creation(windows, tmp_path, monkeypatch):
+    windows.start(None)
+    welcome = windows.current
+    folder = tmp_path / "existing"
+    folder.mkdir()
+    note = folder / "notes.txt"
+    note.write_text("keep me")
+
+    choose(windows, folder, monkeypatch, "New Project…")
+
+    assert windows.current is welcome
+    assert "Choose an empty folder" in welcome.actions.errors[-1]
+    assert list(folder.iterdir()) == [note]
+
+
+def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
+    windows.start(None)
+    folder = tmp_path / "saved"
+    save_scans(folder, ScanSet())
+
+    monkeypatch.setattr(windows, "choose_directory", lambda title: str(folder))
+    button = next(item for item in windows.current.centralWidget().findChildren(QPushButton)
+                  if item.text() == "Open Project")
+    button.click()
+
+    assert windows.current.project_root == folder.resolve()
+
+
+def test_refuses_a_directory_without_a_scan_catalog(windows, tmp_path, monkeypatch):
+    windows.start(None)
+    welcome = windows.current
+    folder = tmp_path / "not-a-project"
+    folder.mkdir()
+
+    choose(windows, folder, monkeypatch, "Open Project…")
+
+    assert windows.current is welcome
+    assert "scans.json" in welcome.actions.errors[-1]
+    assert not list(folder.iterdir())
+
+
+def test_cancel_keeps_the_current_mark_edits(windows, tmp_path, monkeypatch, qtbot):
+    root = tmp_path / "working"
+    root.mkdir()
+    points = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.]])
+    write_ply_xyz(root / "scan.ply", points)
+    save_scans(root, ScanSet([Scan("one", "scan.ply", fixed=True)]))
+    target = tmp_path / "target"
+    save_scans(target, ScanSet())
+    windows.start(root)
+    window = windows.current
+    window.set_workspace("mark")
+    mark = window.mark_host
+    qtbot.waitUntil(lambda: mark.open_scan == "one" and not mark.background_operation_pending())
+    group = mark.model.add_group(np.arange(len(points)))
+    questions = []
+
+    def cancel(question):
+        questions.append(question.text())
+        return QMessageBox.Cancel
+
+    monkeypatch.setattr(window, "run_dialog", cancel)
+    choose(windows, target, monkeypatch, "Open Project…")
+
+    assert questions == ["Save Mark changes before closing?"]
+    assert windows.current is window
+    assert window.project_root == root
+    assert mark.get_group(group) is not None and mark.scans_panel.has_dirty_groups()
+
+
+def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypatch, qtbot):
+    first = tmp_path / "first"
+    target = tmp_path / "target"
+    save_scans(first, ScanSet())
+    save_scans(target, ScanSet())
+    windows.start(first)
+    previous = windows.current
+    entered, stopped, completed = Event(), Event(), Event()
+
+    def wait_to_finish():
+        entered.set()
+        assert stopped.wait(15), "the project switch did not stop its worker"
+        completed.set()
+
+    worker = ComputeWorker(wait_to_finish, previous)
+    worker.stop = stopped.set
+    worker.start()
+    try:
+        qtbot.waitUntil(entered.is_set)
+        choose(windows, target, monkeypatch, "Open Project…")
+        assert windows.current.project_root == target
+        assert completed.is_set() and not list(first.glob(".cloudet-open-*.json"))
+    finally:
+        stopped.set()
+
+
+def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, monkeypatch):
+    launch_folder = tmp_path / "launch"
+    launch_folder.mkdir()
+    monkeypatch.chdir(launch_folder)
+    shown = []
+
+    def check_welcome(_app):
+        window, = [item for item in QApplication.topLevelWidgets() if item.isVisible()]
+        shown.append(window)
+        assert {button.text() for button in window.centralWidget().findChildren(QPushButton)} == {
+            "New Project", "Open Project",
+        }
+        return 0
+
+    monkeypatch.setattr(QApplication, "exec", check_welcome)
+    assert main([]) == 0
+    assert not list(launch_folder.iterdir())
+    shown[0].close()
+
+
+def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
+    folder = tmp_path / "saved"
+    save_scans(folder, ScanSet())
+    windows.start(folder)
+    window = windows.current
+    window.set_workspace("mark")
+    mark = window.mark_host
+    qtbot.waitUntil(lambda: not mark.background_operation_pending())
+
+    locations = [field for field in mark.browser_dock.findChildren(QLineEdit) if field.text() == str(folder)]
+    location, = locations
+    assert location.isReadOnly()
+
+
+def test_project_menu_puts_folder_commands_before_name_rules(windows, tmp_path):
+    folder = tmp_path / "saved"
+    save_scans(folder, ScanSet())
+    windows.start(folder)
+
+    actions = windows.current.project_menu.actions()
+    assert [actions[index].text() for index in (0, 1, 3)] == ["New Project…", "Open Project…", "Name rules…"]
+    assert actions[2].isSeparator()
