@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 from uuid import uuid4
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
@@ -18,23 +19,26 @@ from cloudet.app2.button_colours import follow_button_colours
 from cloudet.app2.mark_display import MarkDisplay
 from cloudet.app2.mark_face import MarkFace, MarkFeatures
 from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
+from cloudet.gui.mark.operations import MarkInputs, MarkOperations
 from cloudet.core.array_backend import set_default_backend
 from cloudet.data.store import load_manifest, load_settings
 from cloudet.data.group_files import scan_group_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.registration_files import load_registration
+from cloudet.data.spatial_cache import display_key
+from cloudet.gui.mark.cloud_access import read_cloud_for_browser
 from cloudet.data.markers import markers_path
 from cloudet.mark.sticker_table import sticker_table
 from cloudet.mark.sticker_export import pending_export_message, pending_scans, save_pending_scans
 from cloudet.data.scans import ScanSet, load_scans
-from cloudet.ui.app_common import AppCommonMixin, InputGate
+from cloudet.ui.app_common import AppCommonMixin, BUSY_MESSAGE, InputGate
 from cloudet.ui.edit_state import EditStateMixin
 from cloudet.ui.errors import UserError
 from cloudet.ui.frame_panel import FramePanel
-from cloudet.ui.groups_panel import GroupsPanel
+from cloudet.gui.mark.browser import Browser
 from cloudet.ui.render_panel import RenderPanel
 from cloudet.ui.scans_panel import MARKER_COLUMNS, MultiScanPanel
-from cloudet.ui.workspace import WS_MARK
+from cloudet.ui.workspace import WORKSPACE_INFO, WS_MARK
 from cloudet.ui.workspace_panel import WorkspacePanel
 
 __all__ = ["MarkHost"]
@@ -95,18 +99,6 @@ class _ProjectListener:
     sync_project = _ignore
 
 
-class _MarkGroups(GroupsPanel):
-    use_wait_cursor = False
-
-    def reset_scan_view(self):
-        super().reset_scan_view()
-        self.reset_pick_tools()
-        host = self.win
-        host.feature_panel.reset_cloud_candidates()
-        host.uv_panel.uv_fit_circle_btn.setChecked(False)
-        host.render_panel.reset_plane_box()
-
-
 class _MarkScans(MultiScanPanel):
     def __init__(self, win):
         super().__init__(win)
@@ -122,7 +114,29 @@ class _MarkScans(MultiScanPanel):
     def _sticker_export_lock(self):
         return project_writer(self.win.project_root)
 
-    def _ms_switch_now(self, sid, *, load_cloud):
+    def choose_browser_scan(self, sid):
+        if sid == self.win.open_scan and len(self.win.full_points):
+            return
+        if self.win.operations is None:
+            return super().choose_browser_scan(sid)
+        source = self.scan_cloud_path(sid)
+        if not source.is_file() or self.has_cached_cloud(sid, source):
+            return super().choose_browser_scan(sid)
+        self.win.groups_panel.run_steps(self._open_scan_steps(sid, source))
+
+    def _open_scan_steps(self, sid, source):
+        host = self.win
+        host.status(f"Opening {sid} …")
+        cache = scan_dir(host.project_root, sid)
+        configuration = display_key(host.settings.view)
+        radius = host.settings.detection.local_radius_mm
+        try:
+            prepared = yield lambda: read_cloud_for_browser(source, cache, configuration, radius)
+        except (OSError, ValueError) as error:
+            prepared = error
+        self.open_prepared_scan(sid, prepared)
+
+    def _ms_switch_now(self, sid, *, load_cloud, prepared=None):
         host = self.win
         host.status_now(f"Opening {sid} …")
         previous = host.open_scan
@@ -131,7 +145,7 @@ class _MarkScans(MultiScanPanel):
             if camera is not None:
                 vtk_camera = host.plotter.camera
                 self._scan_cameras[previous] = (camera, vtk_camera.GetViewAngle(), vtk_camera.GetParallelScale())
-        super()._ms_switch_now(sid, load_cloud=load_cloud)
+        super()._ms_switch_now(sid, load_cloud=load_cloud, prepared=prepared)
 
     def _ms_set_camera(self, _previous_camera):
         host = self.win
@@ -484,11 +498,40 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def guard(self, fn, *, busy=True):
         """Keep completed background results outside the current Mark edit."""
+        if self.background_operation_pending():
+            self.status_now(BUSY_MESSAGE)
+            return False
         with self.outer.mark_command():
             return super().guard(fn, busy=busy)
 
+    def background_operation_pending(self) -> bool:
+        return self.operations is not None and self.operations.busy
+
+    def notice_mark_input(self) -> None:
+        """Show why input delivered during a Mark worker was dropped."""
+        if self.background_operation_pending():
+            self.status_now(BUSY_MESSAGE)
+
+    def mark_operation_snapshot(self) -> MarkInputs:
+        """Identify the scan, settings and edit state a worker read."""
+        model = self.model
+        parameters = (
+            self.settings.detection, self.settings.features, self.settings.markers,
+            display_key(self.settings.view), self.uv_diameter_mm_spin.value(),
+            self.groups_panel.autofit_cb.isChecked(), self.groups_panel.snap_front_cb.isChecked(),
+            self.groups_panel.multiplane_cb.isChecked(), self.append_cb.isChecked(),
+        )
+        return MarkInputs(self.open_scan, self.full_points, model.doc() if model else None, parameters)
+
+    def finish_mark_step(self, apply):
+        """Apply a finished step through the ordinary Mark error and render scope."""
+        with self.outer.mark_command():
+            super().guard(apply, busy=False)
+
     def pump(self):
         """Keep callbacks deferred until the delivered events have finished."""
+        if self.background_operation_pending():
+            return
         with self.outer.mark_command():
             return super().pump()
 
@@ -513,19 +556,26 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         # the VTK interactor creates its native surface in its constructor.
         outer = self.outer
         self.workspace = WS_MARK
-        self._input_gate = InputGate(outer)
+        self._input_gate = InputGate(outer, self.notice_mark_input)
+        self.operations = None
+        if os.environ.get("CLOUDET_MARK_BROWSER") != "reference":
+            self.operations = MarkOperations(
+                self, outer.project_state, self.mark_operation_snapshot, self.finish_mark_step, self._input_gate,
+            )
+            self.operations.finished.connect(outer.flush_completed_jobs)
         self._project_menubar = QMenuBar(self)
         self._project_menubar.setNativeMenuBar(False)
         self._project_menubar.hide()
-        self.groups_panel = _MarkGroups(
+        self.groups_panel = Browser(
             self, on_grid_cache_read=lambda: self.status_now("Checking for a cached spatial index …"),
-            save_pending_export=self._save_pending_sticker_export,
+            save_pending_export=self._save_pending_sticker_export, operations=self.operations,
+            scan_accent=WORKSPACE_INFO[WS_MARK].color,
         )
         self.settings_panel = MarkDisplay(self)
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self, show_frame_overlay=False)
         self.uv_panel = MarkFace(self)
-        self.feature_panel = MarkFeatures(self)
+        self.feature_panel = MarkFeatures(self, execute_steps=self.groups_panel.run_steps)
         self.scans_panel = _MarkScans(self)
         self.reduction_panel = _Reduction()
         self.measure_panel = _Measure()
@@ -704,6 +754,8 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     def finish_background(self) -> None:
         self.closed = True
         self.activate_shortcuts(False)
+        if self.operations is not None:
+            self.operations.close()
         self.uv_panel.stop_background()
         self.groups_panel.finish_background()
         self.render_panel.finish_background()

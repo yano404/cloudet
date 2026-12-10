@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QDialog, QPushButton, QWidget
 
-from cloudet.ui.widgets import UI_STYLE
+from cloudet.gui.common.widgets import UI_STYLE
 
 __all__ = ["WRITES", "follow_button_colours", "mark_as_writing"]
 

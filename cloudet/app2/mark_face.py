@@ -13,7 +13,7 @@ from cloudet.ui.edit_state import entity_signature
 from cloudet.ui.feature_panel import CircularFeaturePanel
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.uv_panel import UvPanel, NO_CLOUD, PLANE_NO_MAP, SameObject
-from cloudet.ui.widgets import make_collapsible_card
+from cloudet.gui.common.widgets import make_collapsible_card
 from cloudet.ui.workers import ComputeWorker
 
 __all__ = ["MarkFace", "MarkFeatures"]

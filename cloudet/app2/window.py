@@ -1121,7 +1121,8 @@ class NewWindow(QMainWindow):
         self.actions.raise_errors = enabled
 
     def _mark_action_in_progress(self):
-        return self.mark_host is not None and self.mark_host.pumping
+        host = self.mark_host
+        return host is not None and (host.pumping or host.background_operation_pending())
 
     def guard(self, fn, *, busy: bool = False) -> bool:
         """Run a user command through the window's shared error reporter."""
@@ -1135,14 +1136,19 @@ class NewWindow(QMainWindow):
             yield
         finally:
             self._mark_commands -= 1
-            if self._mark_commands == 0:
-                finishes, self._deferred_finishes = self._deferred_finishes, []
-                for worker, done in finishes:
-                    self.finish_job(worker, done)
+            self.flush_completed_jobs()
+
+    def flush_completed_jobs(self) -> None:
+        """Deliver queued results once Mark is between editing operations."""
+        if self._mark_commands or self._mark_action_in_progress():
+            return
+        finishes, self._deferred_finishes = self._deferred_finishes, []
+        for worker, done in finishes:
+            self.finish_job(worker, done)
 
     def finish_job(self, worker, done) -> None:
         """Let Mark's edit complete before applying a queued Register result."""
-        if not self.closed and self._mark_commands:
+        if not self.closed and (self._mark_commands or self._mark_action_in_progress()):
             self._deferred_finishes.append((worker, done))
             return
         try:

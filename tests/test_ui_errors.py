@@ -122,21 +122,21 @@ def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
 
 def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
     from cloudet.ui.errors import UserError
-    from cloudet.ui.groups_panel import _pick_refusal
+    from cloudet.gui.mark.plane_actions import pick_refusal
 
     with pytest.raises(UserError, match="nothing picked here: too few neighbor points"):
-        with _pick_refusal():
+        with pick_refusal():
             raise ValueError("too few neighbor points: 185 < 200")
     import numpy as np
 
     with pytest.raises(np.linalg.LinAlgError):  # a ValueError, but a bug: still reported
-        with _pick_refusal():
+        with pick_refusal():
             np.linalg.inv(np.zeros((3, 3)))
     with pytest.raises(ValueError, match="shape"):
-        with _pick_refusal():
+        with pick_refusal():
             raise ValueError("points must have shape (N, 3)")
     with pytest.raises(TypeError):  # anything else is still a bug
-        with _pick_refusal():
+        with pick_refusal():
             raise TypeError("bad call")
 
 

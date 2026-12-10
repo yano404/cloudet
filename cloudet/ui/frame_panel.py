@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QPush
 from cloudet.measure.frame import RigidFrame
 from cloudet.measure.reduction_session import build_frame_spec
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import make_collapsible_card, combo_id
+from cloudet.gui.common.widgets import make_collapsible_card, combo_id
 
 
 class FramePanel:

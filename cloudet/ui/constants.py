@@ -5,12 +5,6 @@ from __future__ import annotations
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.measure.ops import GUI_TO_RECIPE_OP, RECIPE_TO_GUI_OP
 
-GROUP_COLORS = [
-    (0.90, 0.25, 0.25), (0.25, 0.55, 0.95), (0.20, 0.75, 0.35),
-    (0.95, 0.75, 0.20), (0.75, 0.35, 0.85), (0.20, 0.80, 0.80),
-    (0.95, 0.45, 0.15), (0.60, 0.60, 0.60),
-]
-
 # Reduction overlay colours (3D + tree hints).
 RD_PLANE_SCANNED = "#4a90d9"
 RD_PLANE_OFFSET = "#e07b39"
@@ -36,13 +30,6 @@ RD_MEASURE = "#16a085"
 RD_KIND_LABEL = {"plane": "plane", "line": "line", "point": "point"}
 RD_GUI_TO_RECIPE_OP = dict(GUI_TO_RECIPE_OP)
 RD_RECIPE_TO_GUI_OP = dict(RECIPE_TO_GUI_OP)
-
-DEPTH_TIP = (
-    "Depth candidates along the last picked view ray (near to far).\n"
-    "The ray does not stop at the visible face, so the back side can appear.\n"
-    "When only one candidate exists, < and > are disabled.\n"
-    "Press P first, then use < > only when overlap exists."
-)
 
 SETTINGS_HELP_DEFAULT = """
 <div style='white-space: normal;'>

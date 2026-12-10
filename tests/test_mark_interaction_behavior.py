@@ -14,18 +14,19 @@ from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.mark.sticker_export import pending_export_message
 from test_mark_behavior import (
     BACK_Z, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project,
-    put_sticker, tree_row, wait_for_result, window,
+    put_sticker, tree_row, wait_for_mark, wait_for_result, window,
 )
 from window_actions import button, headers, table_rows
 
 
-def test_append_adds_a_second_surface_to_the_active_group(mark):
+def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     """MK-008"""
     mark.groups_panel.autofit_cb.click()
-    group = pick_back(mark)
+    group = pick_back(mark, qtbot)
     mark.groups_panel.mode_append_rb.click()
     mark.groups_panel.snap_front_cb.setChecked(False)
     mark.groups_panel.pick_point((0.0, 0.0, BACK_Z))
+    wait_for_mark(qtbot, mark)
     assert [item["id"] for item in mark.groups] == [group["id"]]
     assert len(mark.active_group()["indices"]) > len(group["indices"])
 
@@ -44,11 +45,12 @@ def test_solo_hides_the_other_groups(mark, project):
     assert mark.plotter.actors[active].GetVisibility()
 
 
-def test_fit_sets_a_plane_on_the_active_group(mark, project):
+def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
     """MK-014"""
     group = add_surface_group(mark, front_indices(project[1]))
     mark.model.select(group)
     mark.fit_btn.click()
+    wait_for_mark(qtbot, mark)
     plane, = mark.active_group()["fit"]["planes"]
     assert -plane["d"] / plane["normal"][2] == pytest.approx(FRONT_Z, abs=0.001)
 

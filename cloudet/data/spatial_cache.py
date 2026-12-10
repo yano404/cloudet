@@ -350,3 +350,8 @@ def save_display_xyz(
         return directory
     except (OSError, ValueError, TypeError, KeyError):
         return None
+
+
+def display_key(view) -> tuple:
+    """What the display points of a cloud depend on in the view settings."""
+    return (float(view.display_voxel_size_mm), int(view.display_max_points), str(view.display_downsample_backend))

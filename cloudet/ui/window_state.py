@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
+from cloudet.data.spatial_cache import display_key
 from cloudet.gui.common.qt_helpers import route_vtk_messages_to_file
 
 
@@ -100,11 +101,6 @@ def frame_key(frame) -> tuple | None:
     return (frame.origin.tobytes(), frame.rotation.tobytes())
 
 
-def display_key(view) -> tuple:
-    """What the display points of a cloud depend on in the view settings."""
-    return (float(view.display_voxel_size_mm), int(view.display_max_points), str(view.display_downsample_backend))
-
-
 _EMPTY_CLOUD = LoadedCloud(points=_no_points())
 
 
@@ -149,6 +145,19 @@ class WindowState:
 
     def set_cloud_source(self, path: str):
         self._set_cloud_source(path)
+
+    def replace_cloud(self, points=None, **derived) -> None:
+        """Publish the opened point cloud and any prepared display or index."""
+        self._set_cloud(points, **derived)
+
+    def batch_view_updates(self):
+        """Defer rendering while replacing several parts of the displayed scan."""
+        return self._view_batch()
+
+    @property
+    def display_point_count(self) -> int:
+        """Number of points drawn for the opened cloud."""
+        return self._n_displayed
 
     def _set_work_dir(self, path: Path) -> None:
         """Folder the open scan's groups, logs and recipe live in."""

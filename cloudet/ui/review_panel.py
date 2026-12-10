@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import FOCUS_HALF_MM
 from cloudet.ui.errors import UserError
-from cloudet.ui.widgets import UI_STYLE
+from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.ui.workers import Worker
 
 WS = ("register", "measure")  # the workspaces that show every checked scan registered and pick faces on them
@@ -134,7 +134,7 @@ class _Splitter(QSplitter):
 
     def __init__(self, orientation, linked: bool = False):
         super().__init__(orientation)
-        from cloudet.ui.widgets import SEPARATOR_PX, SPLITTER_STYLE
+        from cloudet.gui.common.widgets import SEPARATOR_PX, SPLITTER_STYLE
 
         self.setHandleWidth(SEPARATOR_PX)
         self.setChildrenCollapsible(False)

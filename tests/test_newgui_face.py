@@ -146,7 +146,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
     edit.setText("Renamed")
     QTest.keyClick(edit, Qt.Key_Return)
     _wait(qapp, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=2)
-    host.groups_panel._delete_circles([(gid, 0)])
+    host.groups_panel.delete_circles([(gid, 0)])
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 

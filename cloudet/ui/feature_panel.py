@@ -25,64 +25,25 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
 )
 
 from cloudet.core.circular_feature import (
-    SIGMA_FLOOR_MM,
     CircularFeatureFit,
-    FaceCloud,
-    FeatureFrame,
-    detect_circular_features,
 )
 from cloudet.data.schema import plane_from_json
-from cloudet.mark.stickers import is_marker_circle, rim_fit_from_detect
+from cloudet.gui.common.workers import run_steps
+from cloudet.gui.mark.detection_review import marker_review
+from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
+from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
+from cloudet.mark.stickers import is_marker_circle
 from cloudet.ui.errors import UserError
-from cloudet.ui.plane_labels import circle_label, plane_label
+from cloudet.gui.mark.entity_labels import circle_label, plane_label
+__all__ = ["CircularFeaturePanel", "feature_quality_text", "sigma_text"]
+
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
-
-
-def sigma_text(sigma_mm: float | None) -> str:
-    """Centre scatter in µm; below the lattice step it is shown as an upper bound."""
-    if sigma_mm is None:
-        return ""
-    if float(sigma_mm) < SIGMA_FLOOR_MM:
-        return f"<{SIGMA_FLOOR_MM*1e3:.0f}"
-    return f"{float(sigma_mm)*1e3:.0f}"
-
-
-def feature_quality_text(c: dict) -> str | None:
-    """Tree quality column for a circular-feature circle, or None."""
-    q = c.get("feature_quality")
-    if not isinstance(q, dict):
-        return None
-    parts = []
-    h = q.get("feature_height_mm")
-    if h is not None:
-        parts.append(f"h {float(h)*1e3:+.0f}um")
-    s = q.get("center_sigma_mm")
-    if s is not None:
-        parts.append(f"σ {sigma_text(s)}um")
-    # A value that could not be measured is None (stickers.with_rim_quality): shown as —.
-    def num(key, fmt):
-        v = q.get(key)
-        return "—" if v is None else fmt.format(float(v))
-
-    parts.append(f"mis {num('mismatch', '{:.0%}')}")
-    parts.append(f"cov {num('feature_coverage', '{:.2f}')}/{num('ring_coverage', '{:.2f}')}")
-    return "  ".join(parts)
-
-
-def _result_rank(fits) -> tuple:
-    """Lower is better, for the detected candidates of one face side."""
-    n_ok = sum(1 for f in fits if f.ok)
-    return (-n_ok, -len(fits), float(np.mean([f.mismatch for f in fits])))
 
 
 class CircularFeaturePanel:
@@ -96,7 +57,8 @@ class CircularFeaturePanel:
     feat_detect_btn = None
     feat_height_spin = None
 
-    def __init__(self, win):
+    def __init__(self, win, execute_steps=None):
+        self.execute_steps = execute_steps
         self.win = win  # the main window: shared state and services
 
     def build_feature_controls(self, lay, *, fit_marker_btn) -> None:
@@ -134,7 +96,6 @@ class CircularFeaturePanel:
 
         self._feat_candidates: list[CircularFeatureFit] = []
         self._feat_highlight: int | None = None
-        self._feat_cloud_cache: tuple | None = None
         self._feat_overlay_items: list = []
         self._feat_review: QDialog | None = None
         self.sync_feature_controls()
@@ -171,47 +132,6 @@ class CircularFeaturePanel:
     def _feature_diameter(self) -> float:
         return float(self.win.uv_diameter_mm_spin.value())
 
-    def _feature_face(self, g: dict, p: dict, side: int):
-        """``(frame, cloud)`` for the active face in its u–v map frame."""
-        if self.win.aux(p).get("uv") is None and self.win.uv_panel.ensure_plane_uv(g, p) is None:
-            raise UserError("u–v map missing; Fit the plane again first")
-        basis = self.win.aux(p)["uv_basis"]
-        plane = plane_from_json(p)
-        center = np.asarray(basis["center"], dtype=np.float64)
-        origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
-        frame = FeatureFrame.from_axes(origin, basis["u"], basis["v"], side * plane.normal)
-        slab = float(self._feature_params().slab_mm)
-        key = (
-            g["id"],
-            int(p.get("plane_index", 0)),
-            int(side),
-            len(g["indices"]),
-            tuple(np.round(plane.as_array(), 9)),
-            tuple(np.round(origin, 6)),
-            slab,
-        )
-        if self._feat_cloud_cache is None or self._feat_cloud_cache[0] != key:
-            pts = self.win.full_points[g["indices"]]
-            self._feat_cloud_cache = (key, FaceCloud(pts, frame, slab))
-        return frame, self._feat_cloud_cache[1]
-
-    def _with_feature_side(self, g: dict, p: dict, run):
-        """Run ``run(cloud)`` with "up" on each side of the face; the better result wins.
-
-        Both sides every time: a wrong side can still return poor candidates,
-        so neither the first non-empty result nor a remembered side is enough.
-        """
-        tried = []
-        for s in (1, -1):
-            frame, cloud = self._feature_face(g, p, s)
-            res = run(cloud)
-            if res:
-                tried.append((_result_rank(res), s, frame, res))
-        if not tried:
-            return None, 1, None
-        _, s, frame, res = min(tried, key=lambda t: t[0])
-        return res, s, frame
-
     def _feature_target(self) -> tuple[dict, dict]:
         g = self.win.active_group()
         if g is None or g.get("fit") is None:
@@ -227,30 +147,36 @@ class CircularFeaturePanel:
     # detection + review
     # ------------------------------------------------------------------
 
-    def _existing_feature_uv(self, g: dict, p: dict, frame: FeatureFrame) -> np.ndarray:
-        out = []
-        for c in (g.get("fit") or {}).get("circles") or []:
-            if int(c.get("support_plane_index", -1)) != int(p.get("plane_index", 0)):
-                continue
-            w = np.asarray(c["center"], dtype=np.float64) - frame.origin
-            out.append((w @ frame.u, w @ frame.v))
-        return np.asarray(out, dtype=np.float64).reshape(-1, 2)
-
     def _detect_features(self) -> None:
+        steps = self._detection_steps()
+        if self.execute_steps is None:
+            run_steps(steps, lambda compute: compute())
+        else:
+            self.execute_steps(steps)
+
+    def _detection_steps(self):
         g, p = self._feature_target()
         params = self._feature_params()
         diam = self._feature_diameter()
-        self._clear_feature_candidates()  # closes the review of the previous ones
+        self._clear_feature_candidates()
         self.win.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
-        self.win.pump()
-
-        def run(cloud):
-            frame = cloud.frame
-            return detect_circular_features(
-                cloud, None, diam, params, exclude_uv=self._existing_feature_uv(g, p, frame)
-            )
-
-        found, side, _ = self._with_feature_side(g, p, run)
+        if self.win.aux(p).get("uv") is None:
+            panel = self.win.uv_panel
+            if self.execute_steps is None:
+                uv = panel.ensure_plane_uv(g, p)
+            else:
+                uv = yield from panel.uv_steps(g, p, "plane")
+            if uv is None:
+                raise UserError("u–v map missing; Fit the plane again first")
+        basis = dict(self.win.aux(p)["uv_basis"])
+        plane = plane_from_json(p)
+        cloud, indices = self.win.full_points, g["indices"]
+        plane_index = int(p.get("plane_index", 0))
+        centers = tuple(
+            circle["center"] for circle in (g.get("fit") or {}).get("circles") or ()
+            if int(circle.get("support_plane_index", -1)) == plane_index
+        )
+        found, side = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
         if not found:
             self.win.status(f"no circular features found on {g['name']}/{plane_label(p)}")
             return
@@ -266,82 +192,32 @@ class CircularFeaturePanel:
         self._open_feature_review()
 
     def _open_feature_review(self) -> None:
-        """A review of the current candidates; it lives as long as they do
-        (:meth:`_clear_feature_candidates` closes it)."""
+        """Show a review of the current candidates until they are cleared."""
         self._close_feature_review()
-        candidates = list(self._feat_candidates)
-        dlg = QDialog(self.win)
-        dlg.setWindowTitle("Circular feature candidates")
-        dlg.setAttribute(Qt.WA_DeleteOnClose, True)
-        lay = QVBoxLayout(dlg)
-        info = QLabel(
-            "Checked rows are stored as circles (S001, …). Candidates without "
-            "warnings are pre-checked. Select a row to highlight it on the map."
-        )
-        info.setWordWrap(True)
-        lay.addWidget(info)
-        cols = ["", "#", "u", "v", "h µm", "σ µm", "mis %", "cov", "ring", "warnings"]
-        table = QTableWidget(len(self._feat_candidates), len(cols), dlg)
-        table.setHorizontalHeaderLabels(cols)
-        table.setSelectionBehavior(QTableWidget.SelectRows)
-        table.setSelectionMode(QTableWidget.SingleSelection)
-        table.verticalHeader().setVisible(False)
-        for i, f in enumerate(self._feat_candidates):
-            chk = QTableWidgetItem()
-            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            chk.setCheckState(Qt.Checked if f.ok else Qt.Unchecked)
-            table.setItem(i, 0, chk)
-            vals = [
-                f"{i + 1}",
-                f"{f.center_uv[0]:.1f}",
-                f"{f.center_uv[1]:.1f}",
-                "" if f.feature_height_mm is None else f"{f.feature_height_mm*1e3:+.0f}",
-                sigma_text(f.center_sigma_mm),
-                f"{100*f.mismatch:.0f}",
-                f"{f.feature_coverage:.2f}",
-                f"{f.ring_coverage:.2f}",
-                "; ".join(f.warnings),
-            ]
-            for j, txt in enumerate(vals, start=1):
-                it = QTableWidgetItem(txt)
-                it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                table.setItem(i, j, it)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        table.horizontalHeader().setStretchLastSection(True)
+        dialog = marker_review(self.win, self._feat_candidates, self._highlight_candidate,
+                               self._accept_feature_review)
+        dialog.finished.connect(lambda: self._on_feature_review_closed(dialog))
+        self._feat_review = dialog
+        dialog.show()
 
-        def on_select():
-            rows = table.selectionModel().selectedRows()
-            self._feat_highlight = rows[0].row() if rows else None
-            self.draw_feature_overlay()
-
-        table.itemSelectionChanged.connect(on_select)
-        lay.addWidget(table)
-
-        btns = QHBoxLayout()
-        acc = QPushButton("Accept checked")
-        acc.setObjectName("primaryBtn")
-        rej = QPushButton("Reject all")
-        rej.setObjectName("secondaryBtn")
-        btns.addStretch(1)
-        btns.addWidget(rej)
-        btns.addWidget(acc)
-        lay.addLayout(btns)
-
-        def accept():
-            keep = [candidates[i] for i in range(table.rowCount()) if table.item(i, 0).checkState() == Qt.Checked]
-            self._accept_feature_review(dlg, keep)
-
-        acc.clicked.connect(accept)
-        rej.clicked.connect(dlg.close)
-        dlg.finished.connect(lambda _=0: self._on_feature_review_closed(dlg))
-        dlg.resize(820, 360)
-        self._feat_review = dlg
-        dlg.show()
+    def _highlight_candidate(self, index):
+        self._feat_highlight = index
+        self.draw_feature_overlay()
 
     def _accept_feature_review(self, dlg, keep) -> None:
         """Accept checked candidates; when refused (busy) the dialog stays open with them."""
+        if self.execute_steps is not None:
+            self.win.guard(lambda: self.execute_steps(self._accept_review_steps(dlg, keep)))
+            return
         if self.win.guard(lambda: self._accept_feature_candidates(keep)):
             dlg.close()
+
+    def _accept_review_steps(self, dialog, candidates):
+        try:
+            yield from self._acceptance_steps(candidates)
+        finally:
+            if self._feat_review is dialog:
+                dialog.close()
 
     def _on_feature_review_closed(self, dlg) -> None:
         if self._feat_review is dlg:
@@ -366,31 +242,27 @@ class CircularFeaturePanel:
         return g, p
 
     def _accept_feature_candidates(self, fits: list[CircularFeatureFit]) -> None:
+        run_steps(self._acceptance_steps(fits), lambda compute: compute())
+
+    def _acceptance_steps(self, fits):
         if not fits:
             self.win.status("no candidates accepted")
             return
         if self._feat_side is None or self._feat_target is None:
             raise UserError("no detection to accept; run Detect on face first")
-        g, p = self._candidates_target()
-        # Detect finds the stickers; their centres come from the one method,
-        # the rim fit (as Fit marker), started at Detect's centre.
-        pts = self.win.full_points[g["indices"]]
-        plane = plane_from_json(p)
-        entries, missed = [], []
-        for k, f in enumerate(fits, start=1):
-            refit = rim_fit_from_detect(
-                pts, plane, f.circle.center, float(f.circle.diameter_mm), plane_index=int(p.get("plane_index", 0)),
-                group_indices=g["indices"], features=self.win.settings.features,
-                max_move_mm=float(self.win.settings.markers.rim_max_move_mm), up_normal=f.up_normal)
-            if refit.entry is None:
-                missed.append(f"candidate {k} at u={f.center_uv[0]:.1f} v={f.center_uv[1]:.1f}: {refit.failed}")
-            else:
-                entries.append(refit.entry)
-        stored = self.store_marker_circles(g, entries) if entries else []
+        group, support = self._candidates_target()
+        cloud, indices = self.win.full_points, group["indices"]
+        plane, plane_index = plane_from_json(support), int(support.get("plane_index", 0))
+        features = self.win.settings.features
+        max_move = float(self.win.settings.markers.rim_max_move_mm)
+        entries, missed = yield lambda: refit_marker_candidates(
+            cloud[indices], indices, plane, plane_index, fits, features, max_move,
+        )
+        stored = self.store_marker_circles(group, entries) if entries else []
         if stored is None:
             return  # cancelled: the candidates stay for another try
         self._clear_feature_candidates()
-        msg = f"{g['name']}: stored {len(stored)} circle(s)" + (
+        msg = f"{group['name']}: stored {len(stored)} circle(s)" + (
             f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
         if missed:
             msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({'; '.join(missed)})"
@@ -398,7 +270,6 @@ class CircularFeaturePanel:
 
     def reset_cloud_candidates(self):
         self._clear_feature_candidates()
-        self._feat_cloud_cache = None
 
     def _clear_feature_candidates(self) -> None:
         self._close_feature_review()

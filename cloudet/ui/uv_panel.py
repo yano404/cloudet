@@ -29,13 +29,14 @@ from cloudet.core.multiplane import bimodality_flag
 from cloudet.core.residual_maps import residual_uv_map
 from cloudet.data.schema import plane_from_json, plane_to_json
 from cloudet.mark.stickers import MATCH_MM, rim_circle_entry
+from cloudet.gui.common.workers import run_steps
 from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
-from cloudet.ui.plane_labels import plane_id_token, plane_label
+from cloudet.gui.mark.entity_labels import plane_id_token, plane_label
 from cloudet.mark.face_maps import plane_uv_data, residual_hist_from_r
 from cloudet.ui.uv_plot import UVSelectViewBox, rdbu_r_colormap
-from cloudet.ui.widgets import UI_STYLE, make_collapsible_card
+from cloudet.gui.common.widgets import UI_STYLE, make_collapsible_card
 
 
 class SameObject:
@@ -463,7 +464,7 @@ class UvPanel:
         the window: it runs off the UI thread), or None without points."""
         if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
             return None
-        pts = self.win.full_points[g["indices"]]
+        points, indices = self.win.full_points, g["indices"]
         entry = dict(entry)
         bin_mm = float(self._uv_bin_mm_value())
         vlim = float(self._uv_vlim_mm())
@@ -473,6 +474,7 @@ class UvPanel:
         backend = self.win.settings.detection.compute_backend
 
         def plane_map():
+            pts = points[indices]
             # Residual map uses a wider height band than fit inliers so sticker tops show.
             mask = np.abs(plane_from_json(entry).signed_distances(pts)) <= band
             if not np.any(mask):
@@ -488,19 +490,23 @@ class UvPanel:
         holds a result for the current key (the map, or why there is none), so a missing map
         means only "not tried yet". It pumps: for user actions and run_pending_uv; drawing uses
         what the slot holds."""
-        state = self._uv_state(g, entry, kind)
+        return run_steps(self.uv_steps(g, entry, kind), self.win.compute_with_pump)
+
+    def uv_steps(self, group: dict, entry: dict, kind: str):
+        """Prepare a residual map, yield its computation and store the returned map."""
+        state = self._uv_state(group, entry, kind)
         if state == "fresh":
             return self.win.aux(entry)["uv"]
         if state == "none":
             return None
-        key = self._uv_key(g, entry, kind)
+        key = self._uv_key(group, entry, kind)
         no_map = PLANE_NO_MAP
         try:
-            fn = self._uv_computation(g, entry, kind)
+            fn = self._uv_computation(group, entry, kind)
             if fn is None:
                 self._store_uv(entry, key, None, NO_CLOUD)
                 return None
-            data = self.win.compute_with_pump(fn)
+            data = yield fn
         except ValueError:  # too few points for a map
             self._store_uv(entry, key, None, no_map)
             return None

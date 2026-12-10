@@ -232,7 +232,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     host = win.mark_host
     scans = host.scans_panel
     gid = _saved_sticker(win)
-    host.groups_panel._delete_circles([(gid, 0)])
+    host.groups_panel.delete_circles([(gid, 0)])
     export = scans_panel.export_markers
     prompts = []
 
@@ -311,7 +311,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
     host.model.discard("scan_1")
     assert broken_id in host.model.doc("scan_1").unreadable
-    host.groups_panel._delete_circles([(gid, 0)])
+    host.groups_panel.delete_circles([(gid, 0)])
     monkeypatch.setattr(win, "run_dialog", lambda _dialog: QMessageBox.Save)
 
     win.raise_errors = False
@@ -347,7 +347,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     win = mark_export_window
     host = win.mark_host
     gid = _saved_sticker(win)
-    host.groups_panel._delete_circles([(gid, 0)])
+    host.groups_panel.delete_circles([(gid, 0)])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -398,7 +398,7 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     host = win.mark_host
     gid = _saved_sticker(win)
     assert len(host.groups) == 1
-    host.groups_panel._delete_groups([gid])
+    host.groups_panel.delete_groups([gid])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -427,7 +427,7 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     win = mark_window
     host = win.mark_host
     gid = _saved_sticker(win)
-    host.groups_panel._delete_circles([(gid, 0)])
+    host.groups_panel.delete_circles([(gid, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
     monkeypatch.setattr(win, "run_dialog", lambda box: next(decisions))
     assert not win.close()
@@ -464,18 +464,21 @@ def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_windo
     host = mark_window.mark_host
     stubs = ("reduction_panel", "measure_panel", "review_panel", "faces_panel", "registration_panel",
              "across_scans_panel", "register_browser_panel", "residuals_panel")
-    panels = ("groups_panel", "settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel",
+    panels = ("settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel",
               "scans_panel", "workspace_panel", "app_common", "edit_state")
     ui = Path(ui_package.__file__).parent
+    browser = ui.parent / "gui" / "mark"
+    sources = [ui / f"{module}.py" for module in panels]
+    sources.extend(browser / f"{module}.py" for module in ("browser", "cloud_access", "group_tree", "plane_actions"))
     missing = []
-    for module in panels:
-        source = ast.parse((ui / f"{module}.py").read_text(encoding="utf-8"))
+    for location in sources:
+        source = ast.parse(location.read_text(encoding="utf-8"))
         for node in ast.walk(source):
             if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Attribute):
                 continue
             panel = node.value
             if panel.attr in stubs and not callable(getattr(getattr(host, panel.attr), node.attr, None)):
-                missing.append(f"{module}.py:{node.lineno}: {panel.attr}.{node.attr}")
+                missing.append(f"{location.name}:{node.lineno}: {panel.attr}.{node.attr}")
     assert not missing, "The old Mark panels call methods missing on the host:\n" + "\n".join(missing)
 
 

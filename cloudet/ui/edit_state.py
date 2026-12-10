@@ -23,7 +23,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
 from cloudet.mark.group_model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
-from cloudet.ui.widgets import group_color
+from cloudet.gui.common.widgets import group_color
 from cloudet.ui.window_state import WindowState
 
 # Keys of the GUI caches that used to be stored in fit entries.
@@ -151,6 +151,10 @@ class EditStateMixin(WindowState):
         dirty = sorted({sid for ph in PHASES for sid in model.dirty_sids(phase=ph)})
         return dirty
 
+    def unsaved_scan_ids(self) -> list[str]:
+        """The scans with unsaved group edits."""
+        return self._unsaved_scans()
+
     def get_group(self, gid):
         for g in self.groups:
             if g["id"] == gid:
@@ -172,6 +176,14 @@ class EditStateMixin(WindowState):
             if isinstance(v, list):
                 fit[k] = list(v)
         return fit
+
+    def edit_entity(self, gid: int, kind: str, index: int, **changes) -> None:
+        """Change the fields of a fitted entity through the edit model."""
+        self._set_entity(gid, kind, index, **changes)
+
+    def remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
+        """Remove fitted entities and return the records that were removed."""
+        return self._remove_entities(gid, kind, indices)
 
     def _set_entity(self, gid: int, kind: str, index: int, **changes) -> None:
         """Replace fields of one entity; ``None`` removes a field."""

@@ -14,7 +14,7 @@ from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.ui.errors import report_exception
 from cloudet.ui.one_at_a_time import OneAtATime
 from cloudet.ui.workers import Worker
-from cloudet.ui.view_coords import to_view_points
+from cloudet.gui.common.coordinates import to_view_points
 from cloudet.ui.window_state import frame_key
 
 

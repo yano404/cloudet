@@ -34,3 +34,18 @@ class ComputeWorker(Worker):
             self.result = self._fn()
         except BaseException as e:  # re-raised on the UI thread by the caller
             self.error = e
+
+
+def run_steps(steps, compute):
+    """Drive sequential work synchronously for a caller that owns its dispatcher."""
+    try:
+        task = next(steps)
+        while True:
+            try:
+                result = compute(task)
+            except Exception as error:
+                task = steps.throw(error)
+            else:
+                task = steps.send(result)
+    except StopIteration as done:
+        return done.value

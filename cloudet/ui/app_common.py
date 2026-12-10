@@ -48,9 +48,10 @@ class InputGate(QObject):
     the step itself) still gets input; unrelated top-level windows do too.
     """
 
-    def __init__(self, win):
+    def __init__(self, win, on_drop=None):
         super().__init__()
         self.win = win
+        self.on_drop = on_drop
         self.dropped = 0
 
     def owns(self, obj) -> bool:
@@ -69,6 +70,8 @@ class InputGate(QObject):
     def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
         if event.type() in _USER_INPUT and self.owns(obj):
             self.dropped += 1
+            if self.on_drop is not None:
+                self.on_drop()
             return True
         return False
 
@@ -92,6 +95,14 @@ class AppCommonMixin(WindowState):
 
     def refresh_source_metadata(self):
         self._update_source_meta()
+
+    def append_fit_log(self, message: str) -> None:
+        """Write an operation summary to the fit log of the open scan."""
+        self._append_fit_log(message)
+
+    def fit_timing_status(self, timing: dict) -> str:
+        """Format the fit timing for the status bar."""
+        return self._fit_timing_status(timing)
 
     def _build_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel.save_all_groups))
@@ -406,6 +417,10 @@ class AppCommonMixin(WindowState):
         self.save_all_btn.setEnabled(has_groups and has_cloud)
         self.group_count_label.setText(f"{len(self.groups)} groups")
 
+    def background_operation_pending(self) -> bool:
+        """Whether a worker owns the input until its completion callback."""
+        return False
+
     def guard(self, fn, *, busy: bool = True) -> bool:
         """Run a user action; returns False if it was refused.
 
@@ -430,7 +445,7 @@ class AppCommonMixin(WindowState):
                 with self._rendering_held():  # one render of the 3D view per action
                     fn()
             finally:
-                if busy:
+                if busy and not self.background_operation_pending():
                     # Input that arrived while the action ran (a second click
                     # on its button) is queued: drop it, as during the action's
                     # own pumps, so it never runs once the action is over.

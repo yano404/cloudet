@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 import pyvista as pv
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -85,8 +85,8 @@ from cloudet.ui.errors import UserError, report_exception
 from cloudet.ui.feature_panel import sigma_text
 from cloudet.ui.long_message import LongMessage
 from cloudet.ui.markers_dialog import ManualMarkersDialog
-from cloudet.ui.widgets import UI_STYLE
-from cloudet.ui.view_coords import to_view_points
+from cloudet.gui.common.widgets import UI_STYLE
+from cloudet.gui.common.coordinates import to_view_points
 from cloudet.ui.window_state import display_key, frame_key
 
 # Stickers (circles of the scans) and the other classes of markers.json (cones,
@@ -702,7 +702,25 @@ class MultiScanPanel:
             return
         self._ms_switch(sid, load_cloud=True)
 
-    def _ms_switch(self, sid: str, *, load_cloud: bool = True) -> None:
+    def choose_browser_scan(self, sid: str) -> None:
+        """Open the scan activated in the Browser."""
+        self.ms_choose(sid)
+
+    def scan_cloud_path(self, sid: str) -> Path:
+        """Resolve the source point cloud of one project scan."""
+        scan = next(scan for scan in self.win.scans.scans if scan.id == sid)
+        return resolve_cloud_path(self.win.project_root, scan)
+
+    def has_cached_cloud(self, sid: str, cloud: Path) -> bool:
+        """Whether the requested cloud can be restored from RAM."""
+        ram = self._ms_cloud_ram
+        return ram is not None and ram.peek(sid, key=cloud_cache_key(cloud)) is not None
+
+    def open_prepared_scan(self, sid: str, prepared) -> None:
+        """Open a scan using the result of prepared cloud loading."""
+        self._ms_switch(sid, prepared=prepared)
+
+    def _ms_switch(self, sid: str, *, load_cloud: bool = True, prepared=None) -> None:
         """Make ``sid`` the open scan; optionally read its PLY.
 
         Edit state is the model's: opening a scan only changes which scan is
@@ -710,11 +728,13 @@ class MultiScanPanel:
         index) and per-scan view state. The 3D view is rendered once, at the end.
         """
         with self.win._rendering_held(), self.win._view_batch():  # the old scan stays shown until then
-            self._ms_switch_now(sid, load_cloud=load_cloud)
+            if prepared is None:
+                self._ms_switch_now(sid, load_cloud=load_cloud)
+            else:
+                self._ms_switch_now(sid, load_cloud=load_cloud, prepared=prepared)
 
-    def _ms_switch_now(self, sid: str, *, load_cloud: bool) -> None:
-        scan = next(s for s in self.win.scans.scans if s.id == sid)
-        cloud = resolve_cloud_path(self.win.project_root, scan)
+    def _ms_switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
+        cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
         prev = self.win.open_scan
@@ -742,10 +762,12 @@ class MultiScanPanel:
         elif load_cloud:
             if cached is not None:
                 self._ms_apply_cloud_slot(cached, cloud)
-            else:
+            elif prepared is None:
                 # Defer pick-index build until first P — switching is for viewing
                 # groups/markers most of the time.
                 self.win.groups_panel.load_cloud(ensure_grid=False)
+            else:
+                self.win.groups_panel.load_cloud(ensure_grid=False, prepared=prepared)
         else:
             self.win._set_cloud_source(str(cloud), note=" (not loaded)")
             self.win._update_source_meta()  # the base goes with the cloud (the batch's sync)
@@ -764,7 +786,7 @@ class MultiScanPanel:
                 self.win.grid is None
                 and len(self.win.full_points)
             ):
-                QTimer.singleShot(0, self.win.groups_panel.schedule_grid_build)
+                self.win.after_view_sync(self.win.groups_panel.schedule_grid_build)
         else:
             self.win.status(
                 f"{sid} ({phase}): {len(self.win.groups)} groups (index only; "

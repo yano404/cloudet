@@ -29,7 +29,7 @@ from cloudet.core.picking import PickParams
 from cloudet.data.store import ViewSettings
 from cloudet.mark.settings_apply import classify_settings_apply
 from cloudet.ui.constants import SETTINGS_HELP_DEFAULT
-from cloudet.ui.widgets import make_collapsible_card
+from cloudet.gui.common.widgets import make_collapsible_card
 
 
 # Settings-form building blocks (no state).

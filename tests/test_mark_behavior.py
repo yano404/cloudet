@@ -101,9 +101,15 @@ def mark(window):
     return host
 
 
-def pick_back(mark):
+def wait_for_mark(qtbot, mark):
+    """Wait for the Mark command to release the window's input."""
+    qtbot.waitUntil(lambda: not mark.background_operation_pending(), timeout=15_000)
+
+
+def pick_back(mark, qtbot):
     """Send a hit on the rear surface through the public Pick callback."""
     mark.groups_panel.pick_point((0.0, 0.0, BACK_Z))
+    wait_for_mark(qtbot, mark)
     return mark.active_group()
 
 
@@ -152,57 +158,61 @@ def test_add_scan_registers_the_selected_file(mark, project, monkeypatch):
     assert [scan.cloud for scan in load_scans(root)] == ["sample.ply", "second.ply"]
 
 
-def test_pick_keeps_original_points_missing_from_the_display(mark, project):
+def test_pick_keeps_original_points_missing_from_the_display(mark, project, qtbot):
     """MK-005"""
-    group = pick_back(mark)
+    group = pick_back(mark, qtbot)
     original_points = project[1][group["indices"]]
     rendered = set(map(tuple, mark.base_display_xyz))
     assert any(tuple(point) not in rendered for point in original_points)
 
 
-def test_depth_buttons_replace_the_pick_in_place(mark, project):
+def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
     """MK-006"""
-    group = pick_back(mark)
+    group = pick_back(mark, qtbot)
     tools = mark.groups_panel
     assert tools.depth_label.text() == "1 / 2"
     tools.depth_next_btn.click()
+    wait_for_mark(qtbot, mark)
     assert tools.depth_label.text() == "2 / 2"
     assert mark.active_group()["id"] == group["id"]
     np.testing.assert_allclose(project[1][mark.active_group()["indices"], 2], BACK_Z, atol=0.04)
     tools.depth_prev_btn.click()
+    wait_for_mark(qtbot, mark)
     np.testing.assert_allclose(project[1][mark.active_group()["indices"], 2], FRONT_Z, atol=0.04)
 
 
 @pytest.mark.parametrize("snap, expected_z", [(True, FRONT_Z), (False, BACK_Z)])
-def test_nearer_surface_option_controls_the_pick_start(mark, project, snap, expected_z):
+def test_nearer_surface_option_controls_the_pick_start(mark, project, snap, expected_z, qtbot):
     """MK-007"""
     mark.groups_panel.snap_front_cb.setChecked(snap)
-    group = pick_back(mark)
+    group = pick_back(mark, qtbot)
     np.testing.assert_allclose(project[1][group["indices"], 2], expected_z, atol=0.04)
 
 
-def test_pick_can_leave_a_group_unfitted(mark):
+def test_pick_can_leave_a_group_unfitted(mark, qtbot):
     """MK-010"""
     mark.groups_panel.autofit_cb.click()
-    assert pick_back(mark)["fit"] is None
+    assert pick_back(mark, qtbot)["fit"] is None
 
 
-def test_fit_all_fits_each_group(mark, project):
+def test_fit_all_fits_each_group(mark, project, qtbot):
     """MK-015"""
     front = front_indices(project[1])
     add_surface_group(mark, front[::2])
     add_surface_group(mark, front[1::2])
     mark.fit_all_btn.click()
+    wait_for_mark(qtbot, mark)
     assert len(mark.groups) == 2
     assert all(group["fit"].get("planes") for group in mark.groups)
 
 
-def test_multi_plane_fit_preserves_both_surface_levels(mark, project):
+def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
     """MK-011"""
     group_id = add_surface_group(mark, np.arange(len(project[1])))
     mark.model.select(group_id)
     mark.groups_panel.multiplane_cb.click()
     mark.fit_btn.click()
+    wait_for_mark(qtbot, mark)
     planes = mark.active_group()["fit"]["planes"]
     assert len(planes) == 2
     np.testing.assert_allclose(sorted(-plane["d"] / plane["normal"][2] for plane in planes),

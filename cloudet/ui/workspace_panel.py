@@ -306,7 +306,7 @@ class WorkspacePanel:
         sid = data[1]
         if sid == self.win.open_scan:
             return
-        self.win.guard(lambda: self.win.scans_panel.ms_choose(sid))
+        self.win.guard(lambda: self.win.scans_panel.choose_browser_scan(sid))
 
     def ws_fill_browser(self) -> None:
         """Rebuild the unified scan/group tree."""
