@@ -130,9 +130,7 @@ class MarkScans:
         self.win.outer.project_state.mark.discard_all()
 
     def _cloud_cache_budget(self) -> int:
-        if self.win.state.settings is not None and getattr(self.win.state.settings, "view", None) is not None:
-            return int(getattr(self.win.state.settings.view, "cloud_cache_max_points", 20_000_000))
-        return 20_000_000
+        return int(self.win.state.settings.view.cloud_cache_max_points)
 
     def _remember_open_cloud(self, sid: str | None) -> None:
         """Remember the open cloud so switching back skips the PLY read."""

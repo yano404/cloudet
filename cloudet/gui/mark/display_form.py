@@ -92,7 +92,7 @@ class DisplayForm:
             ),
         )
         self.maximum_overlay = integer_spin_box(
-            getattr(view, "overlay_max_points", 1_000_000),
+            view.overlay_max_points,
             lo=10_000,
             tip_text=setting_tip(
                 "Maximum points per overlay scan",
@@ -105,9 +105,7 @@ class DisplayForm:
         )
         self.downsample_backend = QComboBox()
         self.downsample_backend.addItems(["auto", "cupy", "open3d", "numpy"])
-        self.downsample_backend.setCurrentText(
-            getattr(view, "display_downsample_backend", "auto")
-        )
+        self.downsample_backend.setCurrentText(view.display_downsample_backend)
         self.downsample_backend.setToolTip(
             setting_tip(
                 "Display downsampling method",
@@ -181,10 +179,8 @@ class DisplayForm:
         """Show the chosen display values."""
         self.voxel_size.setValue(view.display_voxel_size_mm)
         self.maximum_points.setValue(view.display_max_points)
-        self.maximum_overlay.setValue(int(getattr(view, "overlay_max_points", 1_000_000)))
-        self.downsample_backend.setCurrentText(
-            getattr(view, "display_downsample_backend", "auto")
-        )
+        self.maximum_overlay.setValue(int(view.overlay_max_points))
+        self.downsample_backend.setCurrentText(view.display_downsample_backend)
         self.source_point_size.setValue(view.base_point_size)
         self.active_point_size.setValue(view.active_point_size)
         self.other_point_size.setValue(view.inactive_point_size)

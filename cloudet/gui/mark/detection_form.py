@@ -129,7 +129,7 @@ class DetectionForm:
         )
         self.connectivity_cell.setSuffix(" mm")
         self.radius_step = decimal_spin_box(
-            getattr(detection, "expand_step_mm", 25.0),
+            detection.expand_step_mm,
             tip_text=setting_tip(
                 "Refinement radius step",
                 "Amount added to the in-plane search radius before each plane "
@@ -142,7 +142,7 @@ class DetectionForm:
         )
         self.radius_step.setSuffix(" mm")
         self.maximum_steps = integer_spin_box(
-            getattr(detection, "max_expand_rounds", 40),
+            detection.max_expand_rounds,
             tip_text=setting_tip(
                 "Maximum refinement rounds",
                 "Maximum number of expand-and-refit cycles allowed for one pick.",
@@ -152,7 +152,7 @@ class DetectionForm:
                 smaller="stops refinement sooner",
             ),
         )
-        max_in = getattr(detection, "max_inplane_radius_mm", None)
+        max_in = detection.max_inplane_radius_mm
         self.maximum_face_radius = decimal_spin_box(
             float(max_in) if max_in is not None else 0.0,
             tip_text=setting_tip(
@@ -173,7 +173,7 @@ class DetectionForm:
         self.ransac_backend.addItem("built-in (GPU)", "seeded")
         self.ransac_backend.addItem("built-in (CPU)", "seeded_cpu")
         self.ransac_backend.addItem("open3d (CPU)", "open3d")
-        ransac_raw = getattr(detection, "ransac_backend", "seeded")
+        ransac_raw = detection.ransac_backend
         if ransac_raw == "numpy":
             ransac_raw = "seeded"
         idx = self.ransac_backend.findData(ransac_raw)
@@ -191,9 +191,7 @@ class DetectionForm:
         )
         self.compute_backend = QComboBox()
         self.compute_backend.addItems(["auto", "cupy", "numpy"])
-        self.compute_backend.setCurrentText(
-            getattr(detection, "compute_backend", "auto")
-        )
+        self.compute_backend.setCurrentText(detection.compute_backend)
         self.compute_backend.setToolTip(
             setting_tip(
                 "Compute backend",
@@ -299,7 +297,7 @@ class DetectionForm:
             accumulate_threshold_mm=self.face_distance.value(),
             connect=self.connected_only.isChecked(),
             cell_size_mm=self.connectivity_cell.value(),
-            ransac_backend=self.ransac_backend.currentData() or "seeded",
+            ransac_backend=self.ransac_backend.currentData() or PickParams().ransac_backend,
             compute_backend=self.compute_backend.currentText(),
             expand_step_mm=self.radius_step.value(),
             max_expand_rounds=self.maximum_steps.value(),
@@ -316,13 +314,13 @@ class DetectionForm:
         self.face_distance.setValue(detection.accumulate_threshold_mm)
         self.connected_only.setChecked(detection.connect)
         self.connectivity_cell.setValue(detection.cell_size_mm)
-        self.radius_step.setValue(getattr(detection, "expand_step_mm", 25.0))
-        self.maximum_steps.setValue(getattr(detection, "max_expand_rounds", 40))
-        max_in = getattr(detection, "max_inplane_radius_mm", None)
+        self.radius_step.setValue(detection.expand_step_mm)
+        self.maximum_steps.setValue(detection.max_expand_rounds)
+        max_in = detection.max_inplane_radius_mm
         self.maximum_face_radius.setValue(float(max_in) if max_in is not None else 0.0)
-        ransac_raw = getattr(detection, "ransac_backend", "seeded")
+        ransac_raw = detection.ransac_backend
         if ransac_raw == "numpy":
             ransac_raw = "seeded"
         idx = self.ransac_backend.findData(ransac_raw)
         self.ransac_backend.setCurrentIndex(idx if idx >= 0 else 0)
-        self.compute_backend.setCurrentText(getattr(detection, "compute_backend", "auto"))
+        self.compute_backend.setCurrentText(detection.compute_backend)

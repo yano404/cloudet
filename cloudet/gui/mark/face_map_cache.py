@@ -17,7 +17,6 @@ from cloudet.mark.face_maps import face_samples, plane_uv_data, region_samples
 NO_CLOUD = "Open the scan's cloud to see residuals."
 PLANE_NO_MAP = "Not enough inliers for residual plots."
 _DEFAULT_BIN_MM = 0.5
-_DEFAULT_MARKER_STEP_MM = 0.15
 _MAP_KEYS = ("uv", "uv_local_idx", "residual_hist", "uv_samples", "uv_none", "uv_key")
 
 
@@ -65,7 +64,7 @@ class FaceMapCache:
         """Identify the point selection and options used by an existing map."""
         display = self._display()
         settings = self.host.state.settings
-        configured_height = abs(float(getattr(settings.features, "height_mm", _DEFAULT_MARKER_STEP_MM)))
+        configured_height = abs(float(settings.features.height_mm))
         try:
             threshold = float(entry.get("threshold_mm") or 0)
         except (TypeError, ValueError):
