@@ -180,9 +180,9 @@ class MarkSettings:
         saved = host.outer.files.save_settings_patch(
             current, patch, warn=lambda message: host.outer.status(message, workspace="mark"),
         )
+        host.outer.files.publish_settings(saved)
         summary = yield from self._apply_display_effects(saved)
         host.state.settings.markers = saved.markers
-        host.outer.files.publish_settings(saved)
         if patch.sections.get("markers"):
             host.stickers.refresh_marker_rows(reload_disk=False)
             old = current.markers.centre_warning_mm

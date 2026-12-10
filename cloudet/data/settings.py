@@ -201,6 +201,21 @@ def _write_settings_document(path, doc):
 
 SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules", "rules")
 
+# A former single switch supplies both defaults until either independent value is written.
+_STICKER_HOLD_FIELDS = frozenset({"hold_sticker_normal", "hold_sticker_tangent"})
+
+
+def _write_settings_fields(section, stored, changed, values):
+    serialized = asdict(values)
+    keys = set(changed)
+    if (section == "registration" and keys & _STICKER_HOLD_FIELDS and "hold_sticker_sigma" in stored
+            and not _STICKER_HOLD_FIELDS & stored.keys()):
+        keys.update(_STICKER_HOLD_FIELDS)
+    if section == "rules" and "same_plane_mm" in keys and "pick_same_face_mm" not in stored:
+        # Changing the Review distance must preserve the inherited Measure distance.
+        keys.add("pick_same_face_mm")
+    stored.update({key: serialized[key] for key in serialized if key in keys})
+
 
 def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
                           warn=print, *, sections=None) -> CloudetSettings:
@@ -230,8 +245,7 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
             else:
                 out[sec] = replace(n, **changed) if changed else n
             if document is not None and changed:
-                serialized = asdict(out[sec])
-                document.setdefault(sec, {}).update({key: serialized[key] for key in changed})
+                _write_settings_fields(sec, document.setdefault(sec, {}), changed, out[sec])
         merged = CloudetSettings(**out)
         if document is None:
             save_settings(project_dir, merged)
@@ -291,9 +305,9 @@ def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
     # Legacy: one switch held both parts of the sticker noise (ignored once
     # either new key is there: a file written since has both).
     old_hold = reg_raw.pop("hold_sticker_sigma", None)
-    if old_hold is not None and not {"hold_sticker_normal", "hold_sticker_tangent"} & reg_raw.keys():
+    if old_hold is not None and not _STICKER_HOLD_FIELDS & reg_raw.keys():
         validate_settings_values("registration", {"hold_sticker_sigma": old_hold}, {"hold_sticker_sigma": True})
-        reg_raw["hold_sticker_normal"] = reg_raw["hold_sticker_tangent"] = old_hold
+        reg_raw.update(dict.fromkeys(_STICKER_HOLD_FIELDS, old_hold))
 
     rules_raw = dict(doc.get("rules", {}))
     if "same_plane_mm" in rules_raw:

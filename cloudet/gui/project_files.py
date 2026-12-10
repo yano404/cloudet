@@ -50,7 +50,7 @@ class ProjectFiles:
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()
 
-    def refresh_from_disk(self, *, precheck: bool = True, **changes) -> None:
+    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, **changes) -> None:
         """Refresh the shared scan catalog, settings and registration from the project."""
         from cloudet.data.store import load_settings
         from cloudet.data.scans import ScanSet
@@ -59,7 +59,9 @@ class ProjectFiles:
 
         scans = load_position_catalog(self.state.view.root)
         current = scans if scans is not None else ScanSet()
-        settings = load_settings(self.state.view.root, warn=self.window.status)
+        settings = saved_settings
+        if settings is None:
+            settings = load_settings(self.state.view.root, warn=self.window.status)
         self.reload_registration(scans=current, settings=settings, **changes)
         if precheck and self.window.registration.precheck_stale():
             self.window.registration.precheck_after_reload()
@@ -141,9 +143,9 @@ class ProjectFiles:
         if refresh is SettingsRefresh.VALUES:
             self.state.update(settings=saved)
         elif refresh is SettingsRefresh.INPUTS:
-            self.inputs_changed()
+            self.inputs_changed(saved_settings=saved)
         else:
-            self.refresh_from_disk(precheck=False)
+            self.refresh_from_disk(precheck=False, saved_settings=saved)
 
     def set_registration_settings(self, changes: dict) -> None:
         """Save the next Adjust's edited fields, then run Pre-check."""
@@ -173,7 +175,6 @@ class ProjectFiles:
             pass
         return f"adjustment of {str(doc.get('created', '?'))[:16]}"
 
-    def inputs_changed(self) -> None:
-        """An input saved (the cones, the photogrammetry, the objects, the matches): everything that shows it is
-        read again."""
-        self.refresh_from_disk(input_revision=self.state.view.input_revision + 1)
+    def inputs_changed(self, *, saved_settings=None) -> None:
+        """Refresh the project view and notify readers that an input was saved."""
+        self.refresh_from_disk(saved_settings=saved_settings, input_revision=self.state.view.input_revision + 1)

@@ -40,3 +40,29 @@ def test_loading_settings_ignores_removed_cylinder_controls():
     )
     assert settings.detection == CloudetSettings().detection
     assert notices == []
+
+
+def test_saving_one_hold_value_keeps_the_value_inherited_from_the_shared_switch(tmp_path):
+    from cloudet.data.formats import SETTINGS, store_payload
+    from cloudet.data.settings import load_settings, save_settings_changes
+
+    store_payload(tmp_path / "settings.json", SETTINGS, {"registration": {"hold_sticker_sigma": True}})
+    before = load_settings(tmp_path)
+    after = replace(before, registration=replace(before.registration, hold_sticker_normal=False))
+
+    save_settings_changes(tmp_path, before, after, sections=("registration",))
+
+    assert load_settings(tmp_path).registration == after.registration
+
+
+def test_saving_the_review_distance_keeps_the_inherited_measure_distance(tmp_path):
+    from cloudet.data.formats import SETTINGS, store_payload
+    from cloudet.data.settings import load_settings, save_settings_changes
+
+    store_payload(tmp_path / "settings.json", SETTINGS, {"rules": {"same_plane_mm": 4.0}})
+    before = load_settings(tmp_path)
+    after = replace(before, rules=replace(before.rules, same_plane_mm=5.0))
+
+    save_settings_changes(tmp_path, before, after, sections=("rules",))
+
+    assert load_settings(tmp_path).rules == after.rules
