@@ -1,0 +1,148 @@
+"""Open a fitted face in the production Mark workspace for a test."""
+
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QTableWidget
+
+from cloudet.app2.window import NewWindow
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
+
+from test_mark_behavior import tree_row
+from window_actions import button
+
+
+@dataclass
+class FaceTrial:
+    """The open window and the current face's editable group."""
+
+    window: NewWindow
+    qtbot: object
+    group_id: int
+    messages: list[str]
+
+    @property
+    def mark(self):
+        return self.window.mark_host
+
+    @property
+    def view(self):
+        return self.mark.uv_panel
+
+    @property
+    def group(self):
+        return self.mark.get_group(self.group_id)
+
+    @property
+    def planes(self):
+        return self.group["fit"]["planes"]
+
+    @property
+    def circles(self):
+        return (self.group["fit"] or {}).get("circles") or []
+
+    def ready(self):
+        """Wait for the face's calculations to finish."""
+        self.qtbot.waitUntil(lambda: not self.mark.background_operation_pending(), timeout=15_000)
+
+    def choose_plane(self, index):
+        """Choose a plane via the Browser."""
+        self.mark.tree.setCurrentItem(tree_row(self.mark.tree, ("plane", self.group_id, index)))
+
+    def choose_group(self):
+        """Choose the enclosing group via the Browser."""
+        self.mark.tree.setCurrentItem(tree_row(self.mark.tree, ("group", self.group_id)))
+
+    def wait_for_map(self):
+        """Wait for the selected face's map to be available."""
+        self.qtbot.waitUntil(lambda: self.view.has_current_map, timeout=15_000)
+
+    def coordinates(self, xyz):
+        """Project a scan point onto the currently displayed axes."""
+        basis = self.mark.aux_peek(self.mark.face_map_data["plane_entry"])["uv_basis"]
+        relative = np.asarray(xyz, dtype=float) - basis["center"]
+        return float(relative @ basis["u"]), float(relative @ basis["v"])
+
+    def select_region(self, center, half_width=13.0):
+        """Select a region of the current map in its own coordinates."""
+        u, v = self.coordinates(center)
+        self.view.apply_map_region(u - half_width, u + half_width, v - half_width, v + half_width)
+
+    def fit_clicked_marker(self, xyz):
+        """Arm the ordinary Fit marker tool, click a point, and wait for it."""
+        control = self.view.uv_fit_circle_btn
+        assert control.isEnabled()
+        control.click()
+        assert control.isChecked()
+        assert self.view.click_map(*self.coordinates(xyz))
+        self.ready()
+
+    def fit_region_marker(self):
+        """Fit the selected region through its button."""
+        assert self.view.fit_region_btn.isEnabled()
+        self.view.fit_region_btn.click()
+        self.ready()
+
+    def detect(self):
+        """Run Detect and return the dialog and table if there are candidates."""
+        self.mark.feature_panel.feat_detect_btn.click()
+        self.ready()
+        for dialog in self.mark.findChildren(QDialog):
+            if dialog.isVisible() and dialog.windowTitle() == "Circular feature candidates":
+                return dialog, dialog.findChild(QTableWidget)
+        return None, None
+
+    def accept(self, dialog, table, checked=None):
+        """Apply the reviewed candidate selection and wait for the fit."""
+        if checked is not None:
+            for row in range(table.rowCount()):
+                table.item(row, 0).setCheckState(Qt.Checked if row in checked else Qt.Unchecked)
+        button(dialog, "Accept checked").click()
+        self.ready()
+
+
+@pytest.fixture
+def make_face(tmp_path, qtbot):
+    windows = []
+
+    def create(points, normal=(0., 0., 1.), *, wait=True, configure=None):
+        root = tmp_path / f"project-{len(windows)}"
+        root.mkdir()
+        write_ply_xyz(root / "face.ply", points)
+        save_scans(root, ScanSet([Scan("face", "face.ply", fixed=True, n_points=len(points))]))
+        save_settings(root, CloudetSettings(
+            registration=RegistrationParams(use_edges=False, use_photogrammetry=False),
+        ))
+        window = NewWindow(root)
+        windows.append(window)
+        messages = []
+        window.statusBar().messageChanged.connect(messages.append)
+        window.show()
+        window.ws_buttons["mark"].click()
+        mark = window.mark_host
+        qtbot.waitUntil(lambda: mark.open_scan == "face" and mark.base_display_xyz is not None, timeout=15_000)
+        plane = {"plane_index": 0, "normal": list(normal), "d": 0.,
+                 "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(points), "status": "ok"}
+        group = mark.model.add_group(np.arange(len(mark.full_points)), fit={"planes": [plane]})
+        trial = FaceTrial(window, qtbot, group, messages)
+        if configure is not None:
+            configure(trial)
+        trial.choose_plane(0)
+        if wait:
+            trial.wait_for_map()
+        return trial
+
+    yield create
+    for window in reversed(windows):
+        if window.closed:
+            continue
+        mark = window.mark_host
+        qtbot.waitUntil(lambda: not mark.background_operation_pending(), timeout=15_000)
+        for dialog in window.findChildren(QDialog):
+            dialog.close()
+        window.mark_host.model.discard_all()
+        assert window.close()

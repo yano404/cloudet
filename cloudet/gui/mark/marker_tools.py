@@ -24,8 +24,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
-    QHBoxLayout,
-    QLabel,
     QMessageBox,
     QPushButton,
 )
@@ -34,7 +32,6 @@ from cloudet.core.circular_feature import (
     CircularFeatureFit,
 )
 from cloudet.data.schema import plane_from_json
-from cloudet.gui.common.workers import run_steps
 from cloudet.gui.mark.detection_review import marker_review
 from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
@@ -70,22 +67,10 @@ class MarkerTools:
     feat_detect_btn = None
     feat_height_spin = None
 
-    def __init__(self, win, execute_steps=None, refresh_markers=None):
+    def __init__(self, win, execute_steps, refresh_markers):
         self.execute_steps = execute_steps
         self.refresh_markers = refresh_markers
         self.win = win  # the main window: shared state and services
-
-    def build_feature_controls(self, layout, *, fit_marker_btn):
-        """Place the controls in the standalone map form."""
-        height, detect = self.build_controls()
-        fields = QHBoxLayout()
-        fields.addWidget(QLabel("step h (mm)"))
-        fields.addWidget(height, stretch=1)
-        layout.addLayout(fields)
-        buttons = QHBoxLayout()
-        buttons.addWidget(fit_marker_btn)
-        buttons.addWidget(detect)
-        layout.addLayout(buttons)
 
     def build_controls(self):
         """Return the Detect button and its step height editor."""
@@ -125,8 +110,7 @@ class MarkerTools:
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
         self.win.set_settings_dirty(True)
-        if self.refresh_markers is not None:
-            self.refresh_markers()
+        self.refresh_markers()
 
     def sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
@@ -160,11 +144,7 @@ class MarkerTools:
     # ------------------------------------------------------------------
 
     def _detect_features(self) -> None:
-        steps = self._detection_steps()
-        if self.execute_steps is None:
-            run_steps(steps, lambda compute: compute())
-        else:
-            self.execute_steps(steps)
+        self.execute_steps(self._detection_steps())
 
     def _detection_steps(self):
         g, p = self._feature_target()
@@ -173,11 +153,7 @@ class MarkerTools:
         self._clear_feature_candidates()
         self.win.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
         if self.win.aux(p).get("uv") is None:
-            panel = self.win.uv_panel
-            if self.execute_steps is None:
-                uv = panel.ensure_plane_uv(g, p)
-            else:
-                uv = yield from panel.uv_steps(g, p, "plane")
+            uv = yield from self.win.uv_panel.uv_steps(g, p, "plane")
             if uv is None:
                 raise UserError("u–v map missing; Fit the plane again first")
         basis = dict(self.win.aux(p)["uv_basis"])
@@ -221,11 +197,7 @@ class MarkerTools:
 
     def _accept_feature_review(self, dlg, keep) -> None:
         """Accept checked candidates; when refused (busy) the dialog stays open with them."""
-        if self.execute_steps is not None:
-            self.win.guard(lambda: self.execute_steps(self._accept_review_steps(dlg, keep)))
-            return
-        if self.win.guard(lambda: self._accept_feature_candidates(keep)):
-            dlg.close()
+        self.win.guard(lambda: self.execute_steps(self._accept_review_steps(dlg, keep)))
 
     def _accept_review_steps(self, dialog, candidates):
         try:
@@ -255,9 +227,6 @@ class MarkerTools:
                 or self._feature_params() != source.params or self._feature_diameter() != source.diameter):
             raise UserError("the face these candidates were found on has changed; detect again")
         return group, plane
-
-    def _accept_feature_candidates(self, fits: list[CircularFeatureFit]) -> None:
-        run_steps(self._acceptance_steps(fits), lambda compute: compute())
 
     def _acceptance_steps(self, fits):
         if not fits:
