@@ -107,7 +107,7 @@ class MarkerTools:
 
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.state.settings.features = replace(self.win.state.settings.features, height_mm=float(value))
-        self.win.set_settings_dirty(True)
+        self.win.settings_panel.changed()
         self.refresh_markers()
         self.detection_inputs_changed()
 

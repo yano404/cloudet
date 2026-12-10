@@ -11,10 +11,11 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.array_backend import set_default_backend
 from cloudet.core.neighbors import resolve_display_backend
-from cloudet.data.store import CloudetSettings, save_settings_changes
-from cloudet.data.spatial_cache import display_key
-from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.data.display_points import prepare_display_points
+from cloudet.data.spatial_cache import display_key
+from cloudet.data.store import CloudetSettings
+from cloudet.gui.common.plot_settings import PlotSettings
+from cloudet.gui.common.settings_draft import SettingsDraft
 from cloudet.gui.mark.detection_form import DetectionForm
 from cloudet.gui.mark.display_form import DisplayForm
 from cloudet.gui.mark.settings_widgets import decimal_spin_box, settings_label
@@ -40,8 +41,7 @@ class MarkSettings:
 
     def __init__(self, host):
         self.host = host
-        self.applied_form = None
-        self.applied_settings = None
+        self.draft = SettingsDraft()
 
     def build_tab(self):
         """Build the editable sections above their fixed instructions and actions."""
@@ -71,8 +71,7 @@ class MarkSettings:
         self._build_help(layout)
         self._build_actions(layout)
         self._observe_controls()
-        self.applied_form = self._form()
-        self.applied_settings = replace(settings)
+        self.draft.record(replace(settings), self._form())
         return page
 
     def _add_centre_warning(self):
@@ -126,25 +125,28 @@ class MarkSettings:
                 changed = control.currentTextChanged
             else:
                 changed = control.valueChanged
-            changed.connect(lambda *_: self.host.set_settings_dirty(True))
-        self.host.set_settings_dirty(False)
+            changed.connect(self.changed)
+        self._show_pending("")
 
     def _form(self):
         current = self.host.state.settings
         markers = replace(current.markers, centre_warning_mm=self.sticker_centre_warning.value())
-        return self.detection.read(current.detection), self.read_view_form(), markers
+        sections = {"detection": self.detection.read(current.detection), "view": self.read_view_form(), "markers": markers}
+        return {name: {field.name: getattr(values, field.name) for field in fields(values)}
+                for name, values in sections.items()}
 
     def read_view_form(self):
         """Read the display editors, retaining view options outside Settings."""
         return self.display.read(self.host.state.settings.view)
 
-    def changed_fields(self):
-        """Return field-level changes for Detection, Display and the sticker warning."""
-        if self.applied_form is None:
-            return {}, {}, {}
-        return tuple({field.name: getattr(current, field.name) for field in fields(current)
-                      if getattr(previous, field.name) != getattr(current, field.name)}
-                     for previous, current in zip(self.applied_form, self._form()))
+    def changed(self, *_):
+        """Show how many draft edits would be saved by Apply."""
+        patch = self.draft.changes(self._form())
+        self._show_pending(patch.pending_text())
+
+    def _show_pending(self, message):
+        self.host.settings_dirty_label.setText(message)
+        self.host.apply_btn.setEnabled(bool(message))
 
     def _write_values(self, settings):
         with ExitStack() as blockers:
@@ -158,14 +160,13 @@ class MarkSettings:
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
         self._write_values(self.host.state.settings)
-        self.applied_form = self._form()
-        self.applied_settings = replace(self.host.state.settings)
-        self.host.set_settings_dirty(False)
+        self.draft.record(replace(self.host.state.settings), self._form())
+        self._show_pending("")
 
     def restore(self):
         """Put defaults in the controls for the user to apply later."""
         self._write_values(CloudetSettings())
-        self.host.set_settings_dirty(True)
+        self.changed()
 
     def apply(self):
         """Save only this form's edited fields and update the necessary views."""
@@ -174,17 +175,15 @@ class MarkSettings:
     def _apply_steps(self):
         host = self.host
         host.outer.status_now("Applying Mark settings …", workspace="mark")
-        detection, view, markers = self.changed_fields()
-        current = self.applied_settings
-        after = replace(current, detection=replace(current.detection, **detection),
-                        view=replace(current.view, **view), markers=replace(current.markers, **markers))
-        saved = save_settings_changes(host.outer.project_state.view.root or host.state.project_dir, current, after,
-                                      warn=lambda msg: host.outer.status(msg, workspace="mark"),
-                                     sections=("detection", "view", "markers"))
+        patch = self.draft.changes(self._form())
+        current = self.draft.saved
+        saved = host.outer.files.save_settings_patch(
+            current, patch, warn=lambda message: host.outer.status(message, workspace="mark"),
+        )
         summary = yield from self._apply_display_effects(saved)
         host.state.settings.markers = saved.markers
-        host.outer.project_state.update(settings=saved)
-        if markers:
+        host.outer.files.publish_settings(saved)
+        if patch.sections.get("markers"):
             host.stickers.refresh_marker_rows(reload_disk=False)
             old = current.markers.centre_warning_mm
             new = saved.markers.centre_warning_mm
@@ -224,7 +223,7 @@ class MarkSettings:
         else:
             summary = "unchanged"
         host.outer.status(f"settings applied ({summary})", workspace="mark")
-        host.set_settings_dirty(False)
+        self._show_pending("")
         return summary
 
     def move_point_sizes(self, header):

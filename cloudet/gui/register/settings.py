@@ -8,8 +8,9 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data.rules import RuleValues
-from cloudet.data.store import RegistrationParams, load_settings, save_settings_changes
+from cloudet.data.store import RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.settings_draft import SettingsDraft, SettingsRefresh
 
 
 GROUPS = (
@@ -49,10 +50,21 @@ class _ProbabilityEditor(QDoubleSpinBox):
         return super().textFromValue(value).rstrip("0").rstrip(self.locale().decimalPoint())
 
 
+_SECTIONS = {"r": "registration", "v": "rules"}
+
+
+def _validate_pairing(settings):
+    if not 0 < settings.rules.strong_p <= settings.rules.suspect_p <= 1:
+        raise UserError("Enter 0 < strong p ≤ suspect p ≤ 1.")
+    distance = settings.registration.photogrammetry_match_mm
+    if not 0 < distance or settings.rules.photo_near_mm > distance:
+        raise UserError("Enter a positive match distance and a warning distance within it.")
+
+
 class RegisterSettings:
     def __init__(self, win):
         self.win = win
-        self.before = None
+        self.draft = SettingsDraft()
         self.editors = {}
         self.defaults = {"r": RegistrationParams(), "v": RuleValues()}
         self.page = QWidget()
@@ -131,36 +143,31 @@ class RegisterSettings:
         grid.addWidget(units, row, 2)
 
     def shown(self):
-        if self.before is None or not any(self._changes().values()):
+        if not self.draft.changes(self._values()):
             self.load(self.win.project_state.view.settings)
 
     def load(self, settings):
-        self.before = settings
-        self.displayed = {}
         for (section, key), editor in self.editors.items():
             editor.blockSignals(True)
-            editor.setValue(getattr(settings.registration if section == "r" else settings.rules, key))
+            editor.setValue(getattr(getattr(settings, _SECTIONS[section]), key))
             editor.blockSignals(False)
-            self.displayed[section, key] = editor.value()
+        self.draft.record(settings, self._values())
         self.changed()
 
-    def _changes(self):
-        out = {"r": {}, "v": {}}
+    def _values(self):
+        result = {name: {} for name in _SECTIONS.values()}
         for (section, key), editor in self.editors.items():
-            old = self.displayed[section, key]
-            value = int(editor.value()) if editor.decimals() == 0 else editor.value()
-            if value != old:
-                out[section][key] = value
-        return out
+            result[_SECTIONS[section]][key] = int(editor.value()) if editor.decimals() == 0 else editor.value()
+        return result
 
     def changed(self):
-        if self.before is None:
+        """Show how many edits are waiting and enable Apply when they can be saved."""
+        if self.draft.saved is None:
             return
-        changes = self._changes()
-        count = sum(map(len, changes.values()))
-        self.dirty.setText(f"{count} changed, not applied" if count else "")
-        self.apply_btn.setEnabled(bool(count) and not self.win.files.read_only)
-        if count:
+        patch = self.draft.changes(self._values())
+        self.dirty.setText(patch.pending_text())
+        self.apply_btn.setEnabled(bool(patch) and not self.win.files.read_only)
+        if patch:
             self.effect.clear()
 
     def restore(self):
@@ -168,40 +175,38 @@ class RegisterSettings:
             editor.setValue(getattr(self.defaults[section], key))
 
     def apply(self):
-        self.win.files.require_editable()
-        if self.before is None:
+        window = self.win
+        files = window.files
+        files.require_editable()
+        if self.draft.saved is None:
             return
-        self.win.status_now("Applying Register settings …")
-        changed = self._changes()
-        current = load_settings(self.win.project_state.view.root, warn=self.win.status)
-        # Keep drafts scoped to the fields edited in this tab.
-        after = replace(current, registration=replace(current.registration, **changed["r"]),
-                        rules=replace(current.rules, **changed["v"]))
-        if not 0 < after.rules.strong_p <= after.rules.suspect_p <= 1:
-            raise UserError("Enter 0 < strong p ≤ suspect p ≤ 1.")
-        if not 0 < after.registration.photogrammetry_match_mm or after.rules.photo_near_mm > after.registration.photogrammetry_match_mm:
-            raise UserError("Enter a positive match distance and a warning distance within it.")
-        saved = save_settings_changes(self.win.project_state.view.root, current, after, warn=self.win.status)
+        window.status_now("Applying Register settings …")
+        patch = self.draft.changes(self._values())
+        current = load_settings(window.project_state.view.root, warn=window.status)
+        saved = files.save_settings_patch(current, patch, validate=_validate_pairing)
         self.load(saved)
-        self.win.files.inputs_changed()
-        if {"same_plane_mm", "same_plane_deg"} & changed["v"].keys():
-            self.win.register_panes.review_left_behind()
-        if "review_suspect_mad_um" in changed["v"]:
-            self.win.register_panes.face_review.refresh_spread_warning()
-        self.win.status("Register settings applied and saved (settings.json)")
+        files.publish_settings(saved, SettingsRefresh.INPUTS)
+        panes = window.register_panes
+        rules = patch.sections["rules"]
+        if {"same_plane_mm", "same_plane_deg"} & rules.keys():
+            panes.review_left_behind()
+        if "review_suspect_mad_um" in rules:
+            panes.face_review.refresh_spread_warning()
+        window.status("Register settings applied and saved (settings.json)")
         self.effect.clear()
-        self.win.status("Applied · checking what changed…")
-        root, scans, doc = self.win.project_state.view.root, self.win.project_state.view.scans, self.win.files.shown_doc()[0]
+        window.status("Applied · checking what changed…")
+        view = window.project_state.view
+        doc, _ = files.shown_doc()
 
         def describe(_cancelled):
-            return settings_effects(root, scans, doc, current, saved)
+            return settings_effects(view.root, view.scans, doc, current, saved)
 
-        self.win.job_queue.submit("Register settings effects", describe, lambda result: self._show_effect(saved, result))
-        if saved.rules.review_band_mm != current.rules.review_band_mm and self.win.register_panes.face_review.look is not None:
-            self.win.register_panes.scans_tab.refresh_review()
+        window.job_queue.submit("Register settings effects", describe, lambda result: self._show_effect(saved, result))
+        if saved.rules.review_band_mm != current.rules.review_band_mm and panes.face_review.look is not None:
+            panes.scans_tab.refresh_review()
 
     def _show_effect(self, settings, result):
-        if self.before == settings and not any(self._changes().values()):
+        if self.draft.saved == settings and not self.draft.changes(self._values()):
             self.effect.setText("\n".join(line for line in result.splitlines() if "Count unavailable" in line))
             self.win.status(result, 12000)
 

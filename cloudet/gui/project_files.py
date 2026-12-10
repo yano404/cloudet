@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
 
 
 class ProjectFiles:
@@ -125,22 +126,36 @@ class ProjectFiles:
         self.window.status(f"saved solution {solution_label(sol.id, solution_names(self.state.view.root))}; Measure unchanged "
                     "— the Measure column of the Solutions tab switches it")
 
+    def save_settings_patch(self, baseline, patch, *, validate=None, warn=None):
+        """Save one set of field edits without overwriting other settings."""
+        from cloudet.data.settings import save_settings_changes
+
+        after = patch.apply(baseline)
+        if validate is not None:
+            validate(after)
+        return save_settings_changes(self.state.view.root, baseline, after,
+                                     warn=self.window.status if warn is None else warn, sections=patch.sections)
+
+    def publish_settings(self, saved, refresh=SettingsRefresh.VALUES):
+        """Publish the settings with whichever related records the edit requires."""
+        if refresh is SettingsRefresh.VALUES:
+            self.state.update(settings=saved)
+        elif refresh is SettingsRefresh.INPUTS:
+            self.inputs_changed()
+        else:
+            self.refresh_from_disk(precheck=False)
+
     def set_registration_settings(self, changes: dict) -> None:
-        """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
-        now, then Pre-check runs again."""
+        """Save the next Adjust's edited fields, then run Pre-check."""
         self.require_editable()
-        from dataclasses import replace
-
-        from cloudet.data.store import save_settings_changes, with_registration_changes
-
         settings = self.state.view.settings
-        params = with_registration_changes(settings.registration, changes)
-        if params == settings.registration:
+        patch = SettingsPatch({"registration": changes})
+        if patch.apply(settings).registration == settings.registration:
             return
-        save_settings_changes(self.state.view.root, settings, replace(settings, registration=params), warn=self.window.status)
-        self.refresh_from_disk(precheck=False)
+        saved = self.save_settings_patch(settings, patch)
+        self.publish_settings(saved, SettingsRefresh.REGISTRATION)
         self.window.status("settings of the next Adjust saved (settings.json): "
-                    + ", ".join(f"{k} {v}" for k, v in changes.items()) + "; Pre-check runs again")
+                           + ", ".join(f"{name} {value}" for name, value in changes.items()) + "; Pre-check runs again")
         self.window.registration.precheck_after_reload()
 
     def run_name(self) -> str:

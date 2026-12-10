@@ -182,13 +182,6 @@ class MarkPage(QWidget):
         self.save_all_btn.setEnabled((bool(group_count) and has_cloud) or self.stickers.export_pending)
         self.group_count_label.setText(f"{group_count} groups")
 
-    def set_settings_dirty(self, dirty):
-        if self.settings_dirty_label is None:
-            return
-        count = sum(map(len, self.settings_panel.changed_fields())) if dirty else 0
-        self.settings_dirty_label.setText(f"{count} changed, not applied" if count else "")
-        self.apply_btn.setEnabled(bool(count))
-
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:
             return False
