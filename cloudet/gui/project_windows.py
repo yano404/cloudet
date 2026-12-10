@@ -73,36 +73,52 @@ class ProjectWindows:
         chosen = self.choose_directory("New Project" if create else "Open Project")
         if not chosen:
             return
+        current = self.current
+        complete = None
+        layout = None
         try:
             root = project_folder(chosen, create=create)
-            current = self.current
             if current.project_root is not None:
                 if current.project_root.resolve() == root:
                     return
-                if not current.confirm_project_close():
+                complete = current.prepare_project_close()
+                if complete is None:
                     return
+                layout = current.capture_register_layout()
             if create:
                 create_empty_project(root)
+            successor = self._prepare(root, current, layout)
+            if complete is not None:
+                try:
+                    complete()
+                except Exception:
+                    self._dispose_prepared(successor)
+                    raise
         except (OSError, ValueError) as error:
             raise UserError(str(error)) from error
-        self._replace(current, root)
+        self._replace(current, successor)
 
-    def _replace(self, current, root):
-        # The successor restores the layout saved when the old project closes.
-        close_previous = current.finish_project_close if current.project_root is not None else None
-        try:
-            successor = self._window_type(root, projects=self, before_layout=close_previous)
-        except (OSError, ValueError) as error:
-            raise UserError(str(error)) from error
+    def _prepare(self, root, current, layout):
+        successor = self._window_type(root, projects=self, register_layout=layout)
         if successor.project_root is None:
             reason = successor.statusBar().currentMessage()
-            successor.close()
-            successor.deleteLater()
+            self._dispose_prepared(successor)
             raise UserError(reason or "The project could not be opened.")
         if current.project_root is not None:
             successor.setGeometry(current.geometry())
             if current.isMaximized():
                 successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
+        return successor
+
+    @staticmethod
+    def _dispose_prepared(window):
+        window.finish_project_close(keep_layout=False)
+        window.close()
+        window.deleteLater()
+
+    def _replace(self, current, successor):
+        if current.project_root is not None:
+            current.finish_project_close()
         self.current = successor
         successor.show()
         current.close()

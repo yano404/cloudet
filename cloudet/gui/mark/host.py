@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QShortcut
@@ -245,9 +246,18 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         return super().eventFilter(watched, event)
 
     def confirm_leave(self, *, closing=False) -> bool:
+        """Apply the user's decision when leaving the Mark workspace."""
+        complete = self.prepare_leave(closing=closing)
+        if complete is None:
+            return False
+        complete()
+        return True
+
+    def prepare_leave(self, *, closing=False) -> Callable[[], None] | None:
+        """Ask how to handle Mark changes and return the action to apply later."""
         stickers = self.stickers
         if not (self.scans_panel.has_dirty_groups() or stickers.export_pending):
-            return True
+            return lambda: None
         action = "closing" if closing else "leaving"
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
@@ -260,12 +270,10 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
         answer = self.outer.run_dialog(box)
         if answer == QMessageBox.Save:
-            stickers.save_all_scans()
-            return True
+            return stickers.save_all_scans
         if answer == QMessageBox.Discard:
-            stickers.discard_pending_marker_edits()
-            return True
-        return False
+            return stickers.discard_pending_marker_edits
+        return None
 
     def _save_pending_sticker_export(self):
         stickers = self.stickers

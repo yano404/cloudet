@@ -4,6 +4,7 @@ from threading import Event
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenuBar, QMessageBox, QPushButton
 
 from cloudet.cli import main
@@ -85,20 +86,26 @@ def test_refuses_a_directory_without_a_scan_catalog(windows, tmp_path, monkeypat
     assert not list(folder.iterdir())
 
 
-def test_cancel_keeps_the_current_mark_edits(windows, tmp_path, monkeypatch, qtbot):
+@pytest.fixture
+def edited_mark(windows, tmp_path, qtbot):
     root = tmp_path / "working"
     root.mkdir()
     points = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.]])
     write_ply_xyz(root / "scan.ply", points)
     save_scans(root, ScanSet([Scan("one", "scan.ply", fixed=True)]))
-    target = tmp_path / "target"
-    save_scans(target, ScanSet())
     windows.start(root)
     window = windows.current
     window.set_workspace("mark")
     mark = window.mark_host
     qtbot.waitUntil(lambda: mark.open_scan == "one" and not mark.background_operation_pending())
     group = mark.model.add_group(np.arange(len(points)))
+    return window, group
+
+
+def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, monkeypatch):
+    window, group = edited_mark
+    target = tmp_path / "target"
+    save_scans(target, ScanSet())
     questions = []
 
     def cancel(question):
@@ -110,8 +117,46 @@ def test_cancel_keeps_the_current_mark_edits(windows, tmp_path, monkeypatch, qtb
 
     assert questions == ["Save Mark changes before closing?"]
     assert windows.current is window
-    assert window.project_root == root
+    assert window.project_root == tmp_path / "working"
+    mark = window.mark_host
     assert mark.get_group(group) is not None and mark.scans_panel.has_dirty_groups()
+
+
+def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edited_mark, tmp_path, monkeypatch):
+    window, group = edited_mark
+    target = tmp_path / "target"
+    save_scans(target, ScanSet())
+    (target / "scans.json").write_text("{")
+    decisions = []
+
+    def discard(dialog):
+        decisions.append(dialog.text())
+        return QMessageBox.Discard
+
+    monkeypatch.setattr(window, "run_dialog", discard)
+    choose(windows, target, monkeypatch, "Open Project…")
+
+    assert decisions == ["Save Mark changes before closing?"]
+    assert windows.current is window
+    assert window.isVisible() and not window.closed
+    assert window.mark_host.get_group(group) is not None and window.mark_host.scans_panel.has_dirty_groups()
+    assert window.actions.errors
+    assert not list(target.glob(".cloudet-open-*.json"))
+
+
+def test_the_successor_keeps_the_active_register_layout(windows, tmp_path, monkeypatch):
+    first = tmp_path / "first"
+    target = tmp_path / "target"
+    save_scans(first, ScanSet())
+    save_scans(target, ScanSet())
+    windows.start(first)
+    previous = windows.current
+    previous.addDockWidget(Qt.RightDockWidgetArea, previous.dockset.docks["browser"])
+
+    choose(windows, target, monkeypatch, "Open Project…")
+
+    successor = windows.current
+    assert successor.dockWidgetArea(successor.dockset.docks["browser"]) == Qt.RightDockWidgetArea
 
 
 def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypatch, qtbot):

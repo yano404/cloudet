@@ -105,12 +105,12 @@ class WorkspaceLayout:
         self._active = None
         self._placement = 0
 
-    def initialize(self, workspace):
+    def initialize(self, workspace, *, captured=None):
         """Load the first workspace's layout before the first show."""
         self.activate(workspace)
-        self._default_before_show = not self.restore(workspace)
+        self._default_before_show = not self.docks.restore(workspace, captured=captured)
         if self._default_before_show:
-            self.reset(workspace)
+            self.arrange(workspace)
         self.docks.show_workspace(workspace)
         self.ready = True
 

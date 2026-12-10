@@ -127,14 +127,18 @@ class DockSet:
                 d.setVisible(False)
 
     def save(self, workspace: str) -> None:
-        state = self.win.saveState(LAYOUT_VERSION)
+        state = self.capture()
         self.layouts[workspace] = state
         s = self.settings()
         s.setValue(KEY.format(workspace=workspace), state)
         s.sync()
 
-    def restore(self, workspace: str) -> bool:
-        state = self.layouts.get(workspace)
+    def capture(self):
+        """Capture the current layout without changing preferences."""
+        return self.win.saveState(LAYOUT_VERSION)
+
+    def restore(self, workspace: str, *, captured=None) -> bool:
+        state = captured if captured is not None else self.layouts.get(workspace)
         if state is None:
             state = self.settings().value(KEY.format(workspace=workspace))
         ok = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))

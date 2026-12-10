@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication
@@ -27,7 +28,7 @@ from cloudet.gui.register.panes import RegisterPanes
 __all__ = ["NewWindow", "run"]
 
 class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QMainWindow):
-    def __init__(self, project_dir: str | Path, *, projects=None, before_layout=None):
+    def __init__(self, project_dir: str | Path, *, projects=None, register_layout=None):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
@@ -75,13 +76,11 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self._layout_ready = False
         try:
             self.open_project(project_dir)
-            if before_layout is not None and self.project_root is not None:
-                before_layout()
-            self.layout_states.initialize(self.workspace)
+            self.layout_states.initialize(self.workspace, captured=register_layout)
             self._layout_ready = True
             self.set_workspace(self.workspace)
         except Exception:
-            self.finish_project_close()
+            self.finish_project_close(keep_layout=False)
             raise
 
     @property
@@ -286,9 +285,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         """Every dialog of the new window goes through here (tests answer it)."""
         return dlg.exec()
 
-    def confirm_project_close(self) -> bool:
-        """Use the Mark save or discard confirmation before leaving the project."""
-        return self.mark_host is None or self.mark_host.confirm_leave(closing=True)
+    def prepare_project_close(self) -> Callable[[], None] | None:
+        """Ask how to handle edits, leaving them intact until the decision is applied."""
+        return (lambda: None) if self.mark_host is None else self.mark_host.prepare_leave(closing=True)
+
+    def capture_register_layout(self):
+        """Carry the active Register arrangement to a successor window."""
+        if self.workspace == "register":
+            return self.dockset.capture()
+        return None
 
     def closeEvent(self, event):  # noqa: N802 (Qt's name)
         """Confirm edits before ending the current window's work."""
@@ -297,7 +302,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
             def confirm():
                 nonlocal accepted
-                accepted = self.confirm_project_close()
+                accepted = self.mark_host.confirm_leave(closing=True)
 
             if not self.guard(confirm) or not accepted:
                 event.ignore()
@@ -305,15 +310,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.finish_project_close()
         super().closeEvent(event)
 
-    def finish_project_close(self) -> None:
+    def finish_project_close(self, *, keep_layout: bool = True) -> None:
         """Stop all workers, close the views, and release the open project."""
         if self.closed:
             return
         from cloudet.gui.common.workers import Worker
 
-        if self.workspace == "register" and getattr(self, "_layout_ready", False):
+        if keep_layout and self.workspace == "register" and self._layout_ready:
             self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
-        if self.workspace == "mark" and self.mark_host is not None:
+        if keep_layout and self.workspace == "mark" and self.mark_host is not None:
             self.mark_host.workspace_panel.save_current_layout()
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
