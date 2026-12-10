@@ -6,6 +6,7 @@ import numpy as np
 
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plane import fit_plane_lsq
+from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, shared_face_errors
@@ -38,26 +39,24 @@ def survey_photo_inputs(snapshot, photos, faces, settings, matches, markers):
         raise InvalidMeasurement("the photogrammetry solution is missing its photo points or frame")
     if snapshot.photo_cross is None and pose.scan_columns:
         raise InvalidMeasurement("the solution is missing its pose–photo covariance. Adjust again.")
-    linear = float(similarity.get("scale", 1.)) * np.asarray(similarity["rotation"])
-    translation = np.asarray(similarity["translation"])
-    named = {point.name: point for point in photos.points}
-    points = {name: linear @ point.xyz + translation for name, point in named.items()}
-    disabled = frozenset(name for name, point in named.items() if not point.use)
+    adjusted = resolve_adjusted_photogrammetry(photos, snapshot, similarity)
+    points = adjusted.coordinates()
+    disabled = frozenset(name for name, point in adjusted.points.items() if not point.observation.use)
     assigned = {name for face in faces for name in face.photo if name in points and name not in disabled}
-    observed = snapshot.photo_names
+    observed = adjusted.fitted_names
     names = (*observed, *sorted(assigned - set(observed)))
     columns = {name: 3 * index for index, name in enumerate(names)}
     covariance = np.zeros((3 * len(names), 3 * len(names)))
     cross = np.zeros((len(pose.covariance), len(covariance)))
     fitted_size = 3 * len(observed)
     if fitted_size:
-        covariance[:fitted_size, :fitted_size] = snapshot.photo_covariance
-        cross[:, :fitted_size] = snapshot.photo_cross
+        covariance[:fitted_size, :fitted_size] = adjusted.fitted_covariance
+        cross[:, :fitted_size] = adjusted.fitted_cross
     for name in names[len(observed):]:
         col = columns[name]
-        covariance[col:col + 3, col:col + 3] = photos.covariance_of(named[name], settings.photogrammetry_sigma_mm)
+        covariance[col:col + 3, col:col + 3] = photos.covariance_of(adjusted.points[name].observation, settings.photogrammetry_sigma_mm)
     shared = shared_face_errors(pose, covariance, cross, columns)
-    return PhotoMeasurements(points, linear, covariance, columns, disabled, matches, markers), shared
+    return PhotoMeasurements(points, adjusted.linear, covariance, columns, disabled, matches, markers), shared
 
 
 @dataclass(frozen=True)

@@ -67,6 +67,7 @@ __all__ = [
 ]
 
 
+from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.measure.face_observations import (
     FaceObservation,
     _pick_checks,
@@ -173,38 +174,35 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
         # covariance with the poses) the planes would leave out
         raise ValueError("photogrammetry planes need the registration in the photogrammetry frame (Adjust with the "
                          "reference: photogrammetry)")
-    M = float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], dtype=np.float64)
-    t = np.asarray(sim["translation"], dtype=np.float64)
     snapshot = snapshot if snapshot is not None else read_pose_snapshot(root)
-    names_used, cross, cov_used = snapshot.photo_names, snapshot.photo_cross, snapshot.photo_covariance
+    adjusted = resolve_adjusted_photogrammetry(pts, snapshot, sim)
+    linear = adjusted.linear
     scale = float(((reg.get("classes") or {}).get("photogrammetry") or {}).get("weight_scale") or 1.0)
     out, xc = {}, {}
     for alias, ps in wanted.items():
         names = [str(n) for n in ps.get("points") or []]
         P, C = [], np.zeros((3 * len(names), 3 * len(names)))
         for j, name in enumerate(names):
-            pt = pts.get(name)
-            if pt is None:
+            point = adjusted.points.get(name)
+            if point is None:
                 raise KeyError(f"faces.{alias}: no photogrammetry point {name!r}")
-            P.append(M @ np.asarray(pt.xyz, dtype=np.float64) + t)
-            if name in names_used:
-                i = names_used.index(name)
-                Cj = cov_used[3 * i:3 * i + 3, 3 * i:3 * i + 3]
-                for sid, c in pose.scan_columns.items():
-                    blk = cross[c:c + 6, 3 * i:3 * i + 3] @ M.T
+            P.append(point.placed_xyz)
+            if point.fitted is not None:
+                Cj = point.fitted.covariance
+                for sid, column in pose.scan_columns.items():
+                    blk = point.fitted.pose_cross[column:column + 6] @ linear.T
                     if np.any(blk):
                         xc[(sid, name)] = blk
-            else:  # not in the adjustment: as given, over the class's weight scale; independent of the poses
-                Cj = pts.covariance_of(pt) / scale
-            C[3 * j:3 * j + 3, 3 * j:3 * j + 3] = M @ Cj @ M.T
+            else:  # Use the adjustment's weighting for independent points outside its fit.
+                Cj = pts.covariance_of(point.observation) / scale
+            C[3 * j:3 * j + 3, 3 * j:3 * j + 3] = linear @ Cj @ linear.T
         from cloudet.measure.sticker_faces import outward_normal
 
         outward, source = outward_normal(root, names, pose.transforms), "stickers"
         if outward is None:  # not from the observations: from the detector's shape
             from cloudet.measure.sticker_faces import shape_outward
 
-            reg_pts = {p.name: M @ np.asarray(p.xyz, dtype=np.float64) + t for p in pts.points}
-            outward, source = shape_outward(names, reg_pts), "shape"
+            outward, source = shape_outward(names, adjusted.coordinates()), "shape"
         thickness = float(ps.get("thickness_mm", 0.285))
         thickness_sigma = float(ps.get("thickness_sigma_mm", 0.02))
         if outward is None and (thickness or thickness_sigma):
@@ -212,7 +210,7 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
                              "has no other face's stickers, so the side they stand out to is unknown: match them, "
                              "or leave the photogrammetry out")
         out[alias] = PhotoFace(tuple(names), np.asarray(P), C, thickness, thickness_sigma, outward, source)
-    note = ("photogrammetry planes: the poses' covariance with their points included" if cross is not None else
+    note = ("photogrammetry planes: the poses' covariance with their points included" if adjusted.fitted_cross is not None else
             "photogrammetry planes: this registration has no covariance of the poses with the points (adjust "
             "again): taken as independent")
     return out, xc, note
