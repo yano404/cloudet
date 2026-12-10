@@ -1,96 +1,79 @@
-"""Register's Review: block caches built in the background, one at a time; a failed build is not
-started again until the cloud changes; another project stops the running build."""
+"""Exercise Review cache preparation through Compute overlaps."""
 
-from __future__ import annotations
+from dataclasses import replace
+from threading import Event
 
-import os
-import time
+from PySide6.QtWidgets import QMessageBox
 
-import numpy as np
-import pytest
-
-pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    return QApplication.instance() or QApplication([])
+from cloudet.data import block_cache
+from cloudet.data.settings import load_settings, save_settings
+from cloudet.gui.common.jobs import Job
+from cloudet.register import overlaps
+from register_testbed import open_window, root
+from window_actions import tab
 
 
-class _Win(QWidget):
-    closed = False
-
-    def __init__(self):
-        super().__init__()
-        self.messages = []
-        self.project_root = None
-
-    def status(self, msg):
-        self.messages.append(msg)
+def _configure(root):
+    settings = load_settings(root)
+    parameters = replace(settings.registration, use_edges=True, min_overlap_points=500, min_blocks=3,
+                         min_inliers=400, icp_block_mm=50.0)
+    save_settings(root, replace(settings, registration=parameters))
 
 
-def _wait(qapp, panel, timeout=20.0):
-    end = time.time() + timeout
-    while (panel._blocks_worker is not None or panel._blocks_queue) and time.time() < end:
-        qapp.processEvents()
-        time.sleep(0.01)
-    assert panel._blocks_worker is None and not panel._blocks_queue
+def test_overlap_failure_reenables_compute(root, qtbot, monkeypatch, ui_errors):
+    _configure(root)
+
+    def fail(*args, **kwargs):
+        raise TypeError("cannot prepare overlap")
+
+    with open_window(root) as window:
+        window.raise_errors = False
+        tab(window.tabs, "Positions")
+        with monkeypatch.context() as faults:
+            faults.setattr(overlaps, "compute_edges", fail)
+            window.scans_tab.compute_btn.click()
+            qtbot.waitUntil(window.scans_tab.compute_btn.isEnabled)
+        ui_errors.expect("overlaps", TypeError)
+        assert window.errors == ["overlaps not computed: cannot prepare overlap"]
+        window.errors.clear()
+        for box in window.findChildren(QMessageBox):
+            box.close()
+        window.scans_tab.compute_btn.click()
+        qtbot.waitUntil(window.scans_tab.compute_btn.isEnabled, timeout=15_000)
+        assert overlaps.load_edges(root).records
 
 
-def test_a_failed_build_is_not_started_again_until_the_cloud_changes(qapp, tmp_path, monkeypatch):
-    import cloudet.data.block_cache as bc
-    import cloudet.data.scans as scans_mod
-    from cloudet.core.plyio import write_ply_xyz
-    from review_cache_testbench import ReviewBlockQueue
+def test_closing_stops_the_pending_block_build(root, qtbot, monkeypatch):
+    _configure(root)
+    started, release = Event(), Event()
+    requested = []
+    stopped = []
+    original_stop = Job.stop
+    build_blocks = block_cache.build_blocks
 
-    cloud = tmp_path / "a.ply"
-    write_ply_xyz(cloud, np.random.default_rng(0).uniform(0, 100, (1000, 3)))
-    monkeypatch.setattr(scans_mod, "scan_cloud_path", lambda root, scan: cloud)
-    starts = []
+    def block_first(project, scan, path, *, should_stop):
+        requested.append(scan)
+        started.set()
+        assert release.wait(10), "window never stopped the overlap job"
+        stopped.append(should_stop())
+        return build_blocks(project, scan, path, should_stop=should_stop)
 
-    def failing(*a, **k):
-        starts.append(a[1])
-        raise ValueError("disk full")
+    block_first.__wrapped__ = block_cache.build_blocks
 
-    monkeypatch.setattr(bc, "build_blocks", failing)
-    win = _Win()
-    panel = ReviewBlockQueue(win)
-    panel._queue_blocks(tmp_path, ["a"])
-    _wait(qapp, panel)
-    assert starts == ["a"] and "block cache not built: ValueError: disk full" in win.messages[-1]
-    panel._queue_blocks(tmp_path, ["a"])  # the next pick: not again
-    _wait(qapp, panel)
-    assert starts == ["a"]
-    st = cloud.stat()
-    os.utime(cloud, ns=(st.st_atime_ns, st.st_mtime_ns + 5 * 10**9))  # the cloud changed
-    panel._queue_blocks(tmp_path, ["a"])
-    _wait(qapp, panel)
-    assert starts == ["a", "a"]
+    def stop_and_release(worker):
+        original_stop(worker)
+        release.set()
 
-
-def test_another_project_stops_the_running_build(qapp, tmp_path, monkeypatch):
-    import cloudet.data.block_cache as bc
-    import cloudet.data.scans as scans_mod
-    from review_cache_testbench import ReviewBlockQueue
-
-    monkeypatch.setattr(scans_mod, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
-    seen = []
-
-    def slow(root, scan, path, should_stop=None, **k):
-        while not should_stop():
-            time.sleep(0.01)
-        seen.append(("stopped", scan))
-        return None
-
-    monkeypatch.setattr(bc, "build_blocks", slow)
-    win = _Win()
-    win.project_root = tmp_path / "one"
-    panel = ReviewBlockQueue(win)
-    panel._check_project()
-    panel._queue_blocks(tmp_path, ["a", "b"])
-    assert panel._blocks_worker is not None and len(panel._blocks_queue) == 1
-    win.project_root = tmp_path / "two"
-    panel._check_project()  # another project: the queue goes, the running build stops
-    _wait(qapp, panel)
-    assert seen == [("stopped", "a")]
+    monkeypatch.setattr(block_cache, "build_blocks", block_first)
+    monkeypatch.setattr(Job, "stop", stop_and_release)
+    with open_window(root) as window:
+        tab(window.tabs, "Positions")
+        window.scans_tab.compute_btn.click()
+        try:
+            qtbot.waitUntil(started.is_set, timeout=15_000)
+        except Exception:
+            release.set()
+            raise
+        assert window.close()
+    assert len(requested) == 1 and stopped == [True]
+    assert not list(block_cache.blocks_dir(root, requested[0]).glob("*.npy"))

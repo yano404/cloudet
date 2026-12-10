@@ -43,7 +43,7 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.messages import WindowActions, show_status
 from cloudet.gui.common.viewport import View3D
-from cloudet.ui.errors import UserError
+from cloudet.ui.errors import UserError, report_exception
 
 __all__ = ["NewWindow", "run"]
 
@@ -1027,57 +1027,60 @@ class NewWindow(QMainWindow):
                                                                    cancelled=cancelled), done,
                     inputs=self.project_state.request("compare", pair, key))
 
-    def start_job(self, name: str, fn, done, *, inputs=None) -> None:
-        """A job that may be asked again while it runs (a row chosen after another): the last one asked runs
-        after it; the result of one no longer wanted is still given to ``done`` (which checks it is wanted)."""
-        if name in self.jobs and self.jobs[name].isRunning():
-            self._queued[name] = (fn, done, inputs)
+    def start_job(self, name, calculate, done, *, inputs=None, on_finished=None):
+        """Run the latest request for each kind of work."""
+        if name in self.jobs:
+            self._queued[name] = calculate, done, inputs, on_finished
             return
-        self._queued.pop(name, None)
+        options = {"inputs": inputs}
+        if on_finished is not None:
+            options["on_finished"] = on_finished
+        self._start(name, calculate, done, **options)
 
-        def finished(res):
-            done(res)
-
-        self._start(name, fn, finished, inputs=inputs)
-
-    def _start(self, name: str, fn, done, *, inputs=None) -> None:
-        """``fn(cancelled)`` off the UI thread; ``done(result)`` on it (an error is said). Closing the window asks
-        it to stop and waits (closeEvent)."""
-        from cloudet.app2.jobs import Job
-
+    def _start(self, name, calculate, done, *, inputs=None, on_finished=None):
+        """Compute without widgets and apply only a current result on the UI thread."""
         if name in self.jobs and self.jobs[name].isRunning():
             raise UserError(f"{name} is running already")
         inputs = inputs if inputs is not None else self.project_state.request(name)
-        job = Job(fn, self)
+        from cloudet.app2.jobs import Job
+
+        job = Job(calculate, self)
         self.jobs[name] = job
 
         def finished():
             if self.jobs.get(name) is not job:
                 return
             del self.jobs[name]
-            queued = self._queued.pop(name, None)
-            if queued is not None and not self.closed:
-                task, show, request = queued
-                self.start_job(name, task, show, inputs=request)
-                return
-            if self.closed or not self.project_state.accepts(inputs):
-                return
-            if job.error is not None:
-                self.summary.sync_buttons()
-                if name == "precheck":
-                    self.summary.set_blocker(f"Pre-check failed: {job.error}")
-                    if self.precheck_result is not None:
-                        self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now",
-                                          current=False)
-                raise UserError(f"{name}: {job.error}") from job.error
             try:
-                done(job.result)
+                self._deliver_job(name, job, inputs, done)
             finally:
+                if on_finished is not None:
+                    on_finished()
                 self.summary.sync_buttons()
 
         job.finished.connect(lambda: self.finish_job(job, finished))
         job.start()
         self.summary.sync_buttons()
+
+    def _deliver_job(self, name, job, inputs, done):
+        if job.error is not None and not isinstance(job.error, (OSError, ValueError, MemoryError)):
+            report_exception(job.error, name)
+        queued = self._queued.pop(name, None)
+        if queued is not None and not self.closed:
+            calculate, show, request, on_finished = queued
+            self.start_job(name, calculate, show, inputs=request, on_finished=on_finished)
+            return
+        if self.closed or not self.project_state.accepts(inputs):
+            return
+        if job.error is None:
+            done(job.result)
+            return
+        if name == "precheck":
+            self.summary.set_blocker(f"Pre-check failed: {job.error}")
+            if self.precheck_result is not None:
+                self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now", current=False)
+        failure = "overlaps not computed" if name == "overlaps" else name
+        raise UserError(f"{failure}: {job.error}") from job.error
 
     def run_name(self) -> str:
         """The name of the solution Measure uses (the top row)."""

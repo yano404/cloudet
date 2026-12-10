@@ -104,7 +104,7 @@ class Positions:
 
     def refresh(self) -> None:
         """Read saved positions and overlaps and restore the selection."""
-        self.compute_btn.setEnabled(not self.win.read_only and self.worker is None)
+        self.sync_compute_button()
         for button in self.position_buttons:
             button.setEnabled(not self.win.read_only)
 
@@ -269,15 +269,14 @@ class Positions:
         self.win.refresh_from_disk(precheck=False)  # the settings as they are now
         root, params = Path(self.win.project_root), self.win.settings.registration
 
-        def compute(cancelled):
-            try:
-                return overlaps.compute_edges(root, params, cancelled=cancelled)
-            except (OSError, ValueError, RuntimeError) as error:
-                return error
-
         self.compute_btn.setEnabled(False)
         inputs = self.win.project_state.request("overlaps")
-        self.win.start_job("overlaps", compute, self._computed, inputs=inputs)
+        self.win.start_job("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
+                           self._computed, inputs=inputs, on_finished=self.sync_compute_button)
+
+    def sync_compute_button(self):
+        """Allow a new overlap calculation after any completion."""
+        self.compute_btn.setEnabled(not self.win.read_only and self.worker is None)
 
     @property
     def worker(self):
@@ -285,9 +284,6 @@ class Positions:
         return self.win.jobs.get("overlaps")
 
     def _computed(self, edges) -> None:
-        self.compute_btn.setEnabled(not self.win.read_only)
-        if isinstance(edges, Exception):
-            raise UserError(f"overlaps not computed: {edges}")
         self.refresh()
         self.win.status_now(f"Overlaps computed: {len(edges.records)} pairs — Pre-check runs again")
         self.win.run_precheck()
