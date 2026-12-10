@@ -73,7 +73,7 @@ class View3D(QWidget):
         self.scene = None
         self.selection = None
         self._build_plotter(layout)
-        self._default_camera = self.camera_state() if self.plotter is not None else None
+        self._default_camera = self.camera_state()
         self.colours = {}
         self.overlay_lines = []
         self.points = {}
@@ -136,8 +136,6 @@ class View3D(QWidget):
             self._start_mark_picker()
             self.scene.draw_overlay(())
             self._draw_mark()
-        else:
-            self.redraw()
         if workspace in self._cameras:
             self.restore_camera(self._cameras[workspace])
         elif workspace == "mark":
@@ -172,7 +170,9 @@ class View3D(QWidget):
         self.render()
 
     def camera_state(self):
-        """Capture the current viewpoint for a scan or workspace."""
+        """Capture the current viewpoint if the renderer is available."""
+        if self.plotter is None:
+            return None
         camera = self.plotter.camera
         return CameraState(tuple(map(tuple, self.plotter.camera_position)), camera.GetViewAngle(),
                            camera.GetParallelScale(), bool(camera.GetParallelProjection()), camera.clipping_range)
@@ -199,8 +199,9 @@ class View3D(QWidget):
 
     def reset_camera(self):
         """Fit the scene's current bounds."""
-        self.plotter.reset_camera(render=False)
-        self.render()
+        if self.plotter is not None:
+            self.plotter.reset_camera(render=False)
+            self.render()
 
     def render(self):
         """Request drawing, coalescing requests inside one view update."""
@@ -296,6 +297,9 @@ class View3D(QWidget):
         content = self.content or SceneContent()
         placed = content.transforms or self.registered()
         self.win.project_state.update(visible_scans=tuple(scan for scan in scan_ids if content.own_axes or scan in placed))
+        if self.scene is None:
+            self._set_caption()
+            return
         missing = tuple(scan for scan in self.scans_shown if scan not in self.points)
         if missing:
             settings = self.win.settings.view

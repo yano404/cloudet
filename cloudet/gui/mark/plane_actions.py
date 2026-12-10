@@ -67,7 +67,10 @@ class PlaneActions:
 
     def camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (camera_origin, unit direction toward ``world``)."""
-        camera = self.win.outer.view3d.camera_state().position
+        state = self.win.outer.view3d.camera_state()
+        if state is None:
+            raise UserError("3D view not available")
+        camera = state.position
         origin = np.asarray(camera[0], dtype=np.float64)
         world = np.asarray(world, dtype=np.float64)
         direction = world - origin

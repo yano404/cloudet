@@ -135,7 +135,8 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
     def set_workspace(self, workspace: str) -> None:
         """Show a workspace if the current page can be left."""
-        self.navigation.select(self.workspace, workspace)
+        with self.view3d.rendering_held():
+            self.navigation.select(self.workspace, workspace)
         self._update_workspace_menu(workspace=self.workspace)
 
     def _highlight_workspace(self, workspace):
@@ -212,13 +213,13 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         from cloudet.gui.mark.page import MarkPage
 
         page = MarkPage(self)
-        self.mark_page = page
         page.build()
-        self.mark_project_actions = page.scan_import.add_project_actions(self.project_menu)
         for name, dock in (("mark_browser", page.browser_dock), ("mark_face", page.uv_dock),
                            ("mark_markers", page.markers_dock)):
             self.dockset.attach(name, dock, workspace="mark", required=True)
             self.view_controls.add_dock(name, dock.windowTitle())
+        self.mark_project_actions = page.scan_import.add_project_actions(self.project_menu)
+        self.mark_page = page
 
     def _show_mark_path(self) -> None:
         sid = self.mark_page.state.open_scan or "<id>"

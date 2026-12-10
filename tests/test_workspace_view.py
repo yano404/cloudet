@@ -1,0 +1,94 @@
+"""The shared viewport and its unavailable-renderer behavior."""
+
+from test_newgui import _photo_project
+from test_newgui_mark_port import mark_window, qapp
+
+
+def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QLabel
+
+    from cloudet.data.store import load_group_doc
+    from cloudet.gui.common import viewport
+    from cloudet.gui.window import NewWindow
+
+    def unavailable(*args, **kwargs):
+        raise OSError("render context unavailable")
+
+    monkeypatch.setattr(viewport, "make_embedded_vtk_view", unavailable)
+    window = NewWindow(_photo_project(tmp_path))
+    window.raise_errors = True
+    window.show()
+    window.set_workspace("mark")
+    window.set_workspace("register")
+    window.set_workspace("mark")
+    page = window.mark_page
+    assert len(page.state.full_points)
+    assert all(dock.isVisible() for dock in (page.browser_dock, page.uv_dock, page.markers_dock))
+    assert any("3D view not available: render context unavailable" in label.text()
+               for label in window.view3d.findChildren(QLabel))
+    model = window.project_state.mark
+    circle = {"circle_index": 0, "name": "Sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
+              "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
+              "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
+    group_id = model.add_group([0, 1, 2], fit={"circles": [circle]})
+    try:
+        page.save_all_btn.click()
+        qtbot.waitUntil(lambda: not model.is_dirty(page.state.open_scan))
+        saved = load_group_doc(page.state.project_dir, group_id)
+        assert saved["fit"]["circles"][0]["name"] == "Sticker"
+    finally:
+        model.discard_all()
+        window.close()
+
+
+def test_switching_workspaces_restores_each_camera(mark_window):
+    view = mark_window.view3d
+    view.plotter.camera_position = [(200., 50., 130.), (10., 15., 5.), (0., 0., 1.)]
+    mark_camera = view.camera_state().position
+    mark_window.set_workspace("register")
+    view.plotter.camera_position = [(100., 200., 250.), (40., 40., 30.), (0., 0., 1.)]
+    register_camera = view.camera_state().position
+
+    mark_window.set_workspace("mark")
+    assert view.camera_state().position == mark_camera
+    mark_window.set_workspace("register")
+    assert view.camera_state().position == register_camera
+
+
+def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, monkeypatch):
+    from cloudet.gui.common.scene_content import SceneContent
+
+    window = mark_window
+    view = window.view3d
+    window.set_workspace("register")
+    view.show_focus(SceneContent(label="Previous selection"))
+    window.set_workspace("mark")
+    labels = []
+    draw = view.scene.draw
+
+    def record(data, overlay):
+        labels.append(data.content.label)
+        draw(data, overlay)
+
+    monkeypatch.setattr(view.scene, "draw", record)
+    window.set_workspace("register")
+
+    assert labels
+    assert "Previous selection" not in labels
+
+
+def test_returning_to_mark_restores_the_pick_callback(mark_window, monkeypatch):
+    window = mark_window
+    view = window.view3d
+    hits = []
+    monkeypatch.setattr(window.mark_page.groups_panel.planes, "pick_point", lambda point, _picker: hits.append(point))
+    window.set_workspace("register")
+    window.set_workspace("mark")
+    renderer = view.plotter.renderer
+    data = view.plotter.actors["base"].GetMapper().GetInput()
+    renderer.SetWorldPoint(*data.GetPoint(0), 1.)
+    renderer.WorldToDisplay()
+    x, y, _ = renderer.GetDisplayPoint()
+
+    assert view.plotter.iren.picker.Pick(x, y, 0., renderer)
+    assert len(hits) == 1

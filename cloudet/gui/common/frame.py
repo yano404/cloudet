@@ -122,6 +122,8 @@ class WorkspaceKeys:
 
     def add_view_keys(self, workspace, view, bindings):
         """Bind keys handled by the focused 3D view."""
+        if view is None:
+            return
         for key, action in bindings.items():
             view.add_key_event(key, lambda action=action: self.invoke(workspace, action))
 

@@ -258,8 +258,10 @@ class MarkScans:
         host.outer.status_now(f"Opening {sid} …", workspace="mark")
         previous = host.state.open_scan
         if previous is not None and previous != sid:
-            if host.state.view_frame is None and len(host.state.full_points) and host.outer.view3d.plotter is not None:
-                self._scan_cameras[previous] = host.outer.view3d.camera_state()
+            if host.state.view_frame is None and len(host.state.full_points):
+                camera = host.outer.view3d.camera_state()
+                if camera is not None:
+                    self._scan_cameras[previous] = camera
         cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
@@ -316,10 +318,11 @@ class MarkScans:
     def _restore_camera(self):
         host = self.win
         view = host.outer.view3d
-        if not len(host.state.full_points) or view.plotter is None:
+        camera = view.camera_state()
+        if not len(host.state.full_points) or camera is None:
             return
         if self._default_view_angle is None:
-            self._default_view_angle = view.camera_state().angle
+            self._default_view_angle = camera.angle
         saved = self._scan_cameras.get(host.state.open_scan)
         if saved is not None:
             view.restore_camera(saved)
