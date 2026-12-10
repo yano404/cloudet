@@ -2,8 +2,9 @@
 
 import numpy as np
 import pyvista as pv
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
+from cloudet.gui.common.render_surface import mount_render_view
 from cloudet.register.face_gap import SHOWN_POINTS, plane_step_um, shown_points, thin
 
 ZOOM_ELEVATION = (0.0, 30.0)  # Camera tilt limits above the local face (degrees).
@@ -13,15 +14,14 @@ ZOOM_START_ELEVATION = 12.0  # Initial camera tilt above the local face (degrees
 class ReviewZoom:
     """Own the local camera and render the selected cross sections."""
 
-    def __init__(self, parent, data, colour, point_size):
+    def __init__(self, data, colour, point_size):
         self.data = data
         self.colour = colour
         self.point_size = point_size
-        self.zoom = make_embedded_vtk_view(parent)
-        self.zoom.set_background("white")
-        self.zoom.setMinimumSize(200, 140)
-        self._zoom_style()
-        render_while_visible(self.zoom)
+        self.widget = QWidget()
+        layout = QVBoxLayout(self.widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.zoom = mount_render_view(self.widget, layout, self._configure_plotter, name="Review 3D")
         self._zoom_drawn = None
         self._section_position = None
         self._zoom_camera_set = False
@@ -36,13 +36,12 @@ class ReviewZoom:
         self._zoom_refit = True
         self.draw()
 
-    def _zoom_style(self) -> None:
-        """The zoomed view: parallel projection; the face's normal stays up on the screen; the mouse turns
-        it about the normal and tilts it between ZOOM_ELEVATION (0–30°)."""
-        z = self.zoom
-        z.enable_parallel_projection()
-        z.enable_terrain_style(mouse_wheel_zooms=True)
-        style = z.iren.interactor.GetInteractorStyle()
+    def _configure_plotter(self, plotter) -> None:
+        """Keep the face normal up and constrain the camera tilt."""
+        plotter.setMinimumSize(200, 140)
+        plotter.enable_parallel_projection()
+        plotter.enable_terrain_style(mouse_wheel_zooms=True)
+        style = plotter.iren.interactor.GetInteractorStyle()
         style.AddObserver("InteractionEvent", lambda *_: self._clamp_zoom_camera())
 
     def _clamp_zoom_camera(self) -> None:
@@ -145,7 +144,7 @@ class ReviewZoom:
 
     def update_sections(self):
         """Move the height-zero cross without re-uploading the displayed scan points."""
-        if self.data.face is not None and self._place_sections():
+        if self.zoom is not None and self.data.face is not None and self._place_sections():
             self.zoom.render()
 
     def _place_sections(self):

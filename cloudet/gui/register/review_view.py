@@ -19,14 +19,11 @@ class ReviewView:
         self.plots = ReviewPlots(self.data, colour,
                                  lambda u, v: guard(lambda: self.select_at(u, v)),
                                  lambda scan: guard(lambda: self.choose(scan)))
-        zoom_host = QWidget()
-        host_layout = QVBoxLayout(zoom_host)
-        host_layout.setContentsMargins(0, 0, 0, 0)
-        self.zoom_view = ReviewZoom(zoom_host, self.data, colour, point_size)
+        self.zoom_view = ReviewZoom(self.data, colour, point_size)
         self.zoom = self.zoom_view.zoom
-        host_layout.addWidget(self.zoom)
         self.controls = ReviewControls(self, self.plots, self.data, guard)
-        self._build_widget(zoom_host)
+        self.controls.zoom_settings.setEnabled(self.zoom is not None)
+        self._build_widget(self.zoom_view.widget)
         self.proj_plot = self.plots.proj_plot
         self.section_plot = self.plots.section_plot
         self.vsection_plot = self.plots.vsection_plot
@@ -94,6 +91,11 @@ class ReviewView:
         orientation = Qt.Vertical if side else Qt.Horizontal
         if self.body_split.orientation() != orientation:
             self.body_split.setOrientation(orientation)
+
+    def close(self):
+        """Release the local 3D canvas if it was created."""
+        if self.zoom is not None:
+            self.zoom.close()
 
     def dismiss_settings(self, *_):
         """Close the settings popups when the dock moves."""

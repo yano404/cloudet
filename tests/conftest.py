@@ -36,14 +36,14 @@ def keep_rendering_out_of_parallel_workers(monkeypatch):
     if "PYTEST_XDIST_WORKER" not in os.environ:
         return
     try:
-        from cloudet.gui.common import viewport
+        from cloudet.gui.common import render_surface
     except ImportError:
         return
 
     def refuse(*args, **kwargs):
         pytest.fail("Run tests that open a 3D view with the rendering mark in the serial pass", pytrace=False)
 
-    monkeypatch.setattr(viewport, "make_embedded_vtk_view", refuse)
+    monkeypatch.setattr(render_surface, "create_render_view", refuse)
 
 
 class UiErrors:

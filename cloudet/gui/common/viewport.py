@@ -17,7 +17,7 @@ from cloudet.data.settings import ViewSettings
 from .jobs import JobPurpose
 from .one_at_a_time import OneAtATime
 
-from .render_surface import make_embedded_vtk_view, render_while_visible
+from .render_surface import mount_render_view
 from .errors import report_exception
 from .scene import Scene, SceneData
 from .scene_content import CameraFit, SceneContent
@@ -82,30 +82,18 @@ class View3D(QWidget):
         self.worker = None
 
     def _build_plotter(self, layout):
-        try:
-            # Camera interaction and scene updates already request rendering.
-            self.plotter = make_embedded_vtk_view(self, auto_update=False)
-            render_while_visible(self.plotter)
-            layout.addWidget(self.plotter, 1)
-            self.plotter.set_background("white")
-            self._set_axes()
-            self.plotter.installEventFilter(self)
-            self.scene = Scene(self.plotter)
-            self.selection = MarkSelection(self.plotter, self._selection_target, self._click)
-        except Exception as error:
-            if not isinstance(error, (ImportError, OSError)):
-                report_exception(error, "Register 3D initialization")
-            if self.plotter is not None:
-                plotter, self.plotter = self.plotter, None
-                layout.removeWidget(plotter)
-                try:
-                    plotter.close()
-                except Exception as cleanup_error:
-                    report_exception(cleanup_error, "Register 3D cleanup")
-                finally:
-                    plotter.deleteLater()
+        # Camera interaction and scene updates already request rendering.
+        self.plotter = mount_render_view(self, layout, self._configure_plotter,
+                                         name="Main 3D", auto_update=False)
+        if self.plotter is None:
             self.axes = self.scene = self.selection = None
-            layout.addWidget(QLabel(f"3D view not available: {error}"), 1)
+
+    def _configure_plotter(self, plotter):
+        self.plotter = plotter
+        self._set_axes()
+        plotter.installEventFilter(self)
+        self.scene = Scene(plotter)
+        self.selection = MarkSelection(plotter, self._selection_target, self._click)
 
     def attach_mark_controls(self, widget, pick):
         """Use Mark's controls above the same canvas used by Register."""

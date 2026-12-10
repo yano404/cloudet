@@ -1,19 +1,21 @@
-"""Keep embedded VTK views from rendering when Qt has hidden their native surface."""
+"""Mount embedded VTK views with local error handling and visibility control."""
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QLabel
 
-__all__ = ["make_embedded_vtk_view", "render_while_visible"]
+from .errors import report_exception
+
+__all__ = ["create_render_view", "mount_render_view"]
 
 
-def make_embedded_vtk_view(parent, **options):
-    """An offscreen widget can move between docks without a native Qt window."""
-    from .qt_helpers import make_vtk_view
+def create_render_view(parent, **options):
+    """Create the VTK widget without a native Qt surface on offscreen platforms."""
+    from pyvistaqt import QtInteractor
 
     if QGuiApplication.platformName() not in ("offscreen", "minimal"):
-        return make_vtk_view(parent, **options)
+        return QtInteractor(parent, **options)
 
-    from pyvistaqt import QtInteractor
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
     class OffscreenView(QtInteractor):
@@ -70,5 +72,28 @@ class _RenderVisibility(QObject):
         return False
 
 
-def render_while_visible(plotter) -> None:
-    _RenderVisibility(plotter)
+def mount_render_view(parent, layout, configure, *, name, **options):
+    """Add the configured canvas, or explain locally why it could not be built."""
+    plotter = None
+    try:
+        plotter = create_render_view(parent, **options)
+        _RenderVisibility(plotter)
+        layout.addWidget(plotter, 1)
+        plotter.set_background("white")
+        configure(plotter)
+        return plotter
+    except Exception as error:
+        if not isinstance(error, (ImportError, OSError)):
+            report_exception(error, f"{name} initialization")
+        if plotter is not None:
+            layout.removeWidget(plotter)
+            try:
+                plotter.close()
+            except Exception as cleanup_error:
+                report_exception(cleanup_error, f"{name} cleanup")
+            finally:
+                plotter.deleteLater()
+        reason = QLabel(f"3D view not available: {error}")
+        reason.setWordWrap(True)
+        layout.addWidget(reason, 1)
+        return None

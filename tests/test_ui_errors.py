@@ -140,7 +140,7 @@ def test_a_refusal_is_still_a_value_error():
 def test_incomplete_viewport_releases_the_plotter(qtbot, monkeypatch, ui_errors):
     from PySide6.QtWidgets import QLabel, QWidget
 
-    from cloudet.gui.common import viewport
+    from cloudet.gui.common import render_surface, viewport
 
     class FailingPlotter(QWidget):
         released = False
@@ -153,12 +153,12 @@ def test_incomplete_viewport_releases_the_plotter(qtbot, monkeypatch, ui_errors)
             return super().close()
 
     plotter = FailingPlotter()
-    monkeypatch.setattr(viewport, "make_embedded_vtk_view", lambda *_args, **_kwargs: plotter)
-    monkeypatch.setattr(viewport, "render_while_visible", lambda _plotter: None)
+    monkeypatch.setattr(render_surface, "create_render_view", lambda *_args, **_kwargs: plotter)
+    monkeypatch.setattr(render_surface, "_RenderVisibility", lambda _plotter: None)
     view = viewport.View3D(None)
     qtbot.addWidget(view)
 
-    ui_errors.expect("Register 3D initialization", TypeError)
+    ui_errors.expect("Main 3D initialization", TypeError)
     assert plotter.released
     assert view.plotter is None
     assert any("3D view not available" in label.text() for label in view.findChildren(QLabel))

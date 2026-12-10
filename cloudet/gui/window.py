@@ -330,7 +330,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         if self.mark_page is not None:
             self.mark_page.finish_background()
         self.job_queue.close()
-        self.face_review.review.zoom.close()
+        self.face_review.review.close()
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()
         self.dockset.close_floating()

@@ -6,21 +6,23 @@ from test_newgui import _photo_project
 from test_newgui_mark_port import mark_window, qapp
 
 
-pytestmark = pytest.mark.rendering
-
-
 def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QLabel
 
     from cloudet.data.store import load_group_doc
-    from cloudet.gui.common import viewport
+    from cloudet.gui.common import render_surface
     from cloudet.gui.window import NewWindow
 
     def unavailable(*args, **kwargs):
         raise OSError("render context unavailable")
 
-    monkeypatch.setattr(viewport, "make_embedded_vtk_view", unavailable)
+    monkeypatch.setattr(render_surface, "create_render_view", unavailable)
     window = NewWindow(_photo_project(tmp_path))
+    review = window.face_review.review
+    assert review.zoom is None
+    assert review.proj_plot is not None
+    assert any("3D view not available: render context unavailable" in label.text()
+               for label in review.widget.findChildren(QLabel))
     window.raise_errors = True
     window.show()
     window.set_workspace("mark")
@@ -46,6 +48,7 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
         window.close()
 
 
+@pytest.mark.rendering
 def test_switching_workspaces_restores_each_camera(mark_window):
     view = mark_window.view3d
     view.plotter.camera_position = [(200., 50., 130.), (10., 15., 5.), (0., 0., 1.)]
@@ -60,6 +63,7 @@ def test_switching_workspaces_restores_each_camera(mark_window):
     assert view.camera_state().position == register_camera
 
 
+@pytest.mark.rendering
 def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, monkeypatch):
     from cloudet.gui.common.scene_content import SceneContent
 
@@ -82,6 +86,7 @@ def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, m
     assert "Previous selection" not in labels
 
 
+@pytest.mark.rendering
 def test_returning_to_mark_restores_the_pick_callback(mark_window, monkeypatch):
     window = mark_window
     view = window.view3d
