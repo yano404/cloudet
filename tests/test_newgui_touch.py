@@ -289,7 +289,8 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     host.tree.itemDoubleClicked.emit(scan_item, 0)
     _settle(qapp, w)
     assert host.open_scan == sid
-    host.groups_panel._ensure_grid()
+    host.groups_panel.schedule_grid_build()
+    _settle(qapp, w)
     help_text = host.settings_help_label.text()
     assert "Hover a setting for what it controls." in help_text and mark.s_radius.toolTip()
     for event in (QEvent.Enter, QEvent.FocusIn, QEvent.Leave, QEvent.FocusOut):

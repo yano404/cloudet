@@ -1,4 +1,4 @@
-"""New Face controls use the legacy map and editing paths."""
+"""The Face controls follow the displayed map and active edit."""
 
 from __future__ import annotations
 
@@ -28,15 +28,18 @@ def mark_window(window, qapp):
 
 
 def fitted_face(host, circles=()):
+    from PySide6.QtWidgets import QApplication
+
     plane = {"plane_index": 0, "normal": [1., 0., 0.], "d": -1000., "mad_sigma_mm": 0.01,
              "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
     gid = host.model.add_group(np.arange(1600), fit={"planes": [plane], "circles": list(circles)})
     host.model.select(gid, "plane", 0)
     host.uv_panel.run_pending_uv()
+    _wait(QApplication.instance(), lambda: host.uv_panel.has_current_map)
     return gid
 
 
-def test_display_gear_commits_bin_once(mark_window, qapp, monkeypatch):
+def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
@@ -45,28 +48,26 @@ def test_display_gear_commits_bin_once(mark_window, qapp, monkeypatch):
     face = host.uv_panel
     gear = face.display_settings
     sizes = []
-    apply = face._apply_uv_display_settings
+    def observe(message):
+        if message.startswith("display updated:"):
+            sizes.append((face.display_values().bin_mm, face.uv_range_spin.value()))
 
-    def apply_display():
-        sizes.append((face._uv_bin_mm_value(), face.uv_range_spin.value()))
-        apply()
-
-    monkeypatch.setattr(face, "_apply_uv_display_settings", apply_display)
+    host.statusBar().messageChanged.connect(observe)
     gear.click()
     assert gear.popup.isVisible()
     face.uv_bin_mm_spin.setValue(1.25)
     face.uv_bin_mm_spin.setValue(2.0)
     face.uv_range_spin.setValue(800)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: len(sizes) == 1)
     assert sizes == [(0.5, 800)]
-    assert tuple(face._uv_img.getLevels()) == (-800, 800)
+    assert host.face_map_data["uv"]["vlim_mm"] == 0.8
     QTest.keyClick(face.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: len(sizes) == 2)
     assert sizes[-1] == (2.0, 800) and len(sizes) == 2
     face.uv_bin_mm_spin.setValue(2.75)
     face.uv_bin_mm_spin.setValue(3.0)
     QTest.mouseClick(gear.popup, Qt.LeftButton, pos=QPoint(-4, -4))
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: len(sizes) == 3)
     assert not gear.popup.isVisible() and sizes[-1] == (3.0, 800) and len(sizes) == 3
     gear.click()
     gear.click()
@@ -77,8 +78,8 @@ def test_display_gear_commits_bin_once(mark_window, qapp, monkeypatch):
 def map_pos(panel, u, v):
     from PySide6.QtCore import QPointF
 
-    view = panel.win._uv_plot.getViewBox()
-    return panel._uv_glw.mapFromScene(view.mapViewToScene(QPointF(u, v)))
+    view = panel.map_plot.getViewBox()
+    return panel.plot_widget.mapFromScene(view.mapViewToScene(QPointF(u, v)))
 
 
 def drag_region(panel, start, end):
@@ -86,7 +87,7 @@ def drag_region(panel, start, end):
     from PySide6.QtGui import QMouseEvent
     from PySide6.QtWidgets import QApplication
 
-    viewport = panel._uv_glw.viewport()
+    viewport = panel.plot_widget.viewport()
     a, b = map_pos(panel, *start), map_pos(panel, *end)
     for kind, point, button, pressed in (
         (QEvent.MouseButtonPress, a, Qt.LeftButton, Qt.LeftButton),
@@ -99,7 +100,7 @@ def drag_region(panel, start, end):
         QApplication.sendEvent(viewport, event)
 
 
-def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatch):
+def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QLineEdit
@@ -126,14 +127,20 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
     table.selectRow(high)
     assert (host._tree_focus, host._active_circle_index) == ("circle", 1)
     marker = next(m for m in table.markers if m.index == 0)
-    QTest.mouseClick(face._uv_glw.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    QTest.mouseClick(face.plot_widget.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
     assert host._active_circle_index == 0 and table.highlight.isVisible()
     assert table.item(table.currentRow(), 1).text() == "Low"
 
     calls = []
-    monkeypatch.setattr(face, "_fit_marker_at_click", lambda u, v: calls.append((u, v)))
+
+    def observe_fit(u, v):
+        calls.append((u, v))
+        yield lambda: None
+
+    monkeypatch.setattr(face.edits, "fit_clicked_marker", observe_fit)
     face.uv_fit_circle_btn.click()
-    QTest.mouseClick(face._uv_glw.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    QTest.mouseClick(face.plot_widget.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    qtbot.waitUntil(lambda: not host.background_operation_pending())
     assert len(calls) == 1 and not face.uv_fit_circle_btn.isChecked()
 
     scan_rows = host.scans_panel._mk_rows[0]
@@ -150,7 +157,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, monkeypatc
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 
-def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp):
+def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp, qtbot):
     host = mark_window.mark_host
     # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
     points = host.full_points.copy()
@@ -168,12 +175,12 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     region_buttons = (face.fit_region_btn, face.uv_refit_btn, face.uv_clear_rect_btn)
     undo = face.uv_clear_refit_btn
     assert all(button.isVisible() and not button.isEnabled() for button in (*region_buttons, undo))
-    assert face.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
+    assert face.controls.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
     drag_region(face, (-40, -40), (40, 40))
     assert all(button.isVisible() and button.isEnabled() for button in region_buttons)
-    assert not undo.isEnabled() and face.region_hint.text().endswith(" points")
+    assert not undo.isEnabled() and face.controls.region_hint.text().endswith(" points")
     face.uv_refit_btn.click()
-    face.run_pending_uv()
+    qtbot.waitUntil(lambda: not host.background_operation_pending())
     assert host_plane_indices(face) == [0, 1]
     assert table.rowCount() == 0
     face.uv_clear_rect_btn.click()
@@ -181,9 +188,9 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     assert undo.isVisible() and undo.isEnabled()
     undo.click()
     assert host_plane_indices(face) == [0]
-    face.run_pending_uv()
+    qtbot.waitUntil(lambda: face.has_current_map)
     assert table.rowCount() == 4
-    assert face._uv_rect is None and undo.isVisible() and not undo.isEnabled()
+    assert face.region_bounds is None and undo.isVisible() and not undo.isEnabled()
 
 
 def host_plane_indices(face):
@@ -264,23 +271,23 @@ def test_mark_3d_gear_applies_only_point_sizes(mark_window, qapp):
 
 
 def test_view_sectors_keep_the_map_directions_and_match_fit_occupancy():
-    from cloudet.app2.face_markers import _direction_counts
+    from cloudet.mark.marker_views import direction_counts
     from cloudet.core.circular_feature import _occupancy
 
     distance, angle = np.meshgrid([0.65, 0.75, 0.85, 0.95], np.deg2rad(np.arange(-172.5, 180, 15)))
     # A gap toward negative u is missing on the left of both the map and the drawing.
     keep = np.cos(angle) > 0
-    counts = _direction_counts(distance[keep], angle[keep], 0.6, 1.0)
+    counts = direction_counts(distance[keep], angle[keep], 0.6, 1.0)
     assert counts == (0,) * 6 + (4,) * 12 + (0,) * 6
     assert sum(counts) / 96 == _occupancy(distance[keep], angle[keep], 0.6, 1.0)
 
 
-def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_window, qapp, monkeypatch):
+def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_window, qapp, qtbot, monkeypatch):
     from threading import Event
 
     from PySide6.QtCore import Qt
 
-    from cloudet.app2 import face_markers
+    from cloudet.gui.mark import face_markers
 
     host = mark_window.mark_host
     table = host.uv_panel.face_markers
@@ -313,6 +320,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
         assert "Calculating marker views …" in messages
         host.model.select(second, "plane", 0)
         put_marker(second, "SECOND")
+        qtbot.waitUntil(lambda: host.uv_panel.has_current_map and table.rowCount() == 1)
         assert table.item(0, 1).text() == "SECOND"
         assert table.item(0, 0).data(Qt.UserRole) is None
         release[0].set()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDockWidget, QGridLayout, QHBoxLayout,
+    QAbstractItemView, QButtonGroup, QCheckBox, QDockWidget, QGridLayout, QHBoxLayout,
     QLabel, QPushButton, QTabWidget, QTreeWidget, QVBoxLayout, QWidget,
 )
 
@@ -20,15 +20,12 @@ class Browser:
 
     use_wait_cursor = False
     project_label = None
-    fit_kind_label = None
-    fit_kind_cb = None
     multiplane_cb = None
     autofit_cb = None
     snap_front_cb = None
 
-    def __init__(self, win, *, on_grid_cache_read=None, save_pending_export=None, operations=None, scan_accent=None):
+    def __init__(self, win, *, on_grid_cache_read=None, save_pending_export=None, scan_accent=None):
         self.win = win
-        self.operations = operations
         self.cloud = CloudAccess(win, self, on_grid_cache_read)
         self.groups = GroupTree(win, scan_accent)
         self.planes = PlaneActions(win, self, self.cloud, save_pending_export)
@@ -60,10 +57,6 @@ class Browser:
     def save_all_groups(self):
         """Save the edited groups and refresh their exported stickers."""
         self.planes.save_all_groups()
-
-    def run_steps(self, steps):
-        """Submit an operation driven by background results."""
-        self.planes.run_steps(steps)
 
     def selected_group_ids(self):
         """Read the identifiers of the selected groups."""
@@ -97,9 +90,9 @@ class Browser:
         """Ask the user for a project folder."""
         self.cloud.browse_project()
 
-    def load_cloud(self, *, ensure_grid=None, prepared=None):
+    def load_cloud(self, *, prepared=None):
         """Open the selected point cloud and publish its display."""
-        self.cloud.load_cloud(ensure_grid=ensure_grid, prepared=prepared)
+        self.cloud.load_cloud(prepared=prepared)
 
     def source_cloud_path(self):
         """Return the path of the selected point cloud."""
@@ -120,9 +113,6 @@ class Browser:
     def finish_background(self):
         """Wait for outstanding cloud work before closing."""
         self.cloud.finish_background()
-
-    def _ensure_grid(self):
-        return self.cloud.ensure_grid()
 
     def reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
@@ -270,16 +260,6 @@ class Browser:
         )
         pick_layout.addWidget(self.multiplane_cb)
 
-        if self.operations is None:
-            fit_kind_row = QHBoxLayout()
-            self.fit_kind_label = QLabel("Fit kind")
-            fit_kind_row.addWidget(self.fit_kind_label)
-            self.fit_kind_cb = QComboBox()
-            self.fit_kind_cb.addItem("plane", "plane")
-            self.fit_kind_cb.setToolTip("Pick and fit planar faces.")
-            fit_kind_row.addWidget(self.fit_kind_cb, stretch=1)
-            pick_layout.addLayout(fit_kind_row)
-
         self.snap_front_cb = QCheckBox("Pick nearer surface")
         self.snap_front_cb.setChecked(True)
         self.snap_front_cb.setToolTip(
@@ -294,7 +274,7 @@ class Browser:
 
     def show_measure_pick(self, measure: bool) -> None:
         """Show Mark-specific plane fit options only in Mark."""
-        for control in (self.fit_kind_label, self.fit_kind_cb, self.multiplane_cb, self.autofit_cb, self.snap_front_cb):
+        for control in (self.multiplane_cb, self.autofit_cb, self.snap_front_cb):
             if control is not None:
                 control.setVisible(not measure)
 

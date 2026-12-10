@@ -81,6 +81,11 @@ class EntityAux:
 
 class EditStateMixin(WindowState):
 
+    @staticmethod
+    def face_entity_key(plane):
+        """The geometry key of a fitted plane, independent of its name."""
+        return entity_signature(plane)
+
     def _init_edit_state(self, repository, *, phase: str | None = None) -> None:
         """Start a fresh model (new project). Old edits are gone."""
         unsub = self._model_unsub
@@ -180,6 +185,10 @@ class EditStateMixin(WindowState):
     def edit_entity(self, gid: int, kind: str, index: int, **changes) -> None:
         """Change the fields of a fitted entity through the edit model."""
         self._set_entity(gid, kind, index, **changes)
+
+    def append_entity(self, gid: int, kind: str, entry: dict) -> int:
+        """Append a fitted entity and return its assigned index."""
+        return self._append_entity(gid, kind, entry)
 
     def remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
         """Remove fitted entities and return the records that were removed."""

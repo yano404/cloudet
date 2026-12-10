@@ -16,7 +16,7 @@ from cloudet.core.plane import mad_sigma
 from cloudet.core.residual_maps import residual_uv_map
 from cloudet.data.schema import plane_from_json
 
-__all__ = ["plane_uv_data", "residual_hist_from_r"]
+__all__ = ["face_samples", "plane_uv_data", "residual_hist_from_r"]
 
 
 def residual_hist_from_r(r: np.ndarray, *, threshold_mm: float, mad_mm: float | None = None) -> dict | None:
@@ -88,4 +88,27 @@ def plane_uv_data(
         "uv_local_idx": _local_idx(len(pts), mask),
         "residual_hist": residual_hist_from_r(uv["r"], threshold_mm=float(vlim_mm),
                                               mad_mm=float(plane_entry["mad_sigma_mm"])),
+    }
+
+
+def face_samples(points, entry, local, basis, bin_mm, backend):
+    """Project the map points onto the plane's existing axes for a region edit."""
+    selected = np.asarray(points[local], dtype=np.float64)
+    plane = plane_from_json(entry)
+    if basis is not None and basis.get("basis") == "minrect":
+        center = np.asarray(basis["center"], dtype=np.float64)
+        u = (selected - center) @ np.asarray(basis["u"], dtype=np.float64)
+        v = (selected - center) @ np.asarray(basis["v"], dtype=np.float64)
+        residuals = plane.signed_distances(selected)
+    else:
+        projected = residual_uv_map(
+            selected, plane, mask=None, bin_size_mm=bin_mm, return_points=True, compute_backend=backend,
+        )
+        u, v, residuals = projected["u"], projected["v"], projected["r"]
+    return {
+        "u": np.asarray(u, dtype=np.float32),
+        "v": np.asarray(v, dtype=np.float32),
+        "r": np.asarray(residuals, dtype=np.float32),
+        "local_idx": np.asarray(local, dtype=np.int32),
+        "basis": "minrect",
     }

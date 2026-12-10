@@ -16,7 +16,7 @@ flip together, so the offset used by registration is the same either way.
 from __future__ import annotations
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -39,36 +39,56 @@ from cloudet.gui.mark.detection_review import marker_review
 from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
 from cloudet.mark.stickers import is_marker_circle
-from cloudet.ui.errors import UserError
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.mark.entity_labels import circle_label, plane_label
-__all__ = ["CircularFeaturePanel", "feature_quality_text", "sigma_text"]
+__all__ = ["MarkerTools", "feature_quality_text", "sigma_text"]
 
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
 
 
-class CircularFeaturePanel:
+@dataclass(frozen=True, eq=False)
+class _DetectedFace:
+    scan: str
+    group: int
+    plane: int
+    geometry: str
+    points: np.ndarray
+    indices: np.ndarray
+    params: object
+    diameter: float
+
+
+class MarkerTools:
     """Circular-feature controls inside the Residuals SELECTION card (shared Φ)."""
 
     _feat_candidates: tuple = ()
     _feat_overlay_items: tuple = ()
     _feat_side: int | None = None
     # (scan, group id, plane index) the candidates were found on
-    _feat_target: tuple | None = None
+    _feat_target: _DetectedFace | None = None
     feat_detect_btn = None
     feat_height_spin = None
 
-    def __init__(self, win, execute_steps=None):
+    def __init__(self, win, execute_steps=None, refresh_markers=None):
         self.execute_steps = execute_steps
+        self.refresh_markers = refresh_markers
         self.win = win  # the main window: shared state and services
 
-    def build_feature_controls(self, lay, *, fit_marker_btn) -> None:
-        """Append step-h and the marker buttons to the SELECTION card layout.
+    def build_feature_controls(self, layout, *, fit_marker_btn):
+        """Place the controls in the standalone map form."""
+        height, detect = self.build_controls()
+        fields = QHBoxLayout()
+        fields.addWidget(QLabel("step h (mm)"))
+        fields.addWidget(height, stretch=1)
+        layout.addLayout(fields)
+        buttons = QHBoxLayout()
+        buttons.addWidget(fit_marker_btn)
+        buttons.addWidget(detect)
+        layout.addLayout(buttons)
 
-        ``fit_marker_btn`` (Fit marker, owned by the u–v panel)
-        sits first in the button row, next to Detect on face.
-        """
-        row = QHBoxLayout()
-        row.addWidget(QLabel("step h (mm)"))
+    def build_controls(self):
+        """Return the Detect button and its step height editor."""
         self.feat_height_spin = QDoubleSpinBox()
         self.feat_height_spin.setRange(-50.0, 50.0)
         self.feat_height_spin.setDecimals(3)
@@ -78,11 +98,6 @@ class CircularFeaturePanel:
             "(settings.json [features] height_mm)."
         )
         self.feat_height_spin.valueChanged.connect(self._on_feature_height_changed)
-        row.addWidget(self.feat_height_spin, stretch=1)
-        lay.addLayout(row)
-
-        row2 = QHBoxLayout()
-        row2.addWidget(fit_marker_btn)
         self.feat_detect_btn = QPushButton("Detect on face")
         self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(
@@ -91,18 +106,13 @@ class CircularFeaturePanel:
             "Fit marker does."
         )
         self.feat_detect_btn.clicked.connect(lambda: self.win.guard(self._detect_features))
-        row2.addWidget(self.feat_detect_btn)
-        lay.addLayout(row2)
 
         self._feat_candidates: list[CircularFeatureFit] = []
         self._feat_highlight: int | None = None
         self._feat_overlay_items: list = []
         self._feat_review: QDialog | None = None
         self.sync_feature_controls()
-
-    # ------------------------------------------------------------------
-    # settings / state
-    # ------------------------------------------------------------------
+        return self.feat_height_spin, self.feat_detect_btn
 
     def sync_feature_controls(self) -> None:
         if self.feat_height_spin is None:
@@ -115,6 +125,8 @@ class CircularFeaturePanel:
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
         self.win.set_settings_dirty(True)
+        if self.refresh_markers is not None:
+            self.refresh_markers()
 
     def sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
@@ -176,13 +188,15 @@ class CircularFeaturePanel:
             circle["center"] for circle in (g.get("fit") or {}).get("circles") or ()
             if int(circle.get("support_plane_index", -1)) == plane_index
         )
+        source = _DetectedFace(self.win.open_scan, g["id"], plane_index, self.win.face_entity_key(p),
+                               cloud, indices, params, diam)
         found, side = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
         if not found:
             self.win.status(f"no circular features found on {g['name']}/{plane_label(p)}")
             return
         self._feat_candidates = list(found)
         self._feat_side = side
-        self._feat_target = (self.win.open_scan, g["id"], int(p.get("plane_index", 0)))
+        self._feat_target = source
         self.draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
         self.win.status(
@@ -196,6 +210,7 @@ class CircularFeaturePanel:
         self._close_feature_review()
         dialog = marker_review(self.win, self._feat_candidates, self._highlight_candidate,
                                self._accept_feature_review)
+        follow_button_colours(dialog)
         dialog.finished.connect(lambda: self._on_feature_review_closed(dialog))
         self._feat_review = dialog
         dialog.show()
@@ -232,14 +247,14 @@ class CircularFeaturePanel:
     def _candidates_target(self) -> tuple[dict, dict]:
         """The group and plane the candidates were found on (not the active
         ones: the user may have selected another face meanwhile)."""
-        sid, gid, plane_index = self._feat_target
-        g = self.win.get_group(gid) if sid == self.win.open_scan else None
-        p = None if g is None else next(
-            (x for x in (g.get("fit") or {}).get("planes") or [] if int(x.get("plane_index", 0)) == plane_index), None
-        )
-        if p is None or len(g.get("indices", [])) == 0 or self.win.full_points.size == 0:
+        source = self._feat_target
+        group = self.win.get_group(source.group) if source.scan == self.win.open_scan else None
+        plane = self.win.uv_panel.find_plane(group, source.plane)
+        if (plane is None or self.win.face_entity_key(plane) != source.geometry
+                or self.win.full_points is not source.points or group["indices"] is not source.indices
+                or self._feature_params() != source.params or self._feature_diameter() != source.diameter):
             raise UserError("the face these candidates were found on has changed; detect again")
-        return g, p
+        return group, plane
 
     def _accept_feature_candidates(self, fits: list[CircularFeatureFit]) -> None:
         run_steps(self._acceptance_steps(fits), lambda compute: compute())
@@ -349,10 +364,10 @@ class CircularFeaturePanel:
                     e["name"] = gone[0][1].get("name")
                     e["name_auto"] = bool(gone[0][1].get("name_auto"))
                     for og, oc, _d in gone:
-                        self.win._remove_entities(og["id"], "circle", [int(oc["circle_index"])])
+                        self.win.remove_entities(og["id"], "circle", [int(oc["circle_index"])])
                 else:
                     e["name"], e["name_auto"] = self._next_feature_name(), True
-                index = self.win._append_entity(g["id"], "circle", e)
+                index = self.win.append_entity(g["id"], "circle", e)
                 stored.append({**e, "circle_index": index})
             if stored:
                 self.win.model.select(g["id"], "circle", stored[-1]["circle_index"])
@@ -365,18 +380,18 @@ class CircularFeaturePanel:
     def remove_feature_overlay(self) -> None:
         for it in self._feat_overlay_items:
             try:
-                self.win._uv_plot.removeItem(it)
+                self.win.face_map_plot.removeItem(it)
             except Exception:
                 pass
         self._feat_overlay_items = []
 
     def draw_feature_overlay(self) -> None:
-        if self.win._uv_plot is None:
+        if self.win.face_map_plot is None:
             return
         import pyqtgraph as pg
 
         self.remove_feature_overlay()
-        view = self.win._uv_view
+        view = self.win.face_map_data
         if view is None or view.get("kind") != "plane":
             return
         g = self.win.active_group()
@@ -391,12 +406,12 @@ class CircularFeaturePanel:
 
         def ring(cu, cv, r, pen, label=None, color="#1f7a1f"):
             curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen)
-            self.win._uv_plot.addItem(curve)
+            self.win.face_map_plot.addItem(curve)
             self._feat_overlay_items.append(curve)
             if label:
                 txt = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
                 txt.setPos(cu, cv + r)
-                self.win._uv_plot.addItem(txt)
+                self.win.face_map_plot.addItem(txt)
                 self._feat_overlay_items.append(txt)
 
         for c in (g.get("fit") or {}).get("circles") or []:
@@ -413,6 +428,11 @@ class CircularFeaturePanel:
                 circle_label(c),
                 color,
             )
+        source = self._feat_target
+        if source is None or (source.scan, source.group, source.plane) != (
+            self.win.open_scan, g["id"], int(p.get("plane_index", 0)),
+        ):
+            return
         for i, f in enumerate(self._feat_candidates):
             hi = i == self._feat_highlight
             color = "#c0187a" if f.ok else "#7a7a7a"

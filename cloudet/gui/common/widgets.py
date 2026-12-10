@@ -186,59 +186,63 @@ QToolTip {
 """
 
 
+class SectionCard(QFrame):
+    """A titled card whose contents may be folded by its heading."""
+
+    def __init__(self, heading: str, *, expanded: bool = True, header_extra: QWidget | None = None):
+        super().__init__()
+        self.setObjectName("card")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setSpacing(6)
+
+        self._heading = QToolButton(self)
+        self._heading.setObjectName("sectionTitle")
+        self._heading.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self._heading.setText(heading)
+        self._heading.setCheckable(True)
+        self._heading.setChecked(expanded)
+        self._heading.setAutoRaise(True)
+        self._heading.setCursor(Qt.PointingHandCursor)
+        self._heading.setToolTip("Click to expand or collapse this section.")
+
+        self._body = QWidget(self)
+        self.body_layout = QVBoxLayout(self._body)
+        self.body_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_layout.setSpacing(6)
+        self._heading.toggled.connect(self._show_body)
+        self._show_body(expanded)
+
+        if header_extra is None:
+            outer.addWidget(self._heading)
+        else:
+            header = QHBoxLayout()
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(6)
+            header.addWidget(self._heading, stretch=1)
+            header.addWidget(header_extra)
+            outer.addLayout(header)
+        outer.addWidget(self._body)
+
+    def set_title(self, heading: str) -> None:
+        """Change the title without affecting the open or closed state."""
+        self._heading.setText(heading)
+
+    def _show_body(self, expanded: bool) -> None:
+        self._body.setVisible(expanded)
+        self._heading.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.setMaximumHeight(16777215 if expanded else self._heading.sizeHint().height() + 20)
+
+
 def make_collapsible_card(
     heading: str,
     *,
     expanded: bool = True,
     header_extra: QWidget | None = None,
-) -> tuple[QFrame, QVBoxLayout]:
-    """Card with a clickable title that shows or hides the body."""
-    card = QFrame()
-    card.setObjectName("card")
-    outer = QVBoxLayout(card)
-    outer.setContentsMargins(10, 8, 10, 8)
-    outer.setSpacing(6)
-
-    toggle = QToolButton(card)
-    toggle.setObjectName("sectionTitle")
-    toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-    toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
-    toggle.setText(heading)
-    toggle.setCheckable(True)
-    toggle.setChecked(expanded)
-    toggle.setAutoRaise(True)
-    toggle.setCursor(Qt.PointingHandCursor)
-    toggle.setToolTip("Click to expand or collapse this section.")
-    card._section_toggle = toggle  # noqa: SLF001 — callers update the heading
-
-    body = QWidget(card)
-    body_lay = QVBoxLayout(body)
-    body_lay.setContentsMargins(0, 0, 0, 0)
-    body_lay.setSpacing(6)
-    body.setVisible(expanded)
-
-    def _on_toggled(checked: bool, *, t=toggle, b=body, c=card) -> None:
-        b.setVisible(checked)
-        t.setArrowType(Qt.DownArrow if checked else Qt.RightArrow)
-        if checked:
-            c.setMaximumHeight(16777215)
-        else:
-            c.setMaximumHeight(t.sizeHint().height() + 20)
-
-    toggle.toggled.connect(_on_toggled)
-    if not expanded:
-        card.setMaximumHeight(toggle.sizeHint().height() + 20)
-    if header_extra is None:
-        outer.addWidget(toggle)
-    else:
-        hdr = QHBoxLayout()
-        hdr.setContentsMargins(0, 0, 0, 0)
-        hdr.setSpacing(6)
-        hdr.addWidget(toggle, stretch=1)
-        hdr.addWidget(header_extra)
-        outer.addLayout(hdr)
-    outer.addWidget(body)
-    return card, body_lay
+) -> tuple[SectionCard, QVBoxLayout]:
+    """Create a titled card and return its layout for content."""
+    card = SectionCard(heading, expanded=expanded, header_extra=header_extra)
+    return card, card.body_layout
 
 
 def group_color(gid: int) -> np.ndarray:

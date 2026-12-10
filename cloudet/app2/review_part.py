@@ -11,7 +11,7 @@ import numpy as np
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
 
-from cloudet.app2.plot_settings import PlotSettings
+from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.ui.review_panel import ReviewPanel
 
 __all__ = ["EmbeddedReview"]

@@ -1,5 +1,7 @@
 """Detection, manual fitting and editing on the Mark Face dock."""
 
+from threading import Event
+
 import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
@@ -142,11 +144,26 @@ def test_accept_uses_only_checked_candidates(face):
                for center in MARKER_CENTRES_MM) < 0.05
 
 
-def test_fits_a_circle_at_the_selected_region(face):
+def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
+    dialog, table = open_candidates(face)
+    table.item(0, 0).setCheckState(Qt.Checked)
+    group = face.active_group()
+    plane, = group["fit"]["planes"]
+    refitted = {**plane, "d": plane["d"] + 0.02}
+    face.model.update_group(group["id"], fit={**group["fit"], "planes": [refitted]})
+
+    button(dialog, "Accept checked").click()
+
+    qtbot.waitUntil(lambda: "detect again" in face.statusBar().currentMessage())
+    assert not marker_circles(face)
+
+
+def test_fits_a_circle_at_the_selected_region(face, qtbot):
     """MK-028"""
     center = MARKER_CENTRES_MM[0]
     select_region(face, center)
     face.uv_panel.fit_region_btn.click()
+    qtbot.waitUntil(lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
     assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
@@ -174,18 +191,20 @@ def test_fit_marker_uses_the_clicked_location(face):
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
 
 
-def test_region_fit_adds_a_second_plane(face):
+def test_region_fit_adds_a_second_plane(face, qtbot):
     """MK-030"""
     select_region(face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
+    qtbot.waitUntil(lambda: not face.background_operation_pending())
     assert [plane["plane_index"] for plane in face.active_group()["fit"]["planes"]] == [0, 1]
 
 
-def test_undo_removes_the_plane_added_from_a_region(face):
+def test_undo_removes_the_plane_added_from_a_region(face, qtbot):
     """MK-020"""
     original, = face.active_group()["fit"]["planes"]
     select_region(face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
+    qtbot.waitUntil(lambda: not face.background_operation_pending())
     assert face.uv_panel.uv_clear_refit_btn.isEnabled()
     face.uv_panel.uv_clear_refit_btn.click()
     restored, = face.active_group()["fit"]["planes"]
@@ -209,10 +228,11 @@ def test_modified_drag_enables_face_region_controls(face):
     assert face.uv_panel.uv_clear_rect_btn.isEnabled()
 
 
-def test_region_excludes_the_other_sticker(face):
+def test_region_excludes_the_other_sticker(face, qtbot):
     """MK-046"""
     select_region(face, MARKER_CENTRES_MM[1])
     face.uv_panel.fit_region_btn.click()
+    qtbot.waitUntil(lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
     assert circle["center"][0] > 0
     assert circle["center"][1] > 0
@@ -274,3 +294,26 @@ def test_display_gear_applies_the_new_bin_on_commit(face):
     assert face.face_map_data["uv"]["bin_mm"] == before
     QTest.keyClick(panel.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
     wait_for_result(lambda: face.face_map_data["uv"]["bin_mm"] == pytest.approx(1.75))
+
+
+def test_map_display_applies_after_an_ongoing_edit(face, qtbot):
+    release = Event()
+    started = Event()
+
+    def calculate():
+        started.set()
+        if not release.wait(10):
+            raise TimeoutError("test did not release the edit")
+
+    def operation():
+        yield calculate
+
+    face.run_mark_operation(operation())
+    try:
+        qtbot.waitUntil(started.is_set)
+        face.uv_panel.uv_range_spin.setValue(850)
+        assert face.face_map_data["uv"]["vlim_mm"] != 0.85
+    finally:
+        release.set()
+
+    qtbot.waitUntil(lambda: face.face_map_data["uv"]["vlim_mm"] == pytest.approx(0.85))

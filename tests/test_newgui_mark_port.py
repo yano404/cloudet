@@ -39,7 +39,7 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QPushButton
 
-    from cloudet.ui.scans_panel import MARKER_COLUMNS
+    from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 
     host = mark_window.mark_host
     scans = host.scans_panel
@@ -49,8 +49,8 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     assert host.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
     assert host.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
     assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == list(MARKER_COLUMNS)
-    assert {b.text() for b in dock.findChildren(QPushButton)} >= {
-        "Refresh", "Enter markers…", "Measure marker points", "Export markers…",
+    assert {b.text() for b in dock.findChildren(QPushButton) if b.isVisibleTo(dock)} == {
+        "Refresh", "Measure marker points", "Export markers…", "Warnings…",
     }
 
     def visible_scans():
@@ -464,12 +464,14 @@ def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_windo
     host = mark_window.mark_host
     stubs = ("reduction_panel", "measure_panel", "review_panel", "faces_panel", "registration_panel",
              "across_scans_panel", "register_browser_panel", "residuals_panel")
-    panels = ("settings_panel", "render_panel", "frame_panel", "uv_panel", "feature_panel",
+    panels = ("render_panel", "frame_panel",
               "scans_panel", "workspace_panel", "app_common", "edit_state")
     ui = Path(ui_package.__file__).parent
     browser = ui.parent / "gui" / "mark"
     sources = [ui / f"{module}.py" for module in panels]
-    sources.extend(browser / f"{module}.py" for module in ("browser", "cloud_access", "group_tree", "plane_actions"))
+    sources.extend(browser / f"{module}.py" for module in (
+        "browser", "cloud_access", "group_tree", "plane_actions", "settings_panel", "face", "marker_tools",
+    ))
     missing = []
     for location in sources:
         source = ast.parse(location.read_text(encoding="utf-8"))

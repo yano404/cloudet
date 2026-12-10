@@ -33,15 +33,22 @@ class OpenCloud:
 def read_cloud_for_browser(source: Path, cache: Path, configuration: tuple, pick_radius: float) -> OpenCloud:
     """Read the cloud, its display and its cached index before showing the scan."""
     points = read_ply_xyz(source)
-    voxel, limit, backend = configuration
-    options = dict(voxel_size=voxel, max_points=limit, backend=backend)
-    display = load_display_xyz(cache, len(points), source, **options)
-    if display is None:
-        display = display_xyz(points, voxel, limit, backend=backend)
-        save_display_xyz(cache, display, source, len(points), **options)
+    display = display_cloud(points, source, cache, configuration)
     cell = VoxelHashGrid.cell_size_for_radius(pick_radius)
     grid = load_voxel_grid(cache, points, source, cell)
     return OpenCloud(points, display, configuration, grid)
+
+
+def display_cloud(points, source, cache: Path, configuration: tuple):
+    """Load matching display points or prepare them without holding the window."""
+    voxel, limit, backend = configuration
+    options = dict(voxel_size=voxel, max_points=limit, backend=backend)
+    display = load_display_xyz(cache, len(points), source, **options) if source else None
+    if display is None:
+        display = display_xyz(points, voxel, limit, backend=backend)
+        if source:
+            save_display_xyz(cache, display, source, len(points), **options)
+    return display
 
 
 class _GridJob:
@@ -71,10 +78,9 @@ class _GridWorker(Worker):
 
     built = Signal(object, object, bool, object)  # job, grid, cache hit, error
 
-    def __init__(self, job: _GridJob, *, background_cache: bool, parent=None):
+    def __init__(self, job: _GridJob, parent=None):
         super().__init__(parent)
         self.job = job
-        self.background_cache = background_cache
 
     def stop(self) -> None:
         """A build is one call and cannot be stopped; its result is dropped."""
@@ -83,7 +89,7 @@ class _GridWorker(Worker):
         job = self.job
         try:
             grid = None
-            if self.background_cache and job.source:
+            if job.source:
                 grid = load_voxel_grid(job.cache, job.points, job.source, job.cell)
             if grid is not None:
                 self.built.emit(job, grid, True, None)
@@ -93,8 +99,7 @@ class _GridWorker(Worker):
             report_exception(error, "spatial index")
             self.built.emit(job, None, False, error)
             return
-        if self.background_cache:
-            _save_index(job, grid)
+        _save_index(job, grid)
         self.built.emit(job, grid, False, None)
 
 
@@ -116,7 +121,6 @@ class CloudAccess(QObject):
         self.on_grid_cache_read = on_grid_cache_read
         self._grid_jobs = OneAtATime(self._start_grid_thread)
         self._grid_thread = None
-        self._grid_error = ""
         self._grid_results: dict[_GridJob, Future] = {}
 
     def has_pick_index(self) -> bool:
@@ -208,7 +212,7 @@ class CloudAccess(QObject):
         if path:
             self.win.set_cloud_source(path)
 
-    def load_cloud(self, *, ensure_grid: bool | None = None, prepared: OpenCloud | Exception | None = None):
+    def load_cloud(self, *, prepared: OpenCloud | Exception | None = None):
         path = self.win.cloud_edit_path.strip()
         if not path:
             raise UserError("no cloud file selected (Browse...)")
@@ -242,9 +246,6 @@ class CloudAccess(QObject):
 
         self.win.after_view_sync(loaded)
         self.win.sync_action_states()
-        # the pick index is built on the first P (switching scans is mostly for viewing)
-        if ensure_grid:
-            self.ensure_grid()
 
     def source_cloud_path(self) -> str:
         return str(
@@ -276,19 +277,6 @@ class CloudAccess(QObject):
     def _grid_ready(self, job: _GridJob) -> bool:
         return self.win.grid is not None and self.win.grid.cell_size == job.cell
 
-    def _grid_from_cache(self, job: _GridJob) -> bool:
-        if self.on_grid_cache_read is not None:
-            self.on_grid_cache_read()
-        source = self.source_cloud_path()
-        if not source:
-            return False
-        cached = load_voxel_grid(self.win.scans_panel.scan_cache_dir(), job.points, source, job.cell)
-        if cached is None:
-            return False
-        self.win.attach_to_cloud(job.points, grid=cached)
-        self.win.status("spatial index ready (cached)")
-        return True
-
     def schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
         if len(self.win.full_points) == 0:
@@ -296,9 +284,7 @@ class CloudAccess(QObject):
         job = self._grid_job()
         if self._grid_ready(job):
             return
-        if self.view.operations is None and self._grid_from_cache(job):
-            return
-        if self.view.operations is not None and self.on_grid_cache_read is not None:
+        if self.on_grid_cache_read is not None:
             self.on_grid_cache_read()
         self.win.status(
             f"building spatial index in background "
@@ -315,7 +301,7 @@ class CloudAccess(QObject):
         return outcome
 
     def _start_grid_thread(self, job: _GridJob) -> None:
-        worker = _GridWorker(job, background_cache=self.view.operations is not None, parent=self.win)
+        worker = _GridWorker(job, self.win)
         worker.built.connect(self._on_grid_built, Qt.QueuedConnection)
         worker.finished.connect(worker.deleteLater)
         self._grid_thread = worker
@@ -329,15 +315,12 @@ class CloudAccess(QObject):
             outcome.cancel()
             return
         if error is not None:
-            self._grid_error = f"{type(error).__name__}: {error}"
-            self.win.status(f"spatial index failed: {self._grid_error}")
+            self.win.status(f"spatial index failed: {type(error).__name__}: {error}")
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
         if job != self._grid_job() or not self.win.attach_to_cloud(job.points, grid=grid):
             outcome.cancel()
             return  # built for a cloud that is no longer open
-        if self.view.operations is None and not cached:
-            _save_index(job, grid)
         self.win.status("spatial index ready (cached)" if cached else "spatial index ready")
         outcome.set_result(grid)
 
@@ -346,8 +329,6 @@ class CloudAccess(QObject):
         job = self._grid_job()
         if self._grid_ready(job):
             return self.win.grid
-        if self.view.operations is None:
-            return self.ensure_grid()
         if self.on_grid_cache_read is not None and job not in self._grid_results:
             self.on_grid_cache_read()
         outcome = self._request_grid(job)
@@ -355,32 +336,6 @@ class CloudAccess(QObject):
             f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ..."
         )
         return (yield outcome)
-
-    def ensure_grid(self) -> VoxelHashGrid:
-        """The spatial index of the open cloud, waiting for (or starting) its build."""
-        if len(self.win.full_points) == 0:
-            raise UserError("no cloud loaded")
-        job = self._grid_job()
-        if self._grid_ready(job) or self._grid_from_cache(job):
-            return self.win.grid
-        self._grid_error = ""
-        self._request_grid(job)
-        self.win.status(
-            f"building spatial index ({len(job.points):,} pts, "
-            f"cell={job.cell:.1f} mm) — please wait ..."
-        )
-        while not self._grid_ready(job) and self._grid_jobs.running is not None:
-            self.win.pump()  # the comparison dispatcher delivers the result here
-            thread = self._grid_thread
-            if thread is not None:
-                thread.wait(50)
-        if not self._grid_ready(job):
-            raise RuntimeError(f"spatial index failed: {self._grid_error or 'cancelled'}")
-        return self.win.grid
-
-    # ------------------------------------------------------------------
-    # rendering
-    # ------------------------------------------------------------------
 
     def prepare_display_points(self) -> np.ndarray:
         if self.win.base_display_xyz is not None:

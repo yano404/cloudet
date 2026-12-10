@@ -35,7 +35,7 @@ from cloudet.ui.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.ui.edit_state import entity_signature
 from cloudet.gui.mark.entity_labels import plane_id_token, plane_label
 from cloudet.mark.face_maps import plane_uv_data, residual_hist_from_r
-from cloudet.ui.uv_plot import UVSelectViewBox, rdbu_r_colormap
+from cloudet.gui.mark.uv_plot import UVSelectViewBox, rdbu_r_colormap
 from cloudet.gui.common.widgets import UI_STYLE, make_collapsible_card
 
 

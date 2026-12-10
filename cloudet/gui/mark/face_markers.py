@@ -8,29 +8,29 @@ from math import hypot, isfinite
 from weakref import ref
 
 import numpy as np
-from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPainterPath
+from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSignalBlocker, QSize, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QLabel, QMenu, QMessageBox, QSizePolicy,
-    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QMenu, QMessageBox, QSizePolicy,
+    QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
 
-from cloudet.app2.button_colours import follow_button_colours
-from cloudet.app2.jobs import Job
-from cloudet.core.circular_feature import FaceCloud, FeatureFrame, fit_ring_plane
+from cloudet.gui.common.button_colours import follow_button_colours
+from cloudet.gui.common.jobs import Job
+from cloudet.gui.common.errors import report_exception
+from cloudet.core.circular_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
-from cloudet.ui.feature_panel import sigma_text
-from cloudet.ui.one_at_a_time import OneAtATime
+from cloudet.gui.mark.marker_quality import sigma_text
+from cloudet.gui.mark.marker_view_glyphs import MarkerViewDelegate, SECTOR_DEGREES
+from cloudet.mark.marker_views import MarkerLocation, SECTOR_COUNT, measure_marker_views
+from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.mark.entity_labels import circle_label
 
-__all__ = ["FaceMarkers", "FaceViewLegend"]
+__all__ = ["FaceMarkers"]
 
 _SIGMA_NOTE = ("Centre spread from point noise only. Values below 10 µm cannot be resolved. "
                "Excludes bias from uneven rim visibility (about 0.2 mm). An outlier indicator, not a weight.")
-_ANGLES = 24
-_RADII = 4
-_SECTOR_DEGREES = 360 // _ANGLES
 _NAME_COLUMN = 1
 _DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
 _READING_VIEWS = "Calculating marker views …"
@@ -41,46 +41,6 @@ _VIEW_EXPLANATION = (
     "A darker sector has points in more of its four radial cells.\n"
     "Click to sort by least visible first, by sticker edge then surrounding face."
 )
-_LEGEND_BANDS = ((0,) * 6 + (2,) * 4 + (4,) * 14, (4,) * _ANGLES)
-
-
-def _direction_counts(distance, angle, inner, outer):
-    """The fit's occupancy grid, reduced to the occupied radii in each direction."""
-    keep = (distance >= inner) & (distance < outer)
-    sectors = np.floor((angle[keep] + np.pi) / (2 * np.pi / _ANGLES)).astype(np.int64) % _ANGLES
-    radii = np.clip(((distance[keep] - inner) / (outer - inner) * _RADII).astype(np.int64), 0, _RADII - 1)
-    cells = np.bincount(sectors * _RADII + radii, minlength=_ANGLES * _RADII)
-    return tuple(map(int, np.count_nonzero(cells.reshape(_ANGLES, _RADII), axis=1)))
-
-
-def _marker_view(cloud, marker, params):
-    radius = marker.radius
-    center = np.array([marker.u, marker.v])
-    ring_inner = params.ring_inner_ratio * radius
-    ring_outer = params.ring_outer_ratio * radius
-    points = cloud.near(center, ring_outer)
-    u, v = (points[:, :2] - center).T
-    distance = np.hypot(u, v)
-    angle = np.arctan2(v, u)
-    ring = _direction_counts(distance, angle, ring_inner, ring_outer)
-    datum = fit_ring_plane(points, center, ring_inner, ring_outer)
-    if datum is None:
-        return (0,) * _ANGLES, ring
-
-    a, b, c = datum[0]
-    height = points[:, 2] - (a * points[:, 0] + b * points[:, 1] + c)
-    inner = params.band_inner_ratio * radius
-    threshold = params.height_mm
-    if marker.up is not None:
-        side = 1 if np.dot(marker.up, cloud.frame.normal) >= 0 else -1
-        feature = side * np.sign(threshold if threshold else 1) * height > abs(threshold)
-        return _direction_counts(distance[feature], angle[feature], inner, radius), ring
-
-    # Older rim fits may lack a signed feature normal. Compare both face sides.
-    positive = height > abs(threshold)
-    negative = height < -abs(threshold)
-    counts = [_direction_counts(distance[mask], angle[mask], inner, radius) for mask in (positive, negative)]
-    return max(counts, key=sum), ring
 
 
 @dataclass(frozen=True)
@@ -99,7 +59,7 @@ class _Marker:
 
     @property
     def geometry(self):
-        return self.index, self.u, self.v, self.radius, self.up
+        return MarkerLocation(self.index, self.u, self.v, self.radius, self.up)
 
 
 @dataclass(frozen=True)
@@ -113,15 +73,10 @@ class _ViewRequest:
 
 
 def _compute_views(request, cancelled):
-    if cancelled():
-        return {}
-    cloud = FaceCloud(request.points[request.indices], request.frame, request.params.slab_mm)
-    result = {}
-    for marker in request.markers:
-        if cancelled():
-            break
-        result[marker.index] = _marker_view(cloud, marker, request.params)
-    return result
+    return measure_marker_views(
+        request.points, request.indices, request.frame, request.params,
+        tuple(marker.geometry for marker in request.markers), cancelled,
+    )
 
 
 class _SortCell(QTableWidgetItem):
@@ -133,56 +88,6 @@ class _SortCell(QTableWidgetItem):
         return self.key < other.key if isinstance(other, _SortCell) else super().__lt__(other)
 
 
-class _ViewDelegate(QStyledItemDelegate):
-    def paint(self, painter, option, index):
-        self.initStyleOption(option, index)
-        style = option.widget.style()
-        style.drawControl(QStyle.CE_ItemViewItem, option, painter, option.widget)
-        bands = index.data(Qt.UserRole)
-        if bands is None:
-            return
-        _paint_view(painter, QRectF(option.rect), bands)
-
-
-def _paint_view(painter, rect, bands):
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.translate(rect.center())
-    scale = min(rect.width(), rect.height()) / 4.6
-    painter.scale(scale, scale)
-    for counts, inner, outer, color in zip(bands, (0.6, 1.3), (1.0, 2.1), ("#205f9e", "#4e5660")):
-        inner_box = QRectF(-inner, -inner, 2 * inner, 2 * inner)
-        outer_box = QRectF(-outer, -outer, 2 * outer, 2 * outer)
-        for sector, count in enumerate(counts):
-            # Qt angles run CCW from right, with positive v pointing up as in the map.
-            start = -180 + sector * _SECTOR_DEGREES
-            path = QPainterPath()
-            path.arcMoveTo(outer_box, start)
-            path.arcTo(outer_box, start, _SECTOR_DEGREES)
-            path.arcTo(inner_box, start + _SECTOR_DEGREES, -_SECTOR_DEGREES)
-            path.closeSubpath()
-            fill = QColor(color)
-            fill.setAlpha(25 + 55 * count)
-            painter.fillPath(path, fill)
-    painter.restore()
-
-
-class FaceViewLegend(QLabel):
-    """Show the same rings as the table alongside their labels."""
-
-    def __init__(self):
-        super().__init__("inner: sticker edge · outer: face around · filled: points seen")
-        self.setStyleSheet("font-size: 11px; color: palette(text);")
-        self.setContentsMargins(24, 0, 0, 0)
-        self.setMinimumHeight(20)
-
-    def paintEvent(self, event):  # noqa: N802 (Qt)
-        super().paintEvent(event)
-        with QPainter(self) as painter:
-            _paint_view(painter, QRectF(0, (self.height() - 20) / 2, 20, 20), _LEGEND_BANDS)
-
-
 class _NameDelegate(QStyledItemDelegate):
     def setEditorData(self, editor, index):  # noqa: N802 (Qt)
         editor.setText(index.data(Qt.UserRole + 1))
@@ -192,6 +97,11 @@ class _NameDelegate(QStyledItemDelegate):
 
 
 class FaceMarkers(QTableWidget):
+    """Show the markers of the active map and follow its selection."""
+
+    _delete_requested = Signal(object)
+    _rename_requested = Signal(object, int, str)
+
     def __init__(self, panel):
         super().__init__(0, 4)
         self.panel = panel
@@ -218,11 +128,14 @@ class FaceMarkers(QTableWidget):
         header.setSectionResizeMode(_NAME_COLUMN, QHeaderView.Stretch)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.setItemDelegateForColumn(0, _ViewDelegate(self))
+        self.setItemDelegateForColumn(0, MarkerViewDelegate(self))
         self.setItemDelegateForColumn(_NAME_COLUMN, _NameDelegate(self))
         self.setSortingEnabled(True)
         self.sortByColumn(_NAME_COLUMN, Qt.AscendingOrder)
         self.itemSelectionChanged.connect(self._select_row)
+        # Editing can rebuild the table, so let the delegate finish using its row first.
+        self._rename_requested.connect(self._rename_current, Qt.QueuedConnection)
+        self._delete_requested.connect(self._delete_selected, Qt.QueuedConnection)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self._resize_to_rows()
@@ -374,7 +287,7 @@ class FaceMarkers(QTableWidget):
             name.setData(Qt.UserRole + 1, marker.name)
             name.setToolTip(f"{marker.name}\nSave as {marker.export}" if marker.export else marker.name)
             pos = _SortCell(f"{marker.u:.1f}, {marker.v:.1f}", (marker.u, marker.v))
-            view = _SortCell("", (_ANGLES + 1, _ANGLES + 1))
+            view = _SortCell("", (SECTOR_COUNT + 1, SECTOR_COUNT + 1))
             view.setFlags(view.flags() & ~Qt.ItemIsEditable)
             self.setItem(row, 0, view)
             status = QTableWidgetItem("Warning" if marker.warnings else "OK")
@@ -429,6 +342,7 @@ class FaceMarkers(QTableWidget):
                     self.host.status("Marker views cancelled")
                 return
             if worker.error is not None:
+                report_exception(worker.error, "marker views")
                 self.host.status(f"error: marker view could not be calculated: {worker.error}")
                 return
             self._view_cache[request.key] = worker.result
@@ -463,8 +377,8 @@ class FaceMarkers(QTableWidget):
             return "—" if value is None else f"{value:.0%}"
 
         sigma = sigma_text(marker.sigma)
-        return (f"Visible marker rim · {rim * _SECTOR_DEGREES}°\n"
-                f"Visible surrounding face · {ring * _SECTOR_DEGREES}°\n"
+        return (f"Visible marker rim · {rim * SECTOR_DEGREES}°\n"
+                f"Visible surrounding face · {ring * SECTOR_DEGREES}°\n"
                 f"Fit feature coverage · {coverage(marker.feature_coverage)}\n"
                 f"Fit ring coverage · {coverage(marker.ring_coverage)}\n"
                 f"Center σ · {sigma + ' µm' if sigma else '—'}\n{_SIGMA_NOTE}")
@@ -503,7 +417,7 @@ class FaceMarkers(QTableWidget):
         menu = QMenu(self.host.outer)
         delete = menu.addAction("Delete marker")
         face = self.face
-        delete.triggered.connect(lambda: QTimer.singleShot(0, self, lambda: self._delete_selected(face)))
+        delete.triggered.connect(lambda: self._delete_requested.emit(face))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(event.globalPos())
         event.accept()
@@ -551,10 +465,10 @@ class FaceMarkers(QTableWidget):
         return True
 
     def rename(self, index, text):
-        face = self.face
+        """Apply name changes after the editor returns control to the table."""
+        self._rename_requested.emit(self.face, index, text)
 
-        def rename_current():
-            if self.face == face and face is not None and not self.host.closed:
-                self.host.guard(lambda: self.host.groups_panel.rename_circle(text, face[1], index), busy=False)
-
-        QTimer.singleShot(0, self, rename_current)
+    @Slot(object, int, str)
+    def _rename_current(self, face, index, text):
+        if self.face == face and face is not None and not self.host.closed:
+            self.host.guard(lambda: self.host.groups_panel.rename_circle(text, face[1], index), busy=False)

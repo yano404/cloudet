@@ -736,7 +736,7 @@ def test_a_rim_fit_without_an_independent_centre_is_said():
 def test_a_rim_fit_without_an_independent_centre_is_shown_as_such():
     """The tree text shows the missing values as —."""
     pytest.importorskip("PySide6")
-    from cloudet.ui.feature_panel import feature_quality_text
+    from cloudet.gui.mark.marker_tools import feature_quality_text
 
     c = _rim_fit_without_an_independent_centre()
     assert "mis —" in feature_quality_text(c) and "cov —/—" in feature_quality_text(c)

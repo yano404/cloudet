@@ -353,6 +353,16 @@ class WindowState:
     _uv_view: Any = None
     _n_displayed: int = 0
 
+    @property
+    def face_map_plot(self):
+        """The plot used to show circular marker overlays."""
+        return self._uv_plot
+
+    @property
+    def face_map_data(self):
+        """The current residual map used by marker controls."""
+        return self._uv_view
+
     # -- widgets (None until built) -----------------------------------------
     plotter = None
     tree = None

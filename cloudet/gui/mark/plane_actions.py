@@ -13,7 +13,6 @@ from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.core.plane import mad_sigma
 from cloudet.gui.common.coordinates import to_survey_point, to_view_points
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.workers import run_steps
 from cloudet.mark.plane_fitting import fit_group_planes
 from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_group_plane
 
@@ -95,7 +94,7 @@ class PlaneActions:
         self.win.guard(lambda: self._start_pick_at(world))
 
     def _start_pick_at(self, world: np.ndarray):
-        self.run_steps(self._pick_steps(world))
+        self.win.run_mark_operation(self._pick_steps(world))
 
     def _pick_steps(self, world: np.ndarray):
         """Snap a new Pick to the frontmost surface on the current view ray."""
@@ -126,7 +125,7 @@ class PlaneActions:
                 f"already at the {'nearest' if delta < 0 else 'farthest'} surface ({count} candidates)"
             )
         self._pick_ray = replace(ray, selected_index=selected)
-        self.run_steps(self._extract_at_current_layer(replacing=True))
+        self.win.run_mark_operation(self._extract_at_current_layer(replacing=True))
 
     def _extract_at_current_layer(self, *, replacing: bool, wall_t0: float | None = None):
         flow_t0 = wall_t0 if wall_t0 is not None else time.perf_counter()
@@ -167,7 +166,7 @@ class PlaneActions:
                          pick_detail=pick_detail, flow_t0=flow_t0)
 
     def _after_pick(self, group_id: int, plane, *, action: str, depth_tag: str, pick_s: float, depth_s,
-                    pick_detail: dict, flow_t0: float, autofit_note: str = "") -> None:
+                    pick_detail: dict, flow_t0: float) -> None:
         """After a pick stored group ``gid``: its coarse spread in the status line, then the fit
         (Auto-fit on) or the pick alone in fit.log, and what came out in the status line."""
         group = self.win.get_group(group_id)
@@ -186,10 +185,10 @@ class PlaneActions:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
             self.win.log_fit_timing(timing, kind="pick")
-            self.win.status(autofit_note.format(coarse=coarse_msg) if autofit_note else (
+            self.win.status(
                 f"{coarse_msg}  |  pick {pick_s:.2f}s"
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
-                + f" = {timing['wall_s']:.2f}s  |  fit.log"))
+                + f" = {timing['wall_s']:.2f}s  |  fit.log")
             return
         self.win.status(f"{coarse_msg} → fitting {len(group['indices']):,} pts ({compute}) ...")
         timing = yield from self._fit_group_steps(group, log=False)
@@ -237,13 +236,6 @@ class PlaneActions:
             action = f"added {self.win.get_group(gid)['name']} with {len(indices):,} points"
         return gid, action
 
-    def run_steps(self, steps):
-        """Start a Mark operation or run it using the comparison window's dispatcher."""
-        if self.view.operations is not None:
-            self.view.operations.start(steps)
-            return
-        run_steps(steps, self.win.compute_with_pump)
-
     def _fit_group_steps(self, group, *, log: bool = True):
         started = time.perf_counter()
         cloud = self.win.full_points
@@ -258,10 +250,7 @@ class PlaneActions:
         )
         fitted = time.perf_counter()
         for entry in fit["planes"]:
-            if self.view.operations is None:
-                self.win.uv_panel.ensure_uv(group, entry, "plane")
-            else:
-                yield from self.win.uv_panel.uv_steps(group, entry, "plane")
+            yield from self.win.uv_panel.uv_steps(group, entry, "plane")
         with self.win.model.transaction():
             model = self.win.model
             model.update_group(model_group.id, fit=fit)
@@ -292,7 +281,7 @@ class PlaneActions:
         if self.win.workspace == "measure":
             self.win.faces_panel.fit_selected()
             return
-        self.run_steps(self._fit_active_steps())
+        self.win.run_mark_operation(self._fit_active_steps())
 
     def _fit_active_steps(self):
         g = self.win.active_group()
@@ -318,7 +307,7 @@ class PlaneActions:
         self.win.sync_action_states()
 
     def fit_all(self):
-        self.run_steps(self._fit_all_steps())
+        self.win.run_mark_operation(self._fit_all_steps())
 
     def _fit_all_steps(self):
         totals: list[dict] = []
@@ -359,7 +348,7 @@ class PlaneActions:
             return
         if self.win.model is None or self.win.model.open_sid is None:
             raise UserError("open a scan first")
-        self.run_steps(self._save_steps())
+        self.win.run_mark_operation(self._save_steps())
 
     def _save_steps(self):
         yield from self._fit_unfitted_groups()

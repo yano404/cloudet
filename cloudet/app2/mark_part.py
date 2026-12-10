@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 from pathlib import Path
-import os
 from uuid import uuid4
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QFont, QGuiApplication, QShortcut
+from PySide6.QtGui import QGuiApplication, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QDockWidget, QGridLayout, QLabel, QMainWindow, QMenuBar, QMessageBox,
-    QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget,
+    QDockWidget, QMainWindow, QMenuBar, QMessageBox,
+    QPushButton, QTreeWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.data.files import project_writer
 from cloudet.app2 import docks
-from cloudet.app2.button_colours import follow_button_colours
-from cloudet.app2.mark_display import MarkDisplay
-from cloudet.app2.mark_face import MarkFace, MarkFeatures
+from cloudet.gui.common.button_colours import follow_button_colours
+from cloudet.gui.mark.settings_panel import MarkSettings
+from cloudet.gui.mark.face import Face
+from cloudet.gui.mark.face_layout import FacePane
+from cloudet.gui.mark.marker_tools import MarkerTools
+from cloudet.gui.mark.marker_measurements import measure_points
 from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
 from cloudet.gui.mark.operations import MarkInputs, MarkOperations
 from cloudet.core.array_backend import set_default_backend
@@ -37,7 +39,7 @@ from cloudet.ui.errors import UserError
 from cloudet.ui.frame_panel import FramePanel
 from cloudet.gui.mark.browser import Browser
 from cloudet.ui.render_panel import RenderPanel
-from cloudet.ui.scans_panel import MARKER_COLUMNS, MultiScanPanel
+from cloudet.ui.scans_panel import MultiScanPanel
 from cloudet.ui.workspace import WORKSPACE_INFO, WS_MARK
 from cloudet.ui.workspace_panel import WorkspacePanel
 
@@ -115,26 +117,44 @@ class _MarkScans(MultiScanPanel):
         return project_writer(self.win.project_root)
 
     def choose_browser_scan(self, sid):
-        if sid == self.win.open_scan and len(self.win.full_points):
-            return
-        if self.win.operations is None:
-            return super().choose_browser_scan(sid)
-        source = self.scan_cloud_path(sid)
-        if not source.is_file() or self.has_cached_cloud(sid, source):
-            return super().choose_browser_scan(sid)
-        self.win.groups_panel.run_steps(self._open_scan_steps(sid, source))
+        self._open_scan(sid)
 
-    def _open_scan_steps(self, sid, source):
+    def open_sticker_observation(self, row):
+        """Select the sticker once its scan is ready."""
+        if row.group_id is None or row.circle_index is None:
+            return super().open_sticker_observation(row)
+        self._open_scan(row.scan, lambda: self.select_sticker(row))
+
+    def _open_scan(self, scan_id, on_open=None):
+        if scan_id == self.win.open_scan and len(self.win.full_points):
+            if on_open is not None:
+                on_open()
+            return
+        source = self.scan_cloud_path(scan_id)
+        if not source.is_file() or self.has_cached_cloud(scan_id, source):
+            super().choose_browser_scan(scan_id)
+            if on_open is not None:
+                on_open()
+            return
+        self.win.run_mark_operation(self._open_scan_steps(scan_id, source, on_open))
+
+    def measure_marker_points(self):
+        """Measure the current scan's stickers without holding up the window."""
+        self.win.run_mark_operation(measure_points(self.win, lambda: self.refresh_marker_rows(clouds=False)))
+
+    def _open_scan_steps(self, scan_id, source, on_open):
         host = self.win
-        host.status(f"Opening {sid} …")
-        cache = scan_dir(host.project_root, sid)
+        host.status(f"Opening {scan_id} …")
+        cache = scan_dir(host.project_root, scan_id)
         configuration = display_key(host.settings.view)
         radius = host.settings.detection.local_radius_mm
         try:
             prepared = yield lambda: read_cloud_for_browser(source, cache, configuration, radius)
         except (OSError, ValueError) as error:
             prepared = error
-        self.open_prepared_scan(sid, prepared)
+        self.open_prepared_scan(scan_id, prepared)
+        if on_open is not None:
+            on_open()
 
     def _ms_switch_now(self, sid, *, load_cloud, prepared=None):
         host = self.win
@@ -166,32 +186,7 @@ class _MarkScans(MultiScanPanel):
             plotter.camera_position = plotter.get_default_cam_pos()
             plotter.renderer.reset_camera(bounds=base.GetBounds())
 
-    def _markers_build_filter_row(self):
-        row = super()._markers_build_filter_row()
-        self.all_scans = QCheckBox("all scans")
-        self.all_scans.toggled.connect(self._filter_scan_rows)
-        row.addWidget(self.all_scans)
-        return row
-
-    def _build_markers_dock(self):
-        super()._build_markers_dock()
-        dock = self.win.markers_dock
-        dock.setWindowTitle("Markers of this scan")
-        self.mk_manual_btn.hide()
-        self.mk_table.setToolTip("Double-click a sticker to open its scan and circle.")
-        self.mk_export_btn.setToolTip(
-            "Write the stickers from all scans to registration/markers.json and keep the cones. "
-            "This button previews the export and lists what cannot be written.")
-        dock.widget().findChild(QLabel, "sectionTitle").hide()  # the dock title identifies the table
-        self.mk_table.model().layoutChanged.connect(self._filter_scan_rows)
-
-    def _markers_edit_manual(self, select=None) -> None:
-        # The shared table still routes a double click on a cone here.
-        return
-
-    def _markers_fill(self) -> None:
-        super()._markers_fill()
-        self._filter_scan_rows()
+    allow_marker_entry = False
 
     def _markers_run_dialog(self, dlg) -> int:
         writes = ()
@@ -275,119 +270,6 @@ class _MarkScans(MultiScanPanel):
         self.win.sync_action_states()
         return path
 
-    def _filter_scan_rows(self) -> None:
-        if self.mk_table is None:
-            return
-        sid = self.win.open_scan
-        show_all = self.all_scans.isChecked()
-        column = MARKER_COLUMNS.index("Scan")
-        for row in range(self.mk_table.rowCount()):
-            item = self.mk_table.item(row, column)
-            self.mk_table.setRowHidden(row, not show_all and (item is None or item.text() != sid))
-
-
-class _FacePane(QWidget):
-    """Give remaining space to the plots after placing the Face controls."""
-
-    _PLOTS_MIN_HEIGHT = 250
-    _MAP_PREFERRED_HEIGHT = 220  # includes the title and x axis
-    _HISTOGRAM_MIN_HEIGHT = 64
-    _HISTOGRAM_PREFERRED_HEIGHT = 155
-    _PLOT_MARGINS = 6
-
-    def __init__(self, panel, controls):
-        super().__init__()
-        body = controls.layout()
-        plot, caption = panel.plot_widget, panel.uv_meta_label
-        body.removeWidget(plot)
-        body.removeWidget(caption)
-        controls.findChild(QLabel, "sectionTitle").hide()
-        panel.add_display_settings(controls)
-        panel.add_marker_controls(controls)
-
-        plots = QWidget(self)
-        plot_layout = QVBoxLayout(plots)
-        plot_layout.setContentsMargins(0, 0, 0, 0)
-        plot_layout.setSpacing(2)
-        plot_layout.addWidget(plot, 1)
-        caption.setWordWrap(False)
-        caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        plot_layout.addWidget(caption)
-        plots.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        controls.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        plot.setMinimumHeight(self._PLOTS_MIN_HEIGHT)
-        plot.setMinimumWidth(230)
-        panel.win.face_map_plot.getViewBox().setMinimumHeight(120)
-        panel.histogram_plot.getViewBox().setMinimumHeight(15)
-        tick_font = QFont(plot.font())
-        tick_font.setPixelSize(11)
-        for item in (panel.win.face_map_plot, panel.histogram_plot):
-            axis = item.getAxis("bottom")
-            axis.label.document().setDocumentMargin(0)
-            axis.setStyle(tickFont=tick_font, tickTextHeight=13, autoExpandTextSpace=False,
-                          tickTextOffset=2)
-        plot.ci.layout.setContentsMargins(2, 2, 2, 2)
-        plot.ci.layout.setSpacing(2)
-        self.plot = plot
-        self.plot_caption = caption
-        self.table = panel.face_markers
-        plot.installEventFilter(self)
-
-        self.controls = controls
-        self.dock = panel.win.uv_dock
-        self.wide = False
-        self.body = QGridLayout(self)
-        self.body.setContentsMargins(6, 2, 6, 2)
-        self.body.setSpacing(2)
-        self.body.addWidget(plots, 0, 0)
-        self.body.addWidget(controls, 1, 0)
-        self.body.setRowStretch(0, 1)
-        self.body.setColumnStretch(0, 1)
-        self.dock.topLevelChanged.connect(self._orient_plots)
-        self.dock.dockLocationChanged.connect(self._orient_plots)
-
-    def resizeEvent(self, event):  # noqa: N802 (Qt)
-        self._orient_plots()
-        super().resizeEvent(event)
-
-    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
-        if watched is self.plot and event.type() == QEvent.Resize:
-            extra = event.size().height() - self._MAP_PREFERRED_HEIGHT - self._PLOT_MARGINS
-            histogram_height = min(max(extra, self._HISTOGRAM_MIN_HEIGHT), self._HISTOGRAM_PREFERRED_HEIGHT)
-            self.plot.ci.layout.setRowFixedHeight(1, histogram_height)
-        return super().eventFilter(watched, event)
-
-    def _size_table(self):
-        if self.wide:
-            self.table.set_height_budget(None)
-            return
-        margins = self.body.contentsMargins()
-        other_controls = self.controls.layout().minimumSize().height() - self.table.minimumHeight()
-        caption_height = self.plot_caption.sizeHint().height() + self.plot_caption.parentWidget().layout().spacing()
-        available = (self.height() - margins.top() - margins.bottom() - self.body.spacing()
-                     - other_controls - caption_height)
-        # Preserve the map's preferred height and the compact histogram while
-        # the table gives up rows. Once it has three rows, the map can shrink.
-        reserved = self._MAP_PREFERRED_HEIGHT + self._HISTOGRAM_MIN_HEIGHT + self._PLOT_MARGINS
-        self.table.set_height_budget(available - reserved)
-
-    def _orient_plots(self):
-        area = self.dock.parentWidget().dockWidgetArea(self.dock)
-        across = self.dock.isFloating() or area in (Qt.TopDockWidgetArea, Qt.BottomDockWidgetArea)
-        wide = across and self.width() >= max(700, self.height())
-        if wide != self.wide:
-            self.wide = wide
-            self.body.removeWidget(self.controls)
-            row, column = (0, 1) if wide else (1, 0)
-            self.body.addWidget(self.controls, row, column, Qt.AlignTop if wide else Qt.Alignment())
-            self.updateGeometry()
-            # Floating QDockWidget's layout can install a minimum size on
-            # the dock itself. Its old width would outlive the wide pane.
-            self.dock.setMinimumSize(0, 0)
-            self.dock.updateGeometry()
-        self._size_table()
-
-
 class MarkWorkspace(WorkspacePanel):
     @property
     def docks(self):
@@ -400,14 +282,6 @@ class MarkWorkspace(WorkspacePanel):
             # The Face and Markers docks contain Qt plots and tables. The
             # native VTK view is in the centre and stays there when they close.
             dock.setFeatures(dock.features() | QDockWidget.DockWidgetClosable)
-        face = self.win.uv_dock
-        panel = self.win.uv_panel
-        if panel.plot_widget is not None:
-            controls = face.widget()
-            face.setWidget(_FacePane(panel, controls))
-            face.dockLocationChanged.connect(panel.display_settings.popup.hide)
-            face.topLevelChanged.connect(panel.display_settings.popup.hide)
-            controls.show()
         # Face has its own sizing rules. Only wrap the Browser in a scroll area.
         from PySide6.QtWidgets import QFrame, QScrollArea
 
@@ -435,8 +309,8 @@ class MarkWorkspace(WorkspacePanel):
         win = self.win
         # Redocking a wide floating Face can leave the horizontal minimum
         # width in the main window's layout until Qt processes the change.
-        if isinstance(pane := win.uv_dock.widget(), _FacePane):
-            pane._orient_plots()
+        if isinstance(pane := win.uv_dock.widget(), FacePane):
+            pane.orient_plots()
             QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         win.resizeDocks([win.browser_dock, win.uv_dock], [380, 390], Qt.Horizontal)
         win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
@@ -505,7 +379,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             return super().guard(fn, busy=busy)
 
     def background_operation_pending(self) -> bool:
-        return self.operations is not None and self.operations.busy
+        return hasattr(self, "operations") and self.operations.busy
 
     def notice_mark_input(self) -> None:
         """Show why input delivered during a Mark worker was dropped."""
@@ -518,10 +392,15 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         parameters = (
             self.settings.detection, self.settings.features, self.settings.markers,
             display_key(self.settings.view), self.uv_diameter_mm_spin.value(),
+            self.uv_panel.display_values(), self.uv_panel.region_bounds,
             self.groups_panel.autofit_cb.isChecked(), self.groups_panel.snap_front_cb.isChecked(),
             self.groups_panel.multiplane_cb.isChecked(), self.append_cb.isChecked(),
         )
         return MarkInputs(self.open_scan, self.full_points, model.doc() if model else None, parameters)
+
+    def run_mark_operation(self, steps):
+        """Submit a work sequence through the Mark edit boundary."""
+        self.operations.start(steps)
 
     def finish_mark_step(self, apply):
         """Apply a finished step through the ordinary Mark error and render scope."""
@@ -557,25 +436,24 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         outer = self.outer
         self.workspace = WS_MARK
         self._input_gate = InputGate(outer, self.notice_mark_input)
-        self.operations = None
-        if os.environ.get("CLOUDET_MARK_BROWSER") != "reference":
-            self.operations = MarkOperations(
-                self, outer.project_state, self.mark_operation_snapshot, self.finish_mark_step, self._input_gate,
-            )
-            self.operations.finished.connect(outer.flush_completed_jobs)
+        self.operations = MarkOperations(
+            self, outer.project_state, self.mark_operation_snapshot, self.finish_mark_step, self._input_gate,
+        )
+        self.operations.finished.connect(outer.flush_completed_jobs)
         self._project_menubar = QMenuBar(self)
         self._project_menubar.setNativeMenuBar(False)
         self._project_menubar.hide()
         self.groups_panel = Browser(
             self, on_grid_cache_read=lambda: self.status_now("Checking for a cached spatial index …"),
-            save_pending_export=self._save_pending_sticker_export, operations=self.operations,
+            save_pending_export=self._save_pending_sticker_export,
             scan_accent=WORKSPACE_INFO[WS_MARK].color,
         )
-        self.settings_panel = MarkDisplay(self)
+        self.settings_panel = MarkSettings(self)
         self.render_panel = RenderPanel(self)
         self.frame_panel = FramePanel(self, show_frame_overlay=False)
-        self.uv_panel = MarkFace(self)
-        self.feature_panel = MarkFeatures(self, execute_steps=self.groups_panel.run_steps)
+        self.uv_panel = Face(self, self.run_mark_operation)
+        self.feature_panel = MarkerTools(self, execute_steps=self.run_mark_operation,
+                                         refresh_markers=self.uv_panel.refresh_markers)
         self.scans_panel = _MarkScans(self)
         self.reduction_panel = _Reduction()
         self.measure_panel = _Measure()
@@ -741,11 +619,11 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     @property
     def face_map_plot(self):
-        return self._uv_plot
+        return self.uv_panel.map_plot
 
     @property
     def face_map_data(self):
-        return self._uv_view
+        return self.uv_panel.data
 
     @property
     def active_circle_for_face(self):
@@ -754,8 +632,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     def finish_background(self) -> None:
         self.closed = True
         self.activate_shortcuts(False)
-        if self.operations is not None:
-            self.operations.close()
+        self.operations.close()
         self.uv_panel.stop_background()
         self.groups_panel.finish_background()
         self.render_panel.finish_background()

@@ -294,10 +294,11 @@ def test_warning_dialog_names_the_overlapping_circles(duplicate_stickers, monkey
     assert messages and "one sticker fitted twice" in messages[0]
 
 
-def test_measure_marker_points_updates_the_selected_scan(mark, project):
+def test_measure_marker_points_updates_the_selected_scan(mark, project, qtbot):
     """MK-044"""
     group_id = put_sticker(mark, project[1], measured=False)
     mark.scans_panel.mk_measure_btn.click()
+    wait_for_mark(qtbot, mark)
     circle = mark.get_group(group_id)["fit"]["circles"][0]
     assert circle["dot"]["n_dot"] > 0
     assert mark.scans_panel.ms_dirty()

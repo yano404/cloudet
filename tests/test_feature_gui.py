@@ -22,8 +22,8 @@ from cloudet.data.schema import plane_to_json
 from cloudet.data.store import CloudetSettings, load_settings, save_settings
 from cloudet.ui.app_common import AppCommonMixin
 from cloudet.ui.edit_state import EditStateMixin
-from cloudet.ui.feature_panel import CircularFeaturePanel
-from cloudet.ui.uv_panel import UvPanel
+from cloudet.gui.mark.marker_tools import MarkerTools
+from residual_map_testbench import UvPanel
 from panel_stubs import GroupsStandIn, ReductionStandIn, RenderStandIn
 
 R = 10.16
@@ -61,7 +61,7 @@ class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
     def __init__(self, pts, plane):
         super().__init__()
         self.uv_panel = UvPanel(self)
-        self.feature_panel = CircularFeaturePanel(self)
+        self.feature_panel = MarkerTools(self)
         self.render_panel = RenderStandIn(self)
         self.groups_panel = GroupsStandIn(self)
         self.reduction_panel = ReductionStandIn(self)
@@ -232,7 +232,7 @@ def test_fit_marker_sits_first_next_to_detect(qapp):
 
 
 def test_sigma_below_lattice_step_is_an_upper_bound():
-    from cloudet.ui.feature_panel import sigma_text
+    from cloudet.gui.mark.marker_tools import sigma_text
 
     assert sigma_text(0.0023) == "<10"
     assert sigma_text(0.0214) == "21"
@@ -364,7 +364,7 @@ def test_click_on_a_rim_fitted_marker_adds_none(qapp):
 def test_click_fit_reports_a_far_move_and_refuses_a_stored_circle(qapp, monkeypatch):
     """A seed several mm off can end on another circle: say so; never store a second
     circle on a rim-fitted one."""
-    import cloudet.ui.uv_panel as uv_mod
+    import residual_map_testbench as uv_mod
     from cloudet.core.circle import Circle
 
     w = _rim_window(qapp, [(0.0, 0.0), (30.0, 0.0)])
@@ -479,7 +479,7 @@ def test_a_click_on_fit_marker_while_it_fits_is_dropped(qapp, monkeypatch):
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QMouseEvent
 
-    import cloudet.ui.uv_panel as uv_mod
+    import residual_map_testbench as uv_mod
     from cloudet.ui.app_common import AppCommonMixin
 
     w = _window(qapp, [(-25.0, -20.0, 0.31)], [0, 0, 1])
@@ -537,7 +537,7 @@ def test_detect_centres_are_refitted_on_the_rim_and_a_rim_fit_that_wanders_is_no
 
 
 def _count_uv_computations(monkeypatch):
-    import cloudet.ui.uv_panel as uv_mod
+    import residual_map_testbench as uv_mod
 
     calls = []
     real = uv_mod.plane_uv_data
@@ -564,7 +564,7 @@ def test_a_model_notification_draws_the_map_but_never_computes_it(qapp, monkeypa
 
 
 def test_a_failed_map_is_reported_once_and_not_computed_again(qapp, monkeypatch):
-    import cloudet.ui.uv_panel as uv_mod
+    import residual_map_testbench as uv_mod
 
     w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
     calls = []
@@ -666,7 +666,7 @@ def _same_axes(w, entry, basis):
 
 def test_the_maps_axes_outlive_a_failed_map(qapp, monkeypatch):
     """A failure replaces the map, not its u-v axes (a selection rectangle, a refit's kept axes)."""
-    import cloudet.ui.uv_panel as uv_mod
+    import residual_map_testbench as uv_mod
 
     w = _window(qapp, [], [0, 0, 1])
     new, basis = _refit_off_centre(w)
@@ -714,7 +714,7 @@ def test_a_closed_window_computes_no_map_and_one_run_is_queued_at_a_time(qapp, m
     w = _Harness(_face([]), Plane(np.array([0.0, 0.0, 1.0]), 0.0))
     calls = _count_uv_computations(monkeypatch)
     queued = []
-    import cloudet.ui.uv_panel as uv_mod
+    import residual_map_testbench as uv_mod
 
     monkeypatch.setattr(uv_mod.QTimer, "singleShot", lambda *a: queued.append(a))
     w.uv_panel._uv_scheduled = False
