@@ -16,6 +16,7 @@ from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.measure_records import read_measure_result, select_recorded_solution
 from cloudet.measure.survey_record_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
+from cloudet.measure.survey_workflow import run_survey
 
 
 def _picked_project(root):
@@ -166,3 +167,13 @@ def test_diff_reports_a_malformed_assembly(tmp_path, capsys):
 
     assert main(["measure", "diff", str(tmp_path), "broken", "broken"]) == 1
     assert "assembly: expected an object" in capsys.readouterr().err
+
+
+
+def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
+    _picked_project(tmp_path)
+
+    with project_cli_writer(tmp_path):
+        run = run_survey(tmp_path)
+
+    assert run.saved.is_file()

@@ -1,18 +1,14 @@
 """Command-line presentation of survey measurements."""
 
 import argparse
-from pathlib import Path
 import sys
 
 import numpy as np
 
-from cloudet.data.files import capture_reads, project_writer
 from cloudet.measure.face_covariance import covariance_parts_of_source
-from cloudet.measure.measure_records import compare_measure_results, save_measure_results
-from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.reduction_session import load_recipe
-from cloudet.measure.source_comparison import SIGNIFICANCE, compare_survey
-from cloudet.measure.survey_assembly import build_survey
+from cloudet.measure.measure_records import compare_measure_results
+from cloudet.measure.source_comparison import SIGNIFICANCE
+from cloudet.measure.survey_workflow import run_survey
 
 FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
 
@@ -115,11 +111,6 @@ def _print_assembly(result, assembly):
         print(f"Warning: {warning}")
 
 
-def _load_assembly_recipe(project, explicit):
-    path = Path(project) / "objects" / "measure_recipe.json" if explicit is None else Path(explicit)
-    return load_recipe(path) if explicit is not None or path.is_file() else None
-
-
 def _print_differences(project, first, second):
     before, after, values, notes = compare_measure_results(project, first, second)
     print(f"Solution {after} minus {before}")
@@ -128,21 +119,6 @@ def _print_differences(project, first, second):
         print(f"{name} | {_number(difference)} | {unit}")
     for note in notes:
         print(note)
-
-
-def _calculate(args):
-    project = Path(args.project).resolve(strict=True)
-    if not project.is_dir():
-        raise ValueError(f"project directory does not exist: {project}")
-    with project_writer(project), capture_reads() as records:
-        result = measure_survey(project, solution=args.solution)
-        comparisons = compare_survey(result)
-        if args.command == "compare" and args.face is not None:
-            if not any(face.face_id == args.face for face, _ in comparisons):
-                raise ValueError(f"no face {args.face!r}")
-        assembly = build_survey(result, _load_assembly_recipe(project, getattr(args, "recipe", None)))
-        saved = save_measure_results(project, result, comparisons, assembly, records)
-    return result, comparisons, assembly, saved
 
 
 def build_measure_parser() -> argparse.ArgumentParser:
@@ -170,14 +146,15 @@ def run_measure(args) -> int:
         if args.command == "diff":
             _print_differences(args.project, args.first, args.second)
             return 0
-        result, comparisons, assembly, saved = _calculate(args)
+        run = run_survey(args.project, solution=args.solution, recipe_path=getattr(args, "recipe", None),
+                         required_face=getattr(args, "face", None))
         if args.command == "compare":
-            _print_comparisons(result, comparisons, args.face)
+            _print_comparisons(run.measurement, run.comparisons, args.face)
         elif args.command == "build":
-            _print_assembly(result, assembly)
+            _print_assembly(run.measurement, run.assembly)
         else:
-            _print_faces(result)
-        print(f"Recorded: {saved}")
+            _print_faces(run.measurement)
+        print(f"Recorded: {run.saved}")
     except (OSError, ValueError, np.linalg.LinAlgError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
