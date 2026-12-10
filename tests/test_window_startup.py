@@ -31,7 +31,7 @@ def test_view_renders_in_response_to_a_scene_change(root, qtbot):
         observer = view.plotter.ren_win.AddObserver("EndEvent", lambda *_: draws.append(True))
         try:
             point = LabelledPoint("point", (0., 0., 0.), "navy", "Point", front=True)
-            view.show_focus(SceneContent(points=(point,)))
+            window.placed_view.show_focus(SceneContent(points=(point,)))
             qtbot.waitUntil(lambda: bool(draws))
         finally:
             view.plotter.ren_win.RemoveObserver(observer)

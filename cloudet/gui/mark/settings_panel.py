@@ -14,7 +14,7 @@ from cloudet.core.neighbors import resolve_display_backend
 from cloudet.data.store import CloudetSettings, save_settings_changes
 from cloudet.data.spatial_cache import display_key
 from cloudet.gui.common.plot_settings import PlotSettings
-from cloudet.gui.mark.cloud_access import display_cloud
+from cloudet.data.display_points import prepare_display_points
 from cloudet.gui.mark.detection_form import DetectionForm
 from cloudet.gui.mark.display_form import DisplayForm
 from cloudet.gui.mark.settings_widgets import decimal_spin_box, settings_label
@@ -209,7 +209,7 @@ class MarkSettings:
                 points, source = host.state.full_points, host.groups_panel.source_cloud_path()
                 cache = host.scans_panel.scan_cache_dir()
                 configuration = display_key(saved.view)
-                display = yield lambda: display_cloud(points, source, cache, configuration)
+                display = yield lambda: prepare_display_points(cache, source, len(points), lambda: points, configuration).points
                 host.state.attach_to_cloud(points, display=display, display_key=configuration)
             else:
                 host.state.view_inputs_changed()

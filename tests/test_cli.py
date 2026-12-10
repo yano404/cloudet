@@ -166,12 +166,14 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     assert main(["cache", str(tmp_path), "--scan", "b"]) == 1
     assert "disabled" in capsys.readouterr().err
 
-    real_save = multiscan.save_display_xyz
-    multiscan.save_display_xyz = lambda *a, **k: None  # what a write failure returns
+    from cloudet.data import display_points
+
+    real_save = display_points.save_display_xyz
+    display_points.save_display_xyz = lambda *a, **k: None  # what a write failure returns
     try:
         assert main(["cache", str(tmp_path), "--scan", "a", "--force"]) == 1
     finally:
-        multiscan.save_display_xyz = real_save
+        display_points.save_display_xyz = real_save
     assert "could not write the display points" in capsys.readouterr().err
 
 

@@ -26,7 +26,7 @@ class SceneData:
     scans: tuple[str, ...]
     points: Mapping[str, np.ndarray]
     transforms: Mapping[str, np.ndarray]
-    scan_colour: Callable[[str], str]
+    scan_colour: Callable[[str], str] | None = None
 
 
 class Scene:

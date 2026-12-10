@@ -127,8 +127,8 @@ def test_position_selection_filters_cones_for_fixed_scan(register):
     choose_row(register, "Positions", ("position", "datum"))
     assert register.register_right.currentWidget() is register.scans_tab.position_card
     assert register.table.position_caption.text() == "filtered: Datum"
-    assert register.view3d.scans_shown == ("a",)
-    assert {point.symbol for point in register.view3d.content.points} == {"cross"}
+    assert register.placed_view.scans_shown == ("a",)
+    assert {point.symbol for point in register.placed_view.content.points} == {"cross"}
 
 
 @pytest.mark.parametrize(("page", "selection", "label"), [
@@ -143,7 +143,7 @@ def test_same_named_cones_keep_both_positions(root, qtbot, page, selection, labe
     with open_window(qtbot, root) as window:
         choose_row(window, page, selection)
         view = window.view3d
-        qtbot.waitUntil(lambda: view.reads.worker is None)
+        qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
         labels = [actor.GetPosition() for actor in view.scene.foreground.actors.values()
                   if actor.IsA("vtkBillboardTextActor3D") and actor.GetInput() == label]
         assert sorted(labels) == sorted([observation.xyz, unused.xyz])

@@ -98,7 +98,7 @@ class RegisterPanes:
         self.refresh_from_disk()
         page = self.tabs.currentWidget()
         self.review_left_behind()
-        self.view3d.show_focus(None)
+        self.placed_view.show_focus(None)
         self.set_card("")
         self.register_right.setCurrentWidget(self.summary.widget)
         self.table.set_position(None)
@@ -122,7 +122,7 @@ class RegisterPanes:
         if fr.look is not None and fr.current:
             fr.current = False
             self.dockset.mark("review", fr.what(), current=False)
-            self.view3d.set_overlay_lines([])
+            self.placed_view.set_overlay_lines([])
 
     def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:
         """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an

@@ -70,7 +70,7 @@ def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, m
     window = mark_window
     view = window.view3d
     window.set_workspace("register")
-    view.show_focus(SceneContent(label="Previous selection"))
+    window.placed_view.show_focus(SceneContent(label="Previous selection"))
     window.set_workspace("mark")
     labels = []
     draw = view.scene.draw

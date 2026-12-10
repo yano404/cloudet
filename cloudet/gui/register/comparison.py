@@ -201,7 +201,7 @@ class CompareView(QWidget):
             return
         fit = CameraFit.KEEP if keep_camera else CameraFit.SCANS
         scene = self._geometry.highlight(self.chosen(), fit)
-        view = self.win.view3d
+        view = self.win.placed_view
         if self._shown_scene is not None and view.content is self._shown_scene:
             view.restyle(scene)
         else:

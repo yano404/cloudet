@@ -67,7 +67,7 @@ class ProjectFiles:
         if self.workspace == "mark" and self.read_only:
             self.workspace = "register"
         self.setWindowTitle(f"cloudet (new window) - {self.project_root.name}")
-        self.view3d.clear_project()
+        self.placed_view.clear_project()
         self.set_workspace(self.workspace)
         self.on_tab()
 

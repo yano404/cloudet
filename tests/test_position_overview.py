@@ -48,7 +48,7 @@ def select_overview(window, qtbot):
     row = positions.tree.topLevelItem(0)
     assert row.text(0) == "All positions"
     positions.tree.setCurrentItem(row)
-    qtbot.waitUntil(lambda: window.view3d.reads.worker is None)
+    qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
     return positions
 
 
@@ -60,8 +60,8 @@ def overview(qtbot, overview_root):
 
 
 def test_shows_the_registered_scans_with_their_markers(overview):
-    scene = overview.view3d.content
-    assert set(overview.view3d.scans_shown) == {"a", "a_second", "b", "unassigned"}
+    scene = overview.placed_view.content
+    assert set(overview.placed_view.scans_shown) == {"a", "a_second", "b", "unassigned"}
     glyphs = {(mark.label, mark.symbol) for mark in scene.points}
     assert glyphs >= {("T1", "cross"), ("S001 · P1", "filled_circle"), ("S002", "circle"), ("S003", "circle")}
     assert sum(mark.symbol == "cross" for mark in scene.points) == 9
@@ -69,10 +69,10 @@ def test_shows_the_registered_scans_with_their_markers(overview):
 
 
 def test_uses_the_position_colour_for_each_member(overview):
-    overview_colours = overview.view3d.content.scan_colours
+    overview_colours = overview.placed_view.content.scan_colours
     positions = overview.scans_tab
     positions.tree.setCurrentItem(positions.nodes["position", "datum"])
-    assert overview_colours["a"] == overview_colours["a_second"] == overview.view3d.content.uniform_scan_colour
+    assert overview_colours["a"] == overview_colours["a_second"] == overview.placed_view.content.uniform_scan_colour
     assert overview_colours["b"] != overview_colours["a"]
 
 
@@ -88,7 +88,7 @@ def in_camera(view, point):
 
 def test_fit_includes_a_marker_outside_the_scans(overview):
     view = overview.view3d
-    marker = next(mark for mark in view.content.points if mark.label == "T far")
+    marker = next(mark for mark in overview.placed_view.content.points if mark.label == "T far")
     assert in_camera(view, marker.position)
 
 
@@ -111,8 +111,8 @@ def test_unchecking_removes_the_position_geometry(overview, qtbot):
     click_visibility(qtbot, positions, "side")
 
     assert positions.tree.currentItem().text(0) == "All positions"
-    assert set(overview.view3d.scans_shown) == {"a", "a_second", "unassigned"}
-    assert all(mark.key[1] != "side" for mark in overview.view3d.content.points)
+    assert set(overview.placed_view.scans_shown) == {"a", "a_second", "unassigned"}
+    assert all(mark.key[1] != "side" for mark in overview.placed_view.content.points)
 
 
 def test_visibility_keeps_the_camera_position(overview):
@@ -132,7 +132,7 @@ def test_reopening_restores_unassigned_visibility(overview_root, qtbot):
     with open_window(qtbot, overview_root) as window:
         positions = select_overview(window, qtbot)
         assert positions.nodes["position", ""].checkState(1) == Qt.Unchecked
-        assert "unassigned" not in window.view3d.scans_shown
+        assert "unassigned" not in window.placed_view.scans_shown
 
 
 def add_unassigned_cones(root, *, registered):
@@ -163,7 +163,7 @@ def test_unassigned_cones_follow_their_own_scans(overview_root, qtbot, overview_
         positions = select_overview(window, qtbot)
         if not overview_selected:
             positions.tree.setCurrentItem(positions.nodes["position", ""])
-        marks = {mark.label: mark.position for mark in window.view3d.content.points}
+        marks = {mark.label: mark.position for mark in window.placed_view.content.points}
         np.testing.assert_allclose(marks["First probe"], probe)
         np.testing.assert_allclose(marks["Second probe"], probe + offset)
 
@@ -172,13 +172,13 @@ def test_reports_the_cone_without_a_saved_pose(overview_root, qtbot):
     add_unassigned_cones(overview_root, registered=False)
     with open_window(qtbot, overview_root) as window:
         select_overview(window, qtbot)
-        labels = {mark.label for mark in window.view3d.content.points}
+        labels = {mark.label for mark in window.placed_view.content.points}
         assert "Second probe" not in labels
         assert "1 without a saved pose" in window.status_message()
 
 
 def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qtbot, monkeypatch):
-    from cloudet.gui.common import viewport
+    from cloudet.gui.common import placed_scans
 
     catalog = load_scans(overview_root)
     save_scans(overview_root, ScanSet([*catalog, Scan("distant", "a.ply")], catalog.positions))
@@ -188,14 +188,14 @@ def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qt
     solution["transforms"]["distant"] = far_pose.tolist()
     store_payload(transforms_path(overview_root), TRANSFORMS, solution, root=overview_root)
     started, release = Event(), Event()
-    read = viewport.read_display_clouds
+    read = placed_scans.read_display_clouds
 
     def delayed(*args, **kwargs):
         started.set()
         assert release.wait(10)
         return read(*args, **kwargs)
 
-    monkeypatch.setattr(viewport, "read_display_clouds", delayed)
+    monkeypatch.setattr(placed_scans, "read_display_clouds", delayed)
     with open_window(qtbot, overview_root) as window:
         positions = window.scans_tab
         window.tabs.setCurrentWidget(positions.page)
@@ -206,7 +206,7 @@ def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qt
         finally:
             release.set()
         view = window.view3d
-        qtbot.waitUntil(lambda: view.reads.worker is None)
+        qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
         distant, = view.scene.actors_for("scan", "distant")
         assert in_camera(view, distant.GetMapper().GetInput().GetPoint(0))
 
@@ -219,7 +219,7 @@ def test_initial_fit_includes_markers_from_an_unreadable_scan(overview_root, qtb
     with open_window(qtbot, overview_root) as window:
         select_overview(window, qtbot)
         view = window.view3d
-        marker = next(mark for mark in view.content.points if mark.label == "T far")
+        marker = next(mark for mark in window.placed_view.content.points if mark.label == "T far")
 
         assert in_camera(view, marker.position)
         assert view.scene.actors_for("scan", "a")
@@ -253,7 +253,7 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
             qtbot.waitUntil(lambda: objects.reads.worker is None)
             objects.tree.setCurrentItem(objects.items["cone_obs", "Imported", "b"])
 
-        assert all(not point.label.startswith("Imported") for point in window.view3d.content.points)
+        assert all(not point.label.startswith("Imported") for point in window.placed_view.content.points)
 
 
 def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
@@ -263,7 +263,7 @@ def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
         qtbot.waitUntil(lambda: objects.reads.worker is None)
         objects.tree.setCurrentItem(objects.items["cone_obs", "Entered", "unassigned"])
 
-        mark, = window.view3d.content.points
+        mark, = window.placed_view.content.points
         np.testing.assert_array_equal(mark.position, [39.5, 70.3, 59.75])
 
 
@@ -293,3 +293,34 @@ def test_adjust_inputs_keep_the_entered_probe_scan(moved_probe):
     params = RegistrationParams(use_edges=False, use_photogrammetry=False)
     inputs = adjustment_inputs(moved_probe, params)
     assert {row.marker: row.scan for row in inputs.markers}["Entered"] == "unassigned"
+
+
+def test_visibility_changes_do_not_read_a_failed_cloud_again(overview_root, qtbot, monkeypatch):
+    from cloudet.data import scan_projects
+
+    catalog = load_scans(overview_root)
+    scans = [replace(scan, cloud="missing.ply") if scan.id == "unassigned" else scan for scan in catalog]
+    save_scans(overview_root, ScanSet(scans, catalog.positions))
+    attempts = []
+    read = scan_projects.scan_display_xyz
+
+    def record_read(root, scan, **options):
+        attempts.append(scan.id)
+        return read(root, scan, **options)
+
+    monkeypatch.setattr(scan_projects, "scan_display_xyz", record_read)
+    with open_window(qtbot, overview_root) as window:
+        positions = select_overview(window, qtbot)
+        positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
+        qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
+
+        assert attempts.count("unassigned") == 1
+
+
+def test_the_omission_reason_for_a_moved_probe(moved_probe, qtbot):
+    with open_window(qtbot, moved_probe) as window:
+        positions = select_overview(window, qtbot)
+        positions.tree.setCurrentItem(positions.nodes["position", ""])
+        qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
+
+        assert "1 not in a position" in window.status_message()

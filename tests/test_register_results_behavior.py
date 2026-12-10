@@ -82,7 +82,7 @@ def test_review_draws_two_sections(qtbot, overlap_window):
     assert review.current_section("u").along == "u"
     assert review.current_section("v").along == "v"
     assert len(review.section_lines()) == 2
-    assert len(overlap_window.view3d.overlay_lines) == 2
+    assert len(overlap_window.placed_view.overlay_lines) == 2
 
 
 def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_window):
@@ -215,7 +215,7 @@ def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions
     start_comparison(saved_solutions)
     assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
                for message in messages)
-    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.reads.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.placed_view.reads.worker is None)
     assert window.compare_view.res is not None
     assert any(message.startswith("Compared") for message in messages)
 
@@ -223,7 +223,7 @@ def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions
 @pytest.fixture
 def comparison(qtbot, saved_solutions):
     window = start_comparison(saved_solutions)
-    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.reads.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.placed_view.reads.worker is None)
     assert window.compare_view.res is not None
     return window
 
@@ -248,7 +248,7 @@ def test_compare_camera_drag_keeps_the_selected_scan(qtbot, comparison):
     table.selectRow(0)
     chosen = window.compare_view.chosen()
     assert chosen
-    scene = window.view3d.content
+    scene = window.placed_view.content
     assert all(point.front for point in scene.points) and scene.scan_opacity == 1.0 and scene.scan_stride > 1
     assert scene.arrows and scene.points
     plotter = window.view3d.plotter

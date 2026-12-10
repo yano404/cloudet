@@ -105,7 +105,7 @@ class MarkPage(QWidget):
         for pane in (self, self.browser_dock, self.uv_dock, self.markers_dock):
             follow_button_colours(pane, writes=(self.save_all_btn, self.stickers.export_button, self.apply_btn))
         self._bind_keys(outer.keys)
-        outer.view3d.attach_mark_controls(self, self.groups_panel.pick_point)
+        outer.view_sessions.attach_controls(outer.mark_view.presentation, self, self.groups_panel.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self._sync_view_listeners)
 
     def _bind_keys(self, keys):
@@ -145,7 +145,7 @@ class MarkPage(QWidget):
             return  # a queued display result can arrive after the VTK view has closed
         clouds, outlines = self.render_panel.scene_geometry()
         contacts, marks, labels = self.scan_markers.scene_geometry()
-        self.outer.view3d.update_mark(SceneContent(
+        self.outer.mark_view.update(SceneContent(
             clouds=clouds + contacts, meshes=outlines + marks, labels=labels, fit=CameraFit.KEEP,
         ))
 

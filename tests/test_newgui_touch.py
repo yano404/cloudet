@@ -60,7 +60,7 @@ def _settle(qtbot, window):
 
     def finished():
         return (not window.job_queue.active and not any(worker.isRunning() for worker in window.findChildren(Worker))
-                and window.objects_tab.reads.worker is None and window.view3d.reads.worker is None
+                and window.objects_tab.reads.worker is None and window.placed_view.reads.worker is None
                 and window.scans_tab.worker is None
                 and (window.mark_page is None or not window.mark_page.outer.job_queue.sequence.busy))
 
@@ -261,7 +261,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         assert not scans.move_button.isEnabled()
         assert w.table.position_filter == pid
         if w.view3d.plotter is not None:
-            content = w.view3d.content
+            content = w.placed_view.content
             point = next(point for point in content.points if point.symbol == "circle")
             assert point.size == (7 if key[0] == "sticker" else None)
             if key[0] == "position":
@@ -277,7 +277,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     if w.view3d.plotter is not None:
         scans.membership.pairs["S001"] = SimpleNamespace(photo="ZBOXL11")
         scans.card.show(scans.membership, pid, sticker="S001")
-        point = next(point for point in w.view3d.content.points if point.symbol == "filled_circle")
+        point = next(point for point in w.placed_view.content.points if point.symbol == "filled_circle")
         glyph, _, _ = w.view3d.scene.actors_for("point", point.key)
         assert glyph.GetMapper().GetInput().GetNumberOfPolys() == 1
         scans.membership.pairs.pop("S001")

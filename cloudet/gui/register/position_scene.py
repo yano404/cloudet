@@ -1,11 +1,12 @@
 """Translate one position's recorded observations into scene geometry."""
 
+from collections import Counter
 from dataclasses import replace
 
 import numpy as np
 
 from cloudet.core.se3 import transform_point
-from cloudet.data.observation_ownership import observation_owner
+from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
 from cloudet.gui.common.scene_content import LabelledPoint
 
 CONE_COLOUR = "#b45309"
@@ -13,6 +14,7 @@ PAIRED_STICKER = "#193b78"
 UNPAIRED_STICKER = "#8c8c8c"
 SELECTED_MARK_SIZE = 7  # Screen size in pixels of the selected sticker.
 OMITTED_MARKERS = "Marker observations omitted"
+NO_SAVED_POSE = "without a saved pose"
 
 
 def position_members(scans, position_id):
@@ -21,37 +23,44 @@ def position_members(scans, position_id):
 
 
 def position_marks(membership, scans, position_id, members, matrices, *, filename=None, cone=None, sticker=None):
-    """Return the reference scan, scene marks and count missing a saved pose."""
+    """Return the reference scan, scene marks and reasons for each omitted observation."""
     representative = next((scan.id for scan in members if scan.id in matrices), None)
     cones = _cones(
         membership.files, scans, position_id, matrices, filename, cone,
     )
     stickers = _stickers(membership.stickers.get(position_id, {}), membership.pairs, matrices, position_id, sticker)
     observations = (*cones, *stickers)
-    return representative, tuple(mark for mark in observations if mark is not None), observations.count(None)
+    marks = tuple(mark for mark in observations if isinstance(mark, LabelledPoint))
+    omitted = Counter(reason for reason in observations if isinstance(reason, str))
+    return representative, marks, omitted
 
 
-def show_position_scene(window, content, omitted):
-    """Display positioned marks and explain any missing pose in the status bar."""
-    message = f"{OMITTED_MARKERS}: {omitted} without a saved pose." if omitted else None
+def show_position_scene(window, content, omitted, *, preserve_scene=False):
+    """Display positioned marks and explain omissions in the status bar."""
+    details = ", ".join(f"{count} {reason}" for reason, count in sorted(omitted.items()))
+    message = f"{OMITTED_MARKERS}: {details}." if details else None
     if message:
         window.status(message)
     elif window.status_message().startswith(OMITTED_MARKERS):
         window.status("")
-    window.view3d.show_focus(replace(content, display_result=message))
+    window.placed_view.show_focus(replace(content, display_result=message), preserve_scene=preserve_scene)
 
 
 def _cones(files, scans, position_id, matrices, filename, cone):
+    representatives = scans.position_representatives()
     for (file_position, source), rows in files.items():
         if file_position != position_id or (filename is not None and source != filename):
             continue
         for row, observation in enumerate(rows):
             if cone and cone != observation.marker:
                 continue
-            owner = observation_owner(scans, observation)
+            owner = observation_owner(scans, observation, representatives=representatives)
+            if owner.exclusion is ObservationExclusion.UNASSIGNED:
+                yield owner.exclusion.value
+                continue
             transform = owner.saved_pose(matrices, shared_position=True)
             if transform is None:
-                yield None
+                yield NO_SAVED_POSE
                 continue
             position = transform_point(transform, np.asarray(observation.xyz))
             yield LabelledPoint(("cone", position_id, source, row), position, CONE_COLOUR,
@@ -66,7 +75,7 @@ def _stickers(stickers, pairs, matrices, position_id, selected):
         for row, observation in enumerate(observations):
             transform = matrices.get(observation.scan)
             if transform is None:
-                yield None
+                yield NO_SAVED_POSE
                 continue
             position = transform_point(transform, np.asarray(observation.xyz))
             label = f"{name} · {pair.photo}" if pair else name

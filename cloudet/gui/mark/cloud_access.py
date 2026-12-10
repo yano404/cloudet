@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject
 
-from cloudet.core.neighbors import VoxelHashGrid, display_xyz, resolve_display_backend
+from cloudet.core.neighbors import VoxelHashGrid, resolve_display_backend
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.spatial_cache import display_key, load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
+from cloudet.data.display_points import prepare_display_points
+from cloudet.data.spatial_cache import display_key, load_voxel_grid, save_voxel_grid
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.errors import UserError, report_exception
 
@@ -29,22 +30,10 @@ class OpenCloud:
 def read_cloud_for_browser(source: Path, cache: Path, configuration: tuple, pick_radius: float) -> OpenCloud:
     """Read the cloud, its display and its cached index before showing the scan."""
     points = read_ply_xyz(source)
-    display = display_cloud(points, source, cache, configuration)
+    display = prepare_display_points(cache, source, len(points), lambda: points, configuration).points
     cell = VoxelHashGrid.cell_size_for_radius(pick_radius)
     grid = load_voxel_grid(cache, points, source, cell)
     return OpenCloud(points, display, configuration, grid)
-
-
-def display_cloud(points, source, cache: Path, configuration: tuple):
-    """Load matching display points or prepare them without holding the window."""
-    voxel, limit, backend = configuration
-    options = dict(voxel_size=voxel, max_points=limit, backend=backend)
-    display = load_display_xyz(cache, len(points), source, **options) if source else None
-    if display is None:
-        display = display_xyz(points, voxel, limit, backend=backend)
-        if source:
-            save_display_xyz(cache, display, source, len(points), **options)
-    return display
 
 
 class _GridJob:
@@ -217,45 +206,22 @@ class CloudAccess(QObject):
     def prepare_display_points(self) -> np.ndarray:
         if self.win.state.base_display_xyz is not None:
             return self.win.state.base_display_xyz
-        v = self.win.state.settings.view
-        voxel = float(v.display_voxel_size_mm)
-        max_points = int(v.display_max_points)
-        backend = v.display_downsample_backend
-        source = self.source_cloud_path()
-        cache_dir = self.win.scans_panel.scan_cache_dir()
-        if source:
-            cached = load_display_xyz(
-                cache_dir,
-                len(self.win.state.full_points),
-                source,
-                voxel_size=voxel,
-                max_points=max_points,
-                backend=backend,
-            )
-            if cached is not None:
-                self.win.state.attach_to_cloud(self.win.state.full_points, display=cached, display_key=display_key(v))
-                self.win.outer.status("display ready (cached)", workspace="mark")
-                return self.win.state.base_display_xyz
-        resolved = resolve_display_backend(backend)
-        self.win.outer.status(
-            f"decimating {len(self.win.state.full_points):,} points for display "
-            f"({resolved}) ...", workspace="mark"
+        state = self.win.state
+        points = state.full_points
+        configuration = display_key(state.settings.view)
+
+        def report_decimation(count):
+            backend = resolve_display_backend(state.settings.view.display_downsample_backend)
+            self.win.outer.status(f"decimating {count:,} points for display ({backend}) ...", workspace="mark")
+
+        def publish(displayed):
+            state.attach_to_cloud(points, display=displayed, display_key=configuration)
+
+        result = prepare_display_points(
+            self.win.scans_panel.scan_cache_dir(), self.source_cloud_path(), len(points), lambda: points,
+            configuration, on_decimate=report_decimation, on_computed=publish,
         )
-        xyz = display_xyz(
-            self.win.state.full_points,
-            voxel,
-            max_points,
-            backend=backend,
-        )
-        self.win.state.attach_to_cloud(self.win.state.full_points, display=xyz, display_key=display_key(v))
-        if source:
-            save_display_xyz(
-                cache_dir,
-                xyz,
-                source,
-                len(self.win.state.full_points),
-                voxel_size=voxel,
-                max_points=max_points,
-                backend=backend,
-            )
-        return self.win.state.base_display_xyz
+        if result.cached:
+            publish(result.points)
+            self.win.outer.status("display ready (cached)", workspace="mark")
+        return state.base_display_xyz

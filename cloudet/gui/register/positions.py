@@ -244,7 +244,7 @@ class Positions:
             self.win.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.win.transforms else 'not registered'}",
                               [("Move to position…", self.edits.move_selected, "Change position")],
                               tip=f"cloud: {s.cloud if s else ''}")
-            self.win.view3d.show_focus(SceneContent(scans=(d[1],), label=d[1]))
+            self.win.placed_view.show_focus(SceneContent(scans=(d[1],), label=d[1]))
             return
         r = self.row((d[1], d[2]))
         if r is None:

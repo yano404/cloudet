@@ -40,7 +40,7 @@ class FaceReviewView(QWidget):
             self.place[key] = b
         lay.addLayout(row)
         self._heading_row = row
-        self.review = ReviewView(win.guard, win.view3d.colour,
+        self.review = ReviewView(win.guard, win.placed_view.colour,
                                  lambda: win.settings.view.base_point_size, self.draw_sections)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
@@ -162,4 +162,4 @@ class FaceReviewView(QWidget):
     def draw_sections(self):
         """Draw the local sections on the overlap selected in Positions."""
         if self.current and self.win.scans_tab.same_look(self.look):
-            self.win.view3d.set_overlay_lines(self.review.section_lines())
+            self.win.placed_view.set_overlay_lines(self.review.section_lines())

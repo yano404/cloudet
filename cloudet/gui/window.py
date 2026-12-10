@@ -19,7 +19,10 @@ from cloudet.gui.common.frame import (
     WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.messages import WindowActions, WindowStatus
+from cloudet.gui.common.placed_scans import PlacedScans
 from cloudet.gui.common.viewport import View3D
+from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
+from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.input_gate import BUSY_MESSAGE
 from cloudet.gui.project_files import ProjectFiles
@@ -31,6 +34,9 @@ from cloudet.gui.register.panes import RegisterPanes
 __all__ = ["NewWindow", "run"]
 
 class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QMainWindow):
+    # Side length in Qt pixels of the placed view's orientation marker.
+    SCAN_AXES_SIZE = 120
+
     def __init__(self, project_dir: str | Path, *, projects=None, register_layout=None):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
@@ -61,7 +67,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         toolbar = WindowToolbar(self, self._select_workspace)
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
         self.mark_path, self.run_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
-        self.view3d = View3D(self)
+        self._assemble_viewport()
         self.keys = WorkspaceKeys(self)
         self.pages = WorkspacePages()
         self.other_page = QLabel("")
@@ -88,6 +94,24 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         except Exception:
             self.finish_project_close(keep_layout=False)
             raise
+
+    def _assemble_viewport(self):
+        placed = ViewPresentation(show_caption=True, axes_options={"interactive": False, "label_size": (0.32, 0.14)},
+                                  axes_size=self.SCAN_AXES_SIZE, receive_mark=self._receive_mark)
+        self.view3d = View3D(axes_options=placed.axes_options, axes_size=placed.axes_size,
+                             receive_mark=placed.receive_mark)
+        self.view_sessions = ViewportSessions(self.view3d, placed)
+        self.placed_view = PlacedScans(
+            self.view3d, self.project_state, self.job_queue,
+            is_visible=lambda: self.view_sessions.active is placed,
+            can_cache=lambda: not self.read_only, status=self.status, status_now=self.status_now,
+        )
+        self.mark_view = MarkScene(self.view3d, self.view_sessions)
+        self._presentations = {"register": placed, "mark": self.mark_view.presentation}
+
+    def _receive_mark(self, command):
+        if not self.closed:
+            self.guard(command)
 
     def _select_workspace(self, workspace):
         self.guard(lambda: self.set_workspace(workspace))
@@ -153,7 +177,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.mark_path.hide()
         self.workspace = workspace
         self.keys.select(workspace)
-        self.view3d.select_workspace(workspace)
+        self.view_sessions.select(self._presentations.get(workspace))
         self.frame_label.setVisible(workspace == "mark")
         if changed:
             self.status_line.clear()

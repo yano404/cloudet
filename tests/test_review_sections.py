@@ -76,7 +76,7 @@ def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeyp
         release.set()
     qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
     assert not window.face_review.current
-    assert not window.view3d.overlay_lines
+    assert not window.placed_view.overlay_lines
 
 
 @pytest.fixture

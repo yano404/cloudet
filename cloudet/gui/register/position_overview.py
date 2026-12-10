@@ -1,5 +1,6 @@
 """Show registered positions together and keep their visibility preferences."""
 
+from collections import Counter
 from hashlib import sha256
 
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
@@ -40,20 +41,18 @@ class PositionOverview:
 
     def show(self, membership, *, fit):
         """Display the included scans and observations in the solution frame."""
-        view = self.window.view3d
-        if fit is CameraFit.KEEP and view.content is not None and view.content.fit is CameraFit.SCENE:
-            fit = CameraFit.SCENE
+        view = self.window.placed_view
         matrices = view.registered()
         scans = self.window.scans
         colours = {}
         points = []
-        omitted = 0
+        omitted = Counter()
         for position_id in (*(position.id for position in scans.positions), ""):
             if not self.is_visible(position_id):
                 continue
             members = position_members(scans, position_id)
             representative, marks, missing = position_marks(membership, scans, position_id, members, matrices)
-            omitted += missing
+            omitted.update(missing)
             if representative is None:
                 continue
             colour = view.colour(representative)
@@ -62,4 +61,4 @@ class PositionOverview:
         show_position_scene(self.window, SceneContent(
             scans=tuple(colours), points=tuple(points), scan_colours=colours, fit=fit,
             label="All positions · cones × · stickers ● paired, ○ unpaired",
-        ), omitted)
+        ), omitted, preserve_scene=fit is CameraFit.KEEP)

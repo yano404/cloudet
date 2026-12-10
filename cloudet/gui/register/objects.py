@@ -263,7 +263,7 @@ class ObjectsTab(ObjectActions):
                               [("Edit in table…", lambda: self.win.inputs.edit_table("cones"), "The probe values' table")],
                               tip="σ obs: the file default unless a row has its own")
             self.win.table.select_keys([("cone", o.scan, p.name) for p in pts for o in p.observations])
-            self.win.view3d.show_focus(None)
+            self.win.placed_view.show_focus(None)
             return
         p = st.references.point(data[1])
         scan = data[2] if data[0] == "cone_obs" else None
@@ -291,7 +291,7 @@ class ObjectsTab(ObjectActions):
 
     def _focus_cone(self, reference, owners, selected_scan):
         """Show each registered observation of the same cone."""
-        view = self.win.view3d
+        view = self.win.placed_view
         transforms = view.registered()
         points, scans, missing = [], [], []
         unassigned = False
@@ -408,9 +408,9 @@ class ObjectsTab(ObjectActions):
     def _focus_photo(self, name, pair):
         """Show the registered positions of the paired sticker."""
         if pair is None:
-            self.win.view3d.show_focus(None)
+            self.win.placed_view.show_focus(None)
             return
-        transforms = self.win.view3d.registered()
+        transforms = self.win.placed_view.registered()
         markers = None if self._loaded is None else self._loaded.markers
         points, scans = [], []
         for observation in markers.used() if markers is not None else ():
@@ -419,7 +419,7 @@ class ObjectsTab(ObjectActions):
                 points.append(LabelledPoint((pair.marker, observation.scan), position, "#193b78",
                                             f"{pair.marker} · {observation.scan}", symbol="filled_circle"))
                 scans.append(observation.scan)
-        self.win.view3d.show_focus(SceneContent(scans=tuple(scans), points=tuple(points), fit=CameraFit.MARKS,
+        self.win.placed_view.show_focus(SceneContent(scans=tuple(scans), points=tuple(points), fit=CameraFit.MARKS,
                                                 label=f"{name} ↔ {pair.marker}"))
 
     # ---------------------------------------------------------------- changes
@@ -442,9 +442,9 @@ class ObjectsTab(ObjectActions):
 
         def picked(name):
             self.photo_pick.symmetric_difference_update({name})
-            self.win.view3d.restyle(replace(scene, points=points()))
+            self.win.placed_view.restyle(replace(scene, points=points()))
 
         scene = SceneContent(points=points(), label="Photogrammetry points", on_pick=picked, fit=CameraFit.MARKS,
                              targets=tuple(PickTarget(point.name, position[None])
                                            for position, point in zip(coordinates, photo.points)))
-        self.win.view3d.show_focus(scene)
+        self.win.placed_view.show_focus(scene)

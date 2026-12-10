@@ -52,7 +52,7 @@ class OverlapCard:
         self._included = None if row.by_rule else (
             not row.excluded, lambda on: self.positions.include(row.pair) if on else self.positions.exclude(row.pair))
         self.win.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
-        self.win.view3d.show_focus(SceneContent(scans=(row.source, row.target), scan_opacity=GHOST_SCAN_OPACITY,
+        self.win.placed_view.show_focus(SceneContent(scans=(row.source, row.target), scan_opacity=GHOST_SCAN_OPACITY,
                                                 label=f"overlap {row.label()}"))
         self.win.table.set_kind("ICP overlap")
         if row.status == "ok":
@@ -138,7 +138,7 @@ class OverlapCard:
         indices = {found.faces.index(face): index for index, face in enumerate(faces)}
         self.look_labels = np.array([indices.get(int(index), -1) for index in found.labels], dtype=int)
         self.look_spec = self._scene(look, faces)
-        self.win.view3d.show_focus(self.look_spec)
+        self.win.placed_view.show_focus(self.look_spec)
         self._show_point_counts(found)
         self._fill_card()
         self.win.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown")
@@ -230,7 +230,7 @@ class OverlapCard:
                            else replace(cloud, colour=_dimmed(cloud.colour), size=FAINT_POINT_SIZE)
                            for cloud in scene.clouds)
             label = scene.label + f" · face {LABELS[index]} chosen (the others faint)"
-            self.win.view3d.restyle(replace(scene, clouds=clouds, fit=CameraFit.KEEP, label=label))
+            self.win.placed_view.restyle(replace(scene, clouds=clouds, fit=CameraFit.KEEP, label=label))
 
     def picked_in_3d(self, index):
         """Open Review for a face selected in the 3D view."""

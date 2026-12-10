@@ -211,7 +211,7 @@ class RegistrationCommands:
             self.compare_view.pair = tuple(pair)
             self.sync_compare()  # current or not: the one judge
             self.show_centre(self.compare_view)
-            if self.view3d.reads is None or self.view3d.reads.worker is None:
+            if self.placed_view.reads.worker is None:
                 self.status(f"Compared {labels[0]} and {labels[1]}")
 
         self.job_queue.submit("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],

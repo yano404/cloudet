@@ -96,7 +96,7 @@ def marked_view(register):
     view = register.view3d
     assert view.plotter is not None
     picked = []
-    view.show_focus(SceneContent(
+    register.placed_view.show_focus(SceneContent(
         clouds=(CloudMark("background", np.array([[-5., -5., -10.], [5., 5., -10.]]), "grey", 2),),
         points=(LabelledPoint("target", (0., 0., 0.), "navy", "Target", symbol="circle", front=True),),
         targets=(PickTarget("target", np.zeros((1, 3))),),
@@ -167,29 +167,28 @@ def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monk
 
     monkeypatch.setattr(scan_projects, "scan_display_xyz", read)
     view = register.view3d
-    view.show_focus(SceneContent(scans=("a",), label="First target"))
+    register.placed_view.show_focus(SceneContent(scans=("a",), label="First target"))
     try:
         assert waiting.wait(10)
-        view.show_focus(SceneContent(scans=("b",), label="Current target"))
+        register.placed_view.show_focus(SceneContent(scans=("b",), label="Current target"))
     finally:
         release.set()
-    wait_for_result(qtbot, lambda: view.reads.worker is None and "b" in view.points)
-    assert view.scans_shown == ("b",)
+    wait_for_result(qtbot, lambda: register.placed_view.reads.worker is None and "b" in register.placed_view.points)
+    assert register.placed_view.scans_shown == ("b",)
     assert "Current target" in view.caption.text()
 
 
 def test_unexpected_point_read_failure_reaches_the_monitor(register, qtbot, monkeypatch, ui_errors):
-    from cloudet.gui.common import viewport
+    from cloudet.gui.common import placed_scans
 
-    view = register.view3d
-    view.clear_project()
+    register.placed_view.clear_project()
 
     def fail(*args, **kwargs):
         raise ValueError("cannot construct display points")
 
-    monkeypatch.setattr(viewport, "read_display_clouds", fail)
-    view.show_focus(SceneContent(scans=("b",)))
-    qtbot.waitUntil(lambda: view.reads.worker is None)
+    monkeypatch.setattr(placed_scans, "read_display_clouds", fail)
+    register.placed_view.show_focus(SceneContent(scans=("b",)))
+    qtbot.waitUntil(lambda: register.placed_view.reads.worker is None)
     ui_errors.expect("Register 3D point read", ValueError)
     assert "cannot construct display points" in register.statusBar().currentMessage()
 
