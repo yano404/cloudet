@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.widgets import UI_STYLE
@@ -44,7 +45,12 @@ class MarkersDock(QDockWidget):
         self.table.model().layoutChanged.connect(commands.scan_filter_changed)
         layout.addWidget(self.table, stretch=1)
         layout.addLayout(self._buttons(commands))
-        self.setWidget(page)
+        # Keep all controls reachable when both side panes narrow the table.
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(page)
+        self.setWidget(scroll)
         self.setMinimumWidth(340)
 
     def _summary(self, commands):

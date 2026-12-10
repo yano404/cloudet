@@ -65,9 +65,8 @@ class MarkWorkspace:
 
     def _arrange(self) -> None:
         win = self.win
-        # Face keeps the full height for the u–v map and histogram. The table
-        # can use the width under the Browser as well as the central view.
-        win.setCorner(Qt.BottomLeftCorner, Qt.BottomDockWidgetArea)
+        # Both side panes keep their full height; the table runs under the 3D view.
+        win.setCorner(Qt.BottomLeftCorner, Qt.LeftDockWidgetArea)
         win.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
         for area, dock in ((Qt.LeftDockWidgetArea, win.browser_dock), (Qt.RightDockWidgetArea, win.uv_dock),
                            (Qt.BottomDockWidgetArea, win.markers_dock)):

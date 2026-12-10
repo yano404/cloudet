@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabBar, Q
 
 __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
-LAYOUT_VERSION = 1  # raise when the docks change: a layout saved for other docks is not restored
+LAYOUT_VERSION = 2  # raise when the docks change: a layout saved for other docks is not restored
 ORG, APP = "cloudet", "cloudet-new-window"
 KEY = "layout/{workspace}"
 
