@@ -160,3 +160,15 @@ def test_build_reports_missing_opposite_faces(tmp_path, capsys):
     save_objects(tmp_path, objects)
     assert main(["measure", "build", str(tmp_path)]) == 0
     assert "Box: cannot compute center and sizes" in capsys.readouterr().out
+
+
+def test_numeric_recipe_operands_reach_the_derivative_as_numbers():
+    measured = _assembly_input()
+    recipe = {
+        "faces": {"a": {"face_id": "a"}},
+        "construct": [_step("offset", "raised", plane="a", distance_mm="25.0")],
+    }
+
+    result = build_survey(measured, recipe)
+
+    assert "uncertainty" in result.planes["raised"]

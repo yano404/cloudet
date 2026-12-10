@@ -6,13 +6,13 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.linalg import block_diag
 
-from cloudet.data.schema import migrate_construct_step
 from cloudet.measure.aligned_derivatives import aligned_derivatives
-from cloudet.measure.construction_derivatives import PlaneDerivative, construction_derivative, measurement_derivative
+from cloudet.measure.construct_steps import construction_anchor_parent, construction_derivative
+from cloudet.measure.construction_derivatives import PlaneDerivative, measurement_derivative
 from cloudet.measure.differential import Differential, vector_dot, vector_length
 from cloudet.measure.dimension_recipe import dimension_recipe
 from cloudet.measure.frame import is_aligned_id, with_aligned_copy
-from cloudet.measure.recipe_checks import check_recipe, normalize_frame_spec
+from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.reduction_session import ReductionSession
 
 
@@ -73,8 +73,7 @@ def _remember_anchor(step, entity_id, session, values, anchors, get):
     if session.kind_of(entity_id) == "point":
         anchors[entity_id] = values[entity_id]
         return
-    parent = next((step[key] for key in ("plane", "plane_a", "source_plane", "line", "point", "point_a", "line_a")
-                   if step.get(key)), None)
+    parent = construction_anchor_parent(step)
     point = step.get("point")
     if point and session.kind_of(point) == "point":
         anchors[entity_id] = get(point)
@@ -87,11 +86,11 @@ def _remember_anchor(step, entity_id, session, values, anchors, get):
 
 
 def _compute_entities(session, steps, values, anchors, get, warnings):
-    for step in steps:
-        step = migrate_construct_step(step)
+    for operation in steps:
+        step = operation.values
         entity_id = step["id"]
         try:
-            session.apply_step(step)
+            session.apply_construction(operation)
         except (KeyError, TypeError, ValueError, np.linalg.LinAlgError) as error:
             warnings.append(f"{entity_id}: cannot compute ({error})")
             continue
@@ -104,14 +103,14 @@ def _compute_entities(session, steps, values, anchors, get, warnings):
             warnings.append(f"{entity_id}: uncertainty unavailable ({error})")
 
 
-def _measurements(session, specs, get, parts, warnings):
-    for spec in specs:
+def _measurements(session, checked, original, get, parts, warnings):
+    for spec, source in zip(checked, original):
         try:
-            measurement = session.evaluate_measure(spec)
+            measurement = session.evaluate_checked_measure(spec)
         except (KeyError, TypeError, ValueError) as error:
             warnings.append(f"{spec['id']}: cannot compute ({error})")
             continue
-        measurement["label"] = spec.get("label", spec["id"])
+        measurement["label"] = source.get("label", source["id"])
         try:
             derivative = measurement_derivative(measurement, get, measurement["value"])
             measurement["uncertainty"] = _propagate(derivative.jacobian, parts)
@@ -169,15 +168,14 @@ def _bind_faces(session, specs, measured, warnings):
 def build_survey(result, recipe=None):
     """Build a recipe by face ID, or the center and sizes of its fully assigned objects."""
     recipe, warnings = dimension_recipe(result.owners) if recipe is None else (deepcopy(recipe), [])
-    if recipe.get("faces"):
-        check_recipe(recipe)
-    elif not warnings:
+    checked = check_recipe(recipe) if recipe.get("faces") else None
+    if checked is None and not warnings:
         raise ValueError("the recipe must bind at least one face ID")
     if result.frame != "photogrammetry":
         warnings.append("laser only — for diagnosis")
     session = ReductionSession()
-    if recipe.get("frame"):
-        session.frame_spec = normalize_frame_spec(recipe["frame"])
+    if checked is not None:
+        session.frame_spec = checked.frame
     measured = {face.face_id: face for face in result.faces}
     values, anchors, faces = _bind_faces(session, recipe["faces"], measured, warnings)
     if not values:
@@ -189,7 +187,7 @@ def build_survey(result, recipe=None):
             return aligned_derivatives(session, values)[entity_id]
         return values[entity_id]
 
-    _compute_entities(session, recipe.get("construct", ()), values, anchors, get, warnings)
-    measurements = tuple(_measurements(session, recipe.get("measures", ()), get, parts, warnings))
+    _compute_entities(session, checked.constructions, values, anchors, get, warnings)
+    measurements = tuple(_measurements(session, checked.measurements, recipe.get("measures") or (), get, parts, warnings))
     planes, lines, points, aligned, frame = _assemble_records(session, values, parts, warnings)
     return SurveyAssembly(planes, lines, points, measurements, aligned, frame, tuple(warnings), recipe)

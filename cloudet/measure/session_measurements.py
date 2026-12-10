@@ -57,8 +57,7 @@ class SessionMeasurements:
         parsed = _parse_measure_spec(spec)
         if any(m["id"] == parsed["id"] for m in self.measures):
             raise ValueError(f"measure id {parsed['id']!r} already exists")
-        _validate_measure_spec(self, parsed)
-        self.evaluate_measure(parsed)
+        self.evaluate_checked_measure(parsed)
         self.measures.append(parsed)
         return parsed["id"]
 
@@ -71,7 +70,10 @@ class SessionMeasurements:
 
     def evaluate_measure(self, spec: dict) -> dict:
         """Return ``spec`` plus ``value`` and ``unit`` from current geometry."""
-        parsed = _parse_measure_spec(spec)
+        return self.evaluate_checked_measure(_parse_measure_spec(spec))
+
+    def evaluate_checked_measure(self, parsed: dict) -> dict:
+        """Evaluate parsed operands against the available geometry."""
         _validate_measure_spec(self, parsed)
         op = parsed["op"]
         if op == "distance_points":

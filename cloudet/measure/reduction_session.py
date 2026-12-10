@@ -51,7 +51,7 @@ __all__ = [
 ]
 
 
-from cloudet.measure.construct_steps import _Entity, _put, _run_construct_step
+from cloudet.measure.construct_steps import ReductionEntity, construction_anchor_parent, run_construction
 from cloudet.measure.geometry_records import (
     ReductionResult,
     _recipe_fingerprint,
@@ -64,15 +64,14 @@ from cloudet.measure.geometry_records import (
     write_recipe_json,
 )
 from cloudet.measure.recipe_checks import (
-    _parse_construct_step,
-    _parse_measure_spec,
-    _parse_recipe_frame,
-    _validate_construct_step_refs,
+    ConstructionStep,
     _validate_frame_spec,
     _validate_measure_spec,
     build_frame_spec,
     check_recipe,
     normalize_frame_spec,
+    parse_construct_step,
+    validate_construct_step_refs,
 )
 from cloudet.measure.scanned_entities import (
     _anchor_from_project,
@@ -128,7 +127,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
     contract.
     """
 
-    _store: dict[str, _Entity] = field(default_factory=dict)
+    _store: dict[str, ReductionEntity] = field(default_factory=dict)
     _face_specs: dict[str, dict] = field(default_factory=dict)
     _construct: list[dict] = field(default_factory=list)
     visible: dict[str, bool] = field(default_factory=dict)
@@ -156,17 +155,17 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
 
     def apply_step(self, step: dict) -> str:
         """Append and execute one construct step. Returns the new entity id."""
-        step = dict(step)
-        entity_id = step.get("id")
-        if not entity_id:
+        if not step.get("id"):
             raise ValueError("construct step needs id")
-        entity_id = str(entity_id)
-        if is_aligned_id(entity_id):
-            raise ValueError(f"id {entity_id!r} is reserved")
+        return self.apply_construction(parse_construct_step(dict(step), where=f"construct.{step['id']}"))
+
+    def apply_construction(self, operation: ConstructionStep) -> str:
+        """Execute an already parsed step and keep its recipe representation."""
+        step = operation.values
+        entity_id = step["id"]
         if entity_id in self._store:
             raise ValueError(f"duplicate id {entity_id!r}")
-        _parse_construct_step(step, where=f"construct.{entity_id}")
-        _run_construct_step(
+        run_construction(
             self._store,
             step,
             extra_lines=self.aligned_axis_lines(),
@@ -174,7 +173,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
             extra_points=self.aligned_origin_points(),
             anchors=self.anchors,
         )
-        self._construct.append(step)
+        self._construct.append(operation.recorded)
         self.visible[entity_id] = True
         if step.get("op") == "line_from_two_points":
             pa = self.point(step["point_a"])
@@ -198,20 +197,10 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
                     return entity_id
             except (KeyError, TypeError):
                 pass
-        of = (
-            step.get("plane")
-            or step.get("plane_a")
-            or step.get("source_plane")
-            or step.get("line")
-            or step.get("point")
-            or step.get("point_a")
-            or step.get("line_a")
-        )
-        if of in self.anchors:
-            self.anchors[entity_id] = self.anchors[of].copy()
-        elif step.get("plane") in self.anchors:
-            self.anchors[entity_id] = self.anchors[step["plane"]].copy()
-        elif is_aligned_id(str(of or "")) or is_aligned_id(str(step.get("plane") or "")):
+        parent = construction_anchor_parent(step)
+        if parent in self.anchors:
+            self.anchors[entity_id] = self.anchors[parent].copy()
+        elif is_aligned_id(str(parent or "")):
             extra = self.aligned_origin_points()
             if ALIGNED_ORIGIN_ID in extra:
                 self.anchors[entity_id] = extra[ALIGNED_ORIGIN_ID].copy()
@@ -232,7 +221,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
         ``bind_face(alias, spec)`` may return ``(plane, record, anchor)`` or
         ``None`` to fall back to ``project_dir`` (saved ``groups/``).
         """
-        check_recipe(recipe)
+        checked = check_recipe(recipe)
         if bind_face is None and project_dir is None:
             raise ValueError("apply_recipe needs project_dir or bind_face")
         project_path = None if project_dir is None else Path(project_dir)
@@ -240,7 +229,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
             raise NotADirectoryError(f"not a directory: {project_path}")
 
         target = ReductionSession()
-        target.frame_spec = _parse_recipe_frame(recipe.get("frame"))
+        target.frame_spec = checked.frame
         for alias, spec in (recipe.get("faces") or {}).items():
             alias = str(alias)
             resolved = None if bind_face is None else bind_face(alias, spec)
@@ -284,19 +273,13 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
                 raise ValueError(f"faces.{alias}: unexpected bind kind {kind!r}")
             target._face_specs[alias] = dict(spec)
         allowed = set(target._face_specs)
-        for i, step in enumerate(recipe.get("construct") or []):
-            step = dict(step)
-            where = f"recipe.construct[{i}]"
-            _validate_construct_step_refs(target, step, allowed, where=where)
-            target.apply_step(step)
-            allowed.add(str(step["id"]))
+        for index, step in enumerate(checked.constructions):
+            validate_construct_step_refs(target, step, allowed, where=f"recipe.construct[{index}]")
+            allowed.add(target.apply_construction(step))
         if target.frame_spec is not None:
             _validate_frame_spec(target, target.frame_spec)
-        measures = []
-        for spec in recipe.get("measures") or []:
-            parsed = _parse_measure_spec(spec)
+        for parsed in checked.measurements:
             _validate_measure_spec(target, parsed)
-            measures.append(parsed)
         self.clear()
         self._store.update(target._store)
         self._face_specs.update(target._face_specs)
@@ -304,7 +287,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
         self.visible.update(target.visible)
         self.anchors.update({k: np.asarray(v, dtype=np.float64).copy() for k, v in target.anchors.items()})
         self.frame_spec = target.frame_spec
-        self.measures = measures
+        self.measures = list(checked.measurements)
 
     @classmethod
     def from_recipe(
@@ -369,5 +352,5 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
             elif ent.kind == "point":
                 result.points[eid] = ent.record
         if self.measures:
-            result.measures = [self.evaluate_measure(m) for m in self.measures]
+            result.measures = [self.evaluate_checked_measure(spec) for spec in self.measures]
         return result

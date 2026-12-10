@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,7 +18,25 @@ from cloudet.data.schema import (
 from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, REDUCTION_OP_BY_RECIPE
 
 
-def check_recipe(recipe: dict) -> None:
+@dataclass(frozen=True)
+class ConstructionStep:
+    """The recorded operation and the operands converted for evaluation."""
+
+    recorded: dict
+    values: dict
+
+
+@dataclass(frozen=True)
+class CheckedRecipe:
+    """The checked operations, display frame and measurement specifications."""
+
+    constructions: tuple[ConstructionStep, ...]
+    frame: dict | None
+    measurements: tuple[dict, ...]
+
+
+def check_recipe(recipe: dict) -> CheckedRecipe:
+    """Validate and normalize a recipe, returning its checked execution inputs."""
     if not isinstance(recipe, dict):
         raise ValueError("recipe must be an object")
     if "faces" not in recipe and "planes" in recipe:
@@ -35,18 +54,20 @@ def check_recipe(recipe: dict) -> None:
     construct = recipe.get("construct") or []
     if not isinstance(construct, list):
         raise ValueError("recipe.construct must be a list")
+    constructions = []
     seen_ids: set[str] = set()
     for i, step in enumerate(construct):
-        parsed = _parse_construct_step(step, where=f"recipe.construct[{i}]")
-        entity_id = str(parsed["id"])
+        parsed = parse_construct_step(step, where=f"recipe.construct[{i}]")
+        entity_id = parsed.values["id"]
         if entity_id in seen_ids:
             raise ValueError(f"recipe.construct duplicate id {entity_id!r}")
         seen_ids.add(entity_id)
+        constructions.append(parsed)
     export_ids = recipe.get("export")
     if export_ids is not None and not isinstance(export_ids, list):
         raise ValueError("recipe.export must be a list of ids")
-    if "frame" in recipe and recipe["frame"] is not None:
-        _parse_recipe_frame(recipe["frame"])
+    frame = _parse_recipe_frame(recipe.get("frame"))
+    measurements = []
     if "measures" in recipe and recipe["measures"] is not None:
         if not isinstance(recipe["measures"], list):
             raise ValueError("recipe.measures must be a list")
@@ -57,6 +78,8 @@ def check_recipe(recipe: dict) -> None:
             if mid in seen:
                 raise ValueError(f"recipe.measures duplicate id {mid!r}")
             seen.add(mid)
+            measurements.append(parsed)
+    return CheckedRecipe(tuple(constructions), frame, tuple(measurements))
 
 
 def build_frame_spec(
@@ -152,7 +175,7 @@ def _construct_step_schema(op: str) -> tuple[str, tuple[tuple[str, str], ...], t
     raise ValueError(f"unknown op {op!r}")
 
 
-def _parse_construct_step(step, *, where: str) -> dict:
+def parse_construct_step(step, *, where: str) -> ConstructionStep:
     """Validate construct-step shape without checking entity availability.
 
     Mutates ``step`` in place to v2 operand keys when legacy keys are present.
@@ -187,11 +210,12 @@ def _parse_construct_step(step, *, where: str) -> dict:
         resolved.append(str(val))
     if must_differ and len(set(resolved)) < len(resolved):
         raise ValueError(f"{where}: operands must differ")
+    values = {**step, "id": entity_id, "op": op}
     for key in scalars:
         if key not in step:
             raise ValueError(f"{where}: needs {key}")
         try:
-            float(step[key])
+            values[key] = float(step[key])
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{where}.{key}: expected number") from exc
     if op == "intersect_normal_plane" and "through" in step:
@@ -199,22 +223,22 @@ def _parse_construct_step(step, *, where: str) -> dict:
         if not isinstance(through, (list, tuple)) or len(through) != 3:
             raise ValueError(f"{where}.through: expected [x, y, z]")
         try:
-            [float(x) for x in through]
+            values["through"] = tuple(float(coordinate) for coordinate in through)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{where}.through: expected numeric [x, y, z]") from exc
-    return dict(step)
+    return ConstructionStep(dict(step), values)
 
 
-def _validate_construct_step_refs(
+def validate_construct_step_refs(
     session: "ReductionSession",
-    step: dict,
+    step: ConstructionStep,
     allowed: set[str],
     *,
     where: str,
 ) -> None:
     """Ensure construct operands exist with the expected kinds."""
-    parsed = _parse_construct_step(step, where=where)
-    op = str(parsed["op"])
+    parsed = step.values
+    op = parsed["op"]
     _result_kind, operands, _scalars, _must_differ = _construct_step_schema(op)
     for key, kind in operands:
         eid = str(parsed[key])

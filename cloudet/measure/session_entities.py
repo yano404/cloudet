@@ -12,7 +12,7 @@ from cloudet.measure.frame import (
     is_aligned_plane_id,
 )
 from cloudet.core.plane import Plane
-from cloudet.measure.construct_steps import _Entity
+from cloudet.measure.construct_steps import ReductionEntity
 from cloudet.measure.scanned_entities import (
     scanned_circle_point_record,
     scanned_plane_record,
@@ -122,7 +122,7 @@ class SessionEntities:
             plane_index=int(plane_index),
             quality=quality,
         )
-        self._store[alias] = _Entity(kind="plane", value=plane, record=record)
+        self._store[alias] = ReductionEntity(kind="plane", value=plane, record=record)
         self._face_specs[alias] = dict(face_spec) if face_spec else {
             "from": "group",
             "name": str(group_name),
@@ -176,7 +176,7 @@ class SessionEntities:
             circle_index=int(circle_index),
             quality=dict(quality or {}),
         )
-        self._store[alias] = _Entity(kind="point", value=xyz, record=record)
+        self._store[alias] = ReductionEntity(kind="point", value=xyz, record=record)
         spec = {
             "from": "group",
             "name": str(group_name),
