@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.register.constants import (
     DENSE_NORMAL_MAX_CELLS,
     GAP_BIN_MM as BIN_MM,
@@ -241,7 +242,7 @@ class Region:
     seed_h_mm: float  # its seed's height above P
 
 
-class RegionRefused(ValueError):
+class RegionRefused(CalculationRefused):
     """Another scan's pick that is not taken as the face (the reason, for the legend and the status)."""
 
 

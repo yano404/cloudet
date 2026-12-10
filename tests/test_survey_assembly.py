@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from cloudet.cli import main
 from cloudet.data.objects import Face, Objects, Source, save_objects
@@ -11,6 +12,7 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.reduction_session import ReductionSession
+from cloudet.measure import survey_assembly
 from cloudet.measure.survey_assembly import build_survey
 
 
@@ -172,3 +174,25 @@ def test_numeric_recipe_operands_reach_the_derivative_as_numbers():
     result = build_survey(measured, recipe)
 
     assert "uncertainty" in result.planes["raised"]
+
+
+
+def test_unexpected_geometry_error_is_propagated(monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("calculation failed unexpectedly")
+
+    monkeypatch.setattr(ReductionSession, "apply_construction", broken)
+
+    with pytest.raises(ValueError, match="calculation failed unexpectedly"):
+        build_survey(_assembly_input(), _recipe())
+
+
+
+def test_unexpected_measurement_derivative_error_is_propagated(monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("derivative failed unexpectedly")
+
+    monkeypatch.setattr(survey_assembly, "measurement_derivative", broken)
+
+    with pytest.raises(ValueError, match="derivative failed unexpectedly"):
+        build_survey(_assembly_input(), _recipe())

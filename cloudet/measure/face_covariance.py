@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.linalg import block_diag
 
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_block_fit import FaceChart
 
 RANK_TOLERANCE = 1e-10  # Relative tolerance after putting height and slope on comparable scales.
@@ -101,7 +102,7 @@ def _shared_gain(covariance, values):
     eig, directions = np.linalg.eigh((scaled + scaled.T) / 2)
     threshold = RANK_TOLERANCE * max(1, eig[-1])
     if eig[0] < -threshold:
-        raise ValueError("source covariance is not positive semidefinite")
+        raise InvalidMeasurement("source covariance is not positive semidefinite")
 
     design = np.tile(np.eye(3), (len(variances), 1))
     noisy = eig > threshold
@@ -115,7 +116,7 @@ def _shared_gain(covariance, values):
     residue = np.eye(len(values)) - design @ particular
     gain = particular + free @ np.linalg.pinv(whiten @ design @ free) @ whiten @ residue
     if np.max(np.abs(exact @ (np.eye(len(values)) - design @ gain) @ (values / scales_all)), initial=0) > RANK_TOLERANCE:
-        raise ValueError("exact source constraints disagree")
+        raise InvalidMeasurement("exact source constraints disagree")
     return gain * scales[:, None] / scales_all
 
 
@@ -128,7 +129,7 @@ def combine_face(face, chart, sources, warnings, shared):
     try:
         source_joint = _source_covariance(sources, shared)
         gain = _shared_gain(source_joint, values)
-    except (ValueError, np.linalg.LinAlgError) as error:
+    except InvalidMeasurement as error:
         return replace(result, warnings=(*result.warnings, str(error)))
     derivative = gain @ np.vstack([source.derivative for source in sources])
     fit = gain @ block_diag(*[source.fit for source in sources]) @ gain.T

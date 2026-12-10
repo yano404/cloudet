@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.button_colours import follow_button_colours
-from cloudet.gui.common.errors import report_exception
 from cloudet.core.circular_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
@@ -332,6 +331,7 @@ class FaceMarkers(QTableWidget):
         self.host.outer.job_queue.launch(
             JobPurpose.MARKER_VIEWS, lambda cancelled: _compute_views(request, cancelled),
             lambda worker: self._views_finished(request, worker),
+            report_as="marker views",
         )
 
     def _views_finished(self, request, worker):
@@ -340,7 +340,6 @@ class FaceMarkers(QTableWidget):
                 self.host.outer.status("Marker views cancelled", workspace="mark")
             return
         if worker.error is not None:
-            report_exception(worker.error, "marker views")
             self.host.outer.status(f"error: marker view could not be calculated: {worker.error}", workspace="mark")
             return
         self._view_cache[request.key] = worker.result

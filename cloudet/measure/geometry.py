@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.plane import Plane
 
 __all__ = [
@@ -52,7 +53,7 @@ def _unit_direction(direction, *, fix_sign: bool) -> np.ndarray:
     d = np.asarray(direction, dtype=np.float64).reshape(3)
     n = float(np.linalg.norm(d))
     if not np.isfinite(n) or n == 0.0:
-        raise ValueError("line direction must be finite and non-zero")
+        raise DegenerateGeometry("line direction must be finite and non-zero")
     d = d / n
     if fix_sign:
         k = int(np.argmax(np.abs(d)))
@@ -111,7 +112,7 @@ def intersect_planes(p1: Plane, p2: Plane) -> Line:
     direction = np.cross(n1, n2)
     denom = float(direction @ direction)
     if denom < PARALLEL_EPS:
-        raise ValueError("planes are parallel; no unique intersection line")
+        raise DegenerateGeometry("planes are parallel; no unique intersection line")
     # Point on both planes, closest to origin among those with dir·x = 0.
     # p = ((n2 × dir)*(-d1) + (dir × n1)*(-d2)) / |dir|^2
     point = (np.cross(n2, direction) * (-p1.d) + np.cross(direction, n1) * (-p2.d)) / denom
@@ -125,14 +126,14 @@ def intersect_three_planes(p1: Plane, p2: Plane, p3: Plane) -> np.ndarray:
     try:
         return np.linalg.solve(A, b)
     except np.linalg.LinAlgError as e:
-        raise ValueError("planes do not intersect in a unique point") from e
+        raise DegenerateGeometry("planes do not intersect in a unique point") from e
 
 
 def intersect_line_plane(line: Line, plane: Plane) -> np.ndarray:
     """Intersection point of a line and a non-parallel plane."""
     nd = float(plane.normal @ line.direction)
     if abs(nd) < PARALLEL_EPS:
-        raise ValueError("line is parallel to plane; no unique intersection")
+        raise DegenerateGeometry("line is parallel to plane; no unique intersection")
     t = -(float(plane.normal @ line.point) + plane.d) / nd
     return line.point_at(t)
 
@@ -175,7 +176,7 @@ def line_from_two_points(p1: np.ndarray, p2: np.ndarray) -> Line:
     b = np.asarray(p2, dtype=np.float64).reshape(3)
     d = b - a
     if float(d @ d) < PARALLEL_EPS:
-        raise ValueError("points coincide; no unique line")
+        raise DegenerateGeometry("points coincide; no unique line")
     return Line(a, d)
 
 
@@ -209,13 +210,13 @@ def plane_from_two_lines(line_a: Line, line_b: Line) -> Plane:
         sep = np.cross(d1, w)
         sep_norm = float(sep @ sep)
         if sep_norm < PARALLEL_EPS:
-            raise ValueError("lines are collinear; no unique plane")
+            raise DegenerateGeometry("lines are collinear; no unique plane")
         n = sep / np.sqrt(sep_norm)
         return Plane(n, -float(n @ line_a.point))
 
     triple = float(w @ cross)
     if abs(triple) > PARALLEL_EPS * max(1.0, float(np.linalg.norm(w))):
-        raise ValueError("lines are skew; no common plane")
+        raise DegenerateGeometry("lines are skew; no common plane")
 
     n = cross / np.sqrt(cross_norm)
     a11 = float(d1 @ d1)
@@ -225,7 +226,7 @@ def plane_from_two_lines(line_a: Line, line_b: Line) -> Plane:
     b2 = float(d2 @ w)
     denom = a11 * a22 - a12 * a12
     if abs(denom) < PARALLEL_EPS:
-        raise ValueError("lines do not define a unique plane")
+        raise DegenerateGeometry("lines do not define a unique plane")
     t = (a12 * b2 - a22 * b1) / denom
     pt = line_a.point + t * d1
     return Plane(n, -float(n @ pt))

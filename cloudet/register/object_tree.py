@@ -20,6 +20,7 @@ __all__ = [
     "objects_tree", "proposal_words",
 ]
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import project_reader
 from cloudet.data.group_file_names import parse_name
@@ -254,7 +255,7 @@ def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = Non
         versions = _browser_versions(root, groups)
         result = _read_objects_browser(root, objects, groups, versions)
         if _browser_versions(root, groups) != versions:
-            raise ValueError("The objects changed while being read. Open the Objects tab again.")
+            raise CalculationRefused("The objects changed while being read. Open the Objects tab again.")
         return result
 
 

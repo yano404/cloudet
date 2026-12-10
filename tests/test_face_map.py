@@ -51,12 +51,12 @@ def test_a_failed_map_is_reported_once_for_the_same_inputs(make_face, qtbot, mon
 
     def fail(*args, **kwargs):
         calls.append(True)
-        raise RuntimeError("test map failure")
+        raise ValueError("test map failure")
 
     monkeypatch.setattr(face_map_cache, "plane_uv_data", fail)
     trial = make_face(sticker_face([]), wait=False)
     qtbot.waitUntil(lambda: "Residual map failed" in trial.view.uv_meta_label.text())
-    assert str(ui_errors.expect("residual map", RuntimeError)) == "test map failure"
+    assert str(ui_errors.expect("residual map", ValueError)) == "test map failure"
     trial.choose_group()
     trial.choose_plane(0)
     assert "Residual map failed" in trial.view.uv_meta_label.text()

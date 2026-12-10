@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from uuid import uuid4
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import (
     file_digest, project_writer, publish_generation, read_json, track_publications, write_atomic, write_json_atomic,
 )
@@ -41,7 +42,7 @@ def _discard(record: Path) -> None:
         warnings.warn(f"could not remove finished project update: {error}", stacklevel=2)
 
 
-class InterruptedProjectUpdate(ValueError):
+class InterruptedProjectUpdate(CalculationRefused):
     """The project has a partial update that must be recovered before use."""
 
 

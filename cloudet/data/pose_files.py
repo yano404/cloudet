@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.files import read_bytes
 from cloudet.data.registration_files import (
@@ -43,13 +44,13 @@ def validate_covariance(value, source: str) -> np.ndarray:
     covariance = np.asarray(value)
     if (covariance.ndim != 2 or covariance.shape[0] != covariance.shape[1]
             or covariance.dtype.kind not in "fiu" or not np.all(np.isfinite(covariance))):
-        raise ValueError(f"{source}: expected a finite square covariance matrix")
+        raise CalculationRefused(f"{source}: expected a finite square covariance matrix")
     variances = np.diag(covariance)
     if np.any(variances < 0):
-        raise ValueError(f"{source}: negative covariance variance")
+        raise CalculationRefused(f"{source}: negative covariance variance")
     estimated = variances > 0
     if np.any(covariance[~estimated]) or np.any(covariance[:, ~estimated]):
-        raise ValueError(f"{source}: nonzero covariance for a zero-variance parameter")
+        raise CalculationRefused(f"{source}: nonzero covariance for a zero-variance parameter")
     if not np.any(estimated):
         return covariance
     # Compare dimensionless correlations so that large translations cannot hide
@@ -58,23 +59,23 @@ def validate_covariance(value, source: str) -> np.ndarray:
     correlations = (covariance[np.ix_(estimated, estimated)] / scales[:, None]) / scales[None, :]
     if not np.all(np.isfinite(correlations)) or not np.allclose(
             correlations, correlations.T, rtol=0, atol=_CORRELATION_SYMMETRY_TOLERANCE):
-        raise ValueError(f"{source}: expected a symmetric covariance matrix")
+        raise CalculationRefused(f"{source}: expected a symmetric covariance matrix")
     symmetric = (correlations + correlations.T) * 0.5
     tolerance = np.finfo(float).eps * len(symmetric)
     try:
         np.linalg.cholesky(symmetric + np.eye(len(symmetric)) * tolerance)
     except np.linalg.LinAlgError as error:
-        raise ValueError(f"{source}: covariance is not positive semidefinite") from error
+        raise CalculationRefused(f"{source}: covariance is not positive semidefinite") from error
     return covariance
 
 
 def _scan_columns(registration: dict, ids, columns, size: int, source: str) -> dict[str, int]:
     if (ids.ndim != 1 or columns.ndim != 1 or ids.shape != columns.shape or columns.dtype.kind not in "iu"
             or np.any(columns < 0) or np.any(columns > size - 6)):
-        raise ValueError(f"{source}: invalid scan columns")
+        raise CalculationRefused(f"{source}: invalid scan columns")
     result = dict(zip(map(str, ids), map(int, columns)))
     if len(result) != len(ids) or not result.keys() <= registration["transforms"].keys():
-        raise ValueError(f"{source}: repeated or unknown scan ID")
+        raise CalculationRefused(f"{source}: repeated or unknown scan ID")
     return result
 
 
@@ -83,28 +84,28 @@ def _validate_pose_blocks(registration: dict, columns: dict[str, int], fixed: fr
     groups, occupied = {}, {}
     for scan, column in columns.items():
         if scan in fixed:
-            raise ValueError(f"{source}: fixed scan {scan} has estimated covariance columns")
+            raise CalculationRefused(f"{source}: fixed scan {scan} has estimated covariance columns")
         position = positions.get(scan, scan)
         if groups.setdefault(position, column) != column:
-            raise ValueError(f"{source}: scans at one position have different covariance columns")
+            raise CalculationRefused(f"{source}: scans at one position have different covariance columns")
         for index in range(column, column + 6):
             if occupied.setdefault(index, position) != position:
-                raise ValueError(f"{source}: different device positions share covariance columns")
+                raise CalculationRefused(f"{source}: different device positions share covariance columns")
 
 
 def pose_from_covariance_archive(registration: dict, archive, source: str) -> PoseCovariance:
     """Read covariance for the given registration, checking its identity and layout."""
     version = str(archive["adjustment_id"]) if "adjustment_id" in archive else None
     if version != registration.get("adjustment_id"):
-        raise ValueError(f"transforms.json and {source} are of different adjustments (a save cut short?): adjust again")
+        raise CalculationRefused(f"transforms.json and {source} are of different adjustments (a save cut short?): adjust again")
     missing = {"covariance", "origin", "scan_ids", "scan_columns"} - set(archive.files)
     if missing:
-        raise ValueError(f"{source}: missing {', '.join(sorted(missing))}")
+        raise CalculationRefused(f"{source}: missing {', '.join(sorted(missing))}")
     origin = np.asarray(archive["origin"])
     if origin.shape != (3,) or origin.dtype.kind not in "fiu" or not np.all(np.isfinite(origin)):
-        raise ValueError(f"{source}: expected a finite 3D origin")
+        raise CalculationRefused(f"{source}: expected a finite 3D origin")
     if not np.allclose(np.asarray(registration.get("origin", origin), float), origin, atol=1e-6):
-        raise ValueError(f"transforms.json and {source} are of different adjustments (origins differ): adjust again")
+        raise CalculationRefused(f"transforms.json and {source} are of different adjustments (origins differ): adjust again")
     covariance = validate_covariance(archive["covariance"], source)
     columns = _scan_columns(registration, archive["scan_ids"], archive["scan_columns"], len(covariance), source)
     transforms = {scan: np.asarray(matrix, dtype=np.float64)
@@ -120,11 +121,11 @@ def _photo_covariance(archive, pose: PoseCovariance):
     covariance = archive["photo_covariance"]
     coordinates = 3 * names.size
     if names.ndim != 1 or len(set(map(str, names))) != names.size:
-        raise ValueError("covariance.npz: invalid photogrammetry point names")
+        raise CalculationRefused("covariance.npz: invalid photogrammetry point names")
     if (cross.shape != (len(pose.covariance), coordinates) or covariance.shape != (coordinates, coordinates)
             or cross.dtype.kind not in "fiu" or covariance.dtype.kind not in "fiu"
             or not np.all(np.isfinite(cross)) or not np.all(np.isfinite(covariance))):
-        raise ValueError("covariance.npz: invalid photogrammetry covariance")
+        raise CalculationRefused("covariance.npz: invalid photogrammetry covariance")
     validate_covariance(covariance, "photogrammetry point covariance")
     return tuple(map(str, names)), cross, covariance
 
@@ -139,7 +140,7 @@ def read_pose_snapshot(root: str | Path, name: str = "") -> PoseSnapshot:
         pose = pose_from_covariance_archive(registration, archive, "covariance.npz")
         if "photo_cross" in archive and archive["photo_cross"].size:
             if not {"photo_names", "photo_covariance"} <= set(archive.files):
-                raise ValueError("covariance.npz: incomplete photogrammetry covariance")
+                raise CalculationRefused("covariance.npz: incomplete photogrammetry covariance")
             return PoseSnapshot(registration, pose, *_photo_covariance(archive, pose))
         return PoseSnapshot(registration, pose)
 

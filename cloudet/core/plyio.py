@@ -11,7 +11,13 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
+
 __all__ = ["read_ply_count", "read_ply_xyz", "read_ply_xyz_in_box", "read_ply_xyz_rows", "write_ply_xyz"]
+
+class InvalidPointCloud(CalculationRefused):
+    """A point file is malformed or has no usable coordinates."""
+
 
 _PLY_TYPES = {
     "char": "i1", "int8": "i1",
@@ -32,7 +38,7 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
     """Return (format, n_vertex, [(name, dtype), ...], header_end_offset)."""
     magic = f.readline().strip()
     if magic != b"ply":
-        raise ValueError("not a PLY file")
+        raise InvalidPointCloud("not a PLY file")
 
     fmt = None
     n_vertex = None
@@ -43,11 +49,13 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
     while True:
         line = f.readline()
         if not line:
-            raise ValueError("unexpected end of PLY header")
+            raise InvalidPointCloud("unexpected end of PLY header")
         tokens = line.decode("ascii", errors="replace").strip().split()
         if not tokens:
             continue
         kw = tokens[0]
+        if kw in ("format", "element", "property") and len(tokens) < 3:
+            raise InvalidPointCloud(f"incomplete PLY {kw} declaration")
         if kw == "format":
             fmt = tokens[1]
         elif kw == "comment":
@@ -57,30 +65,36 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
                 first_element = tokens[1]
             in_vertex = tokens[1] == "vertex"
             if in_vertex and (first_element != "vertex" or n_vertex is not None):
-                raise ValueError("PLY must have one vertex element, before any other elements")
+                raise InvalidPointCloud("PLY must have one vertex element, before any other elements")
             if in_vertex:
-                n_vertex = int(tokens[2])
+                try:
+                    n_vertex = int(tokens[2])
+                except ValueError as error:
+                    raise InvalidPointCloud("PLY vertex count must be an integer") from error
             elif n_vertex is not None:
                 # elements after vertex don't affect vertex reading
                 in_vertex = False
         elif kw == "property" and in_vertex:
             if tokens[1] == "list":
-                raise ValueError("list properties on vertex element are not supported")
-            props.append((tokens[-1], _PLY_TYPES[tokens[1]]))
+                raise InvalidPointCloud("list properties on vertex element are not supported")
+            dtype = _PLY_TYPES.get(tokens[1])
+            if dtype is None or any(name == tokens[-1] for name, _ in props):
+                raise InvalidPointCloud(f"invalid PLY vertex property {tokens[-1]!r}")
+            props.append((tokens[-1], dtype))
         elif kw == "end_header":
             break
 
     if fmt is None or n_vertex is None:
-        raise ValueError("invalid PLY header (missing format or vertex element)")
+        raise InvalidPointCloud("invalid PLY header (missing format or vertex element)")
     if fmt == "binary_big_endian":
-        raise ValueError("big-endian PLY is not supported")
+        raise InvalidPointCloud("big-endian PLY is not supported")
     if fmt not in ("ascii", "binary_little_endian"):
-        raise ValueError(f"unsupported PLY format {fmt!r}")
+        raise InvalidPointCloud(f"unsupported PLY format {fmt!r}")
     if n_vertex <= 0:
-        raise ValueError("point cloud has no vertices")
+        raise InvalidPointCloud("point cloud has no vertices")
     for name in ("x", "y", "z"):
         if name not in [p[0] for p in props]:
-            raise ValueError(f"vertex property '{name}' not found")
+            raise InvalidPointCloud(f"vertex property '{name}' not found")
     return fmt, n_vertex, props, f.tell()
 
 
@@ -91,7 +105,7 @@ def _vertex_dtype(props: list[tuple[str, str]]) -> np.dtype:
 def _check_binary_payload(path: Path, offset: int, n_vertex: int, itemsize: int) -> None:
     need = offset + n_vertex * itemsize
     if path.stat().st_size < need:
-        raise ValueError(
+        raise InvalidPointCloud(
             f"binary PLY truncated: file has {path.stat().st_size} bytes, "
             f"need {need} for {n_vertex} vertices"
         )
@@ -102,7 +116,7 @@ def _read_binary_xyz_only(
 ) -> np.ndarray:
     buf = np.fromfile(f, dtype=out_dtype, count=count)
     if buf.size != count:
-        raise ValueError(
+        raise InvalidPointCloud(
             f"binary PLY truncated: got {buf.size} values, expected {count}"
         )
     out = buf.reshape(n_vertex, 3)
@@ -156,7 +170,7 @@ def _read_binary_xyz(
             f.seek(offset)
             raw = np.fromfile(f, dtype=np.uint8, count=n_vertex * vertex_size)
         if raw.size != n_vertex * vertex_size:
-            raise ValueError(
+            raise InvalidPointCloud(
                 f"binary PLY truncated: got {raw.size} bytes, "
                 f"expected {n_vertex * vertex_size}"
             )
@@ -181,7 +195,7 @@ def _read_binary_xyz(
         f.seek(offset)
         data = np.fromfile(f, dtype=dtype, count=n_vertex)
     if len(data) != n_vertex:
-        raise ValueError(
+        raise InvalidPointCloud(
             f"binary PLY truncated: got {len(data)} of {n_vertex} vertices"
         )
     out = np.empty((n_vertex, 3), dtype=np.float64)
@@ -195,11 +209,11 @@ def validate_xyz(points: np.ndarray, source: str | Path, *, allow_empty: bool = 
     """Require a finite numeric array of XYZ coordinates."""
     points = np.asarray(points)
     if points.ndim != 2 or points.shape[1] != 3 or points.dtype.kind not in "fiu":
-        raise ValueError(f"{source}: expected point coordinates with shape (N, 3)")
+        raise InvalidPointCloud(f"{source}: expected point coordinates with shape (N, 3)")
     if not allow_empty and not len(points):
-        raise ValueError(f"{source}: point cloud has no points")
+        raise InvalidPointCloud(f"{source}: point cloud has no points")
     if not np.all(np.isfinite(points)):
-        raise ValueError(f"{source}: point cloud contains a non-finite coordinate")
+        raise InvalidPointCloud(f"{source}: point cloud contains a non-finite coordinate")
     return points
 
 
@@ -212,11 +226,12 @@ def read_ply_xyz(path: str | Path) -> np.ndarray:
         if fmt == "ascii":
             names = [p[0] for p in props]
             cols = [names.index(c) for c in ("x", "y", "z")]
-            data = np.loadtxt(
-                f, dtype=np.float64, max_rows=n_vertex, ndmin=2, usecols=cols
-            )
+            try:
+                data = np.loadtxt(f, dtype=np.float64, max_rows=n_vertex, ndmin=2, usecols=cols)
+            except ValueError as error:
+                raise InvalidPointCloud(f"{path.name}: {error}") from error
             if data.shape != (n_vertex, 3):
-                raise ValueError(
+                raise InvalidPointCloud(
                     f"ascii PLY shape mismatch: got {data.shape}, "
                     f"expected ({n_vertex}, 3)"
                 )

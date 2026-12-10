@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.mainplane import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq
 
@@ -34,7 +35,7 @@ class FaceChart:
         """Return the parameters and their derivatives with respect to center and normal."""
         denominator = float(normal @ self.normal)
         if abs(denominator) < MIN_NORMAL_PROJECTION:
-            raise ValueError("source plane has no well-defined height in the face chart")
+            raise DegenerateGeometry("source plane has no well-defined height in the face chart")
         relative = center - self.origin
         height = (normal @ relative) / denominator
         slopes = -(normal @ self.axes) / denominator

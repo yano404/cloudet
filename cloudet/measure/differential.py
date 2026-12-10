@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.measure.measurement_errors import UndefinedDerivative
+
 DIFFERENTIAL_TOLERANCE = 1e-10  # Rounding allowance when a derivative is identically zero.
 
 
@@ -66,7 +68,7 @@ def vector_length(vector):
     if length > DIFFERENTIAL_TOLERANCE:
         return Differential(length, vector.value @ vector.jacobian / length)
     if np.max(np.abs(vector.jacobian), initial=0) > DIFFERENTIAL_TOLERANCE:
-        raise ArithmeticError("uncertainty unavailable at zero length")
+        raise UndefinedDerivative("uncertainty unavailable at zero length")
     return Differential(length, np.zeros(vector.jacobian.shape[-1]))
 
 
@@ -74,7 +76,7 @@ def scalar_magnitude(scalar):
     sign = np.sign(scalar.value)
     if abs(scalar.value) < DIFFERENTIAL_TOLERANCE:
         if np.max(np.abs(scalar.jacobian), initial=0) > DIFFERENTIAL_TOLERANCE:
-            raise ArithmeticError("uncertainty unavailable at the sign change")
+            raise UndefinedDerivative("uncertainty unavailable at the sign change")
         sign = 0
     return Differential(abs(scalar.value), sign * scalar.jacobian)
 

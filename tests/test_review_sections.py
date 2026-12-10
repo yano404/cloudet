@@ -111,13 +111,15 @@ def test_placement_changes_when_its_result_arrives(displayed_review, qtbot, monk
 
 
 def test_failed_placement_keeps_the_displayed_result(displayed_review, qtbot, monkeypatch):
+    from cloudet.core.calculation_errors import CalculationRefused
+
     window = displayed_review
     view = window.face_review
     heading = view.head.toolTip()
     window.raise_errors = False
 
     def refuse(*args, **kwargs):
-        raise ValueError("the solution changed")
+        raise CalculationRefused("the solution changed")
 
     monkeypatch.setattr(overlap_review, "face_review", refuse)
     view.place["alone"].click()

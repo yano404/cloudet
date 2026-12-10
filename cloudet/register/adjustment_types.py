@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import numpy as np
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.photogrammetry import Similarity
 
 
-class UndeterminedScans(ValueError):
+class UndeterminedScans(CalculationRefused):
     """The observations leave these scans' positions undetermined: not linked to a fixed scan,
     or linked too weakly (``scans``: their ids). Adjusting without them is the caller's choice."""
 

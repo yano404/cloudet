@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from cloudet.measure.measurement_errors import InvalidMeasurement, UnknownGeometry, WrongGeometryKind
 from cloudet.measure.geometry import Line
 from cloudet.measure.frame import (
     ALIGNED_KIND,
@@ -53,7 +54,7 @@ class SessionEntities:
     def kind_of(self, entity_id: str) -> str:
         if is_aligned_id(entity_id):
             if entity_id not in self.available_aligned_ids():
-                raise KeyError(f"unknown id {entity_id!r}")
+                raise UnknownGeometry(f"unknown id {entity_id!r}")
             return ALIGNED_KIND[str(entity_id)]
         return self._store[entity_id].kind
 
@@ -64,33 +65,33 @@ class SessionEntities:
         if is_aligned_plane_id(entity_id):
             extra = self.aligned_planes()
             if entity_id not in extra:
-                raise KeyError(f"{entity_id!r} needs FRAME axis and origin")
+                raise UnknownGeometry(f"{entity_id!r} needs FRAME axis and origin")
             return extra[entity_id]
         ent = self._store[entity_id]
         if ent.kind != "plane":
-            raise TypeError(f"{entity_id!r} is a {ent.kind}, expected plane")
+            raise WrongGeometryKind(f"{entity_id!r} is a {ent.kind}, expected plane")
         return ent.value
 
     def line(self, entity_id: str) -> Line:
         if is_aligned_axis_id(entity_id):
             extra = self.aligned_axis_lines()
             if entity_id not in extra:
-                raise KeyError(f"{entity_id!r} needs FRAME axis and origin")
+                raise UnknownGeometry(f"{entity_id!r} needs FRAME axis and origin")
             return extra[entity_id]
         ent = self._store[entity_id]
         if ent.kind != "line":
-            raise TypeError(f"{entity_id!r} is a {ent.kind}, expected line")
+            raise WrongGeometryKind(f"{entity_id!r} is a {ent.kind}, expected line")
         return ent.value
 
     def point(self, entity_id: str) -> np.ndarray:
         if is_aligned_origin_id(entity_id):
             extra = self.aligned_origin_points()
             if entity_id not in extra:
-                raise KeyError(f"{entity_id!r} needs FRAME axis and origin")
+                raise UnknownGeometry(f"{entity_id!r} needs FRAME axis and origin")
             return extra[entity_id]
         ent = self._store[entity_id]
         if ent.kind != "point":
-            raise TypeError(f"{entity_id!r} is a {ent.kind}, expected point")
+            raise WrongGeometryKind(f"{entity_id!r} is a {ent.kind}, expected point")
         return np.asarray(ent.value, dtype=np.float64)
 
     def bind_scanned(
@@ -109,7 +110,7 @@ class SessionEntities:
         names it, when not by its group (a named face of several scans, version 3)."""
         alias = str(alias)
         if alias in self._store and self._store[alias].kind != "plane":
-            raise ValueError(f"{alias!r} exists as non-plane")
+            raise InvalidMeasurement(f"{alias!r} exists as non-plane")
         # Drop previous face with this alias from face specs / construct refs
         # is caller's responsibility; simple overwrite of scanned binding.
         if alias in self._store:
@@ -154,7 +155,7 @@ class SessionEntities:
 
         alias = str(alias)
         if alias in self._store and self._store[alias].kind != "point":
-            raise ValueError(f"{alias!r} exists as non-point")
+            raise InvalidMeasurement(f"{alias!r} exists as non-point")
         if alias in self._store:
             del self._store[alias]
         xyz = np.asarray(point, dtype=np.float64).reshape(3)

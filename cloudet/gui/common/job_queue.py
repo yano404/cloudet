@@ -65,17 +65,25 @@ class JobQueue:
     def _start(self, request):
         self.active[request.name] = self.launch(
             JobPurpose.REQUEST, request.calculate, lambda job: self._apply(job, request),
+            report_as=request.name,
         )
         self._changed()
 
-    def launch(self, purpose: JobPurpose, calculate, done):
+    def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None):
         """Start a task and deliver its completion on the window's thread."""
         worker = Job(calculate, self._parent)
         worker.finished.connect(
-            lambda: self._finish(worker, lambda: done(worker), purpose), Qt.QueuedConnection,
+            lambda: self._finish(worker, partial(self._deliver_result, worker, done, report_as), purpose),
+            Qt.QueuedConnection,
         )
         worker.start()
         return worker
+
+    @staticmethod
+    def _deliver_result(worker, done, report_as):
+        if report_as is not None and worker.error is not None:
+            report_exception(worker.error, report_as)
+        done(worker)
 
     def _apply(self, job, request):
         name = request.name
@@ -91,8 +99,6 @@ class JobQueue:
 
     def _publish(self, job, request):
         error = job.error
-        if error is not None and not isinstance(error, (OSError, ValueError, MemoryError)):
-            report_exception(error, request.name)
         waiting = self._waiting.pop(request.name, None)
         if waiting is not None and self._project.accepts(waiting.inputs):
             self._start(waiting)

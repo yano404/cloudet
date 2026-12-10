@@ -7,7 +7,6 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QDockWidget, QLabel
 
 from cloudet.gui.common.jobs import JobPurpose
-from cloudet.gui.common.errors import report_exception
 from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.edit_state import entity_signature
@@ -15,7 +14,9 @@ from cloudet.gui.mark.entity_labels import plane_label
 from cloudet.gui.mark.face_controls import FaceControls, MapDisplay
 from cloudet.gui.mark.face_edits import FaceEdits
 from cloudet.gui.mark.face_layout import FacePane
-from cloudet.gui.mark.face_map_cache import FaceMapCache, FaceMapRequest, FaceMapSettings, NO_CLOUD, PLANE_NO_MAP
+from cloudet.gui.mark.face_map_cache import (
+    FaceMapCache, FaceMapRequest, FaceMapSettings, NO_CLOUD, PLANE_NO_MAP, ResidualMapUnavailable,
+)
 from cloudet.gui.mark.face_plots import FacePlots, RegionOverlay
 
 
@@ -215,7 +216,7 @@ class Face(QObject):
         self.win.outer.status(_READING_MAP, workspace="mark")
         self.win.outer.job_queue.launch(
             JobPurpose.FACE_MAP, lambda _cancelled: work.request.compute(),
-            lambda worker: self._apply_map(work, worker),
+            lambda worker: self._apply_map(work, worker), report_as="residual map",
         )
 
     def _apply_map(self, work, worker):
@@ -236,9 +237,7 @@ class Face(QObject):
             self.cache.publish(plane, work.request, worker.result)
             message = "Residual map ready"
         else:
-            if not isinstance(error, ValueError):
-                report_exception(error, "residual map")
-            message = PLANE_NO_MAP if isinstance(error, ValueError) else f"Residual map failed: {error}"
+            message = PLANE_NO_MAP if isinstance(error, ResidualMapUnavailable) else f"Residual map failed: {error}"
             self.cache.publish(plane, work.request, reason=message)
         if self.win.outer.status_message(workspace="mark") == _READING_MAP:
             self.win.outer.status(message, workspace="mark")
@@ -304,6 +303,7 @@ class Face(QObject):
         self.win.outer.job_queue.launch(
             JobPurpose.FACE_REGION, lambda _cancelled: request.compute(),
             lambda worker: self._apply_region(request, worker),
+            report_as="face region",
         )
 
     def _apply_region(self, request, worker):
@@ -316,7 +316,6 @@ class Face(QObject):
         if self._selection(group, plane) != request.selection or self.cache.key(group, plane) != request.cache_key:
             return
         if worker.error is not None:
-            report_exception(worker.error, "face region")
             self.data["displayed_region"] = request.bounds
             self.data["region_error"] = str(worker.error) or type(worker.error).__name__
             self.plots.clear_histogram("Region calculation failed")

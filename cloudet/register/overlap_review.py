@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.constants import REVIEW_BAND_MM
 
@@ -86,7 +88,7 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     if f.kind == "cylinder":
         return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress, cache=cache)
     if f.kind != "plane":
-        raise ValueError("not for this surface: its shape is not told (a plane or a cylinder is reviewed)")
+        raise CalculationRefused("not for this surface: its shape is not told (a plane or a cylinder is reviewed)")
     k = look.found.faces.index(f)
     on = look.found.points[look.found.labels == k]  # the pick: the face's ICP point nearest its middle
     c = np.asarray(f.centroid, float)

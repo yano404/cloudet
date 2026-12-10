@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import REVIEW_BAND_MM
 from cloudet.register.constants import (
     CYLINDER_CROP_PADDING_MM,
@@ -14,6 +15,10 @@ from cloudet.register.constants import (
     GAP_BIN_MM,
     GAP_CUBE_MM,
 )
+
+
+class CylinderSamplesUnavailable(CalculationRefused):
+    """The chosen band lacks enough comparable cylinder points."""
 
 
 def _radial_surface(X, p, a, *, cell_mm: float = CYLINDER_NORMAL_CELL_MM,
@@ -69,7 +74,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
         return np.c_[r * th, v, rho - r]
 
     if not len(own):
-        raise ValueError("No cylinder face points were available for Review.")
+        raise CylinderSamplesUnavailable("No cylinder face points were available for Review.")
     U = uvh(own)
     lo = U[:, :2].min(axis=0) - CYLINDER_REVIEW_MARGIN_MM
     hi = U[:, :2].max(axis=0) + CYLINDER_REVIEW_MARGIN_MM
@@ -94,7 +99,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
     bins, cnt = np.unique(ij, axis=0, return_counts=True)
     bins = bins[cnt >= MIN_POINTS]
     if not len(bins):
-        raise ValueError("No cylinder bins contain enough points for Review. Check the face band.")
+        raise CylinderSamplesUnavailable("No cylinder bins contain enough points for Review. Check the face band.")
     ut = seen[look.target][0]
     mad = float(1.4826 * np.median(np.abs(ut[:, 2] - np.median(ut[:, 2])))) * 1e3 if len(ut) else 0.0
     face = Face(scan=look.target, seed=anchor, origin=anchor, n=e1, u=e2, v=a, bin_mm=bin_mm, n_points=len(ut),
@@ -102,7 +107,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
                 uvh=ut, index=np.arange(len(ut)), surface="cylinder", radius_mm=r)
     face, gaps = compare_scans(face, seen, pose=None)
     if not any(gap.has.any() for gap in gaps.values()):
-        raise ValueError("No cylinder bins have enough points from both scans. Check the face band.")
+        raise CylinderSamplesUnavailable("No cylinder bins have enough points from both scans. Check the face band.")
 
     def to_world(u, v):
         th = u / r

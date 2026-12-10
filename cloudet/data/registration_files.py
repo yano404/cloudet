@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.records import read_record
 
@@ -68,7 +69,7 @@ def load_registration(root: str | Path, name: str = "") -> dict | None:
 def require_converged_solution(document: dict) -> None:
     """Refuse to use a recorded nonconverged adjustment as a pose."""
     if document.get("converged") is False:
-        raise ValueError("This solution did not converge and cannot be used in Measure.")
+        raise CalculationRefused("This solution did not converge and cannot be used in Measure.")
 
 
 def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:

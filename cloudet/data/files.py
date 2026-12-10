@@ -13,6 +13,8 @@ from threading import local
 from typing import Any
 from uuid import uuid4
 
+from cloudet.core.calculation_errors import CalculationRefused
+
 
 _reads = ContextVar("project_reads", default=None)
 _before_publish = ContextVar("before_project_publish", default=None)
@@ -199,7 +201,7 @@ class FileLock:
             handle.close()
 
 
-class ProjectWriteBusy(ValueError):
+class ProjectWriteBusy(CalculationRefused):
     """Another operation owns the project writer."""
 
 
@@ -252,10 +254,10 @@ def project_reader(root: str | Path):
         require_committed_update(path.parent)
         yield
         if path.exists():
-            raise ValueError("the project changed while being read; read it again")
+            raise CalculationRefused("the project changed while being read; read it again")
         return
     if not acquired:
-        raise ValueError("another process is writing the project")
+        raise CalculationRefused("another process is writing the project")
     active.add(path)
     try:
         require_committed_update(path.parent)

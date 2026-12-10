@@ -7,6 +7,8 @@ import math
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
+
 
 # Allow for rounding when a rigid transform is serialized.
 _RIGID_TOLERANCE = 1e-7
@@ -16,7 +18,7 @@ def _finite(value, where: str, *, undefined_test=None) -> None:
     if isinstance(value, float) and not math.isfinite(value):
         if math.isnan(value) and undefined_test is not None and undefined_test(where):
             return
-        raise ValueError(f"{where}: expected a finite value")
+        raise CalculationRefused(f"{where}: expected a finite value")
     if isinstance(value, dict):
         for key, item in value.items():
             _finite(item, f"{where}.{key}", undefined_test=undefined_test)
@@ -34,15 +36,15 @@ def _undefined_registration_test(where: str) -> bool:
 def _boolean_fields(row: dict, names: tuple[str, ...], where: str) -> None:
     for name in names:
         if name in row and type(row[name]) is not bool:
-            raise ValueError(f"{where}.{name}: expected true or false")
+            raise CalculationRefused(f"{where}.{name}: expected true or false")
 
 
 def _numeric_array(value, shape, where: str) -> np.ndarray:
     array = np.asarray(value)
     if array.shape != shape or array.dtype.kind not in "fiu" or not np.all(np.isfinite(array)):
         if shape == (3,):
-            raise ValueError(f"{where}: expected 3 values that are finite numbers")
-        raise ValueError(f"{where}: expected finite numbers with shape {shape}")
+            raise CalculationRefused(f"{where}: expected 3 values that are finite numbers")
+        raise CalculationRefused(f"{where}: expected finite numbers with shape {shape}")
     return array
 
 
@@ -56,10 +58,10 @@ def _point_fields(row: dict, where: str) -> None:
 
 def _rows(value, where: str):
     if not isinstance(value, (list, tuple)):
-        raise ValueError(f"{where!r} must be a list")
+        raise CalculationRefused(f"{where!r} must be a list")
     for index, row in enumerate(value):
         if not isinstance(row, dict):
-            raise ValueError(f"{where}[{index}] must be an object")
+            raise CalculationRefused(f"{where}[{index}] must be an object")
         yield row, f"{where}[{index}]"
 
 
@@ -68,23 +70,23 @@ def _scan_catalog(document):
     for position, where in _rows(document.get("positions", []), "positions"):
         key = position.get("id")
         if not isinstance(key, str) or not key or key in positions:
-            raise ValueError(f"{where}: missing or repeated position ID")
+            raise CalculationRefused(f"{where}: missing or repeated position ID")
         positions.add(key)
     scans = set()
     for scan, where in _rows(document.get("scans", []), "scans"):
         key = scan.get("id")
         if not isinstance(key, str) or not key or key in scans:
-            raise ValueError(f"{where}: missing or repeated scan ID")
+            raise CalculationRefused(f"{where}: missing or repeated scan ID")
         scans.add(key)
         _boolean_fields(scan, ("enabled", "fixed"), where)
         position = scan.get("position_id", "")
         if not isinstance(position, str) or (position and position not in positions):
-            raise ValueError(f"{where}.position_id: unknown position {position!r}")
+            raise CalculationRefused(f"{where}.position_id: unknown position {position!r}")
         if not isinstance(scan.get("cloud"), str):
-            raise ValueError(f"{where}.cloud: expected a path")
+            raise CalculationRefused(f"{where}.cloud: expected a path")
         count = scan.get("n_points")
         if count is not None and (type(count) is not int or count < 0):
-            raise ValueError(f"{where}.n_points: expected a nonnegative integer")
+            raise CalculationRefused(f"{where}.n_points: expected a nonnegative integer")
 
 
 def _transforms(document):
@@ -93,21 +95,21 @@ def _transforms(document):
         _numeric_array(document["origin"], (3,), "origin")
     scans = document.get("scans", {})
     if not isinstance(scans, dict):
-        raise ValueError("scans: expected an object")
+        raise CalculationRefused("scans: expected an object")
     for scan, details in scans.items():
         if not isinstance(details, dict):
-            raise ValueError(f"scans.{scan}: expected an object")
+            raise CalculationRefused(f"scans.{scan}: expected an object")
         _boolean_fields(details, ("fixed",), f"scans.{scan}")
     matrices = document.get("transforms", {})
     if not isinstance(matrices, dict):
-        raise ValueError("transforms: expected an object")
+        raise CalculationRefused("transforms: expected an object")
     for scan, value in matrices.items():
         matrix = _numeric_array(value, (4, 4), f"transforms.{scan}")
         rotation = matrix[:3, :3]
         if not (np.allclose(matrix[3], (0, 0, 0, 1), atol=_RIGID_TOLERANCE)
                 and np.allclose(rotation.T @ rotation, np.eye(3), atol=_RIGID_TOLERANCE)
                 and np.isclose(np.linalg.det(rotation), 1.0, atol=_RIGID_TOLERANCE)):
-            raise ValueError(f"transforms.{scan}: expected a proper rigid transform")
+            raise CalculationRefused(f"transforms.{scan}: expected a proper rigid transform")
 
 
 def validate_record_payload(kind: str, document: dict) -> None:
@@ -135,7 +137,7 @@ def validate_record_payload(kind: str, document: dict) -> None:
     elif kind == "cloudet.overlap_index":
         centers = document.get("centers", {})
         if not isinstance(centers, dict):
-            raise ValueError("centers: expected an object")
+            raise CalculationRefused("centers: expected an object")
         for scan, center in centers.items():
             _numeric_array(center, (3,), f"centers.{scan}")
     elif kind == "cloudet.photogrammetry_matches":
@@ -164,13 +166,13 @@ def validate_settings_values(section: str, values: dict, defaults: dict) -> None
         accepted = (int, float) if expected is float else (list, tuple) if expected is tuple else (expected,)
         location = f"settings.{section}.{key}"
         if type(value) not in accepted:
-            raise ValueError(f"{location}: expected {expected.__name__}")
+            raise CalculationRefused(f"{location}: expected {expected.__name__}")
         _finite(value, location)
         if section == "registration":
             if key in _POSITIVE_REGISTRATION_SETTINGS and value <= 0:
-                raise ValueError(f"{location}: must be positive")
+                raise CalculationRefused(f"{location}: must be positive")
             if key in _NONNEGATIVE_REGISTRATION_SETTINGS and value < 0:
-                raise ValueError(f"{location}: must be nonnegative")
+                raise CalculationRefused(f"{location}: must be nonnegative")
 
 
 def validate_position_links(root, observations) -> None:
@@ -190,7 +192,7 @@ def validate_position_links(root, observations) -> None:
     if requested - known:
         known.update(legacy_position_id(name) for name in _other_legacy_position_names(root))
     if unknown := requested - known:
-        raise ValueError(f"observations name unknown positions: {', '.join(sorted(unknown))}")
+        raise CalculationRefused(f"observations name unknown positions: {', '.join(sorted(unknown))}")
 
 
 def _other_legacy_position_names(root):

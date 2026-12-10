@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.osfiles import glob_files
 
@@ -133,6 +134,10 @@ def observation_version_changes(root: str | Path, versions: dict[str, str | None
     return changed
 
 
+class AdjustmentInputsUnavailable(CalculationRefused):
+    """The operation cannot verify the adjustment's original observation inputs."""
+
+
 @dataclass(frozen=True)
 class InputSnapshot:
     """Record bytes and known absences captured while reading one operation's inputs."""
@@ -165,10 +170,10 @@ class InputSnapshot:
         else:
             expected, actual = observations, self.observation_versions()
         if not expected:
-            raise ValueError("the solution has no verifiable inputs; Adjust again")
+            raise AdjustmentInputsUnavailable("the solution has no verifiable inputs; Adjust again")
         for relative in sorted(expected.keys() | actual.keys()):
             if actual.get(relative) != expected.get(relative):
-                raise ValueError(f"adjusting again does not give this adjustment: {relative} changed since "
+                raise AdjustmentInputsUnavailable(f"adjusting again does not give this adjustment: {relative} changed since "
                                  "the solution was made; Adjust again")
 
     def require_current(self) -> None:
@@ -183,4 +188,4 @@ class InputSnapshot:
             except FileNotFoundError:
                 current = None
             if current != previous:
-                raise ValueError(f"{path.name} changed during the computation; its result was not saved")
+                raise AdjustmentInputsUnavailable(f"{path.name} changed during the computation; its result was not saved")

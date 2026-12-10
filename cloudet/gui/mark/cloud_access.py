@@ -191,12 +191,11 @@ class CloudAccess(QObject):
         self.win.outer.job_queue.launch(
             JobPurpose.PICK_INDEX,
             lambda _cancelled: _build_index(job), lambda worker: self._on_grid_built(job, worker),
+            report_as="spatial index",
         )
 
     def _on_grid_built(self, job: _GridJob, worker) -> None:
         error = worker.error
-        if error is not None:
-            report_exception(error, "spatial index")
         outcome = self._grid_results.pop(job)
         if not self._grid_jobs.done(job) or self.win.closed:
             outcome.cancel()

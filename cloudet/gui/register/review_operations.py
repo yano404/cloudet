@@ -35,7 +35,7 @@ class ReviewRequest:
             return None
         snapshot = read_pose_snapshot(self.root)
         if not snapshot.matches(self.registration):
-            raise ValueError("The solution changed while opening Review. Choose the face again.")
+            raise UserError("The solution changed while opening Review. Choose the face again.")
         blocks = ReviewBlocks(self.writable, cancelled)
         try:
             face = overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot,

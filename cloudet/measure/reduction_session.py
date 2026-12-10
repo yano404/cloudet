@@ -51,6 +51,7 @@ __all__ = [
 ]
 
 
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.construct_steps import ReductionEntity, construction_anchor_parent, run_construction
 from cloudet.measure.geometry_records import (
     ReductionResult,
@@ -156,7 +157,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
     def apply_step(self, step: dict) -> str:
         """Append and execute one construct step. Returns the new entity id."""
         if not step.get("id"):
-            raise ValueError("construct step needs id")
+            raise InvalidMeasurement("construct step needs id")
         return self.apply_construction(parse_construct_step(dict(step), where=f"construct.{step['id']}"))
 
     def apply_construction(self, operation: ConstructionStep) -> str:
@@ -164,7 +165,7 @@ class ReductionSession(SessionEntities, SessionHistory, SessionConstruction, Ses
         step = operation.values
         entity_id = step["id"]
         if entity_id in self._store:
-            raise ValueError(f"duplicate id {entity_id!r}")
+            raise InvalidMeasurement(f"duplicate id {entity_id!r}")
         run_construction(
             self._store,
             step,

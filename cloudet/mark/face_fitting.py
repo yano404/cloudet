@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.circle import rim_fit_finish, rim_fit_from_seed, robust_fit_circle
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
@@ -12,7 +13,7 @@ from cloudet.data.schema import plane_from_json, plane_to_json
 from cloudet.mark.stickers import rim_circle_entry
 
 
-class RegionFitRefusal(ValueError):
+class RegionFitRefusal(CalculationRefused):
     """The selected points do not give the requested fitted entity."""
 
 

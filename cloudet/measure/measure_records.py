@@ -10,6 +10,7 @@ from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.records import read_record, record_inputs, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_block_fit import MIN_NORMAL_PROJECTION
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source
 from cloudet.measure.survey_record_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
@@ -75,7 +76,7 @@ def select_recorded_solution(project, selection):
     with capture_reads() as reads:
         registration = load_registration(project, suffix)
         if registration is None:
-            raise ValueError(f"no Measure result for {selection!r}; measure that solution first")
+            raise InvalidMeasurement(f"no Measure result for {selection!r}; measure that solution first")
         return identify_adjustment(project, suffix, registration, reads)
 
 
@@ -84,8 +85,11 @@ def read_measure_result(project, solution: SurveySolution):
     try:
         body = read_record(_results_path(project, solution.identity), MEASURE_RESULTS)["body"]
     except FileNotFoundError:
-        raise ValueError(f"no Measure result for {solution.identity!r}; measure that solution first") from None
-    return validate_survey_record(body, solution.identity)
+        raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
+    try:
+        return validate_survey_record(body, solution.identity)
+    except ValueError as error:
+        raise InvalidMeasurement(str(error)) from error
 
 
 def _face_delta(before, after):

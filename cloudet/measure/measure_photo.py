@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plane import fit_plane_lsq
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
 from cloudet.measure.face_block_fit import FaceChart
@@ -34,9 +35,9 @@ def survey_photo_inputs(snapshot, photos, faces, settings, matches, markers):
 
     similarity = (registration.get("photogrammetry") or {}).get("similarity")
     if photos is None or similarity is None:
-        raise ValueError("the photogrammetry solution is missing its photo points or frame")
+        raise InvalidMeasurement("the photogrammetry solution is missing its photo points or frame")
     if snapshot.photo_cross is None and pose.scan_columns:
-        raise ValueError("the solution is missing its pose–photo covariance. Adjust again.")
+        raise InvalidMeasurement("the solution is missing its pose–photo covariance. Adjust again.")
     linear = float(similarity.get("scale", 1.)) * np.asarray(similarity["rotation"])
     translation = np.asarray(similarity["translation"])
     named = {point.name: point for point in photos.points}
@@ -98,18 +99,21 @@ def fit_photo_plane(face, photo, transforms):
     """Fit the retained photo points and apply the known sticker correction."""
     names = tuple(name for name in face.photo if name not in face.excluded_photo and name not in photo.disabled)
     if len(set(names)) != len(names):
-        raise ValueError("a photogrammetry point appears twice on the face")
+        raise InvalidMeasurement("a photogrammetry point appears twice on the face")
     missing = sorted(set(names) - photo.points.keys())
     if missing:
-        raise ValueError("missing photogrammetry point " + ", ".join(missing))
+        raise InvalidMeasurement("missing photogrammetry point " + ", ".join(missing))
     if len(names) < 3:
-        raise ValueError("fewer than three retained photogrammetry points")
+        raise InvalidMeasurement("fewer than three retained photogrammetry points")
     points = np.array([photo.points[name] for name in names])
     reference = fit_plane_lsq(points)
     chart = FaceChart.at(points.mean(axis=0), reference.normal)
     columns = [photo.columns[name] + axis for name in names for axis in range(3)]
     covariance = photo.covariance[np.ix_(columns, columns)]
-    value, derivative = _fit_heights(chart, points, covariance, photo.linear)
+    try:
+        value, derivative = _fit_heights(chart, points, covariance, photo.linear)
+    except np.linalg.LinAlgError as error:
+        raise InvalidMeasurement(str(error)) from error
     normal_raw = chart.normal - chart.axes @ value[1:]
     norm = np.linalg.norm(normal_raw)
     normal = normal_raw / norm
@@ -119,10 +123,10 @@ def fit_photo_plane(face, photo, transforms):
     if outward is None:
         outward = shape_outward(names, photo.points)
     if outward is None:
-        raise ValueError("the direction of the photogrammetry sticker thickness is unknown")
+        raise InvalidMeasurement("the direction of the photogrammetry sticker thickness is unknown")
     direction = np.sign(outward @ normal)
     if direction == 0:
-        raise ValueError("the photogrammetry sticker thickness has no normal direction")
+        raise InvalidMeasurement("the photogrammetry sticker thickness has no normal direction")
     thickness = direction * DEFAULT_THICKNESS_MM
     center_jacobian = np.outer(chart.normal, derivative[0]) - thickness * normal_jacobian
     return PhotoPlane(names, points, center - thickness * normal, normal, center_jacobian,

@@ -9,10 +9,15 @@ import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import content_digest, project_writer, read_bytes, write_atomic, write_json_atomic
 
 
-class UnsupportedRecord(ValueError):
+class InvalidRecord(CalculationRefused):
+    """The saved record does not follow its declared format."""
+
+
+class UnsupportedRecord(InvalidRecord):
     """The record belongs to a different format or requires a newer reader."""
 
 
@@ -59,35 +64,38 @@ def _validate(kind: RecordFormat, doc: dict) -> dict:
     if type(version) is not int or version != kind.version:
         raise UnsupportedRecord(f"{kind.name}: unsupported version {version!r}")
     if doc.get("units") != "mm":
-        raise ValueError(f"{kind.name}: expected units mm")
+        raise InvalidRecord(f"{kind.name}: expected units mm")
     try:
         created = doc["created"]
         stamp = datetime.fromisoformat(created.replace("Z", "+00:00"))
     except (AttributeError, KeyError, ValueError) as error:
-        raise ValueError(f"{kind.name}: invalid creation time") from error
+        raise InvalidRecord(f"{kind.name}: invalid creation time") from error
     if stamp.utcoffset() != timedelta(0):
-        raise ValueError(f"{kind.name}: creation time must be in UTC")
+        raise InvalidRecord(f"{kind.name}: creation time must be in UTC")
     if not isinstance(doc.get("body"), dict) or not isinstance(doc.get("inputs"), list):
-        raise ValueError(f"{kind.name}: body must be an object and inputs must be a list")
+        raise InvalidRecord(f"{kind.name}: body must be an object and inputs must be a list")
     for rec in doc["inputs"]:
         fields = ("role", "path", "algorithm", "digest")
         if not isinstance(rec, dict) or any(not isinstance(rec.get(k), str) or not rec[k] for k in fields):
-            raise ValueError(f"{kind.name}: invalid input provenance")
+            raise InvalidRecord(f"{kind.name}: invalid input provenance")
         if "present" in rec and type(rec["present"]) is not bool:
-            raise ValueError(f"{kind.name}: input presence must be boolean")
+            raise InvalidRecord(f"{kind.name}: input presence must be boolean")
         path = rec["path"]
         if PurePosixPath(path).is_absolute() or PureWindowsPath(path).drive or "\\" in path:
-            raise ValueError(f"{kind.name}: expected a project-relative input path")
+            raise InvalidRecord(f"{kind.name}: expected a project-relative input path")
         if (rec["algorithm"] != "sha256" or len(rec["digest"]) != 64
                 or any(c not in "0123456789abcdef" for c in rec["digest"])):
-            raise ValueError(f"{kind.name}: invalid SHA-256 digest")
+            raise InvalidRecord(f"{kind.name}: invalid SHA-256 digest")
     return doc
 
 
 def _decode(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
-    doc = json.loads(data.decode("utf-8-sig"))
+    try:
+        doc = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise InvalidRecord(f"{path.name}: {error}") from error
     if not isinstance(doc, dict):
-        raise ValueError(f"{kind.name}: top level must be an object")
+        raise InvalidRecord(f"{kind.name}: top level must be an object")
     if "format" in doc:
         return _validate(kind, doc), None
     version = doc.get("version", kind.default_legacy_version)

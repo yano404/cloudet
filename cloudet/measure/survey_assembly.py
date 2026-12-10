@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.measure.measurement_errors import InvalidMeasurement, UndefinedDerivative
 from cloudet.measure.aligned_derivatives import aligned_derivatives
 from cloudet.measure.construct_steps import construction_anchor_parent, construction_derivative
 from cloudet.measure.construction_derivatives import PlaneDerivative, measurement_derivative
@@ -77,7 +79,7 @@ def _compute_entities(session, steps, values, anchors, get, warnings):
         entity_id = step["id"]
         try:
             session.apply_construction(operation)
-        except (KeyError, TypeError, ValueError, np.linalg.LinAlgError) as error:
+        except CalculationRefused as error:
             warnings.append(f"{entity_id}: cannot compute ({error})")
             continue
         kind = session.kind_of(entity_id)
@@ -85,7 +87,7 @@ def _compute_entities(session, steps, values, anchors, get, warnings):
         try:
             values[entity_id] = construction_derivative(kind, step, get, anchors, nominal)
             _remember_anchor(step, entity_id, session, values, anchors, get)
-        except (ArithmeticError, KeyError, ValueError, np.linalg.LinAlgError) as error:
+        except CalculationRefused as error:
             warnings.append(f"{entity_id}: uncertainty unavailable ({error})")
 
 
@@ -93,14 +95,14 @@ def _measurements(session, checked, original, get, parts, warnings):
     for spec, source in zip(checked, original):
         try:
             measurement = session.evaluate_checked_measure(spec)
-        except (KeyError, TypeError, ValueError) as error:
+        except CalculationRefused as error:
             warnings.append(f"{spec['id']}: cannot compute ({error})")
             continue
         measurement["label"] = source.get("label", source["id"])
         try:
             derivative = measurement_derivative(measurement, get, measurement["value"])
             measurement["uncertainty"] = _propagate(derivative.jacobian, parts)
-        except (ArithmeticError, KeyError, ValueError) as error:
+        except CalculationRefused as error:
             warnings.append(f"{spec['id']}: uncertainty unavailable ({error})")
         yield measurement
 
@@ -118,7 +120,7 @@ def _assemble_records(session, values, parts, warnings):
         return (*geometry, None, None)
     try:
         aligned = with_aligned_copy(nominal, session.rigid_frame())
-    except (KeyError, TypeError, ValueError) as error:
+    except CalculationRefused as error:
         warnings.append(f"display frame: cannot compute ({error})")
         return (*geometry, None, None)
     # The aligned view carries the nominal display geometry. Uncertainty is
@@ -156,7 +158,7 @@ def build_survey(result, recipe=None):
     recipe, warnings = dimension_recipe(result.owners) if recipe is None else (deepcopy(recipe), [])
     checked = check_recipe(recipe) if recipe.get("faces") else None
     if checked is None and not warnings:
-        raise ValueError("the recipe must bind at least one face ID")
+        raise InvalidMeasurement("the recipe must bind at least one face ID")
     if result.frame != "photogrammetry":
         warnings.append("laser only — for diagnosis")
     session = ReductionSession()
@@ -169,9 +171,12 @@ def build_survey(result, recipe=None):
     parts = assembly_covariance_parts(faces, result.shared)
 
     def get(entity_id):
-        if is_aligned_id(entity_id):
-            return aligned_derivatives(session, values)[entity_id]
-        return values[entity_id]
+        try:
+            if is_aligned_id(entity_id):
+                return aligned_derivatives(session, values)[entity_id]
+            return values[entity_id]
+        except KeyError as error:
+            raise UndefinedDerivative(str(error)) from error
 
     _compute_entities(session, checked.constructions, values, anchors, get, warnings)
     measurements = tuple(_measurements(session, checked.measurements, recipe.get("measures") or (), get, parts, warnings))

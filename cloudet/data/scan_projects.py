@@ -12,6 +12,7 @@ import numpy as np
 
 from cloudet.data.cache_paths import cache_dir
 from cloudet.data.files import project_write_lock_path, project_writer
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.neighbors import display_xyz
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.data.layout import scan_dir
@@ -159,7 +160,7 @@ def read_display_clouds(root, scans, view, *, cache) -> DisplayClouds:
             points = scan_display_xyz(root, scan, voxel_size=view.display_voxel_size_mm,
                                       max_points=view.display_max_points, backend=view.display_downsample_backend,
                                       cache=cache)
-        except (OSError, ValueError, MemoryError) as error:
+        except (OSError, CalculationRefused, MemoryError) as error:
             failures[scan.id] = str(error)
             continue
         limit = int(view.overlay_max_points)

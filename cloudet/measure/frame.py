@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
 
@@ -145,7 +146,7 @@ def rotation_mapping_to_z(direction: np.ndarray) -> np.ndarray:
     a = np.asarray(direction, dtype=np.float64).reshape(3)
     n = float(np.linalg.norm(a))
     if not np.isfinite(n) or n == 0.0:
-        raise ValueError("axis direction must be finite and non-zero")
+        raise DegenerateGeometry("axis direction must be finite and non-zero")
     a = a / n
     z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
     c = float(a @ z)
@@ -177,7 +178,7 @@ def rotation_yaw_about_z(direction_view: np.ndarray, yaw_to: str) -> np.ndarray:
     xy = d[:2]
     n = float(np.linalg.norm(xy))
     if not np.isfinite(n) or n < _ALIGN_EPS:
-        raise ValueError("yaw reference is parallel to Z; cannot set XY")
+        raise DegenerateGeometry("yaw reference is parallel to Z; cannot set XY")
     xy = xy / n
     target = _YAW_XY[key]
     delta = float(np.arctan2(target[1], target[0]) - np.arctan2(xy[1], xy[0]))

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 import numpy as np
+from cloudet.measure.measurement_errors import InvalidMeasurement, UnknownGeometry, WrongGeometryKind
 from cloudet.measure.geometry import (
     Line,
     intersect_line_plane,
@@ -55,13 +56,13 @@ def _require_plane(
     if is_aligned_plane_id(key):
         plane = extra_planes.get(key)
         if plane is None:
-            raise ValueError(f"{where}: {key} needs FRAME axis and origin")
+            raise InvalidMeasurement(f"{where}: {key} needs FRAME axis and origin")
         return plane
     ent = store.get(key)
     if ent is None:
-        raise KeyError(f"{where}: unknown id {key!r}")
+        raise UnknownGeometry(f"{where}: unknown id {key!r}")
     if ent.kind != "plane":
-        raise TypeError(f"{where}: {key!r} is a {ent.kind}, expected plane")
+        raise WrongGeometryKind(f"{where}: {key!r} is a {ent.kind}, expected plane")
     return ent.value
 
 
@@ -76,13 +77,13 @@ def _require_line(
     if is_aligned_axis_id(key):
         line = extra_lines.get(key)
         if line is None:
-            raise ValueError(f"{where}: {key} needs FRAME axis and origin")
+            raise InvalidMeasurement(f"{where}: {key} needs FRAME axis and origin")
         return line
     ent = store.get(key)
     if ent is None:
-        raise KeyError(f"{where}: unknown id {key!r}")
+        raise UnknownGeometry(f"{where}: unknown id {key!r}")
     if ent.kind != "line":
-        raise TypeError(f"{where}: {key!r} is a {ent.kind}, expected line")
+        raise WrongGeometryKind(f"{where}: {key!r} is a {ent.kind}, expected line")
     return ent.value
 
 
@@ -97,20 +98,20 @@ def _require_point(
     if is_aligned_origin_id(key):
         pt = extra_points.get(key)
         if pt is None:
-            raise ValueError(f"{where}: {key} needs FRAME axis and origin")
+            raise InvalidMeasurement(f"{where}: {key} needs FRAME axis and origin")
         return np.asarray(pt, dtype=np.float64).reshape(3)
     ent = store.get(key)
     if ent is None:
-        raise KeyError(f"{where}: unknown id {key!r}")
+        raise UnknownGeometry(f"{where}: unknown id {key!r}")
     if ent.kind != "point":
-        raise TypeError(f"{where}: {key!r} is a {ent.kind}, expected point")
+        raise WrongGeometryKind(f"{where}: {key!r} is a {ent.kind}, expected point")
     return np.asarray(ent.value, dtype=np.float64).reshape(3)
 
 
 def _store_entity(store: dict[str, ReductionEntity], entity_id: str, kind: str, value: Any, record: dict) -> None:
     """Store one entity without replacing existing geometry."""
     if entity_id in store:
-        raise ValueError(f"duplicate id {entity_id!r}")
+        raise InvalidMeasurement(f"duplicate id {entity_id!r}")
     store[entity_id] = ReductionEntity(kind=kind, value=value, record=record)
 
 

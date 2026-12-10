@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, twist_jacobian_point
 from cloudet.core.se3 import skew, transform_rows
@@ -63,29 +65,38 @@ def _mark_points(inputs, source):
     group = read_group(folder, source.group_id)
     digest = content_digest(inputs.records[group.source.resolve()])
     if source.fingerprint and source.fingerprint != digest:
-        raise ValueError("Mark face changed after assignment. Check the assignment in Mark.")
+        raise InvalidMeasurement("Mark face changed after assignment. Check the assignment in Mark.")
     inliers_path = group.inliers.get(("planes", source.plane_index))
     if group.ply is None or group.indices is None or inliers_path is None:
-        raise ValueError("Mark face has no saved inlier points")
-    inliers = np.load(inliers_path, allow_pickle=False)
-    indices = load_group_indices(folder.parent, source.group_id, files=group)
+        raise InvalidMeasurement("Mark face has no saved inlier points")
+    try:
+        inliers = np.load(inliers_path, allow_pickle=False)
+        indices = load_group_indices(folder.parent, source.group_id, files=group)
+    except (ValueError, EOFError) as error:
+        raise InvalidMeasurement(str(error)) from error
     rows = np.flatnonzero(np.isin(indices, inliers))
     if len(rows) != len(np.unique(inliers)):
-        raise ValueError("Mark face inliers do not match the group point indices")
+        raise InvalidMeasurement("Mark face inliers do not match the group point indices")
     return read_ply_xyz_rows(group.ply, rows)
 
 
 def _scan_plane(inputs, source, label):
     if source.kind == "pick" and source.region is None:
-        raise ValueError("Pick has no vertex indices. Pick the face again.")
+        raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
     pose = inputs.pose
     transform = pose.transforms.get(source.scan)
     if transform is None or pose.status(source.scan) is PoseStatus.ABSENT:
-        raise ValueError("scan has no usable solved pose and covariance. Adjust again.")
+        raise InvalidMeasurement("scan has no usable solved pose and covariance. Adjust again.")
     if source.kind == "mark":
         local = _mark_points(inputs, source)
     else:
-        local = read_ply_xyz_rows(inputs.clouds[source.scan], source.region)
+        cloud = inputs.clouds.get(source.scan)
+        if cloud is None:
+            raise InvalidMeasurement(f"scan {source.scan!r} is not available for this Pick")
+        try:
+            local = read_ply_xyz_rows(cloud, source.region)
+        except IndexError as error:
+            raise InvalidMeasurement(str(error)) from error
     # The points themselves belong to immutable scan inputs. Record the numerical
     # rows actually used without reopening and hashing the source PLY.
     fingerprint = content_digest(memoryview(np.ascontiguousarray(local, dtype="<f8")).cast("B"))
@@ -112,7 +123,7 @@ def _face_measurement(face, inputs, point_samples):
         label = source.label()
         try:
             fitted, record = _scan_plane(inputs, source, label)
-        except (OSError, IndexError, KeyError, ValueError, np.linalg.LinAlgError) as error:
+        except (OSError, CalculationRefused) as error:
             warnings.append(f"{label}: {error}")
             continue
         point_samples.append({"face": face.id, **record})
@@ -128,7 +139,7 @@ def _face_measurement(face, inputs, point_samples):
     elif face.photo and inputs.photo is not None:
         try:
             photo = fit_photo_plane(face, inputs.photo, inputs.pose.transforms)
-        except (ValueError, np.linalg.LinAlgError) as error:
+        except CalculationRefused as error:
             warnings.append(f"photogrammetry: {error}")
     elif face.photo:
         warnings.append("Photogrammetry is unavailable in this solution's frame.")
@@ -144,7 +155,7 @@ def _face_measurement(face, inputs, point_samples):
         sources = [_scan_source(label, scan, fit, chart, inputs) for label, scan, fit in fitted_sources]
         if photo is not None:
             sources.append(photo_source(photo, chart, inputs.shared))
-    except ValueError as error:
+    except CalculationRefused as error:
         return combine_face(face, chart, [], [*warnings, str(error)], inputs.shared)
     return combine_face(face, chart, sources, warnings, inputs.shared)
 
@@ -156,7 +167,7 @@ def measure_survey(project, *, solution=""):
         objects = load_objects(root)
         scans = load_scans(root)
         if objects is None or scans is None:
-            raise ValueError("Measure needs saved objects and scans")
+            raise InvalidMeasurement("Measure needs saved objects and scans")
         settings = load_settings(root)
         suffix = adjustment_suffix(root, solution)
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)

@@ -6,6 +6,8 @@ import threading
 import traceback
 from typing import Callable
 
+from cloudet.core.calculation_errors import CalculationRefused
+
 __all__ = ["EXPECTED", "UserError", "add_listener", "report_exception"]
 
 Listener = Callable[[str, BaseException], None]
@@ -14,13 +16,13 @@ _listeners: list[Listener] = []
 _lock = threading.Lock()
 
 
-class UserError(ValueError):
+class UserError(CalculationRefused):
     """A refusal shown to the user ("select a group first"); not a bug, so not
     reported. A ValueError, so code that catches those keeps catching it."""
 
 
 # Shown to the user without a traceback; not a bug of cloudet.
-EXPECTED = (UserError, OSError, MemoryError)
+EXPECTED = (CalculationRefused, OSError, MemoryError)
 
 
 def add_listener(fn: Listener) -> Callable[[], None]:

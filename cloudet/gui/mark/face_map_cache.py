@@ -8,6 +8,7 @@ from weakref import ref
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.errors import UserError
@@ -18,6 +19,10 @@ PLANE_NO_MAP = "Not enough inliers for residual plots."
 _DEFAULT_BIN_MM = 0.5
 _DEFAULT_MARKER_STEP_MM = 0.15
 _MAP_KEYS = ("uv", "uv_local_idx", "residual_hist", "uv_samples", "uv_none", "uv_key")
+
+
+class ResidualMapUnavailable(CalculationRefused):
+    """The selected face has no points in the residual band."""
 
 
 class _ArrayVersion:
@@ -93,7 +98,7 @@ class FaceMapCache:
             selected = points[indices]
             mask = np.abs(plane_from_json(options).signed_distances(selected)) <= band
             if not np.any(mask):
-                raise ValueError("no point within the residual map's band")
+                raise ResidualMapUnavailable("no point within the residual map's band")
             return plane_uv_data(selected, options, mask, bin_mm=display.bin_mm, vlim_mm=display.range_mm,
                                  band_mm=band, basis=basis, compute_backend=backend)
 
@@ -121,7 +126,7 @@ class FaceMapCache:
             return None
         try:
             data = yield request.compute
-        except ValueError:
+        except ResidualMapUnavailable:
             self.publish(entry, request, reason=PLANE_NO_MAP)
             return None
         except Exception as error:

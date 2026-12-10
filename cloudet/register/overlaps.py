@@ -17,6 +17,8 @@ from io import BytesIO
 
 import numpy as np
 
+from cloudet.core.calculation_errors import CalculationRefused
+
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.core.plyio import read_ply_xyz, validate_xyz
 from cloudet.data.store import RegistrationParams
@@ -114,7 +116,7 @@ def _voxel_keys(xyz: np.ndarray, cell: float, origin=None) -> np.ndarray:
     lo = xyz.min(axis=0) if origin is None else origin
     ijk = np.floor((xyz - lo) / cell).astype(np.int64)
     if ijk.size and ijk.max() >= 1 << 21:
-        raise ValueError(f"cloud too large for {cell} mm cells")
+        raise CalculationRefused(f"cloud too large for {cell} mm cells")
     return _pack(ijk)
 
 
@@ -190,7 +192,7 @@ def _load_result(path: Path) -> IcpResult:
         if (not all(value.shape == size and value.dtype.kind in "fiu" and np.isfinite(value).all()
                     for value, size in fields)
                 or not np.isfinite([rmse, sigma, fitness]).all()):
-            raise ValueError(f"{path.name}: malformed ICP result")
+            raise CalculationRefused(f"{path.name}: malformed ICP result")
         return IcpResult(
             transform=transform,
             information=information,
@@ -231,7 +233,7 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
     doc = read_index(root)
     if required_for is not None and (doc is None or doc.get("params") != edge_key(required_for)):
         message = "ICP overlaps have not been computed" if doc is None else "ICP settings have changed"
-        raise ValueError(f"{message}. Run Compute overlaps.")
+        raise CalculationRefused(f"{message}. Run Compute overlaps.")
     if doc is None:
         return None
     scans = scans if scans is not None else load_scans(root)
@@ -244,7 +246,7 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
                  if positions[source] != positions[target]}
         loaded = {frozenset(pair) for pair, record in out.records.items() if record.message != "cached result missing"}
         if pairs - loaded:
-            raise ValueError("ICP overlaps are incomplete. Run Compute overlaps.")
+            raise CalculationRefused("ICP overlaps are incomplete. Run Compute overlaps.")
     return out
 
 
@@ -314,7 +316,7 @@ def compute_edges(
     folder.mkdir(parents=True, exist_ok=True)
     writer = FileLock(folder.parent / ".overlaps.lock")
     if not writer.acquire(wait=False):
-        raise ValueError("another operation is already computing overlaps")
+        raise CalculationRefused("another operation is already computing overlaps")
     try:
         return _compute_edges(root, params, force=force, progress=progress, cancelled=cancelled)
     finally:

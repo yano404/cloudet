@@ -18,7 +18,6 @@ from .jobs import JobPurpose
 from .one_at_a_time import OneAtATime
 
 from .render_surface import mount_render_view
-from .errors import report_exception
 from .scene import Scene, SceneData
 from .scene_content import CameraFit, SceneContent
 from .selection import MarkSelection, nearest_mark
@@ -313,13 +312,12 @@ class View3D(QWidget):
             JobPurpose.DISPLAY_POINTS,
             lambda _cancelled: read_display_clouds(job.root, scans, job.settings, cache=cache),
             lambda worker: self._read_done(worker, job),
+            report_as="Register 3D point read",
         )
 
     def _read_done(self, worker, job) -> None:
         self.worker = None
         wanted = self._jobs.done(job)
-        if worker.error is not None and not isinstance(worker.error, (OSError, ValueError, MemoryError)):
-            report_exception(worker.error, "Register 3D point read")
         if (not wanted or self.win.closed or self.win.settings.view != job.settings
                 or not self.win.project_state.accepts(job.request)):
             return

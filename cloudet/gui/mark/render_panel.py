@@ -299,6 +299,7 @@ class RenderPanel:
         self.win.outer.job_queue.launch(
             JobPurpose.DISPLAY_POINTS,
             lambda _cancelled: _decimate_groups(job), lambda worker: self._on_group_display_built(job, worker),
+            report_as="display points",
         )
 
     def _on_group_display_built(self, job: _GroupDisplayJob, worker) -> None:
@@ -307,7 +308,6 @@ class RenderPanel:
         self._display_jobs.cancel()
         self._display_jobs.done(job)
         if worker.error is not None:
-            report_exception(worker.error, "display points")
             return
         out = worker.result
         settings = self._group_display_settings()

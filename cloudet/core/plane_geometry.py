@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import numpy as np
+from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.array_backend import ArrayContext, get_context
 from cloudet.core.constants import PLANE_SCATTER_CHUNK_POINTS
 
@@ -137,7 +138,7 @@ def fit_plane_lsq(
     if points.ndim != 2 or points.shape[1] != 3:
         raise ValueError("points must have shape (N, 3)")
     if len(points) < 3:
-        raise ValueError("need at least 3 points")
+        raise DegenerateGeometry("need at least 3 points")
 
     ctx = get_context(compute_backend, n_points=len(points))
     if ctx.name == "numpy":
@@ -167,14 +168,14 @@ def _fit_centered_plane(points, array_module, to_host) -> Plane:
 
 def _plane_from_covariance(scatter: np.ndarray, center: np.ndarray, count: int) -> Plane:
     if not np.isfinite(scatter).all():
-        raise ValueError("plane is undefined for non-finite points")
+        raise DegenerateGeometry("plane is undefined for non-finite points")
     eigenvalues, eigenvectors = np.linalg.eigh(scatter)
     # The separation of the two smallest eigenvalues determines the normal's stability.
     epsilon = np.finfo(scatter.dtype).eps
     coordinate_error = float(np.max(np.spacing(np.abs(center))))
     tolerance = max(epsilon * max(eigenvalues[-1], 0.0), count * coordinate_error ** 2)
     if eigenvalues[1] - eigenvalues[0] <= tolerance:
-        raise ValueError("plane is undefined: points do not span a plane")
+        raise DegenerateGeometry("plane is undefined: points do not span a plane")
     normal = eigenvectors[:, 0]
     return Plane(normal, -float(normal @ center))
 
@@ -185,5 +186,5 @@ def fit_plane_lsq_device(pts_dev, ctx: ArrayContext, mask=None) -> Plane:
     sub = pts_dev if mask is None else pts_dev[mask]
     n = int(sub.shape[0])
     if n < 3:
-        raise ValueError("need at least 3 points")
+        raise DegenerateGeometry("need at least 3 points")
     return _fit_centered_plane(sub, xp, ctx.asnumpy)

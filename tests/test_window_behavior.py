@@ -185,12 +185,12 @@ def test_unexpected_point_read_failure_reaches_the_monitor(register, qtbot, monk
     view.clear_project()
 
     def fail(*args, **kwargs):
-        raise TypeError("cannot construct display points")
+        raise ValueError("cannot construct display points")
 
     monkeypatch.setattr(viewport, "read_display_clouds", fail)
     view.show_focus(SceneContent(scans=("b",)))
     qtbot.waitUntil(lambda: view.worker is None)
-    ui_errors.expect("Register 3D point read", TypeError)
+    ui_errors.expect("Register 3D point read", ValueError)
     assert "cannot construct display points" in register.statusBar().currentMessage()
 
 

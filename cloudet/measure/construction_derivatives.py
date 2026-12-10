@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.measure.measurement_errors import UndefinedDerivative
 from cloudet.measure.differential import (
     DIFFERENTIAL_TOLERANCE, Differential, angle_differential, scalar_magnitude, vector_cross, vector_dot,
     vector_length,
@@ -59,7 +60,11 @@ def plane_intersection_derivative(planes, point):
     """Differentiate the constraints at the nominal intersection from geometry."""
     normals = [plane.normal.value for plane in planes]
     right = [-plane.normal.jacobian.T @ point - plane.offset.jacobian for plane in planes]
-    return Differential(point, np.linalg.solve(np.vstack(normals), np.vstack(right)))
+    try:
+        jacobian = np.linalg.solve(np.vstack(normals), np.vstack(right))
+    except np.linalg.LinAlgError as error:
+        raise UndefinedDerivative(str(error)) from error
+    return Differential(point, jacobian)
 
 
 def plane_from_lines_derivative(left, right):
@@ -68,11 +73,11 @@ def plane_from_lines_derivative(left, right):
     crossing = vector_cross(left.direction, right.direction)
     if crossing.value @ crossing.value < PARALLEL_EPS:
         if np.max(np.abs(crossing.jacobian), initial=0) > DIFFERENTIAL_TOLERANCE:
-            raise ArithmeticError("line errors can break the parallel-plane construction")
+            raise UndefinedDerivative("line errors can break the parallel-plane construction")
         return plane_through_derivative(vector_cross(left.direction, separation), left.point)
     triple = vector_dot(separation, crossing)
     if np.max(np.abs(triple.jacobian), initial=0) > DIFFERENTIAL_TOLERANCE:
-        raise ArithmeticError("line errors can make the two lines skew")
+        raise UndefinedDerivative("line errors can make the two lines skew")
     return plane_through_derivative(crossing, left.point)
 
 

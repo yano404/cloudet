@@ -118,6 +118,7 @@ class ObjectsTab(ObjectActions):
         self.worker = self.win.job_queue.launch(
             JobPurpose.REQUEST, lambda _cancelled: load_objects_browser(job[0], previous),
             lambda worker: self._done(worker, job),
+            report_as="objects",
         )
 
     def _done(self, worker, job) -> None:
