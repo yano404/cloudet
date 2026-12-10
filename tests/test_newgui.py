@@ -265,7 +265,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert "σ obs / √(weight scale)" in w.table.table.horizontalHeader().toolTip()
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.mark_host
-    assert not any(d.isVisibleTo(w) for d in w.dockset.docks.values())  # Register's docks in Register only
+    assert all(not w.dockset.docks[name].isVisibleTo(w) for name in w.dockset.names_of("register"))
     w.set_workspace("register")
     assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)
     assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]

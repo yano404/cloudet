@@ -26,9 +26,9 @@ class WindowActions:
         self.errors: list[str] = []
         self.raise_errors = False
 
-    def run(self, action):
+    def run(self, action, *, status_line=None, completing=False):
         """Run a command once the current editing action permits it."""
-        if self.blocked():
+        if not completing and self.blocked():
             return False
         try:
             action()
@@ -38,6 +38,9 @@ class WindowActions:
                 traceback.print_exc()
             else:
                 report_exception(error, "window action")
+            if status_line is not None:
+                status_line(str(error) if isinstance(error, UserError) else f"error: {error}")
+                return False
             if self.raise_errors:
                 raise
             text = str(error) if isinstance(error, UserError) else f"{type(error).__name__}: {error}"

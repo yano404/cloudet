@@ -29,7 +29,7 @@ class GroupTree(QObject):
 
     @Slot(object)
     def _apply_edit(self, edit):
-        self.win.guard(edit, busy=False)
+        self.win.guard(edit)
 
     def selected_group_ids(self) -> list[int]:
         """Return the distinct groups selected in the tree."""
@@ -165,7 +165,7 @@ class GroupTree(QObject):
             # Use cached disk docs (invalidated on save / explicit Refresh).
             for scan_id in self.win.scans_panel.project_scan_ids():
                 opened = scan_id == self.win.open_scan
-                detail = self.win.workspace_panel.scan_summary(scan_id)
+                detail = self.win.browser_controls.scan_summary(scan_id)
                 scan_item = QTreeWidgetItem(
                     [f"{scan_id}  (open)" if opened else scan_id, detail, "", ""]
                 )

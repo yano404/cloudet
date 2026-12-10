@@ -155,7 +155,7 @@ def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
 
     button(dialog, "Accept checked").click()
 
-    qtbot.waitUntil(lambda: "detect again" in face.statusBar().currentMessage())
+    qtbot.waitUntil(lambda: "detect again" in face.window().status_message(workspace="mark"))
     assert not marker_circles(face)
 
 

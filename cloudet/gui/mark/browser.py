@@ -118,7 +118,7 @@ class Browser:
         self.win.render_panel.reset_plane_box()
 
     def _build_dock(self):
-        dock = QDockWidget("Groups", self.win)
+        dock = QDockWidget("Groups", self.win.outer)
         dock.setObjectName("dockGroups")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable
@@ -131,7 +131,6 @@ class Browser:
         tabs.addTab(self.win.settings_panel.build_tab(), "Settings")
         dock.setWidget(tabs)
         dock.setMinimumWidth(380)
-        self.win.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.win.groups_dock = dock
         self.win.sync_action_states()
 
@@ -281,7 +280,6 @@ class Browser:
         self.win.tree.setAlternatingRowColors(True)
         self.win.tree.setMouseTracking(True)
         self.win.tree.viewport().setMouseTracking(True)
-        self.win.tree.viewport().installEventFilter(self.win)
         self.win.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.win.tree.itemChanged.connect(self.groups.edit_item)
         self.win.tree.currentItemChanged.connect(self.groups.select_item)

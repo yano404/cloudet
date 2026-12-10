@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup, QDockWidget, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
 )
@@ -76,30 +76,75 @@ class ViewMenu:
 
     def __init__(self, window, docks, titles, reset_layout):
         self.menu = window.menuBar().addMenu("View")
+        self.docks = docks
         self.actions = {}
-        for name, title in titles.items():
-            dock = docks.docks[name]
-            if dock.features() & QDockWidget.DockWidgetClosable:
-                action = dock.toggleViewAction()
-                action.setText(title)
-                self.menu.addAction(action)
-            else:
-                action = self.menu.addAction(title)
-                action.triggered.connect(lambda _checked=False, name=name: docks.raise_(name))
-            self.actions[name] = action
         self.separator = self.menu.addSeparator()
         self.reset_action = self.menu.addAction("Reset layout")
         self.reset_action.setToolTip("Restore the panes to the default layout (this workspace's layout forgotten)")
         self.reset_action.triggered.connect(reset_layout)
+        for name, title in titles.items():
+            self.add_dock(name, title)
+
+    def add_dock(self, name, title):
+        """Expose a newly added pane through the sole View menu."""
+        dock = self.docks.docks[name]
+        if dock.features() & QDockWidget.DockWidgetClosable:
+            action = dock.toggleViewAction()
+            action.setText(title)
+        else:
+            action = QAction(title, self.menu)
+            action.triggered.connect(lambda _checked=False: self.docks.raise_(name))
+        self.menu.insertAction(self.separator, action)
+        self.actions[name] = action
+
+    def select(self, workspace):
+        """Offer only panes that belong to the active workspace."""
+        for name, action in self.actions.items():
+            active = self.docks.workspace_of[name] == workspace
+            action.setVisible(active)
+            action.setEnabled(active)
+        self.menu.setEnabled(bool(self.docks.names_of(workspace)))
+
+
+class WorkspaceKeys:
+    """Keep project shortcuts active only in the workspace that owns them."""
+
+    def __init__(self, window):
+        self.window = window
+        self.shortcuts = {}
+        self.active = None
+
+    def add(self, workspace, bindings):
+        """Bind Qt keys to the active project window."""
+        self.shortcuts[workspace] = [QShortcut(QKeySequence(key), self.window, action)
+                                     for key, action in bindings.items()]
+        self.select(self.active)
+
+    def add_view_keys(self, workspace, view, bindings):
+        """Bind keys handled by the focused 3D view."""
+        for key, action in bindings.items():
+            view.add_key_event(key, lambda action=action: self.invoke(workspace, action))
+
+    def invoke(self, workspace, action):
+        """Ignore events whose workspace has been left."""
+        if self.active == workspace:
+            action()
+
+    def select(self, workspace):
+        """Enable only the shortcuts for the visible workspace."""
+        self.active = workspace
+        for owner, shortcuts in self.shortcuts.items():
+            for shortcut in shortcuts:
+                shortcut.setEnabled(owner == workspace)
 
 
 class WorkspaceLayout:
     """Restore saved docks or settle the defaults after Qt lays out the window."""
 
-    def __init__(self, window, docks, default_layout):
+    def __init__(self, window, docks, default_layouts):
         self.window = window
         self.docks = docks
-        self.default = default_layout
+        self.defaults = default_layouts
         self.ready = False
         self._default_before_show = False
         self._active = None
@@ -108,11 +153,21 @@ class WorkspaceLayout:
     def initialize(self, workspace, *, captured=None):
         """Load the first workspace's layout before the first show."""
         self.activate(workspace)
-        self._default_before_show = not self.docks.restore(workspace, captured=captured)
-        if self._default_before_show:
+        self._default_before_show = self.enter(workspace, captured=captured)
+        self.ready = True
+
+    def enter(self, workspace, *, captured=None):
+        """Restore a workspace or arrange its default panes before its first draw."""
+        self._placement += 1
+        self.docks.show_workspace(workspace)
+        use_default = not self.docks.restore(workspace, captured=captured)
+        if use_default:
             self.arrange(workspace)
         self.docks.show_workspace(workspace)
-        self.ready = True
+        self.docks.show_required(workspace)
+        if not self.window.isVisible():
+            self._default_before_show = use_default
+        return use_default
 
     def activate(self, workspace):
         """Limit queued placement to the workspace currently shown."""
@@ -120,16 +175,11 @@ class WorkspaceLayout:
             self._active = workspace
             self._placement += 1
 
-    def restore(self, workspace):
-        """Restore a saved layout and invalidate earlier placement requests."""
-        self._placement += 1
-        return self.docks.restore(workspace)
-
     def arrange(self, workspace):
         """Apply the default layout while preserving the outer window size."""
         self._placement += 1
         size = self.window.size()
-        self.docks.arrange(self.default)
+        self.docks.arrange(self.defaults[workspace])
         self.docks.show_workspace(workspace)
         self.window.resize(size)
 
@@ -149,7 +199,7 @@ class WorkspaceLayout:
                 return
             self.docks.bring_back_lost(workspace)
             if use_default_sizes:
-                self.docks.apply_sizes(self.default)
+                self.docks.apply_sizes(self.defaults[workspace])
 
         # Qt assigns floating-window bounds and dock sizes after Show.
         QTimer.singleShot(0, self.window, settle)

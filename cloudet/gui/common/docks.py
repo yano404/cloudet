@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabBar, Q
 
 __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
-LAYOUT_VERSION = 2  # raise when the docks change: a layout saved for other docks is not restored
+LAYOUT_VERSION = 3  # raise when the docks change: a layout saved for other docks is not restored
 ORG, APP = "cloudet", "cloudet-new-window"
 KEY = "layout/{workspace}"
 
@@ -52,10 +52,14 @@ class DockSet:
         self.settings = layout_settings if settings is None else settings
         self.contents = {}
         self.workspace_of = {}
+        self.required = set()
         self.docks: dict[str, QDockWidget] = {}
         self._tab_help = _DockTabHelp(self)
         self.layouts: dict[str, bytes] = {}
         win.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
+
+    def _default_corners(self):
+        win = self.win
         for corner, area in ((Qt.TopLeftCorner, Qt.LeftDockWidgetArea), (Qt.BottomLeftCorner, Qt.LeftDockWidgetArea),
                              (Qt.TopRightCorner, Qt.RightDockWidgetArea),
                              (Qt.BottomRightCorner, Qt.RightDockWidgetArea)):
@@ -66,12 +70,6 @@ class DockSet:
         """A dock ``name`` titled ``title`` holding ``widget`` — in a scroll area (``scroll``): a pane never
         widens or heightens the window beyond 1240×700, it scrolls."""
         d = (QDockWidget if closable else _PersistentDock)(title, self.win)
-        d.setObjectName(f"n2_dock_{name}")  # saveState / restoreState
-        features = QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
-        if closable:
-            features |= QDockWidget.DockWidgetClosable
-        d.setFeatures(features)
-        d.setAllowedAreas(Qt.AllDockWidgetAreas)
         if scroll:
             from PySide6.QtWidgets import QFrame, QScrollArea
 
@@ -84,13 +82,28 @@ class DockSet:
         else:
             d.setWidget(widget)
         self.contents[name] = widget
-        self.workspace_of[name] = workspace  # a workspace's docks are shown in it only
-        self.docks[name] = d
-        self.win.addDockWidget(Qt.BottomDockWidgetArea, d)
+        self.attach(name, d, workspace=workspace, closable=closable)
         return d
+
+    def attach(self, name, dock, *, workspace, required=False, closable=True):
+        """Put a workspace's pane under the project window's dock management."""
+        dock.setObjectName(f"n2_dock_{name}")
+        features = QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+        if closable:
+            features |= QDockWidget.DockWidgetClosable
+        dock.setFeatures(features)
+        dock.setAllowedAreas(Qt.AllDockWidgetAreas)
+        self.contents.setdefault(name, dock.widget())
+        self.workspace_of[name] = workspace
+        self.docks[name] = dock
+        if required:
+            self.required.add(name)
+        dock.hide()
+        self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
 
     def arrange(self, layout: dict) -> None:
         """Tab the docks on each side and show the first pane in each group."""
+        self._default_corners()
         areas = {"left": Qt.LeftDockWidgetArea, "right": Qt.RightDockWidgetArea, "top": Qt.TopDockWidgetArea,
                  "bottom": Qt.BottomDockWidgetArea}
         for area, names in layout["areas"].items():
@@ -111,11 +124,12 @@ class DockSet:
             if w:
                 self.win.resizeDocks([self.docks[name]], [w], Qt.Horizontal)
             if h:
+                if isinstance(h, float):
+                    top = self.win.centralWidget().geometry().top()
+                    bottom = self.win.statusBar().geometry().top()
+                    height = bottom - top if bottom > top else self.win.contentsRect().height()
+                    h = round(h * height)
                 self.win.resizeDocks([self.docks[name]], [h], Qt.Vertical)
-
-    def show_all(self, on: bool) -> None:
-        for d in self.docks.values():
-            d.setVisible(on)
 
     def names_of(self, workspace: str) -> list[str]:
         return [n for n in self.docks if self.workspace_of.get(n, "register") == workspace]
@@ -125,6 +139,12 @@ class DockSet:
         for n, d in self.docks.items():
             if self.workspace_of.get(n, "register") != workspace:
                 d.setVisible(False)
+
+    def show_required(self, workspace):
+        """Reopen the required panes when a workspace or its content is opened."""
+        for name in self.names_of(workspace):
+            if name in self.required and self.docks[name].isHidden():
+                self.docks[name].show()
 
     def save(self, workspace: str) -> None:
         state = self.capture()

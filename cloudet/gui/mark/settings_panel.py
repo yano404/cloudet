@@ -105,11 +105,11 @@ class MarkSettings:
     def _build_actions(self, layout):
         row = QHBoxLayout()
         self.restore_btn = QPushButton("Restore defaults")
-        self.restore_btn.clicked.connect(lambda: self.host.guard(self.restore, busy=False))
+        self.restore_btn.clicked.connect(lambda: self.host.guard(self.restore))
         row.addWidget(self.restore_btn)
         self.host.apply_btn = QPushButton("Apply")
         self.host.apply_btn.setObjectName("primaryBtn")
-        self.host.apply_btn.clicked.connect(lambda: self.host.guard(self.apply, busy=False))
+        self.host.apply_btn.clicked.connect(lambda: self.host.guard(self.apply))
         row.addWidget(self.host.apply_btn)
         self.host.settings_dirty_label = QLabel("")
         self.host.settings_dirty_label.setObjectName("muted")

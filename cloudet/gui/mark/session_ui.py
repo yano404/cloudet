@@ -1,4 +1,4 @@
-"""Shared helpers for CloudetAppWindow (status, guard, settings help)."""
+"""Mark presentation details and input owned by a pending operation."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QHelpEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from cloudet.core.array_backend import (
@@ -14,7 +14,6 @@ from cloudet.core.array_backend import (
     device_name,
     resolve_compute_backend,
 )
-from cloudet.gui.common.errors import UserError, report_exception
 from cloudet.gui.mark.state import WindowState
 
 # Input that starts something. Releases pass, so a press made before a long
@@ -71,11 +70,8 @@ class InputGate(QObject):
             return True
         return False
 
-class AppCommonMixin(WindowState):
-    """Status bar, error guard, settings help event filter."""
-
-    def build_shortcuts(self):
-        self._build_shortcuts()
+class MarkPresentation(WindowState):
+    """Keep Mark-specific feedback and render updates with its page state."""
 
     def refresh_status_default(self):
         self._rebuild_status_default()
@@ -93,24 +89,6 @@ class AppCommonMixin(WindowState):
     def fit_timing_status(self, timing: dict) -> str:
         """Format the fit timing for the status bar."""
         return self._fit_timing_status(timing)
-
-    def _build_shortcuts(self):
-        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.guard(self.groups_panel.save_all_groups))
-        QShortcut(QKeySequence("F"), self, lambda: self.guard(self.groups_panel.fit_active_group))
-        QShortcut(QKeySequence("Backspace"), self,
-                  lambda: self.guard(self.groups_panel.delete_active_selection))
-        QShortcut(QKeySequence("M"), self, self.append_cb.toggle)
-        QShortcut(QKeySequence("V"), self, self.solo_cb.toggle)
-
-        # Depth cycling rides VTK's key path rather than Qt's: the render
-        # widget keeps focus while picking, and there P (bound by
-        # enable_point_picking) reaches us but Qt shortcuts do not.
-        for keysym, delta in (("greater", +1), (">", +1),
-                              ("less", -1), ("<", -1)):
-            self.plotter.add_key_event(
-                keysym,
-                lambda change=delta: self.guard(lambda: self.groups_panel.cycle_pick_depth(change)),
-            )
 
     def eventFilter(self, watched, event):
         tree = self.tree
@@ -167,9 +145,6 @@ class AppCommonMixin(WindowState):
         ready += f"  |  fit timing -> {self._fit_log_path}"
         self._status_default = ready
 
-    def status(self, msg):
-        self.statusBar().showMessage(str(msg))
-
     def _install_render_hold(self) -> None:
         """Route every render of the 3D view through :meth:`_render_or_hold`.
 
@@ -198,11 +173,6 @@ class AppCommonMixin(WindowState):
                 self._render_pending = False
                 if self._render_now is not None:
                     self._render_now()
-
-    def status_now(self, msg) -> None:
-        """Show ``msg`` immediately without running the event loop (safe inside model commands)."""
-        self.status(msg)
-        self.statusBar().repaint()
 
     def _append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
@@ -285,20 +255,6 @@ class AppCommonMixin(WindowState):
     def log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
         self._append_fit_log(self._format_fit_log_line(timing, kind=kind))
 
-    def set_settings_dirty(self, dirty: bool):
-        self._settings_dirty = bool(dirty)
-        if self.settings_dirty_label is None:
-            return
-        if dirty:
-            self.settings_dirty_label.setText("Unsaved changes")
-            self.settings_dirty_label.setObjectName("badgeWarn")
-            self.apply_btn.setEnabled(True)
-        else:
-            self.settings_dirty_label.setText("Saved")
-            self.settings_dirty_label.setObjectName("muted")
-        self.settings_dirty_label.style().unpolish(self.settings_dirty_label)
-        self.settings_dirty_label.style().polish(self.settings_dirty_label)
-
     def sync_action_states(self):
         if self.fit_btn is None:
             return
@@ -312,19 +268,3 @@ class AppCommonMixin(WindowState):
         self.delete_btn.setEnabled(active)
         self.save_all_btn.setEnabled(has_groups and has_cloud)
         self.group_count_label.setText(f"{len(self.groups)} groups")
-
-    def background_operation_pending(self) -> bool:
-        """Whether a worker owns the input until its completion callback."""
-        return False
-
-    def guard(self, fn, *, busy: bool = True) -> bool:
-        """Report a failed Mark command and batch its visible drawing."""
-        try:
-            with self.rendering_held():
-                fn()
-        except UserError as error:
-            self.status(str(error))
-        except Exception as error:
-            report_exception(error, "action")
-            self.status(f"error: {error}")
-        return True

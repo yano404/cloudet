@@ -63,24 +63,20 @@ class StickerPanel:
         host = self.win
         actions = MarkerActions(
             open_row=lambda row: host.guard(lambda: self._open_row(row)),
-            refresh=lambda: host.guard(lambda: self._refresh(reload_disk=True), busy=False),
+            refresh=lambda: host.guard(lambda: self._refresh(reload_disk=True)),
             measure=lambda: host.guard(self.measure_marker_points),
             export=lambda: host.guard(self._export),
-            options_changed=lambda: host.guard(self._refresh, busy=False),
-            class_changed=lambda: host.guard(self.fill_rows, busy=False),
-            show_warnings=lambda: host.guard(self._show_warnings, busy=False),
+            options_changed=lambda: host.guard(self._refresh),
+            class_changed=lambda: host.guard(self.fill_rows),
+            show_warnings=lambda: host.guard(self._show_warnings),
             scan_filter_changed=self._filter_marker_scan,
         )
-        dock = MarkersDock(host, actions)
+        dock = MarkersDock(host.outer, actions)
         self.table, self.summary, self.warnings_button = dock.table, dock.summary, dock.warnings
         self.diameter, self.sigma, self.include_warned = dock.diameter, dock.sigma, dock.include_warned
         self.classes, self.measure_button, self.export_button = dock.classes, dock.measure, dock.export
         self.all_scans = dock.all_scans
-        host.addDockWidget(Qt.RightDockWidgetArea, dock)
         host.markers_dock = dock
-        if host.uv_dock is not None:
-            host.tabifyDockWidget(host.uv_dock, dock)
-        dock.setVisible(False)
 
     def _filter_marker_scan(self):
         if self.table is not None:

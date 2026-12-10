@@ -129,7 +129,8 @@ def test_add_scan_registers_the_selected_file(mark, project, monkeypatch):
     write_ply_xyz(selected, cloud)
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_args: ([str(selected)], ""))
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.Accepted)
-    button = next(button for button in mark.findChildren(QPushButton) if button.text() == "Add scans")
+    browser = mark.window().dockset.docks["mark_browser"]
+    button = next(button for button in browser.findChildren(QPushButton) if button.text() == "Add scans")
     action = next(action for action in button.menu().actions() if action.text().startswith("PLY files"))
     action.trigger()
     assert [scan.cloud for scan in load_scans(root)] == ["sample.ply", "second.ply"]

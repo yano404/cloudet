@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QShortcut
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QMessageBox, QVBoxLayout, QWidget
 
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.mark.settings_panel import MarkSettings
@@ -19,7 +19,7 @@ from cloudet.gui.mark.operations import MarkInputs, MarkOperations
 from cloudet.core.array_backend import set_default_backend
 from cloudet.data.store import load_manifest
 from cloudet.data.spatial_cache import display_key
-from cloudet.gui.mark.session_ui import AppCommonMixin, BUSY_MESSAGE, InputGate
+from cloudet.gui.mark.session_ui import MarkPresentation, BUSY_MESSAGE, InputGate
 from cloudet.gui.mark.edit_state import EditStateMixin
 from cloudet.gui.mark.browser import Browser
 from cloudet.gui.mark.constants import OPEN_SCAN_ACCENT
@@ -28,12 +28,12 @@ from cloudet.gui.mark.scans import MarkScans
 from cloudet.gui.mark.scan_import import ScanImport
 from cloudet.gui.mark.scan_markers import ScanMarkers
 from cloudet.gui.mark.sticker_panel import StickerPanel
-from cloudet.gui.mark.workspace_panel import MarkWorkspace
+from cloudet.gui.mark.browser_controls import BrowserControls
 
-__all__ = ["MarkHost"]
+__all__ = ["MarkPage"]
 
 
-class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
+class MarkPage(EditStateMixin, MarkPresentation, QWidget):
     """Keep the Mark widgets attached to the window's shared project."""
 
     @property
@@ -55,14 +55,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
     @model.setter
     def model(self, value):
         self.outer.project_state.bind_mark(value)
-
-    def guard(self, fn, *, busy=True):
-        """Keep completed background results outside the current Mark edit."""
-        if self.background_operation_pending():
-            self.status_now(BUSY_MESSAGE)
-            return False
-        with self.outer.job_queue.editing():
-            return super().guard(fn, busy=busy)
 
     def background_operation_pending(self) -> bool:
         return hasattr(self, "operations") and self.operations.busy
@@ -90,17 +82,23 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def finish_mark_step(self, apply):
         """Apply a finished step through the ordinary Mark error and render scope."""
-        with self.outer.job_queue.editing():
-            super().guard(apply, busy=False)
+        self.outer.guard(apply, workspace="mark", completing=True)
 
     def add_cloud_at_startup(self, path: Path) -> None:
         self.scan_import.open_startup_cloud(path)
 
     def __init__(self, outer):
-        super().__init__(outer.pages, Qt.Widget)
-        # QMainWindow adds Qt.Window even with a parent.
-        self.setWindowFlags(Qt.Widget)
+        super().__init__(outer.pages)
         self.outer = outer
+        self.guard = partial(outer.guard, workspace="mark")
+        self.status = partial(outer.status, workspace="mark")
+        self.status_now = partial(outer.status_now, workspace="mark")
+        self.status_message = partial(outer.status_message, workspace="mark")
+        self._input_widgets = ()
+
+    def ensure_scan_docks(self):
+        """Restore the Mark tools when opening a scan."""
+        self.outer.dockset.show_required("mark")
 
     def build(self) -> None:
         # The stack has already allocated this page's geometry. In particular,
@@ -126,7 +124,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.scans_panel = MarkScans(self)
         self.scan_import = ScanImport(self)
         self.stickers = StickerPanel(self)
-        self.workspace_panel = MarkWorkspace(self)
+        self.browser_controls = BrowserControls(self)
 
         self.project_root = outer.project_root
         self.set_work_dir(self.project_root)
@@ -137,38 +135,26 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._status_default = "Ready"
         self.closed = False
 
-        central, plot_header = self._build_plotter()
+        plot_header = self._build_plotter()
 
         self.groups_panel.build_dock()
         self.settings_panel.move_point_sizes(plot_header)
         self.uv_panel.build_uv_dock()
-        uv = self.uv_panel.plot_widget
-        self._face_key_targets = (uv, uv.viewport()) if uv is not None else ()
-        for widget in self._face_key_targets:
-            widget.installEventFilter(self)
         self.stickers.build_markers_dock()
-        self.workspace_panel.build_workspace_chrome()
-        follow_button_colours(self, writes=(
-            self.save_all_btn, self.stickers.export_button, self.apply_btn))
-        self.build_shortcuts()
-        # Qt resolves WindowShortcut against the outer top-level window.
-        self.shortcuts = self.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly)
-        for shortcut in self.shortcuts:
-            shortcut.setParent(outer)
+        self.browser_controls.build()
+        self._bind_widget_input()
+        for pane in (self, self.browser_dock, self.uv_dock, self.markers_dock):
+            follow_button_colours(pane, writes=(self.save_all_btn, self.stickers.export_button, self.apply_btn))
+        self._bind_keys(outer.keys)
         self.refresh_status_default()
         self._view_prepare = self._prepare_view_inputs
         self._view_sync = self._sync_view_listeners
 
-        # Default dock sizing needs the central view in the layout immediately.
-        central.show()
-
     def _build_plotter(self):
         """Create the viewport after its page has a place in the window."""
-        central = QWidget(self)
-        self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.plotter = make_embedded_vtk_view(central)
+        self.plotter = make_embedded_vtk_view(self)
         render_while_visible(self.plotter)
         self.install_render_hold()
         plot_header = QWidget()
@@ -183,7 +169,29 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             show_point=False,
             tolerance=0.01,
         )
-        return central, plot_header
+        return plot_header
+
+    def _bind_keys(self, keys):
+        keys.add("mark", {
+            "Ctrl+S": lambda: self.guard(self.groups_panel.save_all_groups),
+            "F": lambda: self.guard(self.groups_panel.fit_active_group),
+            "Backspace": lambda: self.guard(self.groups_panel.delete_active_selection),
+            "M": self.append_cb.toggle,
+            "V": self.solo_cb.toggle,
+        })
+        # The VTK interactor handles depth keys even while its canvas has focus.
+        keys.add_view_keys("mark", self.plotter, {
+            key: lambda delta=delta: self.guard(lambda: self.groups_panel.cycle_pick_depth(delta))
+            for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
+        })
+
+    def _bind_widget_input(self):
+        plot = self.uv_panel.plot_widget
+        bin_editor = self.uv_panel.uv_bin_mm_spin
+        self._face_key_targets = (plot, plot.viewport())
+        self._input_widgets = (*self._face_key_targets, bin_editor, bin_editor.lineEdit(), self.tree.viewport())
+        for widget in self._input_widgets:
+            widget.installEventFilter(self)
 
     def registration_changed(self):
         """Update the Markers table from the registration already in memory."""
@@ -207,21 +215,11 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             self.render_panel.sync_view()
             self.scan_markers.sync_overlays()
 
-    def statusBar(self):  # noqa: N802 (Qt)
-        return self.outer.statusBar()
-
-    def status(self, msg):
-        if not self.closed and self.outer.workspace == "mark":
-            super().status(msg)
-
     def sync_action_states(self):
         super().sync_action_states()
         if self.stickers.export_pending:
             self.save_all_btn.setEnabled(True)
 
-    def activate_shortcuts(self, active: bool) -> None:
-        for shortcut in self.shortcuts:
-            shortcut.setEnabled(active)
     def set_settings_dirty(self, dirty):
         self._settings_dirty = bool(dirty)
         if self.settings_dirty_label is None:
@@ -232,6 +230,8 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.apply_btn.setEnabled(bool(count))
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if self.closed:
+            return False
         if self.uv_panel.display_key(watched, event):
             return True
         if (watched in getattr(self, "_face_key_targets", ()) and self.outer.workspace == "mark"
@@ -297,7 +297,9 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def finish_background(self) -> None:
         self.closed = True
-        self.activate_shortcuts(False)
+        # A dock and its handlers now live on different branches of the window.
+        for widget in self._input_widgets:
+            widget.removeEventFilter(self)
         self.operations.close()
         self.feature_panel.close_review()
         self.uv_panel.stop_background()

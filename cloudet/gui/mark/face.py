@@ -61,7 +61,7 @@ class Face(QObject):
 
     def build_uv_dock(self):
         """Build the Face plots and cards inside one dock."""
-        dock = QDockWidget("Face", self.win)
+        dock = QDockWidget("Face", self.win.outer)
         dock.setObjectName("dockFace")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
@@ -70,8 +70,6 @@ class Face(QObject):
         self.uv_meta_label = QLabel("Fit a plane to see residuals.")
         self.uv_meta_label.setObjectName("muted")
         self.display = MapDisplay(self.plot_widget, self.request_display, self._change_range)
-        self.display.bin_mm.installEventFilter(self.win)
-        self.display.bin_mm.lineEdit().installEventFilter(self.win)
         self.uv_bin_mm_spin = self.display.bin_mm
         self.uv_range_spin = self.display.range_um
         self.display_settings = self.display.gear
@@ -86,7 +84,6 @@ class Face(QObject):
                         self.uv_meta_label, self.controls.widget, self.face_markers)
         dock.setWidget(pane)
         dock.setMinimumWidth(360)
-        self.win.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.win.uv_dock = dock
         dock.dockLocationChanged.connect(self.display.gear.popup.hide)
         dock.topLevelChanged.connect(self.display.gear.popup.hide)
@@ -231,7 +228,7 @@ class Face(QObject):
     def _apply_map(self, work, worker):
         self._map_worker = None
         if not self._map_jobs.done(work):
-            if self._map_jobs.running is None and self.win.statusBar().currentMessage() == _READING_MAP:
+            if self._map_jobs.running is None and self.win.status_message() == _READING_MAP:
                 self.win.status("Residual map cancelled")
             return
         target = self.current_target()
@@ -251,7 +248,7 @@ class Face(QObject):
                 report_exception(error, "residual map")
             message = PLANE_NO_MAP if isinstance(error, ValueError) else f"Residual map failed: {error}"
             self.cache.publish(plane, work.request, reason=message)
-        if self.win.statusBar().currentMessage() == _READING_MAP:
+        if self.win.status_message() == _READING_MAP:
             self.win.status(message)
         self.show_uv_for_selection()
 
@@ -439,7 +436,7 @@ class Face(QObject):
 
     def clear_region_command(self):
         """Clear the region in an ordinary Mark command."""
-        self.win.guard(self.clear_region, busy=False)
+        self.win.guard(self.clear_region)
 
     def toggle_marker_fit(self):
         """Arm one click near a marker, or cancel that request."""
@@ -477,4 +474,4 @@ class Face(QObject):
 
     def undo_region_plane(self):
         """Undo the last plane fitted in a region."""
-        self.win.guard(self.edits.undo_region_plane, busy=False)
+        self.win.guard(self.edits.undo_region_plane)

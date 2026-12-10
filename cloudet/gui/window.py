@@ -14,7 +14,7 @@ from cloudet.data.presence import ProjectPresence
 from cloudet.data.project_state import ProjectState
 from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceLayout, WorkspaceNavigation,
-    WorkspacePages,
+    WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.messages import WindowActions, show_status
 from cloudet.gui.common.viewport import View3D
@@ -57,6 +57,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
         self.mark_path, self.run_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
         self.view3d = View3D(self)
+        self.keys = WorkspaceKeys(self)
         self.pages = WorkspacePages()
         self.other_page = QLabel("")
         self.other_page.setAlignment(Qt.AlignCenter)
@@ -66,7 +67,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.setCentralWidget(self.pages)
         self.dockset = DockSet(self)
         self._build_register()
-        self.layout_states = WorkspaceLayout(self, self.dockset, self.REGISTER_LAYOUT)
+        self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
             {"mark": self._enter_mark, "register": self._enter_register, "measure": self._enter_measure},
@@ -98,10 +99,16 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
     def _select_workspace(self, workspace):
         self.guard(lambda: self.set_workspace(workspace))
 
-    REGISTER_LAYOUT = {
-        "areas": {"left": ["browser"], "right": ["registration"],
-                  "bottom": ["observations", "review", "precheck", "compare"]},
-        "sizes": {"browser": (300, None), "registration": (300, None), "observations": (None, 300)},
+    WORKSPACE_LAYOUTS = {
+        "register": {
+            "areas": {"left": ["browser"], "right": ["registration"],
+                      "bottom": ["observations", "review", "precheck", "compare"]},
+            "sizes": {"browser": (300, None), "registration": (300, None), "observations": (None, 300)},
+        },
+        "mark": {
+            "areas": {"left": ["mark_browser"], "right": ["mark_face"], "bottom": ["mark_markers"]},
+            "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
+        },
     }
 
     MENU_TITLES = {"browser": "Browser", "observations": "Observations", "review": "Review",
@@ -113,19 +120,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.project_menu.addSeparator()
         self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
-        self.mark_menu_actions = []
         self.mark_project_actions = ()
-        controls = ViewMenu(self, self.dockset, self.MENU_TITLES, lambda: self.guard(self.reset_layout))
-        self.view_menu, self.menu_actions = controls.menu, controls.actions
-        self.layout_separator, self.reset_layout_action = controls.separator, controls.reset_action
+        self.view_controls = ViewMenu(self, self.dockset, self.MENU_TITLES, lambda: self.guard(self.reset_layout))
+        self.view_menu, self.menu_actions = self.view_controls.menu, self.view_controls.actions
+        self.reset_layout_action = self.view_controls.reset_action
 
     def reset_layout(self) -> None:
         """Restore the active workspace’s default dock arrangement."""
-        if self.workspace == "mark" and self.mark_host is not None:
-            self.mark_host.workspace_panel.reset_layout()
-            return
-        self.layout_states.reset("register")
-        self.dockset.show_workspace(self.workspace)
+        if self.dockset.names_of(self.workspace):
+            self.layout_states.reset(self.workspace)
 
     def showEvent(self, event):  # noqa: N802 (Qt)
         super().showEvent(event)
@@ -146,10 +149,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         if workspace == "mark" and self.mark_host is not None:
             if not self.mark_host.confirm_leave():
                 return False
-            self.mark_host.workspace_panel.save_current_layout()
-            self.mark_host.workspace_panel.hide_floating()
-            self.mark_host.activate_shortcuts(False)
-        if workspace == "register" and self.layout_states.ready:
+        if self.layout_states.ready and self.dockset.names_of(workspace):
             self.dockset.save(workspace)
         return True
 
@@ -158,6 +158,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         if workspace != "mark":
             self.mark_path.hide()
         self.workspace = workspace
+        self.keys.select(workspace)
         self.frame_label.setVisible(workspace == "mark")
         if changed:
             self.statusBar().clearMessage()
@@ -167,30 +168,24 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.pages.setCurrentWidget(self.view3d)
         if not self.layout_states.ready:
             return
-        if changed and not self.layout_states.restore("register"):
-            self.layout_states.arrange("register")
-        self.dockset.show_workspace("register")
         if changed:
+            self.layout_states.enter("register")
             self.on_tab()
 
     def _enter_mark(self, *, changed):
-        self.dockset.show_all(False)
+        self.dockset.show_workspace("mark")
         self._show_mark(changed)
         self.mark_path.show()
 
     def _enter_measure(self, *, changed):
-        self.dockset.show_all(False)
+        self.dockset.show_workspace("measure")
         self.pages.setCurrentWidget(self.other_page)
         self.other_page.setText("Measure is not available in the window yet.")
         if changed:
             self.reload_registration()
 
     def _update_workspace_menu(self, workspace):
-        for name, action in self.menu_actions.items():
-            action.setVisible(self.dockset.workspace_of[name] == workspace)
-        self.view_menu.setEnabled(workspace in ("mark", "register"))
-        for action in self.mark_menu_actions:
-            action.setVisible(workspace == "mark")
+        self.view_controls.select(workspace)
         for action in self.mark_project_actions:
             action.setVisible(workspace == "mark")
 
@@ -199,34 +194,35 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         if first or changed:
             self.refresh_from_disk(precheck=False)
         if first:
-            from cloudet.gui.mark.host import MarkHost
-
-            self.mark_host = MarkHost(self)
-            self.pages.addWidget(self.mark_host)
-            self.pages.setCurrentWidget(self.mark_host)
-            self.layout().activate()
-            self.pages.layout().activate()
-            self.mark_host.build()
-            self.mark_project_actions = self.mark_host.scan_import.add_project_actions(self.project_menu)
-            for dock in self.mark_host.workspace_panel.docks:
-                action = dock.toggleViewAction()
-                self.view_menu.insertAction(self.layout_separator, action)
-                self.mark_menu_actions.append(action)
+            self._build_mark_page()
         host = self.mark_host
         self.pages.setCurrentWidget(host)
         if first or changed:
+            self.layout_states.enter("mark")
             self.layout().activate()
             self.pages.layout().activate()
-            host.layout().activate()
-            # Show the docks before loading data so the first camera fit uses their geometry.
-            host.workspace_panel.show_saved_layout()
             if first:
                 host.start_project()
             else:
                 host.stickers.refresh_marker_rows(reload_disk=True)
-        host.activate_shortcuts(True)
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")
+
+    def _build_mark_page(self):
+        from cloudet.gui.mark.host import MarkPage
+
+        page = MarkPage(self)
+        self.mark_host = page
+        self.pages.addWidget(page)
+        self.pages.setCurrentWidget(page)
+        self.layout().activate()
+        self.pages.layout().activate()
+        page.build()
+        self.mark_project_actions = page.scan_import.add_project_actions(self.project_menu)
+        for name, dock in (("mark_browser", page.browser_dock), ("mark_face", page.uv_dock),
+                           ("mark_markers", page.markers_dock)):
+            self.dockset.attach(name, dock, workspace="mark", required=True)
+            self.view_controls.add_dock(name, dock.windowTitle())
 
     def _show_mark_path(self) -> None:
         sid = self.mark_host.open_scan or "<id>"
@@ -240,15 +236,20 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         if "registration" in fields:
             self.mark_host.registration_changed()
 
-    def status(self, msg: str, timeout: int = 0) -> None:
-        # Register jobs can finish after the user has switched to another page.
-        if self.workspace == "register":
+    def status(self, msg: str, timeout: int = 0, *, workspace="register") -> None:
+        """Show a workspace's message while it is the active page."""
+        if not self.closed and self.workspace == workspace:
             show_status(self.statusBar(), msg, timeout)
 
-    def status_now(self, msg: str) -> None:
-        self.status(msg)
-        if self.workspace == "register":
+    def status_now(self, msg: str, *, workspace="register") -> None:
+        """Paint immediate feedback without starting another event loop."""
+        self.status(msg, workspace=workspace)
+        if not self.closed and self.workspace == workspace:
             self.statusBar().repaint()
+
+    def status_message(self, *, workspace="register") -> str:
+        """Read the active workspace's status without taking ownership of the bar."""
+        return self.statusBar().currentMessage() if self.workspace == workspace else ""
 
     @property
     def errors(self):
@@ -264,8 +265,14 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
     def raise_errors(self, enabled):
         self.actions.raise_errors = enabled
 
-    def guard(self, fn, *, busy: bool = False) -> bool:
+    def guard(self, fn, *, workspace=None, completing=False) -> bool:
         """Run a user command through the window's shared error reporter."""
+        if workspace == "mark":
+            if self.mark_edit_active() and not completing:
+                self.mark_host.notice_mark_input()
+                return False
+            with self.job_queue.editing(), self.mark_host.rendering_held():
+                return self.actions.run(fn, status_line=self.mark_host.status, completing=completing)
         return self.actions.run(fn)
 
     def ask_open_file(self, title: str, filters: str) -> str:
@@ -316,13 +323,12 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             return
         from cloudet.gui.common.workers import Worker
 
-        if keep_layout and self.workspace == "register" and self._layout_ready:
-            self.dockset.save(self.workspace)  # the next window opens with this layout (floating docks' places too)
-        if keep_layout and self.workspace == "mark" and self.mark_host is not None:
-            self.mark_host.workspace_panel.save_current_layout()
+        if keep_layout and self._layout_ready and self.dockset.names_of(self.workspace):
+            self.dockset.save(self.workspace)
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
         self.closed = True
+        self.keys.select(None)
         workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
         for w in workers:
             w.stop()
@@ -332,7 +338,6 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             w.wait()
         if self.mark_host is not None:
             self.mark_host.plotter.close()
-            self.mark_host.workspace_panel.hide_floating()
         self.face_review.review.zoom.close()
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()

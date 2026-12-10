@@ -46,8 +46,8 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     dock = host.markers_dock
     table = stickers.table
     assert dock.windowTitle() == "Markers of this scan"
-    assert host.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
-    assert host.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
+    assert mark_window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
+    assert mark_window.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
     assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == list(MARKER_COLUMNS)
     assert {b.text() for b in dock.findChildren(QPushButton) if b.isVisibleTo(dock)} == {
         "Refresh", "Measure marker points", "Export markers…", "Warnings…",
@@ -121,9 +121,10 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     assert [a.text() for a in win.view_menu.actions() if a.isVisible() and not a.isSeparator()] == [
         "Browser", "Face", "Markers of this scan", "Reset layout",
     ]
-    assert win.mark_menu_actions[2].text() == "Markers of this scan"
+    action = win.menu_actions["mark_markers"]
+    assert action.text() == "Markers of this scan"
     assert host.markers_dock.close()
-    win.mark_menu_actions[2].trigger()
+    action.trigger()
     assert host.markers_dock.isVisible()
     host.uv_dock.setFloating(True)
     host.uv_dock.move(100, 100)
@@ -143,7 +144,7 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     assert again.mark_host.uv_dock.isFloating()
     again.reset_layout_action.trigger()
     assert not again.mark_host.uv_dock.isFloating()
-    assert again.mark_host.dockWidgetArea(again.mark_host.markers_dock) == Qt.BottomDockWidgetArea
+    assert again.dockWidgetArea(again.mark_host.markers_dock) == Qt.BottomDockWidgetArea
     assert not docks.layout_settings().contains("layout/mark")
     assert docks.layout_settings().contains("layout/register")
     assert again.close()
@@ -157,7 +158,7 @@ def test_mark_reopens_the_scan_docks_in_a_saved_layout(mark_window):
     mark_window.set_workspace("register")
     mark_window.set_workspace("mark")
 
-    assert all(dock.isVisible() for dock in host.workspace_panel.docks)
+    assert all(dock.isVisible() for dock in (host.browser_dock, host.uv_dock, host.markers_dock))
 
 
 def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
@@ -472,7 +473,9 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
     from PySide6.QtWidgets import QPushButton
 
     host = mark_window.mark_host
-    blue = sorted(b.text() for b in host.findChildren(QPushButton) if b.objectName() == "primaryBtn")
+    blue = sorted(button.text()
+                  for pane in (host, host.browser_dock, host.uv_dock, host.markers_dock)
+                  for button in pane.findChildren(QPushButton) if button.objectName() == "primaryBtn")
     assert blue == sorted(["Save All", "Export markers…", "Apply"])
     assert (host.fit_btn.objectName(), host.apply_btn.objectName()) == ("secondaryBtn", "primaryBtn")
     # other roles keep their own look: the red Delete and the depth candidate arrows

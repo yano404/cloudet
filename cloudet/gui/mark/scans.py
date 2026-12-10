@@ -51,7 +51,7 @@ class MarkScans:
         )
         self.win.initialize_edit_state(repo)
         self.win.scan_import.sync_actions()
-        self.win.workspace_panel.refresh_browser()
+        self.win.browser_controls.refresh_browser()
         self.win.scan_markers.draw_overlays()
         n = len(self.project_scan_ids())
         if n:
@@ -204,7 +204,7 @@ class MarkScans:
     def open_scan(self, scan_id, on_open=None):
         """Open a scan for the user, reading an uncached cloud off thread."""
         if scan_id == self.win.open_scan and len(self.win.full_points):
-            self.win.workspace_panel.ensure_scan_docks()
+            self.win.ensure_scan_docks()
             if on_open is not None:
                 on_open()
             return
@@ -266,7 +266,7 @@ class MarkScans:
         cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
-        host.workspace_panel.ensure_scan_docks()
+        host.ensure_scan_docks()
         prev = self.win.open_scan
         keep_cloud = load_cloud and sid == prev and len(self.win.full_points) > 0
         cached = None

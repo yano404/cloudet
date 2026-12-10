@@ -51,7 +51,7 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
         if message.startswith("display updated:"):
             sizes.append((face.display_values().bin_mm, face.uv_range_spin.value()))
 
-    host.statusBar().messageChanged.connect(observe)
+    host.window().statusBar().messageChanged.connect(observe)
     gear.click()
     assert gear.popup.isVisible()
     face.uv_bin_mm_spin.setValue(1.25)
@@ -295,7 +295,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
     table = host.uv_panel.face_markers
     first, second = fitted_face(qtbot, host), fitted_face(qtbot, host)
     messages = []
-    host.statusBar().messageChanged.connect(messages.append)
+    host.window().statusBar().messageChanged.connect(messages.append)
     started = [Event(), Event()]
     release = [Event(), Event()]
     calls = []

@@ -338,7 +338,7 @@ class FaceMarkers(QTableWidget):
         try:
             request = self._view_jobs.running
             if not self._view_jobs.done(request) or self.host.closed or request.key != self._view_inputs:
-                if self._view_jobs.running is None and self.host.statusBar().currentMessage() == _READING_VIEWS:
+                if self._view_jobs.running is None and self.host.status_message() == _READING_VIEWS:
                     self.host.status("Marker views cancelled")
                 return
             if worker.error is not None:
@@ -349,7 +349,7 @@ class FaceMarkers(QTableWidget):
             if len(self._view_cache) > 32:
                 self._view_cache.popitem(last=False)
             self._apply_views(worker.result)
-            if self.host.statusBar().currentMessage() == _READING_VIEWS:
+            if self.host.status_message() == _READING_VIEWS:
                 self.host.status("Marker views ready")
         finally:
             worker.deleteLater()
@@ -444,14 +444,14 @@ class FaceMarkers(QTableWidget):
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.host.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.host.guard(lambda: self.host.groups_panel.delete_circles(targets), busy=False)
+            self.host.guard(lambda: self.host.groups_panel.delete_circles(targets))
 
     def _select_circle(self, index):
         if self.face is None:
             return
         if self.host.active_circle_for_face == index:
             return
-        self.host.guard(lambda: self.host.model.select(self.face[1], "circle", index), busy=False)
+        self.host.guard(lambda: self.host.model.select(self.face[1], "circle", index))
 
     def choose_at(self, u, v):
         if not self.markers:
@@ -471,4 +471,4 @@ class FaceMarkers(QTableWidget):
     @Slot(object, int, str)
     def _rename_current(self, face, index, text):
         if self.face == face and face is not None and not self.host.closed:
-            self.host.guard(lambda: self.host.groups_panel.rename_circle(text, face[1], index), busy=False)
+            self.host.guard(lambda: self.host.groups_panel.rename_circle(text, face[1], index))

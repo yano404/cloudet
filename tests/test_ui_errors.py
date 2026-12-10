@@ -85,39 +85,29 @@ def test_x():
     res.stdout.fnmatch_lines(["*caught an exception*KeyError*"])
 
 
-def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
-    """guard: a bug is reported (and shown), a UserError only shown."""
-    from contextlib import nullcontext
+def test_a_status_line_refusal_is_shown_without_a_dialog():
+    from cloudet.gui.common.errors import UserError
+    from cloudet.gui.common.messages import WindowActions
 
-    from cloudet.gui.mark.session_ui import AppCommonMixin
-    from cloudet.gui.common.errors import UserError, add_listener
-
-    class W:
-        pumping = False
-
-        def __init__(self):
-            self.messages = []
-
-        def status(self, msg):
-            self.messages.append(msg)
-
-        def rendering_held(self):
-            return nullcontext()
+    messages = []
+    actions = WindowActions(None, messages.append, lambda: False)
 
     def refuse():
         raise UserError("select a group first")
 
-    w = W()
-    seen = []
-    remove = add_listener(lambda where, e: seen.append((where, type(e))))
-    try:
-        AppCommonMixin.guard(w, refuse, busy=False)
-        AppCommonMixin.guard(w, lambda: 1 / 0, busy=False)
-    finally:
-        remove()
-    assert w.messages == ["select a group first", "error: division by zero"]
-    assert seen == [("action", ZeroDivisionError)]
-    ui_errors.expect("action", ZeroDivisionError)
+    assert not actions.run(refuse, status_line=messages.append)
+    assert messages == ["select a group first"]
+
+
+def test_a_status_line_action_reports_an_unexpected_failure(ui_errors):
+    from cloudet.gui.common.messages import WindowActions
+
+    messages = []
+    actions = WindowActions(None, messages.append, lambda: False)
+
+    assert not actions.run(lambda: 1 / 0, status_line=messages.append)
+    assert messages == ["error: division by zero"]
+    ui_errors.expect("window action", ZeroDivisionError)
 
 
 def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
