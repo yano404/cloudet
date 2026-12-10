@@ -1,8 +1,13 @@
 """Keep the local face context while moving Review's sections."""
 
-import numpy as np
-from pyqtgraph import ImageItem
+from threading import Event
 
+import numpy as np
+import pytest
+from pyqtgraph import ImageItem
+from PySide6.QtWidgets import QMessageBox
+
+from cloudet.register import overlap_review
 from register_testbed import adjusted_template, overlap_root, overlap_window
 from window_actions import tab
 
@@ -69,3 +74,59 @@ def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeyp
     qtbot.waitUntil(lambda: not window.jobs, timeout=15_000)
     assert not window.face_review.current
     assert not window.view3d.overlay_lines
+
+
+@pytest.fixture
+def displayed_review(overlap_window, qtbot):
+    window = overlap_window
+    tab(window.tabs, "Positions")
+    window.scans_tab.select_overlap(("a", "b"))
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=15_000)
+    window.card_table.selectRow(0)
+    qtbot.waitUntil(lambda: window.face_review.current and not window.jobs, timeout=15_000)
+    return window
+
+
+def test_placement_changes_when_its_result_arrives(displayed_review, qtbot, monkeypatch):
+    window = displayed_review
+    view = window.face_review
+    started, release = Event(), Event()
+    calculate = overlap_review.face_review
+
+    def wait_for_release(*args, **kwargs):
+        started.set()
+        assert release.wait(10), "test did not release Review"
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "face_review", wait_for_release)
+    try:
+        view.place["alone"].click()
+        qtbot.waitUntil(started.is_set)
+        assert view.head.text().startswith("Computing ICP only")
+        assert view.place["joint"].isChecked()
+        assert not view.place["alone"].isChecked()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not window.jobs, timeout=15_000)
+    assert view.place["alone"].isChecked()
+    assert "ICP only =" in view.head.toolTip()
+
+
+def test_failed_placement_keeps_the_displayed_result(displayed_review, qtbot, monkeypatch):
+    window = displayed_review
+    view = window.face_review
+    heading = view.head.toolTip()
+    window.raise_errors = False
+
+    def refuse(*args, **kwargs):
+        raise ValueError("the solution changed")
+
+    monkeypatch.setattr(overlap_review, "face_review", refuse)
+    view.place["alone"].click()
+    qtbot.waitUntil(lambda: not window.jobs)
+    assert window.errors == ["review: the solution changed"]
+    window.errors.clear()
+    for message in window.findChildren(QMessageBox):
+        message.close()
+    assert view.place["joint"].isChecked()
+    assert view.head.toolTip() == heading

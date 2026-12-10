@@ -118,6 +118,7 @@ class RegisterPanes:
         """The face's Review no longer of the current selection (another row or tab chosen): its dock says what it
         shows is not the current selection, greyed; its section lines leave the 3D view."""
         fr = self.face_review
+        fr.abandon_calculation()
         if fr.look is not None and fr.current:
             fr.current = False
             self.dockset.mark("review", fr.what(), current=False)

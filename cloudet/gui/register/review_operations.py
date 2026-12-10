@@ -85,6 +85,7 @@ class ReviewOperations:
 
     def _start(self, request, show):
         window = self.window
+        view = window.face_review
         pose_id = None if request.registration is None else request.registration.get("adjustment_id")
         inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
 
@@ -92,7 +93,9 @@ class ReviewOperations:
             if window.settings.rules == request.rules:
                 show(request, result)
 
-        window.start_job("review", request.calculate, done, inputs=inputs)
+        view.begin_calculation(request, request.placement)
+        window.start_job("review", request.calculate, done, inputs=inputs,
+                         on_finished=lambda: view.end_calculation(request))
 
     def _present(self, request, result, look, current):
         view = self.window.face_review

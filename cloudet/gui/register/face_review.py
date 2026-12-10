@@ -23,6 +23,7 @@ class FaceReviewView(QWidget):
         row = QHBoxLayout()
         self._heading = "Choose a face of an overlap in the Positions tab."
         self._heading_tip = ""
+        self._calculation = None
         self.head = QLabel(self._heading)
         self.head.setTextFormat(Qt.PlainText)
         self.head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -34,7 +35,7 @@ class FaceReviewView(QWidget):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, k=key: self.win.guard(lambda: self.win.scans_tab.change_review_placement(k)))
+            b.clicked.connect(lambda _=False, k=key: self._choose_placement(k))
             row.addWidget(b)
             self.place[key] = b
         lay.addLayout(row)
@@ -80,9 +81,39 @@ class FaceReviewView(QWidget):
             warning = f" · spread {face.mad_um:.0f} µm (suspect)"
         metrics = self.head.fontMetrics()
         space = max(0, width - metrics.horizontalAdvance(warning))
-        self.head.setText(metrics.elidedText(self._heading, Qt.ElideRight, space) + warning)
+        heading, tip = self._heading, self._heading_tip
+        if self._calculation is not None:
+            _, placement = self._calculation
+            heading = f"Computing {self.place[placement].text()} …"
+            tip = "\n".join(filter(None, (heading, tip)))
+        self.head.setText(metrics.elidedText(heading, Qt.ElideRight, space) + warning)
         warning_tip = f"\nFace spread {face.mad_um:.0f} µm (suspect)" if warning else ""
-        self.head.setToolTip(self._heading_tip + warning_tip)
+        self.head.setToolTip(tip + warning_tip)
+
+    def _choose_placement(self, placement):
+        self._select_displayed_placement()
+        self.win.guard(lambda: self.win.scans_tab.change_review_placement(placement))
+
+    def _select_displayed_placement(self):
+        for placement, button in self.place.items():
+            button.setChecked(self.look is not None and placement == self.placement)
+
+    def begin_calculation(self, request, placement):
+        """Show which placement is being computed without selecting its button."""
+        self._calculation = request, placement
+        self._update_heading()
+
+    def end_calculation(self, request):
+        """Restore the displayed heading when the current request has ended."""
+        if self._calculation is not None and self._calculation[0] is request:
+            self.abandon_calculation()
+
+    def abandon_calculation(self):
+        """Forget the calculation when the user leaves its selection."""
+        if self._calculation is not None:
+            self._calculation = None
+            self._select_displayed_placement()
+            self._update_heading()
 
     def refresh_spread_warning(self):
         """Update the heading if the spread threshold has changed."""
@@ -99,9 +130,9 @@ class FaceReviewView(QWidget):
     def show_review(self, look, face_index, placement, face, gaps, solution, to_world):
         """Present the computed face with its placement and solution."""
         self.face_index, self.placement, self.look = face_index, placement, look
-        for k, b in self.place.items():
-            b.setEnabled(True)
-            b.setChecked(k == placement)
+        for button in self.place.values():
+            button.setEnabled(True)
+        self._select_displayed_placement()
         f = named_faces(look.found)[face_index]
         Tt = self.win.transforms.get(look.target)
         what = "radial difference from the cylinder (u: along its circumference, v: along its axis)" \
