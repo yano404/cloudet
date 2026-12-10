@@ -1,13 +1,13 @@
-"""Mark presentation details and input owned by a pending operation."""
+"""Format Mark feedback and batch its display updates."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QApplication, QToolTip, QWidget
+from PySide6.QtWidgets import QToolTip
 
 from cloudet.core.array_backend import (
     cupy_unavailable_reason,
@@ -15,60 +15,6 @@ from cloudet.core.array_backend import (
     resolve_compute_backend,
 )
 from cloudet.gui.mark.state import WindowState
-
-# Input that starts something. Releases pass, so a press made before a long
-# step never leaves a widget (or the VTK interactor) stuck pressed.
-_USER_INPUT = frozenset({
-    QEvent.MouseButtonPress,
-    QEvent.MouseButtonDblClick,
-    QEvent.Wheel,
-    QEvent.KeyPress,
-    QEvent.Shortcut,
-    QEvent.ShortcutOverride,
-    QEvent.ContextMenu,
-    QEvent.DragEnter,
-    QEvent.DragMove,
-    QEvent.Drop,
-    QEvent.TouchBegin,
-    QEvent.TouchUpdate,
-    QEvent.Close,
-})
-BUSY_MESSAGE = "busy: wait for the current step to finish (input ignored)"
-
-class InputGate(QObject):
-    """Drops user input to the app's own windows while a long step repaints.
-
-    "Own" is the main window and every top-level window parented to it:
-    floating docks and non-modal dialogs. A modal dialog that is open (shown by
-    the step itself) still gets input; unrelated top-level windows do too.
-    """
-
-    def __init__(self, win, on_drop=None):
-        super().__init__()
-        self.win = win
-        self.on_drop = on_drop
-        self.dropped = 0
-
-    def owns(self, obj) -> bool:
-        if not isinstance(obj, QWidget):
-            return False  # QWindow-level events reach the widget next
-        modal = QApplication.activeModalWidget()
-        w = obj.window()
-        while w is not None:  # up through popups and dialogs to a top-level
-            if w is modal:
-                return False  # a modal dialog (and its popups) opened by the step itself
-            if w is self.win:
-                return True
-            w = w.parentWidget()
-        return False
-
-    def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
-        if event.type() in _USER_INPUT and self.owns(obj):
-            self.dropped += 1
-            if self.on_drop is not None:
-                self.on_drop()
-            return True
-        return False
 
 class MarkPresentation(WindowState):
     """Keep Mark-specific feedback and render updates with its page state."""

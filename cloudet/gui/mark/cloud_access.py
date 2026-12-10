@@ -7,14 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject
 
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz, resolve_display_backend
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.spatial_cache import display_key, load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
 from cloudet.gui.common.errors import UserError, report_exception
 from cloudet.gui.common.one_at_a_time import OneAtATime
-from cloudet.gui.common.workers import Worker
 
 
 @dataclass(frozen=True)
@@ -70,34 +69,14 @@ class _GridJob:
         return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
 
 
-class _GridWorker(Worker):
-    """Build a :class:`VoxelHashGrid` off the UI thread; always reports once."""
-
-    built = Signal(object, object, bool, object)  # job, grid, cache hit, error
-
-    def __init__(self, job: _GridJob, parent=None):
-        super().__init__(parent)
-        self.job = job
-
-    def stop(self) -> None:
-        """A build is one call and cannot be stopped; its result is dropped."""
-
-    def run(self) -> None:
-        job = self.job
-        try:
-            grid = None
-            if job.source:
-                grid = load_voxel_grid(job.cache, job.points, job.source, job.cell)
-            if grid is not None:
-                self.built.emit(job, grid, True, None)
-                return
-            grid = VoxelHashGrid(job.points, cell_size=job.cell)
-        except Exception as error:
-            report_exception(error, "spatial index")
-            self.built.emit(job, None, False, error)
-            return
-        _save_index(job, grid)
-        self.built.emit(job, grid, False, None)
+def _build_index(job):
+    if job.source:
+        grid = load_voxel_grid(job.cache, job.points, job.source, job.cell)
+        if grid is not None:
+            return grid, True
+    grid = VoxelHashGrid(job.points, cell_size=job.cell)
+    _save_index(job, grid)
+    return grid, False
 
 
 def _save_index(job, grid):
@@ -115,8 +94,7 @@ class CloudAccess(QObject):
         super().__init__(win)
         self.win = win
         self.on_grid_cache_read = on_grid_cache_read
-        self._grid_jobs = OneAtATime(self._start_grid_thread)
-        self._grid_thread = None
+        self._grid_jobs = OneAtATime(self._start_grid)
         self._grid_results: dict[_GridJob, Future] = {}
 
     def has_pick_index(self) -> bool:
@@ -160,11 +138,11 @@ class CloudAccess(QObject):
         ).strip()
 
     def finish_background(self) -> None:
-        """Drop wanted index builds and wait for a running one (window closing)."""
+        """Release index requests when the project is closing."""
         self.cancel_grid_build()
-        thread = self._grid_thread
-        if thread is not None:
-            thread.wait()
+        for outcome in self._grid_results.values():
+            outcome.cancel()
+        self._grid_results.clear()
 
     def cancel_grid_build(self) -> None:
         """Stop wanting a spatial index (the cloud is going away).
@@ -207,16 +185,17 @@ class CloudAccess(QObject):
         self._grid_jobs.request(job)
         return outcome
 
-    def _start_grid_thread(self, job: _GridJob) -> None:
-        worker = _GridWorker(job, self.win)
-        worker.built.connect(self._on_grid_built, Qt.QueuedConnection)
-        worker.finished.connect(worker.deleteLater)
-        self._grid_thread = worker
-        worker.start()
+    def _start_grid(self, job: _GridJob) -> None:
+        # A sequence can be waiting for this very index.
+        self.win.job_queue.launch(
+            lambda _cancelled: _build_index(job), lambda worker: self._on_grid_built(job, worker),
+            during_edit=True,
+        )
 
-    @Slot(object, object, bool, object)
-    def _on_grid_built(self, job: _GridJob, grid, cached: bool, error: Exception | None) -> None:
-        self._grid_thread = None
+    def _on_grid_built(self, job: _GridJob, worker) -> None:
+        error = worker.error
+        if error is not None:
+            report_exception(error, "spatial index")
         outcome = self._grid_results.pop(job)
         if not self._grid_jobs.done(job) or self.win.closed:
             outcome.cancel()
@@ -225,6 +204,7 @@ class CloudAccess(QObject):
             self.win.status(f"spatial index failed: {type(error).__name__}: {error}")
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
+        grid, cached = worker.result
         if job != self._grid_job() or not self.win.attach_to_cloud(job.points, grid=grid):
             outcome.cancel()
             return  # built for a cloud that is no longer open

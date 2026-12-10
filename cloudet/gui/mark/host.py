@@ -15,11 +15,11 @@ from cloudet.gui.mark.settings_panel import MarkSettings
 from cloudet.gui.mark.face import Face
 from cloudet.gui.mark.marker_tools import MarkerTools
 from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
-from cloudet.gui.mark.operations import MarkInputs, MarkOperations
+from cloudet.gui.mark.job_inputs import MarkInputs
 from cloudet.core.array_backend import set_default_backend
 from cloudet.data.store import load_manifest
 from cloudet.data.spatial_cache import display_key
-from cloudet.gui.mark.session_ui import MarkPresentation, BUSY_MESSAGE, InputGate
+from cloudet.gui.mark.session_ui import MarkPresentation
 from cloudet.gui.mark.edit_state import EditStateMixin
 from cloudet.gui.mark.browser import Browser
 from cloudet.gui.mark.constants import OPEN_SCAN_ACCENT
@@ -57,12 +57,7 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         self.outer.project_state.bind_mark(value)
 
     def background_operation_pending(self) -> bool:
-        return hasattr(self, "operations") and self.operations.busy
-
-    def notice_mark_input(self) -> None:
-        """Show why input delivered during a Mark worker was dropped."""
-        if self.background_operation_pending():
-            self.status_now(BUSY_MESSAGE)
+        return self.job_queue.sequence.busy
 
     def mark_operation_snapshot(self) -> MarkInputs:
         """Identify the scan, settings and edit state a worker read."""
@@ -78,11 +73,10 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
 
     def run_mark_operation(self, steps):
         """Submit a work sequence through the Mark edit boundary."""
-        self.operations.start(steps)
-
-    def finish_mark_step(self, apply):
-        """Apply a finished step through the ordinary Mark error and render scope."""
-        self.outer.guard(apply, workspace="mark", completing=True)
+        self.job_queue.sequence.start(
+            "mark operation", steps, snapshot=self.mark_operation_snapshot,
+            apply=partial(self.guard, completing=True),
+        )
 
     def add_cloud_at_startup(self, path: Path) -> None:
         self.scan_import.open_startup_cloud(path)
@@ -90,6 +84,7 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
     def __init__(self, outer):
         super().__init__(outer.pages)
         self.outer = outer
+        self.job_queue = outer.job_queue
         self.guard = partial(outer.guard, workspace="mark")
         self.status = partial(outer.status, workspace="mark")
         self.status_now = partial(outer.status_now, workspace="mark")
@@ -105,11 +100,6 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         # the VTK interactor creates its native surface in its constructor.
         outer = self.outer
         self.workspace = "mark"
-        self._input_gate = InputGate(outer, self.notice_mark_input)
-        self.operations = MarkOperations(
-            self, outer.project_state, self.mark_operation_snapshot, self.finish_mark_step, self._input_gate,
-        )
-        self.operations.finished.connect(outer.job_queue.flush)
         self.groups_panel = Browser(
             self, on_grid_cache_read=lambda: self.status_now("Checking for a cached spatial index …"),
             save_pending_export=self._save_pending_sticker_export,
@@ -300,7 +290,6 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         # A dock and its handlers now live on different branches of the window.
         for widget in self._input_widgets:
             widget.removeEventFilter(self)
-        self.operations.close()
         self.feature_panel.close_review()
         self.uv_panel.stop_background()
         self.groups_panel.finish_background()

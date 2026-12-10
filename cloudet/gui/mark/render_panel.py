@@ -6,14 +6,12 @@ from types import MappingProxyType
 
 import numpy as np
 import pyvista as pv
-from PySide6.QtCore import Signal
 
 from cloudet.core.neighbors import display_xyz
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.gui.common.errors import report_exception
 from cloudet.gui.common.one_at_a_time import OneAtATime
-from cloudet.gui.common.workers import Worker
 from cloudet.gui.common.coordinates import to_view_points
 from cloudet.gui.mark.state import frame_key
 
@@ -56,27 +54,15 @@ def _group_display_xyz(points, indices, settings) -> np.ndarray:
     return display_xyz(points[indices], voxel, max_points, backend=backend)
 
 
-class _GroupDisplayWorker(Worker):
-    """Decimate group points for display off the UI thread; always reports once."""
-
-    built = Signal(object, object)  # job, {gid: xyz or error text}
-
-    def __init__(self, job: _GroupDisplayJob, parent=None):
-        super().__init__(parent)
-        self.job = job
-
-    def stop(self) -> None:
-        """Decimation cannot be stopped; its result is dropped."""
-
-    def run(self) -> None:
-        out = {}
-        for gid, idx in self.job.items:  # one group's failure does not fail the others
-            try:
-                out[gid] = _group_display_xyz(self.job.points, idx, self.job.settings)
-            except Exception as e:  # reported on the UI thread
-                report_exception(e, f"display points of group {gid}")
-                out[gid] = f"{type(e).__name__}: {e}"
-        self.built.emit(self.job, out)
+def _decimate_groups(job):
+    displays = {}
+    for group_id, indices in job.items:
+        try:
+            displays[group_id] = _group_display_xyz(job.points, indices, job.settings)
+        except Exception as error:  # one group's failure does not fail the others
+            report_exception(error, f"display points of group {group_id}")
+            displays[group_id] = f"{type(error).__name__}: {error}"
+    return displays
 
 
 class RenderPanel:
@@ -92,8 +78,12 @@ class RenderPanel:
         # when any of them changes; a cloud that comes back from the RAM cache
         # finds its groups' points again.
         self._group_xyz: dict = {}
-        self._display_jobs = OneAtATime(self._start_display_thread)
-        self._display_thread = None
+        self._display_jobs = OneAtATime(self._start_display)
+
+    @property
+    def display_pending(self):
+        """Whether a group's display points are still being prepared."""
+        return self._display_jobs.running is not None
 
     # -- the view made to match its inputs ----------------
     # Keys of what is drawn hold the inputs they were drawn from weakly (_ref): a cloud its
@@ -179,7 +169,8 @@ class RenderPanel:
         self._box_key = None
 
     def finish_background(self):
-        self._finish_background()
+        """Drop group display requests when leaving the project."""
+        self._display_jobs.cancel()
 
     def _clear_active_plane_bbox(self):
         self.win.plotter.remove_actor("active_plane_bbox", render=False)
@@ -346,26 +337,21 @@ class RenderPanel:
     def _remember_group_xyz(self, gid, indices, points, settings, xyz) -> None:
         self._group_xyz[(id(points), gid)] = (weakref.ref(points), indices, settings, xyz)
 
-    def _finish_background(self) -> None:
-        """Drop wanted group displays and wait for a running job (window closing)."""
-        self._display_jobs.cancel()
-        thread = self._display_thread
-        if thread is not None:
-            thread.wait()
+    def _start_display(self, job: _GroupDisplayJob) -> None:
+        self.win.job_queue.launch(
+            lambda _cancelled: _decimate_groups(job), lambda worker: self._on_group_display_built(job, worker),
+            during_edit=True,
+        )
 
-    def _start_display_thread(self, job: _GroupDisplayJob) -> None:
-        worker = _GroupDisplayWorker(job, parent=self.win)
-        worker.built.connect(self._on_group_display_built)
-        worker.finished.connect(worker.deleteLater)
-        self._display_thread = worker
-        worker.start()
-
-    def _on_group_display_built(self, job: _GroupDisplayJob, out: dict) -> None:
-        self._display_thread = None
+    def _on_group_display_built(self, job: _GroupDisplayJob, worker) -> None:
         # The next job is decided by the sync below from what is missing now,
         # not by the request that waited (it may be partly done by this one).
         self._display_jobs.cancel()
         self._display_jobs.done(job)
+        if worker.error is not None:
+            report_exception(worker.error, "display points")
+            return
+        out = worker.result
         settings = self._group_display_settings()
         current = [(gid, idx) for gid, idx in job.items
                    if job.settings == settings and self._is_current(gid, idx, job.points)]

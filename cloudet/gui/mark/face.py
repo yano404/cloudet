@@ -7,7 +7,6 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QDockWidget, QLabel
 
 from cloudet.gui.common.errors import report_exception
-from cloudet.gui.common.jobs import Job
 from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.entity_labels import plane_label
@@ -51,13 +50,11 @@ class Face(QObject):
         self.display = None
         self.data = None
         self._last_drawn = None
-        self._map_worker = None
         self._map_jobs = OneAtATime(self._start_map)
         self._region_jobs = OneAtATime(self._start_region)
-        self._region_worker = None
         self._display_pending = False
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)
-        win.operations.finished.connect(self._update_display)
+        win.job_queue.sequence.finished.connect(self._update_display)
 
     def build_uv_dock(self):
         """Build the Face plots and cards inside one dock."""
@@ -214,19 +211,10 @@ class Face(QObject):
 
     def _start_map(self, work):
         self.win.status(_READING_MAP)
-        worker = Job(lambda _cancelled: work.request.compute(), self.win)
-        self._map_worker = worker
-        worker.finished.connect(self._map_completed, Qt.QueuedConnection)
-        worker.start()
-
-    @Slot()
-    def _map_completed(self):
-        worker = self._map_worker
-        work = self._map_jobs.running
-        self.win.outer.job_queue.finish(worker, lambda: self._apply_map(work, worker))
+        self.win.job_queue.launch(lambda _cancelled: work.request.compute(),
+                                  lambda worker: self._apply_map(work, worker))
 
     def _apply_map(self, work, worker):
-        self._map_worker = None
         if not self._map_jobs.done(work):
             if self._map_jobs.running is None and self.win.status_message() == _READING_MAP:
                 self.win.status("Residual map cancelled")
@@ -309,18 +297,10 @@ class Face(QObject):
         self._sync_controls()
 
     def _start_region(self, request):
-        worker = Job(lambda _cancelled: request.compute(), self.win)
-        self._region_worker = worker
-        worker.finished.connect(self._region_completed, Qt.QueuedConnection)
-        worker.start()
-
-    @Slot()
-    def _region_completed(self):
-        worker, request = self._region_worker, self._region_jobs.running
-        self.win.outer.job_queue.finish(worker, lambda: self._apply_region(request, worker))
+        self.win.job_queue.launch(lambda _cancelled: request.compute(),
+                                  lambda worker: self._apply_region(request, worker))
 
     def _apply_region(self, request, worker):
-        self._region_worker = None
         if not self._region_jobs.done(request) or self.data is None:
             return
         target = self.current_target()

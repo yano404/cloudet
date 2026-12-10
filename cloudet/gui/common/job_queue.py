@@ -4,8 +4,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
+from PySide6.QtCore import Qt
+
 from .errors import UserError, report_exception
+from .input_gate import InputGate
 from .jobs import Job
+from .work_sequence import WorkSequence
+from .workers import Worker
 
 
 @dataclass(frozen=True)
@@ -22,17 +27,18 @@ class _Request:
 class JobQueue:
     """Own active jobs, replacement requests and deferred UI deliveries."""
 
-    def __init__(self, parent, project, *, deliver, blocked, closed, changed):
+    def __init__(self, parent, project, *, deliver, closed, changed, on_input_blocked=None):
         self._parent = parent
         self._project = project
         self._deliver = deliver
-        self._blocked = blocked
         self._closed = closed
         self._changed = changed
         self.active = {}
         self._waiting = {}
         self._completed = []
         self._edit_depth = 0
+        self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked), self.launch)
+        self.sequence.finished.connect(self.flush)
 
     def submit(self, name, calculate, done, *, inputs=None, on_finished=None, on_error=None,
                error_label=None, queue=True):
@@ -48,11 +54,17 @@ class JobQueue:
             self._start(request)
 
     def _start(self, request):
-        job = Job(request.calculate, self._parent)
-        self.active[request.name] = job
-        job.finished.connect(lambda: self.finish(job, lambda: self._apply(job, request)))
-        job.start()
+        self.active[request.name] = self.launch(request.calculate, lambda job: self._apply(job, request))
         self._changed()
+
+    def launch(self, calculate, done, *, during_edit=False):
+        """Start a task and deliver its completion on the window's thread."""
+        worker = Job(calculate, self._parent)
+        worker.finished.connect(
+            lambda: self.finish(worker, lambda: done(worker), during_edit=during_edit), Qt.QueuedConnection,
+        )
+        worker.start()
+        return worker
 
     def _apply(self, job, request):
         name = request.name
@@ -95,19 +107,32 @@ class JobQueue:
 
     def flush(self):
         """Deliver queued results when their consumer can receive them."""
-        if self._blocked() or self._edit_depth:
+        if self.sequence.busy or self._edit_depth:
             return
         completed, self._completed = self._completed, []
         for worker, done in completed:
             self.finish(worker, done)
 
-    def finish(self, worker, done):
+    def finish(self, worker, done, *, during_edit=False):
         """Deliver a completed worker's result and release it."""
-        if not self._closed() and (self._blocked() or self._edit_depth):
+        if not during_edit and not self._closed() and (self.sequence.busy or self._edit_depth):
             self._completed.append((worker, done))
             return
         try:
-            if not self._closed():
+            if not self._closed() and during_edit:
+                done()
+            elif not self._closed():
                 self._deliver(done)
         finally:
             worker.deleteLater()
+
+    def close(self):
+        """Stop the project's work and wait for it before releasing the window."""
+        self._waiting.clear()
+        workers = self._parent.findChildren(Worker)
+        for worker in workers:
+            worker.stop()
+        self.sequence.close()
+        for worker in workers:
+            worker.wait()
+        self.flush()

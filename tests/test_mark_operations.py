@@ -1,13 +1,14 @@
 """Mark work finishes through Qt and applies only to its starting inputs."""
 
+from functools import partial
 from threading import Event, get_ident
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton, QWidget
 
 from cloudet.data.project_state import ProjectState
-from cloudet.gui.mark.operations import MarkInputs, MarkOperations
-from cloudet.gui.mark.session_ui import InputGate
+from cloudet.gui.common.job_queue import JobQueue
+from cloudet.gui.mark.job_inputs import MarkInputs
 from test_mark_behavior import project, tree_row, window
 from test_mark_interaction_behavior import add_second_scan
 
@@ -20,11 +21,12 @@ def _operations(qtbot):
     state = ProjectState()
     points = object()
     documents = [object()]
-    commands = MarkOperations(
-        window, state, lambda: MarkInputs("scan", points, documents[0], ()),
-        lambda apply: apply(), InputGate(window),
+    queue = JobQueue(window, state, deliver=lambda apply: apply(), closed=lambda: False, changed=lambda: None)
+    start = partial(
+        queue.sequence.start, "operation", snapshot=lambda: MarkInputs("scan", points, documents[0], ()),
+        apply=lambda apply: apply(),
     )
-    return commands, button, documents
+    return queue.sequence.finished, start, button, documents
 
 
 def _held_result(started, release, results):
@@ -38,14 +40,14 @@ def _held_result(started, release, results):
 
 
 def test_busy_input_is_dropped(qtbot):
-    commands, button, _ = _operations(qtbot)
+    finished, start, button, _ = _operations(qtbot)
     started, release = Event(), Event()
     clicks = []
     button.clicked.connect(lambda: clicks.append(1))
 
-    with qtbot.waitSignal(commands.finished, timeout=10_000):
+    with qtbot.waitSignal(finished, timeout=10_000):
         try:
-            commands.start(_held_result(started, release, []))
+            start(_held_result(started, release, []))
             qtbot.waitUntil(started.is_set)
             qtbot.mouseClick(button, Qt.LeftButton)
         finally:
@@ -55,13 +57,13 @@ def test_busy_input_is_dropped(qtbot):
 
 
 def test_changed_edit_discards_completion(qtbot):
-    commands, _, documents = _operations(qtbot)
+    finished, start, _, documents = _operations(qtbot)
     started, release = Event(), Event()
     results = []
 
-    with qtbot.waitSignal(commands.finished, timeout=10_000):
+    with qtbot.waitSignal(finished, timeout=10_000):
         try:
-            commands.start(_held_result(started, release, results))
+            start(_held_result(started, release, results))
             qtbot.waitUntil(started.is_set)
             documents[0] = object()
         finally:

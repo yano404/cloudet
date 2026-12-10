@@ -19,6 +19,7 @@ from cloudet.gui.common.frame import (
 from cloudet.gui.common.messages import WindowActions, show_status
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.job_queue import JobQueue
+from cloudet.gui.common.input_gate import BUSY_MESSAGE
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.project_windows import ProjectWindows, add_project_actions
 from cloudet.gui.register.commands import RegistrationCommands
@@ -38,14 +39,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.workspace = "register"
         self.mark_host = None
         self.name_rules_dialog = None
-        self.actions = WindowActions(self, self.status, self.mark_edit_active)
+        self.actions = WindowActions(self, self.status, lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
         self._project_presence = ProjectPresence()
         self.initialize_registration()
         self.job_queue = JobQueue(
-            self, self.project_state, deliver=self.guard, blocked=self.mark_edit_active,
+            self, self.project_state, deliver=self.guard,
             closed=lambda: self.closed, changed=lambda: self.summary.sync_buttons(),
+            on_input_blocked=self._show_busy,
         )
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
@@ -91,10 +93,6 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
     def start_job(self, name, calculate, done, **options):
         """Run a background calculation and deliver its current result."""
         self.job_queue.submit(name, calculate, done, **options)
-
-    def mark_edit_active(self) -> bool:
-        host = self.mark_host
-        return host is not None and host.background_operation_pending()
 
     def _select_workspace(self, workspace):
         self.guard(lambda: self.set_workspace(workspace))
@@ -267,13 +265,16 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
     def guard(self, fn, *, workspace=None, completing=False) -> bool:
         """Run a user command through the window's shared error reporter."""
+        if self.job_queue.sequence.busy and not completing:
+            self._show_busy()
+            return False
         if workspace == "mark":
-            if self.mark_edit_active() and not completing:
-                self.mark_host.notice_mark_input()
-                return False
             with self.job_queue.editing(), self.mark_host.rendering_held():
                 return self.actions.run(fn, status_line=self.mark_host.status, completing=completing)
-        return self.actions.run(fn)
+        return self.actions.run(fn, completing=completing)
+
+    def _show_busy(self):
+        self.status_now(BUSY_MESSAGE, workspace=self.workspace)
 
     def ask_open_file(self, title: str, filters: str) -> str:
         """A file to read ("" when none is chosen); tests answer it."""
@@ -321,21 +322,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         """Stop all workers, close the views, and release the open project."""
         if self.closed:
             return
-        from cloudet.gui.common.workers import Worker
-
         if keep_layout and self._layout_ready and self.dockset.names_of(self.workspace):
             self.dockset.save(self.workspace)
         if self.name_rules_dialog is not None:
             self.name_rules_dialog.reject()
         self.closed = True
         self.keys.select(None)
-        workers = self.findChildren(Worker)  # the jobs (Pre-check, Adjust, Check) among them
-        for w in workers:
-            w.stop()
         if self.mark_host is not None:
             self.mark_host.finish_background()
-        for w in workers:
-            w.wait()
+        self.job_queue.close()
         if self.mark_host is not None:
             self.mark_host.plotter.close()
         self.face_review.review.zoom.close()

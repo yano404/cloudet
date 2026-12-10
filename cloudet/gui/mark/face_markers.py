@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.button_colours import follow_button_colours
-from cloudet.gui.common.jobs import Job
 from cloudet.gui.common.errors import report_exception
 from cloudet.core.circular_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
@@ -329,30 +328,24 @@ class FaceMarkers(QTableWidget):
 
     def _start_views(self, request):
         self.host.status(_READING_VIEWS)
-        worker = Job(lambda cancelled: _compute_views(request, cancelled), self.host)
-        worker.finished.connect(self._views_finished)
-        worker.start()
+        self.host.job_queue.launch(lambda cancelled: _compute_views(request, cancelled),
+                                   lambda worker: self._views_finished(request, worker), during_edit=True)
 
-    def _views_finished(self):
-        worker = self.sender()
-        try:
-            request = self._view_jobs.running
-            if not self._view_jobs.done(request) or self.host.closed or request.key != self._view_inputs:
-                if self._view_jobs.running is None and self.host.status_message() == _READING_VIEWS:
-                    self.host.status("Marker views cancelled")
-                return
-            if worker.error is not None:
-                report_exception(worker.error, "marker views")
-                self.host.status(f"error: marker view could not be calculated: {worker.error}")
-                return
-            self._view_cache[request.key] = worker.result
-            if len(self._view_cache) > 32:
-                self._view_cache.popitem(last=False)
-            self._apply_views(worker.result)
-            if self.host.status_message() == _READING_VIEWS:
-                self.host.status("Marker views ready")
-        finally:
-            worker.deleteLater()
+    def _views_finished(self, request, worker):
+        if not self._view_jobs.done(request) or self.host.closed or request.key != self._view_inputs:
+            if self._view_jobs.running is None and self.host.status_message() == _READING_VIEWS:
+                self.host.status("Marker views cancelled")
+            return
+        if worker.error is not None:
+            report_exception(worker.error, "marker views")
+            self.host.status(f"error: marker view could not be calculated: {worker.error}")
+            return
+        self._view_cache[request.key] = worker.result
+        if len(self._view_cache) > 32:
+            self._view_cache.popitem(last=False)
+        self._apply_views(worker.result)
+        if self.host.status_message() == _READING_VIEWS:
+            self.host.status("Marker views ready")
 
     def stop_views(self):
         self._view_jobs.cancel()
