@@ -12,6 +12,7 @@ from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.store import PositionRegistrationParams, RegistrationParams, with_registration_changes
 from cloudet.register.adjust import Adjustment, adjust
 from cloudet.data.markers import MarkerSet, load_markers
+from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import ScanSet, load_scans
 from cloudet.data.markers import STICKER_CLASS
 
@@ -241,8 +242,6 @@ def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overla
         if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
             raise ValueError("the reference (fixed) scan cannot be left out")
         scans = replace(scans, scans=[replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
-    from cloudet.register.polyworks_cones import resolve_position_cones
-
     from cloudet.mark.sticker_export import pending_export_message
 
     if message := pending_export_message(root):

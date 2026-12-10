@@ -9,11 +9,11 @@ from cloudet.register.reference_points import apply_polyworks_cones, load_refere
 from cloudet.data.store import PositionRegistrationParams, RegistrationParams
 from cloudet.register.adjust import PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.register.polyworks_cones import (
     apply_mappings,
     propose_polyworks_mappings,
     read_polyworks_cones,
-    resolve_position_cones,
 )
 from cloudet.register.results import RegistrationResult, registration_doc, save_registration
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans

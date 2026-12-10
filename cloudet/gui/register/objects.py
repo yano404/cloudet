@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.se3 import transform_point
+from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
 from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.one_at_a_time import OneAtATime
@@ -34,6 +35,13 @@ from .object_actions import ObjectActions
 __all__ = ["ObjectsTab"]
 
 ORANGE, GREY, PURPLE = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed")
+
+
+def cone_location(owner):
+    """Describe where the coordinates belong while retaining the original edit key."""
+    if owner.exclusion is ObservationExclusion.UNASSIGNED:
+        return owner.exclusion.value
+    return owner.storage_scan
 
 
 class ObjectsTab(ObjectActions):
@@ -225,13 +233,14 @@ class ObjectsTab(ObjectActions):
         cones.setData(0, Qt.UserRole, ("cones",))
         self.items[("cones",)] = cones
         for p in pts:
-            scans = " · ".join(o.scan for o in p.observations)
+            owners = [observation_owner(self.win.scans, obs, marker=p.name) for obs in p.observations]
+            scans = " · ".join(cone_location(owner) for owner in owners)
             it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
             it.setData(0, Qt.UserRole, ("cone", p.name))
             self.items[("cone", p.name)] = it
-            for o in p.observations:
+            for o, owner in zip(p.observations, owners):
                 sig = sigma_text(o.covariance)
-                ch = QTreeWidgetItem([f"{o.scan} · probe", ("" if o.use else "not used · ")
+                ch = QTreeWidgetItem([f"{cone_location(owner)} · probe", ("" if o.use else "not used · ")
                                       + (f"σ {sig}" if sig else "σ: file default")])
                 ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
                 if not o.use:
@@ -268,28 +277,33 @@ class ObjectsTab(ObjectActions):
         sig = "" if obs is None else sigma_text(obs.covariance)
         sig = f"{sig} mm (this row)" if sig else (f"{dflt:g} mm (file default)" if dflt is not None else "not given")
         src = "" if obs is None else f"<br>source: {obs.source or '—'}" + (f" · {obs.note}" if obs.note else "")
-        xyz = "" if obs is None or scan is None else (f"<br>{scan}: ({obs.xyz[0]:.3f}, {obs.xyz[1]:.3f}, "
-                                                       f"{obs.xyz[2]:.3f}) in its own frame")
-        key = None if obs is None else ("cone", obs.scan, p.name)
+        owners = [observation_owner(self.win.scans, obs, marker=p.name) for obs in p.observations]
+        owner = next((owner for owner in owners if owner.storage_scan == scan), owners[0] if owners else None)
+        key = owner.record_key if owner else None
+        xyz = ""
+        if obs is not None and scan is not None and owner.exclusion is not ObservationExclusion.UNASSIGNED:
+            xyz = f"<br>{scan}: ({obs.xyz[0]:.3f}, {obs.xyz[1]:.3f}, {obs.xyz[2]:.3f}) in its own frame"
         self.win.set_card(f"<b>{p.name}</b> · REFERENCE POINT<br>world: {w}<br>"
-                          f"seen in: {', '.join(o.scan.replace('scan_', '') for o in p.observations) or '—'}<br>"
+                          f"seen in: {', '.join(cone_location(owner).replace('scan_', '') for owner in owners) or '—'}<br>"
                           f"σ obs: {sig}",
                           [("Edit in table…", lambda: self.win.inputs.edit_table("cones", key),
                             "The probe values' table, at this row")] if key else [],
                           tip=f"use world as: none (fixed / with σ / start only: not yet)\nobservations: arm probe, each "
                               f"scan's frame{xyz.replace('<br>', chr(10))}{src.replace('<br>', chr(10))}")
-        self.win.table.select_keys([("cone", o.scan, p.name) for o in p.observations])
-        self._focus_cone(p, scan)
+        self.win.table.select_keys([owner.record_key for owner in owners])
+        self._focus_cone(p, owners, scan)
 
-    def _focus_cone(self, reference, selected_scan):
+    def _focus_cone(self, reference, owners, selected_scan):
         """Show each registered observation of the same cone."""
-        import numpy as np
-
         view = self.win.view3d
         transforms = view.registered()
         points, scans, missing = [], [], []
-        for row, observation in enumerate(reference.observations):
-            transform = transforms.get(observation.scan)
+        unassigned = False
+        for row, (observation, owner) in enumerate(zip(reference.observations, owners)):
+            transform = owner.saved_pose(transforms)
+            if owner.exclusion is ObservationExclusion.UNASSIGNED:
+                unassigned = True
+                continue
             if transform is None:
                 missing.append(observation.scan)
                 continue
@@ -302,6 +316,8 @@ class ObjectsTab(ObjectActions):
         lines = tuple(Stroke(point.key, np.asarray([points[0].position, point.position]), "black", 3)
                       for point in points[1:])
         label = f"reference point {reference.name}" + (f" (not registered: {', '.join(missing)})" if missing else "")
+        if unassigned:
+            label += f" ({ObservationExclusion.UNASSIGNED.value})"
         view.show_focus(SceneContent(scans=tuple(scans), points=tuple(points), lines=lines,
                                      fit=CameraFit.MARKS, label=label))
 

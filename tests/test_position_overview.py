@@ -224,3 +224,72 @@ def test_initial_fit_includes_markers_from_an_unreadable_scan(overview_root, qtb
         assert in_camera(view, marker.position)
         assert view.scene.actors_for("scan", "a")
         assert "Display points not read · unassigned:" in window.status_message()
+
+
+@pytest.fixture
+def moved_probe(overview_root):
+    """Move an imported cone file while its previous scan keeps a saved pose."""
+    from cloudet.register.position_edits import move_cone_file
+
+    filename = "markers_位置 2.txt"
+    markers = load_markers(overview_root)
+    imported = Observation("b", "Imported", (40., 70., 60.), source=f"{filename}:1 (P1-T20)",
+                           position_id="side")
+    entered = Observation("unassigned", "Entered", (40., 70., 60.), source="typed")
+    save_markers(overview_root, replace(markers, observations=[*markers, imported, entered]))
+    move_cone_file(overview_root, "side", filename, "")
+    return overview_root
+
+
+@pytest.mark.parametrize("tab", ["Positions", "Objects"])
+def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
+    with open_window(qtbot, moved_probe) as window:
+        if tab == "Positions":
+            positions = select_overview(window, qtbot)
+            positions.tree.setCurrentItem(positions.nodes["position", ""])
+        else:
+            objects = window.objects_tab
+            window.tabs.setCurrentWidget(objects.page)
+            qtbot.waitUntil(lambda: objects.worker is None)
+            objects.tree.setCurrentItem(objects.items["cone_obs", "Imported", "b"])
+
+        assert all(not point.label.startswith("Imported") for point in window.view3d.content.points)
+
+
+def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
+    with open_window(qtbot, moved_probe) as window:
+        objects = window.objects_tab
+        window.tabs.setCurrentWidget(objects.page)
+        qtbot.waitUntil(lambda: objects.worker is None)
+        objects.tree.setCurrentItem(objects.items["cone_obs", "Entered", "unassigned"])
+
+        mark, = window.view3d.content.points
+        np.testing.assert_array_equal(mark.position, [39.5, 70.3, 59.75])
+
+
+def test_observations_keep_the_moved_probe_edit_key(moved_probe):
+    from cloudet.data.settings import RegistrationParams
+    from cloudet.gui.register.observation_rows import observation_rows
+
+    rows = observation_rows(moved_probe, RegistrationParams(), None)
+    probe = next(row for row in rows if row.key == ("cone", "b", "Imported"))
+    assert probe.status == "not in a position"
+    assert probe.scans == "—"
+
+
+def test_adjust_inputs_exclude_the_moved_probe(moved_probe):
+    from cloudet.data.settings import RegistrationParams
+    from cloudet.register.adjustment_inputs import adjustment_inputs
+
+    params = RegistrationParams(use_edges=False, use_photogrammetry=False)
+    inputs = adjustment_inputs(moved_probe, params)
+    assert {row.marker: row.scan for row in inputs.markers}.get("Imported") is None
+
+
+def test_adjust_inputs_keep_the_entered_probe_scan(moved_probe):
+    from cloudet.data.settings import RegistrationParams
+    from cloudet.register.adjustment_inputs import adjustment_inputs
+
+    params = RegistrationParams(use_edges=False, use_photogrammetry=False)
+    inputs = adjustment_inputs(moved_probe, params)
+    assert {row.marker: row.scan for row in inputs.markers}["Entered"] == "unassigned"

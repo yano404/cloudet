@@ -84,7 +84,7 @@ class PositionCard:
     def _show_scene(self, membership, pid, members, label, filename, marker, sticker):
         view = self.win.view3d
         representative, points, omitted = position_marks(
-            membership, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
+            membership, self.win.scans, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
         )
         show_position_scene(self.win, SceneContent(
             scans=tuple(scan.id for scan in members), points=points,

@@ -3,7 +3,8 @@
 from dataclasses import replace
 
 from cloudet.data.files import project_writer
-from cloudet.data.position_migration import load_position_catalog, migrate_positions, position_record_paths, resolve_position
+from cloudet.data.observation_ownership import observation_owner
+from cloudet.data.position_migration import load_position_catalog, migrate_positions, position_record_paths
 from cloudet.data.project_updates import project_update
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
@@ -21,7 +22,7 @@ def cone_files(markers, scans):
     for obs in markers or ():
         if obs.kind != "cone":
             continue
-        key = resolve_position(scans, obs).position_key
+        key = observation_owner(scans, obs).position
         source = _file_name(obs)
         files.setdefault((key, source), []).append(obs)
     return files
@@ -107,7 +108,7 @@ def _cone_moves(scans, refs, old, filename, pid):
     for point in refs.points:
         for i, obs in enumerate(point.observations):
             source = _file_name(obs)
-            if (resolve_position(scans, obs).position_key, source) != (old, filename):
+            if (observation_owner(scans, obs, marker=point.name).position, source) != (old, filename):
                 continue
             # Keep an unassigned file's storage key, even when its source scan has been moved.
             new_scan = target or obs.scan

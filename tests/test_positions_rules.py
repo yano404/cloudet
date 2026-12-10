@@ -20,7 +20,7 @@ from cloudet.data.store import CloudetSettings, RegistrationParams, load_setting
 from cloudet.register.adjust import PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.register.polyworks_cones import resolve_position_cones
+from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans, save_scans
 
 

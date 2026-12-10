@@ -4,8 +4,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
-from cloudet.data.cone_sources import is_polyworks_cones, polyworks_position_number, source_file
-from cloudet.data.markers import DEFAULT_CLASS, MarkerSet, Observation
+from cloudet.data.cone_sources import polyworks_position_number, source_file
+from cloudet.data.markers import DEFAULT_CLASS, Observation
 from cloudet.data.scans import DevicePosition, position_event
 
 __all__ = [
@@ -15,7 +15,6 @@ __all__ = [
     "merge_polyworks_cones",
     "propose_polyworks_mappings",
     "read_polyworks_cones",
-    "resolve_position_cones",
 ]
 
 _PROBE = re.compile(r"P\d+-(T\d+)", re.IGNORECASE)
@@ -129,24 +128,6 @@ def read_polyworks_cones(mappings, scans) -> PolyWorksImport:
             count += 1
         plan.files.append(f"{path.name} · {position} → {', '.join(s.id for s in members)} · {count} cones")
     return plan
-
-
-def resolve_position_cones(markers: MarkerSet | None, scans) -> MarkerSet | None:
-    """Attach each position observation once using the saved scan positions."""
-    if markers is None:
-        return markers
-    reps = scans.position_representatives()
-    resolved = []
-    for observation in markers:
-        if not observation.position_key:
-            if not is_polyworks_cones(source_file(observation.source)):
-                resolved.append(observation)
-            continue
-        members = _scans_at(scans, observation.position_key)
-        enabled = next((s for s in members if s.enabled), None)
-        if enabled is not None:
-            resolved.append(replace(observation, scan=reps[enabled.id]))
-    return replace(markers, observations=resolved)
 
 
 def merge_polyworks_cones(existing, imported, scans):

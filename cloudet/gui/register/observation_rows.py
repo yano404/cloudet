@@ -7,11 +7,10 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.cone_sources import is_polyworks_cones, source_file
 from cloudet.data.markers import load_markers
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.data.photogrammetry import load_matches, load_photogrammetry
-from cloudet.data.position_migration import resolve_position
+from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
 from cloudet.data.scans import load_scans
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.adjustment_inputs import edge_acceptance
@@ -107,14 +106,11 @@ def _marker_rows(root, params, doc, scans, positions, position_ids):
     pairs_by_marker = sticker_pairs(root)
     seen: dict[str, list[str]] = {}
     for o in ms.observations if ms is not None else ():
-        if scans is not None:
-            o = resolve_position(scans, o)
+        owner = observation_owner(scans, o, representatives=positions)
         if o.use:
             seen.setdefault(o.marker, []).append(o.scan)
-        pid = o.position_key
-        members = scans.members(pid) if scans is not None and pid else []
-        enabled = next((scan for scan in members if scan.enabled), None)
-        fit_key = (positions.get(enabled.id, enabled.id) if enabled else o.scan, o.marker)
+        pid = owner.position
+        fit_key = (owner.adjustment_scan or owner.storage_scan, o.marker)
         f = fitted.get(fit_key, {})
         test, p = _test(f.get("test"))
         if o.kind == "sticker":
@@ -134,24 +130,24 @@ def _marker_rows(root, params, doc, scans, positions, position_ids):
                 switchable, status = False, "not used: no silver-dot point (Mark: Measure marker points)"
             note_editable = not o.use
         in_doc = fit_key in fitted
-        no_scan = kind == "cone" and pid and enabled is None
-        unassigned = kind == "cone" and not pid and is_polyworks_cones(source_file(o.source))
-        if no_scan or unassigned:
-            status, switchable, note_editable = ("no scan at this position" if no_scan else "not in a position",
-                                                  False, False)
+        exclusion = owner.exclusion if kind == "cone" else None
+        if exclusion:
+            status, switchable, note_editable = exclusion.value, False, False
+        unassigned = exclusion is ObservationExclusion.UNASSIGNED
         keys = (pid,) if pid else () if unassigned else position_ids(o.scan)
         shown_scans = short_scan(o.scan)
         if kind == "cone":
             if keys and keys[0] and scans is not None:
-                shown_scans = ", ".join(s.id for s in scans.members(keys[0])) or "—"
+                members = owner.members if pid else tuple(s.id for s in scans.members(keys[0]))
+                shown_scans = ", ".join(members) or "—"
             else:
                 shown_scans = "—" if unassigned or (scans is not None and o.scan not in scans) else o.scan
         pair = pairs_by_marker.get(o.marker) if kind == "sticker" else None
         photo = pair.photo if pair else "—" if kind == "sticker" else ""
         if pair and pair.distance_mm is not None:
             photo += f" · {pair.distance_mm:.3g} mm"
-        use = bool(o.use and not (no_scan or unassigned))
-        rows.append(ObsRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, (kind, o.scan, o.marker),
+        use = bool(o.use and not exclusion)
+        rows.append(ObsRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, owner.record_key,
                            _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
                            note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
                            position_ids=keys, photogrammetry=photo))

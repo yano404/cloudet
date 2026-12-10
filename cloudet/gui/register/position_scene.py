@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from cloudet.core.se3 import transform_point
+from cloudet.data.observation_ownership import observation_owner
 from cloudet.gui.common.scene_content import LabelledPoint
 
 CONE_COLOUR = "#b45309"
@@ -19,11 +20,11 @@ def position_members(scans, position_id):
     return scans.members(position_id) if position_id else [scan for scan in scans if not scan.position_key]
 
 
-def position_marks(membership, position_id, members, matrices, *, filename=None, cone=None, sticker=None):
+def position_marks(membership, scans, position_id, members, matrices, *, filename=None, cone=None, sticker=None):
     """Return the reference scan, scene marks and count missing a saved pose."""
     representative = next((scan.id for scan in members if scan.id in matrices), None)
     cones = _cones(
-        membership.files, position_id, representative, matrices, filename, cone,
+        membership.files, scans, position_id, matrices, filename, cone,
     )
     stickers = _stickers(membership.stickers.get(position_id, {}), membership.pairs, matrices, position_id, sticker)
     observations = (*cones, *stickers)
@@ -40,16 +41,15 @@ def show_position_scene(window, content, omitted):
     window.view3d.show_focus(replace(content, display_result=message))
 
 
-def _cones(files, position_id, representative, matrices, filename, cone):
+def _cones(files, scans, position_id, matrices, filename, cone):
     for (file_position, source), rows in files.items():
         if file_position != position_id or (filename is not None and source != filename):
             continue
         for row, observation in enumerate(rows):
             if cone and cone != observation.marker:
                 continue
-            # The unassigned group shares a display colour but has no shared pose.
-            coordinate_scan = representative if position_id else observation.scan
-            transform = matrices.get(coordinate_scan)
+            owner = observation_owner(scans, observation)
+            transform = owner.saved_pose(matrices, shared_position=True)
             if transform is None:
                 yield None
                 continue

@@ -52,7 +52,7 @@ class PositionOverview:
             if not self.is_visible(position_id):
                 continue
             members = position_members(scans, position_id)
-            representative, marks, missing = position_marks(membership, position_id, members, matrices)
+            representative, marks, missing = position_marks(membership, scans, position_id, members, matrices)
             omitted += missing
             if representative is None:
                 continue
