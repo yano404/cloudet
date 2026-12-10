@@ -9,7 +9,6 @@ import numpy as np
 from cloudet.cli import build_migrate_parser, main
 from cloudet.core.plane import Plane
 from cloudet.core.picking import PickParams
-from cloudet.data.record_backups import restore_record_backup
 from cloudet.data.store import SourceInfo, save_manifest
 from support import save_group
 from support import read_project_json
@@ -281,47 +280,3 @@ def test_migrate_parser():
     assert args.recipe == "r.json"
     assert args.geometry == "g.json"
     assert args.dry_run is True
-
-
-def _group_with_old_plane_and_cylinder(project):
-    groups = project / "groups"
-    groups.mkdir()
-    record = groups / "group_000.json"
-    indices = groups / "group_000_cyl0_indices.npy"
-    cylinder = {
-        "cylinder_index": 0,
-        "point": [0, 0, 0],
-        "direction": [0, 0, 1],
-        "diameter_mm": 20,
-        "inlier_indices_file": indices.name,
-    }
-    record.write_text(json.dumps({"group_id": 0, "fit": {
-        "planes": [{"plane_index": 0, "abcd": [0, 0, 1, -1]}],
-        "cylinders": [cylinder],
-    }}))
-    np.save(indices, np.array([1, 3, 7]))
-    return record, indices, cylinder
-
-
-def test_migrating_planes_keeps_saved_cylinder(tmp_path):
-    record, _, cylinder = _group_with_old_plane_and_cylinder(tmp_path)
-
-    assert migrate_project(tmp_path) == [str(record)]
-
-    fit = read_project_json(record)["fit"]
-    assert fit["planes"][0]["normal"] == [0.0, 0.0, 1.0]
-    assert fit["cylinders"] == [cylinder]
-
-
-def test_group_backup_restores_saved_cylinder_indices(tmp_path):
-    record, indices, _ = _group_with_old_plane_and_cylinder(tmp_path)
-    original = record.read_bytes()
-    stored_indices = indices.read_bytes()
-    migrate_project(tmp_path)
-    restored = tmp_path / "restored" / record.name
-    restored.parent.mkdir()
-
-    restore_record_backup(record.with_suffix(".v1.bak.json"), restored)
-
-    assert restored.read_bytes() == original
-    assert (restored.parent / indices.name).read_bytes() == stored_indices

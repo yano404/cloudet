@@ -106,32 +106,6 @@ def _entities(fit) -> Iterable[tuple[str, str, int, dict]]:
                 yield kind, tok, int(entry.get(key, k)), entry
 
 
-def _retained_cylinder_indices(
-    folder: Path, group_id: int, rows: object, generation: int,
-) -> dict[tuple[str, int], Path]:
-    """Find owned cylinder attachments for retention without loading the fits."""
-    retained = {}
-    if not isinstance(rows, list):
-        return retained
-    for offset, row in enumerate(rows):
-        if not isinstance(row, dict):
-            continue
-        try:
-            index = int(row.get("cylinder_index", offset))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if index < 0:
-            continue
-        default = file_name(group_id, 0, "cyl", index) if generation == 0 else None
-        name = row.get("inlier_indices_file", default)
-        if name != file_name(group_id, generation, "cyl", index):
-            continue
-        path = folder / name
-        if path.is_file() and path.resolve().parent == folder.resolve():
-            retained[("cylinders", index)] = path
-    return retained
-
-
 def read_group(gdir: Path, gid: int, source: Path | None = None, *, editable: bool = False,
                infer_missing_id: bool = False) -> GroupFiles:
     """Group ``gid`` of folder ``gdir`` from ``source`` (default: its json); raises ValueError
@@ -161,7 +135,6 @@ def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool, infer
     if tmp is not None and tmp.role == "tmp" and not new:
         raise ValueError("an unfinished save")
     fit = doc.get("fit")
-    saved_cylinders = fit.pop("cylinders", None) if isinstance(fit, dict) else None
     _check_fit(fit)
     if editable and isinstance(fit, dict) and set(fit) - EDITABLE_FIT_KEYS:
         extra = ", ".join(sorted(set(fit) - EDITABLE_FIT_KEYS))
@@ -200,7 +173,7 @@ def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool, infer
         if isinstance(n_points, int) and n != n_points:
             raise ValueError(f"{ply.name} holds {n} points, the group {n_points}")
 
-    inliers = _retained_cylinder_indices(gdir, gid, saved_cylinders, gen)
+    inliers: dict[tuple[str, int], Path] = {}
     if isinstance(fit, dict):
         fit = {k: ([dict(e) if isinstance(e, dict) else e for e in v] if isinstance(v, list) else v)
                for k, v in fit.items()}
