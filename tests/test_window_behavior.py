@@ -285,3 +285,29 @@ def test_action_exception_reaches_window_and_terminal(register, ui_errors, capsy
     stderr = capsys.readouterr().err
     assert "Traceback" in stderr
     assert "RuntimeError: Unable to display this row" in stderr
+
+
+
+@pytest.mark.rendering
+def test_a_completed_cloud_read_keeps_a_newer_status(qtbot, register, monkeypatch):
+    from cloudet.gui.common import placed_scans
+
+    started, release = Event(), Event()
+    read = placed_scans.read_display_clouds
+
+    def held_read(*args, **options):
+        started.set()
+        if not release.wait(10):
+            raise TimeoutError("test did not release the cloud read")
+        return read(*args, **options)
+
+    monkeypatch.setattr(placed_scans, "read_display_clouds", held_read)
+    register.placed_view.show_focus(SceneContent(scans=("b",)))
+    try:
+        qtbot.waitUntil(started.is_set)
+        register.status("Pre-check: running …")
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: register.placed_view.reads.worker is None)
+
+    assert register.status_message() == "Pre-check: running …"

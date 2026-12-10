@@ -337,7 +337,8 @@ class FaceMarkers(QTableWidget):
 
     def _views_finished(self, request, worker):
         if worker.error is not None:
-            self.host.outer.status(f"error: marker view could not be calculated: {worker.error}", workspace="mark")
+            self.host.outer.status(f"error: marker view could not be calculated: {worker.error}",
+                                   workspace="mark", after=request)
             return
         self._view_cache[request.key] = worker.result
         if len(self._view_cache) > 32:

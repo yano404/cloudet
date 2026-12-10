@@ -106,3 +106,36 @@ def test_ending_a_job_cannot_replace_another_jobs_identical_status(qtbot):
     status.show("Cancelled", after=old_job)
 
     assert bar.currentMessage() == "Reading …"
+
+
+
+def test_a_stale_failure_does_not_reach_the_request_callback(work, qtbot):
+    from cloudet.gui.common.errors import UserError
+
+    queue, _, _ = work
+    accepted = [True]
+    seen = []
+
+    def fail(_cancelled):
+        raise UserError("input no longer available")
+
+    with queue.editing():
+        queue.submit("input", fail, lambda _: None, current=lambda: accepted[0], on_error=seen.append)
+        qtbot.waitUntil(queue.active["input"].isFinished)
+        accepted[0] = False
+
+    qtbot.waitUntil(lambda: not queue.active)
+    assert seen == []
+
+
+def test_equal_inputs_keep_the_identity_of_the_running_request(work, qtbot):
+    queue, _, _ = work
+    first_inputs = ("scan", object())
+    second_inputs = tuple(list(first_inputs))
+    lane = queue.latest(JobPurpose.FACE_MAP, lambda value: lambda _: value, lambda *_: None)
+    with queue.editing():
+        lane.request(first_inputs)
+
+        assert lane.request(second_inputs) is first_inputs
+
+    qtbot.waitUntil(lambda: lane.worker is None)

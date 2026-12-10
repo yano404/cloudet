@@ -6,9 +6,9 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.project_state import WorkInputs
+from cloudet.data.scan_colours import scan_colour
 from cloudet.data.scan_projects import read_display_clouds
 from cloudet.data.settings import ViewSettings
-from cloudet.register.face_gap import default_colour
 
 from .jobs import JobPurpose
 from .scene import SceneData
@@ -21,6 +21,7 @@ class _CloudRead:
     scan_ids: tuple[str, ...]
     settings: ViewSettings
     request: WorkInputs
+    scene: object
 
 
 class PlacedScans:
@@ -40,15 +41,11 @@ class PlacedScans:
         self._failures = {}
         self.overlay_lines = []
         self._fit_when_ready = False
+        self._selection = object()
         self.reads = queue.latest(
             JobPurpose.DISPLAY_POINTS, self._read_clouds, self._read_done,
-            current=self._read_is_current, report_as="Register 3D point read",
+            current=self._read_is_current, remember=self._remember_clouds, report_as="Register 3D point read",
         )
-
-    @property
-    def on_pick(self):
-        """Return the selected scene's click handler, if there is one."""
-        return None if self.content is None else self.content.on_pick
 
     @property
     def scans_shown(self):
@@ -62,13 +59,14 @@ class PlacedScans:
     def colour(self, scan_id: str) -> str:
         """Return the scan's stable display colour."""
         if scan_id not in self._colours:
-            self._colours[scan_id] = default_colour(scan_id, self.state.view.scans.ids())
+            self._colours[scan_id] = scan_colour(scan_id, self.state.view.scans.ids())
         return self._colours[scan_id]
 
     def show_focus(self, content, *, preserve_scene=False):
         """Open a scene, or change visibility within the currently selected scene."""
         self.viewport.cancel_selection()
         if not preserve_scene:
+            self._selection = object()
             self._failures.clear()
             self.overlay_lines = []
             self._fit_when_ready = content is not None and content.fit is CameraFit.SCENE
@@ -103,34 +101,37 @@ class PlacedScans:
             return
         view = self.state.view
         request = self.state.request("display", missing, (view.settings.view,))
-        self.reads.request(_CloudRead(view.root, missing, view.settings.view, request))
+        job = _CloudRead(view.root, missing, view.settings.view, request, self._selection)
+        owner = self.reads.request(job)
+        self.status(f"Reading display points for {len(missing)} scans …", owner=owner)
 
     def _read_is_current(self, job):
         return self.queue.accepts(job.request, lambda: (self.state.view.settings.view,))
 
     def _read_clouds(self, job):
         catalog = self.state.view.scans
-        scans = tuple(catalog.get(scan) for scan in job.scan_ids)
+        scans = tuple(catalog.get(scan) for scan in job.scan_ids if scan not in self.points and scan not in self._failures)
         cache = self.can_cache()
-        self.status(f"Reading display points for {len(scans)} scans …")
         return lambda _cancelled: read_display_clouds(job.root, scans, job.settings, cache=cache)
+
+    def _remember_clouds(self, job, result):
+        if job.scene is self._selection and job.settings == self.state.view.settings.view:
+            self.points.update(result.points)
+            self._failures.update(result.failures)
 
     def _read_done(self, job, worker):
         if worker.error is None:
-            self.points.update(worker.result.points)
-            failures = worker.result.failures
-            self._failures.update(failures)
-            warning = " · ".join(f"{scan}: {reason}" for scan, reason in failures.items())
+            warning = " · ".join(f"{scan}: {self._failures[scan]}" for scan in job.scan_ids if scan in self._failures)
         else:
             warning = str(worker.error)
             self._failures.update(dict.fromkeys(job.scan_ids, warning))
-        self.status_now("Drawing the display points …")
+        self.status_now("Drawing the display points …", after=job, owner=job)
         self.redraw()
         message = None if self.content is None else self.content.display_result
         if warning:
-            self.status(" · ".join(filter(None, (f"Display points not read · {warning}", message))))
+            self.status(" · ".join(filter(None, (f"Display points not read · {warning}", message))), after=job)
         else:
-            self.status(message or f"Display points ready · {len(self.scans_shown)} scans")
+            self.status(message or f"Display points ready · {len(self.scans_shown)} scans", after=job)
 
     def clear_project(self):
         """Forget the active selection, all placements and their cached display contents."""

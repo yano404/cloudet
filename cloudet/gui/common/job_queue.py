@@ -64,10 +64,14 @@ class JobRequests:
         return ticket.inputs if ticket is not None else None
 
     def request(self, inputs):
-        """Start this request or replace the one waiting behind the running job."""
+        """Request these inputs, returning the identity of the work that can deliver them."""
         ticket = _Ticket(inputs, self._generation())
+        running = self._order.running
+        if running is not None and running == ticket:
+            ticket = running
         self._discard_waiting(unless=ticket)
         self._order.request(ticket)
+        return ticket.inputs
 
     def cancel(self):
         """Forget the current request without waiting for its worker."""
@@ -93,6 +97,8 @@ class JobRequests:
             self._order.cancel()
             self._order.done(ticket)
             self._discard(ticket.inputs)
+            if self._finished is not None:
+                self._finished(ticket.inputs)
             return
         inputs = ticket.inputs
         if self._began is not None:
@@ -160,7 +166,7 @@ class JobQueue:
         if lane is None:
             lane = self.latest(
                 JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
-                current=lambda request: self.accepts(request.inputs),
+                current=self._named_current, discarded=self._named_discarded,
                 finished=self._named_finished, report_as=name,
             )
             self._named[name] = lane
@@ -174,18 +180,21 @@ class JobQueue:
         if idle:
             self._changed()
 
+    def _named_current(self, request):
+        return self.accepts(request.inputs, request.versions) and (request.current is None or request.current())
+
+    def _named_discarded(self, request):
+        if not self._closed() and request.on_outdated is not None and self.accepts(request.inputs):
+            request.on_outdated()
+
     def _named_finished(self, request):
         if request.on_finished is not None:
             request.on_finished()
         self._changed()
 
-    def _publish(self, request, job):
+    @staticmethod
+    def _publish(request, job):
         if job.error is None:
-            if (not self.accepts(request.inputs, request.versions)
-                    or request.current is not None and not request.current()):
-                if request.on_outdated is not None:
-                    request.on_outdated()
-                return
             request.done(job.result)
             return
         if request.on_error is not None:

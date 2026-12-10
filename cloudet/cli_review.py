@@ -78,8 +78,9 @@ def run_face_gap(args) -> int:
     import time
 
     import numpy as np
+    from cloudet.data.scan_colours import scan_colour
     from cloudet.register.face_gap import (
-        CUBE_MM, MAX_CUBE_MM, CropCache, datum_words, default_colour, face_gap_project, save_pictures,
+        CUBE_MM, MAX_CUBE_MM, CropCache, datum_words, face_gap_project, save_pictures,
     )
 
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
@@ -97,7 +98,7 @@ def run_face_gap(args) -> int:
                                                 cache=cache, cube_mm=args.cube, display=display,
                                                 max_cube_mm=max(args.cube, MAX_CUBE_MM) if args.cube == CUBE_MM else args.cube)
         dt = time.perf_counter() - t0
-        colours = {s: default_colour(s, ids) for s in gaps}
+        colours = {s: scan_colour(s, ids) for s in gaps}
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)
         files = save_pictures(face, gaps.values(), args.out, colours=colours, along=along, at_mm=at, band_mm=args.band,
                               smooth_mm=args.smooth, k=args.k, inputs=record_inputs(args.project_dir, reads),

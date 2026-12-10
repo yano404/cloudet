@@ -373,15 +373,15 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     chosen = w.register_panes.solutions_tab.chosen()
     # the Compare dock is seen from every tab: a row chosen there leaves another tab's 3D view and clicks alone
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
-    assert w.placed_view.on_pick is None and "Compare" not in getattr(w.placed_view.content, "label", "")
+    assert getattr(w.placed_view.content, "on_pick", None) is None and "Compare" not in getattr(w.placed_view.content, "label", "")
     t.selectRow(t.rowCount() - 1)
-    assert w.placed_view.on_pick is None and "Compare" not in getattr(w.placed_view.content, "label", "")
+    assert getattr(w.placed_view.content, "on_pick", None) is None and "Compare" not in getattr(w.placed_view.content, "label", "")
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
     assert w.register_panes.solutions_tab.chosen() == chosen
     assert set(w.registration.compare_pair()) == {base, other} and w.register_panes.compare_view.isEnabled()
     assert "From the previous selection." not in w.register_panes.compare_dock.toolTip()
     t.selectRow(0)
-    assert w.placed_view.content.transforms is cv.res["align"]["Ta"] and w.placed_view.on_pick == cv.picked
+    assert w.placed_view.content.transforms is cv.res["align"]["Ta"] and w.placed_view.content.on_pick == cv.picked
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
     # no results here: switched without asking
     asked = []

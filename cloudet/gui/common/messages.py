@@ -24,11 +24,13 @@ class WindowStatus:
         self.bar = bar
         self.owner = None
 
-    def show(self, message, timeout=0, *, owner=None, after=None):
+    def show(self, message, timeout=0, *, owner=None, after=None) -> bool:
         """Publish a message, optionally replacing only the indicated job's message."""
-        if after is None or self.owner is after:
-            self.owner = owner
-            show_status(self.bar, message, timeout)
+        if after is not None and self.owner is not after:
+            return False
+        self.owner = owner
+        show_status(self.bar, message, timeout)
+        return True
 
     def clear(self):
         """Clear the previous workspace's message and its owner."""

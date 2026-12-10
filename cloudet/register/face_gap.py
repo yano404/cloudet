@@ -45,7 +45,6 @@ from cloudet.register.face_descriptions import (
     words,
 )
 from cloudet.register.face_plot import (
-    default_colour,
     legend_entries,
     legend_rows,
     save_pictures,

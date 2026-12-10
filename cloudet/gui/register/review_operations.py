@@ -65,7 +65,7 @@ class ReviewOperations:
         if request is None:
             self.window.register_panes.review_left_behind()
         else:
-            self._start(request, self._show_selected)
+            self._start(request, self._show_selected, self._selected_is_current)
 
     def refresh_displayed(self):
         """Recalculate the displayed face without changing the active dock."""
@@ -73,7 +73,7 @@ class ReviewOperations:
         face = self._face(view.look, view.face_index)
         request = self._prepare(view.look, view.face_index, view.placement, face)
         if request is not None:
-            self._start(request, self._show_refreshed)
+            self._start(request, self._show_refreshed, self._refreshed_is_current)
 
     @staticmethod
     def _face(look, index):
@@ -95,7 +95,7 @@ class ReviewOperations:
         return ReviewRequest(root, look, index, placement, window.project_state.view.registration,
                              window.files.run_name(), window.project_state.view.settings.rules, not window.files.read_only)
 
-    def _start(self, request, show):
+    def _start(self, request, show, is_current):
         window = self.window
         view = window.register_panes.face_review
         pose_id = None if request.registration is None else request.registration.get("adjustment_id")
@@ -108,7 +108,7 @@ class ReviewOperations:
         view.begin_calculation(request, request.placement)
         window.job_queue.submit("review", request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request),
-                         current=lambda: window.project_state.view.settings.rules == request.rules)
+                         current=lambda: window.project_state.view.settings.rules == request.rules and is_current(request))
 
     def _present(self, request, result, look, current):
         view = self.window.register_panes.face_review
@@ -116,21 +116,25 @@ class ReviewOperations:
         view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world)
         view.mark_current(current)
 
+    def _selected_is_current(self, request):
+        return (self.window.project_state.selections.get("review") == request.selection
+                and self.positions.is_current(request.look))
+
     def _show_selected(self, request, result, notice):
-        if (self.window.project_state.selections.get("review") != request.selection
-                or not self.positions.is_current(request.look)):
-            return
         self._present(request, result, self.positions.look_result, True)
         self.window.dockset.raise_("review")
         self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
                            f"{request.look.target}: reviewed ({request.placement}){notice}")
 
+    def _refreshed_is_current(self, request):
+        window = self.window
+        view = window.register_panes.face_review
+        return (view.look is request.look and (view.face_index, view.placement) == (request.index, request.placement)
+                and Path(window.project_state.view.root) == request.root and window.files.run_name() == request.solution)
+
     def _show_refreshed(self, request, result, notice):
         window = self.window
         view = window.register_panes.face_review
-        if (view.look is not request.look or (view.face_index, view.placement) != (request.index, request.placement)
-                or Path(window.project_state.view.root) != request.root or window.files.run_name() != request.solution):
-            return
         current = view.current and self.positions.is_current(request.look)
         self._present(request, result, self.positions.look_result if current else request.look, current)
         window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}")

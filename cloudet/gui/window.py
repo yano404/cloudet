@@ -274,15 +274,15 @@ class NewWindow(QMainWindow):
         self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
                                  f"  frame: {frame}")
 
-    def status(self, msg: str, timeout: int = 0, *, workspace="register", owner=None, after=None) -> None:
+    def status(self, msg: str, timeout: int = 0, *, workspace="register", owner=None, after=None) -> bool:
         """Show a workspace's message while it is the active page."""
         if not self.closed and self.workspace == workspace:
-            self.status_line.show(msg, timeout, owner=owner, after=after)
+            return self.status_line.show(msg, timeout, owner=owner, after=after)
+        return False
 
-    def status_now(self, msg: str, *, workspace="register") -> None:
+    def status_now(self, msg: str, *, workspace="register", owner=None, after=None) -> None:
         """Paint immediate feedback without starting another event loop."""
-        self.status(msg, workspace=workspace)
-        if not self.closed and self.workspace == workspace:
+        if self.status(msg, workspace=workspace, owner=owner, after=after):
             self.statusBar().repaint()
 
     def status_message(self, *, workspace="register") -> str:

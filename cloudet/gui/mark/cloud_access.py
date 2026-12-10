@@ -165,11 +165,11 @@ class CloudAccess(QObject):
             return
         if self.on_grid_cache_read is not None:
             self.on_grid_cache_read()
+        outcome = self._request_grid(job)
         self.win.outer.status(
             f"building spatial index in background "
-            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark"
+            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark", owner=outcome
         )
-        self._request_grid(job)
 
     def _request_grid(self, job) -> Future:
         outcome = self._grid_results.setdefault(job, Future())
@@ -180,14 +180,15 @@ class CloudAccess(QObject):
         error = worker.error
         outcome = self._grid_results.pop(job)
         if error is not None:
-            self.win.outer.status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark")
+            self.win.outer.status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark", after=outcome)
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
         grid, cached = worker.result
         if not self.win.state.attach_to_cloud(job.points, grid=grid):
             outcome.cancel()
             return  # built for a cloud that is no longer open
-        self.win.outer.status("spatial index ready (cached)" if cached else "spatial index ready", workspace="mark")
+        self.win.outer.status("spatial index ready (cached)" if cached else "spatial index ready",
+                              workspace="mark", after=outcome)
         outcome.set_result(grid)
 
     def grid_steps(self):
@@ -199,7 +200,8 @@ class CloudAccess(QObject):
             self.on_grid_cache_read()
         outcome = self._request_grid(job)
         self.win.outer.status(
-            f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ...", workspace="mark"
+            f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ...",
+            workspace="mark", owner=outcome
         )
         return (yield outcome)
 

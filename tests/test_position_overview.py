@@ -324,3 +324,37 @@ def test_the_omission_reason_for_a_moved_probe(moved_probe, qtbot):
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
 
         assert "1 not in a position" in window.status_message()
+
+
+
+def test_visibility_changed_during_read_keeps_failed_scan_results(overview_root, qtbot, monkeypatch):
+    from cloudet.data import scan_projects
+
+    catalog = load_scans(overview_root)
+    scans = [replace(scan, cloud="missing.ply") if scan.id == "unassigned" else scan for scan in catalog]
+    save_scans(overview_root, ScanSet(scans, catalog.positions))
+    started, release = Event(), Event()
+    attempts = []
+    read = scan_projects.scan_display_xyz
+
+    def held_read(root, scan, **options):
+        if scan.id == "unassigned":
+            attempts.append(scan.id)
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("test did not release the cloud read")
+        return read(root, scan, **options)
+
+    monkeypatch.setattr(scan_projects, "scan_display_xyz", held_read)
+    with open_window(qtbot, overview_root) as window:
+        positions = window.register_panes.scans_tab
+        window.register_panes.tabs.setCurrentWidget(positions.page)
+        positions.tree.setCurrentItem(positions.tree.topLevelItem(0))
+        try:
+            qtbot.waitUntil(started.is_set)
+            positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
+        finally:
+            release.set()
+        qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
+
+        assert attempts == ["unassigned"]

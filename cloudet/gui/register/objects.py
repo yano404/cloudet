@@ -137,7 +137,7 @@ class ObjectsTab(ObjectActions):
             self.tree.clear()
             self.items.clear()
             self.summary.setText(f"the objects cannot be read: {worker.error}")
-            self.win.status(f"Objects not read: {worker.error}")
+            self.win.status(f"Objects not read: {worker.error}", after=request)
             return
         self._display(worker.result)
         if self._is_active():
