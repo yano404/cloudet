@@ -118,9 +118,12 @@ def _flush_deferred_deletes():
 
 def qt_test_baseline():
     """Capture the live objects after draining deletes queued by earlier tests."""
-    from PySide6.QtWidgets import QApplication
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return None
 
-    if (app := QApplication.instance()) is not None:
+    if QApplication.instance() is not None:
         _flush_deferred_deletes()
     return qt_objects()
 

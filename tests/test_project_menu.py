@@ -5,12 +5,13 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLineEdit, QMenuBar, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QLineEdit, QMenuBar, QMessageBox, QPushButton, QWidget
 
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.gui.common.workers import ComputeWorker
+from cloudet.gui import window as window_module
 from cloudet.gui.project_windows import ProjectWindows
 from cloudet.gui.window import NewWindow
 
@@ -185,15 +186,18 @@ def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypat
         stopped.set()
 
 
-def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, monkeypatch):
+def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, monkeypatch, qtbot):
     launch_folder = tmp_path / "launch"
     launch_folder.mkdir()
     monkeypatch.chdir(launch_folder)
-    shown = []
+    unrelated_window = QWidget()
+    qtbot.addWidget(unrelated_window)
+    unrelated_window.show()
+    monkeypatch.setattr(window_module, "ProjectWindows", lambda window_type: windows)
 
     def check_welcome(_app):
-        window, = [item for item in QApplication.topLevelWidgets() if item.isVisible()]
-        shown.append(window)
+        window = windows.current
+        assert window.isVisible()
         assert {button.text() for button in window.centralWidget().findChildren(QPushButton)} == {
             "New Project", "Open Project",
         }
@@ -202,7 +206,6 @@ def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, m
     monkeypatch.setattr(QApplication, "exec", check_welcome)
     assert main([]) == 0
     assert not list(launch_folder.iterdir())
-    shown[0].close()
 
 
 def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):

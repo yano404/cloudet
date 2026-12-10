@@ -68,13 +68,11 @@ def ui_errors(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def newgui_qt_lifetime(request, ui_errors):
-    if not request.node.path.name.startswith("test_newgui"):
-        yield
-        return
-
+def qt_lifetime(ui_errors):
+    """Dispose of the Qt objects created by each test and its fixtures."""
     from ui_test_hooks import dispose_test_windows, qt_test_baseline
 
     before = qt_test_baseline()
     yield
-    dispose_test_windows(before)
+    if before is not None:
+        dispose_test_windows(before)
