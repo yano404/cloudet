@@ -149,6 +149,32 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     assert again.close()
 
 
+def test_mark_reopens_the_scan_docks_in_a_saved_layout(mark_window):
+    host = mark_window.mark_host
+    host.uv_dock.close()
+    host.markers_dock.close()
+
+    mark_window.set_workspace("register")
+    mark_window.set_workspace("mark")
+
+    assert all(dock.isVisible() for dock in host.workspace_panel.docks)
+
+
+def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
+    host = mark_window.mark_host
+    host.uv_dock.close()
+    host.markers_dock.close()
+    qtbot.waitUntil(lambda: not host.background_operation_pending())
+    assert host.uv_dock.isHidden() and host.markers_dock.isHidden()
+
+    scan = next(host.tree.topLevelItem(index) for index in range(host.tree.topLevelItemCount())
+                if host.tree.topLevelItem(index).text(0) == "scan_2")
+    host.tree.itemDoubleClicked.emit(scan, 0)
+    qtbot.waitUntil(lambda: host.open_scan == "scan_2")
+
+    assert host.uv_dock.isVisible() and host.markers_dock.isVisible()
+
+
 def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_window, monkeypatch):
     import json
 

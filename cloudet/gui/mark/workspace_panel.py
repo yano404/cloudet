@@ -25,11 +25,11 @@ class MarkWorkspace:
         """Keep the workspace's current layout before leaving it."""
         self._save("mark")
 
-    def _show_default_docks(self):
-        """Show the Mark panes with the Face in front."""
+    def ensure_scan_docks(self):
+        """Make the scan tools available without changing their placement."""
         for dock in self.docks:
-            dock.setVisible(True)
-        self.win.uv_dock.raise_()
+            if dock.isHidden():
+                dock.show()
 
     def refresh_browser(self):
         """Refresh the scan and group tree from the current project."""
@@ -73,7 +73,8 @@ class MarkWorkspace:
                            (Qt.BottomDockWidgetArea, win.markers_dock)):
             dock.setFloating(False)
             win.addDockWidget(area, dock)
-        self._show_default_docks()
+        self.ensure_scan_docks()
+        win.uv_dock.raise_()
 
     def _apply_sizes(self):
         win = self.win
@@ -94,6 +95,7 @@ class MarkWorkspace:
             self._apply_sizes()
         else:
             self._bring_back_lost()
+            self.ensure_scan_docks()
             window.layout().activate()
             side_docks = window.browser_dock, window.uv_dock
             if window.centralWidget().width() < 300 and all(not dock.isFloating() for dock in side_docks):
@@ -202,7 +204,4 @@ class MarkWorkspace:
         data = item.data(0, Qt.UserRole)
         if not data or data[0] != "scan":
             return
-        sid = data[1]
-        if sid == self.win.open_scan:
-            return
-        self.win.guard(lambda: self.win.scans_panel.open_scan(sid))
+        self.win.guard(lambda: self.win.scans_panel.open_scan(data[1]))
