@@ -4,26 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from test_newgui import _photo_project, qapp  # noqa: F401 - fixture
+from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
 from support import read_project_json
 
 
 pytestmark = pytest.mark.rendering
-
-
-@pytest.fixture
-def mark_window(qtbot, qapp, tmp_path):
-    from cloudet.gui.window import NewWindow
-
-    win = NewWindow(_photo_project(tmp_path))
-    win.raise_errors = True
-    win.show()
-    win.set_workspace("mark")
-    qtbot.waitUntil(win.mark_page.isVisible)
-    yield win
-    if not win.closed:
-        win.mark_page.outer.project_state.mark.discard_all()
-        win.close()
 
 
 def test_a_late_mark_display_result_cannot_draw_after_close(mark_window, monkeypatch):

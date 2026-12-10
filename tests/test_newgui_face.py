@@ -5,27 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from test_newgui import _photo_project, qapp  # noqa: F401 - fixture
+from photo_testbed import make_photo_window, mark_window, photo_window, qapp  # noqa: F401 - fixtures
 from window_actions import wait_for_result
-
-
-@pytest.fixture
-def window(qapp, tmp_path):
-    from cloudet.gui.window import NewWindow
-
-    win = NewWindow(_photo_project(tmp_path))
-    win.raise_errors = True
-    yield win
-    win.close()
-
-
-@pytest.fixture
-def mark_window(qtbot, window, qapp):
-    window.show()
-    window.set_workspace("mark")
-    qtbot.waitUntil(window.mark_page.isVisible)
-    yield window
-    window.mark_page.outer.project_state.mark.discard_all()
 
 
 def fitted_face(qtbot, host, circles=()):
@@ -200,14 +181,14 @@ def host_plane_indices(face):
 
 
 @pytest.mark.rendering
-def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, window, qapp):
+def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, photo_window, qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
-    window.show()
-    window.dockset.raise_("review")
-    qtbot.waitUntil(window.register_panes.review_dock.isVisible)
-    review = window.register_panes.face_review.review
+    photo_window.show()
+    photo_window.dockset.raise_("review")
+    qtbot.waitUntil(photo_window.register_panes.review_dock.isVisible)
+    review = photo_window.register_panes.face_review.review
     for gear in (review.map_settings, review.section_settings, review.zoom_settings):
         gear.click()
         assert gear.popup.isVisible()
@@ -217,15 +198,15 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, wind
     review.map_settings.click()
     review.map_combo.setCurrentIndex(review.map_combo.findData("gaps"))
     assert review.map_mode == "gaps"
-    window.register_panes.review_dock.setFloating(True)
+    photo_window.register_panes.review_dock.setFloating(True)
     qtbot.waitUntil(lambda: not review.map_settings.popup.isVisible())
     assert not review.map_settings.popup.isVisible()
     review.section_settings.click()
     review.band_spin.setValue(2.5)
     review.smooth_spin.setValue(8.)
     assert (review.band_mm, review.smooth_mm) == (2.5, 8.)
-    window.register_panes.review_dock.setFloating(False)
-    window.addDockWidget(Qt.RightDockWidgetArea, window.register_panes.review_dock)
+    photo_window.register_panes.review_dock.setFloating(False)
+    photo_window.addDockWidget(Qt.RightDockWidgetArea, photo_window.register_panes.review_dock)
     qtbot.waitUntil(lambda: not review.section_settings.popup.isVisible())
     assert not review.section_settings.popup.isVisible()
     review.zoom_settings.click()
@@ -233,20 +214,20 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, wind
     assert review.k == review.k_combo.currentData()
     review.zoom_settings.click()
     assert not review.zoom_settings.popup.isVisible()
-    assert not window.register_panes.review_dock.close()
+    assert not photo_window.register_panes.review_dock.close()
 
 
 @pytest.mark.rendering
-def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, window, qapp):
+def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, photo_window, qapp):
     from PySide6.QtCore import QPoint, QRect, Qt
 
-    window.show()
-    window.dockset.raise_("review")
-    dock = window.register_panes.review_dock
-    view = window.register_panes.face_review
+    photo_window.show()
+    photo_window.dockset.raise_("review")
+    dock = photo_window.register_panes.review_dock
+    view = photo_window.register_panes.face_review
     view._heading = "face A of 8–11 · ICP only = this overlap’s ICP (all its points) · d over the whole face"
-    window.addDockWidget(Qt.RightDockWidgetArea, dock)
-    window.resizeDocks([dock], [275], Qt.Horizontal)
+    photo_window.addDockWidget(Qt.RightDockWidgetArea, dock)
+    photo_window.resizeDocks([dock], [275], Qt.Horizontal)
     def plots_fit():
         return all(dock.rect().contains(QRect(plot.mapTo(dock, QPoint()), plot.size()))
                    for plot in (view.review.zoom, view.review.proj_plot, view.review.section_plot,

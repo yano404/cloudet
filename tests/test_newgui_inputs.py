@@ -11,7 +11,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from test_newgui import _fake_edges, _photo_project  # noqa: E402
+from photo_testbed import make_photo_window, qapp, sample_edges, write_photo_project  # noqa: E402,F401
 
 VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
           "ZBL1D11,133.324,140.803,-6606.566,0.222,0.099,0.157\n"
@@ -22,23 +22,11 @@ VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
 
 
 @pytest.fixture
-def qapp():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
-@pytest.fixture
-def window(qapp, tmp_path, monkeypatch):
-    from cloudet.gui.window import NewWindow
+def window(make_photo_window, monkeypatch):
     from cloudet.register import overlaps as edges_mod
 
-    _photo_project(tmp_path)
-    monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
-    w = NewWindow(tmp_path)
-    w.raise_errors = True
-    yield w
-    w.close()
+    monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: sample_edges({("scan_1", "scan_2"): (20, 9000)}))
+    return make_photo_window()
 
 
 def _accept(seen=None):
@@ -118,7 +106,7 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     gui = json.loads(photogrammetry_path(w.project_state.view.root).read_bytes())
     assert "5 points (mm), 4 with their own sigma" in _text(seen[0])  # what was read is said first
     other = tmp_path_factory.mktemp("cli")
-    _photo_project(other)
+    write_photo_project(other)
     assert main(["photogrammetry", str(other), "import", str(csv)]) == 0
     cli = json.loads(photogrammetry_path(other).read_bytes())
     from hashlib import sha256

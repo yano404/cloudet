@@ -69,22 +69,29 @@ def basic_project(root):
 
 
 @contextmanager
-def open_window(qtbot, root: Path, *, wait_for_register=True):
-    """Open a Register window and wait for startup work to finish."""
+def project_window(root):
+    """Open a test window and close it after discarding edits left by the test."""
     window = NewWindow(root)
     window.raise_errors = True
-    window.show()
     try:
+        yield window
+    finally:
+        if not window.closed:
+            if window.mark_page is not None and window.project_state.mark is not None:
+                window.project_state.mark.discard_all()
+            assert window.close()
+
+
+@contextmanager
+def open_window(qtbot, root: Path, *, wait_for_register=True):
+    """Show a Register window and wait for its startup work, when required."""
+    with project_window(root) as window:
+        window.show()
         if wait_for_register:
             wait_for_result(qtbot, lambda: not window.job_queue.active and window.register_panes.objects_tab.reads.worker is None)
         yield window
-    finally:
-        if window.mark_page is not None and window.mark_page.outer.project_state.mark is not None:
-            window.mark_page.outer.project_state.mark.discard_all()
-        if not window.closed:
-            assert window.close()
-        qtbot.waitUntil(lambda: not window.isVisible())
-        assert not window.errors
+    qtbot.waitUntil(lambda: not window.isVisible())
+    assert not window.errors
 
 
 @pytest.fixture

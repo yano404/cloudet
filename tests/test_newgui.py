@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 import numpy as np
 import pytest
@@ -12,7 +11,8 @@ import pytest
 from cloudet.data.objects import load_objects, save_objects
 from cloudet.register.plane_levels import propose_levels
 
-from test_objects import _points, _sample_objects, _square
+from object_samples import named_photo_points, sample_objects
+from photo_testbed import make_photo_window, project_walls, qapp, sample_edges, write_photo_project  # noqa: F401
 from support import read_project_json
 from window_actions import wait_for_result
 
@@ -32,7 +32,7 @@ def test_a_level_along_a_line_gets_no_angle_and_the_split_is_still_proposed():
 
 
 def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every_change(tmp_path):
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     save_objects(tmp_path, objs)
     from cloudet.register.object_edits import edit_objects
 
@@ -59,7 +59,7 @@ def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every
 
 
 def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     part, _ = objs.apply_proposal("B1_D")
     objs.move_photo(part.photo[0], "BOX_L")
     with pytest.raises(ValueError, match="changed since the split"):
@@ -124,26 +124,12 @@ def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
 # ---------------------------------------------------------------------- overlaps
 
 
-def _fake_edges(pairs):
-    from cloudet.register.overlaps import EdgeRecord, EdgeSet
-    from cloudet.register.icp import IcpResult
-
-    es = EdgeSet()
-    for (a, b), (blocks, inliers) in pairs.items():
-        r = IcpResult(transform=np.eye(4), information=np.eye(6) * 1e4, information_origin=(0.0, 0.0, 0.0),
-                      n_correspondences=inliers + 500, n_inliers=inliers, n_information=inliers, rmse_mm=0.02,
-                      sigma_mm=0.02, fitness=0.9, n_blocks=blocks, shape_information=np.eye(6))  # a Pre-check reads it
-        es.records[(a, b)] = EdgeRecord(a, b, "ok", 5000, "", r)
-    es.records[("scan_1", "scan_9")] = EdgeRecord("scan_1", "scan_9", "no_overlap", 3)
-    return es
-
-
 def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_use_differs():
     from cloudet.gui.register.overlap_rows import overlap_rows
     from cloudet.data.store import RegistrationParams
     from cloudet.data.overlap_exclusions import EdgeExclusion
 
-    edges = _fake_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
+    edges = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
                          ("scan_5", "scan_13"): (2, 1300)})
     doc = {"edges": [{"source": "scan_8", "target": "scan_11", "used": True, "chi2": 23.0, "dof": 6,
                       "test": {"chi2": 25.3, "dof": 6, "p": 3e-4}},
@@ -160,69 +146,18 @@ def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_
     assert not r.used_next and not r.excluded and r.flag() == "rule: " + r.why and "blocks" in r.why
 
 
-def _walls(n_side=150, step=2.0):
-    g = np.arange(n_side) * step
-    U, V = np.meshgrid(g, g)
-    u, v = U.ravel(), V.ravel()
-    z = np.zeros_like(u)
-    return np.vstack([np.c_[z, u, v], np.c_[u, z, v], np.c_[u, v, z]]) + np.array([1000.0, 0.0, 0.0])
-
-
 # ---------------------------------------------------------------------- the window
 
 pytest.importorskip("PySide6")
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
-def _photo_project(root):
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-
-    (root / "ply").mkdir(parents=True, exist_ok=True)
-    W = _walls(40, 5.0)
-    for sid in ("scan_1", "scan_2"):
-        write_ply_xyz(root / "ply" / f"{sid}.ply", W)
-    save_scans(root, ScanSet([Scan("scan_1", "ply/scan_1.ply", fixed=True), Scan("scan_2", "ply/scan_2.ply")]))
-    save_markers(root, MarkerSet([Observation("scan_1", "T1", (1.0, 2.0, 3.0)),
-                                  Observation("scan_2", "T1", (1.1, 2.0, 3.0))], sigma_mm=0.03))
-    save_photogrammetry(root, PhotoSet([PhotoPoint(n, tuple(map(float, x))) for n, x in _points().items()]))
-    reg = root / "registration"
-    reg.mkdir(exist_ok=True)
-    (reg / "transforms.json").write_text(json.dumps({
-        "version": 1, "created": "2026-12-01T00:00:00+00:00", "converged": True, "iterations": 5,
-        "params": {"variance_components": True}, "used_observations": {"cones": True, "edges": True},
-        "reference": {"kind": "scan", "scan": "scan_1"}, "excluded_edges": [],
-        "transforms": {"scan_1": np.eye(4).tolist(), "scan_2": np.eye(4).tolist()},
-        "classes": {"markers": {"weight_scale": 1.03}, "edges": {"weight_scale": 0.89}},
-        "observations": [{"scan": "scan_1", "marker": "T1", "kind": "cone", "residual_mm": [0.01, 0, 0],
-                          "sigma_mm": 0.03, "test": {"chi2": 1.0, "dof": 3, "p": 0.8}}],
-        "edges": [{"source": "scan_1", "target": "scan_2", "used": True, "chi2": 6.0, "dof": 6,
-                   "test": {"chi2": 7.0, "dof": 6, "p": 0.3}}],
-    }))
-    return root
-
-
 @pytest.fixture
-def window(qapp, tmp_path, monkeypatch):
-    from cloudet.gui.window import NewWindow
+def window(make_photo_window, monkeypatch):
     from cloudet.register import overlaps as edges_mod
 
-    _photo_project(tmp_path)
-    cached_edges = _fake_edges({("scan_1", "scan_2"): (20, 9000)})
+    cached_edges = sample_edges({("scan_1", "scan_2"): (20, 9000)})
     monkeypatch.setattr(edges_mod, "load_edges", lambda _root, _scans=None, **_selection: cached_edges)
-    w = NewWindow(tmp_path)
-    w.raise_errors = True
-    yield w
-    w.close()
+    return make_photo_window()
 
 
 def _answer(**values):
@@ -429,7 +364,7 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
     from cloudet.register.reference_points import load_reference_points, save_reference_points
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
-    _photo_project(tmp_path)
+    write_photo_project(tmp_path)
     st = load_reference_points(tmp_path)  # this window reads
     ms = load_markers(tmp_path)  # the old window's Mark saves a cone T2 meanwhile
     save_markers(tmp_path, MarkerSet(ms.observations + [Observation("scan_1", "T2", (5.0, 5.0, 5.0))],
@@ -485,7 +420,7 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     save_settings(w.project_state.view.root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
     seen = []
     monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or
-                        _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
+                        sample_edges({("scan_1", "scan_2"): (20, 9000)}))
     w.register_panes.scans_tab.compute()
     wait_for_result(qtbot, lambda: w.register_panes.scans_tab.worker is None, timeout=30_000)
     assert seen == [4.0]
@@ -498,7 +433,7 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
     from cloudet.gui.window import NewWindow
     from cloudet.gui.common.workers import ComputeWorker
 
-    _photo_project(tmp_path)
+    write_photo_project(tmp_path)
     w = NewWindow(tmp_path)
     reading, stopped = Event(), Event()
 
@@ -544,10 +479,10 @@ def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
 
 
 def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_as_they_were(tmp_path):
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     objs.move_photo("ZBL1D11", "BOX_U")
     assert objs.proposals[0]["status"].startswith("stale") and objs.proposal("B1_D") is None
-    objs2 = _sample_objects(_points())
+    objs2 = sample_objects(named_photo_points())
     new = objs2.apply_proposal("B1_D", names=["lower", "upper"])
     objs2.add_object("other")
     objs2.move_face(new[1].id, "other")
@@ -775,7 +710,7 @@ def test_default_level_spacing_preserves_the_existing_split():
     from cloudet.data.rules import RuleValues
     from cloudet.register.plane_levels import split_by_height
 
-    points = _points()
+    points = named_photo_points()
     names = [name for name in points if name.startswith("ZBL1D")]
     xyz = np.asarray([points[name] for name in names])
     previous = [[names[i] for i in level] for level in split_by_height(xyz, level_mm=1.0)]
@@ -848,7 +783,7 @@ def test_level_names_use_only_the_projects_rules():
     from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
     from cloudet.data.rules import RuleValues
 
-    sample = {name.replace("ZBL1", "ZAA"): xyz for name, xyz in _points().items() if name.startswith("ZBL1D")}
+    sample = {name.replace("ZBL1", "ZAA"): xyz for name, xyz in named_photo_points().items() if name.startswith("ZBL1D")}
     face = Face("D", "end", photo=tuple(sample))
     objects = Objects(unassigned=[face])
     assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues())["D"]
@@ -1048,7 +983,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
 
     project = tmp_path / "project"
     project.mkdir()
-    write_ply_xyz(project / "a.ply", _walls(40, 5.0))
+    write_ply_xyz(project / "a.ply", project_walls(40, 5.0))
     (project / "scans.json").write_text(json.dumps({
         "version": 1, "scans": [{"id": "a", "cloud": "a.ply", "fixed": True, "position": "Base"}],
     }))

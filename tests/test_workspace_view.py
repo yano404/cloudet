@@ -2,22 +2,20 @@
 
 import pytest
 
-from test_newgui import _photo_project
-from test_newgui_mark_port import mark_window, qapp
+from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
 
 
-def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
+def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch):
     from PySide6.QtWidgets import QLabel
 
     from cloudet.data.store import load_group_doc
     from cloudet.gui.common import render_surface
-    from cloudet.gui.window import NewWindow
 
     def unavailable(*args, **kwargs):
         raise OSError("render context unavailable")
 
     monkeypatch.setattr(render_surface, "create_render_view", unavailable)
-    window = NewWindow(_photo_project(tmp_path))
+    window = make_photo_window()
     review = window.register_panes.face_review.review
     assert review.zoom is None
     assert review.proj_plot is not None

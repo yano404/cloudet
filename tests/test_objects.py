@@ -9,51 +9,17 @@ import pytest
 
 from cloudet.register.assign import MarkFace
 from cloudet.measure.pick_routing import PickInfo, add_pick, face_geom, route_pick
-from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, save_objects
-from cloudet.register.plane_levels import level_proposals
-from cloudet.data.rules import RuleValues
+from cloudet.data.objects import Face, Objects, Source, load_objects, save_objects
 from cloudet.data.references import References, World, import_table, load_references, save_references
 from cloudet.data.objects import to_json
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
+from object_samples import named_photo_points, sample_objects
 from support import read_project_json
 
 
-def _square(name0: str, centre, u, v, n=4, size=200.0):
-    """``n`` photogrammetry points on a square face: name0 + 1…n."""
-    c, u, v = (np.asarray(x, float) for x in (centre, u, v))
-    off = [(-1, -1), (1, -1), (1, 1), (-1, 1), (0, 0.5), (0.5, 0)]
-    return {f"{name0}{k + 1}": c + size / 2 * (a * u + b * v) for k, (a, b) in enumerate(off[:n])}
-
-
-def _points():
-    """BOX left (x = 0) and upstream (z = 0) faces, Block One downstream with two levels 24 mm apart (z = 1000 and
-    1024; face numbers 1 and 2 as written), and the FRAME (written SQ)."""
-    p = {}
-    p.update(_square("ZBOXL1", (0, 0, 500), (0, 1, 0), (0, 0, 1)))
-    p.update(_square("ZBOXU1", (300, 0, 0), (1, 0, 0), (0, 1, 0)))
-    p.update(_square("ZBL1D1", (300, 0, 1000), (1, 0, 0), (0, 1, 0), n=5))
-    p.update(_square("ZBL1D2", (300, 0, 1024), (1, 0, 0), (0, 1, 0), size=80.0))
-    p.update(_square("ZFRD1", (900, 0, 2000), (1, 0, 0), (0, 1, 0)))
-    return p
-
-
-def _sample_objects(points):
-    layouts = (
-        ("B1", "Block", (("D", "end", "ZBL1D"),)),
-        ("BOX", "Tracker", (("L", "left", "ZBOXL"), ("U", "upstream", "ZBOXU"))),
-        ("FRAME", "Frame", (("D", "end", "ZFRD"),)),
-    )
-    objects = Objects(objects=[Obj(oid, label, faces=[
-        Face(f"{oid}_{fid}", name, direction=fid, photo=tuple(p for p in points if p.startswith(prefix)))
-        for fid, name, prefix in faces
-    ]) for oid, label, faces in layouts])
-    objects.proposals = list(level_proposals(objects, points, RuleValues()).values())
-    return objects
-
-
 def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     objs.rename_object("BOX", "BOX (beam tracker)", at="t1")
     objs.rename_face("BOX_L", "BOX left", at="t2")
     other = objs.add_object("chamber", at="t3")
@@ -91,8 +57,8 @@ def _plane_pick(scan, idx, centre, u, v, normal, size=100.0, photo=()):
 
 
 def test_where_a_p_goes_rules_1_to_4_and_the_notices():
-    pts = _points()
-    objs = _sample_objects(pts)
+    pts = named_photo_points()
+    objs = sample_objects(pts)
     geoms = _geoms(objs, pts)
     on_left = _plane_pick("s6", range(100), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0))
     # 2: the stickers in the range
@@ -139,7 +105,7 @@ def test_where_a_p_goes_rules_1_to_4_and_the_notices():
 
 
 def test_the_same_place_picked_again_is_a_union_no_point_counted_twice():
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     r = route_pick(objs, PickInfo("s6", np.arange(0, 100)), {}, add_to="BOX_L")
     f, n1 = add_pick(objs, r, PickInfo("s6", np.arange(0, 100)))
     _, n2 = add_pick(objs, r, PickInfo("s6", np.arange(50, 150)))  # half again
@@ -291,7 +257,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     root = tnf._project(tmp_path)
     csv = tmp_path / "photo.csv"
     csv.write_text("name,x,y,z,sx,sy,sz\n" + "".join(f"{n},{x:.3f},{y:.3f},{z:.3f},0.1,0.1,0.1\n"
-                                                    for n, (x, y, z) in _points().items()))
+                                                    for n, (x, y, z) in named_photo_points().items()))
     def state():
         return {str(p): (p.stat().st_mtime_ns, p.read_bytes()) for p in root.rglob("*") if p.is_file()} | \
             {str(p): "dir" for p in root.rglob("*") if p.is_dir()}
@@ -309,7 +275,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
 
 
 def _with_regions():
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     for fid, r in (("BOX_L", np.arange(0, 10)), ("BOX_U", np.arange(500, 503))):
         add_pick(objs, route_pick(objs, PickInfo("s1", r), {}, add_to=fid), PickInfo("s1", r))
     return objs
@@ -366,7 +332,7 @@ def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_pa
 def test_a_split_with_wrong_arguments_changes_nothing():
     from cloudet.data.objects import Face
 
-    objs = _sample_objects(_points())
+    objs = sample_objects(named_photo_points())
     objs.add_face(Face("B1_existing", "existing"), "B1")
     add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="B1_D"), PickInfo("s1", np.arange(5)))
     parts = objs.proposals[0]["parts"]

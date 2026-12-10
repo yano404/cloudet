@@ -5,8 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDockWidget, QMainWindow
 
 from cloudet.gui.common import docks
-from cloudet.gui.window import NewWindow
-from test_newgui import _photo_project
+from photo_testbed import make_photo_window  # noqa: F401 - fixture
 
 
 pytestmark = pytest.mark.rendering
@@ -27,14 +26,14 @@ def save_layout(qtbot, workspace, version, entries):
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_mark_restores_the_default_panes_from_a_previous_layout(qtbot, tmp_path, version):
+def test_mark_restores_the_default_panes_from_a_previous_layout(qtbot, make_photo_window, version):
     save_layout(qtbot, "mark", version, (
         ("dockBrowser", Qt.LeftDockWidgetArea, True),
         ("dockFace", Qt.LeftDockWidgetArea, False),
         ("dockMarkers", Qt.RightDockWidgetArea, False),
         ("dockReview", Qt.RightDockWidgetArea, True),
     ))
-    window = NewWindow(_photo_project(tmp_path))
+    window = make_photo_window()
     window.show()
     window.set_workspace("mark")
 
@@ -46,9 +45,9 @@ def test_mark_restores_the_default_panes_from_a_previous_layout(qtbot, tmp_path,
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_register_restores_the_default_browser_from_a_previous_layout(qtbot, tmp_path, version):
+def test_register_restores_the_default_browser_from_a_previous_layout(qtbot, make_photo_window, version):
     save_layout(qtbot, "register", version, (("n2_dock_browser", Qt.RightDockWidgetArea, False),))
-    window = NewWindow(_photo_project(tmp_path))
+    window = make_photo_window()
     window.show()
 
     browser = window.dockset.docks["browser"]
@@ -56,8 +55,8 @@ def test_register_restores_the_default_browser_from_a_previous_layout(qtbot, tmp
     assert window.dockWidgetArea(browser) == Qt.LeftDockWidgetArea
 
 
-def test_the_mark_table_sits_between_the_two_full_height_side_panes(qtbot, tmp_path):
-    window = NewWindow(_photo_project(tmp_path))
+def test_the_mark_table_sits_between_the_two_full_height_side_panes(qtbot, make_photo_window):
+    window = make_photo_window()
     window.show()
     window.set_workspace("mark")
 
@@ -66,8 +65,8 @@ def test_the_mark_table_sits_between_the_two_full_height_side_panes(qtbot, tmp_p
     assert window.dockWidgetArea(window.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
 
 
-def test_workspaces_only_show_their_own_project_docks(qtbot, tmp_path):
-    window = NewWindow(_photo_project(tmp_path))
+def test_workspaces_only_show_their_own_project_docks(qtbot, make_photo_window):
+    window = make_photo_window()
     window.show()
 
     for workspace, inactive in (("mark", "register"), ("register", "mark"), ("mark", "register")):
