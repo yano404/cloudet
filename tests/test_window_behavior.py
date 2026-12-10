@@ -197,7 +197,7 @@ def test_precheck_reports_its_progress(qtbot, register):
     """WN-010: Pre-check publishes a start message before its result."""
     messages = []
     register.statusBar().messageChanged.connect(messages.append)
-    register.summary.buttons["Pre-check"].click()
+    register.register_panes.summary.buttons["Pre-check"].click()
     assert any("pre-check" in message.lower() and "running" in message.lower() for message in messages)
     wait_for_result(qtbot, lambda: not register.job_queue.active)
     assert "determined" in register.statusBar().currentMessage()
@@ -205,7 +205,7 @@ def test_precheck_reports_its_progress(qtbot, register):
 
 def test_unavailable_create_button_stays_visible(register):
     """WN-011: Create from names remains visible while no naming rule is configured."""
-    page = tab(register.tabs, "Objects")
+    page = tab(register.register_panes.tabs, "Objects")
     create = button(page, "Create from names…")
     assert create.isVisible()
     assert not create.isEnabled()
@@ -215,17 +215,17 @@ def test_unavailable_create_button_stays_visible(register):
 def test_name_rules_menu_reuses_the_modeless_window(register):
     """WN-012: A second request raises the existing modeless Name rules window."""
     register.rules_action.trigger()
-    dialog = register.name_rules_dialog
+    dialog = register.name_rules.dialog
     assert dialog.isVisible()
     assert not dialog.isModal()
     register.rules_action.trigger()
-    assert register.name_rules_dialog is dialog
+    assert register.name_rules.dialog is dialog
 
 
 def test_second_window_cannot_edit_the_project(qtbot, register):
     """WN-015: An already open project grants the second window read-only access."""
-    with open_window(qtbot, register.project_root) as second:
-        assert second.read_only
+    with open_window(qtbot, register.project_state.view.root) as second:
+        assert second.files.read_only
         assert not second.rules_action.isEnabled()
 
 
@@ -260,7 +260,7 @@ def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
 
 def test_close_releases_the_project_for_editing(register):
     """WN-016: Closing the window releases the exclusive edit rights."""
-    project = register.project_root
+    project = register.project_state.view.root
     assert register.close()
     presence = ProjectPresence()
     warnings = []

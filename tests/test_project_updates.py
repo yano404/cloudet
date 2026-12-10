@@ -121,11 +121,13 @@ def test_read_only_window_reports_the_interrupted_update(qtbot, tmp_path, monkey
     app = QApplication.instance() or QApplication([])
     presence = ProjectPresence()
     presence.open(tmp_path, lambda text: pytest.fail(text))
-    monkeypatch.setattr(NewWindow, "_warn_project_open", lambda *_: None)
+    from cloudet.gui.project_files import ProjectFiles
+
+    monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
     window = NewWindow(tmp_path)
     try:
         assert "A project update was interrupted" in window.statusBar().currentMessage()
-        assert window.project_root is None
+        assert window.project_state.view.root is None
     finally:
         window.close()
         presence.close()

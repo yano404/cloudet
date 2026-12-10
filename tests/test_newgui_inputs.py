@@ -75,15 +75,15 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
 
     window.ask_open_files = lambda *_args: list(map(str, files))
     window.run_dialog = confirm
-    window.inputs.import_cones()
-    scans = load_scans(window.project_root)
+    window.register_panes.inputs.import_cones()
+    scans = load_scans(window.project_state.view.root)
     assert scans.position_name(scans.get("scan_2").position_id) == "arm west"
     assert scans.position_name(scans.get("scan_1").position_id) == "arm east"
-    observations = {scans.position_name(o.position_id): o for o in load_markers(window.project_root) if o.marker == "T12"}
+    observations = {scans.position_name(o.position_id): o for o in load_markers(window.project_state.view.root) if o.marker == "T12"}
     assert set(observations) == {"arm west", "arm east", "位置 15"}
     assert observations["arm west"].scan == "scan_2" and observations["arm west"].xyz == (1., 2., 3.)
     assert observations["arm east"].scan == "scan_1" and observations["arm east"].xyz == (2., 2., 3.)
-    edits = [e for e in load_references(window.project_root).edits if e["op"] == "assign PolyWorks file"]
+    edits = [e for e in load_references(window.project_state.view.root).edits if e["op"] == "assign PolyWorks file"]
     assert [e["after"]["decided_by"] for e in edits] == ["edited", "edited", "default accepted"]
     assert all(e["at"] for e in edits)
 
@@ -97,10 +97,10 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
         return 1
 
     window.run_dialog = reassign
-    window.inputs.import_cones()
-    scans = load_scans(window.project_root)
+    window.register_panes.inputs.import_cones()
+    scans = load_scans(window.project_state.view.root)
     assert scans.position_name(scans.get("scan_2").position_id) == "arm north"
-    assert {scans.position_name(o.position_id) for o in load_markers(window.project_root)
+    assert {scans.position_name(o.position_id) for o in load_markers(window.project_state.view.root)
             if o.marker == "T12"} == {"arm north", "arm east", "位置 15"}
 
 
@@ -114,8 +114,8 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     csv.write_text(VENDOR, encoding="utf-8")
     seen = []
     w.run_dialog = _accept(seen)
-    w.inputs.read_photogrammetry_file(csv)
-    gui = json.loads(photogrammetry_path(w.project_root).read_bytes())
+    w.register_panes.inputs.read_photogrammetry_file(csv)
+    gui = json.loads(photogrammetry_path(w.project_state.view.root).read_bytes())
     assert "5 points (mm), 4 with their own sigma" in _text(seen[0])  # what was read is said first
     other = tmp_path_factory.mktemp("cli")
     _photo_project(other)
@@ -129,12 +129,12 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     assert [p["name"] for p in doc["points"]] == ["ZBL1D11", "ZBL1D12", "ZBL1D13", "ZBOXL11", "XYZ9"]
     assert doc["points"][0]["covariance_mm2"][0][0] == pytest.approx(0.222 ** 2)  # σ per axis kept
     # the table shows one row a point, those tied to no sticker too
-    w.table.set_kind("photogrammetry")
-    status = {w.table.table.item(i, 3).text().split(" ")[0]: w.table.table.item(i, w.table.STATUS).text()
-              for i in range(w.table.table.rowCount())}
+    w.register_panes.table.set_kind("photogrammetry")
+    status = {w.register_panes.table.table.item(i, 3).text().split(" ")[0]: w.register_panes.table.table.item(i, w.register_panes.table.STATUS).text()
+              for i in range(w.register_panes.table.table.rowCount())}
     assert set(status) == {"ZBL1D11", "ZBL1D12", "ZBL1D13", "ZBOXL11", "XYZ9"} and status["XYZ9"] == "no sticker"
-    sig = {w.table.table.item(i, 3).text().split(" ")[0]: w.table.table.item(i, 5).text()
-           for i in range(w.table.table.rowCount())}
+    sig = {w.register_panes.table.table.item(i, 3).text().split(" ")[0]: w.register_panes.table.table.item(i, 5).text()
+           for i in range(w.register_panes.table.table.rowCount())}
     assert sig["ZBL1D11"] == "0.22/0.10/0.16 (file)" and sig["XYZ9"] == "0.2 (setting)"
 
 
@@ -144,13 +144,13 @@ def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_pa
     from cloudet.gui.common.errors import UserError
 
     w = window
-    before = photogrammetry_path(w.project_root).read_bytes()
+    before = photogrammetry_path(w.project_state.view.root).read_bytes()
     csv = tmp_path_factory.mktemp("in") / "twice.csv"
     csv.write_text(VENDOR + "ZBL1D11,1,2,3,0.1,0.1,0.1\n", encoding="utf-8")
     w.run_dialog = _accept()
     with pytest.raises(UserError, match="twice"):
-        w.inputs.read_photogrammetry_file(csv)
-    assert photogrammetry_path(w.project_root).read_bytes() == before
+        w.register_panes.inputs.read_photogrammetry_file(csv)
+    assert photogrammetry_path(w.project_state.view.root).read_bytes() == before
 
 
 @pytest.mark.rendering
@@ -164,8 +164,8 @@ def test_a_probe_value_with_sigma_per_axis_is_an_error_on_its_row_only(window):
             "scan_2,T6,4,5,6,,,\n")
     seen = []
     w.run_dialog = _accept(seen)
-    w.inputs.import_cones_text(text, "probe.csv")
-    st = load_reference_points(w.project_root)
+    w.register_panes.inputs.import_cones_text(text, "probe.csv")
+    st = load_reference_points(w.project_state.view.root)
     got = {(o.scan, p.name) for p in st.references.points for o in p.observations}
     assert ("scan_1", "T5") in got and ("scan_2", "T6") in got  # the other rows saved
     assert ("scan_2", "T5") not in got  # the row with σ per axis not taken
@@ -200,7 +200,7 @@ def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
     from cloudet.gui.register.table_dialog import TableDialog
 
     w = window
-    dlg = TableDialog(w, w.inputs, "cones")
+    dlg = TableDialog(w, w.register_panes.inputs, "cones")
     assert dlg.tabs.tabText(dlg.tabs.currentIndex()) == "Probe values per scan"
     assert [dlg.tabs.tabText(i) for i in range(3)] == ["Photogrammetry", "Cone world coordinates",
                                                         "Probe values per scan"]
@@ -216,8 +216,8 @@ def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_wa
     from cloudet.data.photogrammetry import load_photogrammetry
 
     w = window
-    before = load_photogrammetry(w.project_root)
-    dlg = TableDialog(w, w.inputs, "photogrammetry")
+    before = load_photogrammetry(w.project_state.view.root)
+    dlg = TableDialog(w, w.register_panes.inputs, "photogrammetry")
     rows = dlg.photo.rows()
     name = rows[0]["name"]
     rows[0]["z"] = str(float(rows[0]["z"]) + 0.5)
@@ -225,10 +225,10 @@ def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_wa
     dlg.photo.set_rows(rows)
     dlg.recheck()
     dlg.save()
-    after = load_photogrammetry(w.project_root)
+    after = load_photogrammetry(w.project_state.view.root)
     assert after.points[1:] == before.points[1:]  # untouched rows: the same points
     assert after.points[0].xyz[2] == pytest.approx(before.points[0].xyz[2] + 0.5)
-    e = load_point_edits(w.project_root)
+    e = load_point_edits(w.project_state.view.root)
     assert len(e) == 1 and e[0]["target"] == name and e[0]["before"]["xyz"] == list(before.points[0].xyz)
 
 
@@ -239,14 +239,14 @@ def test_the_photogrammetry_table_does_not_overwrite_a_file_saved_meanwhile(wind
     from cloudet.gui.common.errors import UserError
 
     w = window
-    dlg = TableDialog(w, w.inputs, "photogrammetry")
+    dlg = TableDialog(w, w.register_panes.inputs, "photogrammetry")
     rows = dlg.photo.rows()
     rows[0]["note"] = "checked"
     dlg.photo.set_rows(rows)
-    save_photogrammetry(w.project_root, PhotoSet([PhotoPoint("ZX1", (0.0, 0.0, 0.0))]))  # the CLI, meanwhile
+    save_photogrammetry(w.project_state.view.root, PhotoSet([PhotoPoint("ZX1", (0.0, 0.0, 0.0))]))  # the CLI, meanwhile
     with pytest.raises(UserError, match="changed since"):
         dlg.save()
-    assert [p.name for p in load_photogrammetry(w.project_root).points] == ["ZX1"]
+    assert [p.name for p in load_photogrammetry(w.project_state.view.root).points] == ["ZX1"]
 
 
 @pytest.mark.rendering
@@ -255,7 +255,7 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
     from cloudet.gui.common.errors import UserError
 
     w = window
-    dlg = TableDialog(w, w.inputs, "photogrammetry")
+    dlg = TableDialog(w, w.register_panes.inputs, "photogrammetry")
     rows = dlg.photo.rows()
     rows.append({"name": rows[0]["name"], "x": "1", "y": "2", "z": "abc", "sx": "", "sy": "", "sz": "",
                  "use": "true", "note": "", "source": "typed"})
@@ -277,14 +277,14 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
     w.run_dialog = _accept()
-    w.inputs.read_photogrammetry_file(csv)
-    save_settings(w.project_root, CloudetSettings(name_rules=instrument_name_rules()))
-    w.tabs.setCurrentWidget(w.objects_tab.page)
-    w.objects_tab.create()
-    dlg = w.name_rules_dialog
+    w.register_panes.inputs.read_photogrammetry_file(csv)
+    save_settings(w.project_state.view.root, CloudetSettings(name_rules=instrument_name_rules()))
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
+    w.register_panes.objects_tab.create()
+    dlg = w.name_rules.dialog
     assert isinstance(dlg, NameRulesDialog) and dlg.preview_table.rowCount()
     dlg.apply_button.click()
-    objs = load_objects(w.project_root)
+    objs = load_objects(w.project_state.view.root)
     assert objs is not None
     assert {o.id for o in objs.objects} >= {"B1", "BOX"}  # made from the names just read
     assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}
@@ -298,7 +298,7 @@ def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_
     from cloudet.register.reference_points import parse_rows
 
     w = window
-    dlg = TableDialog(w, w.inputs, "cones")
+    dlg = TableDialog(w, w.register_panes.inputs, "cones")
     t = dlg.cones.table
     assert t.horizontalHeaderItem(0).text() == "use" and dlg.photo.table.horizontalHeaderItem(0).text() == "use"
     assert dlg.world_table.horizontalHeaderItem(0).text() == "use"

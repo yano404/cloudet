@@ -648,7 +648,7 @@ def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark,
     _save_project(d, [])
     before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
     win = open_mark(d)
-    assert win.outer.project_root == d and win.scans_panel.project_scan_ids() == []
+    assert win.outer.project_state.view.root == d and win.scans_panel.project_scan_ids() == []
     assert not win.scans_panel.has_dirty_groups()
     assert any("older single-scan project" in m for m in win.status_messages)
     assert win.outer.close()

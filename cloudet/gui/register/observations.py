@@ -76,10 +76,10 @@ class ObservationsTable:
         for label, kinds, fn, tip in (
                 ("Edit table…", ("cone", "photogrammetry"), self.edit_table,
                  "Type, paste or read rows; each row checked before saving"),
-                ("Import…", ("cone",), lambda: self.win.inputs.import_cones(),
+                ("Import…", ("cone",), lambda: self.win.register_panes.inputs.import_cones(),
                  "A CSV / TSV of cones: with a scan column, probe values per scan (cones_import.csv as it is); "
                  "without, world coordinates (ID, X, Y, Z, σ)"),
-                ("Read file…", ("photogrammetry",), lambda: self.win.inputs.read_photogrammetry(),
+                ("Read file…", ("photogrammetry",), lambda: self.win.register_panes.inputs.read_photogrammetry(),
                  "The vendor's CSV, checked as 'cloudet photogrammetry import' checks it; saved to "
                  "registration/photogrammetry.json")):
             b = QPushButton(label)
@@ -108,11 +108,11 @@ class ObservationsTable:
 
     def _sync_buttons(self) -> None:
         for b, kinds in self.input_buttons.values():
-            b.setEnabled(not self.win.read_only)
+            b.setEnabled(not self.win.files.read_only)
             b.setVisible(self.kind in kinds)
 
     def edit_table(self) -> None:
-        self.win.inputs.edit_table("photogrammetry" if self.kind == "photogrammetry" else "cones")
+        self.win.register_panes.inputs.edit_table("photogrammetry" if self.kind == "photogrammetry" else "cones")
 
     def set_kind(self, kind) -> None:
         self.kind = kind
@@ -129,16 +129,16 @@ class ObservationsTable:
         from cloudet.gui.register.observation_rows import TEST_NOTE, observation_rows
 
         win = self.win
-        if win.project_root is None or win.settings is None:
+        if win.project_state.view.root is None or win.project_state.view.settings is None:
             return
-        doc, label = win.shown_doc()
+        doc, label = win.files.shown_doc()
         try:
-            rows = observation_rows(win.project_root, win.settings.registration, doc, scans=win.scans)
+            rows = observation_rows(win.project_state.view.root, win.project_state.view.settings.registration, doc, scans=win.project_state.view.scans)
         except (OSError, ValueError) as e:
             rows = []
             win.status(f"the observations cannot be read: {e}")
         pid = self.position_filter
-        label_text = (win.scans.position_name(pid) or "Not in a position") if pid is not None else ""
+        label_text = (win.project_state.view.scans.position_name(pid) or "Not in a position") if pid is not None else ""
         self.position_caption.setText(f"filtered: {label_text}" if label_text else "")
         self.rows = [r for r in rows if (self.kind is None or r.kind == self.kind)
                      and (pid is None or pid in r.position_ids or not pid and not r.position_ids)]
@@ -159,7 +159,7 @@ class ObservationsTable:
             use = QTableWidgetItem("")
             use.setData(Qt.UserRole + 1, r.key)
             use.setData(Qt.UserRole, 1 if r.use else 0)  # sorts by the check
-            flags = Qt.ItemIsSelectable | (Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if r.switchable and not self.win.read_only else Qt.NoItemFlags)
+            flags = Qt.ItemIsSelectable | (Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if r.switchable and not self.win.files.read_only else Qt.NoItemFlags)
             use.setFlags(flags)
             use.setCheckState(Qt.Checked if r.use else Qt.Unchecked)
             use.setToolTip("used by the next Adjust" if r.use else "left out of the next Adjust" if r.switchable
@@ -170,7 +170,7 @@ class ObservationsTable:
                 status += " · no photogrammetry point"
             vals = (r.kind, r.scans, r.target, r.residual, r.sigma,
                     "" if r.p is None else f"{r.p:.2g}", status, self.notes.get(r.key, r.note),
-                    " · ".join(win.scans.position_name(p) or "—" for p in r.position_ids), r.photogrammetry)
+                    " · ".join(win.project_state.view.scans.position_name(p) or "—" for p in r.position_ids), r.photogrammetry)
             for c, v in enumerate(vals, start=1):
                 it = QTableWidgetItem(v)
                 it.setData(Qt.UserRole + 1, r.key)
@@ -178,14 +178,14 @@ class ObservationsTable:
                               f"{v} — * the solution shown and the next Adjust treat it differently")
                 if c == 3 and r.source:
                     it.setToolTip(f"{v}\nSource: {r.source}")
-                if c == self.NOTE and r.switchable and not self.win.read_only:
+                if c == self.NOTE and r.switchable and not self.win.files.read_only:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
                     it.setToolTip("note (optional): why it is left out")
                 else:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 if c == self.P and r.p is not None:
                     it.setData(Qt.UserRole, r.p)
-                    level = win.settings.rules.test_level(r.p)
+                    level = win.project_state.view.settings.rules.test_level(r.p)
                     if level != "ok":
                         it.setForeground(QBrush(test_colour(level)))
                 if r.status != "use" and c != self.P:
@@ -199,7 +199,7 @@ class ObservationsTable:
         return next((r for r in self.rows if r.key == key), None)
 
     def _changed(self, item) -> None:
-        if self.win.read_only:
+        if self.win.files.read_only:
             return
         """The use check or the note of a row changed by hand: saved where its kind keeps it (next Adjust)."""
         from cloudet.register.use_switch import set_note, set_use
@@ -215,21 +215,21 @@ class ObservationsTable:
                 return
             note = self.notes.pop(key, "" if use else r.note)
             try:
-                said = set_use(win.project_root, key, use, note)
+                said = set_use(win.project_state.view.root, key, use, note)
             except (OSError, ValueError) as e:
-                win.inputs_changed()  # the table as the files say
+                win.files.inputs_changed()  # the table as the files say
                 raise UserError(f"not changed: {e}") from e
             win.status(said + " — applies at the next Adjust; Pre-check runs again")
-            win.inputs_changed()
+            win.files.inputs_changed()
         elif item.column() == self.NOTE:
             text = item.text().strip()
             if r.note_editable:
                 try:
-                    win.status(set_note(win.project_root, key, text))
+                    win.status(set_note(win.project_state.view.root, key, text))
                 except (OSError, ValueError) as e:
-                    win.inputs_changed()
+                    win.files.inputs_changed()
                     raise UserError(f"note not saved: {e}") from e
-                win.inputs_changed()
+                win.files.inputs_changed()
             else:  # saved with the use change (an overlap or a pair left out takes it as its reason)
                 self.notes[key] = text
                 win.status("note kept: it is saved as the reason when the use is unticked")

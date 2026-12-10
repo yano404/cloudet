@@ -59,7 +59,7 @@ class ObjectsTab(ObjectActions):
         actions = QGridLayout()
         self.create_btn = QPushButton("Create from names…")
         self.set_rules_btn = QPushButton("Name rules…")
-        self.set_rules_btn.clicked.connect(lambda: self.win.guard(self.win.edit_name_rules))
+        self.set_rules_btn.clicked.connect(lambda: self.win.guard(self.win.name_rules.edit))
         actions.addWidget(self.set_rules_btn, 0, 1)
         self.update_create_button()
         self.create_btn.clicked.connect(lambda: self.win.guard(self.create))
@@ -107,7 +107,7 @@ class ObjectsTab(ObjectActions):
 
     def refresh(self) -> None:
         """Refresh the browser from a single set of saved inputs."""
-        root = self.win.project_root
+        root = self.win.project_state.view.root
         if root is None:
             return
         self.update_create_button()
@@ -120,7 +120,7 @@ class ObjectsTab(ObjectActions):
         """Use the saved object records immediately while the tree updates."""
         self.objs = objects
         if self._loaded is not None:
-            self.win.refresh_name_rules_from_inputs(self._loaded.photo, objects)
+            self.win.name_rules.refresh_from_inputs(self._loaded.photo, objects)
         self.refresh()
 
     def _read_objects(self, request):
@@ -144,13 +144,13 @@ class ObjectsTab(ObjectActions):
             self.win.status("Objects ready", after=request)
 
     def _is_active(self):
-        return self.win.workspace == "register" and self.win.tabs.currentWidget() is self.page
+        return self.win.workspace == "register" and self.win.register_panes.tabs.currentWidget() is self.page
 
     def _display(self, browser):
         same = browser is self._loaded
         self._loaded = browser
         self.objs, self.refs = browser.objects, browser.references
-        self.win.refresh_name_rules_from_inputs(browser.photo, browser.objects)
+        self.win.name_rules.refresh_from_inputs(browser.photo, browser.objects)
         if same:
             if self._is_active():
                 self.selected(self.tree.currentItem())
@@ -229,7 +229,7 @@ class ObjectsTab(ObjectActions):
         cones.setData(0, Qt.UserRole, ("cones",))
         self.items[("cones",)] = cones
         for p in pts:
-            owners = [observation_owner(self.win.scans, obs, marker=p.name) for obs in p.observations]
+            owners = [observation_owner(self.win.project_state.view.scans, obs, marker=p.name) for obs in p.observations]
             scans = " · ".join(cone_location(owner) for owner in owners)
             it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
             it.setData(0, Qt.UserRole, ("cone", p.name))
@@ -257,12 +257,12 @@ class ObjectsTab(ObjectActions):
             pts = st.references.points
             n_obs = sum(len(p.observations) for p in pts)
             multi = sum(1 for p in pts if len({o.scan for o in p.observations}) >= 2)
-            self.win.set_card(f"<b>CONES</b> · {len(pts)} cones · {n_obs} probe values · {multi} in ≥ 2 scans<br>"
+            self.win.register_panes.set_card(f"<b>CONES</b> · {len(pts)} cones · {n_obs} probe values · {multi} in ≥ 2 scans<br>"
                               f"world: none (estimated from the scans)<br>σ obs: "
                               f"{'—' if dflt is None else f'{dflt:g} mm'} (file default)",
-                              [("Edit in table…", lambda: self.win.inputs.edit_table("cones"), "The probe values' table")],
+                              [("Edit in table…", lambda: self.win.register_panes.inputs.edit_table("cones"), "The probe values' table")],
                               tip="σ obs: the file default unless a row has its own")
-            self.win.table.select_keys([("cone", o.scan, p.name) for p in pts for o in p.observations])
+            self.win.register_panes.table.select_keys([("cone", o.scan, p.name) for p in pts for o in p.observations])
             self.win.placed_view.show_focus(None)
             return
         p = st.references.point(data[1])
@@ -273,20 +273,20 @@ class ObjectsTab(ObjectActions):
         sig = "" if obs is None else sigma_text(obs.covariance)
         sig = f"{sig} mm (this row)" if sig else (f"{dflt:g} mm (file default)" if dflt is not None else "not given")
         src = "" if obs is None else f"<br>source: {obs.source or '—'}" + (f" · {obs.note}" if obs.note else "")
-        owners = [observation_owner(self.win.scans, obs, marker=p.name) for obs in p.observations]
+        owners = [observation_owner(self.win.project_state.view.scans, obs, marker=p.name) for obs in p.observations]
         owner = next((owner for owner in owners if owner.storage_scan == scan), owners[0] if owners else None)
         key = owner.record_key if owner else None
         xyz = ""
         if obs is not None and scan is not None and owner.exclusion is not ObservationExclusion.UNASSIGNED:
             xyz = f"<br>{scan}: ({obs.xyz[0]:.3f}, {obs.xyz[1]:.3f}, {obs.xyz[2]:.3f}) in its own frame"
-        self.win.set_card(f"<b>{p.name}</b> · REFERENCE POINT<br>world: {w}<br>"
+        self.win.register_panes.set_card(f"<b>{p.name}</b> · REFERENCE POINT<br>world: {w}<br>"
                           f"seen in: {', '.join(cone_location(owner).replace('scan_', '') for owner in owners) or '—'}<br>"
                           f"σ obs: {sig}",
-                          [("Edit in table…", lambda: self.win.inputs.edit_table("cones", key),
+                          [("Edit in table…", lambda: self.win.register_panes.inputs.edit_table("cones", key),
                             "The probe values' table, at this row")] if key else [],
                           tip=f"use world as: none (fixed / with σ / start only: not yet)\nobservations: arm probe, each "
                               f"scan's frame{xyz.replace('<br>', chr(10))}{src.replace('<br>', chr(10))}")
-        self.win.table.select_keys([owner.record_key for owner in owners])
+        self.win.register_panes.table.select_keys([owner.record_key for owner in owners])
         self._focus_cone(p, owners, scan)
 
     def _focus_cone(self, reference, owners, selected_scan):
@@ -326,25 +326,25 @@ class ObjectsTab(ObjectActions):
             try:
                 self._cone_card(data)
             except KeyError:
-                self.win.set_card("the reference points are being read again …")
+                self.win.register_panes.set_card("the reference points are being read again …")
             return
         if not data or self.objs is None:
             return
         try:
             self._card_of(data)
         except KeyError:  # a row of the tree before the last change (it is being read again)
-            self.win.set_card("the objects are being read again …")
+            self.win.register_panes.set_card("the objects are being read again …")
 
     def _card_of(self, data) -> None:
         kind = data[0]
         o = self.objs
         if kind == "unassigned photo":
-            self.win.set_card("<b>PHOTOGRAMMETRY POINTS</b>", [
+            self.win.register_panes.set_card("<b>PHOTOGRAMMETRY POINTS</b>", [
                 ("Select in 3D", self.pick_photo_in_3d, "Click photogrammetry points to select or deselect them"),
                 ("Move to face…", self.move_selected_photo, "Choose points and their destination")])
         elif kind == "object" and data[1] is not None:
             obj = o.object(data[1])
-            self.win.set_card(f"<b>OBJECT {obj.name}</b><br>faces: {len(obj.faces)} · photogrammetry points: "
+            self.win.register_panes.set_card(f"<b>OBJECT {obj.name}</b><br>faces: {len(obj.faces)} · photogrammetry points: "
                               f"{sum(len(f.photo) for f in obj.faces)}",
                               [("Rename…", lambda: self.ask_rename("object", obj.id, obj.name), "A new name")],
                               tip=f"id {obj.id}")
@@ -370,7 +370,7 @@ class ObjectsTab(ObjectActions):
             if (f.made or {}).get("by") == "split":
                 of = f.made.get("of")
                 buttons.append(("Undo split", lambda: self.edit("undo split", of), f"One face {of} again"))
-            self.win.set_card(text, buttons, tip=face_tip)
+            self.win.register_panes.set_card(text, buttons, tip=face_tip)
         elif kind == "photo":
             name = data[1]
             f = o.face_of_photo(name)
@@ -379,17 +379,17 @@ class ObjectsTab(ObjectActions):
                    f"{pair.state} pair with {pair.marker}" + (f", {pair.distance_mm:.2f} mm" if pair.distance_mm
                                                               is not None else "")
                    + (f"<br>note: {pair.note}" if pair.note else ""))
-            self.win.set_card(f"<b>{name}</b> · PHOTOGRAMMETRY POINT<br>on {f.name if f else '—'}<br>"
+            self.win.register_panes.set_card(f"<b>{name}</b> · PHOTOGRAMMETRY POINT<br>on {f.name if f else '—'}<br>"
                               f"{self._photo_values(name)}{how}",
-                              [("Edit in table…", lambda: self.win.inputs.edit_table("photogrammetry", ("photo", name)),
+                              [("Edit in table…", lambda: self.win.register_panes.inputs.edit_table("photogrammetry", ("photo", name)),
                                 "The photogrammetry table, at this row"),
                                ("Move to face…", lambda: self.move_selected_photo(name), "Move the selected photogrammetry points"),
                                ("Change match…", lambda: self.ask_change(name), "Link to a sticker, exclude, use again, "
                                                                                 "unlink (a reason is required)")])
-            self.win.table.select_keys([("photo", name)])
+            self.win.register_panes.table.select_keys([("photo", name)])
             self._focus_photo(name, pair)
         elif kind == "obs":
-            self.win.set_card(f"<b>{data[2]}</b> in {data[1]} (that scan's frame)")
+            self.win.register_panes.set_card(f"<b>{data[2]}</b> in {data[1]} (that scan's frame)")
 
     def _photo_values(self, name: str) -> str:
         """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""
@@ -399,7 +399,7 @@ class ObjectsTab(ObjectActions):
         if p is None:
             return ""
         return (f"XYZ {p.xyz[0]:.3f}, {p.xyz[1]:.3f}, {p.xyz[2]:.3f} (photogrammetry frame)<br>σ "
-                f"{photo_sigma(p, photo.sigma_mm, self.win.settings.registration)}<br>")
+                f"{photo_sigma(p, photo.sigma_mm, self.win.project_state.view.settings.registration)}<br>")
 
     def _pair(self, name):
         matches = None if self._loaded is None else self._loaded.matches
@@ -428,10 +428,10 @@ class ObjectsTab(ObjectActions):
         from cloudet.register.object_inputs_view import photogrammetry_similarity
         from cloudet.data.photogrammetry import load_photogrammetry
 
-        photo = self._loaded.photo if self._loaded is not None else load_photogrammetry(self.win.project_root)
+        photo = self._loaded.photo if self._loaded is not None else load_photogrammetry(self.win.project_state.view.root)
         if not photo or not photo.points:
             raise UserError("Read the photogrammetry points first.")
-        similarity = photogrammetry_similarity(self.win.project_root)
+        similarity = photogrammetry_similarity(self.win.project_state.view.root)
         M, t = similarity if similarity is not None else (np.eye(3), np.zeros(3))
         coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
 

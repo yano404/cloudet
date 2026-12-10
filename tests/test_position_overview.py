@@ -43,8 +43,8 @@ def overview_root(root):
 
 def select_overview(window, qtbot):
     """Choose All positions from the tree and wait for its clouds."""
-    positions = window.scans_tab
-    window.tabs.setCurrentWidget(positions.page)
+    positions = window.register_panes.scans_tab
+    window.register_panes.tabs.setCurrentWidget(positions.page)
     row = positions.tree.topLevelItem(0)
     assert row.text(0) == "All positions"
     positions.tree.setCurrentItem(row)
@@ -65,12 +65,12 @@ def test_shows_the_registered_scans_with_their_markers(overview):
     glyphs = {(mark.label, mark.symbol) for mark in scene.points}
     assert glyphs >= {("T1", "cross"), ("S001 · P1", "filled_circle"), ("S002", "circle"), ("S003", "circle")}
     assert sum(mark.symbol == "cross" for mark in scene.points) == 9
-    assert overview.table.position_filter is None
+    assert overview.register_panes.table.position_filter is None
 
 
 def test_uses_the_position_colour_for_each_member(overview):
     overview_colours = overview.placed_view.content.scan_colours
-    positions = overview.scans_tab
+    positions = overview.register_panes.scans_tab
     positions.tree.setCurrentItem(positions.nodes["position", "datum"])
     assert overview_colours["a"] == overview_colours["a_second"] == overview.placed_view.content.uniform_scan_colour
     assert overview_colours["b"] != overview_colours["a"]
@@ -107,7 +107,7 @@ def click_visibility(qtbot, positions, position_id):
 
 
 def test_unchecking_removes_the_position_geometry(overview, qtbot):
-    positions = overview.scans_tab
+    positions = overview.register_panes.scans_tab
     click_visibility(qtbot, positions, "side")
 
     assert positions.tree.currentItem().text(0) == "All positions"
@@ -119,7 +119,7 @@ def test_visibility_keeps_the_camera_position(overview):
     view = overview.view3d
     view.plotter.camera_position = [(315., 210., 160.), (55., 40., 70.), (0., 0., 1.)]
     camera = view.camera_state().position
-    overview.scans_tab.nodes["position", "datum"].setCheckState(1, Qt.Unchecked)
+    overview.register_panes.scans_tab.nodes["position", "datum"].setCheckState(1, Qt.Unchecked)
 
     assert view.camera_state().position == camera
 
@@ -197,8 +197,8 @@ def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qt
 
     monkeypatch.setattr(placed_scans, "read_display_clouds", delayed)
     with open_window(qtbot, overview_root) as window:
-        positions = window.scans_tab
-        window.tabs.setCurrentWidget(positions.page)
+        positions = window.register_panes.scans_tab
+        window.register_panes.tabs.setCurrentWidget(positions.page)
         positions.tree.setCurrentItem(positions.tree.topLevelItem(0))
         try:
             qtbot.waitUntil(started.is_set)
@@ -248,8 +248,8 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
             positions = select_overview(window, qtbot)
             positions.tree.setCurrentItem(positions.nodes["position", ""])
         else:
-            objects = window.objects_tab
-            window.tabs.setCurrentWidget(objects.page)
+            objects = window.register_panes.objects_tab
+            window.register_panes.tabs.setCurrentWidget(objects.page)
             qtbot.waitUntil(lambda: objects.reads.worker is None)
             objects.tree.setCurrentItem(objects.items["cone_obs", "Imported", "b"])
 
@@ -258,8 +258,8 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
 
 def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
     with open_window(qtbot, moved_probe) as window:
-        objects = window.objects_tab
-        window.tabs.setCurrentWidget(objects.page)
+        objects = window.register_panes.objects_tab
+        window.register_panes.tabs.setCurrentWidget(objects.page)
         qtbot.waitUntil(lambda: objects.reads.worker is None)
         objects.tree.setCurrentItem(objects.items["cone_obs", "Entered", "unassigned"])
 

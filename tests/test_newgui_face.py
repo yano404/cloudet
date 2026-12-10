@@ -206,8 +206,8 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, wind
 
     window.show()
     window.dockset.raise_("review")
-    qtbot.waitUntil(window.review_dock.isVisible)
-    review = window.face_review.review
+    qtbot.waitUntil(window.register_panes.review_dock.isVisible)
+    review = window.register_panes.face_review.review
     for gear in (review.map_settings, review.section_settings, review.zoom_settings):
         gear.click()
         assert gear.popup.isVisible()
@@ -217,15 +217,15 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, wind
     review.map_settings.click()
     review.map_combo.setCurrentIndex(review.map_combo.findData("gaps"))
     assert review.map_mode == "gaps"
-    window.review_dock.setFloating(True)
+    window.register_panes.review_dock.setFloating(True)
     qtbot.waitUntil(lambda: not review.map_settings.popup.isVisible())
     assert not review.map_settings.popup.isVisible()
     review.section_settings.click()
     review.band_spin.setValue(2.5)
     review.smooth_spin.setValue(8.)
     assert (review.band_mm, review.smooth_mm) == (2.5, 8.)
-    window.review_dock.setFloating(False)
-    window.addDockWidget(Qt.RightDockWidgetArea, window.review_dock)
+    window.register_panes.review_dock.setFloating(False)
+    window.addDockWidget(Qt.RightDockWidgetArea, window.register_panes.review_dock)
     qtbot.waitUntil(lambda: not review.section_settings.popup.isVisible())
     assert not review.section_settings.popup.isVisible()
     review.zoom_settings.click()
@@ -233,7 +233,7 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, wind
     assert review.k == review.k_combo.currentData()
     review.zoom_settings.click()
     assert not review.zoom_settings.popup.isVisible()
-    assert not window.review_dock.close()
+    assert not window.register_panes.review_dock.close()
 
 
 @pytest.mark.rendering
@@ -242,8 +242,8 @@ def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, windo
 
     window.show()
     window.dockset.raise_("review")
-    dock = window.review_dock
-    view = window.face_review
+    dock = window.register_panes.review_dock
+    view = window.register_panes.face_review
     view._heading = "face A of 8–11 · ICP only = this overlap’s ICP (all its points) · d over the whole face"
     window.addDockWidget(Qt.RightDockWidgetArea, dock)
     window.resizeDocks([dock], [275], Qt.Horizontal)

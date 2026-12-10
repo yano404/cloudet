@@ -8,44 +8,61 @@ from cloudet.gui.common.errors import UserError
 class NameRules:
     """Open the project rules editor and publish its changes."""
 
+    def __init__(self, window):
+        self.window = window
+        self.dialog = None
+        window.project_state.subscribe(self._project_changed)
+
+    def _project_changed(self, fields):
+        if "input_revision" not in fields:
+            return
+        panes = self.window.register_panes
+        if panes.tabs.currentWidget() is not panes.objects_tab.page:
+            self.refresh()
+
+    def close(self):
+        """Dismiss the current editor, if open."""
+        if self.dialog is not None:
+            self.dialog.reject()
+
     def _name_rules_context(self):
         from cloudet.data.objects import load_objects
         from cloudet.data.photogrammetry import load_photogrammetry
 
-        photo = load_photogrammetry(self.project_root)
-        return [p.name for p in photo.points] if photo else [], load_objects(self.project_root)
+        photo = load_photogrammetry(self.window.project_state.view.root)
+        return [p.name for p in photo.points] if photo else [], load_objects(self.window.project_state.view.root)
 
-    def refresh_name_rules(self):
-        if self.name_rules_dialog is not None:
+    def refresh(self):
+        if self.dialog is not None:
             names, objects = self._name_rules_context()
-            self.name_rules_dialog.refresh_context(names, objects)
+            self.dialog.refresh_context(names, objects)
 
-    def refresh_name_rules_from_inputs(self, photo, objects):
+    def refresh_from_inputs(self, photo, objects):
         """Keep an open rules editor current using the Objects browser's records."""
-        if self.name_rules_dialog is not None:
+        if self.dialog is not None:
             names = [point.name for point in photo.points] if photo is not None else []
-            self.name_rules_dialog.refresh_context(names, objects)
+            self.dialog.refresh_context(names, objects)
 
-    def edit_name_rules(self) -> None:
-        self.require_editable()
+    def edit(self) -> None:
+        self.window.files.require_editable()
         from cloudet.gui.register.name_rules_dialog import NameRulesDialog
         from cloudet.data.store import load_settings
 
-        if self.project_root is None:
+        if self.window.project_state.view.root is None:
             raise UserError("Open a project to edit its rules.")
-        if self.name_rules_dialog is not None:
-            self.refresh_name_rules()
-            self.name_rules_dialog.showNormal()
-            self.name_rules_dialog.raise_()
-            self.name_rules_dialog.activateWindow()
+        if self.dialog is not None:
+            self.refresh()
+            self.dialog.showNormal()
+            self.dialog.raise_()
+            self.dialog.activateWindow()
             return
-        before = load_settings(self.project_root, warn=self.status)
+        before = load_settings(self.window.project_state.view.root, warn=self.window.status)
         names, objects = self._name_rules_context()
-        dlg = self.name_rules_dialog = NameRulesDialog(
-            self, before, names, objects=objects,
-            apply_rules=lambda old, new: self.guard(lambda: self._apply_name_rules(old, new)))
+        dlg = self.dialog = NameRulesDialog(
+            self.window, before, names, objects=objects,
+            apply_rules=lambda old, new: self.window.guard(lambda: self._apply_name_rules(old, new)))
         dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.finished.connect(lambda _: setattr(self, "name_rules_dialog", None))
+        dlg.finished.connect(lambda _: setattr(self, "dialog", None))
         dlg.show()
 
     def _apply_name_rules(self, before, after):
@@ -55,13 +72,13 @@ class NameRules:
         from cloudet.data.store import load_settings, save_settings_changes
 
         names, objects = self._name_rules_context()
-        current = load_settings(self.project_root, warn=self.status)
+        current = load_settings(self.window.project_state.view.root, warn=self.window.status)
         if before.name_rules != after.name_rules:
             if current.name_rules not in (before.name_rules, after.name_rules):
                 raise UserError("Name rules were changed in another window. Close and reopen Name rules…")
-            current = save_settings_changes(self.project_root, before, after, warn=self.status)
+            current = save_settings_changes(self.window.project_state.view.root, before, after, warn=self.window.status)
         rows = marker_rows(current.name_rules, names, objects or Objects())
-        count = apply_marker_rows(self.project_root, rows)
-        self.inputs_changed()
-        self.objects_tab.update_create_button()
-        self.status(f"{count} empty marker rows filled · existing assignments kept")
+        count = apply_marker_rows(self.window.project_state.view.root, rows)
+        self.window.files.inputs_changed()
+        self.window.register_panes.objects_tab.update_create_button()
+        self.window.status(f"{count} empty marker rows filled · existing assignments kept")

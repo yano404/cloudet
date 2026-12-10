@@ -88,7 +88,7 @@ class StickerPanel:
         }
         d = float(self.diameter.value())
         return sticker_table(
-            self.win.outer.project_root, sids, docs,
+            self.win.outer.project_state.view.root, sids, docs,
             diameter_mm=d if d > 0 else None,
             include_warned=self.include_warned.isChecked(),
             sigma_mm=float(self.sigma.value()),
@@ -167,7 +167,7 @@ class StickerPanel:
     def fill_rows(self) -> None:
         """Fill the table with preview rows and the last adjustment's residuals."""
         if self.table is not None and self._rows is not None:
-            rows = marker_rows(*self._rows, self.win.outer.registration_doc)
+            rows = marker_rows(*self._rows, self.win.outer.project_state.view.registration)
             self.table.set_observations(rows, self.classes)
             self._filter_marker_scan()
 
@@ -217,7 +217,7 @@ class StickerPanel:
                          f"observation(s) to {path}", workspace="mark")
 
     def _publish_export(self, merged):
-        root = self.win.outer.project_root
+        root = self.win.outer.project_state.view.root
         with self._sticker_export_lock():
             snapshot = self._sticker_export_snapshot()
             if snapshot != self._prepared_export:
@@ -237,7 +237,7 @@ class StickerPanel:
 
         based_on = manual_digest([o for o in merged.markers.observations if o.kind != STICKER_CLASS])
         try:
-            return export_markers(self.win.outer.project_root, merged, based_on=based_on)
+            return export_markers(self.win.outer.project_state.view.root, merged, based_on=based_on)
         except ChangedMeanwhile as error:
             self.refresh_marker_rows(reload_disk=True)
             raise UserError(f"{error}; the table shows markers.json as it is now.") from error
@@ -266,10 +266,10 @@ class StickerPanel:
         self.win.run_mark_operation(measure_points(self.win, lambda: self.refresh_marker_rows()))
 
     def _sticker_export_lock(self):
-        return project_writer(self.win.outer.project_root)
+        return project_writer(self.win.outer.project_state.view.root)
 
     def save_all_scans(self, *, markers=True):
-        root = self.win.outer.project_root
+        root = self.win.outer.project_state.view.root
         model = self.win.outer.project_state.mark
         dirty = model.dirty_sids()
         saved = []
@@ -301,15 +301,15 @@ class StickerPanel:
             self.win.outer.status("nothing to save", workspace="mark")
 
     def _sticker_export_snapshot(self):
-        path = markers_path(self.win.outer.project_root)
+        path = markers_path(self.win.outer.project_state.view.root)
         try:
             markers = path.read_bytes()
         except FileNotFoundError:
             markers = None
-        return pending_scans(self.win.outer.project_root), markers
+        return pending_scans(self.win.outer.project_state.view.root), markers
 
     def _prepare_export(self):
-        root = self.win.outer.project_root
+        root = self.win.outer.project_state.view.root
         with self._sticker_export_lock():
             self._prepared_export = self._sticker_export_snapshot()
             # Export from disk, including repairs made since the group browser loaded.

@@ -155,7 +155,7 @@ class CompareView(QWidget):
                     rows.append((what, "—", why, ""))
                 else:
                     rows.append((what, f"{t_.chi2:.1f} / {t_.dof}", f"{t_.p:.2g}",
-                                 {"strong": "red", "suspect": "orange", "ok": ""}[self.win.settings.rules.test_level(t_.p)]))
+                                 {"strong": "red", "suspect": "orange", "ok": ""}[self.win.project_state.view.settings.rules.test_level(t_.p)]))
         return rows or [("nothing left out by one and used by the other", "", "", "")]
 
     @staticmethod
@@ -197,7 +197,7 @@ class CompareView(QWidget):
 
     def show_arrows(self, keep_camera: bool = False) -> None:
         """Show the comparison on Solutions and restyle its selection in place."""
-        if self._geometry is None or self.win.tabs.currentWidget() is not self.win.solutions_tab.page:
+        if self._geometry is None or self.win.register_panes.tabs.currentWidget() is not self.win.register_panes.solutions_tab.page:
             return
         fit = CameraFit.KEEP if keep_camera else CameraFit.SCANS
         scene = self._geometry.highlight(self.chosen(), fit)

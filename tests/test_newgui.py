@@ -242,52 +242,52 @@ def _answer(**values):
 def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w = window
     assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.run_label.toolTip() and w.frame_label.isHidden()
-    assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
-    assert w.summary.solution.text().startswith("Solution shown:")
-    assert len(w.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
-    fit = w.summary.cards["overall_fit"]
+    assert w.register_panes.summary.convergence.isHidden() and "uses:" not in w.register_panes.summary.solution.toolTip()
+    assert w.register_panes.summary.solution.text().startswith("Solution shown:")
+    assert len(w.register_panes.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
+    fit = w.register_panes.summary.cards["overall_fit"]
     assert "OVERALL FIT" in fit.text()
     assert "cones 1.030" in fit.toolTip() and "ICP overlaps 0.890" in fit.toolTip()
-    kinds = [w.table.table.item(i, 1).text() for i in range(w.table.table.rowCount())]
+    kinds = [w.register_panes.table.table.item(i, 1).text() for i in range(w.register_panes.table.table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
-    w.table.set_kind("ICP overlap")
-    assert w.table.table.rowCount() == 1 and w.table.table.item(0, 2).text() == "1 ↔ 2"  # short, whole
-    assert w.table.table.item(0, 5).text() == "—"  # an overlap has no prior σ of a point
-    assert not w.table.input_buttons["Edit table…"][0].isVisibleTo(w)  # ICP overlaps: no input here
-    w.table.set_kind("cone")
-    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.table.input_buttons.items()}
+    w.register_panes.table.set_kind("ICP overlap")
+    assert w.register_panes.table.table.rowCount() == 1 and w.register_panes.table.table.item(0, 2).text() == "1 ↔ 2"  # short, whole
+    assert w.register_panes.table.table.item(0, 5).text() == "—"  # an overlap has no prior σ of a point
+    assert not w.register_panes.table.input_buttons["Edit table…"][0].isVisibleTo(w)  # ICP overlaps: no input here
+    w.register_panes.table.set_kind("cone")
+    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.register_panes.table.input_buttons.items()}
     assert vis == {"Edit table…": True, "Import…": True, "Read file…": False}
-    assert w.table.table.item(0, 5).text() == "0.03 (file default)"
-    w.table.set_kind("photogrammetry")
-    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.table.input_buttons.items()}
+    assert w.register_panes.table.table.item(0, 5).text() == "0.03 (file default)"
+    w.register_panes.table.set_kind("photogrammetry")
+    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.register_panes.table.input_buttons.items()}
     assert vis == {"Edit table…": True, "Import…": False, "Read file…": True}
-    w.table.set_kind("sticker")
-    assert not any(b.isVisibleTo(w) for b, _k in w.table.input_buttons.values())  # Mark makes them
-    assert "σ obs / √(weight scale)" in w.table.table.horizontalHeader().toolTip()
+    w.register_panes.table.set_kind("sticker")
+    assert not any(b.isVisibleTo(w) for b, _k in w.register_panes.table.input_buttons.values())  # Mark makes them
+    assert "σ obs / √(weight scale)" in w.register_panes.table.table.horizontalHeader().toolTip()
     w.set_workspace("mark")
     assert w.pages.currentWidget() is w.view3d
     assert w.mark_page.isVisibleTo(w)
     assert all(not w.dockset.docks[name].isVisibleTo(w) for name in w.dockset.names_of("register"))
     w.set_workspace("register")
     assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)
-    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
+    assert [w.register_panes.tabs.tabText(i) for i in range(w.register_panes.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
 
 
 @pytest.mark.rendering
 def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp):
     w = window
-    w.tabs.setCurrentWidget(w.objects_tab.page)
-    tab = w.objects_tab
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
+    tab = w.register_panes.objects_tab
     wait_for_result(qtbot, lambda: ("cones",) in tab.items and ("cone", "T1") in tab.items, timeout=30_000)
     tab.tree.setCurrentItem(tab.items[("cones",)])
-    assert "1 cones · 2 probe values" in w.card.text()
+    assert "1 cones · 2 probe values" in w.register_panes.card.text()
     tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
-    assert "REFERENCE POINT" in w.card.text() and "0.03 mm (file default)" in w.card.text()
+    assert "REFERENCE POINT" in w.register_panes.card.text() and "0.03 mm (file default)" in w.register_panes.card.text()
     assert w.placed_view.content is not None and len(w.placed_view.content.points) == 2  # both scans' T1, registered
-    assert sorted(w.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
+    assert sorted(w.register_panes.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
     opened = []
     w.run_dialog = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0
-    w.card_button["Edit in table…"].click()
+    w.register_panes.card_button["Edit in table…"].click()
     assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
 
 
@@ -299,26 +299,26 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     from cloudet.data.store import load_settings
 
     w = window
-    tab = w.objects_tab
-    w.tabs.setCurrentWidget(tab.page)
-    assert load_objects(w.project_root) is None
+    tab = w.register_panes.objects_tab
+    w.register_panes.tabs.setCurrentWidget(tab.page)
+    assert load_objects(w.project_state.view.root) is None
     assert not tab.create_btn.isEnabled()
     assert "Name rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
     wait_for_result(qtbot, lambda: tab.reads.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
     w.run_dialog = _answer(text="Rail")
     tab.new_object()
-    assert load_objects(w.project_root).object("Rail").name == "Rail"
+    assert load_objects(w.project_state.view.root).object("Rail").name == "Rail"
 
     def answer_face(dlg):
         assert isinstance(dlg, QInputDialog)
         dlg.setTextValue("Rail (Rail)" if dlg.comboBoxItems() else "Rail bracket")
         return 1
 
-    w.edit_name_rules()
-    dlg = w.name_rules_dialog
+    w.name_rules.edit()
+    dlg = w.name_rules.dialog
     assert isinstance(dlg, NameRulesDialog) and not dlg.isModal()
-    w.edit_name_rules()
-    assert w.name_rules_dialog is dlg
+    w.name_rules.edit()
+    assert w.name_rules.dialog is dlg
     w.run_dialog = answer_face
     tab.new_face()
     assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket"
@@ -329,7 +329,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
         tab.items[("photo", name, None)].setSelected(True)
     w.run_dialog = _answer(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("Rail_bracket")))
     tab.move_selected_photo()
-    assert load_objects(w.project_root).face("Rail_bracket").photo == photos
+    assert load_objects(w.project_state.view.root).face("Rail_bracket").photo == photos
 
     shown = {dlg.preview_table.item(i, 0).text(): dlg.preview_table.item(i, 1).text()
              for i in range(dlg.preview_table.rowCount())}
@@ -340,21 +340,21 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert dlg.tree.topLevelItem(0).text(0) == "Frame"
     dlg.fill(instrument_name_rules())
     dlg.apply_button.click()
-    assert w.name_rules_dialog is None
-    assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_root).name_rules.objects)
+    assert w.name_rules.dialog is None
+    assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_state.view.root).name_rules.objects)
     assert tab.create_btn.isEnabled()
-    assert load_objects(w.project_root).face("Rail_bracket").photo == photos
+    assert load_objects(w.project_state.view.root).face("Rail_bracket").photo == photos
     wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "B1_D") in tab.items, timeout=30_000)
-    objs = load_objects(w.project_root)
+    objs = load_objects(w.project_state.view.root)
     assert {f.name for f in objs.object("B1").faces} == {"downstream", "downstream flange"}
     assert objs.face_of_photo("ZBL1D21").name == "downstream flange"
     assert objs.face_of_photo("ZBL1D23").name == "downstream"
     w.run_dialog = _answer(text="BOX inside")
     tab.ask_rename("face", "BOX_L", "left")
-    assert load_objects(w.project_root).face("BOX_L").name == "BOX inside"
+    assert load_objects(w.project_state.view.root).face("BOX_L").name == "BOX inside"
     w.run_dialog = _answer(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("BOX_U")))
     tab.ask_move_photo("ZBOXL11")
-    assert "ZBOXL11" in load_objects(w.project_root).face("BOX_U").photo
+    assert "ZBOXL11" in load_objects(w.project_state.view.root).face("BOX_U").photo
 
 
 @pytest.mark.rendering
@@ -364,7 +364,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     from cloudet.register.assign import MarkFace, assign_mark_faces
     from cloudet.data.objects import Objects
 
-    root = window.project_root
+    root = window.project_state.view.root
     edit_objects(root, "new object", "rail", "Rail")
     edit_objects(root, "new face", "rail", "Rail bracket")
     edit_objects(root, "move photo", ("ZBOXL12",), "Rail_bracket")
@@ -380,7 +380,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
         return 1
 
     window.run_dialog = choose
-    window.objects_tab.mark_faces()
+    window.register_panes.objects_tab.mark_faces()
     saved = load_objects(root) or Objects()
     assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
     view = project_module.project_view(root)
@@ -393,7 +393,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
         return 1
 
     window.run_dialog = clear
-    window.objects_tab.mark_faces()
+    window.register_panes.objects_tab.mark_faces()
     assert assign_mark_faces(load_objects(root), marks).given == {}
 
 
@@ -402,25 +402,25 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     w = window
-    w.tabs.setCurrentWidget(w.scans_tab.page)
-    st = w.scans_tab
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.text(1) == "✓ · 0.3"
     st.tree.setCurrentItem(item)
-    assert "OVERLAP 1 ↔ 2" in w.card.text() and "20 blocks" in w.card.toolTip()  # the ICP's settings: on hovering
-    assert len(w.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
-    assert "χ²/dof" in w.card.text() and ", p " in w.card.text()
-    assert w.card_check is not None and w.card_check.isChecked()  # the card's use: the table's check box
+    assert "OVERLAP 1 ↔ 2" in w.register_panes.card.text() and "20 blocks" in w.register_panes.card.toolTip()  # the ICP's settings: on hovering
+    assert len(w.register_panes.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
+    assert "χ²/dof" in w.register_panes.card.text() and ", p " in w.register_panes.card.text()
+    assert w.register_panes.card_check is not None and w.register_panes.card_check.isChecked()  # the card's use: the table's check box
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
-    assert [e.reason for e in load_edge_exclusions(w.project_root)] == ["mirror faces only"]
+    assert [e.reason for e in load_edge_exclusions(w.project_state.view.root)] == ["mirror faces only"]
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.text(1) == "✗ left out"  # the use and the p only: no "*"
     st.tree.setCurrentItem(item)
-    assert "left out · the solution used it" in w.card.text()  # in words
-    assert "Adjust now: left out (use unticked" in w.card.toolTip()
-    assert "left out" not in w.summary.solution.toolTip()
+    assert "left out · the solution used it" in w.register_panes.card.text()  # in words
+    assert "Adjust now: left out (use unticked" in w.register_panes.card.toolTip()
+    assert "left out" not in w.register_panes.summary.solution.toolTip()
     st.include(("scan_1", "scan_2"))
-    assert load_edge_exclusions(w.project_root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
+    assert load_edge_exclusions(w.project_state.view.root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
 
 
 
@@ -449,16 +449,16 @@ def test_the_window_saves_reference_points_only_over_what_it_read(window):
     from cloudet.gui.common.errors import UserError
 
     w = window
-    dlg = TableDialog(w, w.inputs, "cones")
+    dlg = TableDialog(w, w.register_panes.inputs, "cones")
     rows = dlg.cones.rows()
     rows[0]["x"] = "1.5"
     dlg.cones.set_rows(rows)
-    ms = load_markers(w.project_root)
-    save_markers(w.project_root, MarkerSet(ms.observations + [Observation("scan_2", "T2", (5.0, 5.0, 5.0))],
+    ms = load_markers(w.project_state.view.root)
+    save_markers(w.project_state.view.root, MarkerSet(ms.observations + [Observation("scan_2", "T2", (5.0, 5.0, 5.0))],
                                            sigma_mm=ms.sigma_mm))
     with pytest.raises(UserError, match="changed since"):
         dlg.save()
-    assert "T2" in {o.marker for o in load_markers(w.project_root).observations}  # the other window's cone kept
+    assert "T2" in {o.marker for o in load_markers(w.project_state.view.root).observations}  # the other window's cone kept
 
 
 @pytest.mark.rendering
@@ -467,27 +467,27 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     from cloudet.register import overlaps as edges_mod
 
     w = window
-    w.tabs.setCurrentWidget(w.scans_tab.page)
-    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
-    p = w.project_root / "registration" / "transforms.json"
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    assert w.register_panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
+    p = w.project_state.view.root / "registration" / "transforms.json"
     doc = read_project_json(p)  # the old window adjusts without the overlap
     doc["edges"][0].update(used=False, reason="excluded: by the other window")
     doc["created"] = "2026-12-02T09:00:00+00:00"
     p.write_text(json.dumps(doc))
-    w.tabs.setCurrentWidget(w.objects_tab.page)
-    w.tabs.setCurrentWidget(w.scans_tab.page)
-    assert w.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"  # use and p only
-    assert "1 treated otherwise by the solution shown" in w.scans_tab.summary.text()  # read again: said in words
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    assert w.register_panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"  # use and p only
+    assert "1 treated otherwise by the solution shown" in w.register_panes.scans_tab.summary.text()  # read again: said in words
     assert "2026-12-02" in w.run_label.text()
     from dataclasses import replace
 
-    s = load_settings(w.project_root)  # changed in the old window
-    save_settings(w.project_root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
+    s = load_settings(w.project_state.view.root)  # changed in the old window
+    save_settings(w.project_state.view.root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
     seen = []
     monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or
                         _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
-    w.scans_tab.compute()
-    wait_for_result(qtbot, lambda: w.scans_tab.worker is None, timeout=30_000)
+    w.register_panes.scans_tab.compute()
+    wait_for_result(qtbot, lambda: w.register_panes.scans_tab.worker is None, timeout=30_000)
     assert seen == [4.0]
 
 
@@ -506,7 +506,7 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
         reading.set()
         assert stopped.wait(15), "the window did not stop its worker"
 
-    worker = ComputeWorker(work_until_stopped, w.objects_tab.page)
+    worker = ComputeWorker(work_until_stopped, w.register_panes.objects_tab.page)
     worker.stop = stopped.set
     worker.start()
     try:
@@ -626,7 +626,7 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, t
     qtbot.waitUntil(lambda: w.pages.currentWidget() is w.view3d)
     assert not w.dockset.docks["compare"].isVisibleTo(w)
     w.close()
-    w2 = NewWindow(w.project_root)
+    w2 = NewWindow(w.project_state.view.root)
     w2.show()
     qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
     assert not w2.dockset.docks["compare"].isVisibleTo(w2) and w2.dockset.docks["review"].isVisibleTo(w2)
@@ -665,7 +665,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     real = DockSet.bring_back_lost
     DockSet.bring_back_lost = lambda self, workspace=None: (calls.append(1), real(self, workspace))[1]
     try:
-        w2 = NewWindow(w.project_root)
+        w2 = NewWindow(w.project_state.view.root)
         restored = len(calls)
         w2.show()
         qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
@@ -689,10 +689,10 @@ def test_the_review_s_figures_fit_the_review_dock_without_scrolling(qtbot, windo
     w.show()
     qtbot.waitUntil(lambda: w.windowHandle().isExposed())
     w.dockset.raise_("review")
-    dock = w.review_dock
+    dock = w.register_panes.review_dock
     qtbot.waitUntil(dock.isVisible)
-    assert dock.widget() is w.face_review
-    split = w.face_review.review.body_split
+    assert dock.widget() is w.register_panes.face_review
+    split = w.register_panes.face_review.review.body_split
     assert split.orientation() == Qt.Horizontal
     w.addDockWidget(Qt.RightDockWidgetArea, dock)
     qtbot.waitUntil(lambda: split.orientation() == Qt.Vertical)
@@ -753,9 +753,9 @@ def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(qtbot
     window.show()
     qtbot.waitUntil(lambda: window.windowHandle().isExposed())
     view = window.view3d.size()
-    window.tabs.setCurrentWidget(window.register_settings.page)
-    qtbot.waitUntil(window.register_settings.page.isVisible)
-    settings = window.register_settings
+    window.register_panes.tabs.setCurrentWidget(window.register_panes.register_settings.page)
+    qtbot.waitUntil(window.register_panes.register_settings.page.isVisible)
+    settings = window.register_panes.register_settings
     assert window.size().width() == 1240 and window.size().height() == 700
     assert window.view3d.width() >= view.width() and window.view3d.height() >= view.height()
     viewport = settings.scroll.viewport()
@@ -897,7 +897,7 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, win
     hover(window, move=True)
     window.reset_layout()
     hover(window)
-    root = window.project_root
+    root = window.project_state.view.root
     window.close()
     again = NewWindow(root)
     try:
@@ -916,17 +916,17 @@ def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     from PySide6.QtWidgets import QHeaderView
 
     w = window
-    doc = w.registration_doc
+    doc = w.project_state.view.registration
     doc["observations"][0]["test"] = {"p": 3e-10, "chi2": .3, "dof": 3}
     doc["edges"][0]["test"] = {"p": .0001, "chi2": .3, "dof": 6}
     doc["photogrammetry"] = {"points": [{"name": "ZBOXL11", "test": {"p": .006, "chi2": .3, "dof": 3}},
                                        *({"name": f"P{i}", "test": {"p": .4}} for i in range(47))]}
-    w.summary.fill()
-    table = w.summary.findings
-    assert "Compare solutions…" not in w.summary.buttons
-    assert w.summary.convergence.isHidden() and "uses:" not in w.summary.solution.toolTip()
-    assert "test" not in w.table.HEADERS
-    findings = w.summary.cards["findings"].text()
+    w.register_panes.summary.fill()
+    table = w.register_panes.summary.findings
+    assert "Compare solutions…" not in w.register_panes.summary.buttons
+    assert w.register_panes.summary.convergence.isHidden() and "uses:" not in w.register_panes.summary.solution.toolTip()
+    assert "test" not in w.register_panes.table.HEADERS
+    findings = w.register_panes.summary.cards["findings"].text()
     assert "OBSERVATIONS THAT DISAGREE" in findings
     assert "3 of 50 below p 0.01 · 2 below p 0.001" in findings
     assert "about 1 expected by chance at p 0.01" in findings
@@ -936,17 +936,17 @@ def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     assert table.horizontalHeader().sectionResizeMode(1) == QHeaderView.Stretch
     keys = {table.item(i, 0).data(Qt.UserRole)[0]: table.item(i, 0) for i in range(table.rowCount())}
     table.itemClicked.emit(keys["cone"])
-    assert w.table.kind == "cone" and w.table.selected_keys() == [("cone", "scan_1", "T1")]
+    assert w.register_panes.table.kind == "cone" and w.register_panes.table.selected_keys() == [("cone", "scan_1", "T1")]
     table.itemClicked.emit(keys["ICP overlap"])
-    assert w.tabs.currentWidget() is w.scans_tab.page and w.scans_tab.current_pair() == ("scan_1", "scan_2")
+    assert w.register_panes.tabs.currentWidget() is w.register_panes.scans_tab.page and w.register_panes.scans_tab.current_pair() == ("scan_1", "scan_2")
 
 
 @pytest.mark.rendering
 def test_solution_with_no_test_values_has_only_the_explanation(window):
-    doc = window.registration_doc
+    doc = window.project_state.view.registration
     for row in doc["observations"] + doc["edges"]:
         row.pop("test")
-    summary = window.summary
+    summary = window.register_panes.summary
     summary.fill()
     heading = summary.cards["findings"]
     assert "No test values in this solution (an Adjust makes them)." in heading.text()
@@ -959,7 +959,7 @@ def test_solution_with_no_test_values_has_only_the_explanation(window):
 def test_cone_shifts_show_all_estimated_positions_on_request(window):
     from PySide6.QtCore import Qt
 
-    doc = window.registration_doc
+    doc = window.project_state.view.registration
     doc["scans"] = {scan: {} for scan in ("a", "b", "c", "d", "e", "f", "g")}
     doc["device_positions"] = {"a": "pos-a", "b": "pos-a"}
     doc["params"] = {"cone_position_shifts": True}
@@ -970,7 +970,7 @@ def test_cone_shifts_show_all_estimated_positions_on_request(window):
             ("d", 4, .009, .3), ("a", 1, .050, .00994219), ("c", 3, .683, 3e-10),
             ("e", 5, .007, .7), ("f", 6, .101, .1))
     }
-    summary = window.summary
+    summary = window.register_panes.summary
     summary.fill()
     card = summary.cone_shifts
     assert not card.isHidden()
@@ -1061,9 +1061,9 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
     before = snapshot()
     w = NewWindow(project)
     try:
-        assert not w.read_only
-        by_id = w.scans.get("a").position_id
-        assert by_id and w.scans.position_name(by_id) == "Base"
+        assert not w.files.read_only
+        by_id = w.project_state.view.scans.get("a").position_id
+        assert by_id and w.project_state.view.scans.position_name(by_id) == "Base"
         assert not w.errors
     finally:
         w.close()
@@ -1078,23 +1078,23 @@ def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     from cloudet.data.store import load_settings
 
     w = window
-    view = w.face_review
+    view = w.register_panes.face_review
     view.look = object()
     view.review.face = SimpleNamespace(mad_um=52)
     view.refresh_spread_warning()
     assert "52 µm (suspect)" in view.head.toolTip()
-    w.tabs.setCurrentWidget(w.register_settings.page)
-    settings = w.register_settings
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
+    settings = w.register_panes.register_settings
     control = settings.editors["v", "review_suspect_mad_um"]
     assert control.value() == 40
     control.setValue(60)
-    assert load_settings(w.project_root).rules.review_suspect_mad_um == 40
+    assert load_settings(w.project_state.view.root).rules.review_suspect_mad_um == 40
     messages = []
     w.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=30_000)
     assert any("new spread threshold" in message for message in messages), messages
-    assert load_settings(w.project_root).rules.review_suspect_mad_um == 60
+    assert load_settings(w.project_state.view.root).rules.review_suspect_mad_um == 60
     assert "suspect" not in view.head.toolTip()
 
 

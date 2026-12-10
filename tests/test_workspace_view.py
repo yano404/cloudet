@@ -18,7 +18,7 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
 
     monkeypatch.setattr(render_surface, "create_render_view", unavailable)
     window = NewWindow(_photo_project(tmp_path))
-    review = window.face_review.review
+    review = window.register_panes.face_review.review
     assert review.zoom is None
     assert review.proj_plot is not None
     assert any("3D view not available: render context unavailable" in label.text()

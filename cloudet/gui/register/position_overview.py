@@ -20,7 +20,7 @@ class PositionOverview:
 
     def read_visibility(self):
         """Read the window preference for the open project's positions."""
-        root = self.window.project_root.resolve()
+        root = self.window.project_state.view.root.resolve()
         project = sha256(bytes(root)).hexdigest()
         self._preference_key = f"position-overview/{project}/hidden"
         self._hidden = set(self.window.dockset.settings().value(self._preference_key, [], type=list))
@@ -43,7 +43,7 @@ class PositionOverview:
         """Display the included scans and observations in the solution frame."""
         view = self.window.placed_view
         matrices = view.registered()
-        scans = self.window.scans
+        scans = self.window.project_state.view.scans
         colours = {}
         points = []
         omitted = Counter()

@@ -178,7 +178,7 @@ class MarkSettings:
         current = self.applied_settings
         after = replace(current, detection=replace(current.detection, **detection),
                         view=replace(current.view, **view), markers=replace(current.markers, **markers))
-        saved = save_settings_changes(host.outer.project_root or host.state.project_dir, current, after,
+        saved = save_settings_changes(host.outer.project_state.view.root or host.state.project_dir, current, after,
                                       warn=lambda msg: host.outer.status(msg, workspace="mark"),
                                      sections=("detection", "view", "markers"))
         summary = yield from self._apply_display_effects(saved)

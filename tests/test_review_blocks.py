@@ -33,18 +33,18 @@ def test_overlap_failure_reenables_compute(root, qtbot, monkeypatch, ui_errors):
 
     with open_window(qtbot, root) as window:
         window.raise_errors = False
-        tab(window.tabs, "Positions")
+        tab(window.register_panes.tabs, "Positions")
         with monkeypatch.context() as faults:
             faults.setattr(overlaps, "compute_edges", fail)
-            window.scans_tab.compute_btn.click()
-            qtbot.waitUntil(window.scans_tab.compute_btn.isEnabled)
+            window.register_panes.scans_tab.compute_btn.click()
+            qtbot.waitUntil(window.register_panes.scans_tab.compute_btn.isEnabled)
         ui_errors.expect("overlaps", TypeError)
         assert window.errors == ["overlaps not computed: cannot prepare overlap"]
         window.errors.clear()
         for box in window.findChildren(QMessageBox):
             box.close()
-        window.scans_tab.compute_btn.click()
-        qtbot.waitUntil(window.scans_tab.compute_btn.isEnabled, timeout=120_000)
+        window.register_panes.scans_tab.compute_btn.click()
+        qtbot.waitUntil(window.register_panes.scans_tab.compute_btn.isEnabled, timeout=120_000)
         assert overlaps.load_edges(root).records
 
 
@@ -72,8 +72,8 @@ def test_closing_stops_the_pending_block_build(root, qtbot, monkeypatch):
     monkeypatch.setattr(block_cache, "build_blocks", block_first)
     monkeypatch.setattr(Job, "stop", stop_and_release)
     with open_window(qtbot, root) as window:
-        tab(window.tabs, "Positions")
-        window.scans_tab.compute_btn.click()
+        tab(window.register_panes.tabs, "Positions")
+        window.register_panes.scans_tab.compute_btn.click()
         try:
             qtbot.waitUntil(started.is_set, timeout=120_000)
         except Exception:

@@ -46,7 +46,7 @@ class ScanImport:
         sid, ok = QInputDialog.getItem(self.win, "Import project", "into scan:", ids, start, False)
         if not ok:
             return
-        src = QFileDialog.getExistingDirectory(self.win, f"Single-scan project for {sid}", str(self.win.outer.project_root))
+        src = QFileDialog.getExistingDirectory(self.win, f"Single-scan project for {sid}", str(self.win.outer.project_state.view.root))
         if not src:
             return
         self._import_into(sid, Path(src))
@@ -55,10 +55,10 @@ class ScanImport:
         if sid == self.win.state.open_scan and len(self.win.state.full_points):
             n = len(self.win.state.full_points)
         else:
-            n = read_ply_count(resolve_cloud_path(self.win.outer.project_root, self.win.outer.scans.get(sid)))
+            n = read_ply_count(resolve_cloud_path(self.win.outer.project_state.view.root, self.win.outer.project_state.view.scans.get(sid)))
         if self.win.outer.project_state.mark.groups(sid) or self.win.outer.project_state.mark.is_dirty(sid):
             raise FileExistsError(f"{sid} already has groups open; import into a scan without groups")
-        dest = import_single_project(self.win.outer.project_root, sid, src, expected_n_points=n)
+        dest = import_single_project(self.win.outer.project_state.view.root, sid, src, expected_n_points=n)
         if self.win.outer.project_state.mark.is_loaded(sid):
             self.win.outer.project_state.mark.discard(sid)  # read the imported groups
         self.win.stickers.refresh_marker_rows(reload_disk=True)
@@ -67,8 +67,8 @@ class ScanImport:
     def open_startup_cloud(self, path: Path) -> None:
         """Open the given point cloud, adding it to this project when necessary."""
         target = path.resolve()
-        for scan in self.win.outer.scans:
-            if resolve_cloud_path(self.win.outer.project_root, scan).resolve() == target:
+        for scan in self.win.outer.project_state.view.scans:
+            if resolve_cloud_path(self.win.outer.project_state.view.root, scan).resolve() == target:
                 self.scans.switch_scan(scan.id)
                 return
         if not target.is_file():
@@ -77,13 +77,13 @@ class ScanImport:
 
     def add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
-            self.win, "Add scans: point clouds", str(self.win.outer.project_root), "Point clouds (*.ply);;All files (*)"
+            self.win, "Add scans: point clouds", str(self.win.outer.project_state.view.root), "Point clouds (*.ply);;All files (*)"
         )
         if files:
             self.add_clouds([Path(f) for f in files])
 
     def add_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self.win, "Add scans: folder of PLY files", str(self.win.outer.project_root))
+        folder = QFileDialog.getExistingDirectory(self.win, "Add scans: folder of PLY files", str(self.win.outer.project_state.view.root))
         if not folder:
             return
         files = ply_files_in(folder)
@@ -93,7 +93,7 @@ class ScanImport:
 
     def add_clouds(self, files: list[Path], *, confirm: bool = True) -> list[str]:
         """Add ``files`` as scans; open the first one when no scan is open. Returns the new ids."""
-        proposed = propose_scans(self.win.outer.project_root, files, self.win.outer.scans)
+        proposed = propose_scans(self.win.outer.project_state.view.root, files, self.win.outer.project_state.view.scans)
         if not proposed:
             self.win.outer.status("those clouds are already scans of this project", workspace="mark")
             return []
@@ -101,7 +101,7 @@ class ScanImport:
             proposed = self._edit_scans(proposed)
             if not proposed:
                 return []
-        self.win.outer.reload_registration(scans=add_scans(self.win.outer.project_root, proposed))
+        self.win.outer.files.reload_registration(scans=add_scans(self.win.outer.project_state.view.root, proposed))
         self.win.state.old_single_project = False  # it is a multi-scan project now (the user added scans)
         self.sync_actions()
         self.win.stickers.refresh_marker_rows(reload_disk=True)
@@ -146,7 +146,7 @@ class ScanImport:
         while dlg.exec() == QDialog.Accepted:
             try:
                 edited = [replace(s, id=table.item(i, 0).text().strip()) for i, s in enumerate(proposed)]
-                ScanSet(list(self.win.outer.scans.scans) + edited)
+                ScanSet(list(self.win.outer.project_state.view.scans.scans) + edited)
                 return edited
             except ValueError as e:
                 QMessageBox.warning(self.win, "Add scans", str(e))

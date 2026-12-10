@@ -36,7 +36,7 @@ class PrecheckView(QWidget):
         from cloudet.register.precheck import changes
 
         t = self.table
-        moved = changes(self.win.precheck_before, pc)
+        moved = changes(self.win.registration.precheck_before, pc)
         positions = any(r.position for r in pc.scans)
         t.horizontalHeaderItem(0).setText("device position" if positions else "scan")
         rows = [((f"{r.position} · {', '.join(r.members)}" if r.position else r.scan),

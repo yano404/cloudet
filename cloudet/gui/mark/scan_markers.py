@@ -85,7 +85,7 @@ class ScanMarkers:
         markers empty; the project still opens and the queries never raise."""
         self._markers, self.error = None, None
         try:
-            self._markers = load_markers(self.win.outer.project_root)
+            self._markers = load_markers(self.win.outer.project_state.view.root)
         except ValueError as e:
             self.error = str(e)
             self.win.outer.status(f"error: markers.json cannot be read: {e}", workspace="mark")

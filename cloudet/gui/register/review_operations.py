@@ -63,13 +63,13 @@ class ReviewOperations:
             self.positions.highlight(index)
         request = self._prepare(look, index, placement, face)
         if request is None:
-            self.window.review_left_behind()
+            self.window.register_panes.review_left_behind()
         else:
             self._start(request, self._show_selected)
 
     def refresh_displayed(self):
         """Recalculate the displayed face without changing the active dock."""
-        view = self.window.face_review
+        view = self.window.register_panes.face_review
         face = self._face(view.look, view.face_index)
         request = self._prepare(view.look, view.face_index, view.placement, face)
         if request is not None:
@@ -84,20 +84,20 @@ class ReviewOperations:
 
     def _prepare(self, look, index, placement, face):
         window = self.window
-        root = Path(window.project_root)
+        root = Path(window.project_state.view.root)
         window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind))
         if face.kind == "curved":
             window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)")
             return None
-        missing = [scan for scan in (look.source, look.target) if scan not in window.transforms]
+        missing = [scan for scan in (look.source, look.target) if scan not in window.project_state.view.transforms]
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
-        return ReviewRequest(root, look, index, placement, window.registration_doc,
-                             window.run_name(), window.settings.rules, not window.read_only)
+        return ReviewRequest(root, look, index, placement, window.project_state.view.registration,
+                             window.files.run_name(), window.project_state.view.settings.rules, not window.files.read_only)
 
     def _start(self, request, show):
         window = self.window
-        view = window.face_review
+        view = window.register_panes.face_review
         pose_id = None if request.registration is None else request.registration.get("adjustment_id")
         inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
 
@@ -108,10 +108,10 @@ class ReviewOperations:
         view.begin_calculation(request, request.placement)
         window.job_queue.submit("review", request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request),
-                         current=lambda: window.settings.rules == request.rules)
+                         current=lambda: window.project_state.view.settings.rules == request.rules)
 
     def _present(self, request, result, look, current):
-        view = self.window.face_review
+        view = self.window.register_panes.face_review
         face, gaps, to_world = result
         view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world)
         view.mark_current(current)
@@ -127,9 +127,9 @@ class ReviewOperations:
 
     def _show_refreshed(self, request, result, notice):
         window = self.window
-        view = window.face_review
+        view = window.register_panes.face_review
         if (view.look is not request.look or (view.face_index, view.placement) != (request.index, request.placement)
-                or Path(window.project_root) != request.root or window.run_name() != request.solution):
+                or Path(window.project_state.view.root) != request.root or window.files.run_name() != request.solution):
             return
         current = view.current and self.positions.is_current(request.look)
         self._present(request, result, self.positions.look_result if current else request.look, current)

@@ -141,7 +141,7 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     assert host.uv_dock.isFloating() and host.uv_dock.isVisible()
     assert win.close()
 
-    again = NewWindow(win.project_root)
+    again = NewWindow(win.project_state.view.root)
     again.show()
     again.set_workspace("mark")
     qtbot.waitUntil(again.mark_page.uv_dock.isFloating)
@@ -216,20 +216,20 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
     win.set_workspace("register")
     assert prompts == ["Save Mark changes before leaving?"] * 3
     assert not host.scans_panel.has_dirty_groups()
-    markers = load_markers(win.project_root)
+    markers = load_markers(win.project_state.view.root)
     assert any(o.marker == "SAVED_MARK" and o.kind == "sticker" for o in markers.observations)
-    win.table.set_kind("sticker")
-    assert any("SAVED_MARK" in win.table.table.item(row, 3).text() for row in range(win.table.table.rowCount()))
+    win.register_panes.table.set_kind("sticker")
+    assert any("SAVED_MARK" in win.register_panes.table.table.item(row, 3).text() for row in range(win.register_panes.table.table.rowCount()))
 
-    save_markers(win.project_root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
-    transform_file = win.project_root / "registration" / "transforms.json"
+    save_markers(win.project_state.view.root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
+    transform_file = win.project_state.view.root / "registration" / "transforms.json"
     solution = read_project_json(transform_file)
     solution["created"] = "2026-12-03T03:00:00+00:00"
     transform_file.write_text(json.dumps(solution))
     win.set_workspace("mark")
     table = host.stickers.table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
-    assert host.outer.registration_doc["created"] == solution["created"]
+    assert host.outer.project_state.view.registration["created"] == solution["created"]
 
 
 def _saved_sticker(win):
@@ -241,7 +241,7 @@ def _saved_sticker(win):
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
     gid = host.outer.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
     host.stickers.save_all_scans()
-    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
     return gid
 
 
@@ -276,7 +276,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     assert win.workspace == "mark" and stickers.export_pending and not host.scans_panel.has_dirty_groups()
     assert "Sticker export still pending" in win.errors[-1]
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
-    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
     for box in win.findChildren(QMessageBox):
         box.close()
 
@@ -287,7 +287,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     assert len(prompts) == (2 if retry_from == "workspace" else 1)
     if retry_from == "workspace":
         assert prompts[-1].startswith("Sticker export is still pending")
-    assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
 
 
 def _close_without_retry(win):
@@ -310,8 +310,8 @@ def mark_export_window(mark_window):
 def _assert_deleted_sticker_is_out_of_register(win):
     from cloudet.register.adjustment_inputs import adjustment_inputs
 
-    assert win.settings.registration.use_stickers
-    inputs = adjustment_inputs(win.project_root, win.settings.registration)
+    assert win.project_state.view.settings.registration.use_stickers
+    inputs = adjustment_inputs(win.project_state.view.root, win.project_state.view.settings.registration)
     assert inputs.markers is not None
     assert all(o.marker != "SAVED_MARK" for o in inputs.markers.observations)
     assert any(o.marker == "T1" for o in inputs.markers.observations)
@@ -344,7 +344,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     assert win.workspace == "mark"
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert broken_indices.read_bytes() == damaged
-    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
 
     for box in win.findChildren(QMessageBox):
         box.close()
@@ -383,17 +383,17 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         with pytest.raises(UserError, match="Sticker export still pending"):
             host.stickers.save_all_scans()
         assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
-        assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+        assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
         _close_without_retry(win)
 
     started = []
     monkeypatch.setattr(JobQueue, "submit", lambda _queue, name, _fn, _done, **_inputs: started.append(name))
-    reopened = NewWindow(win.project_root)
+    reopened = NewWindow(win.project_state.view.root)
     monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
     try:
         assert reopened.workspace == "register"
-        reopened.guard(reopened.run_precheck)
-        reopened.guard(reopened.adjust)
+        reopened.guard(reopened.registration.run_precheck)
+        reopened.guard(reopened.registration.adjust)
         assert not {"precheck", "adjust"}.intersection(started)
         messages = " ".join([*reopened.errors, reopened.statusBar().currentMessage()]).lower()
         assert "sticker" in messages and "export" in messages
@@ -408,7 +408,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         assert reopened.workspace == "register"
         _assert_deleted_sticker_is_out_of_register(reopened)
 
-        reopened.run_precheck()
+        reopened.registration.run_precheck()
         assert "precheck" in started
     finally:
         _close_without_retry(reopened)
@@ -436,7 +436,7 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
 
     assert not host.edits.groups and not host.scans_panel.has_dirty_groups()
     assert load_group_doc(host.state.project_dir, gid) is None
-    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
     assert host.save_all_btn.isEnabled()
     host.save_all_btn.click()
     win.set_workspace("register")
@@ -461,7 +461,7 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     assert win.close()
     assert win.closed and not host.scans_panel.has_dirty_groups()
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
-    assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
+    assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
 
 
 def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
@@ -509,7 +509,7 @@ def test_entering_mark_reads_the_saved_registration_once(mark_window, monkeypatc
     monkeypatch.setattr(registration_files, "load_registration", track_read)
     window.set_workspace("mark")
 
-    assert window_reads == [window.project_root]
+    assert window_reads == [window.project_state.view.root]
 
 
 def test_switching_workspaces_keeps_the_native_view(mark_window):

@@ -45,7 +45,7 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
                   if item.text() == "New Project")
     button.click()
 
-    assert windows.current.project_root == folder.resolve()
+    assert windows.current.project_state.view.root == folder.resolve()
     assert load_scans(folder) is not None and not load_scans(folder).scans
 
 
@@ -74,7 +74,7 @@ def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
                   if item.text() == "Open Project")
     button.click()
 
-    assert windows.current.project_root == folder.resolve()
+    assert windows.current.project_state.view.root == folder.resolve()
 
 
 def test_refuses_a_directory_without_a_scan_catalog(windows, tmp_path, monkeypatch):
@@ -121,7 +121,7 @@ def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, mon
 
     assert questions == ["Save Mark changes before closing?"]
     assert windows.current is window
-    assert window.project_root == tmp_path / "working"
+    assert window.project_state.view.root == tmp_path / "working"
     mark = window.mark_page
     assert mark.edits.get_group(group) is not None and mark.scans_panel.has_dirty_groups()
 
@@ -183,7 +183,7 @@ def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypat
     try:
         qtbot.waitUntil(entered.is_set)
         choose(windows, target, monkeypatch, "Open Project…")
-        assert windows.current.project_root == target
+        assert windows.current.project_state.view.root == target
         assert completed.is_set() and not list(first.glob(".cloudet-open-*.json"))
     finally:
         stopped.set()

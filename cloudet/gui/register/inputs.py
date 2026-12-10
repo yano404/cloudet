@@ -20,31 +20,31 @@ class Inputs:
 
     @property
     def root(self) -> Path:
-        return Path(self.win.project_root)
+        return Path(self.win.project_state.view.root)
 
     def params(self):
-        return self.win.settings.registration
+        return self.win.project_state.view.settings.registration
 
     def scan_ids(self) -> list[str]:
         from cloudet.data.scans import known_scan_ids
 
-        return known_scan_ids(self.win.scans)
+        return known_scan_ids(self.win.project_state.view.scans)
 
     # ------------------------------------------------------------------ the table (R1b)
 
     def edit_table(self, kind: str = "cones", key: tuple | None = None) -> None:
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.gui.register.table_dialog import TableDialog
 
-        self.win.refresh_from_disk()
+        self.win.files.refresh_from_disk()
         dlg = TableDialog(self.win, self, kind)
         if key is not None:
             dlg.select(key)
         self.win.run_dialog(dlg)
-        self.win.inputs_changed()
+        self.win.files.inputs_changed()
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.data.photo_edits import apply_rows, save_point_table
 
         pts, edits = apply_rows(base, rows, points)
@@ -56,7 +56,7 @@ class Inputs:
                 f"{path.name}" + self._match_note())
 
     def save_cones(self, state, world, rows, parsed) -> str:
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.register.reference_points import apply_rows, save_reference_points
         from cloudet.data.references import References
 
@@ -76,7 +76,7 @@ class Inputs:
     # ------------------------------------------------------------------ Import… (cones)
 
     def import_cones(self) -> None:
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.data.cone_sources import is_polyworks_cones
 
         paths = [Path(p) for p in self.win.ask_open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
@@ -90,11 +90,11 @@ class Inputs:
             raise UserError("Choose PolyWorks position exports together, or choose one reference table.")
 
     def import_polyworks(self, paths) -> None:
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.gui.register.cone_import_dialog import PolyWorksDialog
         from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
 
-        self.win.refresh_from_disk()
+        self.win.files.refresh_from_disk()
         try:
             preview = preview_polyworks(self.root, paths)
             dlg = PolyWorksDialog(self.win, preview.proposals, preview.scans)
@@ -103,14 +103,14 @@ class Inputs:
             save_polyworks_import(self.root, preview, dlg.mappings(), dlg.plan.observations)
         except (OSError, ValueError) as error:
             raise UserError(str(error)) from error
-        self.win.inputs_changed()
+        self.win.files.inputs_changed()
         self.win.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
                         (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""))
 
     def import_cones_text(self, text: str, name: str) -> None:
         """Import… of a file (R1): what it holds said first; probe values replace those of the same scan and ID (the
         others kept), world positions are set (used as none); rows with an error are not taken (said, line by line)."""
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.register.reference_points import (
             apply_rows,
             check_rows,
@@ -122,7 +122,7 @@ class Inputs:
         from cloudet.data.references import RefPoint, References, import_table
         from cloudet.gui.common.long_message import LongMessage
 
-        self.win.refresh_from_disk()
+        self.win.files.refresh_from_disk()
         st = load_reference_points(self.root)
         scans = self.scan_ids()
         rows, per_scan = parse_rows(text, source="file")
@@ -159,12 +159,12 @@ class Inputs:
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.win.status(f"reference points imported from {name} into {mpath.name}")
-        self.win.inputs_changed()
+        self.win.files.inputs_changed()
 
     # ------------------------------------------------------------------ Read file… (photogrammetry, R1a)
 
     def read_photogrammetry(self) -> None:
-        self.win.require_editable()
+        self.win.files.require_editable()
         path = self.win.ask_open_file("Read photogrammetry", "Tables (*.csv *.tsv *.txt);;All (*)")
         if path:
             self.read_photogrammetry_file(path)
@@ -173,7 +173,7 @@ class Inputs:
         """The vendor's CSV read and checked as ``cloudet photogrammetry <project> import`` does (its format and a
         name twice refuse the file; the count, σ and duplicate coordinates are reported),
         then written as that command writes it: the same registration/photogrammetry.json."""
-        self.win.require_editable()
+        self.win.files.require_editable()
         from cloudet.data.photo_edits import file_digest, read_points_text
         from cloudet.data.photogrammetry import describe_photogrammetry
         from cloudet.data.files import capture_reads, read_bytes
@@ -183,7 +183,7 @@ class Inputs:
 
         path = Path(path)
         self.win.status_now(f"Reading photogrammetry from {path.name} …")
-        self.win.refresh_from_disk(precheck=False)
+        self.win.files.refresh_from_disk(precheck=False)
         params = self.params()
         try:
             with capture_reads() as records:
@@ -211,7 +211,7 @@ class Inputs:
         out = save_photogrammetry(self.root, PhotoSet(points), inputs=record_inputs(self.root, records))
         self.win.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note())
-        self.win.inputs_changed()
+        self.win.files.inputs_changed()
 
 
 def load_point_edits_safe(root) -> list:

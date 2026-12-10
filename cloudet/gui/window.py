@@ -12,7 +12,6 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow
 
-from cloudet.data.presence import ProjectPresence
 from cloudet.data.project_state import ProjectState
 from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceLayout, WorkspaceNavigation,
@@ -33,7 +32,7 @@ from cloudet.gui.register.panes import RegisterPanes
 
 __all__ = ["NewWindow", "run"]
 
-class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QMainWindow):
+class NewWindow(QMainWindow):
     # Side length in Qt pixels of the placed view's orientation marker.
     SCAN_AXES_SIZE = 120
 
@@ -47,15 +46,16 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.workspace = "register"
         self.mark_page = None
-        self.name_rules_dialog = None
         self.actions = WindowActions(self, self.status, lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
-        self._project_presence = ProjectPresence()
-        self.initialize_registration()
+        self.files = ProjectFiles(self)
+        self.name_rules = NameRules(self)
+        self.registration = RegistrationCommands(self)
+        self.register_panes = RegisterPanes(self)
         self.job_queue = JobQueue(
             self, self.project_state, deliver=partial(self.guard, completing=True),
-            closed=lambda: self.closed, changed=lambda: self.summary.sync_buttons(),
+            closed=lambda: self.closed, changed=lambda: self.register_panes.summary.sync_buttons(),
             on_input_blocked=self._show_busy,
         )
         self.setWindowTitle("cloudet (new window)")
@@ -77,7 +77,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.pages.addWidget(self.other_page)
         self.setCentralWidget(self.pages)
         self.dockset = DockSet(self)
-        self._build_register()
+        self.register_panes.build()
         self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
@@ -87,13 +87,28 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.status_line.show("Ready")
         self._layout_ready = False
         try:
-            self.open_project(project_dir)
+            self._open_project(project_dir)
             self.layout_states.initialize(self.workspace, captured=register_layout)
             self._layout_ready = True
             self.set_workspace(self.workspace)
         except Exception:
             self.finish_project_close(keep_layout=False)
             raise
+
+    def _open_project(self, project_dir):
+        if not self.files.open_project(project_dir):
+            self.ws_buttons["mark"].setEnabled(False)
+            self.rules_action.setEnabled(False)
+            return
+        editable = not self.files.read_only
+        self.ws_buttons["mark"].setEnabled(editable)
+        self.rules_action.setEnabled(editable)
+        if self.workspace == "mark" and not editable:
+            self.workspace = "register"
+        self.setWindowTitle(f"cloudet (new window) - {self.project_state.view.root.name}")
+        self.placed_view.clear_project()
+        self.set_workspace(self.workspace)
+        self.register_panes.on_tab()
 
     def _assemble_viewport(self):
         placed = ViewPresentation(show_caption=True, axes_options={"interactive": False, "label_size": (0.32, 0.14)},
@@ -104,7 +119,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.placed_view = PlacedScans(
             self.view3d, self.project_state, self.job_queue,
             is_visible=lambda: self.view_sessions.active is placed,
-            can_cache=lambda: not self.read_only, status=self.status, status_now=self.status_now,
+            can_cache=lambda: not self.files.read_only, status=self.status, status_now=self.status_now,
         )
         self.mark_view = MarkScene(self.view3d, self.view_sessions)
         self._presentations = {"register": placed, "mark": self.mark_view.presentation}
@@ -136,7 +151,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.project_actions = add_project_actions(self.project_menu, self.projects.choose)
         self.project_menu.addSeparator()
         self.rules_action = self.project_menu.addAction("Name rules…")
-        self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
+        self.rules_action.triggered.connect(lambda: self.guard(self.name_rules.edit))
         self.mark_project_actions = ()
         self.view_controls = ViewMenu(self, self.dockset, self.MENU_TITLES, lambda: self.guard(self.reset_layout))
         self.view_menu, self.menu_actions = self.view_controls.menu, self.view_controls.actions
@@ -161,7 +176,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.ws_buttons[workspace].setChecked(True)
 
     def _may_enter_workspace(self, workspace):
-        return workspace != "mark" or not self.read_only
+        return workspace != "mark" or not self.files.read_only
 
     def _leave_workspace(self, workspace):
         if workspace == "mark" and self.mark_page is not None:
@@ -189,7 +204,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             return
         if changed:
             self.layout_states.enter("register")
-            self.on_tab()
+            self.register_panes.on_tab()
 
     def _enter_mark(self, *, changed):
         self.dockset.show_workspace("mark")
@@ -201,7 +216,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.pages.setCurrentWidget(self.other_page)
         self.other_page.setText("Measure is not available in the window yet.")
         if changed:
-            self.reload_registration()
+            self.files.reload_registration()
 
     def _update_workspace_menu(self, workspace):
         self.view_controls.select(workspace)
@@ -211,7 +226,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
     def _show_mark(self, changed: bool) -> None:
         first = self.mark_page is None
         if first or changed:
-            self.refresh_from_disk(precheck=False)
+            self.files.refresh_from_disk(precheck=False)
         if first:
             self._build_mark_page()
         host = self.mark_page
@@ -244,12 +259,20 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.mark_path.setText(f"Mark · scans/{sid}/ · registration/markers.json")
 
     def _project_changed(self, fields) -> None:
-        if self.workspace != "mark" or self.mark_page is None:
-            return
-        if "mark" in fields:
+        if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
             self._show_mark_path()
         if "registration" in fields:
-            self.mark_page.stickers.fill_rows()
+            self._show_registration()
+
+    def _show_registration(self):
+        from cloudet.register.adjustment_inputs import reference_text
+
+        doc = self.project_state.view.registration
+        self.run_label.setText(f"Solution: <b>{self.files.run_name()}</b>")
+        frame = reference_text(doc) if doc else "—"
+        self.run_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
+        self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
+                                 f"  frame: {frame}")
 
     def status(self, msg: str, timeout: int = 0, *, workspace="register", owner=None, after=None) -> None:
         """Show a workspace's message while it is the active page."""
@@ -299,13 +322,13 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         """A file to read ("" when none is chosen); tests answer it."""
         from PySide6.QtWidgets import QFileDialog
 
-        path, _ = QFileDialog.getOpenFileName(self, title, str(self.project_root or ""), filters)
+        path, _ = QFileDialog.getOpenFileName(self, title, str(self.project_state.view.root or ""), filters)
         return path
 
     def ask_open_files(self, title: str, filters: str) -> list[str]:
         from PySide6.QtWidgets import QFileDialog
 
-        paths, _ = QFileDialog.getOpenFileNames(self, title, str(self.project_root or ""), filters)
+        paths, _ = QFileDialog.getOpenFileNames(self, title, str(self.project_state.view.root or ""), filters)
         return paths
 
     def run_dialog(self, dlg) -> int:
@@ -343,22 +366,17 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             return
         if keep_layout and self._layout_ready and self.dockset.names_of(self.workspace):
             self.dockset.save(self.workspace)
-        if self.name_rules_dialog is not None:
-            self.name_rules_dialog.reject()
+        self.name_rules.close()
         self.closed = True
         self.keys.select(None)
         if self.mark_page is not None:
             self.mark_page.finish_background()
         self.job_queue.close()
-        self.face_review.review.close()
+        self.register_panes.face_review.review.close()
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()
         self.dockset.close_floating()
-        self.release_presence()
-
-    def release_presence(self):
-        """Release this window's record of the open project."""
-        self._project_presence.close()
+        self.files.presence.close()
 
 
 def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
@@ -373,5 +391,5 @@ def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
     try:
         return app.exec()
     finally:
-        if projects.current.project_root is not None:
-            projects.current.release_presence()
+        if projects.current.project_state.view.root is not None:
+            projects.current.files.presence.close()

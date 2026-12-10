@@ -37,8 +37,8 @@ def choose_text(monkeypatch, window, value):
 
 def choose_row(window, page, key):
     """Activate a Browser tab and select the row for an input."""
-    tree = {"Objects": window.objects_tab.tree, "Positions": window.scans_tab.tree}[page]
-    tab(window.tabs, page)
+    tree = {"Objects": window.register_panes.objects_tab.tree, "Positions": window.register_panes.scans_tab.tree}[page]
+    tab(window.register_panes.tabs, page)
     item = tree_row(tree, key)
     tree.setCurrentItem(item)
     return item
@@ -50,16 +50,16 @@ def test_object_tree_places_assigned_point_under_face(objects_window):
     item = choose_row(window, "Objects", ("photo", "P1", None))
     assert item.parent().text(0) == "Front"
     assert item.parent().parent().text(0) == "Frame"
-    assert "PHOTOGRAMMETRY POINT" in window.card.text()
-    assert "on Front" in window.card.text()
+    assert "PHOTOGRAMMETRY POINT" in window.register_panes.card.text()
+    assert "on Front" in window.register_panes.card.text()
 
 
 def test_creates_first_object_without_preexisting_objects(register, monkeypatch):
     """RG-002: New object can create the first object in a project."""
-    assert load_objects(register.project_root) is None
+    assert load_objects(register.project_state.view.root) is None
     choose_text(monkeypatch, register, "Stand")
-    button(tab(register.tabs, "Objects"), "New object…").click()
-    assert load_objects(register.project_root).object("Stand").name == "Stand"
+    button(tab(register.register_panes.tabs, "Objects"), "New object…").click()
+    assert load_objects(register.project_state.view.root).object("Stand").name == "Stand"
 
 
 def test_rename_preserves_object_id(objects_window, monkeypatch):
@@ -68,7 +68,7 @@ def test_rename_preserves_object_id(objects_window, monkeypatch):
     choose_row(window, "Objects", ("object", "frame"))
     choose_text(monkeypatch, window, "Rack")
     button(window, "Rename…").click()
-    assert load_objects(window.project_root).object("frame").name == "Rack"
+    assert load_objects(window.project_state.view.root).object("frame").name == "Rack"
 
 
 def test_moves_existing_face_to_the_chosen_object(objects_window, monkeypatch):
@@ -77,7 +77,7 @@ def test_moves_existing_face_to_the_chosen_object(objects_window, monkeypatch):
     choose_row(window, "Objects", ("face", "front"))
     choose_text(monkeypatch, window, "Rail")
     button(window, "Move to object…").click()
-    saved = load_objects(window.project_root)
+    saved = load_objects(window.project_state.view.root)
     assert saved.owner("front").id == "rail"
     assert saved.face("front").photo == ("P1",)
 
@@ -90,7 +90,7 @@ def test_moves_points_selected_in_the_viewport(qtbot, objects_window, monkeypatc
     plotter = window.view3d.plotter
     for name, point in (("P2", (200., 80., 30.)), ("P3", (120., 30., 60.))):
         QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, point))
-        wait_for_result(qtbot, lambda: name in window.objects_tab.photo_pick)
+        wait_for_result(qtbot, lambda: name in window.register_panes.objects_tab.photo_pick)
 
     def destination(dialog):
         assert set(dialog.selected()) == {"P2", "P3"}
@@ -99,8 +99,8 @@ def test_moves_points_selected_in_the_viewport(qtbot, objects_window, monkeypatc
         return QDialog.Accepted
 
     monkeypatch.setattr(window, "run_dialog", destination)
-    window.objects_tab.move_selected_photo()
-    assert set(load_objects(window.project_root).face("side").photo) == {"P2", "P3"}
+    window.register_panes.objects_tab.move_selected_photo()
+    assert set(load_objects(window.project_state.view.root).face("side").photo) == {"P2", "P3"}
 
 
 def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
@@ -118,15 +118,15 @@ def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
         return QDialog.Accepted
 
     monkeypatch.setattr(window, "run_dialog", choose_face)
-    button(tab(window.tabs, "Objects"), "Mark faces…").click()
-    assert assign_mark_faces(load_objects(window.project_root), marks).given == {marks[0].key: "front"}
+    button(tab(window.register_panes.tabs, "Objects"), "Mark faces…").click()
+    assert assign_mark_faces(load_objects(window.project_state.view.root), marks).given == {marks[0].key: "front"}
 
 
 def test_position_selection_filters_cones_for_fixed_scan(register):
     """RG-019: Selecting a position with a fixed scan shows its inputs."""
     choose_row(register, "Positions", ("position", "datum"))
-    assert register.register_right.currentWidget() is register.scans_tab.position_card
-    assert register.table.position_caption.text() == "filtered: Datum"
+    assert register.register_panes.register_right.currentWidget() is register.register_panes.scans_tab.position_card
+    assert register.register_panes.table.position_caption.text() == "filtered: Datum"
     assert register.placed_view.scans_shown == ("a",)
     assert {point.symbol for point in register.placed_view.content.points} == {"cross"}
 
@@ -152,8 +152,8 @@ def test_same_named_cones_keep_both_positions(root, qtbot, page, selection, labe
 def test_new_position_is_saved_with_an_id(register, monkeypatch):
     """RG-022: New position records the chosen name with a durable ID."""
     choose_text(monkeypatch, register, "Other stand")
-    button(tab(register.tabs, "Positions"), "New position…").click()
-    position, = (item for item in load_scans(register.project_root).positions if item.name == "Other stand")
+    button(tab(register.register_panes.tabs, "Positions"), "New position…").click()
+    position, = (item for item in load_scans(register.project_state.view.root).positions if item.name == "Other stand")
     assert position.id
     assert position.history
 
@@ -162,8 +162,8 @@ def test_move_to_position_reassigns_the_selected_scan(register, monkeypatch):
     """RG-023: Move to position updates the selected scan's position ID."""
     choose_row(register, "Positions", ("scan", "b"))
     choose_text(monkeypatch, register, "Datum (datum)")
-    register.scans_tab.move_button.click()
-    assert load_scans(register.project_root).get("b").position_id == "datum"
+    register.register_panes.scans_tab.move_button.click()
+    assert load_scans(register.project_state.view.root).get("b").position_id == "datum"
 
 
 def test_change_scans_replaces_position_membership(register, monkeypatch):
@@ -178,8 +178,8 @@ def test_change_scans_replaces_position_membership(register, monkeypatch):
         return QDialog.Accepted
 
     monkeypatch.setattr(register, "run_dialog", choose_members)
-    register.scans_tab.change_scans("datum")
-    scans = load_scans(register.project_root)
+    register.register_panes.scans_tab.change_scans("datum")
+    scans = load_scans(register.project_state.view.root)
     assert not scans.get("a").position_id
     assert scans.get("b").position_id == "datum"
 
@@ -191,17 +191,17 @@ def test_compute_overlaps_stores_the_current_icp_conditions(qtbot, root):
                      min_inliers=400, icp_block_mm=50.0)
     save_settings(root, replace(settings, registration=params))
     with open_window(qtbot, root) as window:
-        tab(window.tabs, "Positions")
-        window.scans_tab.compute_btn.click()
+        tab(window.register_panes.tabs, "Positions")
+        window.register_panes.scans_tab.compute_btn.click()
         assert "Computing the overlaps" in window.statusBar().currentMessage()
-        wait_for_result(qtbot, lambda: window.scans_tab.worker is None and not window.job_queue.active)
+        wait_for_result(qtbot, lambda: window.register_panes.scans_tab.worker is None and not window.job_queue.active)
         assert read_index(root)["params"] == edge_key(params)
         assert load_edges(root, required_for=params).records
 
 
 def test_observation_filter_preserves_sortable_cone_rows(register):
     """RG-035: The Cones filter shows only cones and their targets can be sorted."""
-    table = register.table
+    table = register.register_panes.table
     table.filter_buttons["cone"].click()
     target = headers(table.table).index("target · component")
     table.table.sortItems(target, Qt.DescendingOrder)
@@ -213,7 +213,7 @@ def test_observation_filter_preserves_sortable_cone_rows(register):
 
 def test_cone_lists_scan_separately_from_position(register):
     """RG-036: Cone rows distinguish the scan from the position name."""
-    panel = register.table
+    panel = register.register_panes.table
     panel.filter_buttons["cone"].click()
     columns = headers(panel.table)
     rows = table_rows(panel.table)
@@ -225,7 +225,7 @@ def test_cone_lists_scan_separately_from_position(register):
 def test_rule_editor_can_add_a_face_to_a_selected_object(register):
     """RG-064: Adding a face in Name rules puts it under the selected object rule."""
     register.rules_action.trigger()
-    dialog = register.name_rules_dialog
+    dialog = register.name_rules.dialog
     button(dialog, "Add object").click()
     owner = dialog.tree.currentItem()
     owner.setText(0, "Rack")

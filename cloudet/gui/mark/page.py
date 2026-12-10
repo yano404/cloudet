@@ -87,8 +87,8 @@ class MarkPage(QWidget):
         self.stickers = StickerPanel(self)
         self.browser_controls = BrowserControls(self)
 
-        self.state.set_work_dir(outer.project_root)
-        self.state.settings = deepcopy(outer.settings)
+        self.state.set_work_dir(outer.project_state.view.root)
+        self.state.settings = deepcopy(outer.project_state.view.settings)
         set_default_backend(self.state.settings.detection.compute_backend)
 
         layout = QVBoxLayout(self)
@@ -107,6 +107,12 @@ class MarkPage(QWidget):
         self._bind_keys(outer.keys)
         outer.view_sessions.attach_controls(outer.mark_view.presentation, self, self.groups_panel.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self._sync_view_listeners)
+        self._unsubscribe_project = outer.project_state.subscribe(self._project_changed)
+
+    def _project_changed(self, fields):
+        if self.outer.workspace == "mark" and "registration" in fields:
+            self.stickers.fill_rows()
+
 
     def _bind_keys(self, keys):
         keys.add("mark", {
@@ -239,6 +245,7 @@ class MarkPage(QWidget):
 
     def finish_background(self) -> None:
         self.closed = True
+        self._unsubscribe_project()
         # A dock and its handlers now live on different branches of the window.
         for widget in self._input_widgets:
             widget.removeEventFilter(self)

@@ -87,9 +87,9 @@ def test_second_open_cannot_edit_the_project(tmp_path):
 @pytest.mark.rendering
 def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
     window.job_queue.submit("compare", lambda _: None, lambda _: None)
-    assert not window.summary.buttons["Adjust"].isEnabled()
+    assert not window.register_panes.summary.buttons["Adjust"].isEnabled()
     wait_for_result(qtbot, lambda: "compare" not in window.job_queue.active, timeout=30_000)
-    assert window.summary.buttons["Adjust"].isEnabled()
+    assert window.register_panes.summary.buttons["Adjust"].isEnabled()
 
 
 def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeypatch):
@@ -134,16 +134,18 @@ def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, 
     from cloudet.gui.window import NewWindow
     from cloudet.gui.common.errors import UserError
 
-    monkeypatch.setattr(NewWindow, "_warn_project_open", lambda *_: None)
-    root = window.project_root
+    from cloudet.gui.project_files import ProjectFiles
+
+    monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
+    root = window.project_state.view.root
     settings = (root / "settings.json").read_bytes()
     other = NewWindow(root)
     try:
-        assert other.read_only
-        assert not other.summary.buttons["Adjust"].isEnabled()
-        assert not other.summary.boxes["use_edges"].isEnabled()
+        assert other.files.read_only
+        assert not other.register_panes.summary.buttons["Adjust"].isEnabled()
+        assert not other.register_panes.summary.boxes["use_edges"].isEnabled()
         with pytest.raises(UserError, match="read-only"):
-            other.set_registration_settings({"use_edges": False})
+            other.files.set_registration_settings({"use_edges": False})
         assert (root / "settings.json").read_bytes() == settings
     finally:
         other.close()
@@ -157,15 +159,15 @@ def test_saving_an_adjustment_keeps_the_inputs_read_by_its_worker(qtbot, window,
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.solutions import load_solutions
 
-    root = window.project_root
+    root = window.project_state.view.root
     calculated_with = input_versions(root)
-    window.adjust()
-    wait_for_result(qtbot, lambda: window.pending is not None)
+    window.registration.adjust()
+    wait_for_result(qtbot, lambda: window.project_state.view.pending is not None)
 
     save_markers(root, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
     assert input_versions(root)["markers"] != calculated_with["markers"]
 
     monkeypatch.setattr(window, "run_dialog", lambda _dialog: QDialog.Accepted)
-    window.save_solution()
+    window.files.save_solution()
 
     assert load_solutions(root)[-1].inputs == calculated_with

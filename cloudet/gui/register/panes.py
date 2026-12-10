@@ -7,7 +7,10 @@ from PySide6.QtWidgets import QLabel, QHBoxLayout, QPushButton, QStackedWidget, 
 class RegisterPanes:
     """Connect register panes to the window and their current selection."""
 
-    def _build_register(self) -> None:
+    def __init__(self, window):
+        self.window = window
+
+    def build(self) -> None:
         """Register's panes, each a dock (:mod:`cloudet.gui.common.docks`)."""
         from cloudet.gui.register.inputs import Inputs
         from cloudet.gui.register.objects import ObjectsTab
@@ -22,32 +25,32 @@ class RegisterPanes:
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
-        self.inputs = Inputs(self)
-        self.objects_tab = ObjectsTab(self)
-        self.scans_tab = Positions(self)
+        self.inputs = Inputs(self.window)
+        self.objects_tab = ObjectsTab(self.window)
+        self.scans_tab = Positions(self.window)
         from cloudet.gui.register.solutions import SolutionsTab
 
-        self.solutions_tab = SolutionsTab(self)
-        self.register_settings = RegisterSettings(self)
+        self.solutions_tab = SolutionsTab(self.window)
+        self.register_settings = RegisterSettings(self.window)
         self.tabs.addTab(self.objects_tab.page, "Objects")
         self.tabs.addTab(self.scans_tab.page, "Positions")
         self.tabs.addTab(self.solutions_tab.page, "Solutions")
         self.tabs.addTab(self.register_settings.page, "Settings")
-        self.tabs.currentChanged.connect(lambda _i: self.guard(self.on_tab))
+        self.tabs.currentChanged.connect(lambda _i: self.window.guard(self.on_tab))
         ll.addWidget(self.tabs, 1)
         self._build_browser_card(ll)
 
         from cloudet.gui.register.face_review import FaceReviewView
 
-        self.face_review = FaceReviewView(self)  # R3: a face's Review
-        self.table = ObservationsTable(self)
-        self.summary = SummaryPanel(self)
-        for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
-                         ("Save solution…", self.save_solution)):
-            self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.guard(f))
-        self.precheck_view = PrecheckView(self)
-        self.compare_view = CompareView(self)
-        ds = self.dockset
+        self.face_review = FaceReviewView(self.window)  # R3: a face's Review
+        self.table = ObservationsTable(self.window)
+        self.summary = SummaryPanel(self.window)
+        for text, fn in (("Pre-check", self.window.registration.show_precheck), ("Adjust", self.window.registration.adjust), ("Check", self.window.registration.check),
+                         ("Save solution…", self.window.files.save_solution)):
+            self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.window.guard(f))
+        self.precheck_view = PrecheckView(self.window)
+        self.compare_view = CompareView(self.window)
+        ds = self.window.dockset
         ds.add("browser", "Browser", left)
         ds.add("observations", "Observations", self.table.widget)
         # The old window keeps this VTK dock open. Closing it in the new window
@@ -65,6 +68,18 @@ class RegisterPanes:
         ds.mark("precheck", "Run Pre-check to see how the scans are linked.")
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
+        self.window.project_state.subscribe(self._project_changed)
+
+    def _project_changed(self, fields):
+        if fields & {"registration", "solution", "pending"}:
+            self.summary.fill()
+            self.table.fill()
+        if "input_revision" in fields:
+            page = self.tabs.currentWidget()
+            if page is self.objects_tab.page:
+                self.objects_tab.refresh()
+            elif page is self.scans_tab.page:
+                self.scans_tab.refresh()
 
     def _build_browser_card(self, layout):
         self.card = QLabel("")
@@ -85,7 +100,7 @@ class RegisterPanes:
         self.card_table.horizontalHeader().setStretchLastSection(True)
         self.card_table.setMaximumHeight(150)
         self.card_table.setVisible(False)
-        self.card_table.itemSelectionChanged.connect(lambda: self.guard(self._card_row_chosen))
+        self.card_table.itemSelectionChanged.connect(lambda: self.window.guard(self._card_row_chosen))
         self._card_table_fn = None
         cb.addWidget(self.card_table)
         self.card_buttons = QHBoxLayout()
@@ -93,26 +108,30 @@ class RegisterPanes:
         layout.addWidget(self.card_box)
 
     def on_tab(self) -> None:
-        if self.project_root is None:  # the tabs being built
+        if self.window.project_state.view.root is None:  # the tabs being built
             return
-        self.refresh_from_disk()
+        self.window.files.refresh_from_disk()
+        self.clear_tab_selection()
         page = self.tabs.currentWidget()
-        self.review_left_behind()
-        self.placed_view.show_focus(None)
-        self.set_card("")
-        self.register_right.setCurrentWidget(self.summary.widget)
-        self.table.set_position(None)
         for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):
             if tab.page is page:
                 tab.shown()
                 return
 
+    def clear_tab_selection(self):
+        """Clear selection-dependent panes when the active tab changes."""
+        self.review_left_behind()
+        self.window.placed_view.show_focus(None)
+        self.set_card("")
+        self.register_right.setCurrentWidget(self.summary.widget)
+        self.table.set_position(None)
+
     def show_centre(self, widget) -> None:
         """A pane brought forward: the Pre-check's or Compare's dock (None: nothing to bring)."""
         if widget is self.precheck_view:
-            self.dockset.raise_("precheck")
+            self.window.dockset.raise_("precheck")
         elif widget is self.compare_view:
-            self.dockset.raise_("compare")
+            self.window.dockset.raise_("compare")
 
     def review_left_behind(self) -> None:
         """The face's Review no longer of the current selection (another row or tab chosen): its dock says what it
@@ -121,8 +140,8 @@ class RegisterPanes:
         fr.abandon_calculation()
         if fr.look is not None and fr.current:
             fr.current = False
-            self.dockset.mark("review", fr.what(), current=False)
-            self.placed_view.set_overlay_lines([])
+            self.window.dockset.mark("review", fr.what(), current=False)
+            self.window.placed_view.set_overlay_lines([])
 
     def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:
         """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
@@ -164,16 +183,16 @@ class RegisterPanes:
         if check is not None:
             cb = QCheckBox("use")
             cb.setChecked(bool(check[0]))
-            cb.setEnabled(not self.read_only)
+            cb.setEnabled(not self.window.files.read_only)
             cb.setToolTip("The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the optional "
                           "reason, is written in the table's note column)")
-            cb.toggled.connect(lambda on, f=check[1]: self.guard(lambda: f(on)))
+            cb.toggled.connect(lambda on, f=check[1]: self.window.guard(lambda: f(on)))
             self.card_buttons.addWidget(cb)
             self.card_check = cb
         for label, fn, tip in buttons:
             b = QPushButton(label)
             b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, f=fn: self.guard(f))
+            b.clicked.connect(lambda _=False, f=fn: self.window.guard(f))
             self.card_buttons.addWidget(b)
             self.card_button[label] = b
 

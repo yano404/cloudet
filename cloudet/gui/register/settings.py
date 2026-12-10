@@ -132,7 +132,7 @@ class RegisterSettings:
 
     def shown(self):
         if self.before is None or not any(self._changes().values()):
-            self.load(self.win.settings)
+            self.load(self.win.project_state.view.settings)
 
     def load(self, settings):
         self.before = settings
@@ -159,7 +159,7 @@ class RegisterSettings:
         changes = self._changes()
         count = sum(map(len, changes.values()))
         self.dirty.setText(f"{count} changed, not applied" if count else "")
-        self.apply_btn.setEnabled(bool(count) and not self.win.read_only)
+        self.apply_btn.setEnabled(bool(count) and not self.win.files.read_only)
         if count:
             self.effect.clear()
 
@@ -168,12 +168,12 @@ class RegisterSettings:
             editor.setValue(getattr(self.defaults[section], key))
 
     def apply(self):
-        self.win.require_editable()
+        self.win.files.require_editable()
         if self.before is None:
             return
         self.win.status_now("Applying Register settings …")
         changed = self._changes()
-        current = load_settings(self.win.project_root, warn=self.win.status)
+        current = load_settings(self.win.project_state.view.root, warn=self.win.status)
         # Keep drafts scoped to the fields edited in this tab.
         after = replace(current, registration=replace(current.registration, **changed["r"]),
                         rules=replace(current.rules, **changed["v"]))
@@ -181,24 +181,24 @@ class RegisterSettings:
             raise UserError("Enter 0 < strong p ≤ suspect p ≤ 1.")
         if not 0 < after.registration.photogrammetry_match_mm or after.rules.photo_near_mm > after.registration.photogrammetry_match_mm:
             raise UserError("Enter a positive match distance and a warning distance within it.")
-        saved = save_settings_changes(self.win.project_root, current, after, warn=self.win.status)
+        saved = save_settings_changes(self.win.project_state.view.root, current, after, warn=self.win.status)
         self.load(saved)
-        self.win.inputs_changed()
+        self.win.files.inputs_changed()
         if {"same_plane_mm", "same_plane_deg"} & changed["v"].keys():
-            self.win.review_left_behind()
+            self.win.register_panes.review_left_behind()
         if "review_suspect_mad_um" in changed["v"]:
-            self.win.face_review.refresh_spread_warning()
+            self.win.register_panes.face_review.refresh_spread_warning()
         self.win.status("Register settings applied and saved (settings.json)")
         self.effect.clear()
         self.win.status("Applied · checking what changed…")
-        root, scans, doc = self.win.project_root, self.win.scans, self.win.shown_doc()[0]
+        root, scans, doc = self.win.project_state.view.root, self.win.project_state.view.scans, self.win.files.shown_doc()[0]
 
         def describe(_cancelled):
             return settings_effects(root, scans, doc, current, saved)
 
         self.win.job_queue.submit("Register settings effects", describe, lambda result: self._show_effect(saved, result))
-        if saved.rules.review_band_mm != current.rules.review_band_mm and self.win.face_review.look is not None:
-            self.win.scans_tab.refresh_review()
+        if saved.rules.review_band_mm != current.rules.review_band_mm and self.win.register_panes.face_review.look is not None:
+            self.win.register_panes.scans_tab.refresh_review()
 
     def _show_effect(self, settings, result):
         if self.before == settings and not any(self._changes().values()):

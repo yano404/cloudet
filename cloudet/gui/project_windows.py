@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QPushButton, QWidget
 
+from cloudet.data.project_state import ProjectState
 from cloudet.data.scan_projects import create_empty_project, project_folder
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.messages import WindowActions
@@ -25,7 +26,7 @@ def add_project_actions(menu, choose):
 class _WelcomeWindow(QMainWindow):
     def __init__(self, choose):
         super().__init__()
-        self.project_root = None
+        self.project_state = ProjectState()
         self.actions = WindowActions(self, lambda *_: None, lambda: False)
         self.setWindowTitle("Cloudet")
         self.resize(*_WELCOME_SIZE)
@@ -63,7 +64,7 @@ class ProjectWindows:
 
     def choose_directory(self, title):
         """Ask for a folder through the system directory chooser."""
-        return QFileDialog.getExistingDirectory(self.current, title, str(self.current.project_root or ""))
+        return QFileDialog.getExistingDirectory(self.current, title, str(self.current.project_state.view.root or ""))
 
     def choose(self, *, create):
         """Choose and validate a project folder before replacing the window."""
@@ -78,8 +79,8 @@ class ProjectWindows:
         layout = None
         try:
             root = project_folder(chosen, create=create)
-            if current.project_root is not None:
-                if current.project_root.resolve() == root:
+            if current.project_state.view.root is not None:
+                if current.project_state.view.root.resolve() == root:
                     return
                 complete = current.prepare_project_close()
                 if complete is None:
@@ -100,11 +101,11 @@ class ProjectWindows:
 
     def _prepare(self, root, current, layout):
         successor = self._window_type(root, projects=self, register_layout=layout)
-        if successor.project_root is None:
+        if successor.project_state.view.root is None:
             reason = successor.statusBar().currentMessage()
             self._dispose_prepared(successor)
             raise UserError(reason or "The project could not be opened.")
-        if current.project_root is not None:
+        if current.project_state.view.root is not None:
             successor.setGeometry(current.geometry())
             if current.isMaximized():
                 successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
@@ -117,7 +118,7 @@ class ProjectWindows:
         window.deleteLater()
 
     def _replace(self, current, successor):
-        if current.project_root is not None:
+        if current.project_state.view.root is not None:
             current.finish_project_close()
         self.current = successor
         successor.show()
@@ -127,7 +128,7 @@ class ProjectWindows:
 
     def _open_startup_cloud(self):
         window = self.current
-        if self._startup_cloud is not None and window.project_root is not None and not window.read_only:
+        if self._startup_cloud is not None and window.project_state.view.root is not None and not window.files.read_only:
             path = Path(self._startup_cloud).expanduser()
             self._startup_cloud = None
             window.set_workspace("mark")

@@ -25,6 +25,7 @@ class ProjectView:
     solution: str | None = None
     pending: tuple | None = None
     visible_scans: tuple[str, ...] = ()
+    input_revision: int = 0
 
 
 @dataclass(frozen=True)
@@ -65,8 +66,8 @@ class ProjectState:
         self.view = ProjectView(root=root)
         self.selections.clear()
         self._requests.clear()
-        self.bind_mark(None)
-        self._notify("project")
+        self._connect_mark(None)
+        self._notify("project", "mark")
 
     def update(self, **values) -> None:
         """Publish related changes together before notifying listeners."""
@@ -75,11 +76,14 @@ class ProjectState:
 
     def bind_mark(self, session) -> None:
         """Attach the editing session, which retains ownership of its group edits."""
+        self._connect_mark(session)
+        self._notify("mark")
+
+    def _connect_mark(self, session):
         if self._unsubscribe_mark is not None:
             self._unsubscribe_mark()
         self.mark = session
         self._unsubscribe_mark = None if session is None else session.subscribe(lambda _: self._notify("mark"))
-        self._notify("mark")
 
     def select(self, area: str, value: tuple | None) -> None:
         """Keep the selection key used by a workspace's current operation."""

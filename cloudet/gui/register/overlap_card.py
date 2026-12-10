@@ -51,21 +51,21 @@ class OverlapCard:
         self._summary, self._tip = self._diagnostics(row)
         self._included = None if row.by_rule else (
             not row.excluded, lambda on: self.positions.include(row.pair) if on else self.positions.exclude(row.pair))
-        self.win.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
+        self.win.register_panes.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
         self.win.placed_view.show_focus(SceneContent(scans=(row.source, row.target), scan_opacity=GHOST_SCAN_OPACITY,
                                                 label=f"overlap {row.label()}"))
-        self.win.table.set_kind("ICP overlap")
+        self.win.register_panes.table.set_kind("ICP overlap")
         if row.status == "ok":
             self.look(row.pair)
 
     def _diagnostics(self, row):
-        _, solution = self.win.shown_doc()
+        _, solution = self.win.files.shown_doc()
         state = ("used in Adjust" if not (row.excluded or row.by_rule or row.setting_off) else
                  "left out" if row.excluded else "left out by the rule" if row.by_rule else "not used (setting)")
         if row.differs:
             state += " · the solution " + ("used it" if row.in_use else "left it out")
         chi = row.test_chi2 / row.test_dof if row.test_p is not None and row.test_dof else None
-        level = self.win.settings.rules.test_level(row.test_p) if row.test_p is not None else None
+        level = self.win.project_state.view.settings.rules.test_level(row.test_p) if row.test_p is not None else None
         mark = f"<span style='color:{test_colour(level).name()}'>● {level}</span>" if level else "—"
         test = f"χ²/dof {chi:.2f}, p {row.test_p:.2g}" if chi is not None else f"p {row.test_p:.2g}" if level else ""
         parts = [f"<b>OVERLAP {row.label()}</b> · {state}",
@@ -75,7 +75,7 @@ class OverlapCard:
         return parts, self._diagnostics_tip(row, solution)
 
     def _diagnostics_tip(self, row, solution):
-        precheck = self.win.precheck_result
+        precheck = self.win.registration.precheck_result
         held = next((item for item in precheck.overlaps if {item.source, item.target} == {row.source, row.target}),
                     None) if precheck is not None and precheck.ok else None
         weakest = ""
@@ -85,7 +85,7 @@ class OverlapCard:
                        f"weakest direction: 1σ {sigma:.0f} µm (Pre-check)")
         return "\n".join(filter(None, (
             f"{row.source} → {row.target}",
-            f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.settings.registration.voxel_mm:g} mm voxels, "
+            f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.project_state.view.settings.registration.voxel_mm:g} mm voxels, "
             f"{row.blocks if row.blocks is not None else '—'} blocks of 100 mm",
             weakest,
             f"residuals in the solution's fit: χ²/dof {row.chi2_dof:.2f}" if row.chi2_dof is not None else "",
@@ -105,23 +105,23 @@ class OverlapCard:
     def is_current(self, look):
         """Check whether this analysis still belongs to the selected row and tab."""
         return (look is not None and self.positions.current_pair() == (look.source, look.target)
-                and self.same_look(look) and self.win.tabs.currentWidget() is self.positions.page)
+                and self.same_look(look) and self.win.register_panes.tabs.currentWidget() is self.positions.page)
 
     def look(self, pair):
         """Find the ICP points and their faces on a worker thread."""
         record = None if self.positions.edges is None else self.positions.edges.records.get(pair)
         if record is None or record.result is None:
             return
-        root, params, scans = Path(self.win.project_root), self.win.settings.registration, self.win.scans
-        cache = self.win.face_cache
+        root, params, scans = Path(self.win.project_state.view.root), self.win.project_state.view.settings.registration, self.win.project_state.view.scans
+        cache = self.win.registration.face_cache
         key = overlap_review.face_key(record, params)
         request = self.win.project_state.request("look", pair, key)
 
         def current():
             edge = None if self.positions.edges is None else self.positions.edges.records.get(pair)
-            return (self.positions.current_pair() == pair and self.win.tabs.currentWidget() is self.positions.page
+            return (self.positions.current_pair() == pair and self.win.register_panes.tabs.currentWidget() is self.positions.page
                     and edge is not None and edge.result is not None
-                    and overlap_review.face_key(edge, self.win.settings.registration) == key)
+                    and overlap_review.face_key(edge, self.win.project_state.view.settings.registration) == key)
 
         self.win.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
         self.win.job_queue.submit("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
@@ -147,7 +147,7 @@ class OverlapCard:
 
     def _scene(self, look, faces):
         clouds, labels, targets = [], [], []
-        transform = self.win.transforms.get(look.target)
+        transform = self.win.project_state.view.transforms.get(look.target)
         found = look.found
         if transform is not None and len(found.points):
             points = transform_rows(transform, found.points)
@@ -184,10 +184,10 @@ class OverlapCard:
                 seconds = monotonic() - self._started
                 self.win.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s")
             return
-        root = Path(self.win.project_root)
-        transforms = dict(self.win.transforms)
-        voxel = float(self.win.settings.registration.voxel_mm)
-        cache, clouds = self.win.face_d_cache, self._clouds
+        root = Path(self.win.project_state.view.root)
+        transforms = dict(self.win.project_state.view.transforms)
+        voxel = float(self.win.project_state.view.settings.registration.voxel_mm)
+        cache, clouds = self.win.registration.face_d_cache, self._clouds
         if index == 0:
             self.win.status_now("Measuring the faces over the ICP points …")
 
@@ -208,7 +208,7 @@ class OverlapCard:
     def _fill_card(self):
         look = self.look_result
         found = look.found
-        transform = self.win.transforms.get(look.target)
+        transform = self.win.project_state.view.transforms.get(look.target)
         rows = [(f"face {LABELS[index]}", face_hint(face, transform), f"{face.n_points / max(found.n_overlap, 1):.0%}",
                  self._difference_text(index, 0), self._difference_text(index, 1))
                 for index, face in enumerate(named_faces(found))]
@@ -217,7 +217,7 @@ class OverlapCard:
         tip = (self._tip + "\nfaces: ≥ 2 % of the ICP's points (the rest grey: edges, steps, small "
                "cells); d: the source's side, over the cells where the ICP has points (the Review: over the whole face)"
                + (f"\n{look.why}" if look.why else ""))
-        self.win.set_card("<br>".join([*self._details, head]), [], tip=tip, check=self._included,
+        self.win.register_panes.set_card("<br>".join([*self._details, head]), [], tip=tip, check=self._included,
                           table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
                                  rows, lambda index: self.positions.review_face(index, "joint"),
                                  [face_colour(index) for index in range(len(rows))]))

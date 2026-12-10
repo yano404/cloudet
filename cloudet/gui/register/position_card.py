@@ -59,7 +59,7 @@ class PositionCard:
 
     def show(self, membership, pid, filename=None, marker=None, sticker=None):
         """Show the selected position and the observations visible there."""
-        scans = self.win.scans
+        scans = self.win.project_state.view.scans
         pos = next((p for p in scans.positions if p.id == pid), None)
         members = position_members(scans, pid)
         files = {name: rows for (key, name), rows in membership.files.items() if key == pid}
@@ -76,15 +76,15 @@ class PositionCard:
         ]))
         self.history.setText("\n".join(map(_position_history_text, pos.history[-3:])) if pos and pos.history else "—")
         self.update_pose(members)
-        self.win.set_card("")
-        self.win.register_right.setCurrentWidget(self.widget)
-        self.win.table.set_position(pid)
+        self.win.register_panes.set_card("")
+        self.win.register_panes.register_right.setCurrentWidget(self.widget)
+        self.win.register_panes.table.set_position(pid)
         self._show_scene(membership, pid, members, label, filename, marker, sticker)
 
     def _show_scene(self, membership, pid, members, label, filename, marker, sticker):
         view = self.win.placed_view
         representative, points, omitted = position_marks(
-            membership, self.win.scans, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
+            membership, self.win.project_state.view.scans, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
         )
         show_position_scene(self.win, SceneContent(
             scans=tuple(scan.id for scan in members), points=points,
@@ -95,9 +95,9 @@ class PositionCard:
     def update_pose(self, members=None):
         """Show the latest Pre-check precision for this position."""
         if members is None:
-            members = self.win.scans.members(self.card_pid)
+            members = self.win.project_state.view.scans.members(self.card_pid)
         ids = {s.id for s in members}
-        precheck = self.win.precheck_result
+        precheck = self.win.registration.precheck_result
         pose = next((row for row in precheck.scans if row.scan in ids), None) if precheck and precheck.ok else None
         if pose is None:
             text = "—"

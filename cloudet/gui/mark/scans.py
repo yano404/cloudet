@@ -44,7 +44,7 @@ class MarkScans:
         old_single = not (is_multiscan(path) or is_new_project(path))  # an older single-scan project: not read
         self.win.state.old_single_project = old_single
         repo = DiskGroupRepository(
-            root=self.win.outer.project_root,
+            root=self.win.outer.project_state.view.root,
             points_for=self._points_for_save,
             source_for=self._source_for_save,
             detection_for=detection,
@@ -66,10 +66,10 @@ class MarkScans:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
         as open is. Its cloud missing (a disk not mounted) or unreadable: its groups and markers
         only, and the status says why (Open loads the cloud later)."""
-        fixed = [s.id for s in self.win.outer.scans.enabled() if s.fixed]
+        fixed = [s.id for s in self.win.outer.project_state.view.scans.enabled() if s.fixed]
         sid = fixed[0] if fixed else self.project_scan_ids()[0]
-        scan = next(s for s in self.win.outer.scans.scans if s.id == sid)
-        cloud = resolve_cloud_path(self.win.outer.project_root, scan)
+        scan = next(s for s in self.win.outer.project_state.view.scans.scans if s.id == sid)
+        cloud = resolve_cloud_path(self.win.outer.project_state.view.root, scan)
         why = None
         if cloud.is_file():
             try:
@@ -89,7 +89,7 @@ class MarkScans:
         """Source cloud of ``sid`` for saving its groups (open scan, RAM cache, else the PLY)."""
         if sid == self.win.state.open_scan and len(self.win.state.full_points):
             return self.win.state.full_points
-        cloud = resolve_cloud_path(self.win.outer.project_root, self.win.outer.scans.get(sid))
+        cloud = resolve_cloud_path(self.win.outer.project_state.view.root, self.win.outer.project_state.view.scans.get(sid))
         slot = self._cloud_cache.peek(sid, key=cloud_cache_key(cloud))
         if slot is not None:
             return slot["points"]
@@ -98,7 +98,7 @@ class MarkScans:
         return read_ply_xyz(cloud)
 
     def _source_for_save(self, sid: str) -> SourceInfo:
-        cloud = resolve_cloud_path(self.win.outer.project_root, self.win.outer.scans.get(sid))
+        cloud = resolve_cloud_path(self.win.outer.project_state.view.root, self.win.outer.project_state.view.scans.get(sid))
         return SourceInfo(
             path=str(cloud),
             n_points=int(read_ply_count(cloud)),
@@ -107,12 +107,12 @@ class MarkScans:
 
     def project_scan_ids(self) -> list[str]:
         """Ids of the project's enabled scans, in scans.json order ([] outside a multi-scan project)."""
-        return [s.id for s in self.win.outer.scans.enabled()] if self.win.outer.scans is not None else []
+        return [s.id for s in self.win.outer.project_state.view.scans.enabled()] if self.win.outer.project_state.view.scans is not None else []
 
     def scan_cache_dir(self) -> Path:
         """Folder whose ``cache/`` display and pick indexes use (always Register's)."""
         if self.win.state.open_scan is not None:
-            return scan_dir(self.win.outer.project_root, self.win.state.open_scan)
+            return scan_dir(self.win.outer.project_state.view.root, self.win.state.open_scan)
         return self.win.state.project_dir
 
     def dirty_scan_ids(self) -> list[str]:
@@ -217,7 +217,7 @@ class MarkScans:
     def _open_scan_steps(self, scan_id, source, on_open):
         host = self.win
         host.outer.status(f"Opening {scan_id} …", workspace="mark")
-        cache = scan_dir(host.outer.project_root, scan_id)
+        cache = scan_dir(host.outer.project_state.view.root, scan_id)
         configuration = display_key(host.state.settings.view)
         radius = host.state.settings.detection.local_radius_mm
         try:
@@ -230,8 +230,8 @@ class MarkScans:
 
     def scan_cloud_path(self, sid: str) -> Path:
         """Resolve the source point cloud of one project scan."""
-        scan = next(scan for scan in self.win.outer.scans.scans if scan.id == sid)
-        return resolve_cloud_path(self.win.outer.project_root, scan)
+        scan = next(scan for scan in self.win.outer.project_state.view.scans.scans if scan.id == sid)
+        return resolve_cloud_path(self.win.outer.project_state.view.root, scan)
 
     def has_cached_cloud(self, sid: str, cloud: Path) -> bool:
         """Whether the requested cloud can be restored from RAM."""
@@ -277,7 +277,7 @@ class MarkScans:
             self.win.groups_panel.cancel_grid_build()
             self.win.state.replace_cloud(None)
         self.win.groups_panel.reset_scan_view()
-        d = scan_dir(self.win.outer.project_root, sid)
+        d = scan_dir(self.win.outer.project_state.view.root, sid)
         d.mkdir(parents=True, exist_ok=True)
         self.win.state.set_work_dir(d)
         self.win.state.set_cloud_source(str(cloud))

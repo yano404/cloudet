@@ -206,7 +206,7 @@ class SummaryPanel:
 
     def fill_settings(self) -> None:
         """The boxes from the project's settings as they are now (either window may have changed them)."""
-        params = self.win.settings.registration
+        params = self.win.project_state.view.settings.registration
         self._filling = True
         try:
             for name, cb in self.boxes.items():
@@ -216,10 +216,10 @@ class SummaryPanel:
                 self.boxes[name].setToolTip("" if params.variance_components else
                                             "holding a σ means something only when the weights are estimated (VCE)")
             self.frame.clear()
-            fixed = next((s.id for s in self.win.scans.enabled() if s.fixed), None) if self.win.scans else None
+            fixed = next((s.id for s in self.win.project_state.view.scans.enabled() if s.fixed), None) if self.win.project_state.view.scans else None
             self.frame.addItem("photogrammetry", "photogrammetry")
             self.frame.addItem(f"scan ({fixed or 'none fixed'})", "")
-            for s in self.win.scans.enabled() if self.win.scans else ():
+            for s in self.win.project_state.view.scans.enabled() if self.win.project_state.view.scans else ():
                 if s.id != fixed:
                     self.frame.addItem(f"scan {s.id}", s.id)
             i = self.frame.findData(params.reference)
@@ -239,21 +239,21 @@ class SummaryPanel:
             return
         value = self.row_values().get(name)
         if value is not None:
-            self.win.set_registration_settings({name: value})  # only the field changed
+            self.win.files.set_registration_settings({name: value})  # only the field changed
 
     # ------------------------------------------------------------------ the summary
 
     def fill(self) -> None:
         win = self.win
-        if win.settings is not None and win.scans is not None:
+        if win.project_state.view.settings is not None and win.project_state.view.scans is not None:
             self.fill_settings()
-        doc, label = win.shown_doc()
+        doc, label = win.files.shown_doc()
         sol_lines, w = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
-        test, errors = _overall_fit(doc, scans=win.scans)
+        test, errors = _overall_fit(doc, scans=win.project_state.view.scans)
         fit = self.cards["overall_fit"]
         text = "<b>OVERALL FIT</b>" + (f"<br>{test}" if test else "")
         if errors:
@@ -263,8 +263,8 @@ class SummaryPanel:
         fit.setText(text)
         fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(w) if w else ""))
         fit.setVisible(doc is not None)
-        self.cone_shifts.fill(doc or {}, win.settings.rules)
-        self._fill_findings(doc, win.settings.rules)
+        self.cone_shifts.fill(doc or {}, win.project_state.view.settings.rules)
+        self._fill_findings(doc, win.project_state.view.settings.rules)
         self.sync_buttons()
 
     def _fill_findings(self, doc, rules):
@@ -303,33 +303,33 @@ class SummaryPanel:
         kind, key = item.data(Qt.UserRole)
         win = self.win
         if kind == "ICP overlap":
-            win.tabs.setCurrentWidget(win.scans_tab.page)
-            win.scans_tab.select_overlap(key[1:])
+            win.register_panes.tabs.setCurrentWidget(win.register_panes.scans_tab.page)
+            win.register_panes.scans_tab.select_overlap(key[1:])
             return
-        win.table.set_position(None)
-        win.table.set_kind(kind)
+        win.register_panes.table.set_position(None)
+        win.register_panes.table.set_kind(kind)
         win.dockset.raise_("observations")
-        if win.table.select_keys([key]) or kind != "cone":
+        if win.register_panes.table.select_keys([key]) or kind != "cone":
             return
         # Position cones can be fitted under the representative scan and stored under the position ID.
-        scan = win.scans.get(key[1])
+        scan = win.project_state.view.scans.get(key[1])
         if scan is not None and scan.position_key:
-            keys = [row.key for row in win.table.rows if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
+            keys = [row.key for row in win.register_panes.table.rows if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
             if keys:
-                win.table.select_keys(keys[:1])
+                win.register_panes.table.select_keys(keys[:1])
 
     def sync_buttons(self) -> None:
         win = self.win
-        busy = win.busy()
-        writable = not win.read_only
+        busy = win.registration.busy()
+        writable = not win.files.read_only
         for checkbox in self.boxes.values():
             checkbox.setEnabled(writable)
-        pc = win.precheck_result
+        pc = win.registration.precheck_result
         self.buttons["Pre-check"].setEnabled(not busy)
-        ok = pc is not None and pc.ok and not win.precheck_stale()
+        ok = pc is not None and pc.ok and not win.registration.precheck_stale()
         self.buttons["Adjust"].setEnabled(writable and not busy and ok)
-        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or win.precheck_stale() else
+        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or win.registration.precheck_stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
-        self.buttons["Check"].setEnabled(writable and not busy and win.check_target() is not None)
-        self.buttons["Save solution…"].setVisible(win.pending is not None)
+        self.buttons["Check"].setEnabled(writable and not busy and win.registration.check_target() is not None)
+        self.buttons["Save solution…"].setVisible(win.project_state.view.pending is not None)
         self.buttons["Save solution…"].setEnabled(writable and not busy)

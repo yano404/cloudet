@@ -41,7 +41,7 @@ class FaceReviewView(QWidget):
         lay.addLayout(row)
         self._heading_row = row
         self.review = ReviewView(win.guard, win.placed_view.colour,
-                                 lambda: win.settings.view.base_point_size, self.draw_sections)
+                                 lambda: win.project_state.view.settings.view.base_point_size, self.draw_sections)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
         self.placement = "joint"
@@ -77,7 +77,7 @@ class FaceReviewView(QWidget):
         width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
         face = self.review.face if hasattr(self, "review") else None
         warning = ""
-        if face is not None and face.mad_um > self.win.settings.rules.review_suspect_mad_um:
+        if face is not None and face.mad_um > self.win.project_state.view.settings.rules.review_suspect_mad_um:
             warning = f" · spread {face.mad_um:.0f} µm (suspect)"
         metrics = self.head.fontMetrics()
         space = max(0, width - metrics.horizontalAdvance(warning))
@@ -92,7 +92,7 @@ class FaceReviewView(QWidget):
 
     def _choose_placement(self, placement):
         self._select_displayed_placement()
-        self.win.guard(lambda: self.win.scans_tab.change_review_placement(placement))
+        self.win.guard(lambda: self.win.register_panes.scans_tab.change_review_placement(placement))
 
     def _select_displayed_placement(self):
         for placement, button in self.place.items():
@@ -134,7 +134,7 @@ class FaceReviewView(QWidget):
             button.setEnabled(True)
         self._select_displayed_placement()
         f = named_faces(look.found)[face_index]
-        Tt = self.win.transforms.get(look.target)
+        Tt = self.win.project_state.view.transforms.get(look.target)
         what = "radial difference from the cylinder (u: along its circumference, v: along its axis)" \
             if f.kind == "cylinder" else "heights from the common plane"
         pair = f"{look.source.replace('scan_', '')}–{look.target.replace('scan_', '')}"
@@ -147,7 +147,7 @@ class FaceReviewView(QWidget):
                                 f"used, not fitted to this face), the target as solution {solution}")
                              + "\nd: over the whole face (the faces' table: over the ICP's points)")
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
-        self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.transforms,
+        self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.project_state.view.transforms,
                          to_world=to_world)
         self._update_heading()
         self.rows, _unseen = legend_entries(face, list(gaps.values()))
@@ -161,5 +161,5 @@ class FaceReviewView(QWidget):
 
     def draw_sections(self):
         """Draw the local sections on the overlap selected in Positions."""
-        if self.current and self.win.scans_tab.same_look(self.look):
+        if self.current and self.win.register_panes.scans_tab.same_look(self.look):
             self.win.placed_view.set_overlay_lines(self.review.section_lines())
