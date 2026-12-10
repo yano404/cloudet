@@ -200,17 +200,19 @@ class CropCache:
     central half (S) or a face's whole box (another scan). The crops the current computation uses
     (since :meth:`begin`) are never dropped; others go oldest first when all together hold more than
     ``max_points``. For exact reads the block crop limit also applies during a computation.
+    It reads existing blocks unless the caller supplies a block preparation function.
     Not thread-safe: one reader at a time."""
 
-    def __init__(self, max_points: int = MAX_CACHED_POINTS, *, use_blocks: bool = True, read_only: bool = False,
-                 max_block_points: int = MAX_BLOCK_CROP_POINTS, exact_blocks: bool = False, prepare_blocks=None):
+    def __init__(self, max_points: int = MAX_CACHED_POINTS, *, use_blocks: bool = True,
+                 max_block_points: int = MAX_BLOCK_CROP_POINTS, exact_blocks: bool = False, prepare_blocks=None,
+                 cancelled=None):
         self.max_points = int(max_points)
         self.max_block_points = int(max_block_points)
         self.use_blocks = bool(use_blocks)  # read through each scan's block cache when it has a valid one
-        self.read_only = bool(read_only)  # write nothing (not even a cloud's hash memo) while reading
         self.exact_blocks = exact_blocks
         self._mapped_blocks = {}
         self._prepare_blocks = prepare_blocks
+        self._cancelled = cancelled or (lambda: False)
         self._crops: OrderedDict = OrderedDict()
         self._in_use: set = set()
 
@@ -218,8 +220,13 @@ class CropCache:
         """A new computation: nothing is in use yet."""
         self._in_use = set()
 
+    def _check_cancelled(self):
+        if self._cancelled():
+            raise InterruptedError("Review was cancelled")
+
     def blocks_for(self, root, scan, path):
         """Find a scan's cache, reusing its mapped generation within an exact Review."""
+        self._check_cancelled()
         if not self.use_blocks:
             return None
         if not self.exact_blocks:
@@ -229,12 +236,14 @@ class CropCache:
             blocks = load_blocks(root, scan, path)
             if blocks is None and self._prepare_blocks is not None:
                 blocks = self._prepare_blocks(root, scan, path)
+            self._check_cancelled()
             self._mapped_blocks[key] = blocks
         return self._mapped_blocks[key]
 
     def get(self, root: str | Path, scan: str, T: np.ndarray, x=None, cube_mm: float = CUBE_MM, *, need=None) -> Crop:
         """The crop of ``scan`` holding a pick at ``x`` (central half) or the box ``need`` = (lo, hi)."""
 
+        self._check_cancelled()
         path = scan_cloud_path(Path(root), scan)
         ident = _identity(path)
         T = np.asarray(T, dtype=np.float64)
@@ -253,7 +262,9 @@ class CropCache:
             centre, size = (lo + hi) / 2.0, (span if narrow else max(cube_mm, span))
         else:
             centre, size = np.asarray(x, dtype=np.float64), cube_mm
+        self._check_cancelled()
         crop = read_crop(path, scan, T, centre, size, blocks=blocks, exact_blocks=exact)
+        self._check_cancelled()
         if exact and len(crop.points) > self.max_block_points:
             return crop
         key = (scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
@@ -286,7 +297,10 @@ class CropCache:
         blocks = self.blocks_for(root, scan, path)
         if blocks is None or (self.exact_blocks and blocks.source_crops):
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))
-        return read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)
+        self._check_cancelled()
+        crop = read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)
+        self._check_cancelled()
+        return crop
 
     def sizes(self) -> dict:
         return {f"{c.scan}@{np.round(c.centre).astype(int).tolist()}": int(len(c.points)) for c in self._crops.values()}

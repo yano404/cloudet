@@ -383,6 +383,7 @@ def _stage_blocks(root, folder, chunks, keys_of, keys, counts, stop, header, pre
             _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop)
             for handle in (xyz_file, index_file):
                 handle.flush()
+                os.fsync(handle.fileno())
         document = {**header, "files": names, "keys": keys.tolist(), "starts": starts.tolist(), "counts": counts.tolist()}
         header_path = folder / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
         header_path.write_text(json.dumps(cache_document("scan_blocks", VERSION, document)), encoding="utf-8")

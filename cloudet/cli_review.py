@@ -88,7 +88,7 @@ def run_face_gap(args) -> int:
 
         with capture_reads() as reads:
             ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
-            cache = CropCache(use_blocks=not args.no_blocks, read_only=True)  # reads only: not even a hash memo
+            cache = CropCache(use_blocks=not args.no_blocks)  # reads only: not even a hash memo
             display = None
             if args.screen:
                 display = _display_points(Path(args.project_dir), scans)

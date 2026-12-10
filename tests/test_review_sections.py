@@ -215,3 +215,44 @@ def test_review_reads_point_files_when_blocks_will_not_fit(displayed_review, tmp
     assert tuple(window.face_review.rows) == expected
     assert not any(block_cache.blocks_dir(root, scan).exists() for scan in ("a", "b"))
     assert window.statusBar().currentMessage().count("not enough free space") == 1
+
+
+def test_closing_during_block_preparation_skips_the_point_file_read(overlap_window, tmp_path, qtbot, monkeypatch):
+    from cloudet.register import face_crops, review_blocks
+
+    window = overlap_window
+    _without_blocks(window.project_root, tmp_path / "previous-blocks")
+    tab(window.tabs, "Positions")
+    window.scans_tab.select_overlap(("a", "b"))
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=120_000)
+    entered, release = Event(), Event()
+    reads = []
+
+    def wait_for_cancel(*_args, should_stop, **_options):
+        entered.set()
+        assert release.wait(30), "the window did not request cancellation"
+        assert should_stop()
+        return None
+
+    def read_points(*args, **kwargs):
+        reads.append(args[1])
+        raise AssertionError("a cancelled Review must not read a point file")
+
+    monkeypatch.setattr(review_blocks, "build_blocks", wait_for_cancel)
+    monkeypatch.setattr(face_crops, "read_crop", read_points)
+    window.card_table.selectRow(0)
+    try:
+        qtbot.waitUntil(entered.is_set)
+        worker = window.jobs["review"]
+        stop = worker.stop
+
+        def cancel():
+            stop()
+            release.set()
+
+        monkeypatch.setattr(worker, "stop", cancel)
+        assert window.close()
+        assert worker.isFinished() and worker.error is None
+        assert reads == []
+    finally:
+        release.set()

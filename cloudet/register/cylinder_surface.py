@@ -75,7 +75,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
     hi = U[:, :2].max(axis=0) + CYLINDER_REVIEW_MARGIN_MM
     centre = own.mean(axis=0)
     cube = float(min(GAP_CUBE_MM, 2.0 * np.max(np.ptp(own, axis=0)) + CYLINDER_CROP_PADDING_MM))
-    cache = CropCache(read_only=True, exact_blocks=True) if cache is None else cache
+    cache = CropCache(exact_blocks=True) if cache is None else cache
     seen = {}
     for s in (look.target, look.source):
         if progress is not None:

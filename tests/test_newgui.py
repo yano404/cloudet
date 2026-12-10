@@ -502,8 +502,10 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
     worker.start()
     try:
         qtbot.waitUntil(reading.is_set)
-        w.close()
+        assert w.close()
+        assert stopped.is_set()
         assert worker.isFinished()
+        assert worker.error is None
     finally:
         stopped.set()
 

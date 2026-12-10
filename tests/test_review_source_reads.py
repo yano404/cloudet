@@ -57,7 +57,7 @@ def test_slab_matches_file_in_acquisition_order(cloud, placement):
 def test_missing_blocks_use_a_read_only_fallback(cloud, placement):
     root = cloud.parent
     before = {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")}
-    cache = CropCache(read_only=True, exact_blocks=True)
+    cache = CropCache(exact_blocks=True)
     assert cache.get(root, "side", placement, [0., 0., 0.]).via == "file"
     assert {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")} == before
 

@@ -69,7 +69,7 @@ def review_start_message(root, look, face_index, placement, *, surface="plane"):
 
 
 def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, snapshot,
-                progress=None, *, values=None, prepare_blocks=None):
+                progress=None, *, values=None, prepare_blocks=None, cancelled=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
     ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project (the old window's
     Review), the target scan the seed and the source compared with it. A cylinder: its two scans' radial
@@ -82,7 +82,7 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     f = named_faces(look.found)[face_index]
     Tt, transforms = _placements(look, placement, snapshot.pose.transforms)
     band_mm = REVIEW_BAND_MM if values is None else values.review_band_mm
-    cache = CropCache(read_only=True, exact_blocks=True, prepare_blocks=prepare_blocks)
+    cache = CropCache(exact_blocks=True, prepare_blocks=prepare_blocks, cancelled=cancelled)
     if f.kind == "cylinder":
         return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress, cache=cache)
     if f.kind != "plane":

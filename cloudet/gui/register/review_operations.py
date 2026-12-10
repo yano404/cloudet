@@ -31,13 +31,20 @@ class ReviewRequest:
 
     def calculate(self, cancelled):
         """Read the matching solution and calculate the specified face."""
+        if cancelled():
+            return None
         snapshot = read_pose_snapshot(self.root)
         if not snapshot.matches(self.registration):
             raise ValueError("The solution changed while opening Review. Choose the face again.")
         blocks = ReviewBlocks(self.writable, cancelled)
-        face = overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot,
-                                          values=self.rules, prepare_blocks=blocks.prepare)
-        return face, blocks.notice()
+        try:
+            face = overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot,
+                                              values=self.rules, prepare_blocks=blocks.prepare, cancelled=cancelled)
+        except InterruptedError:
+            if cancelled():
+                return None
+            raise
+        return None if cancelled() else (face, blocks.notice())
 
 
 class ReviewOperations:
@@ -95,7 +102,7 @@ class ReviewOperations:
         inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
 
         def done(result):
-            if window.settings.rules == request.rules:
+            if result is not None and window.settings.rules == request.rules:
                 show(request, *result)
 
         view.begin_calculation(request, request.placement)
