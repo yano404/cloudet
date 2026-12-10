@@ -199,7 +199,7 @@ class RegisterSettings:
         self.win.start_job("Register settings effects", describe, lambda result: self._show_effect(saved, result))
         if saved.rules.review_band_mm != current.rules.review_band_mm and self.win.face_review.look is not None:
             review = self.win.face_review
-            self.win.scans_tab.review_face(review.face_index, review.placement, review.look, refresh_displayed=True)
+            self.win.scans_tab.refresh_review()
 
     def _show_effect(self, settings, result):
         if self.before == settings and not any(self._changes().values()):
@@ -229,8 +229,8 @@ _LABELS = {
 
 def settings_effects(root, scans, doc, before, after):
     """Count effects in field order, changing one value at a time to attribute related threshold edits."""
-    from cloudet.app2.observations import observation_rows
-    from cloudet.app2.overlaps import overlap_rows
+    from cloudet.gui.register.observation_rows import observation_rows
+    from cloudet.gui.register.overlap_rows import overlap_rows
     from cloudet.data.objects import load_objects
     from cloudet.register.plane_levels import level_proposals
     from cloudet.register.object_inputs_view import mark_faces

@@ -1,0 +1,112 @@
+"""Request a Review for a selected face or refresh the result on screen."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.rules import RuleValues
+from cloudet.register.overlap_faces import LABELS, named_faces
+from cloudet.register import overlap_review
+from cloudet.register.overlap_review import OverlapLook
+from cloudet.gui.common.errors import UserError
+
+
+@dataclass(frozen=True, eq=False)
+class ReviewRequest:
+    """Inputs that identify a calculation and the view it can update."""
+
+    root: Path
+    look: OverlapLook
+    index: int
+    placement: str
+    registration: dict | None
+    solution: str
+    rules: RuleValues
+
+    @property
+    def selection(self):
+        return self.look.source, self.look.target, self.index, self.placement
+
+    def calculate(self, _cancelled):
+        """Read the matching solution and calculate the specified face."""
+        snapshot = read_pose_snapshot(self.root)
+        if not snapshot.matches(self.registration):
+            raise ValueError("The solution changed while opening Review. Choose the face again.")
+        return overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot, values=self.rules)
+
+
+class ReviewOperations:
+    """Keep requested calculations and their presentation policy together."""
+
+    def __init__(self, window, positions):
+        self.window = window
+        self.positions = positions
+
+    def open_face(self, look, index, placement):
+        """Open a face of the active overlap after its data is ready."""
+        request = self._prepare(look, index, placement, self.positions.highlight)
+        if request is not None:
+            self._start(request, self._show_selected)
+
+    def refresh_displayed(self):
+        """Recalculate the displayed face without changing the active dock."""
+        view = self.window.face_review
+        request = self._prepare(view.look, view.face_index, view.placement)
+        if request is not None:
+            self._start(request, self._show_refreshed)
+
+    def _prepare(self, look, index, placement, highlight=None):
+        window = self.window
+        faces = named_faces(look.found) if look is not None else ()
+        if not 0 <= index < len(faces):
+            raise UserError("choose an overlap first (its faces are found when it is chosen)")
+        face = faces[index]
+        root = Path(window.project_root)
+        window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind))
+        if highlight is not None and self.positions.same_look(look):
+            highlight(index)
+        if face.kind == "curved":
+            window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)")
+            return None
+        missing = [scan for scan in (look.source, look.target) if scan not in window.transforms]
+        if missing:
+            raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
+        return ReviewRequest(root, look, index, placement, window.registration_doc,
+                             window.run_name(), window.settings.rules)
+
+    def _start(self, request, show):
+        window = self.window
+        window.project_state.select("review", request.selection)
+        pose_id = None if request.registration is None else request.registration.get("adjustment_id")
+        inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
+
+        def done(result):
+            if (window.project_state.selections.get("review") == request.selection
+                    and window.settings.rules == request.rules):
+                show(request, result)
+
+        window.start_job("review", request.calculate, done, inputs=inputs)
+
+    def _present(self, request, result, look, current):
+        view = self.window.face_review
+        face, gaps, to_world = result
+        view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world)
+        view.mark_current(current)
+
+    def _show_selected(self, request, result):
+        if not self.positions.is_current(request.look):
+            return
+        self._present(request, result, self.positions.look_result, True)
+        self.window.dockset.raise_("review")
+        self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
+                           f"{request.look.target}: reviewed ({request.placement})")
+
+    def _show_refreshed(self, request, result):
+        window = self.window
+        view = window.face_review
+        if (view.look is not request.look or (view.face_index, view.placement) != (request.index, request.placement)
+                or Path(window.project_root) != request.root or window.run_name() != request.solution):
+            return
+        current = self.positions.is_current(request.look)
+        self._present(request, result, self.positions.look_result if current else request.look, current)
+        window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.")

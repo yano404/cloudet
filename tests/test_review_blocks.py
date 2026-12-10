@@ -42,7 +42,7 @@ def test_a_failed_build_is_not_started_again_until_the_cloud_changes(qapp, tmp_p
     import cloudet.data.block_cache as bc
     import cloudet.data.scans as scans_mod
     from cloudet.core.plyio import write_ply_xyz
-    from cloudet.ui.review_panel import ReviewPanel
+    from review_cache_testbench import ReviewBlockQueue
 
     cloud = tmp_path / "a.ply"
     write_ply_xyz(cloud, np.random.default_rng(0).uniform(0, 100, (1000, 3)))
@@ -55,7 +55,7 @@ def test_a_failed_build_is_not_started_again_until_the_cloud_changes(qapp, tmp_p
 
     monkeypatch.setattr(bc, "build_blocks", failing)
     win = _Win()
-    panel = ReviewPanel(win)
+    panel = ReviewBlockQueue(win)
     panel._queue_blocks(tmp_path, ["a"])
     _wait(qapp, panel)
     assert starts == ["a"] and "block cache not built: ValueError: disk full" in win.messages[-1]
@@ -72,7 +72,7 @@ def test_a_failed_build_is_not_started_again_until_the_cloud_changes(qapp, tmp_p
 def test_another_project_stops_the_running_build(qapp, tmp_path, monkeypatch):
     import cloudet.data.block_cache as bc
     import cloudet.data.scans as scans_mod
-    from cloudet.ui.review_panel import ReviewPanel
+    from review_cache_testbench import ReviewBlockQueue
 
     monkeypatch.setattr(scans_mod, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     seen = []
@@ -86,7 +86,7 @@ def test_another_project_stops_the_running_build(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(bc, "build_blocks", slow)
     win = _Win()
     win.project_root = tmp_path / "one"
-    panel = ReviewPanel(win)
+    panel = ReviewBlockQueue(win)
     panel._check_project()
     panel._queue_blocks(tmp_path, ["a", "b"])
     assert panel._blocks_worker is not None and len(panel._blocks_queue) == 1

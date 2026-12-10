@@ -113,7 +113,7 @@ def _press_card(qapp, w, reselect):
 
 
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
-                                                                     monkeypatch):
+                                                                     monkeypatch, qtbot):
     import re
     from types import SimpleNamespace
 
@@ -230,7 +230,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     for key in (("position", pid), ("stickers", pid), ("sticker", pid, "S001")):
         scans.tree.setCurrentItem(scans.nodes[key])
         _settle(qapp, w)
-        assert "fixed frame" in scans.pose_label.text()
+        assert "fixed frame" in scans.card.pose_label.text()
         assert not scans.move_button.isEnabled()
         assert w.table.position_filter == pid
         if w.view3d.plotter is not None:
@@ -250,29 +250,29 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             outline = w.view3d.scene.foreground.actors[f"n2_pt{index}-outline"]
             assert outline.GetProperty().GetColor() == (1., 1., 1.)
     if w.view3d.plotter is not None:
-        scans.pairs["S001"] = SimpleNamespace(photo="ZBOXL11")
-        scans.show_position(pid, sticker="S001")
+        scans.membership.pairs["S001"] = SimpleNamespace(photo="ZBOXL11")
+        scans.card.show(scans.membership, pid, sticker="S001")
         spec = w.view3d.focus
         index = spec["point_symbols"].index("filled_circle")
         glyph = w.view3d.scene.foreground.actors[f"n2_pt{index}"]
         assert glyph.GetMapper().GetInput().GetNumberOfPolys() == 1
-        scans.pairs.pop("S001")
+        scans.membership.pairs.pop("S001")
     cone = next(key for key in scans.nodes if key[:2] == ("cone", pid))
     scans.tree.setCurrentItem(scans.nodes[cone])
     _settle(qapp, w)
-    assert "fixed frame" in scans.pose_label.text()
+    assert "fixed frame" in scans.card.pose_label.text()
     w.table.set_kind("cone")
     row = next(i for i in range(w.table.table.rowCount()) if w.table.table.item(i, 1).text() == "cone")
     assert w.table.table.item(row, 2).text() == "a"
     assert w.table.table.item(row, w.table.POSITION).text() == "位置 1"
     w.table.set_kind(None)
-    scans.name_editor.setText("Position renamed on the card")
-    scans.name_editor.editingFinished.emit()
+    scans.card.name_editor.setText("Position renamed on the card")
+    scans.card.name_editor.editingFinished.emit()
     _settle(qapp, w)
-    assert scans.history.isVisibleTo(scans.position_card) and scans.pose_label.isVisibleTo(scans.position_card)
-    assert "renamed from 位置 1 (by hand)" in scans.history.text()
-    assert all(re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · ", line) for line in scans.history.text().splitlines())
-    assert "+00:00" not in scans.history.text() and "migration" not in scans.history.text()
+    assert scans.card.history.isVisibleTo(scans.position_card) and scans.card.pose_label.isVisibleTo(scans.position_card)
+    assert "renamed from 位置 1 (by hand)" in scans.card.history.text()
+    assert all(re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · ", line) for line in scans.card.history.text().splitlines())
+    assert "+00:00" not in scans.card.history.text() and "migration" not in scans.card.history.text()
     scans.nodes["position", pid].setText(0, "Position renamed in the tree")
     _settle(qapp, w)
     assert w.scans.position_name(pid) == "Position renamed in the tree"
@@ -331,6 +331,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert load_settings(root).detection.local_radius_mm == mark.s_radius.value()
     assert load_settings(root).markers.centre_warning_mm == 0.3
     assert load_settings(root).rules.suspect_p == 0.02
+    qtbot.waitUntil(lambda: not host.background_operation_pending(), timeout=120_000)
     w.set_workspace("register")
     settings.restore_btn.click()
     settings.apply_btn.click()

@@ -1,0 +1,179 @@
+"""Show the local maps, sections and zoomed view of one overlap face."""
+
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+from .review_controls import ReviewControls
+from .review_data import ReviewData
+from .review_plots import ReviewPlots
+from .review_splitter import ReviewSplitter
+from .review_zoom import ReviewZoom
+
+
+class ReviewView:
+    """Coordinate local display choices and publish the registered sections."""
+
+    def __init__(self, guard, colour, point_size, sections_changed):
+        self.data = ReviewData()
+        self.sections_changed = sections_changed
+        self.plots = ReviewPlots(self.data, colour,
+                                 lambda u, v: guard(lambda: self.select_at(u, v)),
+                                 lambda scan: guard(lambda: self.choose(scan)))
+        zoom_host = QWidget()
+        host_layout = QVBoxLayout(zoom_host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        self.zoom_view = ReviewZoom(zoom_host, self.data, colour, point_size)
+        self.zoom = self.zoom_view.zoom
+        host_layout.addWidget(self.zoom)
+        self.controls = ReviewControls(self, self.plots, self.data, guard)
+        self._build_widget(zoom_host)
+        self.proj_plot = self.plots.proj_plot
+        self.section_plot = self.plots.section_plot
+        self.vsection_plot = self.plots.vsection_plot
+        self.legend_list = self.plots.legend_list
+        self.map_combo = self.controls.map_combo
+        self.k_combo = self.controls.k_combo
+        self.band_spin = self.controls.band_spin
+        self.smooth_spin = self.controls.smooth_spin
+        self.map_settings = self.controls.map_settings
+        self.section_settings = self.controls.section_settings
+        self.zoom_settings = self.controls.zoom_settings
+
+    def _build_widget(self, zoom_host):
+        self.widget = QWidget()
+        outer = QVBoxLayout(self.widget)
+        outer.setContentsMargins(4, 2, 4, 2)
+        outer.setSpacing(1)
+        self.body_split = ReviewSplitter(Qt.Horizontal)
+        left = QWidget()
+        right = QWidget()
+        left_layout, right_layout = QVBoxLayout(left), QVBoxLayout(right)
+        for layout in (left_layout, right_layout):
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(1)
+        left_layout.addWidget(self.controls.zoom_header)
+        left_layout.addWidget(zoom_host, 1)
+        right_layout.addWidget(self.controls.map_header)
+        right_layout.addWidget(self.plots.widget, 1)
+        self.body_split.addWidget(left)
+        self.body_split.addWidget(right)
+        self.body_split.setStretchFactor(0, 2)
+        self.body_split.setStretchFactor(1, 3)
+        outer.addWidget(self.body_split, 1)
+
+    @property
+    def face(self):
+        return self.data.face
+
+    @face.setter
+    def face(self, value):
+        self.data.face = value
+
+    @property
+    def gaps(self):
+        return self.data.gaps
+
+    @property
+    def map_mode(self):
+        return self.data.map_mode
+
+    @property
+    def band_mm(self):
+        return self.data.band_mm
+
+    @property
+    def smooth_mm(self):
+        return self.data.smooth_mm
+
+    @property
+    def k(self):
+        return self.data.k
+
+    def arrange(self, side):
+        """Stack the plots in a tall dock and use columns in a wide dock."""
+        orientation = Qt.Vertical if side else Qt.Horizontal
+        if self.body_split.orientation() != orientation:
+            self.body_split.setOrientation(orientation)
+
+    def dismiss_settings(self, *_):
+        """Close the settings popups when the dock moves."""
+        self.controls.dismiss()
+
+    def show(self, face, gaps, *, scans, transforms, to_world):
+        """Display the computed face, ordered scan gaps and local frame."""
+        self.data.show(face, gaps, scans, transforms, to_world)
+        self.zoom_view.reset_camera()
+        self._draw_plots()
+
+    def _draw_plots(self):
+        self.plots.draw_map()
+        self.plots.draw_sections()
+        self.zoom_view.draw()
+        self.plots.draw_legend()
+
+    def _redraw(self):
+        self._draw_plots()
+        self.sections_changed()
+
+    def set_height_scale(self, scale):
+        """Redraw the local scene with the new height exaggeration."""
+        self.data.k = int(scale)
+        self.zoom_view.refit_scale()
+
+    def set_bin_medians(self, enabled):
+        """Toggle the plotted median of each bin."""
+        self.data.show_bins = enabled
+        self.zoom_view.draw()
+
+    def set_height_grid(self, enabled):
+        """Toggle the height reference planes."""
+        self.data.show_planes = enabled
+        self.zoom_view.draw()
+
+    def set_grid_step(self, step):
+        """Choose the spacing of the height reference planes."""
+        self.data.plane_step_um = step
+        self.zoom_view.draw()
+
+    def set_section_band(self, width):
+        """Redraw after changing the half-width of the section band."""
+        self.data.band_mm = width
+        self._redraw()
+
+    def set_median_length(self, length):
+        """Change the length of the sections' moving median."""
+        self.data.smooth_mm = length
+        self.plots.draw_sections()
+
+    def set_map_mode(self, mode):
+        """Switch between scan coverage and gaps while keeping the sections."""
+        self.data.map_mode = mode
+        if self.map_combo.currentData() != mode:
+            with QSignalBlocker(self.map_combo):
+                self.map_combo.setCurrentIndex(self.map_combo.findData(mode))
+        self.plots.draw_map()
+
+    def choose(self, scan):
+        """Toggle emphasis on one scan in all the local plots."""
+        if scan is not None and self.face is not None:
+            self.data.focus = None if self.data.focus == scan else scan
+            self._redraw()
+
+    def select_at(self, u, v):
+        """Move the sections to the point selected on the map."""
+        self.data.cross_u, self.data.cross_v = float(u), float(v)
+        self._redraw()
+
+    def step(self, axis, delta):
+        """Move a section one bin along the specified axis."""
+        if self.face is not None:
+            self.data.step(axis, delta)
+            self._redraw()
+
+    def current_section(self, along="u"):
+        """Return the section currently plotted along the chosen axis."""
+        return self.data.current_section(along)
+
+    def section_lines(self):
+        """Return the sections traced on the registered face."""
+        return self.data.section_lines()

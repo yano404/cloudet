@@ -6,6 +6,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from cloudet.ui.errors import UserError
+from cloudet.gui.register.probability_marks import test_colour, test_probability_text
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -24,17 +25,7 @@ __all__ = ["CLASS_WORDS", "ObservationsTable", "summary_lines"]
 CLASS_WORDS = {"markers": "cones", "markers:sticker": "stickers", "markers:sticker:normal": "sticker normal",
                "markers:sticker:tangent": "sticker in-plane", "edges": "ICP overlaps",
                "photogrammetry": "photogrammetry"}
-RED = QColor("#b00020")
 GREY = QColor(140, 140, 140)
-
-
-def test_colour(level):
-    return RED if level == "strong" else QColor("#b45309") if level == "suspect" else QColor("#555555")
-
-
-def test_probability_text(p: float) -> str:
-    """Show a test probability beside its coloured marker."""
-    return f"● {p:.2g}"
 
 
 def summary_lines(doc: dict | None) -> tuple[list[str], list[str]]:
@@ -135,7 +126,7 @@ class ObservationsTable:
             self.fill()
 
     def fill(self) -> None:
-        from cloudet.app2.observations import TEST_NOTE, observation_rows
+        from cloudet.gui.register.observation_rows import TEST_NOTE, observation_rows
 
         win = self.win
         if win.project_root is None or win.settings is None:

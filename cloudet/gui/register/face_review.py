@@ -1,11 +1,14 @@
-"""R3's Review of one face, below the 3D view: the old window's Review (:mod:`cloudet.app2.review_part`) with, above
-it, which face of which overlap it is, which solution places the scans, and the placement switch: "Solution" (the
-joint solution) / "ICP only" (the source placed by this overlap's ICP alone)."""
+"""Present an overlap face and connect its local sections to the registered view."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+
+from cloudet.register.face_gap import legend_entries
+from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
+
+from .review_view import ReviewView
 
 __all__ = ["FaceReviewView"]
 
@@ -13,8 +16,6 @@ __all__ = ["FaceReviewView"]
 class FaceReviewView(QWidget):
     def __init__(self, win):
         super().__init__()
-        from cloudet.app2.review_part import EmbeddedReview
-
         self.win = win
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -33,13 +34,13 @@ class FaceReviewView(QWidget):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, k=key: self.win.guard(lambda: self.win.scans_tab.review_face(
-                self.face_index, k, self.look)))  # the overlap shown here, not the one chosen since
+            b.clicked.connect(lambda _=False, k=key: self.win.guard(lambda: self.win.scans_tab.change_review_placement(k)))
             row.addWidget(b)
             self.place[key] = b
         lay.addLayout(row)
         self._heading_row = row
-        self.review = EmbeddedReview(win)
+        self.review = ReviewView(win.guard, win.view3d.colour,
+                                 lambda: win.settings.view.base_point_size, self.draw_sections)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
         self.placement = "joint"
@@ -51,7 +52,7 @@ class FaceReviewView(QWidget):
             button.setEnabled(False)
 
     def attach_dock(self, dock) -> None:
-        """Use the old Review's arrangement for each dock position."""
+        """Keep the plots arranged for the dock and close displaced popups."""
         self._dock = dock
         dock.dockLocationChanged.connect(self.review.dismiss_settings)
         dock.topLevelChanged.connect(self.review.dismiss_settings)
@@ -62,7 +63,7 @@ class FaceReviewView(QWidget):
     def _place(self, area) -> None:
         if self._dock.isFloating():
             area = Qt.RightDockWidgetArea if self.height() > self.width() else Qt.BottomDockWidgetArea
-        self.review._placed(area)
+        self.review.arrange(area in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea))
 
     def resizeEvent(self, event):  # noqa: N802 (Qt)
         super().resizeEvent(event)
@@ -84,25 +85,20 @@ class FaceReviewView(QWidget):
         self.head.setToolTip(self._heading_tip + warning_tip)
 
     def refresh_spread_warning(self):
+        """Update the heading if the spread threshold has changed."""
         if self.look is not None:
             self._update_heading()
 
     def what(self) -> str:
         """What the Review shows, for its dock's title: "face A of 8–11"."""
-        from cloudet.register.overlap_faces import LABELS
-
         if self.look is None:
             return ""
         return (f"face {LABELS[self.face_index]} of {self.look.source.replace('scan_', '')}–"
                 f"{self.look.target.replace('scan_', '')}")
 
-    def show_review(self, look, face_index: int, placement: str, face, gaps, solution: str, to_world, *,
-                    current: bool = True, raise_dock: bool = True) -> None:
-        from cloudet.register.face_gap import legend_entries
-        from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
-
+    def show_review(self, look, face_index, placement, face, gaps, solution, to_world):
+        """Present the computed face with its placement and solution."""
         self.face_index, self.placement, self.look = face_index, placement, look
-        self.current = current
         for k, b in self.place.items():
             b.setEnabled(True)
             b.setChecked(k == placement)
@@ -121,10 +117,18 @@ class FaceReviewView(QWidget):
                              + "\nd: over the whole face (the faces' table: over the ICP's points)")
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
         self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.transforms,
-                         to_world=to_world, title=title)
+                         to_world=to_world)
         self._update_heading()
         self.rows, _unseen = legend_entries(face, list(gaps.values()))
-        self.win.dockset.mark("review", self.what() + (" · Solution" if placement == "joint" else " · ICP only"),
-                              current=current)
-        if raise_dock:
-            self.win.dockset.raise_("review")
+
+    def mark_current(self, current):
+        """Update the dock title and show section lines only for the active overlap."""
+        self.current = current
+        placement = " · Solution" if self.placement == "joint" else " · ICP only"
+        self.win.dockset.mark("review", self.what() + placement, current=current)
+        self.draw_sections()
+
+    def draw_sections(self):
+        """Draw the local sections on the overlap selected in Positions."""
+        if self.current and self.win.scans_tab.same_look(self.look):
+            self.win.view3d.set_overlay_lines(self.review.section_lines())

@@ -412,7 +412,7 @@ class ObjectsTab:
 
     def _photo_values(self, name: str) -> str:
         """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""
-        from cloudet.app2.observations import _photo_sigma
+        from cloudet.gui.register.observation_rows import photo_sigma
         from cloudet.data.photogrammetry import load_photogrammetry
 
         try:
@@ -423,7 +423,7 @@ class ObjectsTab:
         if p is None:
             return ""
         return (f"XYZ {p.xyz[0]:.3f}, {p.xyz[1]:.3f}, {p.xyz[2]:.3f} (photogrammetry frame)<br>σ "
-                f"{_photo_sigma(p, pts.sigma_mm, self.win.settings.registration)}<br>")
+                f"{photo_sigma(p, pts.sigma_mm, self.win.settings.registration)}<br>")
 
     def _pair(self, name):
         from cloudet.data.photogrammetry import load_matches

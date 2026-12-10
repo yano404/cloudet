@@ -187,7 +187,7 @@ class NewWindow(QMainWindow):
         from cloudet.app2.precheck_view import PrecheckView
         from cloudet.app2.solutions_tab import CompareView
         from cloudet.app2.summary import SummaryPanel
-        from cloudet.app2.scans_tab import ScansTab
+        from cloudet.gui.register.positions import Positions
         from cloudet.app2.register_settings import RegisterSettings
 
         left = QWidget()
@@ -196,7 +196,7 @@ class NewWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.inputs = Inputs(self)
         self.objects_tab = ObjectsTab(self)
-        self.scans_tab = ScansTab(self)
+        self.scans_tab = Positions(self)
         from cloudet.app2.solutions_tab import SolutionsTab
 
         self.solutions_tab = SolutionsTab(self)
@@ -232,7 +232,7 @@ class NewWindow(QMainWindow):
         cb.addLayout(self.card_buttons)
         ll.addWidget(self.card_box)
 
-        from cloudet.app2.face_review_view import FaceReviewView
+        from cloudet.gui.register.face_review import FaceReviewView
 
         self.face_review = FaceReviewView(self)  # R3: a face's Review
         self.table = ObservationsTable(self)

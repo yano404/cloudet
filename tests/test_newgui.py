@@ -138,7 +138,7 @@ def _fake_edges(pairs):
 
 
 def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_use_differs():
-    from cloudet.app2.overlaps import overlap_rows
+    from cloudet.gui.register.overlap_rows import overlap_rows
     from cloudet.data.store import RegistrationParams
     from cloudet.data.overlap_exclusions import EdgeExclusion
 
@@ -770,8 +770,8 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     from dataclasses import replace
     from types import SimpleNamespace
 
-    import cloudet.app2.observations as observations
-    import cloudet.app2.overlaps as overlaps
+    import cloudet.gui.register.observation_rows as observations
+    import cloudet.gui.register.overlap_rows as overlaps
     import cloudet.register.plane_levels as levels
     import cloudet.register.object_inputs_view as project
     import cloudet.data.objects as objects

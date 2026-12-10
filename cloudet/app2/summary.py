@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.app2.cone_shifts import ConeShiftCard
-from cloudet.app2.panels import test_colour, test_probability_text, summary_lines
+from cloudet.app2.panels import summary_lines
+from cloudet.gui.register.probability_marks import test_colour, test_probability_text
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 

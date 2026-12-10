@@ -1,0 +1,235 @@
+"""Show ICP diagnostics and the faces of the selected overlap."""
+
+from pathlib import Path
+from time import monotonic
+
+import numpy as np
+from PySide6.QtGui import QColor
+
+from cloudet.core.se3 import transform_point, transform_rows
+from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
+from cloudet.register import overlap_residuals, overlap_review
+
+from .overlap_colours import UNFACED, face_colour
+from .probability_marks import test_colour
+
+GHOST_SCAN_OPACITY = 0.15  # Keep the registered scans behind the ICP points.
+FACE_POINT_SIZE = 4  # Diameter in pixels of unselected face points.
+HIGHLIGHT_POINT_SIZE = 7  # Diameter in pixels of selected face points.
+FAINT_POINT_SIZE = 2  # Diameter in pixels when a point's face is not selected.
+FAINT_COLOUR_FRACTION = 0.25  # Retain this fraction of the original colour.
+
+
+def _dimmed(colour):
+    source = QColor(colour)
+    rgb = [int(component * FAINT_COLOUR_FRACTION + 255 * (1 - FAINT_COLOUR_FRACTION))
+           for component in (source.red(), source.green(), source.blue())]
+    return QColor(*rgb).name()
+
+
+class OverlapCard:
+    """Present overlap diagnostics and request its face measurements."""
+
+    def __init__(self, window, positions):
+        self.win = window
+        self.positions = positions
+        self.look_result = None
+        self.look_spec = None
+        self.look_labels = np.zeros(0, dtype=int)
+        self._clouds = {}
+        self.d2 = {}
+        self._summary = []
+        self._details = []
+        self._included = None
+        self._tip = ""
+        self._face_share = 0.0
+
+    def show_row(self, row):
+        """Show the ICP summary before its points and faces become available."""
+        self._summary, self._tip = self._diagnostics(row)
+        self._included = None if row.by_rule else (
+            not row.excluded, lambda on: self.positions.include(row.pair) if on else self.positions.exclude(row.pair))
+        self.win.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
+        self.win.view3d.show_focus({"scans": [row.source, row.target], "points": [], "lines": [],
+                                    "scan_opacity": GHOST_SCAN_OPACITY, "label": f"overlap {row.label()}"})
+        self.win.table.set_kind("ICP overlap")
+        if row.status == "ok":
+            self.look(row.pair)
+
+    def _diagnostics(self, row):
+        _, solution = self.win.shown_doc()
+        state = ("used in Adjust" if not (row.excluded or row.by_rule or row.setting_off) else
+                 "left out" if row.excluded else "left out by the rule" if row.by_rule else "not used (setting)")
+        if row.differs:
+            state += " · the solution " + ("used it" if row.in_use else "left it out")
+        chi = row.test_chi2 / row.test_dof if row.test_p is not None and row.test_dof else None
+        level = self.win.settings.rules.test_level(row.test_p) if row.test_p is not None else None
+        mark = f"<span style='color:{test_colour(level).name()}'>● {level}</span>" if level else "—"
+        test = f"χ²/dof {chi:.2f}, p {row.test_p:.2g}" if chi is not None else f"p {row.test_p:.2g}" if level else ""
+        parts = [f"<b>OVERLAP {row.label()}</b> · {state}",
+                 (f"ICP: {row.inliers:,} inliers · RMS {row.rms_um:.0f} µm"
+                  if row.inliers is not None and row.rms_um is not None else f"ICP: {row.status} {row.why}"),
+                 f"test: {mark}" + (f" · {test}" if test else "")]
+        return parts, self._diagnostics_tip(row, solution)
+
+    def _diagnostics_tip(self, row, solution):
+        precheck = self.win.precheck_result
+        held = next((item for item in precheck.overlaps if {item.source, item.target} == {row.source, row.target}),
+                    None) if precheck is not None and precheck.ok else None
+        weakest = ""
+        if held is not None:
+            sigma = held.weakest[1]
+            weakest = ("weakest direction: not held (Pre-check)" if sigma == float("inf") else
+                       f"weakest direction: 1σ {sigma:.0f} µm (Pre-check)")
+        return "\n".join(filter(None, (
+            f"{row.source} → {row.target}",
+            f"ICP: point-to-plane, Tukey 0.2 mm, {self.win.settings.registration.voxel_mm:g} mm voxels, "
+            f"{row.blocks if row.blocks is not None else '—'} blocks of 100 mm",
+            weakest,
+            f"residuals in the solution's fit: χ²/dof {row.chi2_dof:.2f}" if row.chi2_dof is not None else "",
+            f"Adjust now: {row.adjust_now()}",
+            (f"the {solution} " + ("used it" if row.in_use else "left it out"
+                                  + (f" ({row.in_use_reason})" if row.in_use_reason else ""))) if row.differs else "",
+            f"holds (Pre-check): {held.text()}" if held is not None else "",
+        )))
+
+    def same_look(self, look):
+        """Check whether the displayed analysis has the same pair and ICP transform."""
+        current = self.look_result
+        return (current is not None and look is not None
+                and (current.source, current.target) == (look.source, look.target)
+                and np.array_equal(current.icp, look.icp))
+
+    def is_current(self, look):
+        """Check whether this analysis still belongs to the selected row and tab."""
+        return (look is not None and self.positions.current_pair() == (look.source, look.target)
+                and self.same_look(look) and self.win.tabs.currentWidget() is self.positions.page)
+
+    def look(self, pair):
+        """Find the ICP points and their faces on a worker thread."""
+        record = None if self.positions.edges is None else self.positions.edges.records.get(pair)
+        if record is None or record.result is None:
+            return
+        root, params, scans = Path(self.win.project_root), self.win.settings.registration, self.win.scans
+        cache = self.win.face_cache
+        key = overlap_review.face_key(record, params)
+        request = self.win.project_state.request("look", pair, key)
+
+        def done(look):
+            current = None if self.positions.edges is None else self.positions.edges.records.get(pair)
+            if (self.positions.current_pair() == pair and self.win.tabs.currentWidget() is self.positions.page
+                    and current is not None and current.result is not None
+                    and overlap_review.face_key(current, self.win.settings.registration) == key):
+                self.show_look(look)
+
+        self.win.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
+        self.win.start_job("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache), done, inputs=request)
+
+    def show_look(self, look):
+        """Show the ICP faces, then fill their table as measurements arrive."""
+        if not self.same_look(look):
+            self._clouds = {}
+        self.look_result = look
+        self.d2 = {}
+        found = look.found
+        faces = named_faces(found)
+        indices = {found.faces.index(face): index for index, face in enumerate(faces)}
+        self.look_labels = np.array([indices.get(int(index), -1) for index in found.labels], dtype=int)
+        self.look_spec = self._scene(look, faces)
+        self.win.view3d.show_focus(self.look_spec)
+        self._show_point_counts(found)
+        self._fill_card()
+        self.win.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown")
+        self._started = monotonic()
+        self._next_difference(look, 0)
+
+    def _scene(self, look, faces):
+        clouds, labels, targets = [], [], []
+        transform = self.win.transforms.get(look.target)
+        found = look.found
+        if transform is not None and len(found.points):
+            points = transform_rows(transform, found.points)
+            grey = self.look_labels < 0
+            if grey.any():
+                clouds.append((points[grey], UNFACED, FAINT_POINT_SIZE))
+            for index, face in enumerate(faces):
+                xyz = points[self.look_labels == index]
+                colour = face_colour(index)
+                clouds.append((xyz, colour, FACE_POINT_SIZE))
+                targets.append((index, xyz, False))
+                position = transform_point(transform, np.asarray(face.anchor if face.anchor is not None else face.centroid))
+                labels.append((position, colour, f"face {LABELS[index]} · {face.n_points / max(found.n_overlap, 1):.0%}"))
+        row = self.positions.row((look.source, look.target))
+        return {"scans": [look.source, look.target], "points": labels, "lines": [], "on_pick": self.picked_in_3d,
+                "front_marks": True, "front_clouds": range(len(clouds) - len(targets), len(clouds)),
+                "point_symbols": ["circle"] * len(labels), "clouds": clouds, "click_marks": targets,
+                "scan_opacity": GHOST_SCAN_OPACITY, "fit": "points" if labels else None,
+                "label": f"overlap {row.label() if row else ''} · the ICP's points by face (grey: no face)"}
+
+    def _show_point_counts(self, found):
+        self._details = self._summary.copy()
+        count, total = found.n_overlap, found.n_correspondences
+        if len(self._details) > 1:
+            self._details[1] = (f"ICP: {count:,} of {total:,} pairs ({count / max(total, 1):.0%})"
+                                + (f" · RMS {found.rms_um:.0f} µm" if found.rms_um is not None else ""))
+        self._face_share = int((self.look_labels >= 0).sum()) / max(count, 1)
+
+    def _next_difference(self, look, index):
+        if not self.is_current(look):
+            return
+        if index >= len(named_faces(look.found)):
+            if index:
+                seconds = monotonic() - self._started
+                self.win.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s")
+            return
+        root = Path(self.win.project_root)
+        transforms = dict(self.win.transforms)
+        voxel = float(self.win.settings.registration.voxel_mm)
+        cache, clouds = self.win.face_d_cache, self._clouds
+        if index == 0:
+            self.win.status_now("Measuring the faces over the ICP points …")
+
+        def done(differences):
+            if self.is_current(look):
+                self.d2.update(differences)
+                self._fill_card()
+                self._next_difference(look, index + 1)
+
+        self.win.start_job("faced", lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
+                                                              cancelled, only={index}), done)
+
+    def _difference_text(self, index, placement):
+        if index not in self.d2:
+            return "…"
+        value = self.d2[index][placement]
+        return "—" if value is None else f"{value:+.0f} µm"
+
+    def _fill_card(self):
+        look = self.look_result
+        found = look.found
+        transform = self.win.transforms.get(look.target)
+        rows = [(f"face {LABELS[index]}", face_hint(face, transform), f"{face.n_points / max(found.n_overlap, 1):.0%}",
+                 self._difference_text(index, 0), self._difference_text(index, 1))
+                for index, face in enumerate(named_faces(found))]
+        head = (f"<span style='color:#666'>faces · {self._face_share:.0%} of the ICP's points · "
+                "d over the ICP's points (2 mm)</span>")
+        tip = (self._tip + "\nfaces: ≥ 2 % of the ICP's points (the rest grey: edges, steps, small "
+               "cells); d: the source's side, over the cells where the ICP has points (the Review: over the whole face)"
+               + (f"\n{look.why}" if look.why else ""))
+        self.win.set_card("<br>".join([*self._details, head]), [], tip=tip, check=self._included,
+                          table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
+                                 rows, lambda index: self.positions.review_face(index, "joint"),
+                                 [face_colour(index) for index in range(len(rows))]))
+
+    def highlight(self, index):
+        """Emphasize the chosen face and keep the camera."""
+        if self.look_spec is not None:
+            colour = face_colour(index)
+            clouds = [(xyz, tint, HIGHLIGHT_POINT_SIZE) if tint == colour else (xyz, _dimmed(tint), FAINT_POINT_SIZE)
+                      for xyz, tint, _ in self.look_spec["clouds"]]
+            self.win.view3d.restyle({**self.look_spec, "clouds": clouds, "fit": None, "keep_camera": True,
+                                     "label": self.look_spec["label"] + f" · face {LABELS[index]} chosen (the others faint)"})
+
+    def picked_in_3d(self, index):
+        """Open Review for a face selected in the 3D view."""
+        self.positions.review_face(index, "joint")

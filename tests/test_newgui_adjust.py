@@ -1044,7 +1044,7 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     assert not any(k.startswith("tilt_") for g in gaps.values() for k in g.summary)  # no plane's tilt
     w = adjusted
     w.face_review.review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)},
-                              to_world=to_world, title="cylinder")
+                              to_world=to_world)
     assert "cylinder" in w.face_review.review.legend_list.item(0).text()
     assert w.face_review.review.current_section("u") is not None and len(w.face_review.review.section_lines()) == 2
 

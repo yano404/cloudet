@@ -1,14 +1,12 @@
-"""The overlaps (ICP edges) as the new window's Scans tab shows them (layout design R2). No Qt here.
-
-Rows: every computed pair that overlaps, with the ICP's blocks and inliers, the adjustment in use's χ²/dof and
-leave-one-out test, whether the next Adjust uses it (ICP result, settings, the overlaps left out by a decision:
-:func:`cloudet.registration.inputs.edge_acceptance`) and, where it differs, what the adjustment in use did ("*",
-as the old window's table). Where an overlap's ICP looks (R3): :mod:`cloudet.register.overlap_review`.
-"""
+"""Summarize each computed overlap, its diagnostics, and whether Adjust uses it."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from cloudet.register.adjustment_inputs import edge_acceptance
+
+from .observation_rows import short_scan
 
 __all__ = ["OverlapRow", "overlap_rows"]
 
@@ -41,7 +39,7 @@ class OverlapRow:
         return self.in_use is not None and self.in_use != self.used_next
 
     def label(self) -> str:
-        return f"{_short(self.source)} ↔ {_short(self.target)}"
+        return f"{short_scan(self.source)} ↔ {short_scan(self.target)}"
 
     def flag(self) -> str:
         """The tree's flag column: the use and the p only ("✓ · 0.0013", "✗ left out", "rule: 5 blocks < 10",
@@ -65,14 +63,8 @@ class OverlapRow:
         return "uses it"
 
 
-def _short(sid: str) -> str:
-    return sid[5:] if sid.startswith("scan_") else sid
-
-
 def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None) -> list[OverlapRow]:
     """One row per computed pair that overlaps (``edges``: the EdgeSet; ``doc``: the adjustment in use)."""
-    from cloudet.register.adjustment_inputs import edge_acceptance
-
     in_use = {(e["source"], e["target"]): e for e in (doc or {}).get("edges", [])}
     excluded = {e.pair for e in exclusions}
     out = []

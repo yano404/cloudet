@@ -1,9 +1,4 @@
-"""The OBSERVATIONS table's rows (layout design R1, R1a, R5), made from the inputs, so the table is there before any
-adjustment: every cone observation (markers.json), every sticker, every photogrammetry point (one row a point, also
-those tied to no sticker and those left out), every ICP overlap computed. Each row carries its prior σ and where
-that σ comes from ("σ obs": a file, its default, or a setting; no VCE factor mixed in) and, when an adjustment is
-given, its residual and test from that adjustment. No Qt here.
-"""
+"""Describe the project observations and their diagnostics for the Register table."""
 
 from __future__ import annotations
 
@@ -57,7 +52,8 @@ def _test(t: dict | None) -> tuple[str, float | None]:
     return ("", None) if not t else (f"Baarda, {t['dof']} dof", float(t["p"]))
 
 
-def _photo_sigma(p, file_sigma, params) -> str:
+def photo_sigma(p, file_sigma, params) -> str:
+    """Format photogrammetry uncertainty and its source."""
     if p.covariance is not None:
         d = np.sqrt(np.diag(np.asarray(p.covariance, float)))
         return ("/".join(f"{v:.2f}" for v in d) if not np.allclose(d, d[0]) else f"{d[0]:g}") + " (file)"
@@ -69,6 +65,7 @@ def _photo_sigma(p, file_sigma, params) -> str:
 
 
 def sticker_pairs(root):
+    """Read active photogrammetry pairs indexed by sticker."""
     from cloudet.data.photogrammetry import load_matches
 
     try:
@@ -192,7 +189,7 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
         use_now = status == "use" or (status == "not used (setting)")
         note = (excl.note if excl is not None else pair.note if pair is not None else "") or ""
         rows.append(ObsRow("photogrammetry", ", ".join(short_scan(s) for s in scans_of) or "—", target,
-                           _photo_sigma(pt, points.sigma_mm, params), status, ("photo", pt.name),
+                           photo_sigma(pt, points.sigma_mm, params), status, ("photo", pt.name),
                            _um(f.get("residual_mm")), test, p, use=bool(use_now and pt.use and excl is None
                                                                        and pair is not None),
                            switchable=bool(switchable), note=note,

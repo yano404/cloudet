@@ -1,0 +1,133 @@
+"""Draw device positions, scans, overlaps, cone files and stickers in Browser."""
+
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import QTreeWidgetItem
+
+from cloudet.gui.register.observation_rows import short_scan
+
+ORANGE = QColor("#b45309")
+GREY = QColor(140, 140, 140)
+
+class PositionTree:
+    """Render position membership and restore the selected item after a refresh."""
+
+    def __init__(self, tree):
+        self.tree = tree
+        self.items = {}
+        self.nodes = {}
+
+    def fill(self, scans, membership, rows, read_only):
+        """Rebuild the tree and select the matching position, scan or overlap."""
+        pair = self.current_pair()
+        selection = self.tree.currentItem()
+        selected_key = selection.data(0, Qt.UserRole) if selection else None
+        with QSignalBlocker(self.tree):
+            self.tree.clear()
+            self.items.clear()
+            self.nodes.clear()
+            parents = self._fill_positions(scans, membership, selected_key, read_only)
+            self._fill_scans(scans, rows, parents)
+            self._fill_cones(scans, membership.files, parents)
+            self._fill_stickers(membership, parents)
+        found = self._overlap_item(pair) if pair is not None else None
+        found = found or self.nodes.get(selected_key)
+        if found is None:
+            return False
+        self._reveal(found)
+        self.tree.setCurrentItem(found)
+        return True
+
+    def _overlap_item(self, pair):
+        key = frozenset(pair)
+        return next((item for (_, ids), item in self.items.items() if frozenset(ids) == key), None)
+
+    @staticmethod
+    def _reveal(item):
+        parent = item.parent()
+        while parent is not None:
+            parent.setExpanded(True)
+            parent = parent.parent()
+
+    def select_overlap(self, pair):
+        """Reveal and choose an overlap in the tree."""
+        item = self._overlap_item(pair)
+        if item is not None:
+            self._reveal(item)
+            self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item)
+
+    def current_pair(self):
+        it = self.tree.currentItem()
+        d = None if it is None else it.data(0, Qt.UserRole)
+        return (d[1], d[2]) if d and d[0] == "overlap" else None
+
+    def _fill_positions(self, scans, membership, selected_key, read_only):
+        parents = {}
+        for pid, name in [(p.id, p.name) for p in scans.positions] + [("", "Not in a position")]:
+            members = scans.members(pid) if pid else [s for s in scans if not s.position_key]
+            count = sum(len(rows) for (key, _), rows in membership.files.items() if key == pid)
+            flag = f"{len(members)} scans · {count} cones" if members or not pid else f"no scan · {count} cones"
+            node = QTreeWidgetItem([name, flag])
+            flag += f" · {len(membership.stickers.get(pid, {}))} stickers"
+            node.setText(1, flag)
+            node.setData(0, Qt.UserRole, ("position", pid))
+            if pid and not read_only:
+                node.setFlags(node.flags() | Qt.ItemIsEditable)
+            if pid and not members:
+                node.setForeground(0, QBrush(ORANGE))
+            self.tree.addTopLevelItem(node)
+            node.setExpanded(not pid or bool(selected_key and selected_key[:2] == ("position", pid)))
+            parents[pid] = node
+            self.nodes["position", pid] = node
+        return parents
+
+    def _fill_scans(self, scans, rows, parents):
+        for s in scans:
+            mine = [r for r in rows if s.id in r.pair]
+            top = QTreeWidgetItem([s.id, "overlaps " + " · ".join(r.label().replace(" ↔ ", "–") for r in mine)
+                                   if mine else "no overlap"])
+            top.setData(0, Qt.UserRole, ("scan", s.id))
+            self.nodes["scan", s.id] = top
+            for r in mine:
+                flag = "same position: not used" if r.why == "same device position (shared pose)" else r.flag()
+                ch = QTreeWidgetItem([r.label(), flag])
+                ch.setData(0, Qt.UserRole, ("overlap", r.source, r.target))
+                ch.setToolTip(1, r.adjust_now())
+                if not r.used_next:
+                    for c in (0, 1):
+                        ch.setForeground(c, QBrush(GREY))
+                top.addChild(ch)
+                self.items[(s.id, r.pair)] = ch
+            parents.get(s.position_key, parents[""]).addChild(top)
+
+    def _fill_cones(self, scans, files, parents):
+        for (pid, filename), rows in files.items():
+            flag = f"{len(rows)}" if not pid or scans.members(pid) else "not used: no scan"
+            node = QTreeWidgetItem([f"cones · {filename}", flag])
+            node.setData(0, Qt.UserRole, ("cone file", pid, filename))
+            self.nodes["cone file", pid, filename] = node
+            parents.get(pid, parents[""]).addChild(node)
+            for obs in rows:
+                child = QTreeWidgetItem([obs.marker, ""])
+                child.setData(0, Qt.UserRole, ("cone", pid, filename, obs.marker))
+                node.addChild(child)
+                self.nodes["cone", pid, filename, obs.marker] = child
+
+    def _fill_stickers(self, membership, parents):
+        for pid, parent in parents.items():
+            observations = membership.stickers.get(pid, {})
+            names = sorted(observations)
+            group = QTreeWidgetItem(["stickers", f"{len(names)} · {sum(n in membership.pairs for n in names)} paired"])
+            parent.addChild(group)
+            group.setData(0, Qt.UserRole, ("stickers", pid))
+            self.nodes["stickers", pid] = group
+            for name in names:
+                seen = sorted({short_scan(o.scan) for o in observations[name]})
+                pair = membership.pairs.get(name)
+                label = f"{name} → {pair.photo}" if pair else f"{name} · no photogrammetry point"
+                item = QTreeWidgetItem(group, [label, " · ".join(seen)])
+                item.setData(0, Qt.UserRole, ("sticker", pid, name))
+                self.nodes["sticker", pid, name] = item
+                if pair is None:
+                    item.setForeground(0, QBrush(GREY))
