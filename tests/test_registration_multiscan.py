@@ -444,22 +444,22 @@ def open_mark(qapp):
         window.statusBar().messageChanged.connect(messages.append)
         window.raise_errors = True
         window.set_workspace("mark")
-        host = window.mark_host
+        host = window.mark_page
         host.status_messages = messages
         return host
 
     yield open_project
     for window in windows:
-        window.mark_host.model.discard_all()
+        window.mark_page.outer.project_state.mark.discard_all()
         window.close()
 
 
 def _set_groups(win, dicts):
     """Replace the open scan's groups (as the GUI would, through commands)."""
-    with win.model.transaction():
-        win.model.delete_groups(win.model.doc().ids)
+    with win.outer.project_state.mark.transaction():
+        win.outer.project_state.mark.delete_groups(win.outer.project_state.mark.doc().ids)
         for d in dicts:
-            win.model.add_group(d["indices"], name=d["name"], fit=d["fit"])
+            win.outer.project_state.mark.add_group(d["indices"], name=d["name"], fit=d["fit"])
 
 
 def _choose(win, sid):
@@ -477,11 +477,11 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
-    assert win.open_scan == "scan_5"
-    assert len(win.full_points) == 100
-    assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
+    assert win.state.open_scan == "scan_5"
+    assert len(win.state.full_points) == 100
+    assert len(win.edits.groups) == 1 and win.edits.groups[0]["fit"]["circles"]
     _choose(win, "scan_5")  # Open again: the same cloud, kept
-    assert len(win.full_points) == 100 and len(win.groups) == 1
+    assert len(win.state.full_points) == 100 and len(win.edits.groups) == 1
 
 
 def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open_mark, tmp_path):
@@ -490,7 +490,7 @@ def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
     win = open_mark(root)
-    assert win.open_scan == "scan_5" and len(win.full_points) == 0 and len(win.groups) == 1
+    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 0 and len(win.edits.groups) == 1
     assert any("groups only, its cloud is not found" in m for m in win.status_messages)
 
 
@@ -499,11 +499,11 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
     win = open_mark(root)
     assert list(_rows(win)) == ["scan_5", "scan_6"]
-    assert win.open_scan == "scan_5" and len(win.full_points) == 100
+    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 100
 
     _choose(win, "scan_5")
-    assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
-    assert win.groups == () and not win.scans_panel.has_dirty_groups()
+    assert win.state.project_dir == scan_dir(root, "scan_5") and len(win.state.full_points) == 100
+    assert win.edits.groups == () and not win.scans_panel.has_dirty_groups()
 
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0))]}}])
@@ -512,14 +512,14 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
 
     # Switching keeps scan_5 edits in the session (no prompt).
     _choose(win, "scan_6")
-    assert win.open_scan == "scan_6" and len(win.groups) == 1
+    assert win.state.open_scan == "scan_6" and len(win.edits.groups) == 1
     assert load_scan_docs(root, "scan_5") == []  # not on disk yet
     assert win.scans_panel.has_dirty_groups()  # scan_5 still dirty in session
 
     # Back to scan_5 restores the session edit.
     _choose(win, "scan_5")
-    assert win.open_scan == "scan_5" and len(win.groups) == 1
-    assert win.groups[0]["name"] == "G0"
+    assert win.state.open_scan == "scan_5" and len(win.edits.groups) == 1
+    assert win.edits.groups[0]["name"] == "G0"
 
     # Save All writes every dirty scan (here scan_5).
     win.stickers.save_all_scans()
@@ -619,17 +619,17 @@ def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
     for k in (5, 6):
         write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
     assert win.scan_import.add_clouds(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
-    assert win.open_scan == "scan_5" and len(win.full_points) == 25
-    assert win.project_dir == scan_dir(root, "scan_5") and win.scan_import.import_action.isEnabled()
+    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 25
+    assert win.state.project_dir == scan_dir(root, "scan_5") and win.scan_import.import_action.isEnabled()
     assert list(_rows(win)) == ["scan_5", "scan_6"]
 
     win.scan_import.open_startup_cloud(data / "s_6.ply")
-    assert win.open_scan == "scan_6" and len(win.full_points) == 26
+    assert win.state.open_scan == "scan_6" and len(win.state.full_points) == 26
     write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
     win.scan_import.open_startup_cloud(data / "s_7.ply")
-    assert win.open_scan == "scan_6" and list(_rows(win)) == ["scan_5", "scan_6", "scan_7"]
+    assert win.state.open_scan == "scan_6" and list(_rows(win)) == ["scan_5", "scan_6", "scan_7"]
     _choose(win, "scan_7")
-    assert win.open_scan == "scan_7" and len(win.full_points) == 27
+    assert win.state.open_scan == "scan_7" and len(win.state.full_points) == 27
 
 
 
@@ -641,7 +641,7 @@ def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark,
     _save_project(d, [])
     before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
     win = open_mark(d)
-    assert win.project_root == d and win.scans_panel.project_scan_ids() == []
+    assert win.outer.project_root == d and win.scans_panel.project_scan_ids() == []
     assert not win.scans_panel.has_dirty_groups()
     assert any("older single-scan project" in m for m in win.status_messages)
     assert win.outer.close()
@@ -654,12 +654,12 @@ def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
     win.scans_panel.switch_scan("scan_5", load_cloud=True)
-    assert len(win.groups) == 1
+    assert len(win.edits.groups) == 1
     _set_groups(win, [])
     win.scans_panel.switch_scan("scan_6", load_cloud=True)
     win.scans_panel.switch_scan("scan_5", load_cloud=True)
-    assert win.groups == ()
-    assert win.model.is_dirty("scan_5")
+    assert win.edits.groups == ()
+    assert win.outer.project_state.mark.is_dirty("scan_5")
 
 
 def test_switch_restores_active_group_id(open_mark, tmp_path):
@@ -668,14 +668,14 @@ def test_switch_restores_active_group_id(open_mark, tmp_path):
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
     win.scans_panel.switch_scan("scan_5", load_cloud=True)
-    win.model.add_group(np.arange(5), name="extra")
-    win.model.select(0, "circle", 0)
+    win.outer.project_state.mark.add_group(np.arange(5), name="extra")
+    win.outer.project_state.mark.select(0, "circle", 0)
     win.scans_panel.switch_scan("scan_6", load_cloud=True)
-    assert win.active_group_id is None
+    assert win.edits.active_group_id is None
     win.scans_panel.switch_scan("scan_5", load_cloud=True)
-    assert len(win.groups) == 2
-    assert win.active_group_id == 0 and win._tree_focus == "circle"
-    assert win.model.doc().next_group_id == 2
+    assert len(win.edits.groups) == 2
+    assert win.edits.active_group_id == 0 and win.edits.focus_kind == "circle"
+    assert win.outer.project_state.mark.doc().next_group_id == 2
 
 
 def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
@@ -701,17 +701,17 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
     win.scans_panel.switch_scan("scan_5", load_cloud=True)
-    docs = dict(win.model._docs)
+    docs = dict(win.outer.project_state.mark._docs)
     win.scans_panel.dirty_scan_ids()
     win.scans_panel.has_dirty_groups()
     win.scan_markers.count("scan_6")
     win.stickers.refresh_marker_rows()
     win.groups_panel.refresh_tree()
-    assert win.model._docs == docs
+    assert win.outer.project_state.mark._docs == docs
     with pytest.raises(TypeError):
-        win.groups[0]["name"] = "x"  # views are read-only
+        win.edits.groups[0]["name"] = "x"  # views are read-only
     with pytest.raises(AttributeError):
-        win.active_group_id = 3
+        win.edits.active_group_id = 3
 
 
 def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
@@ -725,19 +725,19 @@ def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
         loads["n"] += 1
         from cloudet.gui.mark.state import display_key
 
-        win._set_cloud(np.zeros((50, 3)), path=win.cloud_edit_path, display=np.zeros((10, 3)),
-                       display_key=display_key(win.settings.view), grid=object())  # grid: stand-in
+        win.state.replace_cloud(np.zeros((50, 3)), path=win.state.cloud_edit_path, display=np.zeros((10, 3)),
+                       display_key=display_key(win.state.settings.view), grid=object())  # grid: stand-in
 
     win.groups_panel.load_cloud = counting_load
 
-    assert len(win.full_points) == 50  # scan_5, opened with the project
+    assert len(win.state.full_points) == 50  # scan_5, opened with the project
     win.scans_panel.switch_scan("scan_6", load_cloud=True)
     assert loads["n"] == 1
     win.scans_panel.switch_scan("scan_5", load_cloud=True)
     win.scans_panel.switch_scan("scan_6", load_cloud=True)
     assert loads["n"] == 1  # both restored from RAM
-    assert len(win.full_points) == 50
-    assert win.grid is not None
+    assert len(win.state.full_points) == 50
+    assert win.state.grid is not None
 
 
 

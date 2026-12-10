@@ -63,8 +63,8 @@ def window(qtbot, project):
     window.show()
     qtbot.waitUntil(lambda: window.windowHandle().isExposed())
     yield window
-    if window.mark_host is not None:
-        window.mark_host.model.discard_all()
+    if window.mark_page is not None:
+        window.project_state.mark.discard_all()
     window.close()
     assert not window.errors
 
@@ -72,27 +72,27 @@ def window(qtbot, project):
 @pytest.fixture
 def mark(qtbot, window):
     window.ws_buttons["mark"].click()
-    host = window.mark_host
-    wait_for_result(qtbot, lambda: host.open_scan == "sample" and host.base_display_xyz is not None)
-    host.plotter.camera_position = [(0.0, 0.0, 150.0), (0.0, 0.0, 6.0), (0.0, 1.0, 0.0)]
+    host = window.mark_page
+    wait_for_result(qtbot, lambda: host.state.open_scan == "sample" and host.state.base_display_xyz is not None)
+    host.outer.view3d.plotter.camera_position = [(0.0, 0.0, 150.0), (0.0, 0.0, 6.0), (0.0, 1.0, 0.0)]
     return host
 
 
 def wait_for_mark(qtbot, mark):
     """Wait for the Mark command to release the window's input."""
-    qtbot.waitUntil(lambda: not mark.background_operation_pending(), timeout=15_000)
+    qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy, timeout=15_000)
 
 
 def pick_back(mark, qtbot):
     """Send a hit on the rear surface through the public Pick callback."""
     mark.groups_panel.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
-    return mark.active_group()
+    return mark.edits.active_group()
 
 
 def add_surface_group(mark, indices):
     """Prepare a selected point group without fitting it."""
-    return mark.model.add_group(indices, clicked=(0.0, 0.0, FRONT_Z), coarse_plane=(0, 0, 1, -FRONT_Z))
+    return mark.outer.project_state.mark.add_group(indices, clicked=(0.0, 0.0, FRONT_Z), coarse_plane=(0, 0, 1, -FRONT_Z))
 
 
 def front_indices(cloud):
@@ -108,18 +108,18 @@ def put_sticker(mark, cloud, *, name="TEST_STICKER", x=0.0, status="ok", measure
               "diameter_mm": 20.32, "status": status, "reasons": ["circular_feature"]}
     if measured:
         circle["dot"] = {"face_xyz": center, "normal": normal, "height_mm": 0.2, "n_dot": 12}
-    return mark.model.add_group(front_indices(cloud), fit={"circles": [circle]})
+    return mark.outer.project_state.mark.add_group(front_indices(cloud), fit={"circles": [circle]})
 
 
 def test_reopening_workspace_keeps_the_mark_session(window):
     """WN-020"""
     assert window.workspace == "register"
-    assert window.mark_host is None
+    assert window.mark_page is None
     window.ws_buttons["mark"].click()
-    opened = window.mark_host
+    opened = window.mark_page
     window.ws_buttons["register"].click()
     window.ws_buttons["mark"].click()
-    assert window.mark_host is opened
+    assert window.mark_page is opened
 
 
 def test_add_scan_registers_the_selected_file(mark, project, monkeypatch):
@@ -140,7 +140,7 @@ def test_pick_keeps_original_points_missing_from_the_display(mark, project, qtbo
     """MK-005"""
     group = pick_back(mark, qtbot)
     original_points = project[1][group["indices"]]
-    rendered = set(map(tuple, mark.base_display_xyz))
+    rendered = set(map(tuple, mark.state.base_display_xyz))
     assert any(tuple(point) not in rendered for point in original_points)
 
 
@@ -152,11 +152,11 @@ def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
     tools.depth_next_btn.click()
     wait_for_mark(qtbot, mark)
     assert tools.depth_label.text() == "2 / 2"
-    assert mark.active_group()["id"] == group["id"]
-    np.testing.assert_allclose(project[1][mark.active_group()["indices"], 2], BACK_Z, atol=0.04)
+    assert mark.edits.active_group()["id"] == group["id"]
+    np.testing.assert_allclose(project[1][mark.edits.active_group()["indices"], 2], BACK_Z, atol=0.04)
     tools.depth_prev_btn.click()
     wait_for_mark(qtbot, mark)
-    np.testing.assert_allclose(project[1][mark.active_group()["indices"], 2], FRONT_Z, atol=0.04)
+    np.testing.assert_allclose(project[1][mark.edits.active_group()["indices"], 2], FRONT_Z, atol=0.04)
 
 
 @pytest.mark.parametrize("snap, expected_z", [(True, FRONT_Z), (False, BACK_Z)])
@@ -180,18 +180,18 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
     add_surface_group(mark, front[1::2])
     mark.fit_all_btn.click()
     wait_for_mark(qtbot, mark)
-    assert len(mark.groups) == 2
-    assert all(group["fit"].get("planes") for group in mark.groups)
+    assert len(mark.edits.groups) == 2
+    assert all(group["fit"].get("planes") for group in mark.edits.groups)
 
 
 def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
     """MK-011"""
     group_id = add_surface_group(mark, np.arange(len(project[1])))
-    mark.model.select(group_id)
+    mark.outer.project_state.mark.select(group_id)
     mark.groups_panel.multiplane_cb.click()
     mark.fit_btn.click()
     wait_for_mark(qtbot, mark)
-    planes = mark.active_group()["fit"]["planes"]
+    planes = mark.edits.active_group()["fit"]["planes"]
     assert len(planes) == 2
     np.testing.assert_allclose(sorted(-plane["d"] / plane["normal"][2] for plane in planes),
                                [BACK_Z, FRONT_Z], atol=0.002)
@@ -203,7 +203,7 @@ def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     row = tree_row(mark.tree, ("group", group_id))
     assert row.checkState(0) == Qt.Checked
     row.setCheckState(0, Qt.Unchecked)
-    wait_for_result(qtbot, lambda: not mark.get_group(group_id)["visible"])
+    wait_for_result(qtbot, lambda: not mark.edits.get_group(group_id)["visible"])
 
 
 def test_merge_uses_the_union_of_the_selected_points(mark, project):
@@ -214,8 +214,8 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
     for group_id in (first, second):
         tree_row(mark.tree, ("group", group_id)).setSelected(True)
     mark.merge_btn.click()
-    assert len(mark.groups) == 1
-    np.testing.assert_array_equal(mark.active_group()["indices"], front)
+    assert len(mark.edits.groups) == 1
+    np.testing.assert_array_equal(mark.edits.active_group()["indices"], front)
 
 
 @pytest.fixture
@@ -277,6 +277,6 @@ def test_measure_marker_points_updates_the_selected_scan(mark, project, qtbot):
     group_id = put_sticker(mark, project[1], measured=False)
     mark.stickers.measure_button.click()
     wait_for_mark(qtbot, mark)
-    circle = mark.get_group(group_id)["fit"]["circles"][0]
+    circle = mark.edits.get_group(group_id)["fit"]["circles"][0]
     assert circle["dot"]["n_dot"] > 0
     assert mark.scans_panel.has_dirty_groups()

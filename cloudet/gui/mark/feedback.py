@@ -1,69 +1,32 @@
-"""Format Mark feedback and batch its display updates."""
+"""Format Mark feedback and record fit timings."""
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import datetime
-
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QToolTip
 
 from cloudet.core.array_backend import (
     cupy_unavailable_reason,
     device_name,
     resolve_compute_backend,
 )
-from cloudet.gui.mark.state import WindowState
 
-class MarkPresentation(WindowState):
-    """Keep Mark-specific feedback and render updates with its page state."""
 
-    def refresh_status_default(self):
-        self._rebuild_status_default()
+class MarkFeedback:
+    """Format diagnostics from the open scan and its compute settings."""
 
-    def install_render_hold(self):
-        self._install_render_hold()
-
-    def rendering_held(self):
-        return self._rendering_held()
-
-    def append_fit_log(self, message: str) -> None:
-        """Write an operation summary to the fit log of the open scan."""
-        self._append_fit_log(message)
-
-    def fit_timing_status(self, timing: dict) -> str:
-        """Format the fit timing for the status bar."""
-        return self._fit_timing_status(timing)
-
-    def eventFilter(self, watched, event):
-        tree = self.tree
-        if tree is not None and watched is tree.viewport():
-            if event.type() == QEvent.ToolTip and isinstance(event, QHelpEvent):
-                item = tree.itemAt(event.pos())
-                if item is not None:
-                    data = item.data(0, Qt.UserRole)
-                    if data and data[0] == "plane":
-                        tip = item.text(1).strip()
-                        if tip:
-                            QToolTip.showText(event.globalPos(), tip, tree)
-                            return True
-                QToolTip.hideText()
-                return True
-            if event.type() == QEvent.Leave:
-                QToolTip.hideText()
-        return super().eventFilter(watched, event)
+    def __init__(self, state):
+        self.state = state
 
     def _compute_status_suffix(self) -> str:
         try:
-            resolved = resolve_compute_backend(self.settings.detection.compute_backend)
+            resolved = resolve_compute_backend(self.state.settings.detection.compute_backend)
         except ImportError as e:
             return f"compute: error ({e})"
         if resolved == "cupy":
             name = device_name() or "CUDA"
             return f"compute: cupy ({name})"
         reason = cupy_unavailable_reason()
-        if reason and self.settings.detection.compute_backend in ("auto", "cupy"):
+        if reason and self.state.settings.detection.compute_backend in ("auto", "cupy"):
             short = reason.splitlines()[0]
             if len(short) > 80:
                 short = short[:77] + "..."
@@ -71,7 +34,7 @@ class MarkPresentation(WindowState):
         return "compute: numpy"
 
     def _frame_status_text(self) -> str:
-        fr = self.view_frame
+        fr = self.state.view_frame
         if fr is None:
             return "frame: survey"
         axis = fr.axis_id or "?"
@@ -82,49 +45,20 @@ class MarkPresentation(WindowState):
             extra += f", {tag}{fr.yaw_id}→{fr.yaw_to.upper()}"
         return f"frame: aligned ({axis}, {origin}{extra})"
 
-    def _rebuild_status_default(self) -> None:
+    def ready_text(self) -> str:
         ready = "Ready"
         ready += f"  |  {self._compute_status_suffix()}"
         ready += f"  |  {self._frame_status_text()}"
-        if self._vtk_log_path is not None:
-            ready += f"  |  VTK messages -> {self._vtk_log_path}"
-        ready += f"  |  fit timing -> {self._fit_log_path}"
-        self._status_default = ready
+        if self.state.vtk_log_path is not None:
+            ready += f"  |  VTK messages -> {self.state.vtk_log_path}"
+        ready += f"  |  fit timing -> {self.state.fit_log_path}"
+        return ready
 
-    def _install_render_hold(self) -> None:
-        """Route every render of the 3D view through :meth:`_render_or_hold`.
-
-        Panels and PyVista (``add_points`` / ``add_mesh`` render by default)
-        call ``plotter.render()``; with millions of points each call costs
-        ~20 ms, and a scan switch made 40+ of them.
-        """
-        self._render_now = self.plotter.render
-        self.plotter.render = self._render_or_hold
-
-    def _render_or_hold(self, *args, **kwargs):
-        if self._render_hold:
-            self._render_pending = True
-            return None
-        return self._render_now(*args, **kwargs)
-
-    @contextmanager
-    def _rendering_held(self):
-        """Renders requested inside become one render at the end (nesting allowed)."""
-        self._render_hold += 1
-        try:
-            yield
-        finally:
-            self._render_hold -= 1
-            if self._render_hold == 0 and self._render_pending:
-                self._render_pending = False
-                if self._render_now is not None:
-                    self._render_now()
-
-    def _append_fit_log(self, message: str) -> None:
+    def append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
         try:
             stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            with open(self._fit_log_path, "a", encoding="utf-8") as f:
+            with open(self.state.fit_log_path, "a", encoding="utf-8") as f:
                 f.write(f"{stamp}  {message}\n")
         except OSError:
             pass
@@ -181,7 +115,7 @@ class MarkPresentation(WindowState):
         parts.append(plane_bits)
         return "  ".join(parts)
 
-    def _fit_timing_status(self, timing: dict) -> str:
+    def fit_timing_status(self, timing: dict) -> str:
         if timing.get("wall_s") is not None:
             bits = []
             if timing.get("depth_s") is not None and timing["depth_s"] > 0.005:
@@ -199,18 +133,4 @@ class MarkPresentation(WindowState):
         )
 
     def log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
-        self._append_fit_log(self._format_fit_log_line(timing, kind=kind))
-
-    def sync_action_states(self):
-        if self.fit_btn is None:
-            return
-        has_groups = bool(self.groups)
-        has_cloud = len(self.full_points) > 0
-        active = self.active_group() is not None
-        selected = len(self.groups_panel.selected_group_ids()) if self.tree is not None else 0
-        self.fit_btn.setEnabled(active and has_cloud)
-        self.fit_all_btn.setEnabled(has_groups and has_cloud)
-        self.merge_btn.setEnabled(selected >= 2 and has_cloud)
-        self.delete_btn.setEnabled(active)
-        self.save_all_btn.setEnabled(has_groups and has_cloud)
-        self.group_count_label.setText(f"{len(self.groups)} groups")
+        self.append_fit_log(self._format_fit_log_line(timing, kind=kind))

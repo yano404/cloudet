@@ -59,7 +59,7 @@ def _settle(qtbot, window):
         return (not window.jobs and not any(worker.isRunning() for worker in window.findChildren(Worker))
                 and window.objects_tab.worker is None and window.view3d.worker is None
                 and window.scans_tab.worker is None
-                and (window.mark_host is None or not window.mark_host.background_operation_pending()))
+                and (window.mark_page is None or not window.mark_page.outer.job_queue.sequence.busy))
 
     qtbot.waitUntil(finished, timeout=120_000)
 
@@ -302,14 +302,14 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         _settle(qtbot, w)
     w.set_workspace("mark")
     _settle(qtbot, w)
-    host = w.mark_host
+    host = w.mark_page
     mark = host.settings_panel
     scan_item = next(item for item in _items(host.tree)
-                     if (key := item.data(0, Qt.UserRole)) and key[0] == "scan" and key[1] != host.open_scan)
+                     if (key := item.data(0, Qt.UserRole)) and key[0] == "scan" and key[1] != host.state.open_scan)
     sid = scan_item.data(0, Qt.UserRole)[1]
     host.tree.itemDoubleClicked.emit(scan_item, 0)
     _settle(qtbot, w)
-    assert host.open_scan == sid
+    assert host.state.open_scan == sid
     host.groups_panel.schedule_grid_build()
     _settle(qtbot, w)
     help_text = host.settings_help_label.text()
@@ -352,7 +352,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert load_settings(root).detection.local_radius_mm == mark.s_radius.value()
     assert load_settings(root).markers.centre_warning_mm == 0.3
     assert load_settings(root).rules.suspect_p == 0.02
-    qtbot.waitUntil(lambda: not host.background_operation_pending(), timeout=120_000)
+    qtbot.waitUntil(lambda: not host.outer.job_queue.sequence.busy, timeout=120_000)
     w.set_workspace("register")
     settings.restore_btn.click()
     settings.apply_btn.click()

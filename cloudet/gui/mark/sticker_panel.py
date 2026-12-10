@@ -32,7 +32,7 @@ class StickerPanel:
         self.table = None
         self.export_pending = False
         self._prepared_export = None
-        window.signals.listen(window.signals.edit_state_changed, self._edit_state_changed)
+        window.state.signals.listen(window.state.signals.edit_state_changed, self._edit_state_changed)
 
     def begin_project(self, root):
         """Read whether the saved groups still require a sticker export."""
@@ -62,13 +62,13 @@ class StickerPanel:
     def build_markers_dock(self):
         host = self.win
         actions = MarkerActions(
-            open_row=lambda row: host.guard(lambda: self._open_row(row)),
-            refresh=lambda: host.guard(lambda: self._refresh(reload_disk=True)),
-            measure=lambda: host.guard(self.measure_marker_points),
-            export=lambda: host.guard(self._export),
-            options_changed=lambda: host.guard(self._refresh),
-            class_changed=lambda: host.guard(self.fill_rows),
-            show_warnings=lambda: host.guard(self._show_warnings),
+            open_row=lambda row: host.outer.guard(lambda: self._open_row(row), workspace="mark"),
+            refresh=lambda: host.outer.guard(lambda: self._refresh(reload_disk=True), workspace="mark"),
+            measure=lambda: host.outer.guard(self.measure_marker_points, workspace="mark"),
+            export=lambda: host.outer.guard(self._export, workspace="mark"),
+            options_changed=lambda: host.outer.guard(self._refresh, workspace="mark"),
+            class_changed=lambda: host.outer.guard(self.fill_rows, workspace="mark"),
+            show_warnings=lambda: host.outer.guard(self._show_warnings, workspace="mark"),
             scan_filter_changed=self._filter_marker_scan,
         )
         dock = MarkersDock(host.outer, actions)
@@ -80,20 +80,20 @@ class StickerPanel:
 
     def _filter_marker_scan(self):
         if self.table is not None:
-            self.table.show_scan(None if self.all_scans.isChecked() else self.win.open_scan)
+            self.table.show_scan(None if self.all_scans.isChecked() else self.win.state.open_scan)
 
     def _build_rows(self):
         sids = self.scans.project_scan_ids()
         docs = {
-            sid: [g.doc() for g in self.win.model.summaries(sid, phase=PHASE_REGISTER)] for sid in sids
+            sid: [g.doc() for g in self.win.outer.project_state.mark.summaries(sid, phase=PHASE_REGISTER)] for sid in sids
         }
         d = float(self.diameter.value())
         return sticker_table(
-            self.win.project_root, sids, docs,
+            self.win.outer.project_root, sids, docs,
             diameter_mm=d if d > 0 else None,
             include_warned=self.include_warned.isChecked(),
             sigma_mm=float(self.sigma.value()),
-            unreadable={sid: self.win.model.unreadable(sid, phase=PHASE_REGISTER) for sid in sids},
+            unreadable={sid: self.win.outer.project_state.mark.unreadable(sid, phase=PHASE_REGISTER) for sid in sids},
         )
 
     def refresh_marker_rows(self, *, reload_disk=False):
@@ -121,10 +121,10 @@ class StickerPanel:
                 self.summary.setText(f"markers.json cannot be read: {self.overlays.error}")
                 self.warnings_button.setText("Warnings…")
                 self.warnings_button.setEnabled(False)
-            self.overlays.draw_overlays()
+            self.overlays.observations_changed()
             return
         if self.table is None:
-            self.overlays.draw_overlays()
+            self.overlays.observations_changed()
             return
         rows, merged = self._build_rows()
         self._rows = (rows, merged)
@@ -149,7 +149,7 @@ class StickerPanel:
         self._warnings = list(merged.warnings) + list(merged.notes)
         self.warnings_button.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
         self.warnings_button.setEnabled(bool(n_warn))
-        self.overlays.draw_overlays()
+        self.overlays.observations_changed()
 
     def _show_warnings(self) -> None:
         """The export's warnings in full, one per paragraph (read only)."""
@@ -168,7 +168,7 @@ class StickerPanel:
     def fill_rows(self) -> None:
         """Fill the table with preview rows and the last adjustment's residuals."""
         if self.table is not None and self._rows is not None:
-            rows = marker_rows(*self._rows, self.win.registration_doc)
+            rows = marker_rows(*self._rows, self.win.outer.registration_doc)
             self.table.set_observations(rows, self.classes)
             self._filter_marker_scan()
 
@@ -189,9 +189,9 @@ class StickerPanel:
 
     def select_sticker(self, row):
         """Select the sticker after its scan has been opened."""
-        if self.win.get_group(row.group_id) is None:
+        if self.win.edits.get_group(row.group_id) is None:
             raise UserError(f"{row.scan} {row.source}: the circle is gone (Refresh)")
-        self.win.model.select(row.group_id, "circle", row.circle_index)
+        self.win.outer.project_state.mark.select(row.group_id, "circle", row.circle_index)
 
     def _export(self) -> None:
         if self.scans.has_dirty_groups():
@@ -214,11 +214,11 @@ class StickerPanel:
         path = self._publish_export(merged)
         self.refresh_marker_rows(reload_disk=True)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
-        self.win.status(f"wrote {sum(1 for r in rows if r.used)} sticker and {n_manual} hand-entered "
-                         f"observation(s) to {path}")
+        self.win.outer.status(f"wrote {sum(1 for r in rows if r.used)} sticker and {n_manual} hand-entered "
+                         f"observation(s) to {path}", workspace="mark")
 
     def _publish_export(self, merged):
-        root = self.win.project_root
+        root = self.win.outer.project_root
         with self._sticker_export_lock():
             snapshot = self._sticker_export_snapshot()
             if snapshot != self._prepared_export:
@@ -238,7 +238,7 @@ class StickerPanel:
 
         based_on = manual_digest([o for o in merged.markers.observations if o.kind != STICKER_CLASS])
         try:
-            return export_markers(self.win.project_root, merged, based_on=based_on)
+            return export_markers(self.win.outer.project_root, merged, based_on=based_on)
         except ChangedMeanwhile as error:
             self.refresh_marker_rows(reload_disk=True)
             raise UserError(f"{error}; the table shows markers.json as it is now.") from error
@@ -267,11 +267,11 @@ class StickerPanel:
         self.win.run_mark_operation(measure_points(self.win, lambda: self.refresh_marker_rows()))
 
     def _sticker_export_lock(self):
-        return project_writer(self.win.project_root)
+        return project_writer(self.win.outer.project_root)
 
     def save_all_scans(self, *, markers=True):
-        root = self.win.project_root
-        model = self.win.model
+        root = self.win.outer.project_root
+        model = self.win.outer.project_state.mark
         dirty = model.dirty_sids()
         saved = []
         if dirty:
@@ -295,22 +295,22 @@ class StickerPanel:
                 raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
             if message := pending_export_message(root):
                 raise UserError(message)
-            self.win.status(note)
+            self.win.outer.status(note, workspace="mark")
         elif saved:
-            self.win.status(f"saved scans: {', '.join(saved)}")
+            self.win.outer.status(f"saved scans: {', '.join(saved)}", workspace="mark")
         else:
-            self.win.status("nothing to save")
+            self.win.outer.status("nothing to save", workspace="mark")
 
     def _sticker_export_snapshot(self):
-        path = markers_path(self.win.project_root)
+        path = markers_path(self.win.outer.project_root)
         try:
             markers = path.read_bytes()
         except FileNotFoundError:
             markers = None
-        return pending_scans(self.win.project_root), markers
+        return pending_scans(self.win.outer.project_root), markers
 
     def _prepare_export(self):
-        root = self.win.project_root
+        root = self.win.outer.project_root
         with self._sticker_export_lock():
             self._prepared_export = self._sticker_export_snapshot()
             # Export from disk, including repairs made since the group browser loaded.

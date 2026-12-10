@@ -53,7 +53,7 @@ class WorkSequence(QObject):
                 self._future = computation
                 computation.add_done_callback(self._future_ready.emit)
             else:
-                self._launch(lambda _cancelled: computation(), self._computed, during_edit=True)
+                self._launch(lambda _cancelled: computation(), self._computed)
         except StopIteration:
             self._release()
         except BaseException:

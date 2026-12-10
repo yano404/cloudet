@@ -1,5 +1,6 @@
 """Mark work finishes through Qt and applies only to its starting inputs."""
 
+from concurrent.futures import Future
 from functools import partial
 from threading import Event, get_ident
 
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QPushButton, QWidget
 
 from cloudet.data.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
+from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.mark.job_inputs import MarkInputs
 from test_mark_behavior import project, tree_row, window
 from test_mark_interaction_behavior import add_second_scan
@@ -26,7 +28,7 @@ def _operations(qtbot):
         queue.sequence.start, "operation", snapshot=lambda: MarkInputs("scan", points, documents[0], ()),
         apply=lambda apply: apply(),
     )
-    return queue.sequence.finished, start, button, documents
+    return queue, start, button, documents
 
 
 def _held_result(started, release, results):
@@ -40,12 +42,12 @@ def _held_result(started, release, results):
 
 
 def test_busy_input_is_dropped(qtbot):
-    finished, start, button, _ = _operations(qtbot)
+    queue, start, button, _ = _operations(qtbot)
     started, release = Event(), Event()
     clicks = []
     button.clicked.connect(lambda: clicks.append(1))
 
-    with qtbot.waitSignal(finished, timeout=10_000):
+    with qtbot.waitSignal(queue.sequence.finished, timeout=10_000):
         try:
             start(_held_result(started, release, []))
             qtbot.waitUntil(started.is_set)
@@ -57,11 +59,11 @@ def test_busy_input_is_dropped(qtbot):
 
 
 def test_changed_edit_discards_completion(qtbot):
-    finished, start, _, documents = _operations(qtbot)
+    queue, start, _, documents = _operations(qtbot)
     started, release = Event(), Event()
     results = []
 
-    with qtbot.waitSignal(finished, timeout=10_000):
+    with qtbot.waitSignal(queue.sequence.finished, timeout=10_000):
         try:
             start(_held_result(started, release, results))
             qtbot.waitUntil(started.is_set)
@@ -72,15 +74,32 @@ def test_changed_edit_discards_completion(qtbot):
     assert results == []
 
 
+def test_an_operation_can_wait_for_the_pick_index(qtbot):
+    queue, start, _, _ = _operations(qtbot)
+    completed = []
+    index = object()
+
+    def operation():
+        ready = Future()
+        queue.launch(JobPurpose.PICK_INDEX, lambda _cancelled: index,
+                     lambda worker: ready.set_result(worker.result))
+        completed.append((yield ready))
+
+    with qtbot.waitSignal(queue.sequence.finished):
+        start(operation())
+
+    assert completed == [index]
+
+
 def test_double_click_keeps_the_open_cloud(qtbot, window, project):
     host = add_second_scan(qtbot, window, project)
-    opened_points = host.full_points
-    row = tree_row(host.tree, ("scan", host.open_scan))
+    opened_points = host.state.full_points
+    row = tree_row(host.tree, ("scan", host.state.open_scan))
 
     host.tree.itemDoubleClicked.emit(row, 0)
 
-    assert host.full_points is opened_points
-    assert not host.background_operation_pending()
+    assert host.state.full_points is opened_points
+    assert not host.outer.job_queue.sequence.busy
 
 
 def test_spatial_index_cache_is_written_off_the_ui_thread(window, project, qtbot, monkeypatch):
@@ -97,7 +116,7 @@ def test_spatial_index_cache_is_written_off_the_ui_thread(window, project, qtbot
 
     monkeypatch.setattr(cloud_access, "save_voxel_grid", observe_write)
     host.tree.itemDoubleClicked.emit(tree_row(host.tree, ("scan", "second")), 0)
-    qtbot.waitUntil(lambda: host.open_scan == "second" and host.grid is not None, timeout=15_000)
+    qtbot.waitUntil(lambda: host.state.open_scan == "second" and host.state.grid is not None, timeout=15_000)
 
     assert writes
     assert ui_thread not in writes

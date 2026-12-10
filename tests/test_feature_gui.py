@@ -94,7 +94,7 @@ def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
 def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
     trial = make_face(sticker_face([(10., -5., -0.31), (-20., 15., -0.31)]))
     if saved_side is not None:
-        trial.mark.edit_entity(trial.group_id, "plane", 0, feature_side=saved_side)
+        trial.mark.edits.edit_entity(trial.group_id, "plane", 0, feature_side=saved_side)
     dialog, table = trial.detect()
     trial.accept(dialog, table, checked={0, 1})
 
@@ -106,7 +106,7 @@ def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
 def test_changing_the_selection_preserves_the_candidate_support(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
-    second = trial.mark.append_entity(trial.group_id, "plane", dict(trial.planes[0]))
+    second = trial.mark.edits.append_entity(trial.group_id, "plane", dict(trial.planes[0]))
     trial.choose_plane(second)
     trial.accept(dialog, table, checked={0, 1})
     assert len(trial.circles) == 2
@@ -116,7 +116,7 @@ def test_changing_the_selection_preserves_the_candidate_support(make_face):
 def test_accept_rejects_a_removed_support(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
-    trial.mark.remove_entities(trial.group_id, "plane", [0])
+    trial.mark.edits.remove_entities(trial.group_id, "plane", [0])
     trial.accept(dialog, table, checked={0})
     assert not trial.circles
     assert any("detect again" in message for message in trial.messages)
@@ -140,7 +140,7 @@ def test_accept_without_checked_rows_adds_no_circle(make_face):
 def test_step_height_editor_changes_detection_settings(make_face):
     trial = make_face(sticker_face([]))
     trial.mark.feature_panel.feat_height_spin.setValue(-0.2)
-    assert trial.mark.settings.features.height_mm == pytest.approx(-0.2)
+    assert trial.mark.state.settings.features.height_mm == pytest.approx(-0.2)
 
 
 def test_sigma_below_the_lattice_step_is_an_upper_bound():
@@ -223,7 +223,7 @@ def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatc
     trial.select_region(center)
     trial.fit_region_marker()
     original, = trial.circles
-    trial.mark.edit_entity(trial.group_id, "circle", original["circle_index"], name="M7", name_auto=False)
+    trial.mark.edits.edit_entity(trial.group_id, "circle", original["circle_index"], name="M7", name_auto=False)
     answers = []
 
     def answer(box):

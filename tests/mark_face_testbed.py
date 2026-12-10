@@ -51,7 +51,7 @@ class FaceTrial:
 
     @property
     def mark(self):
-        return self.window.mark_host
+        return self.window.mark_page
 
     @property
     def view(self):
@@ -59,7 +59,7 @@ class FaceTrial:
 
     @property
     def group(self):
-        return self.mark.get_group(self.group_id)
+        return self.mark.edits.get_group(self.group_id)
 
     @property
     def planes(self):
@@ -71,7 +71,7 @@ class FaceTrial:
 
     def ready(self):
         """Wait for the face's calculations to finish."""
-        self.qtbot.waitUntil(lambda: not (self.mark.background_operation_pending() or self.view.region_fit_pending),
+        self.qtbot.waitUntil(lambda: not (self.mark.outer.job_queue.sequence.busy or self.view.region_fit_pending),
                             timeout=15_000)
 
     def choose_plane(self, index):
@@ -88,7 +88,7 @@ class FaceTrial:
 
     def coordinates(self, xyz):
         """Project a scan point onto the currently displayed axes."""
-        basis = self.mark.aux_peek(self.mark.face_map_data["plane_entry"])["uv_basis"]
+        basis = self.mark.edits.aux_peek(self.mark.uv_panel.data["plane_entry"])["uv_basis"]
         relative = np.asarray(xyz, dtype=float) - basis["center"]
         return float(relative @ basis["u"]), float(relative @ basis["v"])
 
@@ -148,11 +148,11 @@ def make_face(tmp_path, qtbot):
         window.statusBar().messageChanged.connect(messages.append)
         window.show()
         window.ws_buttons["mark"].click()
-        mark = window.mark_host
-        qtbot.waitUntil(lambda: mark.open_scan == "face" and mark.base_display_xyz is not None, timeout=15_000)
+        mark = window.mark_page
+        qtbot.waitUntil(lambda: mark.state.open_scan == "face" and mark.state.base_display_xyz is not None, timeout=15_000)
         plane = {"plane_index": 0, "normal": list(normal), "d": 0.,
                  "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(points), "status": "ok"}
-        group = mark.model.add_group(np.arange(len(mark.full_points)), fit={"planes": [plane]})
+        group = mark.outer.project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
         trial = FaceTrial(window, qtbot, group, messages)
         if configure is not None:
             configure(trial)
@@ -165,9 +165,9 @@ def make_face(tmp_path, qtbot):
     for window in reversed(windows):
         if window.closed:
             continue
-        mark = window.mark_host
-        qtbot.waitUntil(lambda: not mark.background_operation_pending(), timeout=15_000)
+        mark = window.mark_page
+        qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy, timeout=15_000)
         for dialog in window.findChildren(QDialog):
             dialog.close()
-        window.mark_host.model.discard_all()
+        window.mark_page.outer.project_state.mark.discard_all()
         assert window.close()

@@ -4,23 +4,23 @@ from __future__ import annotations
 
 from copy import deepcopy
 from functools import partial
-from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QMessageBox, QVBoxLayout, QWidget
 
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.mark.settings_panel import MarkSettings
 from cloudet.gui.mark.face import Face
 from cloudet.gui.mark.marker_tools import MarkerTools
-from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
+from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.mark.job_inputs import MarkInputs
 from cloudet.core.array_backend import set_default_backend
 from cloudet.data.store import load_manifest
 from cloudet.data.spatial_cache import display_key
-from cloudet.gui.mark.session_ui import MarkPresentation
-from cloudet.gui.mark.edit_state import EditStateMixin
+from cloudet.gui.mark.feedback import MarkFeedback
+from cloudet.gui.mark.state import MarkState
+from cloudet.gui.mark.edit_state import MarkEdits
 from cloudet.gui.mark.browser import Browser
 from cloudet.gui.mark.constants import OPEN_SCAN_ACCENT
 from cloudet.gui.mark.render_panel import RenderPanel
@@ -33,67 +33,39 @@ from cloudet.gui.mark.browser_controls import BrowserControls
 __all__ = ["MarkPage"]
 
 
-class MarkPage(EditStateMixin, MarkPresentation, QWidget):
-    """Keep the Mark widgets attached to the window's shared project."""
-
-    @property
-    def scans(self):
-        return self.outer.project_state.view.scans
-
-    @property
-    def registration_doc(self):
-        return self.outer.project_state.view.registration
-
-    def scans_added(self, scans):
-        """Publish the catalog produced by adding scans."""
-        self.outer.reload_registration(scans=scans)
-
-    @property
-    def model(self):
-        return self.outer.project_state.mark
-
-    @model.setter
-    def model(self, value):
-        self.outer.project_state.bind_mark(value)
-
-    def background_operation_pending(self) -> bool:
-        return self.job_queue.sequence.busy
+class MarkPage(QWidget):
+    """Coordinate the Mark controls with the shared project and view."""
 
     def mark_operation_snapshot(self) -> MarkInputs:
         """Identify the scan, settings and edit state a worker read."""
-        model = self.model
+        model = self.outer.project_state.mark
         parameters = (
-            self.settings.detection, self.settings.features, self.settings.markers,
-            display_key(self.settings.view), self.uv_diameter_mm_spin.value(),
+            self.state.settings.detection, self.state.settings.features, self.state.settings.markers,
+            display_key(self.state.settings.view), self.uv_diameter_mm_spin.value(),
             self.uv_panel.display_values(), self.uv_panel.region_bounds,
             self.groups_panel.autofit_cb.isChecked(), self.groups_panel.snap_front_cb.isChecked(),
             self.groups_panel.multiplane_cb.isChecked(), self.append_cb.isChecked(),
         )
-        return MarkInputs(self.open_scan, self.full_points, model.doc() if model else None, parameters)
+        return MarkInputs(self.state.open_scan, self.state.full_points, model.doc() if model else None, parameters)
 
     def run_mark_operation(self, steps):
         """Submit a work sequence through the Mark edit boundary."""
-        self.job_queue.sequence.start(
+        self.outer.job_queue.sequence.start(
             "mark operation", steps, snapshot=self.mark_operation_snapshot,
-            apply=partial(self.guard, completing=True),
+            apply=partial(self.outer.guard, workspace="mark", completing=True),
         )
-
-    def add_cloud_at_startup(self, path: Path) -> None:
-        self.scan_import.open_startup_cloud(path)
 
     def __init__(self, outer):
         super().__init__(outer.pages)
         self.outer = outer
-        self.job_queue = outer.job_queue
-        self.guard = partial(outer.guard, workspace="mark")
-        self.status = partial(outer.status, workspace="mark")
-        self.status_now = partial(outer.status_now, workspace="mark")
-        self.status_message = partial(outer.status_message, workspace="mark")
+        self.state = MarkState(outer.project_state)
+        self.edits = MarkEdits(outer.project_state, changed=self._edit_changed, unreadable=self._warn_unreadable)
+        self.feedback = MarkFeedback(self.state)
+        self.closed = False
+        self.tree = None
+        self.fit_btn = None
+        self.settings_dirty_label = None
         self._input_widgets = ()
-
-    def ensure_scan_docks(self):
-        """Restore the Mark tools when opening a scan."""
-        self.outer.dockset.show_required("mark")
 
     def build(self) -> None:
         # The stack has already allocated this page's geometry. In particular,
@@ -101,7 +73,7 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         outer = self.outer
         self.workspace = "mark"
         self.groups_panel = Browser(
-            self, on_grid_cache_read=lambda: self.status_now("Checking for a cached spatial index …"),
+            self, on_grid_cache_read=lambda: self.outer.status_now("Checking for a cached spatial index …", workspace="mark"),
             save_pending_export=self._save_pending_sticker_export,
             scan_accent=OPEN_SCAN_ACCENT,
         )
@@ -116,16 +88,15 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         self.stickers = StickerPanel(self)
         self.browser_controls = BrowserControls(self)
 
-        self.project_root = outer.project_root
-        self.set_work_dir(self.project_root)
-        self.settings = deepcopy(outer.settings)
-        set_default_backend(self.settings.detection.compute_backend)
-        self._n_displayed = 0
+        self.state.set_work_dir(outer.project_root)
+        self.state.settings = deepcopy(outer.settings)
+        set_default_backend(self.state.settings.detection.compute_backend)
         self._settings_dirty = False
-        self._status_default = "Ready"
-        self.closed = False
 
-        plot_header = self._build_plotter()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        plot_header = QWidget()
+        layout.addWidget(plot_header)
 
         self.groups_panel.build_dock()
         self.settings_panel.move_point_sizes(plot_header)
@@ -136,42 +107,20 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         for pane in (self, self.browser_dock, self.uv_dock, self.markers_dock):
             follow_button_colours(pane, writes=(self.save_all_btn, self.stickers.export_button, self.apply_btn))
         self._bind_keys(outer.keys)
-        self.refresh_status_default()
-        self._view_prepare = self._prepare_view_inputs
-        self._view_sync = self._sync_view_listeners
-
-    def _build_plotter(self):
-        """Create the viewport after its page has a place in the window."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.plotter = make_embedded_vtk_view(self)
-        render_while_visible(self.plotter)
-        self.install_render_hold()
-        plot_header = QWidget()
-        layout.addWidget(plot_header)
-        layout.addWidget(self.plotter, 1)
-        self.plotter.set_background("white")
-        self.plotter.add_axes()
-        self.plotter.enable_point_picking(
-            callback=self.groups_panel.pick_point,
-            show_message=False,
-            use_picker=True,
-            show_point=False,
-            tolerance=0.01,
-        )
-        return plot_header
+        outer.view3d.attach_mark_controls(self, self.groups_panel.pick_point)
+        self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self._sync_view_listeners)
 
     def _bind_keys(self, keys):
         keys.add("mark", {
-            "Ctrl+S": lambda: self.guard(self.groups_panel.save_all_groups),
-            "F": lambda: self.guard(self.groups_panel.fit_active_group),
-            "Backspace": lambda: self.guard(self.groups_panel.delete_active_selection),
+            "Ctrl+S": lambda: self.outer.guard(self.groups_panel.save_all_groups, workspace="mark"),
+            "F": lambda: self.outer.guard(self.groups_panel.fit_active_group, workspace="mark"),
+            "Backspace": lambda: self.outer.guard(self.groups_panel.delete_active_selection, workspace="mark"),
             "M": self.append_cb.toggle,
             "V": self.solo_cb.toggle,
         })
         # The VTK interactor handles depth keys even while its canvas has focus.
-        keys.add_view_keys("mark", self.plotter, {
-            key: lambda delta=delta: self.guard(lambda: self.groups_panel.cycle_pick_depth(delta))
+        keys.add_view_keys("mark", self.outer.view3d.plotter, {
+            key: lambda delta=delta: self.outer.guard(lambda: self.groups_panel.cycle_pick_depth(delta), workspace="mark")
             for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
         })
 
@@ -183,32 +132,52 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         for widget in self._input_widgets:
             widget.installEventFilter(self)
 
-    def registration_changed(self):
-        """Update the Markers table from the registration already in memory."""
-        self.stickers.fill_rows()
-
     def start_project(self) -> None:
-        self.status(self._status_default)
-        manifest = load_manifest(self.project_dir) or {}
-        self.set_cloud_source(manifest.get("source", {}).get("path", ""))
-        self.scans_panel.start_project(self.project_dir)
-        self.signals.notify(self.signals.project_changed)
+        self.outer.status(self.feedback.ready_text(), workspace="mark")
+        manifest = load_manifest(self.state.project_dir) or {}
+        self.state.set_cloud_source(manifest.get("source", {}).get("path", ""))
+        self.scans_panel.start_project(self.state.project_dir)
+        self.state.signals.notify(self.state.signals.project_changed)
 
     def _prepare_view_inputs(self) -> None:
-        if not self.closed and len(self.full_points) and self.base_display_xyz is None:
+        if not self.closed and len(self.state.full_points) and self.state.base_display_xyz is None:
             self.groups_panel.prepare_display_points()
 
     def _sync_view_listeners(self) -> None:
         if self.closed:
             return  # a queued display result can arrive after the VTK view has closed
-        with self.rendering_held():
-            self.render_panel.sync_view()
-            self.scan_markers.sync_overlays()
+        clouds, outlines = self.render_panel.scene_geometry()
+        contacts, marks, labels = self.scan_markers.scene_geometry()
+        self.outer.view3d.update_mark(SceneContent(
+            clouds=clouds + contacts, meshes=outlines + marks, labels=labels, fit=CameraFit.KEEP,
+        ))
+
+    def _edit_changed(self, change):
+        with self.outer.view3d.rendering_held():
+            self.groups_panel.refresh_tree()
+            self.uv_panel.show_uv_for_selection()
+            self.state.view_inputs_changed()
+            self.sync_action_states()
+            self.state.signals.notify(self.state.signals.edit_state_changed, change)
+
+    def _warn_unreadable(self, count, message):
+        self.outer.status(f"{count} unreadable group(s) kept on disk", workspace="mark")
+        QTimer.singleShot(0, self, lambda: QMessageBox.warning(self, "Unreadable groups", message))
 
     def sync_action_states(self):
-        super().sync_action_states()
-        if self.stickers.export_pending:
-            self.save_all_btn.setEnabled(True)
+        """Update the Browser commands for the current selection."""
+        if self.fit_btn is None:
+            return
+        group_count = len(self.edits.groups)
+        has_cloud = len(self.state.full_points) > 0
+        active = self.edits.active_group() is not None
+        selected = len(self.groups_panel.selected_group_ids()) if self.tree is not None else 0
+        self.fit_btn.setEnabled(active and has_cloud)
+        self.fit_all_btn.setEnabled(bool(group_count) and has_cloud)
+        self.merge_btn.setEnabled(selected >= 2 and has_cloud)
+        self.delete_btn.setEnabled(active)
+        self.save_all_btn.setEnabled((bool(group_count) and has_cloud) or self.stickers.export_pending)
+        self.group_count_label.setText(f"{group_count} groups")
 
     def set_settings_dirty(self, dirty):
         self._settings_dirty = bool(dirty)
@@ -222,7 +191,7 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:
             return False
-        if self.uv_panel.display_key(watched, event):
+        if self.browser_controls.tooltip_event(watched, event) or self.uv_panel.display_key(watched, event):
             return True
         if (watched in getattr(self, "_face_key_targets", ()) and self.outer.workspace == "mark"
                 and self.uv_panel.uv_fit_circle_btn.isChecked()
@@ -272,18 +241,6 @@ class MarkPage(EditStateMixin, MarkPresentation, QWidget):
         # A retry uses the groups already committed to disk.
         stickers.save_all_scans()
         return True
-
-    @property
-    def face_map_plot(self):
-        return self.uv_panel.map_plot
-
-    @property
-    def face_map_data(self):
-        return self.uv_panel.data
-
-    @property
-    def active_circle_for_face(self):
-        return self._active_circle_index if self._tree_focus == "circle" else None
 
     def finish_background(self) -> None:
         self.closed = True

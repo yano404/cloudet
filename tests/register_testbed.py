@@ -79,8 +79,8 @@ def open_window(qtbot, root: Path, *, wait_for_register=True):
             wait_for_result(qtbot, lambda: not window.jobs and window.objects_tab.worker is None)
         yield window
     finally:
-        if window.mark_host is not None and window.mark_host.model is not None:
-            window.mark_host.model.discard_all()
+        if window.mark_page is not None and window.mark_page.outer.project_state.mark is not None:
+            window.mark_page.outer.project_state.mark.discard_all()
         if not window.closed:
             assert window.close()
         qtbot.waitUntil(lambda: not window.isVisible())

@@ -27,7 +27,7 @@ def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_me
     win = NewWindow(root)
     try:
         win.set_workspace("mark")
-        panel = win.mark_host.stickers
+        panel = win.mark_page.stickers
         panel._write_markers()  # nothing changed meanwhile: written (the same cones)
         rows, merged = panel._prepare_export()
         _other_window_saves_a_cone(root)

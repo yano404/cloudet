@@ -31,6 +31,7 @@ from cloudet.core.circular_feature import (
     CircularFeatureFit,
 )
 from cloudet.data.schema import plane_from_json
+from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.detection_review import MarkerReview
 from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
@@ -90,7 +91,7 @@ class MarkerTools:
             "reject); each accepted one is rim-fitted from Detect's centre, as "
             "Fit marker does."
         )
-        self.feat_detect_btn.clicked.connect(lambda: self.win.guard(self._detect_features))
+        self.feat_detect_btn.clicked.connect(lambda: self.win.outer.guard(self._detect_features, workspace="mark"))
 
         self.sync_feature_controls()
         return self.feat_height_spin, self.feat_detect_btn
@@ -99,13 +100,13 @@ class MarkerTools:
         if self.feat_height_spin is None:
             return
         self.feat_height_spin.blockSignals(True)
-        self.feat_height_spin.setValue(float(self.win.settings.features.height_mm))
+        self.feat_height_spin.setValue(float(self.win.state.settings.features.height_mm))
         self.feat_height_spin.blockSignals(False)
         self.sync_feature_buttons()
         self.detection_inputs_changed()
 
     def _on_feature_height_changed(self, value: float) -> None:
-        self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
+        self.win.state.settings.features = replace(self.win.state.settings.features, height_mm=float(value))
         self.win.set_settings_dirty(True)
         self.refresh_markers()
         self.detection_inputs_changed()
@@ -118,7 +119,7 @@ class MarkerTools:
     def sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
             return
-        g = self.win.active_group()
+        g = self.win.edits.active_group()
         ok = (
             g is not None
             and self.win.uv_panel.active_plane_entry() is not None
@@ -126,19 +127,19 @@ class MarkerTools:
         self.feat_detect_btn.setEnabled(ok)
 
     def _feature_params(self):
-        return self.win.settings.features
+        return self.win.state.settings.features
 
     def _feature_diameter(self) -> float:
         return float(self.win.uv_diameter_mm_spin.value())
 
     def _feature_target(self) -> tuple[dict, dict]:
-        g = self.win.active_group()
+        g = self.win.edits.active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
         p = self.win.uv_panel.active_plane_entry()
         if p is None:
             raise UserError("no supporting plane; Fit a plane first")
-        if self.win.full_points.size == 0 or len(g.get("indices", [])) == 0:
+        if self.win.state.full_points.size == 0 or len(g.get("indices", [])) == 0:
             raise UserError("no points loaded for this group")
         return g, p
 
@@ -154,33 +155,33 @@ class MarkerTools:
         params = self._feature_params()
         diam = self._feature_diameter()
         self._clear_feature_candidates()
-        self.win.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...")
-        if self.win.aux(p).get("uv") is None:
+        self.win.outer.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...", workspace="mark")
+        if self.win.edits.aux(p).get("uv") is None:
             uv = yield from self.win.uv_panel.uv_steps(g, p, "plane")
             if uv is None:
                 raise UserError("u–v map missing; Fit the plane again first")
-        basis = dict(self.win.aux(p)["uv_basis"])
+        basis = dict(self.win.edits.aux(p)["uv_basis"])
         plane = plane_from_json(p)
-        cloud, indices = self.win.full_points, g["indices"]
+        cloud, indices = self.win.state.full_points, g["indices"]
         plane_index = int(p.get("plane_index", 0))
         centers = tuple(
             circle["center"] for circle in (g.get("fit") or {}).get("circles") or ()
             if int(circle.get("support_plane_index", -1)) == plane_index
         )
-        source = _DetectedFace(self.win.open_scan, g["id"], plane_index, self.win.face_entity_key(p),
+        source = _DetectedFace(self.win.state.open_scan, g["id"], plane_index, entity_signature(p),
                                cloud, indices, params, diam)
         found, side = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
         if not found:
-            self.win.status(f"no circular features found on {g['name']}/{plane_label(p)}")
+            self.win.outer.status(f"no circular features found on {g['name']}/{plane_label(p)}", workspace="mark")
             return
         self._feat_candidates = list(found)
         self._feat_side = side
         self._feat_target = source
         self.draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
-        self.win.status(
+        self.win.outer.status(
             f"{len(found)} candidate(s) on {g['name']}/{plane_label(p)} "
-            f"({n_ok} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept"
+            f"({n_ok} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept", workspace="mark"
         )
         self._open_feature_review()
 
@@ -201,7 +202,7 @@ class MarkerTools:
 
     def _accept_feature_review(self, dlg, keep) -> None:
         """Accept checked candidates; when refused (busy) the dialog stays open with them."""
-        self.win.guard(lambda: self.execute_steps(self._accept_review_steps(dlg, keep)))
+        self.win.outer.guard(lambda: self.execute_steps(self._accept_review_steps(dlg, keep)), workspace="mark")
 
     def _accept_review_steps(self, dialog, candidates):
         try:
@@ -227,17 +228,17 @@ class MarkerTools:
         source = self._feat_target
         if source is None:
             return None
-        group = self.win.get_group(source.group) if source.scan == self.win.open_scan else None
+        group = self.win.edits.get_group(source.group) if source.scan == self.win.state.open_scan else None
         plane = self.win.uv_panel.find_plane(group, source.plane)
-        if (plane is None or self.win.face_entity_key(plane) != source.geometry
-                or self.win.full_points is not source.points or group["indices"] is not source.indices
+        if (plane is None or entity_signature(plane) != source.geometry
+                or self.win.state.full_points is not source.points or group["indices"] is not source.indices
                 or self._feature_params() != source.params or self._feature_diameter() != source.diameter):
             return None
         return group, plane
 
     def _acceptance_steps(self, fits):
         if not fits:
-            self.win.status("no candidates accepted")
+            self.win.outer.status("no candidates accepted", workspace="mark")
             return
         if self._feat_side is None or self._feat_target is None:
             raise UserError("no detection to accept; run Detect on face first")
@@ -245,10 +246,10 @@ class MarkerTools:
         if target is None:
             raise UserError("the face these candidates were found on has changed; detect again")
         group, support = target
-        cloud, indices = self.win.full_points, group["indices"]
+        cloud, indices = self.win.state.full_points, group["indices"]
         plane, plane_index = plane_from_json(support), int(support.get("plane_index", 0))
-        features = self.win.settings.features
-        max_move = float(self.win.settings.markers.rim_max_move_mm)
+        features = self.win.state.settings.features
+        max_move = float(self.win.state.settings.markers.rim_max_move_mm)
         entries, missed = yield lambda: refit_marker_candidates(
             cloud[indices], indices, plane, plane_index, fits, features, max_move,
         )
@@ -260,7 +261,7 @@ class MarkerTools:
             f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
         if missed:
             msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({'; '.join(missed)})"
-        self.win.status(msg)
+        self.win.outer.status(msg, workspace="mark")
 
     def reset_cloud_candidates(self):
         self._clear_feature_candidates()
@@ -279,7 +280,7 @@ class MarkerTools:
 
     def _next_feature_name(self) -> str:
         used = 0
-        for g in self.win.groups:
+        for g in self.win.edits.groups:
             for c in (g.get("fit") or {}).get("circles") or []:
                 m = _FEATURE_NAME.match(str(c.get("name") or ""))
                 if m:
@@ -289,10 +290,10 @@ class MarkerTools:
     def _same_marker_circles(self, center) -> list[tuple[dict, dict, float]]:
         """``(group, circle, distance)`` of the open scan's marker circles whose
         centre is within the duplicate distance of ``center``, nearest first."""
-        limit = float(self.win.settings.markers.duplicate_mm)
+        limit = float(self.win.state.settings.markers.duplicate_mm)
         xyz = np.asarray(center, dtype=np.float64)
         out = []
-        for g in self.win.groups:
+        for g in self.win.edits.groups:
             for c in (g.get("fit") or {}).get("circles") or []:
                 if is_marker_circle(c):
                     d = float(np.linalg.norm(np.asarray(c["center"], dtype=np.float64) - xyz))
@@ -331,11 +332,11 @@ class MarkerTools:
             text = ("The same sticker already has a circle:\n\n" + "\n".join(lines)
                     + "\n\nReplace it (the new circle keeps its name), or add nothing?")
             if not self._ask_replace_marker(text):
-                self.win.status("nothing stored: " + "; ".join(lines))
+                self.win.outer.status("nothing stored: " + "; ".join(lines), workspace="mark")
                 return None
         old = {id(e): d for e, d in hits}
         stored = []
-        with self.win.model.transaction():
+        with self.win.outer.project_state.mark.transaction():
             for original in entries:
                 e = dict(original)
                 gone = old.get(id(original), [])
@@ -343,13 +344,13 @@ class MarkerTools:
                     e["name"] = gone[0][1].get("name")
                     e["name_auto"] = bool(gone[0][1].get("name_auto"))
                     for og, oc, _d in gone:
-                        self.win.remove_entities(og["id"], "circle", [int(oc["circle_index"])])
+                        self.win.edits.remove_entities(og["id"], "circle", [int(oc["circle_index"])])
                 else:
                     e["name"], e["name_auto"] = self._next_feature_name(), True
-                index = self.win.append_entity(g["id"], "circle", e)
+                index = self.win.edits.append_entity(g["id"], "circle", e)
                 stored.append({**e, "circle_index": index})
             if stored:
-                self.win.model.select(g["id"], "circle", stored[-1]["circle_index"])
+                self.win.outer.project_state.mark.select(g["id"], "circle", stored[-1]["circle_index"])
         return stored
 
     # ------------------------------------------------------------------
@@ -359,7 +360,7 @@ class MarkerTools:
     def remove_feature_overlay(self) -> None:
         for it in self._feat_overlay_items:
             try:
-                self.win.face_map_plot.removeItem(it)
+                self.win.uv_panel.map_plot.removeItem(it)
             except Exception:
                 pass
         self._feat_overlay_items = []
@@ -368,19 +369,19 @@ class MarkerTools:
         target = self._candidates_target()
         if self._feat_review is not None:
             self._feat_review.set_current(target is not None)
-        if self.win.face_map_plot is None:
+        if self.win.uv_panel.map_plot is None:
             return
         import pyqtgraph as pg
 
         self.remove_feature_overlay()
-        view = self.win.face_map_data
+        view = self.win.uv_panel.data
         if view is None or view.get("kind") != "plane":
             return
-        g = self.win.active_group()
+        g = self.win.edits.active_group()
         p = self.win.uv_panel.active_plane_entry()
-        if g is None or p is None or self.win.aux(p).get("uv_basis") is None:
+        if g is None or p is None or self.win.edits.aux(p).get("uv_basis") is None:
             return
-        basis = self.win.aux(p)["uv_basis"]
+        basis = self.win.edits.aux(p)["uv_basis"]
         c0 = np.asarray(basis["center"], dtype=np.float64)
         bu = np.asarray(basis["u"], dtype=np.float64)
         bv = np.asarray(basis["v"], dtype=np.float64)
@@ -388,12 +389,12 @@ class MarkerTools:
 
         def ring(cu, cv, r, pen, label=None, color="#1f7a1f"):
             curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen)
-            self.win.face_map_plot.addItem(curve)
+            self.win.uv_panel.map_plot.addItem(curve)
             self._feat_overlay_items.append(curve)
             if label:
                 txt = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
                 txt.setPos(cu, cv + r)
-                self.win.face_map_plot.addItem(txt)
+                self.win.uv_panel.map_plot.addItem(txt)
                 self._feat_overlay_items.append(txt)
 
         for c in (g.get("fit") or {}).get("circles") or []:

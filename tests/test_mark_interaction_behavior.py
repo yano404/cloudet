@@ -28,8 +28,8 @@ def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     mark.groups_panel.snap_front_cb.setChecked(False)
     mark.groups_panel.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
-    assert [item["id"] for item in mark.groups] == [group["id"]]
-    assert len(mark.active_group()["indices"]) > len(group["indices"])
+    assert [item["id"] for item in mark.edits.groups] == [group["id"]]
+    assert len(mark.edits.active_group()["indices"]) > len(group["indices"])
 
 
 def test_solo_hides_the_other_groups(qtbot, mark, project):
@@ -39,20 +39,20 @@ def test_solo_hides_the_other_groups(qtbot, mark, project):
     second = add_surface_group(mark, near[1::2])
     other = f"group_{first:03d}"
     active = f"group_{second:03d}"
-    wait_for_result(qtbot, lambda: {other, active} <= set(mark.plotter.actors))
+    wait_for_result(qtbot, lambda: {other, active} <= set(mark.outer.view3d.plotter.actors))
     mark.solo_cb.click()
-    wait_for_result(qtbot, lambda: other not in mark.plotter.actors
-                    or not mark.plotter.actors[other].GetVisibility())
-    assert mark.plotter.actors[active].GetVisibility()
+    wait_for_result(qtbot, lambda: other not in mark.outer.view3d.plotter.actors
+                    or not mark.outer.view3d.plotter.actors[other].GetVisibility())
+    assert mark.outer.view3d.plotter.actors[active].GetVisibility()
 
 
 def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
     """MK-014"""
     group = add_surface_group(mark, front_indices(project[1]))
-    mark.model.select(group)
+    mark.outer.project_state.mark.select(group)
     mark.fit_btn.click()
     wait_for_mark(qtbot, mark)
-    plane, = mark.active_group()["fit"]["planes"]
+    plane, = mark.edits.active_group()["fit"]["planes"]
     assert -plane["d"] / plane["normal"][2] == pytest.approx(FRONT_Z, abs=0.001)
 
 
@@ -63,7 +63,7 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.Yes)
     mark.tree.setCurrentItem(tree_row(mark.tree, ("group", chosen)))
     mark.delete_btn.click()
-    assert [group["id"] for group in mark.groups] == [first]
+    assert [group["id"] for group in mark.edits.groups] == [first]
 
 
 def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
@@ -96,36 +96,36 @@ def add_second_scan(qtbot, window, project):
     save_scans(root, ScanSet([Scan("sample", "sample.ply", fixed=True, n_points=len(points)),
                              Scan("second", "second.ply", n_points=len(points))]))
     window.ws_buttons["mark"].click()
-    wait_for_result(qtbot, lambda: window.mark_host.open_scan == "sample")
-    return window.mark_host
+    wait_for_result(qtbot, lambda: window.mark_page.state.open_scan == "sample")
+    return window.mark_page
 
 
 def open_scan(qtbot, mark, scan_id):
     """Activate a scan with the Browser's double-click action."""
     row = tree_row(mark.tree, ("scan", scan_id))
     mark.tree.itemDoubleClicked.emit(row, 0)
-    wait_for_result(qtbot, lambda: mark.open_scan == scan_id and mark.base_display_xyz is not None)
+    wait_for_result(qtbot, lambda: mark.state.open_scan == scan_id and mark.state.base_display_xyz is not None)
 
 
 def test_double_click_opens_the_selected_scan(qtbot, window, project):
     """MK-001"""
     host = add_second_scan(qtbot, window, project)
     open_scan(qtbot, host, "second")
-    assert host.open_scan == "second"
-    assert len(host.full_points) == len(project[1])
+    assert host.state.open_scan == "second"
+    assert len(host.state.full_points) == len(project[1])
 
 
 def test_reopening_a_scan_restores_its_view(qtbot, window, project):
     """MK-001: The camera returns to the previous view of a scan."""
     host = add_second_scan(qtbot, window, project)
     camera = [(70., 60., 55.), (0., 0., 5.), (0., 0., 1.)]
-    host.plotter.camera_position = camera
-    host.plotter.camera.SetViewAngle(22.)
+    host.outer.view3d.plotter.camera_position = camera
+    host.outer.view3d.plotter.camera.SetViewAngle(22.)
     open_scan(qtbot, host, "second")
-    host.plotter.camera.SetViewAngle(41.)
+    host.outer.view3d.plotter.camera.SetViewAngle(41.)
     open_scan(qtbot, host, "sample")
-    assert host.plotter.camera.GetViewAngle() == pytest.approx(22.)
-    np.testing.assert_allclose(host.plotter.camera_position.to_list(), camera)
+    assert host.outer.view3d.plotter.camera.GetViewAngle() == pytest.approx(22.)
+    np.testing.assert_allclose(host.outer.view3d.plotter.camera_position.to_list(), camera)
 
 
 def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
@@ -146,8 +146,8 @@ def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
     row, = (i for i, values in enumerate(table_rows(table)) if values[name_column] == "Second")
     assert not table.isRowHidden(row)
     table.cellDoubleClicked.emit(row, name_column)
-    wait_for_result(qtbot, lambda: host.open_scan == "second" and host.active_group_id == group)
-    assert host.active_circle_for_face == 0
+    wait_for_result(qtbot, lambda: host.state.open_scan == "second" and host.edits.active_group_id == group)
+    assert host.edits.selected_circle == 0
 
 
 def test_nearby_stickers_share_a_preview_name(qtbot, window, project):

@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+from enum import Enum, auto
+
 from .workers import ComputeWorker
 
-__all__ = ["Job"]
+__all__ = ["Job", "JobPurpose"]
+
+
+class JobPurpose(Enum):
+    """Describe what a finished computation supplies to the window."""
+
+    REQUEST = auto()
+    OPERATION_STEP = auto()
+    PICK_INDEX = auto()
+    DISPLAY_POINTS = auto()
+    MARKER_VIEWS = auto()
+    FACE_MAP = auto()
+    FACE_REGION = auto()
 
 
 class Job(ComputeWorker):

@@ -10,9 +10,10 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.data.project_state import ProjectState
 from cloudet.mark.group_model import Group  # noqa: E402
 from support import InMemoryRepository  # noqa: E402
-from cloudet.gui.mark.edit_state import EditStateMixin, EntityAux, entity_signature  # noqa: E402
+from cloudet.gui.mark.edit_state import MarkEdits, EntityAux, entity_signature  # noqa: E402
 
 # Attributes owned by ProjectModel; UI code reads them, never assigns them.
 MODEL_OWNED = {
@@ -48,15 +49,14 @@ def test_ui_code_never_assigns_model_owned_state():
     assert not bad, "edit state must change through ProjectModel commands:\n" + "\n".join(bad)
 
 
-class _W(EditStateMixin):
-    def __init__(self, groups):
-        self.redraws = []
-        self.initialize_edit_state(InMemoryRepository({("register", "s"): tuple(groups)}))
-        self.model.open_scan("s")
-        self.redraws.clear()
-
-    def _render_edit_state(self, change):
-        self.redraws.append(change)
+def _edits(groups):
+    changes = []
+    project = ProjectState()
+    edits = MarkEdits(project, changed=changes.append, unreadable=lambda count, message: None)
+    edits.open(InMemoryRepository({("register", "s"): tuple(groups)}))
+    project.mark.open_scan("s")
+    changes.clear()
+    return edits, changes
 
 
 def _fit():
@@ -75,7 +75,7 @@ def _fit():
 
 
 def test_views_are_frozen_and_follow_the_model():
-    w = _W([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
+    w, changes = _edits([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
     (g,) = w.groups
     assert g["visible"] and len(g["color"]) == 3
     with pytest.raises(TypeError):
@@ -85,27 +85,27 @@ def test_views_are_frozen_and_follow_the_model():
     with pytest.raises(AttributeError):
         w.active_group_id = 1
     assert w.groups is w.groups  # cached per model state
-    w.model.set_hidden([0])
-    assert not w.groups[0]["visible"] and len(w.redraws) == 1
+    w.project.mark.set_hidden([0])
+    assert not w.groups[0]["visible"] and len(changes) == 1
 
 
 def test_entity_helpers_are_single_commands():
-    w = _W([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
-    w._set_entity(0, "plane", 3, name="wall")
+    w, changes = _edits([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
+    w.edit_entity(0, "plane", 3, name="wall")
     assert w.groups[0]["fit"]["planes"][1]["name"] == "wall"
-    w._set_entity(0, "plane", 3, name=None)
+    w.edit_entity(0, "plane", 3, name=None)
     assert "name" not in w.groups[0]["fit"]["planes"][1]
-    assert w._append_entity(0, "circle", {"center": [1, 1, 0], "diameter_mm": 5.0}) == 2
-    gone = w._remove_entities(0, "plane", [3])
+    assert w.append_entity(0, "circle", {"center": [1, 1, 0], "diameter_mm": 5.0}) == 2
+    gone = w.remove_entities(0, "plane", [3])
     assert [p["plane_index"] for p in gone] == [3]
     fit = w.groups[0]["fit"]
     assert [p["plane_index"] for p in fit["planes"]] == [0]
     assert [c["circle_index"] for c in fit["circles"]] == [0, 2]  # circle on p3 dropped
-    w._remove_entities(0, "plane", [0])
+    w.remove_entities(0, "plane", [0])
     assert w.groups[0]["fit"] is None
-    assert len(w.redraws) == 5
+    assert len(changes) == 5
     with pytest.raises(KeyError):
-        w._set_entity(0, "plane", 9, name="x")
+        w.edit_entity(0, "plane", 9, name="x")
 
 
 def test_entity_aux_keys_on_content_not_name():

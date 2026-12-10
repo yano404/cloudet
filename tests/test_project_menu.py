@@ -21,8 +21,8 @@ def windows(qtbot):
     projects = ProjectWindows(NewWindow)
     yield projects
     if (window := projects.current) is not None:
-        if getattr(window, "mark_host", None) is not None:
-            window.mark_host.model.discard_all()
+        if getattr(window, "mark_page", None) is not None:
+            window.mark_page.outer.project_state.mark.discard_all()
         window.close()
 
 
@@ -97,9 +97,9 @@ def edited_mark(windows, tmp_path, qtbot):
     windows.start(root)
     window = windows.current
     window.set_workspace("mark")
-    mark = window.mark_host
-    qtbot.waitUntil(lambda: mark.open_scan == "one" and not mark.background_operation_pending())
-    group = mark.model.add_group(np.arange(len(points)))
+    mark = window.mark_page
+    qtbot.waitUntil(lambda: mark.state.open_scan == "one" and not mark.outer.job_queue.sequence.busy)
+    group = mark.outer.project_state.mark.add_group(np.arange(len(points)))
     return window, group
 
 
@@ -119,8 +119,8 @@ def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, mon
     assert questions == ["Save Mark changes before closing?"]
     assert windows.current is window
     assert window.project_root == tmp_path / "working"
-    mark = window.mark_host
-    assert mark.get_group(group) is not None and mark.scans_panel.has_dirty_groups()
+    mark = window.mark_page
+    assert mark.edits.get_group(group) is not None and mark.scans_panel.has_dirty_groups()
 
 
 def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edited_mark, tmp_path, monkeypatch):
@@ -140,7 +140,7 @@ def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edite
     assert decisions == ["Save Mark changes before closing?"]
     assert windows.current is window
     assert window.isVisible() and not window.closed
-    assert window.mark_host.get_group(group) is not None and window.mark_host.scans_panel.has_dirty_groups()
+    assert window.mark_page.edits.get_group(group) is not None and window.mark_page.scans_panel.has_dirty_groups()
     assert window.actions.errors
     assert not list(target.glob(".cloudet-open-*.json"))
 
@@ -214,8 +214,8 @@ def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
     windows.start(folder)
     window = windows.current
     window.set_workspace("mark")
-    mark = window.mark_host
-    qtbot.waitUntil(lambda: not mark.background_operation_pending())
+    mark = window.mark_page
+    qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy)
 
     locations = [field for field in mark.browser_dock.findChildren(QLineEdit) if field.text() == str(folder)]
     location, = locations

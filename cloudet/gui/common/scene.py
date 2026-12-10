@@ -13,7 +13,7 @@ from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import FOCUS_HALF_MM
 
 from .foreground import Foreground
-from .scene_content import CameraFit, SceneContent
+from .scene_content import CameraFit, SceneContent, ScreenLabels
 
 SECTION_COLOURS = ("#111111", "#7c3aed")  # Registered u and v section lines.
 
@@ -55,12 +55,19 @@ class Scene:
         self._draw(data)
         self.plotter.render()
 
+    def update(self, data):
+        """Update the actors in place while keeping the existing camera."""
+        self._draw(data)
+
     def _draw(self, data):
         expected = set()
         content = data.content
         self._draw_scans(data, expected)
         self._draw_clouds(content.clouds, expected)
+        self._draw_meshes(content.meshes, expected)
         self._draw_points(content.points, expected)
+        for labels in content.labels:
+            self._screen_labels(labels, expected)
         self._draw_arrows(content.arrows, expected)
         self._draw_strokes("poly", content.strokes, expected)
         self._draw_strokes("tip", content.tips, expected)
@@ -89,10 +96,10 @@ class Scene:
         actor = self.foreground.actors.get(name)
         return actor if actor is not None else self.plotter.actors.get(name)
 
-    def _point_actor(self, name, points, colour, size, *, opacity=1.0, front=False, sphere=False):
+    def _point_actor(self, name, points, colour, size, *, opacity=1.0, front=False, sphere=False, pickable=False):
         actor = self.plotter.add_points(points, name=name, color=colour, point_size=size, opacity=opacity,
                                         render_points_as_spheres=sphere, reset_camera=False,
-                                        pickable=False, render=False)
+                                        pickable=pickable, render=False)
         if front:
             self.foreground.put(name, actor)
 
@@ -133,15 +140,34 @@ class Scene:
         for cloud in clouds:
             key = ("cloud", cloud.key)
             expected.add(key)
-            name = self._name(key)
+            name = cloud.name or self._name(key)
             prior = self._items.get(key)
-            if prior is not None and prior.front == cloud.front and np.array_equal(prior.points, cloud.points):
-                if (prior.colour, prior.size) != (cloud.colour, cloud.size):
-                    self._point_style(name, cloud.colour, cloud.size)
+            if prior is cloud:
+                continue
+            if (prior is not None
+                    and (prior.front, prior.spheres, prior.pickable, prior.name)
+                    == (cloud.front, cloud.spheres, cloud.pickable, cloud.name)
+                    and (prior.points is cloud.points or np.array_equal(prior.points, cloud.points))):
+                if (prior.colour, prior.size, prior.opacity) != (cloud.colour, cloud.size, cloud.opacity):
+                    self._point_style(name, cloud.colour, cloud.size, cloud.opacity)
             else:
                 self._remove(key)
-                self._point_actor(name, np.asarray(cloud.points, float), cloud.colour, cloud.size, front=cloud.front)
+                self._point_actor(name, cloud.points, cloud.colour, cloud.size,
+                                  opacity=cloud.opacity, front=cloud.front, sphere=cloud.spheres,
+                                  pickable=cloud.pickable)
             self._register(key, (name,), cloud)
+
+    def _draw_meshes(self, meshes, expected):
+        for mark in meshes:
+            key = ("mesh", mark.key)
+            expected.add(key)
+            if self._items.get(key) is mark:
+                continue
+            self._remove(key)
+            name = mark.name or self._name(key)
+            self.plotter.add_mesh(mark.mesh, name=name, color=mark.colour, style=mark.style, opacity=mark.opacity,
+                                  line_width=mark.width, reset_camera=False, pickable=False, render=False)
+            self._register(key, (name,), mark)
 
     def _draw_points(self, points, expected):
         separate_labels = []
@@ -156,7 +182,12 @@ class Scene:
                 if not point.bare_label:
                     separate_labels.append(point)
         if separate_labels:
-            self._point_labels(tuple(separate_labels), expected)
+            self._screen_labels(
+                ScreenLabels("points", tuple(point.position for point in separate_labels),
+                             tuple(point.label for point in separate_labels),
+                             front=any(point.front for point in separate_labels), background="rounded_rect"),
+                expected,
+            )
 
     def _symbol(self, point, key, name):
         prior = self._items.get(key)
@@ -187,20 +218,20 @@ class Scene:
                 self.foreground.label(label_name, point.position, point.label, (6, 5), colour=Color(point.colour).float_rgb)
         self._register(key, (name, label_name) if point.bare_label else (name,), point)
 
-    def _point_labels(self, points, expected):
-        key = ("labels",)
+    def _screen_labels(self, labels, expected):
+        key = ("labels", labels.key)
         expected.add(key)
         prior = self._items.get(key, ())
-        geometry = tuple((tuple(point.position), point.label, point.front) for point in points)
+        geometry = (tuple(map(tuple, labels.positions)), labels.labels, labels.front, labels.background)
         if prior == geometry:
             return
         self._remove(key)
         name = self._name(key)
-        actor = self.plotter.add_point_labels(np.array([point.position for point in points], float),
-                                              [point.label for point in points],
-                                              name=name, font_size=11, shape_opacity=0.6, always_visible=True,
-                                              show_points=False, reset_camera=False, render=False)
-        if any(point.front for point in points):
+        actor = self.plotter.add_point_labels(np.array(labels.positions, float), list(labels.labels),
+                                              name=name, font_size=11, shape=labels.background,
+                                              shape_opacity=0.6, always_visible=True, show_points=False,
+                                              reset_camera=False, render=False)
+        if labels.front:
             self.foreground.put(f"{name}-labels", actor)
         self._register(key, (f"{name}-labels", f"{name}-points"), geometry)
 

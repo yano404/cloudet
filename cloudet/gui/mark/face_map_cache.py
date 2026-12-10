@@ -59,7 +59,7 @@ class FaceMapCache:
     def key(self, group, entry):
         """Identify the point selection and options used by an existing map."""
         display = self._display()
-        settings = self.host.settings
+        settings = self.host.state.settings
         configured_height = abs(float(getattr(settings.features, "height_mm", _DEFAULT_MARKER_STEP_MM)))
         try:
             threshold = float(entry.get("threshold_mm") or 0)
@@ -67,11 +67,11 @@ class FaceMapCache:
             threshold = 0.0
         band = max(display.range_mm, FIT_MAX_THRESHOLD_MM, 2.0 * configured_height + 0.1, threshold)
         return (display, band, settings.detection.compute_backend,
-                _ArrayVersion(self.host.full_points), _ArrayVersion(group["indices"]))
+                _ArrayVersion(self.host.state.full_points), _ArrayVersion(group["indices"]))
 
     def lookup(self, group, entry):
         """Return the map slot for current inputs or None when it needs a calculation."""
-        slot = self.host.aux_peek(entry)
+        slot = self.host.edits.aux_peek(entry)
         if slot.get("uv_key") != self.key(group, entry):
             return None
         if slot.get("uv_none") or all(slot.get(name) is not None for name in ("uv", "residual_hist", "uv_local_idx")):
@@ -81,12 +81,12 @@ class FaceMapCache:
     def request(self, group, entry):
         """Capture everything the worker needs without letting it touch widgets."""
         key = self.key(group, entry)
-        points, indices = self.host.full_points, group["indices"]
+        points, indices = self.host.state.full_points, group["indices"]
         if not len(points) or not len(indices):
             return FaceMapRequest(key, None)
         display, band, backend, *_ = key
         options = dict(entry)
-        basis = self.host.aux_peek(entry).get("uv_basis")
+        basis = self.host.edits.aux_peek(entry).get("uv_basis")
         basis = None if basis is None else dict(basis)
 
         def calculate():
@@ -101,7 +101,7 @@ class FaceMapCache:
 
     def publish(self, entry, request, data=None, reason=""):
         """Replace derived values for this plane, retaining its chosen axes on failure."""
-        slot = self.host.aux(entry)
+        slot = self.host.edits.aux(entry)
         for name in _MAP_KEYS:
             slot.pop(name, None)
         slot["uv_key"] = request.key
@@ -133,16 +133,16 @@ class FaceMapCache:
     def region_request(self, group, entry, bounds, threshold):
         """Capture the input for sampling and counting a rectangle on a worker."""
         slot = self.lookup(group, entry)
-        if slot is None or not len(self.host.full_points):
+        if slot is None or not len(self.host.state.full_points):
             raise UserError("u–v samples missing; Fit the plane again first")
         local = slot.get("uv_local_idx")
         if local is None or not len(local):
             raise UserError("u–v samples missing; Fit the plane again first")
         cached = slot.get("uv_samples")
-        points, indices = self.host.full_points, group["indices"]
+        points, indices = self.host.state.full_points, group["indices"]
         basis, options = slot.get("uv_basis"), dict(entry)
         display = self._display()
-        backend = self.host.settings.detection.compute_backend
+        backend = self.host.state.settings.detection.compute_backend
 
         def calculate():
             samples = cached if cached is not None else face_samples(

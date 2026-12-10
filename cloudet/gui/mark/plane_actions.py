@@ -67,13 +67,14 @@ class PlaneActions:
 
     def camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (camera_origin, unit direction toward ``world``)."""
-        origin = np.asarray(self.win.plotter.camera_position[0], dtype=np.float64)
+        camera = self.win.outer.view3d.camera_state().position
+        origin = np.asarray(camera[0], dtype=np.float64)
         world = np.asarray(world, dtype=np.float64)
         direction = world - origin
         direction_length = float(np.linalg.norm(direction))
         if direction_length == 0.0:
             # Fallback: camera look direction.
-            focus = np.asarray(self.win.plotter.camera_position[1], dtype=np.float64)
+            focus = np.asarray(camera[1], dtype=np.float64)
             direction = focus - origin
             direction_length = float(np.linalg.norm(direction)) or 1.0
         return origin, direction / direction_length
@@ -81,21 +82,21 @@ class PlaneActions:
     def _pick_layer_computation(self, world: np.ndarray):
         origin, direction = self.camera_ray_through(world)
         display = self.cloud.prepare_display_points()
-        frame = self.win.view_frame
-        pick_radius = self.win.settings.detection.local_radius_mm
+        frame = self.win.state.view_frame
+        pick_radius = self.win.state.settings.detection.local_radius_mm
         return lambda: pick_depth_layers(to_view_points(frame, display), world, origin, direction, pick_radius)
 
     def pick_point(self, picked_point, *_):
         """Dispatch a 3D hit to the current workspace's pick operation."""
         world = np.asarray(picked_point, dtype=np.float64)
-        self.win.guard(lambda: self._start_pick_at(world))
+        self.win.outer.guard(lambda: self._start_pick_at(world), workspace="mark")
 
     def _start_pick_at(self, world: np.ndarray):
         self.win.run_mark_operation(self._pick_steps(world))
 
     def _pick_steps(self, world: np.ndarray):
         """Snap a new Pick to the frontmost surface on the current view ray."""
-        if len(self.win.full_points) == 0:
+        if len(self.win.state.full_points) == 0:
             raise UserError("load a cloud first")
         wall_t0 = time.perf_counter()
         if self.view.snap_front_cb.isChecked():
@@ -132,21 +133,21 @@ class PlaneActions:
             depth_tag += f", snapped {move_mm:.0f} mm nearer"
         if len(ray.layers) > 1:
             depth_tag += " (> farther / < nearer)"
-        world = to_survey_point(self.win.view_frame, world_view)
+        world = to_survey_point(self.win.state.view_frame, world_view)
 
         # Depth cycling replaces the group this Pick made, without consuming an ID.
         reuse_gid = ray.replacement_group if replacing else None
-        if reuse_gid is not None and self.win.get_group(reuse_gid) is None:
+        if reuse_gid is not None and self.win.edits.get_group(reuse_gid) is None:
             reuse_gid = None
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
-        points, detection = self.win.full_points, self.win.settings.detection
+        points, detection = self.win.state.full_points, self.win.state.settings.detection
         had_grid = self.cloud.has_pick_index()
         grid_started = time.perf_counter()
         grid = yield from self.cloud.grid_steps()
         grid_seconds = 0.0 if had_grid else time.perf_counter() - grid_started
-        self.win.status(f"picking ({depth_tag}): local plane + refine ...")
+        self.win.outer.status(f"picking ({depth_tag}): local plane + refine ...", workspace="mark")
         compute = resolve_compute_backend(detection.compute_backend, n_points=len(points))
         with pick_refusal():
             indices, plane, pick_detail = yield lambda: pick_group_plane(
@@ -163,40 +164,40 @@ class PlaneActions:
                     pick_detail: dict, flow_t0: float) -> None:
         """After a pick stored group ``gid``: its coarse spread in the status line, then the fit
         (Auto-fit on) or the pick alone in fit.log, and what came out in the status line."""
-        group = self.win.get_group(group_id)
-        coarse_mad = float(mad_sigma(plane.signed_distances(self.win.full_points[group["indices"]])))
+        group = self.win.edits.get_group(group_id)
+        coarse_mad = float(mad_sigma(plane.signed_distances(self.win.state.full_points[group["indices"]])))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
-        self.win.status(coarse_msg)
-        compute = resolve_compute_backend(self.win.settings.detection.compute_backend, n_points=len(group["indices"]))
+        self.win.outer.status(coarse_msg, workspace="mark")
+        compute = resolve_compute_backend(self.win.state.settings.detection.compute_backend, n_points=len(group["indices"]))
         if not self.view.autofit_cb.isChecked():
             timing = {
                 "group": group["name"], "n_pts": len(group["indices"]), "compute": compute,
-                "ransac_backend": self.win.settings.detection.ransac_backend, "multi": False,
+                "ransac_backend": self.win.state.settings.detection.ransac_backend, "multi": False,
                 "fit_s": 0.0, "uv_s": 0.0, "total_s": 0.0, "pick_s": pick_s, "pick_detail": pick_detail,
                 "planes": [],
             }
             if depth_s is not None:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
-            self.win.log_fit_timing(timing, kind="pick")
-            self.win.status(
+            self.win.feedback.log_fit_timing(timing, kind="pick")
+            self.win.outer.status(
                 f"{coarse_msg}  |  pick {pick_s:.2f}s"
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
-                + f" = {timing['wall_s']:.2f}s  |  fit.log")
+                + f" = {timing['wall_s']:.2f}s  |  fit.log", workspace="mark")
             return
-        self.win.status(f"{coarse_msg} → fitting {len(group['indices']):,} pts ({compute}) ...")
+        self.win.outer.status(f"{coarse_msg} → fitting {len(group['indices']):,} pts ({compute}) ...", workspace="mark")
         timing = yield from self._fit_group_steps(group, log=False)
         t_post0 = time.perf_counter()
-        group = self.win.get_group(group_id)
+        group = self.win.edits.get_group(group_id)
         timing["pick_s"] = pick_s
         if depth_s is not None:
             timing["depth_s"] = depth_s
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - flow_t0
         timing["pick_detail"] = pick_detail
-        self.win.log_fit_timing(timing, kind="pick+fit")
-        self.win.status(f"{group['name']}: {_fit_detail(group.get('fit') or {})} "
-                        f"[{compute}, {self.win.fit_timing_status(timing)}]  | {depth_tag}  |  fit.log")
+        self.win.feedback.log_fit_timing(timing, kind="pick+fit")
+        self.win.outer.status(f"{group['name']}: {_fit_detail(group.get('fit') or {})} "
+                        f"[{compute}, {self.win.feedback.fit_timing_status(timing)}]  | {depth_tag}  |  fit.log", workspace="mark")
 
     def _store_picked(self, indices, plane, world, *, replacing: bool, reuse_gid) -> tuple[int, str]:
         """Store picked points: appended to the active group (Append), replacing the group a depth
@@ -204,12 +205,12 @@ class PlaneActions:
         if (
             not replacing
             and self.win.append_cb.isChecked()
-            and self.win.active_group_id is not None
+            and self.win.edits.active_group_id is not None
         ):
-            old = self.win.active_group()
+            old = self.win.edits.active_group()
             gid = old["id"]
             merged = np.union1d(old["indices"], indices)
-            self.win.model.update_group(
+            self.win.outer.project_state.mark.update_group(
                 gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
             action = (
@@ -219,23 +220,23 @@ class PlaneActions:
             self._pick_ray = replace(self._pick_ray, replacement_group=None)
         elif reuse_gid is not None:
             gid = reuse_gid
-            self.win.model.update_group(
+            self.win.outer.project_state.mark.update_group(
                 gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
-            self.win.model.select(gid)
-            action = f"replaced {self.win.get_group(gid)['name']} with {len(indices):,} points"
+            self.win.outer.project_state.mark.select(gid)
+            action = f"replaced {self.win.edits.get_group(gid)['name']} with {len(indices):,} points"
         else:
-            gid = self.win.model.add_group(indices, clicked=world, coarse_plane=plane.as_array())
+            gid = self.win.outer.project_state.mark.add_group(indices, clicked=world, coarse_plane=plane.as_array())
             self._pick_ray = replace(self._pick_ray, replacement_group=gid)
-            action = f"added {self.win.get_group(gid)['name']} with {len(indices):,} points"
+            action = f"added {self.win.edits.get_group(gid)['name']} with {len(indices):,} points"
         return gid, action
 
     def _fit_group_steps(self, group, *, log: bool = True):
         started = time.perf_counter()
-        cloud = self.win.full_points
-        model_group = self.win.model.group(group["id"])
+        cloud = self.win.state.full_points
+        model_group = self.win.outer.project_state.mark.group(group["id"])
         count = len(model_group.indices)
-        detection = self.win.settings.detection
+        detection = self.win.state.settings.detection
         compute = resolve_compute_backend(detection.compute_backend, n_points=count)
         multiple = self.view.multiplane_cb.isChecked()
         fit = yield lambda: fit_group_planes(
@@ -245,10 +246,10 @@ class PlaneActions:
         fitted = time.perf_counter()
         for entry in fit["planes"]:
             yield from self.win.uv_panel.uv_steps(group, entry, "plane")
-        with self.win.model.transaction():
-            model = self.win.model
+        with self.win.outer.project_state.mark.transaction():
+            model = self.win.outer.project_state.mark
             model.update_group(model_group.id, fit=fit)
-            if model_group.id == self.win.active_group_id:
+            if model_group.id == self.win.edits.active_group_id:
                 if model.view().focus == "plane" and fit["planes"]:
                     model.select(model_group.id, "plane", int(fit["planes"][0]["plane_index"]))
                 else:
@@ -267,7 +268,7 @@ class PlaneActions:
             "planes": fit["planes"],
         }
         if log:
-            self.win.log_fit_timing(timing)
+            self.win.feedback.log_fit_timing(timing)
         return timing
 
     def fit_active_group(self):
@@ -275,25 +276,25 @@ class PlaneActions:
         self.win.run_mark_operation(self._fit_active_steps())
 
     def _fit_active_steps(self):
-        g = self.win.active_group()
+        g = self.win.edits.active_group()
         if g is None:
             raise UserError("no active group")
         n_pts = len(g["indices"])
         compute = resolve_compute_backend(
-            self.win.settings.detection.compute_backend, n_points=n_pts
+            self.win.state.settings.detection.compute_backend, n_points=n_pts
         )
         wall_t0 = time.perf_counter()
-        self.win.status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
+        self.win.outer.status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
         timing = yield from self._fit_group_steps(g, log=False)
         t_post0 = time.perf_counter()
-        g = self.win.get_group(g["id"])
+        g = self.win.edits.get_group(g["id"])
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
-        self.win.log_fit_timing(timing)
+        self.win.feedback.log_fit_timing(timing)
         detail = _fit_detail(g.get("fit") or {})
-        self.win.status(
+        self.win.outer.status(
             f"{g['name']}: {detail} [{compute}, "
-            f"{self.win.fit_timing_status(timing)}]  |  fit.log"
+            f"{self.win.feedback.fit_timing_status(timing)}]  |  fit.log", workspace="mark"
         )
         self.win.sync_action_states()
 
@@ -303,24 +304,24 @@ class PlaneActions:
     def _fit_all_steps(self):
         totals: list[dict] = []
         all_t0 = time.perf_counter()
-        for g in self.win.groups:
+        for g in self.win.edits.groups:
             n_pts = len(g["indices"])
             compute = resolve_compute_backend(
-                self.win.settings.detection.compute_backend, n_points=n_pts
+                self.win.state.settings.detection.compute_backend, n_points=n_pts
             )
-            self.win.status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...")
+            self.win.outer.status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
             wall_t0 = time.perf_counter()
             timing = yield from self._fit_group_steps(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
-            self.win.log_fit_timing(timing)
+            self.win.feedback.log_fit_timing(timing)
             totals.append(timing)
         total_s = sum(t["wall_s"] for t in totals)
-        self.win.append_fit_log(
+        self.win.feedback.append_fit_log(
             f"fit_all  groups={len(totals)}  wall={total_s:.3f}s  "
             f"session={time.perf_counter() - all_t0:.3f}s"
         )
-        self.win.status(
-            f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log"
+        self.win.outer.status(
+            f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log", workspace="mark"
         )
         self.win.sync_action_states()
 
@@ -332,7 +333,7 @@ class PlaneActions:
         """
         if self.save_pending_export is not None and self.save_pending_export():
             return
-        if self.win.model is None or self.win.model.open_sid is None:
+        if self.win.outer.project_state.mark is None or self.win.outer.project_state.mark.open_sid is None:
             raise UserError("open a scan first")
         self.win.run_mark_operation(self._save_steps())
 
@@ -341,9 +342,9 @@ class PlaneActions:
         self.win.stickers.save_all_scans()
 
     def _fit_unfitted_groups(self):
-        if not len(self.win.full_points):
+        if not len(self.win.state.full_points):
             return
-        for g in self.win.groups:
+        for g in self.win.edits.groups:
             if g["fit"] is None:
-                self.win.status(f"fitting {g['name']} ...")
+                self.win.outer.status(f"fitting {g['name']} ...", workspace="mark")
                 yield from self._fit_group_steps(g)

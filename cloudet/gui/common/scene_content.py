@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Hashable, Mapping
+from typing import TYPE_CHECKING, Callable, Hashable, Mapping
 
 import numpy as np
 
+if TYPE_CHECKING:
+    from pyvista import DataSet
+
 Point = tuple[float, float, float] | np.ndarray
+Colour = str | tuple[float, float, float]
 
 
 class CameraFit(Enum):
@@ -25,9 +29,37 @@ class CloudMark:
 
     key: Hashable
     points: np.ndarray
-    colour: str
-    size: int
+    colour: Colour
+    size: float
     front: bool = False
+    opacity: float = 1.0
+    spheres: bool = False
+    pickable: bool = False
+    name: str | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class MeshMark:
+    """A surface or wire outline with its scene identity and style."""
+
+    key: Hashable
+    mesh: DataSet
+    colour: Colour
+    width: float = 1.0
+    opacity: float = 1.0
+    style: str = "surface"
+    name: str | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class ScreenLabels:
+    """Text anchors sharing the same billboard style."""
+
+    key: Hashable
+    positions: tuple[Point, ...]
+    labels: tuple[str, ...]
+    front: bool = False
+    background: str | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -88,6 +120,8 @@ class SceneContent:
     scans: tuple[str, ...] = ()
     label: str = ""
     clouds: tuple[CloudMark, ...] = ()
+    meshes: tuple[MeshMark, ...] = ()
+    labels: tuple[ScreenLabels, ...] = ()
     points: tuple[LabelledPoint, ...] = ()
     arrows: tuple[Arrow, ...] = ()
     strokes: tuple[Stroke, ...] = ()

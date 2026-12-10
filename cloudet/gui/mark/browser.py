@@ -110,8 +110,7 @@ class Browser:
         Groups (the model) and reduction steps (kept per scan by
         ``enter_scan``) are not touched.
         """
-        self.win.refresh_status_default()
-        self.win.view_inputs_changed()
+        self.win.state.view_inputs_changed()
         self.reset_pick_tools()
         self.win.feature_panel.reset_cloud_candidates()
         self.win.uv_panel.uv_fit_circle_btn.setChecked(False)
@@ -177,7 +176,7 @@ class Browser:
         )
         pick_layout.addWidget(self.win.append_cb)
         self.win.solo_cb = QCheckBox("Show only active group")
-        self.win.solo_cb.toggled.connect(lambda _: self.win.view_inputs_changed())
+        self.win.solo_cb.toggled.connect(lambda _: self.win.state.view_inputs_changed())
         pick_layout.addWidget(self.win.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
         self.autofit_cb.setChecked(True)
@@ -225,7 +224,7 @@ class Browser:
         self.depth_prev_btn.setObjectName("depthArrow")
         self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
         self.depth_prev_btn.clicked.connect(
-            lambda: self.win.guard(lambda: self.cycle_pick_depth(-1))
+            lambda: self.win.outer.guard(lambda: self.cycle_pick_depth(-1), workspace="mark")
         )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
@@ -237,7 +236,7 @@ class Browser:
         self.depth_next_btn.setObjectName("depthArrow")
         self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
         self.depth_next_btn.clicked.connect(
-            lambda: self.win.guard(lambda: self.cycle_pick_depth(+1))
+            lambda: self.win.outer.guard(lambda: self.cycle_pick_depth(+1), workspace="mark")
         )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
@@ -294,16 +293,16 @@ class Browser:
             "Fit a plane to the active group (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.win.fit_btn.clicked.connect(lambda: self.win.guard(self.fit_active_group))
+        self.win.fit_btn.clicked.connect(lambda: self.win.outer.guard(self.fit_active_group, workspace="mark"))
         toolbar.addWidget(self.win.fit_btn, 0, 0)
         self.win.fit_all_btn = QPushButton("Fit All")
         self.win.fit_all_btn.setObjectName("secondaryBtn")
         self.win.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
-        self.win.fit_all_btn.clicked.connect(lambda: self.win.guard(self.planes.fit_all))
+        self.win.fit_all_btn.clicked.connect(lambda: self.win.outer.guard(self.planes.fit_all, workspace="mark"))
         toolbar.addWidget(self.win.fit_all_btn, 0, 1)
         self.win.merge_btn = QPushButton("Merge")
         self.win.merge_btn.setObjectName("secondaryBtn")
-        self.win.merge_btn.clicked.connect(lambda: self.win.guard(self.groups.merge_selected))
+        self.win.merge_btn.clicked.connect(lambda: self.win.outer.guard(self.groups.merge_selected, workspace="mark"))
         toolbar.addWidget(self.win.merge_btn, 0, 2)
         self.win.delete_btn = QPushButton("Delete")
         self.win.delete_btn.setObjectName("dangerBtn")
@@ -312,7 +311,7 @@ class Browser:
             "group row is selected. Backspace does the same. Double-click a "
             "name to rename."
         )
-        self.win.delete_btn.clicked.connect(lambda: self.win.guard(self.delete_active_selection))
+        self.win.delete_btn.clicked.connect(lambda: self.win.outer.guard(self.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.win.delete_btn, 0, 3)
         layout.addLayout(toolbar)
         self.win.save_all_btn = QPushButton("Save All")
@@ -322,13 +321,12 @@ class Browser:
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.win.save_all_btn.clicked.connect(lambda: self.win.guard(self.save_all_groups))
+        self.win.save_all_btn.clicked.connect(lambda: self.win.outer.guard(self.save_all_groups, workspace="mark"))
         layout.addWidget(self.win.save_all_btn)
 
     def show_depth(self, layers, selected_index):
         """Update the depth controls from the operation's current candidates."""
         count = len(layers)
-        self._update_pick_hint(count)
         self.depth_prev_btn.setEnabled(count > 1 and selected_index > 0)
         self.depth_next_btn.setEnabled(count > 1 and selected_index < count - 1)
         if count == 0:
@@ -349,15 +347,3 @@ class Browser:
             for index, layer in enumerate(layers)
         ]
         self.depth_label.setToolTip(DEPTH_TIP + "\n\n" + "\n".join(descriptions))
-
-    def _update_pick_hint(self, n_layers: int):
-        """Keep the 3D overlay minimal until depth navigation is available."""
-        text = "P : Pick"
-        if n_layers > 1:
-            text += "\n< : Nearer\n> : Farther"
-        actor = (getattr(self.win.plotter, "actors", None) or {}).get(
-            "_point_picking_message"
-        )
-        if actor is not None:
-            # add_text uses vtkCornerAnnotation; slot 2 is upper-left.
-            actor.SetText(2, text)

@@ -131,4 +131,4 @@ class ProjectWindows:
             path = Path(self._startup_cloud).expanduser()
             self._startup_cloud = None
             window.set_workspace("mark")
-            window.guard(lambda: window.mark_host.add_cloud_at_startup(path))
+            window.guard(lambda: window.mark_page.scan_import.open_startup_cloud(path))

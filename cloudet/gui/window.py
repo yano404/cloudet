@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -37,7 +38,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.closed = False
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.workspace = "register"
-        self.mark_host = None
+        self.mark_page = None
         self.name_rules_dialog = None
         self.actions = WindowActions(self, self.status, lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
@@ -45,7 +46,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self._project_presence = ProjectPresence()
         self.initialize_registration()
         self.job_queue = JobQueue(
-            self, self.project_state, deliver=self.guard,
+            self, self.project_state, deliver=partial(self.guard, completing=True),
             closed=lambda: self.closed, changed=lambda: self.summary.sync_buttons(),
             on_input_blocked=self._show_busy,
         )
@@ -144,8 +145,8 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         return workspace != "mark" or not self.read_only
 
     def _leave_workspace(self, workspace):
-        if workspace == "mark" and self.mark_host is not None:
-            if not self.mark_host.confirm_leave():
+        if workspace == "mark" and self.mark_page is not None:
+            if not self.mark_page.confirm_leave():
                 return False
         if self.layout_states.ready and self.dockset.names_of(workspace):
             self.dockset.save(workspace)
@@ -157,6 +158,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.mark_path.hide()
         self.workspace = workspace
         self.keys.select(workspace)
+        self.view3d.select_workspace(workspace)
         self.frame_label.setVisible(workspace == "mark")
         if changed:
             self.statusBar().clearMessage()
@@ -188,13 +190,13 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             action.setVisible(workspace == "mark")
 
     def _show_mark(self, changed: bool) -> None:
-        first = self.mark_host is None
+        first = self.mark_page is None
         if first or changed:
             self.refresh_from_disk(precheck=False)
         if first:
             self._build_mark_page()
-        host = self.mark_host
-        self.pages.setCurrentWidget(host)
+        host = self.mark_page
+        self.pages.setCurrentWidget(self.view3d)
         if first or changed:
             self.layout_states.enter("mark")
             self.layout().activate()
@@ -207,14 +209,10 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.frame_label.setText("frame: the scan's own (as exported)")
 
     def _build_mark_page(self):
-        from cloudet.gui.mark.host import MarkPage
+        from cloudet.gui.mark.page import MarkPage
 
         page = MarkPage(self)
-        self.mark_host = page
-        self.pages.addWidget(page)
-        self.pages.setCurrentWidget(page)
-        self.layout().activate()
-        self.pages.layout().activate()
+        self.mark_page = page
         page.build()
         self.mark_project_actions = page.scan_import.add_project_actions(self.project_menu)
         for name, dock in (("mark_browser", page.browser_dock), ("mark_face", page.uv_dock),
@@ -223,16 +221,16 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.view_controls.add_dock(name, dock.windowTitle())
 
     def _show_mark_path(self) -> None:
-        sid = self.mark_host.open_scan or "<id>"
+        sid = self.mark_page.state.open_scan or "<id>"
         self.mark_path.setText(f"Mark · scans/{sid}/ · registration/markers.json")
 
     def _project_changed(self, fields) -> None:
-        if self.workspace != "mark" or self.mark_host is None:
+        if self.workspace != "mark" or self.mark_page is None:
             return
         if "mark" in fields:
             self._show_mark_path()
         if "registration" in fields:
-            self.mark_host.registration_changed()
+            self.mark_page.stickers.fill_rows()
 
     def status(self, msg: str, timeout: int = 0, *, workspace="register") -> None:
         """Show a workspace's message while it is the active page."""
@@ -269,8 +267,8 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self._show_busy()
             return False
         if workspace == "mark":
-            with self.job_queue.editing(), self.mark_host.rendering_held():
-                return self.actions.run(fn, status_line=self.mark_host.status, completing=completing)
+            with self.job_queue.editing(), self.view3d.rendering_held():
+                return self.actions.run(fn, status_line=partial(self.status, workspace="mark"), completing=completing)
         return self.actions.run(fn, completing=completing)
 
     def _show_busy(self):
@@ -295,7 +293,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
     def prepare_project_close(self) -> Callable[[], None] | None:
         """Ask how to handle edits, leaving them intact until the decision is applied."""
-        return (lambda: None) if self.mark_host is None else self.mark_host.prepare_leave(closing=True)
+        return (lambda: None) if self.mark_page is None else self.mark_page.prepare_leave(closing=True)
 
     def capture_register_layout(self):
         """Carry the active Register arrangement to a successor window."""
@@ -305,12 +303,12 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
     def closeEvent(self, event):  # noqa: N802 (Qt's name)
         """Confirm edits before ending the current window's work."""
-        if not self.closed and self.mark_host is not None:
+        if not self.closed and self.mark_page is not None:
             accepted = False
 
             def confirm():
                 nonlocal accepted
-                accepted = self.mark_host.confirm_leave(closing=True)
+                accepted = self.mark_page.confirm_leave(closing=True)
 
             if not self.guard(confirm) or not accepted:
                 event.ignore()
@@ -328,11 +326,9 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.name_rules_dialog.reject()
         self.closed = True
         self.keys.select(None)
-        if self.mark_host is not None:
-            self.mark_host.finish_background()
+        if self.mark_page is not None:
+            self.mark_page.finish_background()
         self.job_queue.close()
-        if self.mark_host is not None:
-            self.mark_host.plotter.close()
         self.face_review.review.zoom.close()
         if self.view3d.plotter is not None:
             self.view3d.plotter.close()

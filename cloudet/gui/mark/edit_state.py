@@ -1,16 +1,4 @@
-"""The window's view of :class:`~cloudet.project.model.ProjectModel`.
-
-``self.model`` is the only edit state. What older code reads as attributes
-(``groups``, ``active_group_id``, ``_tree_focus``, ``_active_plane_index`` …)
-are read-only properties over it: assigning them raises, and group views are
-frozen, so a change that bypasses a model command fails at once instead of
-silently diverging. The window redraws in :meth:`_on_model_changed`, once per
-command, after the change is committed.
-
-GUI-only data derived from a fitted entity (u–v maps, histograms, the u–v
-selection rectangle) lives in :class:`EntityAux`, keyed by the entity's
-content, never inside the model.
-"""
+"""Read Mark edits from the project model and cache derived entity data."""
 
 from __future__ import annotations
 
@@ -19,12 +7,8 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QMessageBox
-
 from cloudet.mark.group_model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
 from cloudet.gui.common.widgets import group_color
-from cloudet.gui.mark.state import WindowState
 
 # Keys of the GUI caches that used to be stored in fit entries.
 AUX_KEYS = frozenset(
@@ -79,21 +63,27 @@ class EntityAux:
         self._slots.clear()
 
 
-class EditStateMixin(WindowState):
+class MarkEdits:
+    """Use the shared edit model and own the display data derived from it."""
 
-    @staticmethod
-    def face_entity_key(plane):
-        """The geometry key of a fitted plane, independent of its name."""
-        return entity_signature(plane)
+    def __init__(self, project, *, changed, unreadable):
+        self.project = project
+        self._changed = changed
+        self._unreadable = unreadable
+        self._model_unsub = None
+        self._group_views = (None, ())
+        self._entity_aux = EntityAux()
+        self._unreadable_reported = set()
 
-    def initialize_edit_state(self, repository, *, phase: str | None = None) -> None:
+    def open(self, repository, *, phase: str | None = None) -> None:
         """Start a fresh model (new project). Old edits are gone."""
         unsub = self._model_unsub
         if unsub is not None:
             unsub()
         kw = {} if phase is None else {"phase": phase}
-        self.model = ProjectModel(repository, **kw)
-        self._model_unsub = self.model.subscribe(self._on_model_changed)
+        model = ProjectModel(repository, **kw)
+        self.project.bind_mark(model)
+        self._model_unsub = model.subscribe(self._on_model_changed)
         self._group_views = (None, ())
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
@@ -105,7 +95,7 @@ class EditStateMixin(WindowState):
     @property
     def groups(self) -> tuple[FrozenDict, ...]:
         """Frozen dict views of the open scan's groups (with ``visible`` / ``color``)."""
-        model = self.model
+        model = self.project.mark
         doc = None if model is None else model.doc()
         cached_doc, views = self._group_views
         if doc is None:
@@ -134,31 +124,29 @@ class EditStateMixin(WindowState):
 
     @property
     def active_group_id(self) -> int | None:
-        return None if self.model is None else self.model.view().active_group_id
+        return None if self.project.mark is None else self.project.mark.view().active_group_id
 
     @property
-    def _tree_focus(self) -> str:
-        return "group" if self.model is None else self.model.view().focus
+    def focus_kind(self) -> str:
+        return "group" if self.project.mark is None else self.project.mark.view().focus
 
     @property
-    def _active_plane_index(self) -> int:
-        return 0 if self.model is None else self.model.view().plane_index
+    def plane_index(self) -> int:
+        return 0 if self.project.mark is None else self.project.mark.view().plane_index
 
     @property
-    def _active_circle_index(self) -> int:
-        return 0 if self.model is None else self.model.view().circle_index
+    def circle_index(self) -> int:
+        return 0 if self.project.mark is None else self.project.mark.view().circle_index
 
-    def _unsaved_scans(self) -> list[str]:
-        """Scans (any phase) whose groups differ from disk."""
-        model = self.model
-        if model is None:
-            return []
-        dirty = sorted({sid for ph in PHASES for sid in model.dirty_sids(phase=ph)})
-        return dirty
+    @property
+    def selected_circle(self) -> int | None:
+        """The focused circle, if that kind of entity is selected."""
+        return self.circle_index if self.focus_kind == "circle" else None
 
     def unsaved_scan_ids(self) -> list[str]:
-        """The scans with unsaved group edits."""
-        return self._unsaved_scans()
+        """Scans in any phase whose groups differ from disk."""
+        model = self.project.mark
+        return [] if model is None else sorted({sid for phase in PHASES for sid in model.dirty_sids(phase=phase)})
 
     def get_group(self, gid):
         for g in self.groups:
@@ -176,25 +164,13 @@ class EditStateMixin(WindowState):
 
     def _group_fit(self, gid: int) -> dict:
         """Shallow mutable copy of a group's fit (entity lists are new lists)."""
-        fit = dict(self.model.group(gid).fit or {})
+        fit = dict(self.project.mark.group(gid).fit or {})
         for k, v in list(fit.items()):
             if isinstance(v, list):
                 fit[k] = list(v)
         return fit
 
     def edit_entity(self, gid: int, kind: str, index: int, **changes) -> None:
-        """Change the fields of a fitted entity through the edit model."""
-        self._set_entity(gid, kind, index, **changes)
-
-    def append_entity(self, gid: int, kind: str, entry: dict) -> int:
-        """Append a fitted entity and return its assigned index."""
-        return self._append_entity(gid, kind, entry)
-
-    def remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
-        """Remove fitted entities and return the records that were removed."""
-        return self._remove_entities(gid, kind, indices)
-
-    def _set_entity(self, gid: int, kind: str, index: int, **changes) -> None:
         """Replace fields of one entity; ``None`` removes a field."""
         fit = self._group_fit(gid)
         key = f"{kind}_index"
@@ -211,9 +187,9 @@ class EditStateMixin(WindowState):
                 break
         else:
             raise KeyError(f"group {gid} has no {kind} {index}")
-        self.model.update_group(gid, fit=fit)
+        self.project.mark.update_group(gid, fit=fit)
 
-    def _append_entity(self, gid: int, kind: str, entry: dict) -> int:
+    def append_entity(self, gid: int, kind: str, entry: dict) -> int:
         """Add an entity with the next free ``<kind>_index``; returns that index."""
         fit = self._group_fit(gid)
         fit.setdefault("planes", [])
@@ -222,10 +198,10 @@ class EditStateMixin(WindowState):
         index = max(used) + 1 if used else 0
         ents.append({**entry, f"{kind}_index": index})
         fit[f"{kind}s"] = ents
-        self.model.update_group(gid, fit=fit)
+        self.project.mark.update_group(gid, fit=fit)
         return index
 
-    def _remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
+    def remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
         """Drop entities of ``kind``; removing planes also drops circles on them.
 
         Removing the last plane clears the fit. Returns the removed entities.
@@ -246,7 +222,7 @@ class EditStateMixin(WindowState):
                 fit["circles"] = [
                     c for c in fit["circles"] if int(c.get("support_plane_index", 0)) not in drop
                 ]
-        self.model.update_group(gid, fit=fit)
+        self.project.mark.update_group(gid, fit=fit)
         return gone
 
     # ------------------------------------------------------------------
@@ -257,7 +233,7 @@ class EditStateMixin(WindowState):
         """Mutable GUI slot (u–v cache, rectangle …) for a fitted entity."""
         if self._entity_aux is None:
             self._entity_aux = EntityAux()
-        model = self.model
+        model = self.project.mark
         scope = None if model is None else (model.phase, model.open_sid)
         return self._entity_aux.slot(scope, entry)
 
@@ -265,7 +241,7 @@ class EditStateMixin(WindowState):
         """:meth:`aux` for reading only: no slot is made, no other slot is pushed out."""
         if self._entity_aux is None:
             return {}
-        model = self.model
+        model = self.project.mark
         scope = None if model is None else (model.phase, model.open_sid)
         return self._entity_aux.peek(scope, entry)
 
@@ -279,18 +255,7 @@ class EditStateMixin(WindowState):
         A drawing error propagates to the command's caller (the edit itself is
         already committed and stays).
         """
-        self._render_edit_state(change)
-
-    def _render_edit_state(self, change) -> None:
-        with self._rendering_held():  # one render of the 3D view per change
-            self._render_edit_state_now(change)
-
-    def _render_edit_state_now(self, change) -> None:
-        self.groups_panel.refresh_tree()
-        self.uv_panel.show_uv_for_selection()
-        self.view_inputs_changed()  # the 3D view follows the edit state (and the u-v just shown)
-        self.sync_action_states()
-        self.signals.notify(self.signals.edit_state_changed, change)
+        self._changed(change)
         self._report_unreadable_groups()
 
     def _report_unreadable_groups(self) -> None:
@@ -299,21 +264,20 @@ class EditStateMixin(WindowState):
         They stay on disk untouched (saving never deletes them). The dialog
         opens after the current command, outside the change notification.
         """
-        doc = self.model.doc()
+        doc = self.project.mark.doc()
         if doc is None or not doc.unreadable:
             return
-        key = (self.model.phase, self.model.open_sid, tuple(sorted(doc.unreadable)))
+        key = (self.project.mark.phase, self.project.mark.open_sid, tuple(sorted(doc.unreadable)))
         if key in self._unreadable_reported:
             return
         self._unreadable_reported.add(key)
         lines = "\n".join(f"  G{gid}: {why}" for gid, why in sorted(doc.unreadable.items()))
         msg = (
-            f"{len(doc.unreadable)} group(s) of scan {self.model.open_sid} could not be read "
+            f"{len(doc.unreadable)} group(s) of scan {self.project.mark.open_sid} could not be read "
             f"and are not shown. Their files are kept as they are; saving does not "
             f"delete or reuse them.\n\n{lines}"
         )
-        self.status(f"{len(doc.unreadable)} unreadable group(s) kept on disk")
-        QTimer.singleShot(0, lambda: QMessageBox.warning(self, "Unreadable groups", msg))
+        self._unreadable(len(doc.unreadable), msg)
 
 
-__all__ = ["AUX_KEYS", "EditStateMixin", "EntityAux", "entity_signature", "thaw"]
+__all__ = ["AUX_KEYS", "MarkEdits", "EntityAux", "entity_signature", "thaw"]

@@ -2,15 +2,23 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
 from PySide6.QtCore import Qt
 
 from .errors import UserError, report_exception
 from .input_gate import InputGate
-from .jobs import Job
+from .jobs import Job, JobPurpose
 from .work_sequence import WorkSequence
 from .workers import Worker
+
+
+# An operation waits for its own steps and the pick index. Display points
+# and marker views also remain available while the user waits for an edit.
+_DELIVER_DURING_EDIT = frozenset({
+    JobPurpose.OPERATION_STEP, JobPurpose.PICK_INDEX, JobPurpose.DISPLAY_POINTS, JobPurpose.MARKER_VIEWS,
+})
 
 
 @dataclass(frozen=True)
@@ -37,7 +45,8 @@ class JobQueue:
         self._waiting = {}
         self._completed = []
         self._edit_depth = 0
-        self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked), self.launch)
+        self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
+                                     partial(self.launch, JobPurpose.OPERATION_STEP))
         self.sequence.finished.connect(self.flush)
 
     def submit(self, name, calculate, done, *, inputs=None, on_finished=None, on_error=None,
@@ -54,14 +63,16 @@ class JobQueue:
             self._start(request)
 
     def _start(self, request):
-        self.active[request.name] = self.launch(request.calculate, lambda job: self._apply(job, request))
+        self.active[request.name] = self.launch(
+            JobPurpose.REQUEST, request.calculate, lambda job: self._apply(job, request),
+        )
         self._changed()
 
-    def launch(self, calculate, done, *, during_edit=False):
+    def launch(self, purpose: JobPurpose, calculate, done):
         """Start a task and deliver its completion on the window's thread."""
         worker = Job(calculate, self._parent)
         worker.finished.connect(
-            lambda: self.finish(worker, lambda: done(worker), during_edit=during_edit), Qt.QueuedConnection,
+            lambda: self._finish(worker, lambda: done(worker), purpose), Qt.QueuedConnection,
         )
         worker.start()
         return worker
@@ -111,19 +122,18 @@ class JobQueue:
             return
         completed, self._completed = self._completed, []
         for worker, done in completed:
-            self.finish(worker, done)
+            self._finish(worker, done, JobPurpose.REQUEST)
 
-    def finish(self, worker, done, *, during_edit=False):
-        """Deliver a completed worker's result and release it."""
-        if not during_edit and not self._closed() and (self.sequence.busy or self._edit_depth):
-            self._completed.append((worker, done))
-            return
-        try:
-            if not self._closed() and during_edit:
-                done()
-            elif not self._closed():
+    def _finish(self, worker, done, purpose):
+        if not self._closed():
+            if (self.sequence.busy or self._edit_depth) and purpose not in _DELIVER_DURING_EDIT:
+                self._completed.append((worker, done))
+                return
+            try:
                 self._deliver(done)
-        finally:
+            finally:
+                worker.deleteLater()
+        else:
             worker.deleteLater()
 
     def close(self):

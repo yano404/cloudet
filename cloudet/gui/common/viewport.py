@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,8 +14,8 @@ from cloudet.data.project_state import WorkInputs
 from cloudet.data.scan_projects import read_display_clouds
 from cloudet.data.settings import ViewSettings
 
+from .jobs import JobPurpose
 from .one_at_a_time import OneAtATime
-from .workers import ComputeWorker
 
 from .render_surface import make_embedded_vtk_view, render_while_visible
 from .errors import report_exception
@@ -36,6 +37,17 @@ class _CloudRead:
     request: WorkInputs
 
 
+@dataclass(frozen=True)
+class CameraState:
+    """Viewpoint and lens settings retained for an inactive scene."""
+
+    position: tuple
+    angle: float
+    parallel_scale: float
+    parallel_projection: bool
+    clipping: tuple
+
+
 class View3D(QWidget):
     """Show a registered point scene, displaying only the latest requested view."""
 
@@ -44,15 +56,24 @@ class View3D(QWidget):
         self.win = win
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self._layout = layout
         self.caption = QLabel("")
         self.caption.setObjectName("muted")
         self.caption.setWordWrap(True)
         layout.addWidget(self.caption)
+        self.workspace = "register"
+        self._cameras = {}
+        self._mark_page = None
+        self._mark_picker = None
+        self._mark_content = SceneContent(fit=CameraFit.KEEP)
+        self._render_deferred = False
+        self._render_depth = 0
         self.plotter = None
         self.axes = None
         self.scene = None
         self.selection = None
         self._build_plotter(layout)
+        self._default_camera = self.camera_state() if self.plotter is not None else None
         self.colours = {}
         self.overlay_lines = []
         self.points = {}
@@ -67,14 +88,7 @@ class View3D(QWidget):
             render_while_visible(self.plotter)
             layout.addWidget(self.plotter, 1)
             self.plotter.set_background("white")
-            self.axes = self.plotter.add_axes(interactive=False, label_size=(0.32, 0.14))
-            self._size_axes(self.plotter.size())
-            window = self.plotter.ren_win
-            for renderer in window.GetRenderers():
-                if renderer.HasViewProp(self.axes):
-                    window.SetNumberOfLayers(max(3, window.GetNumberOfLayers()))
-                    renderer.SetLayer(2)
-                    break
+            self._set_axes()
             self.plotter.installEventFilter(self)
             self.scene = Scene(self.plotter)
             self.selection = MarkSelection(self.plotter, self._selection_target, self._click)
@@ -92,6 +106,120 @@ class View3D(QWidget):
                     plotter.deleteLater()
             self.axes = self.scene = self.selection = None
             layout.addWidget(QLabel(f"3D view not available: {error}"), 1)
+
+    def attach_mark_controls(self, widget, pick):
+        """Use Mark's controls above the same canvas used by Register."""
+        self._mark_page, self._mark_picker = widget, pick
+        self._layout.insertWidget(0, widget)
+        widget.setVisible(self.workspace == "mark")
+        if self.workspace == "mark":
+            self._start_mark_picker()
+
+    def select_workspace(self, workspace):
+        """Keep each workspace's scene and camera on the fixed native canvas."""
+        if self.workspace == workspace:
+            return
+        previous, self.workspace = self.workspace, workspace
+        self.caption.setVisible(workspace != "mark")
+        if self._mark_page is not None:
+            self._mark_page.setVisible(workspace == "mark")
+        if self.plotter is None:
+            return
+        if previous in ("mark", "register"):
+            self._cameras[previous] = self.camera_state()
+        self.selection.cancel()
+        self.plotter.disable_picking()
+        if workspace == "measure":
+            return
+        self._set_axes()
+        if workspace == "mark":
+            self._start_mark_picker()
+            self.scene.draw_overlay(())
+            self._draw_mark()
+        else:
+            self.redraw()
+        if workspace in self._cameras:
+            self.restore_camera(self._cameras[workspace])
+        elif workspace == "mark":
+            self.restore_camera(self._default_camera)
+
+    def _set_axes(self):
+        options = {} if self.workspace == "mark" else {"interactive": False, "label_size": (0.32, 0.14)}
+        self.axes = self.plotter.add_axes(**options)
+        self._size_axes(self.plotter.size())
+        window = self.plotter.ren_win
+        for renderer in window.GetRenderers():
+            if renderer.HasViewProp(self.axes):
+                window.SetNumberOfLayers(max(3, window.GetNumberOfLayers()))
+                renderer.SetLayer(2)
+                break
+
+    def _start_mark_picker(self):
+        if self.plotter is not None and self._mark_picker is not None:
+            self.plotter.enable_point_picking(callback=self._mark_picker, show_message=False, use_picker=True,
+                                              show_point=False, tolerance=0.01)
+
+    def update_mark(self, content):
+        """Draw Mark's supplied geometry without refitting its camera."""
+        previous = self._mark_content
+        self._mark_content = content
+        if (self.workspace == "mark" and self.scene is not None
+                and (previous.clouds, previous.meshes, previous.labels) != (content.clouds, content.meshes, content.labels)):
+            self._draw_mark()
+
+    def _draw_mark(self):
+        self.scene.update(SceneData(self._mark_content, (), {}, {}, self.colour))
+        self.render()
+
+    def camera_state(self):
+        """Capture the current viewpoint for a scan or workspace."""
+        camera = self.plotter.camera
+        return CameraState(tuple(map(tuple, self.plotter.camera_position)), camera.GetViewAngle(),
+                           camera.GetParallelScale(), bool(camera.GetParallelProjection()), camera.clipping_range)
+
+    def restore_camera(self, state):
+        """Restore the viewpoint of a previously displayed scene."""
+        camera = self.plotter.camera
+        camera.SetViewAngle(state.angle)
+        camera.SetParallelScale(state.parallel_scale)
+        camera.SetParallelProjection(state.parallel_projection)
+        self.plotter.camera_position = state.position
+        camera.clipping_range = state.clipping
+        self.render()
+
+    def fit_actor(self, name, angle):
+        """Fit a newly opened scan using its base cloud's bounds."""
+        actor = self.plotter.actors.get(name)
+        if actor is None:
+            return
+        self.plotter.camera.SetViewAngle(angle)
+        self.plotter.camera_position = self.plotter.get_default_cam_pos()
+        self.plotter.renderer.reset_camera(bounds=actor.GetBounds(), render=False)
+        self.render()
+
+    def reset_camera(self):
+        """Fit the scene's current bounds."""
+        self.plotter.reset_camera(render=False)
+        self.render()
+
+    def render(self):
+        """Request drawing, coalescing requests inside one view update."""
+        if self._render_depth:
+            self._render_deferred = True
+        elif self.plotter is not None:
+            self.plotter.render()
+
+    @contextmanager
+    def rendering_held(self):
+        """Present the completed edit in one render."""
+        self._render_depth += 1
+        try:
+            yield
+        finally:
+            self._render_depth -= 1
+            if not self._render_depth and self._render_deferred:
+                self._render_deferred = False
+                self.render()
 
     @property
     def on_pick(self):
@@ -121,12 +249,12 @@ class View3D(QWidget):
     def set_overlay_lines(self, lines) -> None:
         """Display the section lines without moving the camera."""
         self.overlay_lines = [np.asarray(line, float) for line in lines]
-        if self.scene is not None:
+        if self.scene is not None and self.workspace == "register":
             self.scene.draw_overlay(self.overlay_lines)
             self.plotter.render()
 
     def _size_axes(self, size):
-        if self.axes is not None and size.width() > 0 and size.height() > 0:
+        if self.workspace == "register" and self.axes is not None and size.width() > 0 and size.height() > 0:
             side = min(AXES_SIZE, size.width(), size.height())
             self.plotter.renderer.axes_widget.SetViewport(0, 0, side / size.width(), side / size.height())
 
@@ -136,7 +264,7 @@ class View3D(QWidget):
         return super().eventFilter(watched, event)
 
     def _selection_target(self):
-        return self.content if self.on_pick is not None else None
+        return self.content if self.workspace == "register" and self.on_pick is not None else None
 
     def _click(self, position, focus):
         if self.content is not focus or self.on_pick is None or self.win.closed:
@@ -156,7 +284,7 @@ class View3D(QWidget):
             self.selection.cancel()
         self.content = content
         self._set_caption()
-        if self.scene is not None:
+        if self.scene is not None and self.workspace == "register":
             self.scene.restyle(self._view_data())
 
     @property
@@ -187,11 +315,11 @@ class View3D(QWidget):
         cache = not self.win.read_only
 
         self.win.status(f"Reading display points for {len(scans)} scans …")
-        worker = ComputeWorker(lambda: read_display_clouds(job.root, scans, job.settings, cache=cache), self)
-        worker.finished.connect(lambda: self._read_done(worker, job))
-        worker.finished.connect(worker.deleteLater)
-        self.worker = worker
-        worker.start()
+        self.worker = self.win.job_queue.launch(
+            JobPurpose.DISPLAY_POINTS,
+            lambda _cancelled: read_display_clouds(job.root, scans, job.settings, cache=cache),
+            lambda worker: self._read_done(worker, job),
+        )
 
     def _read_done(self, worker, job) -> None:
         self.worker = None
@@ -231,5 +359,5 @@ class View3D(QWidget):
     def redraw(self):
         """Paint the scene and its section lines from the current view."""
         self._set_caption()
-        if self.scene is not None:
+        if self.scene is not None and self.workspace == "register":
             self.scene.draw(self._view_data(), self.overlay_lines)

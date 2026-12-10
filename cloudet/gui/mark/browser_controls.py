@@ -1,8 +1,9 @@
 """Add scan controls to the Mark Browser."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QTabWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QTabWidget, QToolTip, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 class BrowserControls:
@@ -19,7 +20,7 @@ class BrowserControls:
     def scan_summary(self, scan_id):
         """Summarise the stickers and cones associated with one scan."""
         count = self.win.scan_markers.count(scan_id)
-        dirty = self.win.open_scan == scan_id and self.win.scans_panel.has_dirty_groups()
+        dirty = self.win.state.open_scan == scan_id and self.win.scans_panel.has_dirty_groups()
         return f"{count} markers" + (" · dirty" if dirty else "")
 
     def build(self) -> None:
@@ -42,10 +43,10 @@ class BrowserControls:
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
         menu = QMenu(add_scans_button)
-        menu.addAction("PLY files…", lambda: self.win.guard(self.win.scan_import.add_files))
+        menu.addAction("PLY files…", lambda: self.win.outer.guard(self.win.scan_import.add_files, workspace="mark"))
         menu.addAction(
             "All PLY files in a folder…",
-            lambda: self.win.guard(self.win.scan_import.add_folder),
+            lambda: self.win.outer.guard(self.win.scan_import.add_folder, workspace="mark"),
         )
         add_scans_button.setMenu(menu)
         bar_lay.addWidget(add_scans_button)
@@ -53,11 +54,11 @@ class BrowserControls:
         controls = QWidget()
         controls_layout = QVBoxLayout(controls)
         controls_layout.setContentsMargins(0, 0, 0, 0)
-        project_path = QLineEdit(str(self.win.project_root))
+        project_path = QLineEdit(str(self.win.outer.project_root))
         project_path.setReadOnly(True)
         project_path.setFocusPolicy(Qt.ClickFocus)
         project_path.setFrame(False)
-        project_path.setToolTip(str(self.win.project_root))
+        project_path.setToolTip(str(self.win.outer.project_root))
         controls_layout.addWidget(project_path)
         controls_layout.addWidget(bar)
 
@@ -94,8 +95,26 @@ class BrowserControls:
         dock.setWidget(scroll)
         self.win.groups_panel.refresh_tree()
 
+    def tooltip_event(self, watched, event):
+        """Show the full diagnostic for a plane in the Browser."""
+        tree = self.win.tree
+        if tree is None or watched is not tree.viewport():
+            return False
+        if event.type() == QEvent.ToolTip and isinstance(event, QHelpEvent):
+            item = tree.itemAt(event.pos())
+            data = item.data(0, Qt.UserRole) if item is not None else None
+            tip = item.text(1).strip() if data and data[0] == "plane" else ""
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, tree)
+            else:
+                QToolTip.hideText()
+            return True
+        if event.type() == QEvent.Leave:
+            QToolTip.hideText()
+        return False
+
     def _open_scan_row(self, item: QTreeWidgetItem, _column: int) -> None:
         data = item.data(0, Qt.UserRole)
         if not data or data[0] != "scan":
             return
-        self.win.guard(lambda: self.win.scans_panel.open_scan(data[1]))
+        self.win.outer.guard(lambda: self.win.scans_panel.open_scan(data[1]), workspace="mark")

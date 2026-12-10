@@ -23,7 +23,7 @@ def test_workspace_controls_switch_pages(register):
         register.ws_buttons[name].click()
         assert register.workspace == name
         assert register.ws_buttons[name].isChecked()
-    assert register.mark_host is not None
+    assert register.mark_page is not None
 
 
 def test_current_solution_label_explains_frame(register):

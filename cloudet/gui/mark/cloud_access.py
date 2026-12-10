@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz, resolve_display_backend
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.spatial_cache import display_key, load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
+from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.errors import UserError, report_exception
 from cloudet.gui.common.one_at_a_time import OneAtATime
 
@@ -102,39 +103,39 @@ class CloudAccess(QObject):
         return self._grid_ready(self._grid_job())
 
     def load_cloud(self, *, prepared: OpenCloud | Exception | None = None):
-        path = self.win.cloud_edit_path.strip()
+        path = self.win.state.cloud_edit_path.strip()
         if not path:
             raise UserError("No scan cloud selected")
         if not Path(path).exists():
             raise FileNotFoundError(path)
-        self.win.status(f"loading {path} ...")
+        self.win.outer.status(f"loading {path} ...", workspace="mark")
         if isinstance(prepared, Exception):
             raise prepared
         if prepared is None:
-            self.win.replace_cloud(read_ply_xyz(path), path=path)
+            self.win.state.replace_cloud(read_ply_xyz(path), path=path)
         else:
-            self.win.replace_cloud(prepared.points, path=path, display=prepared.display,
+            self.win.state.replace_cloud(prepared.points, path=path, display=prepared.display,
                                    display_key=prepared.display_key, grid=prepared.grid)
         backend = resolve_display_backend(
-            self.win.settings.view.display_downsample_backend
+            self.win.state.settings.view.display_downsample_backend
         )
-        self.win.after_view_sync(self.win.plotter.reset_camera)
+        self.win.state.after_view_sync(self.win.outer.view3d.reset_camera)
         self.win.uv_panel.show_uv_for_selection()
 
         def loaded() -> None:
-            self.win.status(
-                f"loaded {len(self.win.full_points):,} points "
-                f"(displaying {self.win.display_point_count:,} via {backend})"
+            self.win.outer.status(
+                f"loaded {len(self.win.state.full_points):,} points "
+                f"(displaying {self.win.state.display_point_count:,} via {backend})", workspace="mark"
             )
             if prepared is not None and prepared.grid is not None:
-                self.win.status("spatial index ready (cached)")
+                self.win.outer.status("spatial index ready (cached)", workspace="mark")
 
-        self.win.after_view_sync(loaded)
+        self.win.state.after_view_sync(loaded)
         self.win.sync_action_states()
 
     def source_cloud_path(self) -> str:
         return str(
-            self.win.cloud_path or self.win.cloud_edit_path or ""
+            self.win.state.cloud_path or self.win.state.cloud_edit_path or ""
         ).strip()
 
     def finish_background(self) -> None:
@@ -156,24 +157,24 @@ class CloudAccess(QObject):
             self._grid_results.pop(pending).cancel()
 
     def _grid_job(self) -> _GridJob:
-        cell = VoxelHashGrid.cell_size_for_radius(self.win.settings.detection.local_radius_mm)
-        return _GridJob(self.win.full_points, cell, self.source_cloud_path(), self.win.scans_panel.scan_cache_dir())
+        cell = VoxelHashGrid.cell_size_for_radius(self.win.state.settings.detection.local_radius_mm)
+        return _GridJob(self.win.state.full_points, cell, self.source_cloud_path(), self.win.scans_panel.scan_cache_dir())
 
     def _grid_ready(self, job: _GridJob) -> bool:
-        return self.win.grid is not None and self.win.grid.cell_size == job.cell
+        return self.win.state.grid is not None and self.win.state.grid.cell_size == job.cell
 
     def schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
-        if len(self.win.full_points) == 0:
+        if len(self.win.state.full_points) == 0:
             return
         job = self._grid_job()
         if self._grid_ready(job):
             return
         if self.on_grid_cache_read is not None:
             self.on_grid_cache_read()
-        self.win.status(
+        self.win.outer.status(
             f"building spatial index in background "
-            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ..."
+            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark"
         )
         self._request_grid(job)
 
@@ -187,9 +188,9 @@ class CloudAccess(QObject):
 
     def _start_grid(self, job: _GridJob) -> None:
         # A sequence can be waiting for this very index.
-        self.win.job_queue.launch(
+        self.win.outer.job_queue.launch(
+            JobPurpose.PICK_INDEX,
             lambda _cancelled: _build_index(job), lambda worker: self._on_grid_built(job, worker),
-            during_edit=True,
         )
 
     def _on_grid_built(self, job: _GridJob, worker) -> None:
@@ -201,33 +202,33 @@ class CloudAccess(QObject):
             outcome.cancel()
             return
         if error is not None:
-            self.win.status(f"spatial index failed: {type(error).__name__}: {error}")
+            self.win.outer.status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark")
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
         grid, cached = worker.result
-        if job != self._grid_job() or not self.win.attach_to_cloud(job.points, grid=grid):
+        if job != self._grid_job() or not self.win.state.attach_to_cloud(job.points, grid=grid):
             outcome.cancel()
             return  # built for a cloud that is no longer open
-        self.win.status("spatial index ready (cached)" if cached else "spatial index ready")
+        self.win.outer.status("spatial index ready (cached)" if cached else "spatial index ready", workspace="mark")
         outcome.set_result(grid)
 
     def grid_steps(self):
         """Read the current index or await the build requested for this scan."""
         job = self._grid_job()
         if self._grid_ready(job):
-            return self.win.grid
+            return self.win.state.grid
         if self.on_grid_cache_read is not None and job not in self._grid_results:
             self.on_grid_cache_read()
         outcome = self._request_grid(job)
-        self.win.status(
-            f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ..."
+        self.win.outer.status(
+            f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ...", workspace="mark"
         )
         return (yield outcome)
 
     def prepare_display_points(self) -> np.ndarray:
-        if self.win.base_display_xyz is not None:
-            return self.win.base_display_xyz
-        v = self.win.settings.view
+        if self.win.state.base_display_xyz is not None:
+            return self.win.state.base_display_xyz
+        v = self.win.state.settings.view
         voxel = float(v.display_voxel_size_mm)
         max_points = int(v.display_max_points)
         backend = v.display_downsample_backend
@@ -236,36 +237,36 @@ class CloudAccess(QObject):
         if source:
             cached = load_display_xyz(
                 cache_dir,
-                len(self.win.full_points),
+                len(self.win.state.full_points),
                 source,
                 voxel_size=voxel,
                 max_points=max_points,
                 backend=backend,
             )
             if cached is not None:
-                self.win.attach_to_cloud(self.win.full_points, display=cached, display_key=display_key(v))
-                self.win.status("display ready (cached)")
-                return self.win.base_display_xyz
+                self.win.state.attach_to_cloud(self.win.state.full_points, display=cached, display_key=display_key(v))
+                self.win.outer.status("display ready (cached)", workspace="mark")
+                return self.win.state.base_display_xyz
         resolved = resolve_display_backend(backend)
-        self.win.status(
-            f"decimating {len(self.win.full_points):,} points for display "
-            f"({resolved}) ..."
+        self.win.outer.status(
+            f"decimating {len(self.win.state.full_points):,} points for display "
+            f"({resolved}) ...", workspace="mark"
         )
         xyz = display_xyz(
-            self.win.full_points,
+            self.win.state.full_points,
             voxel,
             max_points,
             backend=backend,
         )
-        self.win.attach_to_cloud(self.win.full_points, display=xyz, display_key=display_key(v))
+        self.win.state.attach_to_cloud(self.win.state.full_points, display=xyz, display_key=display_key(v))
         if source:
             save_display_xyz(
                 cache_dir,
                 xyz,
                 source,
-                len(self.win.full_points),
+                len(self.win.state.full_points),
                 voxel_size=voxel,
                 max_points=max_points,
                 backend=backend,
             )
-        return self.win.base_display_xyz
+        return self.win.state.base_display_xyz

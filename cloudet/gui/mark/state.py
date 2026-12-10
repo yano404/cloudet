@@ -1,20 +1,4 @@
-"""State the whole window shares, declared once with its defaults.
-
-The main window inherits :class:`WindowState`; each dock / feature is a
-separate panel object that reads and writes this shared state only through
-``panel.win``. Everything a single panel uses lives in that panel. Names
-exist from the start, whatever the construction order, so code reads
-``win.tree`` / ``win.project_root`` directly and a misspelt name raises instead of
-silently reading as "not there". Widgets are ``None`` until built.
-``tests/test_window_state.py`` checks that window attributes panels write are
-declared here and that each has one writer module.
-
-The open scan's point cloud and what is derived from it (display points, pick
-index) are one :class:`LoadedCloud`, replaced only by :meth:`_set_cloud` and
-extended only by :meth:`attach_to_cloud`, which refuses results computed from
-a cloud that is no longer open (a background index build finishing after a
-scan switch).
-"""
+"""Keep the open scan and its prepared view data together."""
 
 from __future__ import annotations
 
@@ -94,53 +78,37 @@ def frame_key(frame) -> tuple | None:
 
 _EMPTY_CLOUD = LoadedCloud(points=_no_points())
 
-class WindowState:
-    _signals: WindowSignals | None = None
+class MarkState:
+    """Own the Mark scan's cloud, local settings and view notifications."""
 
-    @property
-    def signals(self) -> WindowSignals:
-        """The window's change notifications (made on first use)."""
-        if self._signals is None:
-            self._signals = WindowSignals()
-        return self._signals
+    def __init__(self, project):
+        self.project = project
+        self.signals = WindowSignals()
+
+    def set_view_listener(self, *, prepare, sync):
+        """Connect the scan's display preparation and scene publication."""
+        self._view_prepare = prepare
+        self._view_sync = sync
 
     # -- project and edit state -------------------------------------------
     project_dir: Path | None = None
     settings: Any = None
-    model: Any = None  # ProjectModel (EditStateMixin)
-    project_root: Path | None = None
-    old_single_project: bool = False
-    workspace: str = ""
     view_frame: Any = None
-    _vtk_log_path: Path | None = None
-    _fit_log_path: Path | None = None
+    vtk_log_path: Path | None = None
+    fit_log_path: Path | None = None
+    old_single_project: bool = False
     cloud_edit_path: str = ""  # the cloud chosen to load (SOURCE card / open scan)
 
     @property
     def open_scan(self) -> str | None:
         """The open scan (None before the project's model exists, or with no scan)."""
-        if self.model is None:
+        if self.project.mark is None:
             return None
-        return self.model.open_sid
-
-    @property
-    def phase(self) -> str:
-        return "register" if self.model is None else self.model.phase
-
-    def set_work_dir(self, path: Path):
-        self._set_work_dir(path)
+        return self.project.mark.open_sid
 
     def set_cloud_source(self, path: str):
         """Set the cloud file to open for the current scan."""
         self.cloud_edit_path = str(path)
-
-    def replace_cloud(self, points=None, **derived) -> None:
-        """Publish the opened point cloud and any prepared display or index."""
-        self._set_cloud(points, **derived)
-
-    def batch_view_updates(self):
-        """Defer rendering while replacing several parts of the displayed scan."""
-        return self._view_batch()
 
     @property
     def display_point_count(self) -> int:
@@ -151,11 +119,11 @@ class WindowState:
         """Record how many points the Mark viewport has drawn."""
         self._n_displayed = count
 
-    def _set_work_dir(self, path: Path) -> None:
+    def set_work_dir(self, path: Path) -> None:
         """Folder the open scan's groups, logs and recipe live in."""
         self.project_dir = Path(path)
-        self._vtk_log_path = route_vtk_messages_to_file(self.project_dir / "vtk.log")
-        self._fit_log_path = self.project_dir / "fit.log"
+        self.vtk_log_path = route_vtk_messages_to_file(self.project_dir / "vtk.log")
+        self.fit_log_path = self.project_dir / "fit.log"
 
     # -- open cloud ----------------------------------------------------------
     _cloud: LoadedCloud = _EMPTY_CLOUD
@@ -184,9 +152,9 @@ class WindowState:
     def _cloud_misfit(self, n_points: int) -> str | None:
         """Why a cloud of ``n_points`` cannot be the open scan's (its manifest names another size,
         or its groups' point indices exceed it); None when it fits."""
-        if n_points == 0 or self.model is None:
+        if n_points == 0 or self.project.mark is None:
             return None
-        groups = self.model.groups()
+        groups = self.project.mark.groups()
         if not groups:
             return None
         from cloudet.data.store import load_manifest
@@ -200,25 +168,7 @@ class WindowState:
                 return f"{g.name}: indices exceed current cloud"
         return None
 
-    def _open_groups_under_cloud(self, fn) -> str | None:
-        """Run ``fn()`` (it changes the open scan's groups) with the loaded cloud set
-        aside: the groups never see a cloud they do not fit. The cloud comes back (with its
-        display points and index) only if they fit it; else it stays unloaded and the reason is
-        returned."""
-        with self._view_batch():  # the view is synced once, with the outcome
-            kept = self._cloud
-            self._cloud = _EMPTY_CLOUD
-            self.view_inputs_changed()
-            try:
-                fn()
-            finally:  # an exception too: the cloud comes back only to groups it fits
-                misfit = self._cloud_misfit(len(kept.points)) if len(kept.points) else None
-                if len(kept.points) and misfit is None:
-                    self._cloud = kept
-                    self.view_inputs_changed()
-            return misfit
-
-    def _set_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
+    def replace_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
         """Replace the open cloud (``points=None``: no cloud). ``display`` needs the
         ``display_key`` it was made with. A cloud the open scan's groups do not fit is
         refused (:class:`~cloudet.gui.common.errors.UserError`) and nothing changes."""
@@ -255,14 +205,14 @@ class WindowState:
     # The owners of what the view shows (cloud, view frame, display settings, solo, u-v, edit
     # state) say so here after writing; the window's listeners then make the view match.
     _view_prepare: Any = None  # makes derived data the listeners draw (display points)
-    _view_sync: Any = None  # the listeners (render_panel.sync_view, scans_panel.sync_overlays)
+    _view_sync: Any = None  # publish the scene after display points are ready
     _view_batch_depth: int = 0
     _view_marked: bool = False
     _view_running: bool = False
     _view_after: tuple = ()
 
     def view_inputs_changed(self) -> None:
-        """Make the 3D view match its inputs now (or, inside :meth:`_view_batch` or while doing so,
+        """Make the 3D view match its inputs now (or, inside :meth:`batch_view_updates` or while doing so,
         once afterwards). Nothing without listeners (windows under construction, test stand-ins)."""
         if self._view_sync is None:
             return
@@ -291,7 +241,7 @@ class WindowState:
             fn()
 
     @contextmanager
-    def _view_batch(self):
+    def batch_view_updates(self):
         """Changes inside are synced once, at the end (also when an exception leaves; then that
         exception is the one raised, not a failure of the sync). Inside a sync, the end leaves the
         sync and what waits for it to the sync running."""
@@ -323,26 +273,4 @@ class WindowState:
         else:
             fn()
 
-    # -- working state used by more than one part --------------------------
-    _entity_aux: Any = None
-    _group_views: tuple = (None, ())
-    _model_unsub: Any = None
-    _unreadable_reported: Any = frozenset()
-    _input_gate: Any = None
-    closed: bool = False  # the window was closed: work queued by timers does nothing
-    _render_now: Any = None  # the plotter's own render (see _install_render_hold)
-    _render_hold: int = 0
-    _render_pending: bool = False
     _n_displayed: int = 0
-
-    # -- widgets (None until built) -----------------------------------------
-    plotter = None
-    tree = None
-    browser_dock = None
-    groups_dock = None
-    uv_dock = None
-    markers_dock = None
-    groups_title = group_count_label = settings_dirty_label = settings_help_label = None
-    fit_btn = fit_all_btn = merge_btn = delete_btn = save_all_btn = apply_btn = None
-    solo_cb = append_cb = None
-    uv_diameter_mm_spin = None

@@ -26,7 +26,7 @@ from cloudet.core.se3 import transform_point
 from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.one_at_a_time import OneAtATime
-from cloudet.gui.common.workers import ComputeWorker
+from cloudet.gui.common.jobs import JobPurpose
 from cloudet.register.object_tree import load_objects_browser
 
 from .object_actions import ObjectActions
@@ -115,10 +115,10 @@ class ObjectsTab(ObjectActions):
 
     def _start(self, job) -> None:
         previous = self._cached
-        worker = ComputeWorker(lambda: load_objects_browser(job[0], previous), self.page)
-        worker.finished.connect(lambda: self.win.job_queue.finish(worker, lambda: self._done(worker, job)))
-        self.worker = worker
-        worker.start()
+        self.worker = self.win.job_queue.launch(
+            JobPurpose.REQUEST, lambda _cancelled: load_objects_browser(job[0], previous),
+            lambda worker: self._done(worker, job),
+        )
 
     def _done(self, worker, job) -> None:
         self.worker = None

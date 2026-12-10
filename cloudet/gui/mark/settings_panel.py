@@ -58,7 +58,7 @@ class MarkSettings:
         scroll.setWidget(body)
         layout.addWidget(scroll, stretch=1)
 
-        settings = self.host.settings
+        settings = self.host.state.settings
         self.detection = DetectionForm(settings.detection)
         self.display = DisplayForm(settings.view)
         self.s_radius = self.detection.search_radius
@@ -77,7 +77,7 @@ class MarkSettings:
 
     def _add_centre_warning(self):
         tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
-        value = self.host.settings.markers.centre_warning_mm
+        value = self.host.state.settings.markers.centre_warning_mm
         self.sticker_centre_warning = decimal_spin_box(value, dec=2, tip_text=tip)
         self.sticker_centre_warning.setSuffix(" mm")
         label = settings_label("Warn when the two sticker centres differ by more than", tip)
@@ -105,11 +105,11 @@ class MarkSettings:
     def _build_actions(self, layout):
         row = QHBoxLayout()
         self.restore_btn = QPushButton("Restore defaults")
-        self.restore_btn.clicked.connect(lambda: self.host.guard(self.restore))
+        self.restore_btn.clicked.connect(lambda: self.host.outer.guard(self.restore, workspace="mark"))
         row.addWidget(self.restore_btn)
         self.host.apply_btn = QPushButton("Apply")
         self.host.apply_btn.setObjectName("primaryBtn")
-        self.host.apply_btn.clicked.connect(lambda: self.host.guard(self.apply))
+        self.host.apply_btn.clicked.connect(lambda: self.host.outer.guard(self.apply, workspace="mark"))
         row.addWidget(self.host.apply_btn)
         self.host.settings_dirty_label = QLabel("")
         self.host.settings_dirty_label.setObjectName("muted")
@@ -130,13 +130,13 @@ class MarkSettings:
         self.host.set_settings_dirty(False)
 
     def _form(self):
-        current = self.host.settings
+        current = self.host.state.settings
         markers = replace(current.markers, centre_warning_mm=self.sticker_centre_warning.value())
         return self.detection.read(current.detection), self.read_view_form(), markers
 
     def read_view_form(self):
         """Read the display editors, retaining view options outside Settings."""
-        return self.display.read(self.host.settings.view)
+        return self.display.read(self.host.state.settings.view)
 
     def changed_fields(self):
         """Return field-level changes for Detection, Display and the sticker warning."""
@@ -157,9 +157,9 @@ class MarkSettings:
 
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
-        self._write_values(self.host.settings)
+        self._write_values(self.host.state.settings)
         self.applied_form = self._form()
-        self.applied_settings = replace(self.host.settings)
+        self.applied_settings = replace(self.host.state.settings)
         self.host.set_settings_dirty(False)
 
     def restore(self):
@@ -173,15 +173,16 @@ class MarkSettings:
 
     def _apply_steps(self):
         host = self.host
-        host.status_now("Applying Mark settings …")
+        host.outer.status_now("Applying Mark settings …", workspace="mark")
         detection, view, markers = self.changed_fields()
         current = self.applied_settings
         after = replace(current, detection=replace(current.detection, **detection),
                         view=replace(current.view, **view), markers=replace(current.markers, **markers))
-        saved = save_settings_changes(host.project_root or host.project_dir, current, after, warn=host.status,
+        saved = save_settings_changes(host.outer.project_root or host.state.project_dir, current, after,
+                                      warn=lambda msg: host.outer.status(msg, workspace="mark"),
                                      sections=("detection", "view", "markers"))
         summary = yield from self._apply_display_effects(saved)
-        host.settings.markers = saved.markers
+        host.state.settings.markers = saved.markers
         host.outer.project_state.update(settings=saved)
         if markers:
             host.stickers.refresh_marker_rows(reload_disk=False)
@@ -190,31 +191,31 @@ class MarkSettings:
             message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
             summary = message if summary == "unchanged" else f"{summary} · {message}"
         self.write_form()
-        host.status(f"settings applied and saved (settings.json) · {summary}")
+        host.outer.status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
         return summary
 
     def _apply_display_effects(self, saved):
         host = self.host
-        effects = classify_settings_apply(host.settings.detection, saved.detection, host.settings.view, saved.view)
-        host.settings.detection = saved.detection
-        host.settings.view = saved.view
+        effects = classify_settings_apply(host.state.settings.detection, saved.detection, host.state.settings.view, saved.view)
+        host.state.settings.detection = saved.detection
+        host.state.settings.view = saved.view
         set_default_backend(saved.detection.compute_backend)
         if effects.invalidate_grid:
-            host.attach_to_cloud(host.full_points, grid=None)
+            host.state.attach_to_cloud(host.state.full_points, grid=None)
         if effects.refresh_display:
-            host.status_now("Refreshing the display — please wait …")
+            host.outer.status_now("Refreshing the display — please wait …", workspace="mark")
             backend = resolve_display_backend(saved.view.display_downsample_backend)
-            if len(host.full_points) and host.base_display_xyz is None:
-                points, source = host.full_points, host.groups_panel.source_cloud_path()
+            if len(host.state.full_points) and host.state.base_display_xyz is None:
+                points, source = host.state.full_points, host.groups_panel.source_cloud_path()
                 cache = host.scans_panel.scan_cache_dir()
                 configuration = display_key(saved.view)
                 display = yield lambda: display_cloud(points, source, cache, configuration)
-                host.attach_to_cloud(points, display=display, display_key=configuration)
+                host.state.attach_to_cloud(points, display=display, display_key=configuration)
             else:
-                host.view_inputs_changed()
-            summary = f"display refreshed via {backend}; showing {host.display_point_count:,} pts"
+                host.state.view_inputs_changed()
+            summary = f"display refreshed via {backend}; showing {host.state.display_point_count:,} pts"
         elif effects.update_point_sizes:
-            host.view_inputs_changed()
+            host.state.view_inputs_changed()
             summary = "point sizes updated"
         elif effects.detection_changed:
             summary = "detection, grid rebuild on next pick" if effects.invalidate_grid else "detection"
@@ -222,7 +223,7 @@ class MarkSettings:
             summary = "view (no redraw)"
         else:
             summary = "unchanged"
-        host.status(f"settings applied ({summary})")
+        host.outer.status(f"settings applied ({summary})", workspace="mark")
         host.set_settings_dirty(False)
         return summary
 
@@ -249,5 +250,5 @@ class MarkSettings:
     def _apply_point_sizes(self):
         # Staged detection and downsampling controls still take effect only on Apply.
         values = {name: control.value() for name, control in self.point_sizes.items()}
-        self.host.settings.view = replace(self.host.settings.view, **values)
-        self.host.view_inputs_changed()
+        self.host.state.settings.view = replace(self.host.state.settings.view, **values)
+        self.host.state.view_inputs_changed()
