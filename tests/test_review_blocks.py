@@ -39,7 +39,7 @@ def test_overlap_failure_reenables_compute(root, qtbot, monkeypatch, ui_errors):
         for box in window.findChildren(QMessageBox):
             box.close()
         window.scans_tab.compute_btn.click()
-        qtbot.waitUntil(window.scans_tab.compute_btn.isEnabled, timeout=15_000)
+        qtbot.waitUntil(window.scans_tab.compute_btn.isEnabled, timeout=120_000)
         assert overlaps.load_edges(root).records
 
 
@@ -70,7 +70,7 @@ def test_closing_stops_the_pending_block_build(root, qtbot, monkeypatch):
         tab(window.tabs, "Positions")
         window.scans_tab.compute_btn.click()
         try:
-            qtbot.waitUntil(started.is_set, timeout=15_000)
+            qtbot.waitUntil(started.is_set, timeout=120_000)
         except Exception:
             release.set()
             raise

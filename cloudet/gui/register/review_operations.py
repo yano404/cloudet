@@ -8,6 +8,7 @@ from cloudet.data.rules import RuleValues
 from cloudet.register.overlap_faces import LABELS, named_faces
 from cloudet.register import overlap_review
 from cloudet.register.overlap_review import OverlapLook
+from cloudet.register.review_blocks import ReviewBlocks
 from cloudet.gui.common.errors import UserError
 
 
@@ -22,17 +23,21 @@ class ReviewRequest:
     registration: dict | None
     solution: str
     rules: RuleValues
+    writable: bool
 
     @property
     def selection(self):
         return self.look.source, self.look.target, self.index, self.placement
 
-    def calculate(self, _cancelled):
+    def calculate(self, cancelled):
         """Read the matching solution and calculate the specified face."""
         snapshot = read_pose_snapshot(self.root)
         if not snapshot.matches(self.registration):
             raise ValueError("The solution changed while opening Review. Choose the face again.")
-        return overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot, values=self.rules)
+        blocks = ReviewBlocks(self.writable, cancelled)
+        face = overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot,
+                                          values=self.rules, prepare_blocks=blocks.prepare)
+        return face, blocks.notice()
 
 
 class ReviewOperations:
@@ -81,7 +86,7 @@ class ReviewOperations:
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         return ReviewRequest(root, look, index, placement, window.registration_doc,
-                             window.run_name(), window.settings.rules)
+                             window.run_name(), window.settings.rules, not window.read_only)
 
     def _start(self, request, show):
         window = self.window
@@ -91,7 +96,7 @@ class ReviewOperations:
 
         def done(result):
             if window.settings.rules == request.rules:
-                show(request, result)
+                show(request, *result)
 
         view.begin_calculation(request, request.placement)
         window.start_job("review", request.calculate, done, inputs=inputs,
@@ -103,16 +108,16 @@ class ReviewOperations:
         view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world)
         view.mark_current(current)
 
-    def _show_selected(self, request, result):
+    def _show_selected(self, request, result, notice):
         if (self.window.project_state.selections.get("review") != request.selection
                 or not self.positions.is_current(request.look)):
             return
         self._present(request, result, self.positions.look_result, True)
         self.window.dockset.raise_("review")
         self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
-                           f"{request.look.target}: reviewed ({request.placement})")
+                           f"{request.look.target}: reviewed ({request.placement}){notice}")
 
-    def _show_refreshed(self, request, result):
+    def _show_refreshed(self, request, result, notice):
         window = self.window
         view = window.face_review
         if (view.look is not request.look or (view.face_index, view.placement) != (request.index, request.placement)
@@ -120,4 +125,4 @@ class ReviewOperations:
             return
         current = view.current and self.positions.is_current(request.look)
         self._present(request, result, self.positions.look_result if current else request.look, current)
-        window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.")
+        window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}")

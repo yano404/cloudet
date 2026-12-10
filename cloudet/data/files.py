@@ -199,8 +199,12 @@ class FileLock:
             handle.close()
 
 
+class ProjectWriteBusy(ValueError):
+    """Another operation owns the project writer."""
+
+
 @contextmanager
-def project_writer(root: str | Path):
+def project_writer(root: str | Path, *, wait: bool = True):
     """Serialize project transactions across threads and processes."""
     path = Path(root).resolve() / ".cloudet-write.lock"
     active = getattr(_held, "paths", None)
@@ -210,8 +214,8 @@ def project_writer(root: str | Path):
         yield
         return
     lock = FileLock(path)
-    if not lock.acquire():
-        raise ValueError("another process is writing the project")
+    if not lock.acquire(wait=wait):
+        raise ProjectWriteBusy("another process is writing the project")
     active.add(path)
     try:
         yield

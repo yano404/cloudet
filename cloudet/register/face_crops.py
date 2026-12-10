@@ -203,13 +203,14 @@ class CropCache:
     Not thread-safe: one reader at a time."""
 
     def __init__(self, max_points: int = MAX_CACHED_POINTS, *, use_blocks: bool = True, read_only: bool = False,
-                 max_block_points: int = MAX_BLOCK_CROP_POINTS, exact_blocks: bool = False):
+                 max_block_points: int = MAX_BLOCK_CROP_POINTS, exact_blocks: bool = False, prepare_blocks=None):
         self.max_points = int(max_points)
         self.max_block_points = int(max_block_points)
         self.use_blocks = bool(use_blocks)  # read through each scan's block cache when it has a valid one
         self.read_only = bool(read_only)  # write nothing (not even a cloud's hash memo) while reading
         self.exact_blocks = exact_blocks
         self._mapped_blocks = {}
+        self._prepare_blocks = prepare_blocks
         self._crops: OrderedDict = OrderedDict()
         self._in_use: set = set()
 
@@ -225,7 +226,10 @@ class CropCache:
             return load_blocks(root, scan, path)
         key = Path(root), scan, Path(path)
         if key not in self._mapped_blocks:
-            self._mapped_blocks[key] = load_blocks(root, scan, path)
+            blocks = load_blocks(root, scan, path)
+            if blocks is None and self._prepare_blocks is not None:
+                blocks = self._prepare_blocks(root, scan, path)
+            self._mapped_blocks[key] = blocks
         return self._mapped_blocks[key]
 
     def get(self, root: str | Path, scan: str, T: np.ndarray, x=None, cube_mm: float = CUBE_MM, *, need=None) -> Crop:

@@ -77,7 +77,6 @@ def test_notice_identifies_the_scan_without_blocks(cloud):
     look = OverlapLook("other", "side", np.eye(4), None)
     message = review_start_message(root, look, 0, "joint")
     assert "point files for other." in message
-    assert "Compute overlaps" in message
 
 
 def test_rebuilding_rounded_blocks_preserves_plane_crop(cloud, placement):
@@ -99,3 +98,61 @@ def test_rebuilding_rounded_blocks_preserves_plane_crop(cloud, placement):
 
     np.testing.assert_array_equal(before.index, after.index)
     assert before.points.tobytes() == after.points.tobytes()
+
+
+def test_the_first_review_keeps_source_precision(cloud, placement):
+    from cloudet.register.review_blocks import ReviewBlocks
+
+    root = cloud.parent
+    centre = [22., -50., 1.]
+    source = read_crop(cloud, "side", placement, centre, 175.)
+    cache = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
+    cached = cache.get(root, "side", placement, centre, 175.)
+
+    np.testing.assert_array_equal(cached.index, source.index)
+    np.testing.assert_array_equal(cached.points, source.points)
+
+
+def test_a_later_review_reads_blocks_without_decoding_the_ply(cloud, placement, monkeypatch):
+    from cloudet.core import plyio
+    from cloudet.register.review_blocks import ReviewBlocks
+
+    root = cloud.parent
+    first = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
+    first.get(root, "side", placement, [0., 0., 0.])
+
+    def unexpected_read(*_args, **_kwargs):
+        pytest.fail("the source was decoded again")
+
+    monkeypatch.setattr(plyio, "iter_ply_xyz", unexpected_read)
+    monkeypatch.setattr(plyio, "read_ply_xyz_in_box", unexpected_read)
+    later = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
+    assert later.get(root, "side", placement, [0., 0., 0.]).via == "blocks"
+
+
+def test_read_only_review_does_not_create_blocks(cloud, placement):
+    from cloudet.register.review_blocks import ReviewBlocks
+
+    root = cloud.parent
+    before = set(root.rglob("*"))
+    cache = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(False).prepare)
+    cache.get(root, "side", placement, [0., 0., 0.])
+
+    assert set(root.rglob("*")) == before
+
+
+def test_a_busy_writer_leaves_review_blocks_unwritten(cloud, placement):
+    from cloudet.data.block_cache import blocks_dir
+    from cloudet.data.files import FileLock
+    from cloudet.register.review_blocks import ReviewBlocks
+
+    root = cloud.parent
+    writer = FileLock(root / ".cloudet-write.lock")
+    assert writer.acquire(wait=False)
+    try:
+        cache = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
+        cache.get(root, "side", placement, [0., 0., 0.])
+    finally:
+        writer.release()
+
+    assert not blocks_dir(root, "side").exists()

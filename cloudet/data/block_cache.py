@@ -24,8 +24,10 @@ import json
 import os
 import secrets
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryFile
 
 import numpy as np
 
@@ -233,103 +235,123 @@ class Stopped(Exception):
 
 
 def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: float = BLOCK_MM,
-                 chunk: int = 4_000_000, should_stop=None) -> Blocks | None:
-    """Split the cloud at ``path`` into blocks and write the cache (two passes over the file: count,
-    then place). Returns the cache, or None when ``should_stop()`` said so (nothing is left behind)."""
+                 chunk: int = 4_000_000, should_stop=None, reuse_source_read: bool = False) -> Blocks | None:
+    """Build the scan's blocks, optionally retaining the decoded first pass on disk."""
     folder = blocks_dir(root, scan_id)
     folder.mkdir(parents=True, exist_ok=True)
     lock = FileLock(folder / ".building.lock")
     if not lock.acquire(wait=False):
         return None
     try:
-        return _build_blocks(root, scan_id, Path(path), block_mm=block_mm, chunk=chunk, should_stop=should_stop)
+        spool = TemporaryFile(dir=folder) if reuse_source_read else nullcontext(None)
+        with spool as buffered:
+            return _build_blocks(root, scan_id, Path(path), block_mm, chunk, should_stop, buffered)
     finally:
         lock.release()
 
 
-def _build_blocks(root, scan_id, path, *, block_mm, chunk, should_stop):
+def _build_blocks(root, scan_id, path, block_mm, chunk, should_stop, buffered):
     from cloudet.core.plyio import iter_ply_xyz, read_ply_count
 
-    path = Path(path)
-    d = blocks_dir(root, scan_id)
-    d.mkdir(parents=True, exist_ok=True)
-    _sweep(d)  # what a crashed build left
+    folder = blocks_dir(root, scan_id)
+    _sweep(folder)
     stop = should_stop or (lambda: False)
-    try:
-        identity = _identity(root, scan_id, path, should_stop=stop)  # before reading: a change during the build makes it stale
-    except InterruptedError:
-        return None
-    previous = load_blocks(root, scan_id, path)
-    # Previously built caches keep the rounding their crop consumers already used.
-    source_crops = previous is None or previous.source_crops
     origin = np.zeros(3)
+    n_points = read_ply_count(path)
 
     def keys_of(xyz):
         return _key(np.floor((xyz - origin) / block_mm).astype(np.int64))
 
-    # pass 1: the points per block
-    parts_k, parts_c = [], []
-    for _s0, xyz in iter_ply_xyz(path, chunk=chunk):
+    replay = None if buffered is None or n_points == 0 else np.memmap(
+        buffered, mode="w+", dtype=np.float64, shape=(n_points, 3))
+
+    def source():
+        for start, xyz in iter_ply_xyz(path, chunk=chunk):
+            if replay is not None:
+                replay[start:start + len(xyz)] = xyz
+            yield xyz
+
+    def placement_chunks():
+        if replay is None:
+            yield from iter_ply_xyz(path, chunk=chunk)
+        else:
+            for start in range(0, n_points, chunk):
+                yield start, replay[start:start + chunk]
+
+    try:
+        identity = _identity(root, scan_id, path, should_stop=stop)
+        previous = load_blocks(root, scan_id, path)
+        source_crops = previous is None or previous.source_crops
+        keys, counts = _count_blocks(source(), keys_of, stop)
+        if int(counts.sum()) != n_points:
+            raise ValueError(f"{path}: counted {int(counts.sum())} points, the header says {n_points}")
+        _publish_blocks(folder, placement_chunks(), keys_of, keys, counts, stop, {
+            "version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n_points,
+            "source": identity, "source_crops": source_crops,
+        })
+    except (InterruptedError, Stopped):
+        return None
+    finally:
+        if replay is not None:
+            del replay
+    return load_blocks(root, scan_id, path)
+
+
+def _count_blocks(chunks, keys_of, stop):
+    summaries = []
+    for xyz in chunks:
         if stop():
-            return None
-        k, c = np.unique(keys_of(xyz), return_counts=True)
-        parts_k.append(k)
-        parts_c.append(c)
-    allk = np.concatenate(parts_k) if parts_k else np.zeros(0, dtype=np.int64)
-    keys, inv = np.unique(allk, return_inverse=True)
-    counts = np.bincount(inv, weights=np.concatenate(parts_c) if parts_c else None, minlength=len(keys)).astype(np.int64)
+            raise Stopped
+        summaries.append(np.unique(keys_of(xyz), return_counts=True))
+    if not summaries:
+        empty = np.zeros(0, dtype=np.int64)
+        return empty, empty
+    block_keys, block_counts = zip(*summaries)
+    keys, positions = np.unique(np.concatenate(block_keys), return_inverse=True)
+    counts = np.bincount(positions, weights=np.concatenate(block_counts), minlength=len(keys))
+    return keys, counts.astype(np.int64)
+
+
+def _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop):
+    cursor = starts.copy()
+    for start, xyz in chunks:
+        if stop():
+            raise Stopped
+        chunk_keys = keys_of(xyz)
+        order = np.argsort(chunk_keys, kind="stable")
+        sorted_keys = chunk_keys[order]
+        cuts = np.flatnonzero(np.r_[True, sorted_keys[1:] != sorted_keys[:-1]])
+        ends = np.r_[cuts[1:], len(sorted_keys)]
+        positions = np.searchsorted(keys, sorted_keys[cuts])
+        for begin, end, position in zip(cuts, ends, positions):
+            rows = order[begin:end]
+            at = int(cursor[position])
+            xyz_out[at:at + len(rows)] = xyz[rows]
+            index_out[at:at + len(rows)] = start + rows
+            cursor[position] += len(rows)
+    if not np.array_equal(cursor, starts + counts):
+        raise ValueError("the second pass did not place every point (the point file changed?)")
+
+
+def _publish_blocks(folder, chunks, keys_of, keys, counts, stop, header):
     starts = np.r_[0, np.cumsum(counts)[:-1]].astype(np.int64)
-    n = int(counts.sum())
-    if n != read_ply_count(path):
-        raise ValueError(f"{path}: counted {n} points, the header says {read_ply_count(path)}")
+    n_points = header["n_points"]
     token = secrets.token_hex(6)
     names = {"xyz": f"xyz.{token}.npy", "index": f"index.{token}.npy"}
-    tmp = {k: d / f"{v}.{os.getpid()}.{threading.get_ident()}.writing" for k, v in names.items()}
+    temporary = {key: folder / f"{name}.{os.getpid()}.{threading.get_ident()}.writing" for key, name in names.items()}
     try:
-        xyz_out = np.lib.format.open_memmap(tmp["xyz"], mode="w+", dtype=np.float64, shape=(n, 3))
-        idx_out = np.lib.format.open_memmap(tmp["index"], mode="w+", dtype=np.int32 if n < 2**31 else np.int64,
-                                            shape=(n,))
-        cursor = starts.copy()
-        # pass 2: each chunk's points into their blocks (in vertex order within a block)
-        for s0, xyz in iter_ply_xyz(path, chunk=chunk):
-            if stop():
-                raise Stopped
-            k = keys_of(xyz)
-            order = np.argsort(k, kind="stable")
-            ks = k[order]
-            cut = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
-            ends = np.r_[cut[1:], len(ks)]
-            pos = np.searchsorted(keys, ks[cut])
-            for a, e, p in zip(cut, ends, pos):
-                rows = order[a:e]
-                at = int(cursor[p])
-                xyz_out[at:at + len(rows)] = xyz[rows]
-                idx_out[at:at + len(rows)] = s0 + rows
-                cursor[p] += len(rows)
+        xyz_out = np.lib.format.open_memmap(temporary["xyz"], mode="w+", dtype=np.float64, shape=(n_points, 3))
+        index_out = np.lib.format.open_memmap(temporary["index"], mode="w+",
+                                             dtype=np.int32 if n_points < 2**31 else np.int64, shape=(n_points,))
+        _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop)
         xyz_out.flush()
-        idx_out.flush()
-        del xyz_out, idx_out
-        if not np.array_equal(cursor, starts + counts):
-            raise ValueError(f"{path}: the second pass did not place every point (the file changed?)")
-        doc = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n,
-               "source": identity, "files": names, "keys": keys.tolist(), "starts": starts.tolist(),
-               "counts": counts.tolist(), "source_crops": source_crops}
-        head_tmp = d / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
-        tmp["header"] = head_tmp
-        head_tmp.write_text(json.dumps(cache_document("scan_blocks", VERSION, doc)), encoding="utf-8")
-        publish_generation(((tmp[k], d / v) for k, v in names.items()), index=(head_tmp, d / HEADER))
-    except Stopped:
-        _sweep(d)
-        return None
-    except BaseException:
-        _sweep(d)  # data renamed before a failed header write: not named by any header
-        raise
+        index_out.flush()
+        del xyz_out, index_out
+        document = {**header, "files": names, "keys": keys.tolist(), "starts": starts.tolist(), "counts": counts.tolist()}
+        header_path = folder / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
+        temporary["header"] = header_path
+        header_path.write_text(json.dumps(cache_document("scan_blocks", VERSION, document)), encoding="utf-8")
+        publish_generation(((temporary[key], folder / name) for key, name in names.items()),
+                           index=(header_path, folder / HEADER))
     finally:
-        for t in tmp.values():
-            if t.exists():
-                try:
-                    t.unlink()
-                except OSError:
-                    pass
-    _sweep(d)  # the data files of earlier headers
-    return load_blocks(root, scan_id, path)
+        _sweep(folder)  # keep only the last complete generation
